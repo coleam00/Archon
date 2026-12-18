@@ -1134,3 +1134,35 @@ test.serial(
     });
   }
 );
+
+test.serial(
+  'an item fact from a shell whose WORKFLOW_ID names a run this store does not know is refused, naming the variable to unset',
+  async () => {
+    const strayRun = 'run-from-another-install';
+    // The command reads the calling node from the process environment, as a node's shell has it.
+    Object.assign(process.env, {
+      WORKFLOW_ID: strayRun,
+      ARCHON_NODE_EXECUTION: JSON.stringify({ runId: strayRun, path: 'decide' }),
+    });
+    try {
+      const ended = await invoke(async host => {
+        const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+        if (!codebase) throw new Error('The project is not registered');
+        return operatorOperationCommand(
+          host,
+          'itemEnd',
+          { project: codebase.id, item: 'item-2', reason: 'Done by hand.' },
+          true,
+          callerEnv
+        );
+      });
+      expect(ended.exitCode).not.toBe(0);
+      expect(ended.stdout + ended.stderr).toMatch(
+        /run-from-another-install, named by WORKFLOW_ID.*unset WORKFLOW_ID and ARCHON_NODE_EXECUTION/
+      );
+    } finally {
+      Object.assign(process.env, callerEnv);
+    }
+    expect((await readItemJson('item-2')).ended).toBeNull();
+  }
+);

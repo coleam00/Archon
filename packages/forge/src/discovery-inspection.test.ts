@@ -182,6 +182,29 @@ test.skipIf(process.platform === 'win32')(
   }
 );
 
+// On Windows the same file is skipped first for its missing `.exe`.
+test.skipIf(process.platform === 'win32')(
+  'an archon-forge- file whose name breaks the plugin name rule is skipped, naming the rule',
+  async () => {
+    const directory = await fs.mkdtemp(join(tmpdir(), 'forge-bad-name-'));
+    const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      await fs.writeFile(join(directory, 'archon-forge-gl-'), '', { mode: 0o755 });
+      const discovery = await discoverPlugins({
+        config: { pluginDirs: [directory], scanPath: false },
+        env: {},
+      });
+      expect(discovery.plugins).toHaveLength(0);
+      expect(stderr).toHaveBeenCalledWith(
+        'Skipping forge plugin archon-forge-gl-: \'gl-\' is not a plugin name: lowercase words joined by "-"\n'
+      );
+    } finally {
+      stderr.mockRestore();
+      await removeTempTree(directory);
+    }
+  }
+);
+
 for (const configuredSource of ['plugins', 'hosts'] as const) {
   for (const scanSource of ['installed', 'pluginDirs', 'PATH'] as const) {
     test.each(operations)(

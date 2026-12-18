@@ -11,6 +11,7 @@ import type {
   WorkflowAttentionWaitContext,
   WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
+import { callingRun } from '../item-act';
 import { answererOf, type RunActor, type RunAction } from '../run-authorization';
 import type { OperationContext } from './context';
 import {
@@ -151,18 +152,14 @@ export async function answerRun(
   const recorded = answererOf(actor);
   if (recorded !== undefined && !attentionAnswererSchema.safeParse(recorded.by).success)
     throw new Error('The declared answerer name must be 1 to 64 characters on one line.');
-  const fromRun = actor.kind === 'operator' ? actor.fromRun : undefined;
-  if (fromRun !== undefined && (await ctx.store.getWorkflowRun(fromRun.runId)) === null)
-    throw new Error(
-      `The answer comes from inside run ${fromRun.runId}, which this store does not know.`
-    );
+  const fromRun = await callingRun(ctx.store, actor);
   const written = await ctx.store.answerAttentionWait(run.id, {
     pauseId: wait.pauseId,
     answer,
     answeredVia: origin.via,
     ...(recorded === undefined ? {} : { answeredBy: recorded.by }),
     ...(recorded?.byProof ? { answeredByProof: recorded.byProof } : {}),
-    ...(fromRun === undefined ? {} : { fromRun }),
+    ...(fromRun === null ? {} : { fromRun }),
     answeredAt: new Date().toISOString(),
   });
   if (!written.answered) {

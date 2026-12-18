@@ -294,7 +294,7 @@ describe('git utilities', () => {
       expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'origin');
     });
 
-    test('throws actionable error when configured branch not found on remote', async () => {
+    test('throws the branch and remote as data when a named branch is not on the remote', async () => {
       execSpy.mockImplementation(
         failingWorkspaceCommand(
           'fetch',
@@ -304,10 +304,12 @@ describe('git utilities', () => {
 
       await expect(
         git.syncWorkspace(repo('/workspace/repo'), branch('does-not-exist'))
-      ).rejects.toThrow("Configured base branch 'does-not-exist' not found on remote");
-      await expect(
-        git.syncWorkspace(repo('/workspace/repo'), branch('does-not-exist'))
-      ).rejects.toThrow('update worktree.baseBranch');
+      ).rejects.toMatchObject({
+        name: 'ConfiguredBaseBranchNotFoundError',
+        branch: 'does-not-exist',
+        remote: 'origin',
+        message: "Base branch 'does-not-exist' not found on remote 'origin'.",
+      });
     });
 
     test('throws generic error when auto-detected branch not found (not actionable)', async () => {
@@ -595,7 +597,7 @@ describe('git utilities', () => {
 
       await expect(
         git.syncWorkspace(repo('/workspace/repo'), branch('does-not-exist'), { remote: 'mar' })
-      ).rejects.toThrow("Configured base branch 'does-not-exist' not found on remote 'mar'");
+      ).rejects.toThrow("Base branch 'does-not-exist' not found on remote 'mar'");
     });
   });
 });

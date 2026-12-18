@@ -29,23 +29,6 @@ export async function requireCliUser<U>(
   return { cliId, user: await findOrCreate(cliId) };
 }
 
-/**
- * `requireCliUser` for commands that print their own failure and exit 1 (`archon ai`,
- * `archon auth github`): null after printing that there is no identity, in the wording
- * these commands have always used. Any other failure still throws.
- */
-export async function cliUserOrReport<U>(
-  findOrCreate: (cliId: string) => Promise<U>
-): Promise<{ cliId: string; user: U } | null> {
-  try {
-    return await requireCliUser(findOrCreate);
-  } catch (error) {
-    if (!(error instanceof CliIdentityMissingError)) throw error;
-    console.error('Could not determine your CLI identity. Set ARCHON_USER_ID (or $USER).');
-    return null;
-  }
-}
-
 /** Who a CLI start runs as, in the kinds every surface uses. Not the actor of a run action. */
 export type CliUser = Extract<RunActor, { kind: 'user' | 'unidentified' | 'unresolved' }>;
 

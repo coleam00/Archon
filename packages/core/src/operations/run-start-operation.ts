@@ -524,7 +524,7 @@ function refusalOfStart(
   return {
     code: 'refused',
     // The cause comes last, so nothing is appended to text that may end in its own period.
-    message: `The start of workflow '${workflow}' was refused. Fix the cause, then start it again with runStart. The cause: ${reason}`,
+    message: `The start of workflow '${workflow}' was refused. Fix the cause, then start it again with ${operatorDeclarations.runStart.name} and the same input (on the CLI: \`archon ${operatorDeclarations.runStart.cli.command.join(' ')}\` with the same flags). The cause: ${reason}`,
     receiptId,
     reason,
     ...(refusal === undefined ? {} : { refusal }),

@@ -291,7 +291,6 @@ export async function stoppedQueueItem(
     ...(cause === undefined ? {} : { cause }),
     ...(failed ? { failed: failedStop(run, failedEvents, unknownOutcomes) } : {}),
     ...(run.status === 'cancelled' ? { cancelled: true as const } : {}),
-    checkout: codebase?.default_cwd ?? null,
   };
 }
 
@@ -501,7 +500,6 @@ export async function runFailedItems(
       pausedAt: run.completed_at?.toISOString() ?? null,
       failedIn: { runId: run.id, workflow: run.workflow_name },
       failed: failedStop(run, events.get(run.id) ?? [], []),
-      checkout: codebase?.default_cwd ?? null,
       restart: restartFrom(run),
       resumable: recordedResumeRefusal(run) === undefined,
     });

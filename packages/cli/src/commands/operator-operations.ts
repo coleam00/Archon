@@ -67,7 +67,7 @@ import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { cliActor } from '../utils/calling-node';
+import { cliActor, explainCallingRunUnknown } from '../utils/calling-node';
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
 import { readDataFile } from '../utils/data-file';
@@ -373,7 +373,11 @@ async function execute<Op extends AnyOperation>(
     return 1;
   }
   const actor = cliActor(string(flags.as), caller, env);
-  const invoked = await invokeOperation(operation, deps, raw, actor, 'cli', host?.input);
+  const invoked = await invokeOperation(operation, deps, raw, actor, 'cli', host?.input).catch(
+    (error: unknown) => {
+      throw explainCallingRunUnknown(error);
+    }
+  );
   const outcome =
     invoked.ok && host?.settle !== undefined ? await host.settle(invoked.result, flags) : invoked;
   if (!outcome.ok) {
@@ -725,7 +729,9 @@ export async function invokeCliOperation<N extends OperatorOperationName>(
     input,
     actor,
     via
-  );
+  ).catch((error: unknown) => {
+    throw explainCallingRunUnknown(error);
+  });
 }
 
 /**

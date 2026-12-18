@@ -1,3 +1,4 @@
+import { CallingRunUnknownError } from '@archon/core/operations/item-act';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { CliCaller } from './cli-caller';
 import { nodeExecutionMetadataSchema } from '@archon/workflows/schemas/node-execution';
@@ -61,4 +62,17 @@ export function cliActor(
     ...(declared === undefined ? {} : { declared }),
     ...(env.WORKFLOW_ID ? { fromRun: readCallingNode(env.WORKFLOW_ID, env) } : {}),
   };
+}
+
+/**
+ * `error` worded for the CLI, where the run a call comes from is read from the environment
+ * (`cliActor`): core refuses a call from a run its store does not know, and only this surface
+ * can say where that run id came from and how to clear it.
+ */
+export function explainCallingRunUnknown(error: unknown): unknown {
+  if (!(error instanceof CallingRunUnknownError)) return error;
+  return new Error(
+    `This call comes from run ${error.runId}, named by WORKFLOW_ID and ARCHON_NODE_EXECUTION in its environment, and this install's store does not know that run. If the call is not made from a node of a run of this install, unset WORKFLOW_ID and ARCHON_NODE_EXECUTION and run it again.`,
+    { cause: error }
+  );
 }

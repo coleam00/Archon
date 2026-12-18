@@ -19,7 +19,7 @@ import {
 import { workflowRunStatusSchema } from './schemas/run-status';
 import {
   stoppedLimitSchema,
-  stoppedRefusalSchema,
+  storedStoppedRefusalSchema,
   triggerFileReportSchema,
 } from './schemas/run-metadata';
 import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
@@ -93,8 +93,6 @@ const failedRunSchema = z.object({
    */
   resumeAfterFix: z.literal(true).optional(),
 });
-/** The project's checkout a start on the item runs from (`--cwd`), or null with no project. */
-const startCheckoutSchema = z.string().nullable();
 
 const askItemSchema = z
   .object({
@@ -266,7 +264,7 @@ const stoppedItemSchema = z
     summary: z.string().nullable(),
     /** Set when the start the run caused was refused: at its limit, or before launch. */
     limit: stoppedLimitSchema.optional(),
-    refused: z.array(stoppedRefusalSchema).optional(),
+    refused: z.array(storedStoppedRefusalSchema).optional(),
     /**
      * Set when trigger files that may bind the run's end did not read when it completed, so a
      * start it should have caused may be missing: each file, why, and the command that fixes it.
@@ -283,7 +281,6 @@ const stoppedItemSchema = z
     failed: failedRunSchema.optional(),
     /** Set when the run was cancelled or abandoned, which decides nothing about the item. */
     cancelled: z.literal(true).optional(),
-    checkout: startCheckoutSchema,
   })
   .meta({
     id: 'AttentionQueueStoppedItem',
@@ -298,7 +295,6 @@ const runFailedItemSchema = z
     /** The failed run; `pausedAt` is when it ended. */
     failedIn: z.object({ runId: z.string(), workflow: z.string() }),
     failed: failedRunSchema,
-    checkout: startCheckoutSchema,
     /**
      * Where the run is started again (`restartFrom`): from its record with
      * `workflow restart`, or, for a run on a pull request's head, from its binding.

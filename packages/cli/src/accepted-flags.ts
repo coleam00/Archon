@@ -184,6 +184,14 @@ function commandFlags(path: string, flags: Flags): readonly string[] {
     : [...flags, ...operationFlags(operatorDeclarations[operation].cli)];
 }
 
+/** The top-level commands a CLI serving these operations declares: any other word is unknown. */
+export function commandWords(declarations: Declarations = operatorDeclarations): Set<string> {
+  return new Set([
+    ...Object.keys(COMMAND_FLAGS).map(path => path.split(' ')[0]),
+    ...Object.values(declarations).map(({ cli }) => cli.command[0]),
+  ]);
+}
+
 /** The `workflow` subcommands a CLI serving these operations dispatches, sorted. */
 export function workflowSubcommands(declarations: Declarations = operatorDeclarations): string[] {
   const paths = [

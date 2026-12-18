@@ -3084,7 +3084,7 @@ declare module 'archon:script' {
         readonly receiptId: string;
         readonly bindingId: string;
         readonly workflow: string;
-        readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'workflow_unknown' | 'inputs_missing' | 'item_missing' | 'container_unavailable' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
+        readonly reason: string;
         readonly refusedAt: string;
         readonly fileSetting?: {
           readonly setting: string;
@@ -3109,7 +3109,6 @@ declare module 'archon:script' {
         readonly resumeAfterFix?: true;
       };
       readonly cancelled?: true;
-      readonly checkout: string | null;
     } | {
       readonly kind: 'run_failed';
       readonly ref: string;
@@ -3137,7 +3136,6 @@ declare module 'archon:script' {
         readonly outcomeUnknown?: ReadonlyArray<string>;
         readonly resumeAfterFix?: true;
       };
-      readonly checkout: string | null;
       readonly restart: 'record' | 'binding';
       readonly resumable: boolean;
     } | {
@@ -4305,7 +4303,7 @@ declare module 'archon:script' {
           readonly receiptId: string;
           readonly bindingId: string;
           readonly workflow: string;
-          readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'workflow_unknown' | 'inputs_missing' | 'item_missing' | 'container_unavailable' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
+          readonly reason: string;
           readonly refusedAt: string;
           readonly fileSetting?: {
             readonly setting: string;
@@ -4330,7 +4328,6 @@ declare module 'archon:script' {
           readonly resumeAfterFix?: true;
         };
         readonly cancelled?: true;
-        readonly checkout: string | null;
       } | {
         readonly kind: 'run_failed';
         readonly ref: string;
@@ -4358,7 +4355,6 @@ declare module 'archon:script' {
           readonly outcomeUnknown?: ReadonlyArray<string>;
           readonly resumeAfterFix?: true;
         };
-        readonly checkout: string | null;
         readonly restart: 'record' | 'binding';
         readonly resumable: boolean;
       } | {
