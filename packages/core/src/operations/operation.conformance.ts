@@ -349,6 +349,8 @@ export function runOperatorConformance(
         },
         // Nothing continues the signalled run here; the result says a wake pass will.
         continueSignaledWait: async (_ref, runId) => ({ runId, kind: 'scheduled' }),
+        // The same claim for an answered pause: a wake pass of this host continues it.
+        hostWaking: 'wakes',
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
           await drainResourceStartHost({

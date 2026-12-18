@@ -12637,8 +12637,22 @@ export interface components {
           action: 'answer';
           item: components['schemas']['AttentionQueueAskItem'];
           runId: string;
-          continues: boolean;
-          resumeCommand?: string;
+          continuation:
+            | {
+                /** @enum {string} */
+                kind: 'scheduled';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'not_scheduled';
+                wakeWith: string[];
+                resumeCommand: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'not_continuable';
+                resumeCommand: string;
+              };
         };
     AttentionAnswerInput: {
       ref: string;
@@ -13019,6 +13033,7 @@ export interface components {
             runId: string;
             /** @enum {string} */
             kind: 'not_scheduled';
+            wakeWith: string[];
           };
     };
     WaitSignalInput: {
