@@ -183,7 +183,7 @@ export function refusedStartLines(refused: readonly StoredStoppedRefusal[]): str
     ...(isRestart(start)
       ? []
       : [retryOrRouteLine(start, start.retryable ?? refusalRecordsStart(start.reason))]),
-    `see the refusal: archon trigger inspect ${start.receiptId}`,
+    inspectLine(start.receiptId),
   ]);
 }
 
@@ -200,6 +200,9 @@ function retryOrRouteLine(
     ? retryLine(start.receiptId, start.bindingId, start)
     : `archon trigger retry does not apply: ${refusalRouteLine(start)}`;
 }
+
+const inspectLine = (receiptId: string): string =>
+  `see the refusal: archon trigger inspect ${receiptId}`;
 
 /** The restart that answers a refused restart, on its stop or its own entry. */
 const restartAgainLine = (runId: string): string =>
@@ -281,6 +284,7 @@ const ended = (workflow: string, outcome: string | null): string =>
   outcome === null ? `${workflow} ended` : `${workflow} ended as '${outcome}'`;
 
 type StoppedItem = Extract<AttentionQueueItem, { kind: 'stopped' }>;
+type StopRecordKey = 'limit' | 'refused' | 'handOffIncomplete';
 
 /** A stop's start refused at its limit, and how many starts the limit has had. */
 function limitText(limit: NonNullable<StoppedItem['limit']>): string {
@@ -301,7 +305,7 @@ export function stopCause({
   limit,
   refused = [],
   handOffIncomplete = [],
-}: Pick<StoppedItem, 'limit' | 'refused' | 'handOffIncomplete'>): string | undefined {
+}: Pick<StoppedItem, StopRecordKey>): string | undefined {
   const causes = [
     ...(limit === undefined ? [] : [limitText(limit)]),
     ...refused.map(
@@ -392,16 +396,42 @@ function stoppedLines(item: StoppedItem): string[] {
  * its end: a start may be missing. Each file, why, and its fix, then the retry that hands the
  * run's end on to them once they read.
  */
-export function handOffIncompleteLines(
-  runId: string,
-  files: readonly TriggerFileReport[]
-): string[] {
+function handOffIncompleteLines(runId: string, files: readonly TriggerFileReport[]): string[] {
   if (files.length === 0) return [];
   return [
     handOffIncompleteText(files),
     ...unreadTriggerFileLines(files),
     `once fixed, hand the run's end on to them: ${retryCommand({ ref: stoppedItemRef(runId) })} (it starts what they bind as they read now, once)`,
   ];
+}
+
+/**
+ * What run `runId`'s stop recorded about the starts its end caused, as `workflow get` and the
+ * item read print it under the run: a header, then its details indented. Empty when it has none.
+ * A refused start reads as everywhere else (`refusedStartLines`), with the retry or route its
+ * refusal recorded; a limit names no grant, which a later step can make stale. Whether a refusal
+ * still stops the item is the attention queue's, and `trigger retry` refuses a stale retry.
+ */
+export function runStopRecordLines(
+  runId: string,
+  { limit, refused = [], handOffIncomplete = [] }: Pick<StoppedItem, StopRecordKey>
+): string[] {
+  const details = [
+    ...(limit === undefined
+      ? []
+      : [
+          limitText(limit),
+          ...(limit.receiptId === undefined ? [] : [inspectLine(limit.receiptId)]),
+        ]),
+    ...refusedStartLines(refused),
+    ...handOffIncompleteLines(runId, handOffIncomplete),
+  ];
+  if (details.length === 0) return [];
+  const header =
+    limit === undefined && refused.length === 0
+      ? 'Its next stage may not have started:'
+      : 'Its next stage was refused:';
+  return [header, ...details.map(line => `  ${line}`)];
 }
 
 /** Each trigger file that does not read: the file, why, and the command that fixes it. */

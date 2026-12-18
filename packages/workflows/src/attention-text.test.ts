@@ -4,6 +4,7 @@ import {
   attentionItemWithoutRunLines,
   refusedStartLines,
   runAttentionLines,
+  runStopRecordLines,
   stopCause,
 } from './attention-text';
 import { attentionQueueItemSchema, limitFields } from './attention-queue-item';
@@ -484,4 +485,13 @@ describe('a start refused at its used limit', () => {
     expect(lines).toContain(granted);
     expect(plainRetry(lines)).toEqual([]);
   });
+});
+
+test("a run's stop record says a start may be missing when only a trigger file did not read", () => {
+  expect(runStopRecordLines(ID, {})).toEqual([]);
+  const lines = runStopRecordLines(ID, {
+    handOffIncomplete: [{ file: '.archon/triggers/land.yaml', reason: 'bad yaml', fix: 'fix it' }],
+  });
+  expect(lines[0]).toBe('Its next stage may not have started:');
+  expect(lines.slice(1).every(line => line.startsWith('  '))).toBe(true);
 });
