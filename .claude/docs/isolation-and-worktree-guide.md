@@ -123,7 +123,7 @@ Isolation failures carry a typed kind set where they are thrown; message text ne
 
 `classifyIsolationError(err)` turns the kind into the user message, for example `permission_denied`, `timeout`, `no_space`, `not_repository`, `docker_unreachable` and `runner_image_missing`. Kinds without a static message (`branch_exists`, `configured_branch_missing`, ...) show the error's own message, which names the branch or path.
 
-`isKnownIsolationError(err)` decides: any kind other than `unclassified` → produce the user message and block. An `unclassified` Git or Docker failure, or a programming error, is re-thrown as a crash with its original operation, stderr and exit code.
+Every failure gets a message; anything unclassified reads `Could not create isolated workspace (...)`. `createRegisteredWorktree` (`packages/core/src/workflows/registered-worktree.ts`) rethrows a provider failure with that message and keeps the original error, with its operation, stderr and exit code, on `cause`.
 
 ---
 
@@ -167,7 +167,7 @@ Same worktree always gets the same port (deterministic hash).
 `runScheduledCleanup()` runs on startup + every 6 hours:
 
 For each active environment:
-1. Filesystem gone → `removeEnvironment()`
+1. Filesystem gone → removed only when no live run or pending handoff holds it and a branch the environment created has no unpushed commits; a failed run's environment goes on to the merged and stale checks (`sweepMissingPath` in `packages/core/src/services/cleanup/scheduled-sweep.ts`)
 2. Merged (see "How cleanup decides a branch is merged") → remove (if no uncommitted changes, no workflow run can still claim it)
 3. Open PR, failed PR lookup, or unverifiable merge state → kept and reported
 4. Otherwise stale (14+ days, and the creating platform's policy does not retain workspaces) → remove (same checks)
