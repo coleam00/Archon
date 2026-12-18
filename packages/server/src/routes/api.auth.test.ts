@@ -3,6 +3,7 @@ import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-pat
 import { Hono, type Context } from 'hono';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, User } from '@archon/core';
+import type { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { SSEStreamingApi } from 'hono/streaming';
 import { WebAdapter } from '../adapters/web';
 import { MessagePersistence } from '../adapters/web/persistence';
@@ -57,8 +58,9 @@ mock.module('../auth', () => ({
 }));
 
 // --- Identity resolution ---
-const mockFindOrCreateUser = mock(
-  async (_platform: string, platformUserId: string, _displayName?: string): Promise<User> => ({
+// Typed from the owner, so the mock cannot drift from its signature.
+const mockFindOrCreateUser = mock<typeof findOrCreateUserByPlatformIdentity>(
+  async (_platform, platformUserId): Promise<User> => ({
     id: `user-from-${platformUserId}`,
     display_name: null,
     email: null,
