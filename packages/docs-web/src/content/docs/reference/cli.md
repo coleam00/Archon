@@ -4417,11 +4417,11 @@ archon operator whoami --as reviewer   # by: reviewer, byProof: declared, role: 
 
 ### `project list`
 
-`archon project list` lists every registered project in the install without collapsing duplicate remotes, and needs no server. An invalid stored checkout path makes the command fail; repair that path before listing projects. It is the operator operation `projectList`: `GET /api/project/list`, the chat tools and MCP's `operate_read` run the same one, and anyone may run it.
+`archon project list` lists every registered project in the install without collapsing duplicate remotes, and needs no server. Every row is listed as stored, and listing writes nothing. A row whose stored checkout path is not absolute (older versions could write one) is still listed and carries `problem`: what is wrong, and the [`project move`](#project-move) command that repairs it. The text output prints it after the table. It is the operator operation `projectList`: `GET /api/project/list`, the chat tools and MCP's `operate_read` run the same one, and anyone may run it.
 
 ```bash
 archon project list          # ID, KIND, NAME, KEY and PATH per project
-archon project list --json   # { "ok": true, "projects": [ { id, name, kind, key, path, baseBranch } ] }
+archon project list --json   # { "ok": true, "projects": [ { id, name, kind, key, path, baseBranch, problem? } ] }
 ```
 
 Each row is the one [`project add`](#project-add) returns. `id` and `name` are what every command that names a project takes; `key` is the project key, which the hold, attention and state commands take too. `path` is its checkout, and `baseBranch` the base branch [`project set`](#project-set) pinned, or null to follow the remote default. A refusal that names no registered project (`unknown_project`) points to this command. The list is read-only; register a project with [`project add`](#project-add), rename it with [`project rename`](#project-rename), move it with [`project move`](#project-move), change its base branch with [`project set`](#project-set), and remove it with [`project remove`](#project-remove).

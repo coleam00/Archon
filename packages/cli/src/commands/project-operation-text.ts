@@ -18,6 +18,8 @@ export const PROJECT_OPERATION_TEXT: {
         : [
             'ID\tKIND\tNAME\tKEY\tPATH',
             ...projects.map(p => `${p.id}\t${p.kind}\t${p.name}\t${p.key}\t${p.path}`),
+            // A row that cannot be used as stored is still listed; its repair follows the table.
+            ...projects.flatMap(p => (p.problem ? ['', p.problem] : [])),
           ].join('\n'),
   },
 };

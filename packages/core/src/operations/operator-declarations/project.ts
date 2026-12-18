@@ -11,7 +11,7 @@ export const projectDeclarations = declareOperations({
     http: {
       method: 'get',
       summary:
-        'Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch',
+        'Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch. A row whose stored path cannot be used is still listed and carries a problem naming its repair',
       failure: 'Failed to read the projects',
     },
   },

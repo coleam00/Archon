@@ -29,9 +29,23 @@ export class InvalidCodebaseDefaultCwdError extends Error {
   }
 }
 
+/**
+ * What is wrong with a stored `default_cwd`, or null when it is usable. Older versions could
+ * store a relative path; a reader that must keep going past such a row (listing) reports this,
+ * and one that needs the path throws it through `assertAbsoluteDefaultCwd`.
+ */
+export function defaultCwdProblem(
+  defaultCwd: string,
+  project: string
+): InvalidCodebaseDefaultCwdError | null {
+  return hostPath.isAbsolute(defaultCwd)
+    ? null
+    : new InvalidCodebaseDefaultCwdError(project, defaultCwd);
+}
+
 export function assertAbsoluteDefaultCwd(defaultCwd: string, project: string): void {
-  if (!hostPath.isAbsolute(defaultCwd))
-    throw new InvalidCodebaseDefaultCwdError(project, defaultCwd);
+  const problem = defaultCwdProblem(defaultCwd, project);
+  if (problem) throw problem;
 }
 
 type DefaultCwdPathApi = Pick<PlatformPath, 'normalize' | 'parse' | 'sep'>;

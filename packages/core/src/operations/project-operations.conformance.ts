@@ -82,6 +82,43 @@ export function projectConformance(host: ConformanceHost): void {
       expect(row.key).toStartWith('_folder/');
     });
 
+    test('a row older versions stored with a relative path is listed, marked with its repair, and not rewritten', async () => {
+      const [bad, good] = [await registered('folder'), await registered('folder')];
+      const { getDatabase } = await import('../db/connection');
+      const storedPath = async (): Promise<string | undefined> =>
+        (
+          await getDatabase().query<{ default_cwd: string }>(
+            'SELECT default_cwd FROM remote_agent_codebases WHERE id = $1',
+            [bad.id]
+          )
+        ).rows[0]?.default_cwd;
+      type Row = { id: string; problem?: string };
+      const list = async (): Promise<Row[]> => {
+        const listed = await call('projectList', {});
+        if (!listed.ok) throw new Error('the list was refused');
+        return (listed.result as { projects: Row[] }).projects;
+      };
+      await getDatabase().query(
+        'UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2',
+        ['projects/repo', bad.id]
+      );
+      try {
+        const rows = await list();
+        const problem = rows.find(row => row.id === bad.id)?.problem;
+        expect(problem).toContain(bad.name);
+        expect(problem).toContain('archon project move');
+        expect(rows.find(row => row.id === good.id)).not.toHaveProperty('problem');
+        expect(await storedPath()).toBe('projects/repo');
+      } finally {
+        // The move the problem names repairs the row, and later fixtures never meet it.
+        expect(await call('projectMove', { project: bad.id, path: bad.default_cwd })).toMatchObject(
+          { ok: true }
+        );
+      }
+      expect(await storedPath()).toBe(bad.default_cwd);
+      expect((await list()).find(row => row.id === bad.id)).not.toHaveProperty('problem');
+    });
+
     test('an unknown project is refused with the operation that lists the projects', async () => {
       const outcome = await call('projectRemove', { project: 'nowhere' });
       expect(outcome).toEqual(refused('unknown_project'));
