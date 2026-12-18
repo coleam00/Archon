@@ -776,9 +776,12 @@ run output; use the project working directory for changes that should pass throu
 overlay diff and write-back wait.
 
 On rootful Linux daemons, artifact files are initially owned by the container's root user.
-Archon attempts to restore host ownership when suspending or destroying the container.
-This is best-effort: failures are logged as `isolation.container_artifacts_chown_failed`
-and do not stop suspension or destruction. Older resumed runs whose metadata predates the
+When suspending or destroying the container, Archon asks the daemon who its writes land as
+and restores host ownership when that is not the host user. Docker Desktop and rootless
+daemons already write as the host user and get no `chown`. This is best-effort: a failed
+probe is logged as `isolation.container_artifacts_owner_probe_failed` and skips the
+hand-back, a failed `chown` is logged as `isolation.container_artifacts_chown_failed`, and
+neither stops suspension or destruction. Older resumed runs whose metadata predates the
 artifacts bind retain container-local artifact output;
 Archon logs `isolation.container_resume_without_artifacts_mount` when recreating them.
 
