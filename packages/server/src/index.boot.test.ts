@@ -96,7 +96,7 @@ mock.module('./chat-host/runtime', () => ({
 }));
 
 mock.module('@archon/paths/strip-cwd-env-boot', () => ({
-  cwdEnvStrip: { cwd: '', files: [], keys: [] },
+  cwdEnvStrip: { cwd: '', files: [], keys: [], installKeys: [] },
 }));
 // Only the loads are stubbed, so the boot reads no env file (the checkout's root `.env` holds
 // a developer's real credentials); the rest reads paths and files and stays real.

@@ -377,16 +377,16 @@ describe('an installed job across an upgrade', () => {
     }
   );
 
-  // The CLI booted as cli.ts boots it, started by this Bun's resolved path, installs the
-  // wake job through its real configuration. However the launch's PATH reads (a service
-  // PATH without the link, a cwd .env naming PATH that the boot strips, a home .env
-  // replacing it), the job records the same executable, then the absolute entry script.
-  // On a host whose bun is a Homebrew link, that executable is the link.
+  // The CLI booted as cli.ts boots it (its shebang runs `bun --no-env-file`), started by this
+  // Bun's resolved path, installs the wake job through its real configuration. However the
+  // launch's PATH reads (a service PATH without the link, a cwd .env naming PATH that the boot
+  // leaves to the inherited value, a home .env replacing it), the job records the same
+  // executable, then the absolute entry script. On a host whose bun is a Homebrew link, that
+  // executable is the link.
   itOnPosixHost.each([
     ['the inherited PATH', {}],
     ['a service PATH', { PATH: '/usr/bin:/bin' }],
-    // The boot strip deletes PATH, and a job refuses an empty PATH, so the home .env sets one.
-    ['a cwd .env naming PATH', { cwdEnv: 'PATH=/elsewhere\n', homeEnv: 'PATH=/usr/bin:/bin\n' }],
+    ['a cwd .env naming PATH', { cwdEnv: 'PATH=/elsewhere\n' }],
     ['a home .env replacing PATH', { homeEnv: 'PATH=/usr/bin:/bin\n' }],
   ])(
     'a source install started with %s records the stable bun and its entry script',
@@ -397,12 +397,15 @@ describe('an installed job across an upgrade', () => {
       if (launch.homeEnv) await writeFile(join(archonHome, '.env'), launch.homeEnv);
       const agents = await scratchDirectory();
       const fixture = resolve(import.meta.dir, 'fixtures', 'install-wake-schedule.ts');
-      const child = Bun.spawnSync([await realpath(process.execPath), fixture, agents], {
-        cwd,
-        env: { ...process.env, ARCHON_HOME: archonHome, PATH: launch.PATH ?? process.env.PATH },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
+      const child = Bun.spawnSync(
+        [await realpath(process.execPath), '--no-env-file', fixture, agents],
+        {
+          cwd,
+          env: { ...process.env, ARCHON_HOME: archonHome, PATH: launch.PATH ?? process.env.PATH },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      );
       expect(child.exitCode, child.stderr.toString()).toBe(0);
       const recorded = readMacosLaunchAgent(await readFile(child.stdout.toString().trim(), 'utf8'));
       expect(recorded?.programArguments).toEqual([
