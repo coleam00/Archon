@@ -160,6 +160,12 @@ export function limitCredentialLabel(credential: NodeCredential): string {
     : `the provider's own ${credential.vendor} login`;
 }
 
+/** A usage limit as a line names it: its provider, and the credential that ran out when recorded. */
+export function usageLimitName(limit: { provider: string; credential?: NodeCredential }): string {
+  const on = limit.credential === undefined ? '' : ` on ${limitCredentialLabel(limit.credential)}`;
+  return `${limit.provider} usage or rate limit${on}`;
+}
+
 const usageLimitItemSchema = z
   .object({
     kind: z.literal('usage_limit'),
@@ -262,7 +268,10 @@ const stoppedItemSchema = z
     }),
     /** The run's declared `returns.summary`, or null when it declares or gave none. */
     summary: z.string().nullable(),
-    /** Set when the start the run caused was refused: at its limit, or before launch. */
+    /**
+     * Set when the start the run caused was refused: at its limit, or before launch. `refused`
+     * also holds a refused restart of the run (binding `restart`).
+     */
     limit: stoppedLimitSchema.optional(),
     refused: z.array(storedStoppedRefusalSchema).optional(),
     /**
@@ -281,6 +290,11 @@ const stoppedItemSchema = z
     failed: failedRunSchema.optional(),
     /** Set when the run was cancelled or abandoned, which decides nothing about the item. */
     cancelled: z.literal(true).optional(),
+    /**
+     * Set when restarting the run (`runRestart`) is an action this stop offers: it failed with
+     * a known outcome, or a restart of it was refused (in `refused`), which a restart answers.
+     */
+    restartable: z.literal(true).optional(),
   })
   .meta({
     id: 'AttentionQueueStoppedItem',

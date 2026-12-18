@@ -106,7 +106,7 @@ export const homeBackupRefusalSchema = z.discriminatedUnion('code', [
     setBy: z.string(),
     setAt: z.string(),
   }),
-  /** Restore: runs go on in a process that holds the store: `live`, or `waiting` on a hold. */
+  /** Restore: the store records runs as `live`, or `waiting` on a hold. */
   z.object({
     code: z.literal('runs_live'),
     message: z.string(),

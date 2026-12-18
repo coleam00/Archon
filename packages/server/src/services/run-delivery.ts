@@ -14,14 +14,16 @@ import type { IPlatformAdapter } from '@archon/core';
 import { toPersistedMessageMetadata } from '@archon/core/types';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
-import { runResultMessage } from '@archon/core/workflows/run-result-message';
+import {
+  runResultMessage,
+  type ResultMessageStore,
+} from '@archon/core/workflows/run-result-message';
 import { runStartAnnouncement } from '@archon/core/workflows/run-start-announcement';
 import { createWorkerConversation } from '@archon/core/workflows/worker-conversation';
 import { createLogger } from '@archon/paths';
 import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { IWorkflowStore } from '@archon/workflows/store';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 
 const log = createLogger('run-delivery');
@@ -324,7 +326,7 @@ export interface Delivered {
  * ends; undefined when the run never reached delivery.
  */
 export async function deliverSettled(
-  store: Pick<IWorkflowStore, 'getWorkflowRunStatus'>,
+  store: ResultMessageStore,
   settled: Promise<WorkflowExecutionResult>,
   delivered: () => Delivered | undefined
 ): Promise<WorkflowExecutionResult> {

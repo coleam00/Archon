@@ -1,5 +1,6 @@
 // @archon-test-isolated
 /** Covers `handleMessage` in orchestrator-agent.ts; shared mocks live in `../test/orchestrator-agent-harness`. */
+import { shellWord } from '@archon/workflows/shell-word';
 import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
@@ -201,7 +202,9 @@ describe('provider cwd resolution', () => {
       });
 
       const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
-      expect(sent).toContain('archon project move --project "codebase-1" --path "<new-path>"');
+      expect(sent).toContain(
+        `archon project move --project codebase-1 --path ${shellWord('<new-path>')}`
+      );
     });
 
     test('writes no user row when it refuses, so none is left unpaired', async () => {
@@ -540,9 +543,9 @@ describe('typed chat tools', () => {
 
   test("a turn's operation tools act as the message's sender: an admin-only operation refuses a member", async () => {
     // Only the role lookup is set up: the table refuses before it reads the input or other deps.
-    const roleOf = mock(async () => 'member' as const);
+    const userOf = mock(async () => ({ role: 'member' as const, display_name: null, email: null }));
     await handleMessage(makePlatform(), 'conv-1', 'hold the install', {
-      operatorDeps: operatorDepsWith({ roleOf, nodeSessions: singleUserSessions }),
+      operatorDeps: operatorDepsWith({ userOf, nodeSessions: singleUserSessions }),
       actor: { kind: 'user', userId: 'member-1' },
     });
     const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
@@ -552,7 +555,7 @@ describe('typed chat tools', () => {
       ok: false,
       refusal: { code: 'not_permitted' },
     });
-    expect(roleOf).toHaveBeenCalledWith('member-1');
+    expect(userOf).toHaveBeenCalledWith('member-1');
   });
 
   test('a launch dispatches the typed prompt verbatim after the turn, and names its run to the caller', async () => {
@@ -946,7 +949,10 @@ describe("a member's turn credential", () => {
   const turnEnv = (): Record<string, string> | undefined =>
     (mockSendQuery.mock.calls.at(-1)?.[3] as { env?: Record<string, string> }).env;
   const memberInstall = (role: 'admin' | 'member'): OperatorDeps =>
-    operatorDepsWith({ nodeSessions: installSessions(true), roleOf: async () => role });
+    operatorDepsWith({
+      nodeSessions: installSessions(true),
+      userOf: async () => ({ role, display_name: null, email: null }),
+    });
 
   beforeEach(() => {
     mockGetOrCreateConversation.mockReset();

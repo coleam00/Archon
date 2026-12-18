@@ -40,7 +40,7 @@ import { join, resolve } from 'node:path';
 
 import {
   execFileAsync,
-  hasUncommittedChangesStrict,
+  readRemovalWork,
   readUncommittedWork,
   resolveBashPath,
   toBranchName,
@@ -215,6 +215,14 @@ describe('WorktreeProvider against real git', () => {
     taskBranch: { kind: 'new', branch: toBranchName(branch), fromBranch: toBranchName('main') },
   });
 
+  /** A task request on a new branch cut from the local main: with no remote, nothing is fetched. */
+  const newTaskAttempt = (): IsolationRequest => ({
+    ...request,
+    workflowType: 'task',
+    baseBranch: toBranchName('main'),
+    taskBranch: { kind: 'new', branch: toBranchName('new-task') },
+  });
+
   let templateRepo: string;
 
   beforeAll(async () => {
@@ -302,35 +310,30 @@ describe('WorktreeProvider against real git', () => {
     expect(env.id).toBe(env.workingPath);
   });
 
-  test('a failed add keeps changes git cannot see and the lock that claims them', async () => {
-    const remotePath = join(root, 'remote.git');
-    await git(root, 'init', '--bare', '-q', remotePath);
-    await git(repoPath, 'remote', 'add', 'origin', remotePath);
-    await git(repoPath, 'push', '-q', 'origin', 'main');
-    const attempt: IsolationRequest = {
-      ...request,
-      workflowType: 'task',
-      baseBranch: toBranchName('main'),
-      taskBranch: { kind: 'new', branch: toBranchName('new-task') },
-    };
+  test('a hook failure on a clean checkout rolls the add back', async () => {
+    const attempt = newTaskAttempt();
     const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
-    const marker = join(repoPath, '.git', 'hook-failed');
-    // A hook that fails on a clean checkout: the add is rolled back.
     await writeFile(
       join(repoPath, '.git', 'hooks', 'post-checkout'),
-      `#!/bin/sh\nif test ! -f "${marker}"; then touch "${marker}"; echo 'hook-failure already exists' >&2; exit 42; fi\n`,
+      "#!/bin/sh\necho 'hook-failure already exists' >&2\nexit 42\n",
       { mode: 0o755 }
     );
+
     await expect(provider.create(attempt)).rejects.toThrow('hook-failure already exists');
     expect(await registeredWorktrees()).toEqual([resolve(repoPath)]);
     expect(existsSync(path)).toBe(false);
+  });
 
-    // A hook that edits a file git was told to ignore, then fails: the edit stays.
+  test('a failed add keeps changes git cannot see and the lock that claims them', async () => {
+    const attempt = newTaskAttempt();
+    const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
+    // The hook edits a file git was told to ignore, then fails: the edit stays.
     await writeFile(
       join(repoPath, '.git', 'hooks', 'post-checkout'),
       '#!/bin/sh\ngit update-index --assume-unchanged README.md\nprintf hidden-work > README.md\necho hidden-hook-failure >&2\nexit 42\n',
       { mode: 0o755 }
     );
+
     await expect(provider.create(attempt)).rejects.toThrow('hidden-hook-failure');
     expect(await readFile(join(path, 'README.md'), 'utf-8')).toBe('hidden-work');
     expect(await registeredWorktrees()).toContain(resolve(path));
@@ -561,7 +564,7 @@ describe('WorktreeProvider against real git', () => {
         'untouched-copies'
       );
       await writeFile(copy, '{"real":2}\n');
-      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe('work');
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe('status');
     });
 
     test('a record that cannot be written fails the creation', async () => {
@@ -599,12 +602,14 @@ describe('WorktreeProvider against real git', () => {
       await writeFile(readme, 'valuable work');
       expect(await git(created.workingPath, 'status', '--porcelain')).toBe('');
 
-      await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
-        WorktreeUncommittedChangesError
-      );
-      await expect(
-        provider.destroy(created.workingPath, { ...options, removeUntouchedCopies: true })
-      ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
+      for (const removeUntouchedCopies of [false, true]) {
+        const error = await provider
+          .destroy(created.workingPath, { ...options, removeUntouchedCopies })
+          .catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(WorktreeUncommittedChangesError);
+        expect((error as WorktreeUncommittedChangesError).work).toBe('flagged_file');
+        expect((error as Error).message).toContain('git ls-files -v');
+      }
       expect(await readFile(readme, 'utf8')).toBe('valuable work');
       expect(await registeredWorktrees()).toContain(resolve(created.workingPath));
     });
@@ -633,7 +638,7 @@ describe('WorktreeProvider against real git', () => {
       };
       await writeFile(join(created.workingPath, 'new-file'), 'valuable work');
       await git(created.workingPath, 'config', 'status.showUntrackedFiles', 'no');
-      expect(await hasUncommittedChangesStrict(toWorktreePath(created.workingPath))).toBe(true);
+      expect(await readRemovalWork(toWorktreePath(created.workingPath))).toBe('status');
 
       await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
         WorktreeUncommittedChangesError

@@ -4,6 +4,7 @@ import {
   attentionItemWithoutRunLines,
   refusedStartLines,
   runAttentionLines,
+  runStopRecordLines,
   stopCause,
 } from './attention-text';
 import { attentionQueueItemSchema, limitFields } from './attention-queue-item';
@@ -14,6 +15,22 @@ const CHAT = {};
 const ID = 'run-1';
 
 const operatorPause = { requested: { by: null, via: 'cli', at: '2026-12-01T10:00:00.000Z' } };
+
+/** A run paused at a usage-limit wait on node `build`. */
+const limitedRun: RunAttentionInput = {
+  id: ID,
+  status: 'paused',
+  metadata: {
+    wait: {
+      owner: 'node',
+      nodeId: 'build',
+      kind: 'quota',
+      pauseId: 'pause-1',
+      waitingSince: '2026-12-01T10:00:00.000Z',
+      resumeAt: '2026-12-01T11:00:00.000Z',
+    },
+  },
+};
 
 describe('runAttentionLines', () => {
   test('a stall lists each call and the CLI-only next steps on every surface', () => {
@@ -75,22 +92,45 @@ describe('runAttentionLines', () => {
   });
 
   test('a usage-limit wait says when it retries, and how to retry sooner or stop', () => {
-    const run: RunAttentionInput = {
-      id: ID,
-      status: 'paused',
-      metadata: {
-        wait: {
-          owner: 'node',
-          nodeId: 'build',
-          kind: 'quota',
-          pauseId: 'pause-1',
-          waitingSince: '2026-12-01T10:00:00.000Z',
-          resumeAt: '2026-12-01T11:00:00.000Z',
-        },
-      },
-    };
+    const run = limitedRun;
     expect(runAttentionLines(CHAT, run)).toEqual([
       "Waiting out a provider usage or rate limit at 'build'; tries again by itself at 2026-12-01T11:00:00.000Z",
+      'Retry sooner: `archon workflow resume --run run-1`',
+      'Stop it: `archon workflow abandon --run run-1`',
+    ]);
+    // A failure that recorded a provider but no credential names the provider and offers no
+    // switch: a switch releases nothing it cannot name.
+    expect(runAttentionLines(CHAT, run, { provider: 'claude' })).toEqual([
+      "Waiting out the claude usage or rate limit at 'build'; tries again by itself at 2026-12-01T11:00:00.000Z",
+      'Retry sooner: `archon workflow resume --run run-1`',
+      'Stop it: `archon workflow abandon --run run-1`',
+    ]);
+  });
+
+  test('a usage-limit wait whose failure recorded a stored credential names it and the switch', () => {
+    const lines = runAttentionLines(CHAT, limitedRun, {
+      provider: 'claude',
+      credential: { vendor: 'anthropic', source: 'archon', name: 'work' },
+    });
+    expect(lines).toEqual([
+      "Waiting out the claude usage or rate limit on anthropic credential 'work' at 'build'; tries again by itself at 2026-12-01T11:00:00.000Z",
+      "credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name>`, or `archon credential use --vendor anthropic --name <name> --project <id|name|key>` for a project's default) sets another anthropic default; it goes again on the next wake pass",
+      'Retry sooner: `archon workflow resume --run run-1`',
+      'Stop it: `archon workflow abandon --run run-1`',
+    ]);
+  });
+
+  test("a usage-limit wait on the provider's own login says to store a credential before the switch", () => {
+    const lines = runAttentionLines(CHAT, limitedRun, {
+      provider: 'claude',
+      credential: { vendor: 'anthropic', source: 'native' },
+    });
+    expect(lines[0]).toContain("on the provider's own anthropic login at 'build'");
+    expect(lines[1]).toContain('archon ai key set anthropic --name <name>');
+    expect(lines[2]).toStartWith(
+      'credentialUse (on the CLI: `archon credential use --vendor anthropic'
+    );
+    expect(lines.slice(3)).toEqual([
       'Retry sooner: `archon workflow resume --run run-1`',
       'Stop it: `archon workflow abandon --run run-1`',
     ]);
@@ -231,6 +271,50 @@ describe('a stopped refusal with a reason a newer binary wrote', () => {
   });
 });
 
+describe('a stopped refusal whose inputs were refused while mapped', () => {
+  test('names the binding fix and the route that works, never a retry it cannot accept', () => {
+    const lines = refusedStartLines([
+      {
+        receiptId: 'r-1',
+        bindingId: 'b-1',
+        workflow: 'review',
+        reason: 'inputs_unmapped',
+        refusedAt: '2026-12-01T10:00:00.000Z',
+        binding: {
+          file: '.archon/triggers/review.yaml',
+          reason: 'it maps input pr from a field the event lacks',
+          fix: 'archon trigger remove b-1',
+        },
+      },
+    ]);
+    expect(lines.slice(1)).toEqual([
+      'its binding is .archon/triggers/review.yaml',
+      'fix: archon trigger remove b-1',
+      'archon trigger retry does not apply: it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)',
+      'see the refusal: archon trigger inspect r-1',
+    ]);
+  });
+});
+
+describe('a stopped wake refused while it mapped', () => {
+  test('names a start by hand, never a retry, a redelivery or a fire', () => {
+    const lines = refusedStartLines([
+      {
+        receiptId: 'r-1',
+        bindingId: 'b-1',
+        workflow: 'review',
+        reason: 'checkout_refused',
+        refusedAt: '2026-12-01T10:00:00.000Z',
+        route: { kind: 'wake' },
+        retryable: false,
+      },
+    ]);
+    expect(lines.slice(1, -1)).toEqual([
+      "archon trigger retry does not apply: it was refused while its wake carried the waiting run's inputs or checkout, so no start was recorded, and once its wait has closed no event meets it; start the stage by hand: `archon workflow run` on its item, with the inputs it requires",
+    ]);
+  });
+});
+
 describe('a failed run whose stop reason asks for a fix and a resume', () => {
   const base = { project: null, priority: false, revision: 1, labels: {}, pausedAt: null };
   const item = { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' };
@@ -322,10 +406,10 @@ test('a start a usage limit holds names the credential and the command that swit
     resetAt: '2026-12-16T18:00:00.000Z',
     heldBy: 'run-1',
   });
-  expect(lines[0]).toContain("claude's usage limit on anthropic credential 'work'");
+  expect(lines[0]).toContain("the claude usage or rate limit on anthropic credential 'work'");
   // The holding run can be in another project: the line itself gives the command to type.
   expect(lines[1]).toBe(
-    'credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name>`) sets another anthropic default; the next drain retries it'
+    "credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name>`, or `archon credential use --vendor anthropic --name <name> --project <id|name|key>` for a project's default) sets another anthropic default; the next drain retries it"
   );
 });
 
@@ -348,4 +432,111 @@ test("a start held by a limit on the provider's own login says to store a creden
   expect(lines[1]).toContain('archon ai key set anthropic --name <name>');
   expect(lines[1]).toContain('archon ai login anthropic --name <name>');
   expect(lines[2]).toContain('archon credential use --vendor anthropic --name <name>');
+});
+
+describe('a start refused at its used limit', () => {
+  const base = { project: null, priority: false, revision: 1, labels: {}, pausedAt: null };
+  const item = { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' };
+  const limit = {
+    name: 'rounds',
+    starts: 2,
+    granted: 0,
+    used: 2,
+    bindingId: 'b-1',
+    workflow: 'build',
+  };
+  const granted =
+    "one more start: an answer to an asks-settled binding that grants 'rounds', or an admin's archon trigger retry --receipt r-1 --binding b-1 --grant";
+  const plainRetry = (lines: string[]) =>
+    lines.filter(line => line.includes('archon trigger retry') && !line.includes('--grant'));
+
+  test('on its causing run, offers an answer or a granted retry, and no plain retry', () => {
+    const lines = attentionItemWithoutRunLines({
+      ...base,
+      kind: 'stopped',
+      ref: 'stopped:run-9',
+      item,
+      stoppedIn: { runId: 'run-9', workflow: 'plan', outcome: null },
+      summary: null,
+      limit: { ...limit, receiptId: 'r-1' },
+    });
+    expect(lines).toContain(granted);
+    expect(plainRetry(lines)).toEqual([]);
+  });
+
+  test('on its own item, offers the same', () => {
+    const lines = attentionItemWithoutRunLines({
+      ...base,
+      kind: 'refused_start',
+      ref: 'refused:r-1:b-1',
+      item,
+      start: {
+        receiptId: 'r-1',
+        bindingId: 'b-1',
+        hostId: null,
+        workflow: 'build',
+        itemKey: 'pr-7',
+        reason: 'start_limit',
+        limit,
+        reasonText: 'it reached its start limit',
+        retryable: true,
+      },
+    });
+    expect(lines).toContain(granted);
+    expect(plainRetry(lines)).toEqual([]);
+  });
+});
+
+test("a run's stop record says a start may be missing when only a trigger file did not read", () => {
+  expect(runStopRecordLines(ID, {})).toEqual([]);
+  const lines = runStopRecordLines(ID, {
+    handOffIncomplete: [{ file: '.archon/triggers/land.yaml', reason: 'bad yaml', fix: 'fix it' }],
+  });
+  expect(lines[0]).toBe('Its next stage may not have started:');
+  expect(lines.slice(1).every(line => line.startsWith('  '))).toBe(true);
+});
+
+describe('a start its source rejected, listed on its item', () => {
+  const linesFor = (
+    route?: Extract<AttentionQueueItem, { kind: 'refused_start' }>['start']['route']
+  ) =>
+    attentionItemWithoutRunLines({
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      kind: 'refused_start',
+      ref: 'refused:r-1:b-1',
+      item: { id: 'i-1', projectKey: 'acme/web', key: 'issue-7' },
+      start: {
+        receiptId: 'r-1',
+        bindingId: 'b-1',
+        hostId: null,
+        workflow: 'triage',
+        itemKey: 'issue-7',
+        reason: 'rejected_by_source',
+        problem: "Input 'title': missing",
+        ...(route === undefined ? {} : { route }),
+        reasonText: 'the event was rejected before a start was recorded',
+        retryable: false,
+      },
+    });
+
+  test("names the source's reason", () => {
+    expect(linesFor({ kind: 'redeliver', deliveryId: 'd-1' })[0]).toContain(
+      "the event was rejected before a start was recorded: Input 'title': missing"
+    );
+  });
+
+  test.each([
+    [{ kind: 'redeliver', deliveryId: 'd-1' } as const, 'or when delivery d-1 is redelivered'],
+    [{ kind: 'resend', messageId: 'm-1' } as const, 'or when message m-1 is resent'],
+    [{ kind: 'readd_label', label: 'triage' } as const, "or when label 'triage' is added again"],
+    [undefined, 'or when its source delivers the event again'],
+  ])('clears through its route %p, never a fire', (route, clears) => {
+    const lines = linesFor(route);
+    expect(lines).toContain(`${clears} and binding b-1 starts it`);
+    expect(lines.filter(line => line.includes('fires again'))).toEqual([]);
+  });
 });

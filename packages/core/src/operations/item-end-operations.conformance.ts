@@ -9,7 +9,11 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { refusedStartRef } from '@archon/workflows/attention-item-refs';
-import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import {
+  CONFORMANCE_OPERATOR,
+  type ConformanceHost,
+  type SurfaceOutcome,
+} from './operation.conformance';
 
 export function itemEndConformance(host: ConformanceHost): void {
   describe('item end operation', () => {
@@ -87,8 +91,7 @@ export function itemEndConformance(host: ConformanceHost): void {
     }
 
     test('an end by the operator unnamed holds and records the install operator', async () => {
-      const { installOperatorId } = await import('./operator-identity');
-      const by = { declared: installOperatorId(process.env) ?? 'operator' };
+      const by = { declared: CONFORMANCE_OPERATOR };
       const itemId = await failedStep('end-nobody');
       expect(
         await host.call('itemEnd', {

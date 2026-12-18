@@ -16,7 +16,7 @@ import {
 } from '@archon/core/operations/operator-operations';
 import { createOperatorToken } from '@archon/core/db/operator-tokens';
 import { offSurfaceCliText } from '@archon/core/orchestrator/operation-tools.test-fixture';
-import { installOperatorId } from '@archon/core/operations/operator-identity';
+import { installOperatorName } from '@archon/core/operations/operator-identity';
 import { registerOperationRoutes } from '../routes/api.operator-operations';
 import { registerApiGate } from '../routes/api-gate';
 import { operatorRoutes } from '../services/operator-routes';
@@ -232,9 +232,7 @@ export function mcpSurface(app: OpenAPIHono): OperationSurface<OperatorOperation
   let operator: Promise<string> | undefined;
   return {
     call: async (name, input) => {
-      operator ??= createOperatorToken(installOperatorId(process.env) ?? 'operator').then(
-        ({ token }) => token
-      );
+      operator ??= createOperatorToken(installOperatorName(process.env)).then(({ token }) => token);
       return send(await operator, name, input);
     },
     callNamed: async (declared, name, input) =>

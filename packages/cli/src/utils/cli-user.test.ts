@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { installOperatorId } from '@archon/core/operations/operator-identity';
+import { installOperatorId, installOperatorName } from '@archon/core/operations/operator-identity';
 import { requireCliUserId } from './cli-user';
 
 describe('installOperatorId', () => {
@@ -9,6 +9,12 @@ describe('installOperatorId', () => {
     );
     expect(installOperatorId({ USER: 'user', USERNAME: 'name' })).toBe('user');
     expect(installOperatorId({ USERNAME: 'name' })).toBe('name');
+  });
+
+  test('installOperatorName falls back to operator when no identity is set', () => {
+    expect(installOperatorName({ ARCHON_USER_ID: 'explicit', USER: 'user' })).toBe('explicit');
+    expect(installOperatorName({})).toBe('operator');
+    expect(installOperatorName({ ARCHON_USER_ID: ' ', USER: '', USERNAME: ' ' })).toBe('operator');
   });
 });
 

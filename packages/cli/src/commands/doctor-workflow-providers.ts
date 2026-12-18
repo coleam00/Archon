@@ -114,7 +114,7 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
   }
   let discovered: Discovered;
   try {
-    discovered = await discoverWorkflowsWithConfig(cwd, async () => config, providerRegistry);
+    discovered = await discoverWorkflowsWithConfig(cwd, async () => config);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {

@@ -15,6 +15,8 @@ import {
 import { runStopReasonSchema, type RunStopReason } from './run-terminal-reason';
 import { workflowSourceSchema } from './workflow';
 import { fileSettingRefusalSchema } from './pack-settings';
+import { checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
+import { recordedRouteSchema } from './refusal-route';
 
 /**
  * Keys the sub-run machinery writes into a child run's untyped `metadata` JSONB, and the
@@ -228,13 +230,12 @@ export function readAsksResult(metadata: Record<string, unknown>): JsonValue | u
  * the run caused is still unprepared or queued. `summary` is the declared `returns.summary` value,
  * or null. Older binaries read metadata as an open record and ignore the key.
  *
- * Admission also sets it, with `limit`, on the completed run whose end or settled asks
- * caused a start it refused at the start's limit (see `stoppedLimitSchema`): that start
- * was the item's next step, so nothing follows the run either. An older binary reads that
- * stop without its limit. Preparation sets it the same way, with `refused`, when it rejects
- * such a start before launch (see `storedStoppedRefusalSchema`). The completing write sets
- * `handOffIncomplete` when a trigger file that may bind the run's end did not read; it then
- * records the stop unless the run ended its item, so the item shows until its next step.
+ * Admission also sets it, with `limit`, on the run that caused a start it refused at the
+ * start's limit (see `stoppedLimitSchema`), and preparation with `refused` for one it rejects
+ * before launch (see `storedStoppedRefusalSchema`): a completed, cancelled or failed step
+ * (`refusalStopRun`), whose next step that was. An older binary reads it without its limit.
+ * The completing write sets `handOffIncomplete` when a trigger file that may bind the run's
+ * end did not read; it then records the stop unless the run ended its item.
  */
 export const ITEM_STOPPED_METADATA_KEY = 'item_stopped';
 
@@ -303,6 +304,13 @@ export const triggerFileReportSchema = z.object({
 export type TriggerFileReport = z.infer<typeof triggerFileReportSchema>;
 
 /**
+ * The file that made a start and the command that fixes it: a refusal of that start reports
+ * this file and never another.
+ */
+export const bindingSourceSchema = triggerFileReportSchema.omit({ reason: true });
+export type BindingSource = z.infer<typeof bindingSourceSchema>;
+
+/**
  * A binding a run's end or settled asks refused at the hand-off: the workflow it would have
  * started and why, carried on the evaluated binding for the stop on that run. Not stored.
  */
@@ -311,12 +319,16 @@ export const handoffRefusalSchema = z.object({
   reason: startRefusalReasonSchema,
   /** Set when the binding itself cannot start, such as one reading an undeclared input. */
   binding: triggerFileReportSchema.optional(),
+  /** Set for a wake refused while it mapped: what moves it on (`recordedRouteSchema`). */
+  route: recordedRouteSchema.optional(),
 });
 
 /**
  * A start refused before launch: its receipt and binding (`archon trigger inspect`), the
- * workflow it was for, why, and when. `fileSetting` is set with `file_setting_missing`;
- * `binding` when the binding itself cannot start, naming its file, why and the fix.
+ * workflow it was for, why, and when, with the detail its binding row records: `fileSetting`
+ * with `file_setting_missing`, `checkoutHeld` with a held checkout, `problem` for what failed,
+ * `binding` when the binding itself cannot start, `route` as its binding row records it, and
+ * `retryable`: `refusedStartRetryable` on what that row stores (none from older binaries).
  */
 export const storedStoppedRefusalSchema = z.object({
   receiptId: z.string(),
@@ -325,11 +337,23 @@ export const storedStoppedRefusalSchema = z.object({
   reason: storedRefusalReasonSchema,
   refusedAt: z.string(),
   fileSetting: fileSettingRefusalSchema.optional(),
+  checkoutHeld: checkoutHeldSchema.optional(),
+  problem: z.string().optional(),
   binding: triggerFileReportSchema.optional(),
+  route: recordedRouteSchema.optional(),
+  retryable: z.boolean().optional(),
 });
 export type StoredStoppedRefusal = z.infer<typeof storedStoppedRefusalSchema>;
-/** A refused start as a writer records it: only with a reason this binary knows. */
-export type StoppedRefusal = StoredStoppedRefusal & { reason: StartRefusalReason };
+// As a newer binary may have written it: a checkout wait or route this one does not know reads as absent.
+const readableStoppedRefusalSchema = storedStoppedRefusalSchema.extend({
+  checkoutHeld: storedCheckoutHeldSchema.optional(),
+  route: recordedRouteSchema.optional().catch(undefined),
+});
+/** A refused start as a writer records it: with a reason this binary knows, and `retryable`. */
+export type StoppedRefusal = StoredStoppedRefusal & {
+  reason: StartRefusalReason;
+  retryable: boolean;
+};
 
 /** A recorded stop: why the run stopped its item, and the starts its end caused that were refused. */
 export interface ItemStopped {
@@ -353,14 +377,14 @@ export function itemStoppedMetadata(
   return { [ITEM_STOPPED_METADATA_KEY]: { summary: line === '' ? null : line, ...refusals } };
 }
 
-/** The stop a completed run recorded, or undefined when it stopped nothing. */
+/** The stop a run recorded, or undefined when it recorded none. */
 export function readItemStopped(metadata: Record<string, unknown>): ItemStopped | undefined {
   const value = metadata[ITEM_STOPPED_METADATA_KEY];
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const { summary, limit, refused, handOffIncomplete } = value as Record<string, unknown>;
   // A key a newer binary adds, and an entry that does not read, is dropped; a new reason is kept.
   const readLimit = stoppedLimitSchema.safeParse(limit);
-  const readRefused = readEntries(refused, storedStoppedRefusalSchema);
+  const readRefused = readEntries(refused, readableStoppedRefusalSchema);
   const readUnread = readEntries(handOffIncomplete, triggerFileReportSchema);
   return {
     summary: typeof summary === 'string' ? summary : null,

@@ -57,7 +57,7 @@ function deps(
   storeKind: 'sqlite' | 'postgresql' | 'files' = 'sqlite'
 ): HomeBackupDeps & PermissionDeps {
   return {
-    roleOf: async () => undefined,
+    userOf: async () => null,
     install: {
       engineVersion: '9.9.9',
       storeKind: async () => storeKind,

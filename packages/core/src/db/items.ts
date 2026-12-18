@@ -143,7 +143,7 @@ export async function getItemRuns(
   return {
     item: itemOf(row),
     runs,
-    descendantIds: await descendantRunIds(row.id),
+    descendantIds: await descendantRunIds(pool.query.bind(pool), row.id),
   };
 }
 
@@ -154,8 +154,8 @@ export async function getItemRuns(
  * `parent_run_id` is written only when a run is created, naming a run that already exists,
  * so the walk cannot cycle.
  */
-async function descendantRunIds(itemId: string): Promise<string[]> {
-  const found = await pool.query<{ id: string }>(
+export async function descendantRunIds(query: TransactionQuery, itemId: string): Promise<string[]> {
+  const found = await query<{ id: string }>(
     `WITH RECURSIVE tree(id) AS (
        SELECT c.id FROM remote_agent_workflow_runs c
         WHERE c.parent_run_id IN (SELECT r.id FROM remote_agent_workflow_runs r WHERE r.item_id = $1)

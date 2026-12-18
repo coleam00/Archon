@@ -1,7 +1,6 @@
 // @archon-test-isolated
 import { splitAttentionRead } from './schemas/attention-degraded';
 import { makeDeps, makePlatform } from './child-runs/test-utils';
-import { providerRegistry } from '@archon/providers';
 import { afterEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -84,7 +83,6 @@ nodes:
   );
   const discover = async (name: string) => {
     const found = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = found.workflows.find(w => w.workflow.name === name);

@@ -1,5 +1,5 @@
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
-import type { CommandResult } from '../../types';
+import type { CommandReply } from '../../types';
 
 /**
  * A chat command that once performed an operator operation: operated runs or worktrees, or
@@ -85,7 +85,7 @@ export function removedCommandReply(
   typed: string,
   removed: RemovedCommand,
   conversationId: string
-): CommandResult {
+): CommandReply {
   return {
     success: false,
     message: [

@@ -130,7 +130,6 @@ for (const scenario of [
       deps
     );
     const discovered = await discoverWorkflows(repo, {
-      providers: deps.providers,
       loadDefaults: false,
     });
     const parent = discovered.workflows.find(w => w.workflow.name === 'parent')?.workflow;

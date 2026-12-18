@@ -220,7 +220,7 @@ export async function readPackGraph(
 ): Promise<PackGraph> {
   const source = options.workflowSource ?? cwd;
   const discovered = await (deps.discover?.(source) ??
-    discoverWorkflowsWithConfig(source, deps.loadConfig, deps.providers));
+    discoverWorkflowsWithConfig(source, deps.loadConfig));
   const workflows = packWorkflows(discovered, packKey, source);
   const stages = workflows.map(entry => entry.workflow);
   const declared = nearestPackBindings(workflows);

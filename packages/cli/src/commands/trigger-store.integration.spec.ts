@@ -483,6 +483,7 @@ test('trigger list shows a refused binding with its forge refusal and omits the 
       refusal: null,
       // A fire records its start, so a retry can start it again.
       retry: `archon trigger retry --receipt ${accepted.receipt.id} --binding refused`,
+      retriedBy: null,
     },
   ]);
 });
@@ -534,6 +535,7 @@ test('trigger list shows the typed refusal a database store recorded beside its 
         forgeRefusal: null,
         refusal: { reason: 'no_default_provider' },
         retry: `archon trigger retry --receipt ${accepted.receipt.id} --binding refused`,
+        retriedBy: null,
       },
     ]);
   } finally {

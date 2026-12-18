@@ -91,6 +91,8 @@ function evaluateBinding(
   const { selector, inputMapping, item, wake, checkout, ...intent } = binding;
   // The item is mapped first, so a refusal past it says which item it was for.
   const itemKey = item ? mappedItemKey(item, readForgeEventField(event, item.field)) : undefined;
+  // The binding as configured, no event input: a rejection keeps it to name and place it.
+  const template = resourceStartBindingIntentSchema.parse({ ...intent, bindingRevision });
   const skipped = (status: EvaluatedBinding['status'], reason: string) => ({
     skipped: {
       bindingId: binding.bindingId,
@@ -98,6 +100,7 @@ function evaluateBinding(
       status,
       reason,
       ...(itemKey?.ok === true ? { itemKey: itemKey.key } : {}),
+      ...(status === 'rejected' ? { intent: template } : {}),
     },
   });
   if (!matchForgeEvent(selector, event)) return skipped('unmatched', 'selector_did_not_match');
@@ -115,8 +118,7 @@ function evaluateBinding(
     (inputMapping[name]?.source === 'field' ? eventInputs : literalInputs)[name] = value;
   return {
     start: resourceStartBindingIntentSchema.parse({
-      ...intent,
-      bindingRevision,
+      ...template,
       launch: { ...binding.launch, inputs: { ...binding.launch.inputs, ...literalInputs } },
       eventInputs,
       ...(itemKey ? { itemKey: itemKey.key } : {}),

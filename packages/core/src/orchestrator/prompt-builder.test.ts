@@ -613,4 +613,37 @@ describe('formatPausedGateSection', () => {
     expect(section).toContain('archon workflow abandon --run run-abc');
     expect(section).not.toContain('--choose');
   });
+
+  const quotaWait = {
+    wait: {
+      owner: 'node',
+      nodeId: 'implement',
+      kind: 'quota',
+      pauseId: 'limit-1',
+      waitingSince: '2026-08-28T10:00:00.000Z',
+      resumeAt: '2026-08-28T12:00:00.000Z',
+    },
+  };
+
+  test("a usage limit on the provider's own login gives the store step, the switch, resume and abandon", () => {
+    const section = formatPausedGateSection({
+      ...pausedRun(quotaWait),
+      limit: { provider: 'claude', credential: { vendor: 'anthropic', source: 'native' } },
+    });
+
+    expect(section).toContain("on the provider's own anthropic login at 'implement'");
+    expect(section).toContain('archon ai key set anthropic --name <name>');
+    expect(section).toContain('archon credential use --vendor anthropic --name <name>');
+    expect(section).toContain('archon workflow resume --run run-abc');
+    expect(section).toContain('archon workflow abandon --run run-abc');
+  });
+
+  test('a usage limit whose failure recorded no credential offers no switch', () => {
+    const section = formatPausedGateSection(pausedRun(quotaWait));
+
+    expect(section).toContain('2026-08-28T12:00:00.000Z');
+    expect(section).not.toContain('archon credential use');
+    expect(section).toContain('archon workflow resume --run run-abc');
+    expect(section).toContain('archon workflow abandon --run run-abc');
+  });
 });

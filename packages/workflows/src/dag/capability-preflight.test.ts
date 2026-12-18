@@ -838,7 +838,7 @@ describe('a run is refused before any node when a composed fan-out body cannot r
       sessionResume: false,
       sessionFork: false,
     });
-    const catalog = await discoverWorkflows(cwd, { providers: registry, loadDefaults: false });
+    const catalog = await discoverWorkflows(cwd, { loadDefaults: false });
     const parent = catalog.workflows.find(entry => entry.workflow.name === 'parent');
     if (!parent) throw new Error(`parent not discovered: ${JSON.stringify(catalog.errors)}`);
     const store = createMockStore();

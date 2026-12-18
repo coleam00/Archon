@@ -23,7 +23,13 @@ import type { BackupHomeResult, BackupRefusal } from '@archon/core/operations/ho
 import type { OperationOutcome } from '@archon/core/operations/operation';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import type { Release } from '../utils/github-release';
-import { defaultWakeIntervalSeconds, wakeJobPassesOn, type WakeJob } from './wake-schedule';
+import {
+  describeWakeJobHealth,
+  wakeJobInstallArgs,
+  wakeJobPassesOn,
+  wakeJobRepair,
+  type WakeJob,
+} from './wake-schedule';
 import { CheckoutMove } from './update-checkout';
 import { HOMEBREW_FORMULA, HomebrewMove, type HomebrewInstall } from './update-homebrew';
 import {
@@ -354,17 +360,21 @@ class Update {
         'the install uses PostgreSQL, which the update does not back up: take a backup with pg_dump or your provider, then run again with --database-backed-up'
       );
     this.wake = await deps.wakeJob();
-    if (this.wake.installed && !this.wake.registered)
-      this.steps.fail(
-        'preflight',
-        `the wake job is installed but the scheduler has not loaded it (${this.wake.path}), so nothing would run it on the new code: remove it, or load it with:\n\n${showOperation([move.command(['workflow', 'wake', 'schedule', 'install'], this.cwd)])}\n\nthen run the update again`
+    // A job the scheduler cannot run would never restart on the new code: refuse it here,
+    // with the repair `wake schedule status` gives, rather than hold and wait it out.
+    const unhealthy =
+      this.wake.installed &&
+      describeWakeJobHealth(
+        this.wake,
+        steps => `\n\n${showOperation(steps.map(args => move.command(args, this.cwd)))}\n\n`
       );
+    if (unhealthy) this.steps.fail('preflight', `${unhealthy}then run the update again`);
     // The job belongs to the home, so another copy of archon sharing it can own it; its
     // restart would not run the code this update installs.
     if (this.wake.installed && this.wake.installation !== deps.installation())
       this.steps.fail(
         'preflight',
-        `the wake job of this home runs ${this.wake.installation ?? `a command that does not resolve (${this.wake.path})`}, not the archon this update replaces (${deps.installation() ?? 'unknown'}), so its restart would not run the new code: install it from this archon with:\n\n${showOperation([move.command(['workflow', 'wake', 'schedule', 'remove'], this.cwd), move.command(['workflow', 'wake', 'schedule', 'install'], this.cwd)])}\n\nthen run the update again`
+        `the wake job of this home runs ${this.wake.installation ?? `a command that does not resolve (${this.wake.path})`}, not the archon this update replaces (${deps.installation() ?? 'unknown'}), so its restart would not run the new code: install it from this archon with:\n\n${showOperation(wakeJobRepair(this.wake).map(args => move.command(args, this.cwd)))}\n\nthen run the update again`
       );
     this.sources = await this.readSources();
     await move.ready();
@@ -577,13 +587,13 @@ class Update {
   /**
    * The new code's `wake schedule install`, when the installed definition has no launch key:
    * an earlier version installed it, its watch can never write the job's record, and only the
-   * new code knows how to add the key. Its own interval, so the schedule does not change.
+   * new code knows how to add the key. Its own interval, so the schedule does not change, or
+   * none when it is unreadable, so the new code's default applies.
    */
   private wakeDefinitionArgs(): string[] | undefined {
     const { wake } = this;
     if (!wake.installed || wake.key !== undefined) return undefined;
-    const interval = wake.intervalSeconds ?? defaultWakeIntervalSeconds();
-    return ['workflow', 'wake', 'schedule', 'install', '--interval', String(interval)];
+    return wakeJobInstallArgs(wake);
   }
 
   /**

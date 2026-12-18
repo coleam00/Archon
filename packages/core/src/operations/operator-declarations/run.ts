@@ -378,7 +378,7 @@ export const runDeclarations = declareOperations({
           kind: 'integer',
           value: '<n>',
           description:
-            'Delete ended runs started more than <n> days ago, with their files, and state revisions older than that (default: 7)',
+            'Delete runs that ended more than <n> days ago, with their files, and state revisions older than that (default: 7)',
         },
         yes: YES,
       },

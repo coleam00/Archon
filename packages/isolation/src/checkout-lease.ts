@@ -7,11 +7,8 @@
  * this read as a fallback for ever. The removal claim on the registration is the one
  * stored state.
  */
-import {
-  checkoutRelease,
-  type CheckoutHeld,
-  type HandoffWait,
-} from '@archon/workflows/schemas/binding-refusal';
+import { checkoutRelease } from '@archon/workflows/schemas/binding-refusal';
+import type { CheckoutHeld, HandoffWait } from '@archon/workflows/schemas/checkout-held';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { IIsolationStore } from './store';
 import { sameWorktreeRegistration, WorktreeRegistrationChangedError } from './types';

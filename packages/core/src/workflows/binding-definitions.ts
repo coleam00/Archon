@@ -78,12 +78,7 @@ async function captureSource(
       const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
       return {
         source,
-        discovered: await discoverWorkflowsWithConfig(
-          cwd,
-          host.deps.loadConfig,
-          host.deps.providers,
-          source.roots
-        ),
+        discovered: await discoverWorkflowsWithConfig(cwd, host.deps.loadConfig, source.roots),
       };
     } catch (error) {
       await disposeWorkflowSource({ captureRoot: source.anchor.root });

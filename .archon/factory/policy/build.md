@@ -1,4 +1,4 @@
-Hold the code of a change to this project's own documents: `.archon/engineering.md` and `.archon/architecture.md`.
+Hold the code of a change to this project's own documents: `.archon/direction.md` for where the product is going, and `.archon/engineering.md` and `.archon/architecture.md` for how it is built. When doing what the item asks would go against `.archon/direction.md`, stop and say so in your result instead of building around it.
 
 Anything that runs Archon itself (the CLI, a server, a test that opens a database) uses a scratch home: set `ARCHON_HOME` to a new empty directory first, and remove it afterwards. Archon migrates a database when it opens one, so running this checkout against the real home changes the operator's live database.
 
