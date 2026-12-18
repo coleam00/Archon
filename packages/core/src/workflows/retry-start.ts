@@ -21,7 +21,6 @@ import {
   type StartGrant,
 } from '@archon/workflows/schemas/start-grant';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
-import { refusalRouteLine } from '@archon/workflows/attention-text';
 import { retryCommand } from '@archon/workflows/trigger-commands';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowHost } from './host-store';
@@ -37,7 +36,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import {
   refusalRedelivers,
-  refusalRoute,
+  refusalRouteLine,
   refusedStartRetryable,
 } from '@archon/workflows/schemas/binding-refusal';
 import { askingCheckoutNow, recordedCheckout } from './asks-settled';
@@ -231,7 +230,7 @@ function noStartRecorded(
   { bindingId, error, refusal }: Pick<StartBindingInspection, 'bindingId' | 'error' | 'refusal'>
 ): string {
   const said = error === null ? '' : ` (${error})`;
-  return `Binding ${bindingId} of receipt ${receiptId} recorded no start to retry${said}: ${refusalRouteLine(refusalRoute(refusal))}.`;
+  return `Binding ${bindingId} of receipt ${receiptId} recorded no start to retry${said}: ${refusalRouteLine(refusal)}.`;
 }
 
 /**

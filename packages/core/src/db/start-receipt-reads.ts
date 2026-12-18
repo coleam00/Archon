@@ -19,6 +19,7 @@ import {
   checkoutHandoffSchema,
   checkoutPrSchema,
   forgeRefusalSchema,
+  resourceStartRequestStatusSchema,
   sourceReceiptInputSchema,
   type ForgeRefusal,
 } from '@archon/workflows/schemas/resource-start';
@@ -122,13 +123,8 @@ function readForgeRefusal(stored: unknown): ForgeRefusal | null {
 }
 
 function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
-  const requestStatus =
-    row.request_status === 'queued' ||
-    row.request_status === 'admitted' ||
-    row.request_status === 'skipped' ||
-    row.request_status === 'withdrawn'
-      ? row.request_status
-      : null;
+  // Null when the join found no request, or one with a status this binary does not know.
+  const requestStatus = resourceStartRequestStatusSchema.safeParse(row.request_status).data ?? null;
   let requestDisposition: ResourceStartDisposition | null = null;
   if (
     typeof row.request_id === 'string' &&
@@ -160,6 +156,7 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
     intent: row.intent == null ? null : readStoredIntent(row),
     requestStatus,
     disposition: requestDisposition,
+    retriedBy: typeof row.retried_by === 'string' ? row.retried_by : null,
     ...refusalOf(row.refusal),
   };
 }
@@ -171,8 +168,20 @@ function refusalOf(stored: unknown): Pick<StartBindingInspection, 'refusal'> {
   return refusal.success ? { refusal: refusal.data } : {};
 }
 
+/**
+ * The receipt that retries binding `b`'s refusal: one whose `retries` names `b`'s receipt and
+ * which carries `b`'s binding. The retry's once-key admits at most one. One text for the
+ * receipt reads (`retriedBy`) and the refused-start listing, which lists a retried refusal as
+ * its retry.
+ */
+export const retryingReceiptSql = `SELECT CAST(rr.id AS TEXT) FROM remote_agent_start_receipts rr
+                          JOIN remote_agent_start_receipt_bindings rb ON rb.receipt_id = rr.id
+                         WHERE rr.retries_receipt_id = b.receipt_id
+                           AND rb.binding_id = b.binding_id`;
+
 export const receiptBindingsSql = `SELECT b.*, r.id AS request_id, r.status AS request_status,
-            r.blocker_run_id AS request_blocker_id, r.blocker_kind AS request_blocker_kind
+            r.blocker_run_id AS request_blocker_id, r.blocker_kind AS request_blocker_kind,
+            (${retryingReceiptSql} LIMIT 1) AS retried_by
        FROM remote_agent_start_receipt_bindings b
        LEFT JOIN remote_agent_resource_start_requests r
          ON r.receipt_id = b.receipt_id AND r.binding_id = b.binding_id
@@ -251,9 +260,9 @@ export async function listPendingStartBindings(options: {
   const receiptIds = options.receiptIds;
   if (receiptIds?.length === 0) return [];
   const params: unknown[] = [options.hostId, options.limit ?? 100];
-  const receiptFilter = receiptIds ? ` AND receipt_id IN (${sqlInList(params, receiptIds)})` : '';
+  const receiptFilter = receiptIds ? ` AND b.receipt_id IN (${sqlInList(params, receiptIds)})` : '';
   const result = await getDatabase().query<Record<string, unknown>>(
-    `SELECT * FROM remote_agent_start_receipt_bindings WHERE host_id = $1 AND preparation_status IN ('pending','failed')${receiptFilter} ORDER BY created_at, binding_id LIMIT $2`,
+    `SELECT b.*, (${retryingReceiptSql} LIMIT 1) AS retried_by FROM remote_agent_start_receipt_bindings b WHERE b.host_id = $1 AND b.preparation_status IN ('pending','failed')${receiptFilter} ORDER BY b.created_at, b.binding_id LIMIT $2`,
     params
   );
   return result.rows.map(inspectBinding);

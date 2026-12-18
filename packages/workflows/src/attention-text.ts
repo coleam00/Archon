@@ -29,8 +29,7 @@ import {
   type BindingRefusal,
   type BindingRefusalReason,
   refusalRecordsStart,
-  type RefusalRoute,
-  refusalRoute,
+  refusalRouteLine,
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import type { FileSettingRefusal } from './schemas/pack-settings';
@@ -173,18 +172,30 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
 
 /**
  * What starts refused before launch say, wherever they show: the causing stage's own output,
- * `workflow get`, the item read and attention. Each names its receipt for `trigger inspect`.
+ * `workflow get`, the item read and attention. Each names its receipt for `trigger inspect`
+ * and what moves it on (`retryOrRouteLine`); a restart's stop offers the restart.
  */
 export function refusedStartLines(refused: readonly StoredStoppedRefusal[]): string[] {
   return refused.flatMap(start => [
     `${isRestart(start) ? `the restart of ${start.workflow}` : `the start of ${start.workflow} (binding ${start.bindingId})`} was refused before launch at ${start.refusedAt}: ${bindingRefusalText(start)}`,
     ...refusalFixLines(start),
-    // Inputs refused while mapped recorded no start; a restart's stop offers the restart.
-    ...(refusalRecordsStart(start.reason) && !isRestart(start)
-      ? [retryLine(start.receiptId, start.bindingId, start)]
-      : []),
+    ...(isRestart(start) ? [] : [retryOrRouteLine(start, refusalRecordsStart(start.reason))]),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
+}
+
+/**
+ * What moves a refused start on, on a stop and in the refused-start listing: the retry when
+ * `archon trigger retry` accepts it, else the route that works. Whether its trigger file
+ * changed since is the retry's to check, so the offer names that condition (`retryLine`).
+ */
+function retryOrRouteLine(
+  start: Parameters<typeof refusalRouteLine>[0] & { receiptId: string; bindingId: string },
+  retryable: boolean
+): string {
+  return retryable
+    ? retryLine(start.receiptId, start.bindingId, start)
+    : `archon trigger retry does not apply: ${refusalRouteLine(start)}`;
 }
 
 /** The restart that answers a refused restart, on its stop or its own entry. */
@@ -193,30 +204,6 @@ const restartAgainLine = (runId: string): string =>
 
 /** Whether a refused start on a stop is a restart of its run (`archon workflow restart`). */
 const isRestart = (start: { bindingId: string }) => start.bindingId === RESTART_BINDING_ID;
-
-/**
- * What starts a refused start again when `archon trigger retry` cannot (`refusalRoute`): one
- * text for attention and the retry's refusal. A source's route names only what works: the
- * event delivered again, never a fire, which reads no source's binding. The refusal it follows
- * names what to fix: a binding's mapping, or the project or open waits its wake resolves in.
- */
-export function refusalRouteLine(route: RefusalRoute): string {
-  // A process reads the sources file once, when it starts.
-  const mapped =
-    "it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names, where a change to the sources file applies once the process that loads it restarts: the Archon server, or the wake watcher for an observed label (on the CLI: `archon serve` or `archon workflow wake --watch`); then";
-  switch (route.kind) {
-    case 'redeliver':
-      return `${mapped} redeliver delivery ${route.deliveryId} from the GitHub webhook's Recent Deliveries, which maps it for this binding again`;
-    case 'resend':
-      return `${mapped} resend message ${route.messageId} from its sender, which maps it for this binding again`;
-    case 'readd_label':
-      return `${mapped} remove label '${route.label}' and add it again: each add is its own event`;
-    case 'source':
-      return `${mapped} let its source deliver the event again`;
-    case 'cause':
-      return 'it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)';
-  }
-}
 
 /**
  * Who held the checkout a start was refused, as it stood then, and how to release it: one text
@@ -679,12 +666,7 @@ function refusedStartItemLines(
   const { causedBy } = item.start;
   if (causedBy !== undefined)
     lines.push(`caused by the end of run ${causedBy.runId} (${causedBy.workflow})`);
-  lines.push(
-    ...refusalFixLines(item.start),
-    item.start.retryable
-      ? retryLine(receiptId, bindingId, item.start)
-      : `archon trigger retry does not apply: ${refusalRouteLine(refusalRoute(item.start))}`
-  );
+  lines.push(...refusalFixLines(item.start), retryOrRouteLine(item.start, item.start.retryable));
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding starting
   // one there. The causing run's own stop is that run's, and closing it clears nothing.
   if (limit === undefined)

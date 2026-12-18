@@ -118,6 +118,26 @@ export function refusedStartRetryable<T>(
 }
 
 /**
+ * Whether a receipt's binding is offered `archon trigger retry`: it was refused, recorded its
+ * start (`refusedStartRetryable`), and no retry has taken it on yet (`retriedBy`). A retried
+ * refusal is offered through its retry, as the attention listing lists it; retrying it again
+ * only replays that retry. Every surface that offers a retry from a receipt's bindings reads
+ * this; the retry still checks for itself.
+ */
+export function refusedBindingRetryable(binding: {
+  status: string;
+  intent: unknown;
+  refusal?: { reason: string } | null;
+  retriedBy: string | null;
+}): boolean {
+  return (
+    binding.status === 'rejected' &&
+    binding.retriedBy === null &&
+    refusedStartRetryable(binding.intent, binding.refusal)
+  );
+}
+
+/**
  * What starts a refused binding again when `archon trigger retry` cannot
  * (`refusedStartRetryable`): the route its source named (`SourceRefusalRoute`); `source` for a
  * source rejection that names none (one an older Archon recorded, or a plugin that names no
@@ -125,13 +145,41 @@ export function refusedStartRetryable<T>(
  * which its cause happening again starts. Never a retry, and never a fire: a source's binding
  * is not a trigger file `trigger fire` reads.
  */
-export type RefusalRoute = SourceRefusalRoute | { kind: 'source' } | { kind: 'cause' };
+type RefusalRoute = SourceRefusalRoute | { kind: 'source' } | { kind: 'cause' };
 
-export function refusalRoute(
-  refusal: Pick<BindingRefusal, 'reason' | 'route'> | null | undefined
+function refusalRoute(
+  refusal: { reason: string; route?: SourceRefusalRoute } | null | undefined
 ): RefusalRoute {
   if (refusal?.route !== undefined) return refusal.route;
   return refusalRedelivers(refusal) ? { kind: 'source' } : { kind: 'cause' };
+}
+
+/**
+ * What starts a refused start again when `archon trigger retry` cannot, by its route
+ * (`refusalRoute`): one text for attention and the retry's refusal. A source's route names
+ * only what works: the event delivered again, never a fire, which reads no source's binding.
+ * The refusal it follows names what to fix: a binding's mapping, or the project or open waits
+ * its wake resolves in.
+ */
+export function refusalRouteLine(
+  refusal: { reason: string; route?: SourceRefusalRoute } | null | undefined
+): string {
+  const route = refusalRoute(refusal);
+  // A process reads the sources file once, when it starts.
+  const mapped =
+    "it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names, where a change to the sources file applies once the process that loads it restarts: the Archon server, or the wake watcher for an observed label (on the CLI: `archon serve` or `archon workflow wake --watch`); then";
+  switch (route.kind) {
+    case 'redeliver':
+      return `${mapped} redeliver delivery ${route.deliveryId} from the GitHub webhook's Recent Deliveries, which maps it for this binding again`;
+    case 'resend':
+      return `${mapped} resend message ${route.messageId} from its sender, which maps it for this binding again`;
+    case 'readd_label':
+      return `${mapped} remove label '${route.label}' and add it again: each add is its own event`;
+    case 'source':
+      return `${mapped} let its source deliver the event again`;
+    case 'cause':
+      return 'it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)';
+  }
 }
 
 /**

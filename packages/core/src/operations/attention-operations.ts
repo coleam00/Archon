@@ -28,7 +28,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import {
   bindingRefusalSchema,
-  refusedStartRetryable,
+  refusedBindingRetryable,
 } from '@archon/workflows/schemas/binding-refusal';
 import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import {
@@ -300,8 +300,8 @@ export const attentionStartSchema = z.object({
       status: startBindingPreparationStatusSchema,
       error: z.string().nullable(),
       /**
-       * `archon trigger retry` can start it again: it was refused and recorded its start
-       * (`refusedStartRetryable`).
+       * `archon trigger retry` can start it again: it was refused, recorded its start and no
+       * retry has taken it on yet (`refusedBindingRetryable`).
        */
       retryable: z.boolean(),
       /** The refusal as the binding recorded it, or null; it decides which retry moves it on. */
@@ -327,8 +327,7 @@ export function startBindingsOf(inspected: StartReceiptInspection): AttentionSta
     workflow: binding.intent?.launch.workflowName ?? null,
     status: binding.status,
     error: binding.error,
-    retryable:
-      binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refusal),
+    retryable: refusedBindingRetryable(binding),
     refusal: binding.refusal ?? null,
     disposition: binding.disposition,
   }));

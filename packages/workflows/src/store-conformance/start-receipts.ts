@@ -522,7 +522,7 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
         { status: 'complete', disposition: { status: 'queued', requestId: prepared.run.id } },
       ]);
     });
-    test("a retry's receipt names the receipt it retries, and a rejected preparation's typed refusal reads back", async () => {
+    test("a retry's receipt names the receipt it retries, the refusal names its retry, and a rejected preparation's typed refusal reads back", async () => {
       const refused = acceptance();
       await store.acceptStartReceipt(refused);
       const identity = {
@@ -555,6 +555,13 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       await store.acceptStartReceipt(retry);
       expect((await store.getStartReceipt(retry.receipt.id))?.retries).toBe(refused.receipt.id);
       expect((await store.getStartReceipt(refused.receipt.id))?.retries).toBeNull();
+      // The refused binding is offered through its retry, which nothing has retried yet.
+      expect((await store.getStartReceipt(refused.receipt.id))?.bindings).toMatchObject([
+        { bindingId: binding.bindingId, retriedBy: retry.receipt.id },
+      ]);
+      expect((await store.getStartReceipt(retry.receipt.id))?.bindings).toMatchObject([
+        { bindingId: binding.bindingId, retriedBy: null },
+      ]);
     });
     test('a forge refusal is stored with the failure and read back on the receipt', async () => {
       const store = harness.store,
