@@ -151,8 +151,8 @@ process has exited on this host is released by the next write that meets it; one
 another host stays until an operator removes the key from the environment's metadata.
 
 Cleanup's claim holds registration exclusion through local checkout and branch removal.
-Completion and merged cleanup retain remote branches with a warning, including
-with force, because registration ownership cannot be proved after the claim
+Completion and merged cleanup never delete remote branches, including with force,
+and note one still on the remote, because registration ownership cannot be proved after the claim
 commits. Enable GitHub's
 **Automatically delete head branches** setting for merged pull requests, or follow [manual remote branch recovery](/reference/cli/#recovering-remote-branch-cleanup).
 

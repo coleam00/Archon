@@ -382,8 +382,8 @@ archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCle
    the claim on the registration row itself. A start that names a branch (`--branch`, or a
    trigger or API launch with a branch) refuses before it creates a run when the lease says
    the worktree is promised to another start (a start handed it, or open asks or waits),
-   even when a run also holds it. Remote branches are retained with a warning because ownership
-   cannot be proved after retirement.
+   even when a run also holds it. Remote branches are never deleted because ownership cannot be
+   proved after retirement; completion and merged cleanup note one still on the remote.
 
 Manual `includeClosed` also authorizes closed PRs whose head covers every local tip,
 with a `pr-closed` verdict and `PR closed` release reason. Scheduled cleanup does not

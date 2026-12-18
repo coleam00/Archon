@@ -12,6 +12,7 @@ import {
 import type { FailedRunRelease, IsolationEnvironmentRow } from '@archon/isolation';
 import {
   hasUncommittedChangesStrict,
+  inspectRemoteBranch,
   readUncommittedWork,
   toBranchName,
   toRepoPath,
@@ -23,14 +24,19 @@ import { unknownPlatformReason, type UnknownPlatformReason } from '../../platfor
 import * as isolationEnvDb from '../../db/isolation-environments';
 import * as codebaseDb from '../../db/codebases';
 import { getLog } from './log';
+import { readCleanupRemote } from './run-lock';
 
 export interface RemoveEnvironmentOptions {
   /** Removes the checkout even with uncommitted work in it (the provider's force removal). */
   discardUncommittedWork?: boolean;
   /** Skips the lease's holder read: the checkout goes even while something holds it. */
   overrideHolders?: boolean;
-  /** Requests finished local-branch cleanup; remote refs are always retained. */
-  deleteRemoteBranch?: boolean;
+  /**
+   * Deletes the local branch even when this environment did not create it (an adopted
+   * branch). Set by callers whose checks authorize finishing the branch. Remote branches
+   * are never deleted.
+   */
+  deleteLocalBranch?: boolean;
   /** A failed run's hold the caller's content checks released (checkRemoval's `release`). */
   release?: FailedRunRelease;
   /**
@@ -110,7 +116,7 @@ export async function removeEnvironment(
       getLog().info({ envId: env.id, ...holderLogFields(removal.holder) }, 'env_removal_held');
       return untouched({ kind: 'held', reason: heldCheckoutReason(removal.holder) });
     }
-    return reportRemoval(env, removal.result, options);
+    return reportRemoval(env, removal.result);
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, envId: env.id }, 'env_remove_failed');
@@ -162,10 +168,10 @@ async function destroyRegisteredWorktree(
   return isolationEnvDb.withCheckoutRemoval(env, lease, async markDestroyed => {
     const provider = getIsolationProvider();
     // A branch this environment did not create (an existing branch it checked out)
-    // may hold the only copy of someone's commits, so local deletion requires a
-    // request for remote cleanup. Callers authorize that through the cleanup
-    // policy or an operator's explicit `archon isolation complete`.
-    const deleteBranch = readWorktreeBranchCreated(env.metadata) || options?.deleteRemoteBranch;
+    // may hold the only copy of someone's commits, so local deletion requires
+    // `deleteLocalBranch`, which the cleanup policy or an operator's explicit
+    // `archon isolation complete` sets.
+    const deleteBranch = readWorktreeBranchCreated(env.metadata) || options?.deleteLocalBranch;
     const destroyResult = await provider.destroy(env.working_path, {
       force: options?.discardUncommittedWork ?? false,
       creationId: readWorktreeCreationId(env.metadata) ?? undefined,
@@ -181,17 +187,9 @@ async function destroyRegisteredWorktree(
 
 function reportRemoval(
   env: IsolationEnvironmentRow,
-  destroyResult: DestroyResult,
-  options: RemoveEnvironmentOptions | undefined
+  destroyResult: DestroyResult
 ): RemoveEnvironmentResult {
   const removed = destroyResult.worktreeRemoved && destroyResult.directoryClean;
-  // A remote OID cannot prove registration ownership after the claim commits:
-  // a replacement may publish the same commit before a delayed push executes.
-  if (removed && options?.deleteRemoteBranch) {
-    destroyResult.warnings.push(
-      `Remote branch retained '${env.branch_name}': registration ownership cannot be verified after local cleanup; inspect the push destination before deleting it manually`
-    );
-  }
   if (destroyResult.warnings.length > 0) {
     getLog().warn({ envId: env.id, warnings: destroyResult.warnings }, 'env_partial_cleanup');
   }
@@ -204,4 +202,37 @@ function reportRemoval(
     branchDeleted: destroyResult.branchDeleted,
     warnings: destroyResult.warnings,
   };
+}
+
+/**
+ * The note for the remote branch a finished removal kept, read live from the cleanup
+ * remote: null when there is no remote or the branch is not on it. A remote-tracking ref
+ * is not evidence, since it outlives a branch the forge deleted after merge. The removal
+ * has already happened when this runs, so a failed read never throws: it becomes a note
+ * that the remote could not be checked.
+ */
+export async function readRetainedRemoteBranch(
+  repoPath: RepoPath,
+  branch: string
+): Promise<string | null> {
+  let remote: string | null = null;
+  try {
+    remote = await readCleanupRemote(repoPath);
+    if (!remote) return null;
+    const read = await inspectRemoteBranch({ kind: 'local', repoPath, remote }, branch);
+    if (read.status === 'unavailable') return uncheckedRemoteNote(remote, branch, read.evidence);
+    if (!read.exists) return null;
+    // A remote OID cannot prove registration ownership after the claim commits:
+    // a replacement may publish the same commit before a delayed push executes.
+    return `Remote branch '${remote}/${branch}' kept: Archon never deletes remote branches, because registration ownership cannot be verified after local cleanup. Delete it yourself once nothing uses it (see "Recovering remote branch cleanup" in the CLI reference).`;
+  } catch (error) {
+    const err = error as Error;
+    getLog().warn({ err, branch, repoPath }, 'isolation.retained_remote_branch_read_failed');
+    return uncheckedRemoteNote(remote, branch, err.message);
+  }
+}
+
+function uncheckedRemoteNote(remote: string | null, branch: string, evidence: string): string {
+  const where = remote ? `remote '${remote}'` : 'the remote';
+  return `Could not check ${where} for branch '${branch}' (${evidence}); Archon never deletes remote branches, so anything there was kept.`;
 }

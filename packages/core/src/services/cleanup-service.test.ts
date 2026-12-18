@@ -228,7 +228,7 @@ describe('runScheduledCleanup', () => {
       });
       expect(mockDestroy).not.toHaveBeenCalledWith(
         expect.any(String),
-        expect.objectContaining({ deleteRemoteBranch: true })
+        expect.objectContaining({ deleteLocalBranch: true })
       );
     }
   );
@@ -246,7 +246,6 @@ describe('runScheduledCleanup', () => {
         worktreeRemoved: false,
         directoryClean: true,
         branchDeleted: null,
-        remoteBranchDeleted: null,
         warnings: [],
       });
 
@@ -869,7 +868,7 @@ describe('onConversationClosed', () => {
       await onConversationClosed('github', 'owner/repo#100', options);
       expect(mockDestroy).not.toHaveBeenCalledWith(
         expect.any(String),
-        expect.objectContaining({ deleteRemoteBranch: true })
+        expect.objectContaining({ deleteLocalBranch: true })
       );
 
       expect(mockDestroy).toHaveBeenCalledWith('/workspace/worktrees/pr-100', {
@@ -1059,7 +1058,6 @@ describe('failed-run lock release', () => {
         worktreeRemoved: true,
         directoryClean: true,
         branchDeleted: null,
-        remoteBranchDeleted: null,
         warnings: [],
         [failure]: false,
       });

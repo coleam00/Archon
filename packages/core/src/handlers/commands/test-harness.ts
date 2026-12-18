@@ -384,7 +384,6 @@ export const mockIsolationDestroy = mock(
       worktreeRemoved: true,
       directoryClean: true,
       branchDeleted: null,
-      remoteBranchDeleted: null,
       warnings: [],
     })
 );
@@ -480,6 +479,7 @@ mock.module('../../services/cleanup/run-lock', () => ({
   toUnpushedLock: mock(),
   countUnpushedCommits: mock(),
   readLiveRemoteTips: mock(),
+  readCleanupRemote: mock(),
   checkRemoval: mock(),
 }));
 mock.module('../../services/cleanup/run-worktree', () => ({

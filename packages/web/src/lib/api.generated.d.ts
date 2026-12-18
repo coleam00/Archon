@@ -16647,6 +16647,10 @@ export interface components {
                 branchName: string;
                 message: string;
               }[];
+              notes: {
+                branchName: string;
+                message: string;
+              }[];
               skipped: {
                 branchName: string;
                 reason: string;
