@@ -18,6 +18,7 @@ import {
   waitAboutText,
 } from '@archon/workflows/schemas/item-wait';
 import type { JsonValue } from '@archon/workflows/output-ref';
+import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import {
   sourceReceiptAcceptanceSchema,
   type BindingWake,
@@ -306,13 +307,10 @@ function waitScope(
 /**
  * What a wake carries from the run that left the matched wait `row`, never the latest run on
  * the item: the inputs and checkout `wakeStart` maps, nothing for a wake that carries neither,
- * or why the start is refused. A refusal is recorded on the waiting run, where the run and
- * item reads show it, and the stop it makes shows once the set closes; the caller leaves the
- * set open.
+ * or why the start is refused. The caller records a refusal and leaves the set open.
  */
 async function carriedFromWaitingRun(
   query: TransactionQuery,
-  receiptId: string,
   binding: ResourceStartBindingIntent & { wake: BindingWake },
   row: WaitRow,
   inputProblems: PreparedWake['inputProblems'],
@@ -325,30 +323,18 @@ async function carriedFromWaitingRun(
       `Binding '${binding.bindingId}' wakes with inputs or a checkout, which this store cannot map`
     );
   const undeclared = inputProblems.get(row.run_id) ?? [];
-  const mapped =
-    undeclared.length > 0
-      ? {
-          refused: {
-            detail: `binding '${binding.bindingId}': ${undeclared.join('; ')}`,
-            reason: 'inputs_unmapped' as const,
-          },
-        }
-      : wakeStart(wake, {
-          runId: row.run_id,
-          run: await readRunMetadataIn(query, row.run_id),
-          item: await readItemAnswerRowsIn(query, row.item_id),
-        });
-  if ('refused' in mapped)
-    await recordRunRefusedStart(query, row.run_id, {
-      refused: {
-        receiptId,
-        bindingId: binding.bindingId,
-        workflow: binding.launch.workflowName,
-        reason: mapped.refused.reason,
-        refusedAt: new Date().toISOString(),
-      },
-    });
-  return mapped;
+  return undeclared.length > 0
+    ? {
+        refused: {
+          detail: `binding '${binding.bindingId}': ${undeclared.join('; ')}`,
+          reason: 'inputs_unmapped' as const,
+        },
+      }
+    : wakeStart(wake, {
+        runId: row.run_id,
+        run: await readRunMetadataIn(query, row.run_id),
+        item: await readItemAnswerRowsIn(query, row.item_id),
+      });
 }
 
 /**
@@ -374,7 +360,7 @@ async function resolveWake(
     status: Evaluated['status'],
     reason: string,
     refused?: NonNullable<Evaluated['refused']>
-  ) => ({
+  ): { evaluated: Evaluated } => ({
     evaluated: {
       bindingId: binding.bindingId,
       bindingRevision: binding.bindingRevision,
@@ -409,20 +395,27 @@ async function resolveWake(
       `an open ${named} is on more than one item (${items.join(', ')}), so which one it is for cannot be known; nothing was started`
     );
   // Read before the set closes, so a start that cannot be mapped leaves the wait open.
-  const carried = await carriedFromWaitingRun(
-    query,
-    receiptId,
-    binding,
-    row,
-    inputProblems,
-    wakeStart
-  );
-  if ('refused' in carried)
-    return notStarted(
+  const carried = await carriedFromWaitingRun(query, binding, row, inputProblems, wakeStart);
+  if ('refused' in carried) {
+    const refused = { workflow: binding.launch.workflowName, reason: carried.refused.reason };
+    const { evaluated } = notStarted(
       'rejected',
       `${named} on item '${row.item_key}': ${carried.refused.detail}; '${binding.launch.workflowName}' was not started and the wait stays open`,
-      { workflow: binding.launch.workflowName, reason: carried.refused.reason }
+      refused
     );
+    // On the waiting run, where the run and item reads show it; the stop it makes shows once
+    // the set closes. Whether a retry applies is read from the binding as it is written.
+    await recordRunRefusedStart(query, row.run_id, {
+      refused: {
+        receiptId,
+        bindingId: binding.bindingId,
+        ...refused,
+        refusedAt: new Date().toISOString(),
+        retryable: refusedStartRetryable(evaluated.intent, refused),
+      },
+    });
+    return { evaluated };
+  }
   const met = await query(
     `UPDATE remote_agent_item_waits
      SET closed_as = 'met', closed_at = $2, met_by_receipt_id = $3, met_by_binding_id = $4

@@ -179,7 +179,10 @@ export function refusedStartLines(refused: readonly StoredStoppedRefusal[]): str
   return refused.flatMap(start => [
     `${isRestart(start) ? `the restart of ${start.workflow}` : `the start of ${start.workflow} (binding ${start.bindingId})`} was refused before launch at ${start.refusedAt}: ${bindingRefusalText(start)}`,
     ...refusalFixLines(start),
-    ...(isRestart(start) ? [] : [retryOrRouteLine(start, refusalRecordsStart(start.reason))]),
+    // A stop an older binary recorded has no `retryable`: its reason is all it has.
+    ...(isRestart(start)
+      ? []
+      : [retryOrRouteLine(start, start.retryable ?? refusalRecordsStart(start.reason))]),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
 }

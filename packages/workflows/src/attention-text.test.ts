@@ -295,6 +295,25 @@ describe('a stopped refusal whose inputs were refused while mapped', () => {
   });
 });
 
+describe('a stopped refusal its recorder found not retryable', () => {
+  test('names the route that works instead of a retry, whatever its reason', () => {
+    const lines = refusedStartLines([
+      {
+        receiptId: 'r-1',
+        bindingId: 'b-1',
+        workflow: 'review',
+        reason: 'checkout_refused',
+        refusedAt: '2026-12-01T10:00:00.000Z',
+        retryable: false,
+      },
+    ]);
+    expect(lines.some(line => line.includes('archon trigger retry --receipt'))).toBe(false);
+    expect(lines).toContain(
+      'archon trigger retry does not apply: it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)'
+    );
+  });
+});
+
 describe('a failed run whose stop reason asks for a fix and a resume', () => {
   const base = { project: null, priority: false, revision: 1, labels: {}, pausedAt: null };
   const item = { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' };

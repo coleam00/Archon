@@ -705,7 +705,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
         outcome: 'unmatched',
         bindings: [],
       });
-      const known = { ...entry, receiptId, reason: 'item_missing' as const };
+      const known = { ...entry, receiptId, reason: 'item_missing' as const, retryable: true };
       const query = harness.db.query.bind(harness.db);
       const stopped = async () =>
         readItemStopped((await harness.store.getWorkflowRun(runId))?.metadata ?? {});

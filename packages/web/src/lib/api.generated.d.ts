@@ -11879,6 +11879,7 @@ export interface components {
           reason: string;
           fix: string;
         };
+        retryable?: boolean;
       }[];
       handOffIncomplete?: {
         file: string;

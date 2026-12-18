@@ -24,7 +24,10 @@ import {
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { RUN_FAILED_METADATA_KEY, runFailureListed } from '@archon/workflows/schemas/item-role';
-import type { RefusalCause } from '@archon/workflows/schemas/binding-refusal';
+import {
+  refusedStartRetryable,
+  type RefusalCause,
+} from '@archon/workflows/schemas/binding-refusal';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { getDatabaseType, getDialect, pool } from './connection';
@@ -564,10 +567,16 @@ export async function recordRefusedHandoffStops(
 ): Promise<void> {
   for (const { receipt, evaluatedBindings } of receipts) {
     const { id: receiptId, receivedAt } = receipt;
-    for (const { bindingId, refused } of evaluatedBindings ?? [])
+    for (const { bindingId, refused, intent } of evaluatedBindings ?? [])
       if (refused !== undefined)
         await recordRefusedStartStop(query, receiptId, {
-          refused: { receiptId, bindingId, ...refused, refusedAt: receivedAt },
+          refused: {
+            receiptId,
+            bindingId,
+            ...refused,
+            refusedAt: receivedAt,
+            retryable: refusedStartRetryable(intent, refused),
+          },
         });
   }
 }

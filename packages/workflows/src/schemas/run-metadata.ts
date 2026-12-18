@@ -317,7 +317,8 @@ export const handoffRefusalSchema = z.object({
  * A start refused before launch: its receipt and binding (`archon trigger inspect`), the
  * workflow it was for, why, and when, with the detail its binding row records: `fileSetting`
  * with `file_setting_missing`, `checkoutHeld` with a held checkout, `problem` for what failed,
- * and `binding` when the binding itself cannot start, naming its file, why and the fix.
+ * `binding` when the binding itself cannot start, and `retryable`: `refusedStartRetryable` on
+ * what its binding row stores, decided when the stop was recorded (none from older binaries).
  */
 export const storedStoppedRefusalSchema = z.object({
   receiptId: z.string(),
@@ -329,14 +330,18 @@ export const storedStoppedRefusalSchema = z.object({
   checkoutHeld: checkoutHeldSchema.optional(),
   problem: z.string().optional(),
   binding: triggerFileReportSchema.optional(),
+  retryable: z.boolean().optional(),
 });
 export type StoredStoppedRefusal = z.infer<typeof storedStoppedRefusalSchema>;
 // As a newer binary may have written it: a checkout wait this one does not know reads as absent.
 const readableStoppedRefusalSchema = storedStoppedRefusalSchema.extend({
   checkoutHeld: storedCheckoutHeldSchema.optional(),
 });
-/** A refused start as a writer records it: only with a reason this binary knows. */
-export type StoppedRefusal = StoredStoppedRefusal & { reason: StartRefusalReason };
+/** A refused start as a writer records it: with a reason this binary knows, and `retryable`. */
+export type StoppedRefusal = StoredStoppedRefusal & {
+  reason: StartRefusalReason;
+  retryable: boolean;
+};
 
 /** A recorded stop: why the run stopped its item, and the starts its end caused that were refused. */
 export interface ItemStopped {

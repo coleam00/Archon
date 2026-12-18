@@ -3103,6 +3103,7 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         };
+        readonly retryable?: boolean;
       }>;
       readonly handOffIncomplete?: ReadonlyArray<{
         readonly file: string;
@@ -4330,6 +4331,7 @@ declare module 'archon:script' {
             readonly reason: string;
             readonly fix: string;
           };
+          readonly retryable?: boolean;
         }>;
         readonly handOffIncomplete?: ReadonlyArray<{
           readonly file: string;
