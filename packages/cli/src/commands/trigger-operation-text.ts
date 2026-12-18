@@ -49,7 +49,7 @@ function receiptText(result: Extract<TriggerRetryResult, { receiptId: string }>)
   return [
     result.replay
       ? `Receipt ${result.retries} was already retried as ${result.receiptId}; nothing was started again.`
-      : `Retried receipt ${result.retries} as ${result.receiptId}.`,
+      : `Retried receipt ${result.retries} as ${result.receiptId}${result.granted ? ', granted one more start past its start limit' : ''}.`,
     ...startLines(result.start),
     ...(result.snapshot ? [snapshotNote(result.bindingRevision)] : []),
     `See it: archon trigger inspect ${result.receiptId}`,

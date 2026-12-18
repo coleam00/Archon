@@ -47,11 +47,15 @@ test('a receipt retry words each binding where its receipt says it stands, a pre
       retries: 'r1',
       bindingId: 'refused',
       replay: false,
+      granted: true,
       bindingRevision: null,
       snapshot: false,
       start: { receiptId: 'r2', outcome: 'matched', bindings },
     },
     store
+  );
+  expect(text.split('\n')[0]).toBe(
+    'Retried receipt r1 as r2, granted one more start past its start limit.'
   );
   const lines = text.split('\n').filter(line => line.startsWith('The start of'));
   expect(lines).toEqual([

@@ -8,8 +8,9 @@
  * rule (`listStoppedItemRuns`: a recorded stop, asks or waits that all closed, a cancel or a
  * failure of a top-level step), is listed while it is the newest step on the item (a run that
  * observes it is no step), the item's end does not hold (`item-end.ts`) and no merge is
- * recorded on it (`getItemMerge`); a stop that is no failure is also left out while the item
- * depends on an open item (`item-depends-on.ts`), and a quiet one while it has parts. It takes
+ * recorded on it (`getItemMerge`); a stop that is no failure is also left out while an item
+ * it depends on holds it, which the store decides (`listStoppedItemRuns`), and a quiet one
+ * while it has parts. It takes
  * no answer. Asks, waits and starts refused before the end on an item whose end holds are
  * left out too. A failed run no stop shows, one that observes its item, one on no item or one
  * that failed at launch, is listed apart from the stops (`runFailedItems`); one that failed at
@@ -52,7 +53,6 @@ import {
 } from './attention-queue';
 import { projectRef, projectRefForRun } from './project-ref';
 import type { AttentionQueueItemSources } from './run-queue-items';
-import { readDependsOn, waitsOn } from './item-depends-on';
 import { isPartLink } from './item-parts';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import type { ItemEnd } from './schemas/item-end';
@@ -425,24 +425,20 @@ async function isItemDone(store: ItemDoneStore, itemId: string | null): Promise<
 }
 
 /**
- * Whether `run` stops an item whose work goes on elsewhere, so it is not listed. An item that
- * depends on an open item waits for it (`waitsOn`), whatever its stop names, as its standing
- * reads it: only a failure counts ahead of the wait. A refused start on the item is held by
- * the same rule (`refusalStanding`), so a stop still naming one never waits here. An item with parts goes on in them, and
- * standing rests it, for a quiet stop (completed or cancelled, naming no refused start, limit
- * or incomplete hand-off); one that names one is still listed there.
+ * Whether `run` stops an item whose work goes on in its parts, so it is not listed. Standing
+ * rests an item with parts for a quiet stop (completed or cancelled, naming no refused start,
+ * limit or incomplete hand-off); one that names one is still listed. An item it depends on is
+ * the store's to read (`listStoppedItemRuns`), by the rule a refused start is held by.
  */
 async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
   if (run.status === 'failed' || run.item_id === null) return false;
   const itemId = run.item_id;
-  const links = await store.listItemLinks(itemId, { active: true });
-  if (waitsOn(await readDependsOn(store, itemId, links)).length > 0) return true;
   const stopped = readItemStopped(run.metadata);
   return (
     stopped?.limit === undefined &&
     stopped?.refused === undefined &&
     stopped?.handOffIncomplete === undefined &&
-    links.some(link => isPartLink(link, itemId))
+    (await store.listItemLinks(itemId, { active: true })).some(link => isPartLink(link, itemId))
   );
 }
 

@@ -461,6 +461,11 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - A limit whose `resetOn` names that workflow counts, from its latest row (highest `id`), only requests above `after_position` or listed in `queued_ids`. Event order, not time, so a start and a reset in the same second still order
   - Kept apart from the run row so run cleanup does not bring earlier rounds back. Rows are only inserted
 
+- **`remote_agent_start_grants`** - An operator's grant of one more start past the start limit that refused a start
+  - Written by `archon trigger retry --grant`, in the transaction that records the retry's receipt: the refusal it answers (`refusal_receipt_id`, the first receipt of the retry chain, and `binding_id`), the `item_id`, the retry's receipt (`retry_receipt_id`), the limit (`limit_name`) and who granted it, in the act columns a ruling has (`by_declared`, `by_user_id`, `by_proof`, `via`, `from_run_id`, `from_node_path`, `created_at`)
+  - One row per refusal (primary key `refusal_receipt_id`, `binding_id`), so a refusal is granted once, however often it is retried
+  - `request_id` is set by admission, in the transaction that writes the retry's request, when the limit is used up and the grant lets that start through. The item's `startLimits` then count the start as granted and used. A grant whose `request_id` is null is unused: its retry was refused before admission used it (the refusal no longer stood), or its queued request went back to preparation, which clears it. An unused grant moves to the next retry of the same refusal that is granted
+
 - **`remote_agent_auth_user` / `remote_agent_auth_session` / `remote_agent_auth_account` / `remote_agent_auth_verification`** - Better Auth tables for opt-in web login
   - **PostgreSQL only.** Always created on Postgres via the idempotent schema apply, but populated only when web auth is enabled (`DATABASE_URL` + `BETTER_AUTH_SECRET`)
   - Owned and shaped by Better Auth (text ids, camelCase columns). Archon reads them directly only to name the person of an OAuth grant (`remote_agent_auth_user.name`); a session maps to the canonical `users` row via `user_identities('web', <betterAuthUserId>)`

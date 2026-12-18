@@ -875,6 +875,27 @@ export class SqliteAdapter implements IDatabase {
           REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
       );
 
+      -- An operator's grant of one more start past a start limit; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_start_grants (
+        refusal_receipt_id TEXT NOT NULL,
+        binding_id TEXT NOT NULL,
+        item_id TEXT NOT NULL REFERENCES remote_agent_items(id),
+        retry_receipt_id TEXT NOT NULL,
+        limit_name TEXT NOT NULL,
+        request_id TEXT UNIQUE,
+        by_declared TEXT,
+        by_user_id TEXT,
+        by_proof TEXT,
+        via TEXT NOT NULL,
+        from_run_id TEXT,
+        from_node_path TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (refusal_receipt_id, binding_id),
+        UNIQUE (retry_receipt_id, binding_id),
+        FOREIGN KEY (retry_receipt_id, binding_id)
+          REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS remote_agent_resource_slots (
         resource_key TEXT PRIMARY KEY,
         capacity INTEGER NOT NULL DEFAULT 1 CHECK (capacity >= 1),

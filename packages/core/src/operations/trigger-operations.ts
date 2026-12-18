@@ -19,6 +19,7 @@ import { z } from 'zod';
 import type { HandOffFile } from '../workflows/retry-handoff';
 import { withdrawQueuedStart } from '../workflows/queued-launch-source';
 import { attentionStartSchema } from './attention-operations';
+import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
@@ -69,6 +70,12 @@ export const triggerRetryRefusalSchema = z.discriminatedUnion('code', [
     bindingRevision: z.string().nullable(),
     snapshot: z.boolean(),
   }),
+  /**
+   * `grant` was asked on a start that cannot be granted one more start: it was not refused at
+   * a start limit, it no longer stops its item (the message says what answered or holds it), it
+   * was already retried, or a grant of it was already used. Nothing was written.
+   */
+  z.object({ code: z.literal('not_grantable'), message: z.string() }),
   /** The ref names no stopped item: it is not a `stopped:<run-id>` ref, or no run has the id. */
   z.object({ code: z.literal('unknown_ref'), message: z.string() }),
   /** The stopped run's stop lists no trigger file that did not read: its hand-off is complete. */
@@ -99,6 +106,7 @@ export const triggerRetryRefusals = refusalSet({
     binding_required: 'invalid',
     not_retryable: 'conflict',
     refused_again: 'conflict',
+    not_grantable: 'conflict',
     unknown_ref: 'unknown',
     not_incomplete: 'conflict',
     not_handed_on: 'conflict',
@@ -110,7 +118,7 @@ export const triggerRetryRefusals = refusalSet({
     unknown: 'No receipt has this id, or the ref names no stopped item',
     forbidden: 'Only the operator side or an admin may retry a refused start',
     conflict:
-      'The binding was not refused, cannot be retried, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet',
+      'The binding was not refused, cannot be retried or granted, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet',
     invalid: 'The request does not name one refused start or one stopped item',
   },
 });
@@ -126,6 +134,12 @@ export const triggerRetryInputSchema = z.union(
         .describe('The refused receipt, as the attention queue or the trigger list names it'),
       /** The refused binding to retry; needed only when the receipt refused several. */
       binding: z.string().min(1).optional(),
+      grant: z
+        .boolean()
+        .optional()
+        .describe(
+          'Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stops its item, once per refusal'
+        ),
     }),
     z.strictObject({
       ref: z
@@ -154,6 +168,8 @@ const receiptRetryResultSchema = z.object({
   retries: z.string(),
   bindingId: z.string(),
   replay: z.boolean(),
+  /** The retry carries an operator's grant of one more start past its start limit. */
+  granted: z.boolean(),
   bindingRevision: z.string().nullable(),
   snapshot: z.boolean(),
   start: attentionStartSchema,
@@ -205,19 +221,25 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
       'binding_required',
       'not_retryable',
       'refused_again',
+      'not_grantable',
       'unknown_ref',
       'not_incomplete',
       'not_handed_on',
       'end_unreadable',
     ],
   },
-  run: async (deps, input) => {
+  run: async (deps, input, actor, via) => {
     if ('ref' in input) return retryHandOffOf(deps, input.ref);
-    const result = await deps.triggerRetry.retry(input.receipt, input.binding);
+    const result = await deps.triggerRetry.retry(
+      input.receipt,
+      input.binding,
+      input.grant === true ? await itemAct(deps.triggerRetry, actor, via) : undefined
+    );
     switch (result.kind) {
       case 'unknown_receipt':
       case 'not_refused':
       case 'not_retryable':
+      case 'not_grantable':
         return refuse({ code: result.kind, message: result.message });
       case 'binding_required':
         return refuse({ code: result.kind, message: result.message, refused: result.refused });
@@ -246,6 +268,7 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
             retries: input.receipt,
             bindingId: result.bindingId,
             replay: result.replay,
+            granted: result.granted,
             bindingRevision: result.bindingRevision,
             snapshot: result.snapshot,
             start,

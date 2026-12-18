@@ -8,14 +8,15 @@
 /**
  * `archon trigger retry`, by its two targets: a refused start, by the receipt that recorded it
  * (and its binding when the receipt refused several), or a stopped item whose hand-off is
- * incomplete, by its ref. One spelling for attention, the causing stage's output and the
- * operation's own messages.
+ * incomplete, by its ref. With `grant`, an admin's grant of one more start past the start limit
+ * that refused it. One spelling for attention, the causing stage's output and the operation's
+ * own messages.
  */
 export function retryCommand(
-  target: { receipt: string; binding?: string } | { ref: string }
+  target: { receipt: string; binding?: string; grant?: true } | { ref: string }
 ): string {
   if ('ref' in target) return `archon trigger retry --ref ${target.ref}`;
-  return `archon trigger retry --receipt ${target.receipt}${target.binding === undefined ? '' : ` --binding ${target.binding}`}`;
+  return `archon trigger retry --receipt ${target.receipt}${target.binding === undefined ? '' : ` --binding ${target.binding}`}${target.grant === true ? ' --grant' : ''}`;
 }
 
 /** `archon trigger withdraw`: an untouched queued start leaves its queue, its source with it. */

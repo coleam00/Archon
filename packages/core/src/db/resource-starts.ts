@@ -623,6 +623,7 @@ export async function completeStartBindingPreparation(
     const item = await namedItem(query, input, row.item_key);
     const counted = await countStartLimits(query, item, persisted.limit, persisted.grants, {
       ...input,
+      requestId: input.launch.run.id,
       persisted,
     });
     if ('refused' in counted) {
@@ -750,6 +751,10 @@ async function returnToPreparation(
       WHERE id = $1 AND status = 'queued'`,
     [input.requestId]
   );
+  // An operator's grant this request used is the binding's again: its next preparation uses it.
+  await query('UPDATE remote_agent_start_grants SET request_id = NULL WHERE request_id = $1', [
+    input.requestId,
+  ]);
   const reset = await query(
     `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'pending', preparation_owner = NULL, preparation_process = NULL, updated_at = ${getDialect().now()}
       WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'complete'`,
