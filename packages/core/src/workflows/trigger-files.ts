@@ -18,7 +18,8 @@ import {
   type RunFailedTrigger,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
-import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import type { BindingSource, TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import { shellWord } from '@archon/workflows/shell-word';
 
 /** `ARCHON_HOME/triggers`: where run-ended trigger files are read from. */
 export function getTriggersPath(): string {
@@ -239,12 +240,6 @@ export function bindingReport(file: OnBindingFile, reason: string): TriggerFileR
   return { ...bindingSource(file), reason };
 }
 
-/**
- * The file that made a start and the command that fixes it, which the writer that made the
- * start hands on, so a refusal of that start reports this file and never another.
- */
-export type BindingSource = Omit<TriggerFileReport, 'reason'>;
-
 /** A registered trigger file as the source of the starts it makes (`bindingFix`). */
 export function bindingSource(file: OnBindingFile): BindingSource {
   return { file: file.file, fix: bindingFix(file) };
@@ -262,7 +257,7 @@ export function firedSource(file: OnBindingFile): BindingSource {
     return bindingSource({ ...file, file: path });
   return {
     file: path,
-    fix: `fix ${path}, then fire it again: archon trigger fire --binding ${path}`,
+    fix: `fix ${path}, then fire it again: archon trigger fire --binding ${shellWord(path)}`,
   };
 }
 

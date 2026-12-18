@@ -166,6 +166,7 @@ export function createReceiptOperations(
               ...fields,
               itemKey: null,
               retries: fields.retries ?? null,
+              firedSource: fields.firedSource ?? null,
               outcome: row.outcome,
               reason: row.reason,
               bindings: await Promise.all(
