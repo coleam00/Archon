@@ -732,13 +732,14 @@ test('a start a run caused is shown on that run, and a source rejection with no 
   expect(JSON.parse(String(stored.rows[0]?.refusal))).toEqual({ reason: 'rejected_by_source' });
 });
 
-test('a source rejection that names its item is listed on it, with no project to read it in', async () => {
+test('a source rejection that names its item is listed on it in its launch project, naming its workflow, with no retry', async () => {
   const receiptId = crypto.randomUUID();
+  const deliveryId = 'observe:label:github.com/owner/repo#8:555:triage';
   await store().acceptStartReceipt({
     receipt: {
       id: receiptId,
       sourceInstanceId: 'labels',
-      deliveryId: 'observe:label:github.com/owner/repo#8:555:triage',
+      deliveryId,
       contentDigest: receiptId,
       receivedAt: new Date().toISOString(),
       occurredAt: null,
@@ -746,6 +747,7 @@ test('a source rejection that names its item is listed on it, with no project to
     },
     outcome: 'unmatched',
     bindings: [],
+    route: { kind: 'readd_label', label: 'triage' },
     evaluatedBindings: [
       {
         bindingId: 'triage',
@@ -753,18 +755,24 @@ test('a source rejection that names its item is listed on it, with no project to
         status: 'rejected',
         reason: "Input 'labelId': missing",
         itemKey: 'issue-8',
+        // The binding's template, as the GitHub source keeps it: its checkout places it.
+        intent: intent({
+          bindingId: 'triage',
+          launch: { ...intent().launch, workflowName: 'triage' },
+        }),
       },
     ],
   });
   expect(await refused()).toEqual([
     expect.objectContaining({
       ref: `refused:${receiptId}:triage`,
-      project: null,
+      project: expect.objectContaining({ codebaseId: CODEBASE_ID }),
       start: expect.objectContaining({
         itemKey: 'issue-8',
-        workflow: null,
+        workflow: 'triage',
         reason: 'rejected_by_source',
-        // Refused while mapping: no start was recorded for a retry to start again.
+        route: { kind: 'readd_label', label: 'triage' },
+        // Refused while mapping: its template is no recorded start for a retry to start again.
         retryable: false,
       }),
     }),
