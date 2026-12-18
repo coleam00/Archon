@@ -88,7 +88,7 @@ import { runFields, runFieldsSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
 import { readParts } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
-import { askAnswers, itemAnswer, itemAnswerSchema } from './item-answers';
+import { ITEM_ANSWER_EVENT_TYPES, itemAnswerSchema, itemAnswerTimeline } from './item-answers';
 import { itemHeldBehindSchema, itemHolds, type ItemHeldBehind } from './item-held-behind';
 import { recordedSpendSchema } from './schemas/run-usage-report';
 import { readItemUsage } from './run-usage-read';
@@ -437,6 +437,23 @@ function readLink(itemId: string, link: ItemLink): ItemReadLink {
 }
 
 /**
+ * The ids of an item's run tree, from `readItemRuns`: its own runs, those that could not be
+ * read among them, and every run below them. The runs whose events hold the item's answers.
+ */
+export function itemRunTree(
+  found: Pick<
+    NonNullable<Awaited<ReturnType<typeof readItemRuns>>>,
+    'runs' | 'degraded' | 'descendantIds'
+  >
+): string[] {
+  return [
+    ...found.runs.map(run => run.id),
+    ...found.degraded.map(report => report.runId),
+    ...found.descendantIds,
+  ];
+}
+
+/**
  * The item `key` names in project `projectKey` and its own runs, in start order: the one
  * read of an item's runs, for the item read and for every verb that acts on an item.
  * `degraded` names each own run whose row could not be read. Null when there is no such item.
@@ -672,11 +689,7 @@ export async function placeItem(
   if (placing === null) return null;
   const { waiting, found, merge, linkReads, end } = placing;
   const own = { values: found.runs, degraded: found.degraded };
-  const tree = new Set([
-    ...own.values.map(run => run.id),
-    ...own.degraded.map(report => report.runId),
-    ...found.descendantIds,
-  ]);
+  const tree = new Set(itemRunTree(found));
   const { values, degraded } = install.queue;
   // An ask no run holds belongs to the item it was left on.
   const questions = values
@@ -730,22 +743,21 @@ export async function placeItem(
     const events =
       tree.size === 0
         ? new Map<string, WorkflowEventRow[]>()
-        : await source.store.listEventsForRuns([...tree], ['wait_answered', 'approval_received']);
+        : await source.store.listEventsForRuns([...tree], ITEM_ANSWER_EVENT_TYPES);
     const {
       rulings,
       degraded: factsDegraded,
       ...facts
     } = await readItemFacts(source, found.item, merge, linkReads, end, dependsOn);
     const terminalEvents = await completionEvents(source, own.values);
-    const asks = splitAttentionRead(await source.store.listItemAsks(found.item.id));
-    const answers = [
-      ...[...events.values()].flat().map(itemAnswer),
-      ...rulings,
-      ...askAnswers(asks.values, new Set(asks.degraded.map(report => report.runId))),
-    ]
-      // Stable: ties keep store order (run append order, ruling order, last answer before settle).
-      // Core's `itemAnswers` gives bindings this list's asks and standing rulings in this order.
-      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const askReads = await source.store.listItemAsks(found.item.id);
+    const asks = splitAttentionRead(askReads);
+    // An unreadable ruling or ask is reported in `degraded`, so `unreadable` adds nothing here.
+    const { answers } = itemAnswerTimeline({
+      events: [...events.values()].flat(),
+      rulings,
+      asks: askReads,
+    });
     const holds = await itemHolds(source, found.item.id, own.values);
     const startLimits = await source.store.readItemStartLimits(found.item.id);
     const queued: ItemQueuedStart[] = [];

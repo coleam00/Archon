@@ -28,7 +28,8 @@ import {
   withCheckoutFrom,
 } from '@archon/workflows/schemas/resource-start';
 import { getDatabaseType, getDatabase, pool } from './connection';
-import { readItemAnswerRowsIn, readRunMetadataIn, type ItemAnswerRows } from './item-asks';
+import type { ItemAnswerRows } from '@archon/workflows/item-answers';
+import { readItemAnswerRowsIn, readRunMetadataIn } from './item-asks';
 import { recordRunRefusedStart } from './item-stops';
 import type { TransactionQuery } from './resource-slots';
 import { toIsoTimestamp } from './timestamps';
@@ -203,7 +204,7 @@ type Evaluated = NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[numbe
 
 /**
  * What a wake binding with `inputs` or `checkout` maps from the run that left the met wait
- * (`runId`; `run` is null when it was deleted) and the asks and rulings on the wait's item:
+ * (`runId`; `run` is null when it was deleted) and the rows of the wait's item's answers:
  * the event inputs and the checkout hand-off, or why the start is refused. Synchronous, as it runs
  * while the wait is locked. Supplied by core's workflows, which own the mapping, so this
  * module reads rows and maps nothing itself (as `StartsOnSettle` is for asks).

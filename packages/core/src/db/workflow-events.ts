@@ -29,6 +29,7 @@ import {
 } from '@archon/workflows/schemas/provider-event';
 import { toHydratedTimestamp, toIsoTimestamp } from './timestamps';
 import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
+import type { TransactionQuery } from './resource-slots';
 import { sqlInList } from './sql-in-list';
 import {
   PROVIDER_EVENT_ROW_TYPES,
@@ -366,6 +367,26 @@ function parseEventDataStrict(row: WorkflowEventRow): WorkflowEventRow {
 }
 
 /**
+ * Through `query`, which may be a transaction's: the rows of `runIds` with one of
+ * `eventTypes`, each run's in durable order (`runEventsSql`), parsed as
+ * `listEventsForRuns` parses them.
+ */
+export async function readEventRowsIn(
+  query: TransactionQuery,
+  runIds: readonly string[],
+  eventTypes: readonly WorkflowEventType[],
+  options: Parameters<IWorkflowStore['listEventsForRuns']>[2] = {}
+): Promise<WorkflowEventRow[]> {
+  if (runIds.length === 0 || eventTypes.length === 0) return [];
+  const params: unknown[] = [];
+  const result = await query<WorkflowEventRow>(
+    runEventsSql('*', params, runIds, eventTypes),
+    params
+  );
+  return result.rows.map(row => (options.strict ? parseEventDataStrict(row) : parseEventRow(row)));
+}
+
+/**
  * Rows of the given event types, data included, for several runs in one query: each
  * run's rows in durable event order, and an entry (possibly empty) for every requested run.
  * Legacy rows without a sequence precede sequenced rows, ordered by timestamp then id. A
@@ -382,15 +403,8 @@ export async function listEventsForRuns(
   if (workflowRunIds.length === 0 || eventTypes.length === 0) return byRun;
 
   try {
-    const params: unknown[] = [];
-    const result = await pool.query<WorkflowEventRow>(
-      runEventsSql('*', params, workflowRunIds, eventTypes),
-      params
-    );
-    for (const row of result.rows) {
-      const parsed = options.strict ? parseEventDataStrict(row) : parseEventRow(row);
-      byRun.get(row.workflow_run_id)?.push(parsed);
-    }
+    for (const row of await readEventRowsIn(pool.query, workflowRunIds, eventTypes, options))
+      byRun.get(row.workflow_run_id)?.push(row);
     return byRun;
   } catch (error) {
     // Already logged by id, and its message names no event text: pass it up as it is.
