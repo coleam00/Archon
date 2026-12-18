@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import {
+  chmod,
   lstat,
   lutimes,
   mkdir,
@@ -309,11 +310,16 @@ test('cleanup keeps a run that a live run adopted, and its files', async () => {
   for (const path of paths) expect(existsSync(path)).toBe(true);
 });
 
-/** A shared store entry named `key`, holding `bytes` bytes of content. */
+/**
+ * A shared store entry named `key`, holding `bytes` bytes of content, sealed read-only as a
+ * current build publishes it: a sweep's default remover must still take it.
+ */
 async function writeStoreEntry(root: string, key: string, bytes = 10): Promise<string> {
   const entry = join(getWorkflowSourceStoreDirForRoot(root), key);
   await mkdir(entry, { recursive: true });
   await writeFile(join(entry, 'workflow.yaml'), 'b'.repeat(bytes));
+  await chmod(join(entry, 'workflow.yaml'), 0o444);
+  await chmod(entry, 0o555);
   return entry;
 }
 
