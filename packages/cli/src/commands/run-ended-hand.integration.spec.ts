@@ -315,7 +315,7 @@ bindings:
     const [planned] = fixture.rows<RunRow>(RUNS_SQL);
     const ended = await fixture.cli(route.get, ['workflow', 'get', planned?.id ?? '']);
     expect(ended).toContain('/missing');
-    expect(ended).toContain('not started');
+    expect(ended).toContain('Its next stage was refused:');
     // The hand start's own receipt aside, the end's is the one receipt.
     const [receipt, ...rest] = (
       JSON.parse(await fixture.cli(route.trigger, ['trigger', 'list'])) as {
