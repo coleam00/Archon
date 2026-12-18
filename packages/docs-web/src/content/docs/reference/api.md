@@ -847,10 +847,15 @@ Archon's forge seam, so the browser never calls it:
   than `codebaseId`, or a `branchRun` whose item recorded no branch and no merge, has no change
   and no entry.
 
+Every URL and reason the route returns or keeps has credentials, secret values and URL queries
+masked, so a change's `url` may differ from the `changeUrl` asked; match a change answer to its
+request by `run`.
+
 Answers are cached on the server, at most 5000 issues and 5000 changes, the oldest answer dropped
 first, in memory and in a file under its home so a restarted server keeps them; a change URL's
-answer is kept per project remote: a change that has not merged for 60 seconds, a merge for good, an issue for 6 hours,
-a stale answer served while it refreshes. A first lookup still running after 4 seconds answers
+answer is kept per project remote and change URL, by digest, so no remote or URL is stored: a
+change that has not merged for 60 seconds, a merge for good, an issue for 6 hours, a stale answer
+served while it refreshes. A first lookup still running after 4 seconds answers
 `merged: "pending"` (a change) or `pending: true` (an issue) for that read only, so read again
 shortly; a lookup that failed answers `unknown` (a change, cached 60 seconds) or null fields (an
 issue, cached 10 minutes); the file keeps them with their time, so a restarted server shows them
