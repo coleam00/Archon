@@ -6,8 +6,10 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { echoOperations } from '@archon/core/operations/operation.test-fixture';
 import { operatorOperations, type OperatorDeps } from '@archon/core/operations/operator-operations';
+import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { httpSurface, operationApp } from '../test-support/operation-surface';
+import { operatorRoutes } from '../services/operator-routes';
 import { registerApiRoutes } from './api';
 import { validationErrorHook } from './openapi-defaults';
 
@@ -79,18 +81,18 @@ test('an attention read whose store fails answers 500 with its own message', asy
   }
 });
 
-test('the API serves the capacity operations over the drain the server gives it', async () => {
+test('the API serves the operations over the deps the server gives it', async () => {
   const refusal = { code: 'config_refused', message: 'Not here.' } as const;
   const set = spyOn(operatorOperations.capacitySet, 'run').mockImplementation(async () => ({
     ok: false,
     refusal,
   }));
   try {
-    const drainQueuedStarts = async () => ({ hostIds: ['server-host'], failures: [] });
+    // `run` is stubbed, so nothing reads them; registration reads nothing either.
+    const operatorDeps = {} as OperatorDeps;
     const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-    // `run` is stubbed, so nothing reads the store or the config; registration reads neither.
     registerApiRoutes(app, {} as never, {} as never, undefined, undefined, {}, undefined, {
-      drainQueuedStarts,
+      operator: operatorRoutes(operatorDeps),
     });
     const response = await app.request('/api/capacity/set', {
       method: 'POST',
@@ -99,8 +101,41 @@ test('the API serves the capacity operations over the drain the server gives it'
     });
     expect(response.status).toBe(409);
     expect(set.mock.calls[0]?.[1]).toEqual({ resource: 'checks', limit: 2 });
-    expect(set.mock.calls[0]?.[0].drainQueuedStarts).toBe(drainQueuedStarts);
+    expect(set.mock.calls[0]?.[0]).toBe(operatorDeps);
   } finally {
     set.mockRestore();
+  }
+});
+
+test('a run starts through runStart at /api/run/start; the old run route is gone', async () => {
+  const started: RunStarted = {
+    receiptId: 'r1',
+    workflowName: 'build',
+    status: 'admitted',
+    runId: 'run-1',
+    start: { receiptId: 'r1', outcome: 'matched', bindings: [] },
+  };
+  const start = spyOn(operatorOperations.runStart, 'run').mockImplementation(async () => ({
+    ok: true,
+    result: started,
+  }));
+  try {
+    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
+    registerApiRoutes(app, {} as never, {} as never, undefined, undefined, {}, undefined, {
+      operator: operatorRoutes({} as OperatorDeps),
+    });
+    const post = (path: string, body: object) =>
+      app.request(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const response = await post('/api/run/start', { workflow: 'build', project: 'p' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(started);
+    expect((await post('/api/workflows/build/run', { message: 'go' })).status).toBe(404);
+    expect(start).toHaveBeenCalledTimes(1);
+  } finally {
+    start.mockRestore();
   }
 });

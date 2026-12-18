@@ -44,8 +44,8 @@ apparmor=unconfined` because the kernel `mount -t overlay` needs it. With
   bypassing the overlay entirely. Treat native mode as _isolation for cooperative
   runs_, not containment of an adversary.
 
-- **`docker exec -e` puts secrets in the host process table.** Per-user API
-  keys / tokens are delivered to in-container processes as `-e KEY=VALUE` flags on
+- **`docker exec -e` puts secrets in the host process table.** Stored AI
+  credentials and tokens are delivered to in-container processes as `-e KEY=VALUE` flags on
   the `docker exec` argv, so they are briefly visible to anything that can read the
   **host** process list (`ps auxe`, `/proc/<pid>/cmdline`) during a node's
   execution. This is acceptable only on a single-tenant host the operator controls.
@@ -56,11 +56,16 @@ apparmor=unconfined` because the kernel `mount -t overlay` needs it. With
   and reports land on the host where the engine and the
   operator read them. Everything the container writes there is run output and is
   treated as untrusted data by the host, never executed. In-container root writes
-  root-owned files on a rootful Linux daemon; Archon `chown`s the mount back to the
-  host user on suspend and destroy, best-effort and logged
-  (`isolation.container_artifacts_chown_failed`). The run's frozen workflow source is a
-  separate read-only bind, never under `$ARTIFACTS_DIR`. Because the container can
-  plant symlinks there, the engine's own host writes into `$ARTIFACTS_DIR` (typed
+  root-owned files on a rootful Linux daemon. On suspend and destroy, Archon asks the
+  daemon who its writes land as, with the same probe the apply uses (below), and
+  `chown`s the mount back to the host user only when that is someone else: a rootful
+  daemon. Docker Desktop, rootless daemons and Archon running as root get no `chown`,
+  which on a rootless daemon would give the files to a subordinate uid. Both steps are
+  best-effort: a failed probe logs `isolation.container_artifacts_owner_probe_failed`
+  and skips the hand-back, a failed `chown` logs
+  `isolation.container_artifacts_chown_failed`, and neither stops suspend or destroy.
+  The run's frozen workflow source is a separate read-only bind, never under
+  `$ARTIFACTS_DIR`. Because the container can plant symlinks there, the engine's own host writes into `$ARTIFACTS_DIR` (typed
   artifacts and their listings, output spills, checkout manifests, delivered
   credential files) refuse a parent directory that is a symlink and replace a symlinked
   file rather than write through it. These checks see links that exist when the write
@@ -160,7 +165,8 @@ empty directory of its own. The apply:
   reads its owner on the host. If the host already sees the Archon user (Docker
   Desktop, rootless daemons, Archon running as root), nothing is handed back. If it
   does not (a rootful daemon), apply hands what it creates to that user. If the
-  probe fails, the apply refuses before writing anything. The overlay cannot choose
+  probe fails, the apply refuses before writing anything. The same probe decides the
+  `$ARTIFACTS_DIR` hand-back on suspend and destroy. The overlay cannot choose
   the owner. Where the hand-back runs, a refused `chown` stops the apply at that
   path, as any failed write does;
 - **refuses** symlinks whose target escapes the project root (absolute-outside-root

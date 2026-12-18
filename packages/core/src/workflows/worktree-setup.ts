@@ -297,6 +297,15 @@ export function configureWorktreeIsolation(): void {
   configureIsolation(loadWorktreeConfig, executeStandaloneWorktreeSetup);
 }
 
+let isolationConfigured = false;
+
+/** Configure worktree isolation once per process; configuring again resets the provider. */
+export function ensureIsolationConfigured(): void {
+  if (isolationConfigured) return;
+  configureWorktreeIsolation();
+  isolationConfigured = true;
+}
+
 /**
  * The repo's `worktree` block, with the global `worktree.linkFiles` filling in when the
  * repo sets none. A repo list replaces the global one; `linkFiles: []` opts a repo out.

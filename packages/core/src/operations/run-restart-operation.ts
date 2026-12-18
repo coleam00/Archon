@@ -47,8 +47,12 @@ export interface RunRestartDeps extends RunTargetDeps {
         'acceptStartReceipt' | 'getStartReceipt' | 'listStoppedItemRuns' | 'listRunFailures'
       >;
     codebases: RestartStartDeps['codebases'];
-    /** The host the restart's start is recorded for: the one this surface drains. */
-    hostId: string;
+    /**
+     * The host the restart's start is recorded for: the install's trigger host
+     * (`installTriggerHost`), which this surface's drains cover. Read only when a start is
+     * written, so an operation that writes none opens nothing to find it.
+     */
+    hostId(): Promise<string>;
     /**
      * How the surface starts the restart it wrote, before the operation reads it back: the CLI
      * prepares it and detaches its run, a server drains its own host.
@@ -231,7 +235,7 @@ const runRestart = operation(operatorDeclarations.runRestart, {
     const described = restartOfRun(run);
     if (!described.ok) return refuse(described.refusal);
     const written = await restartStart(runRestart, described.restart, {
-      hostId: runRestart.hostId,
+      hostId: await runRestart.hostId(),
       runAsUserId: actor.kind === 'user' ? actor.userId : (run.user_id ?? undefined),
     });
     if (!written.ok) return refuse(written.refusal);
@@ -248,7 +252,7 @@ const runRestart = operation(operatorDeclarations.runRestart, {
       return refuse({
         code: 'refused',
         // The cause comes last, so nothing is appended to text that may end in its own period.
-        message: `The restart of run ${run.id} was refused. Fix the cause, then restart it again with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)}. The cause: ${refused.reason}`,
+        message: `The restart of run ${run.id} was refused. Fix the cause, then restart it again with runRestart (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)}\`). The cause: ${refused.reason}`,
         receiptId,
         ...refused,
       });

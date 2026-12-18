@@ -7,7 +7,6 @@ import {
   makeFakeResolver,
 } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { mkdir, writeFile, rm, cp } from 'fs/promises';
 import { existsSync } from 'fs';
@@ -40,7 +39,6 @@ describe('workflow: sub-run isolation (#2121 slice 2)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -746,7 +744,7 @@ nodes:
   });
 
   it('a parent auto-resumed after a gated isolated child can still isolate its NEXT child', async () => {
-    // The flagship shape: isolated `implement` → the child's approval gate → approve →
+    // The flagship shape: isolated `implement` → the child's approval wait → answered approve →
     // the parent auto-resumes → isolated `review`. The second spawn is the regression:
     // maybeResumeParentRun re-enters executeWorkflow, and until the resolver was
     // threaded into it that re-entry ran resolver-less, so `review` failed with
@@ -1087,7 +1085,6 @@ describe('an isolated sub-run whose pack names its repository by settings', () =
     );
     try {
       const { workflows } = await discoverWorkflows(cwd, {
-        providers: providerRegistry,
         loadDefaults: false,
       });
       const parent = workflows.find(w => w.workflow.name === 'parent')?.workflow;

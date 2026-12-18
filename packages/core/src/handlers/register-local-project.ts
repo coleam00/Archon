@@ -37,8 +37,8 @@ export interface LocalProjectRequest {
 
 /**
  * What registering a local path did. `not_a_repository` is the refusal of a
- * path in no git repository when the caller did not choose folder; each surface
- * says how to choose it (`--folder`, `"folder": true`, `/register-project --folder`).
+ * path in no git repository when the caller did not choose folder; the caller
+ * says how to choose it (`projectAdd`'s `folder` input, `workflow run --folder`).
  */
 export type LocalProjectRegistration =
   | { status: 'registered'; result: RegisterResult }
@@ -56,10 +56,11 @@ export type LocalProjectTarget =
  * the caller chose folder, else the git repository the path is in, held at its
  * root by the project that owns that checkout (an older version's subdirectory
  * row included). A folder project at that root is refused rather than answered
- * as a repository.
+ * as a repository. `path` is where it landed: the canonical path for an exact
+ * row, else the repository root.
  */
 export type LocalProjectDecision =
-  | { kind: 'held'; codebase: Codebase; exact: boolean }
+  | { kind: 'held'; codebase: Codebase; exact: boolean; path: string }
   | { kind: 'new'; target: { kind: 'folder' | 'repo'; path: string } }
   | { kind: 'not_a_repository'; path: string };
 
@@ -73,7 +74,7 @@ export async function decideLocalProject(
 ): Promise<LocalProjectDecision> {
   const canonical = await canonicalPath(path);
   const exact = await codebases.findCodebaseByDefaultCwd(canonical);
-  if (exact) return { kind: 'held', codebase: exact, exact: true };
+  if (exact) return { kind: 'held', codebase: exact, exact: true, path: canonical };
   const target = await localProjectTarget(canonical, { folder, mode });
   if (target.kind === 'not_a_repository') return target;
   if (target.kind === 'folder') return { kind: 'new', target };
@@ -83,7 +84,9 @@ export async function decideLocalProject(
       `Project "${owner.name}" is already registered as a folder project at ${owner.default_cwd}, not as a repository. ` +
         'Use that project, or register this directory as a folder project.'
     );
-  return owner ? { kind: 'held', codebase: owner, exact: false } : { kind: 'new', target };
+  return owner
+    ? { kind: 'held', codebase: owner, exact: false, path: target.path }
+    : { kind: 'new', target };
 }
 
 /** The one rule for registering a local path, on every surface; see {@link decideLocalProject}. */

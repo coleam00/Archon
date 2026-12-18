@@ -104,7 +104,7 @@ archon workflow test proactive-issue-investigation
 To see the run stop at `review`, stub only the two agent nodes. With no stub for `review`, the simulation pauses there, as a real run would:
 
 ```bash
-archon workflow run proactive-issue-investigation --dry-run \
+archon workflow dry-run proactive-issue-investigation \
   --stubs stubs.yaml --input repository=acme/widgets --input issue_number=42
 ```
 

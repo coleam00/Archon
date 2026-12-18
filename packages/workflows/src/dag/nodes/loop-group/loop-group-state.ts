@@ -1,5 +1,5 @@
 import type { NodeExecutionResult } from '../../../node-record-serialization';
-import type { NodeExecutionRecord } from '../../../schemas/node-execution';
+import type { NodeCredential, NodeExecutionRecord } from '../../../schemas/node-execution';
 import type {
   DagNode,
   LoopGroupNode,
@@ -19,7 +19,12 @@ import type { RunLayersContext, SequentialSessionCursor } from '../../run-contex
 
 export type LoopGroupBodyResult = NodeExecutionResult &
   (
-    | { state: 'failed'; loopIterations: number; failureProvider?: string }
+    | {
+        state: 'failed';
+        loopIterations: number;
+        failureProvider?: string;
+        failureCredential?: NodeCredential;
+      }
     | { state: Exclude<NodeExecutionResult['state'], 'failed'> }
   ) & {
     suspensionPoint?: 'wait';

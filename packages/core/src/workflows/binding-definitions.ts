@@ -28,11 +28,13 @@ import {
 import type { WorkflowHost } from './host-store';
 import { LandingBranchRefusedError } from './item-landing';
 import { prepareLaunchBase, remoteReadEnv } from './launch-base';
+import { operatorBase } from './resource-start-landing';
 import type { StartItemPlace } from './start-configuration';
 
 /**
  * Capture a binding's definitions by the rule in `bindingDefinitionsPlan`, with the item's
- * landing branch when it could be read; the launch records that branch (`landingLane`).
+ * landing branch when it could be read; the launch records that branch (`landingLane`). An
+ * operator's explicit base outranks the landing branch (`operatorBase`), so it is not read.
  */
 export async function captureBindingDefinitions(
   host: WorkflowHost,
@@ -47,7 +49,10 @@ export async function captureBindingDefinitions(
   // remote is read: a checkout read as it is needs no credential.
   let remoteEnv: Promise<NodeJS.ProcessEnv> | undefined;
   const runAsEnv = () => (remoteEnv ??= remoteReadEnv(host.deps, codebase, intent.runAsUserId));
-  const landing = item ? await preparedLanding(host, codebase, item, runAsEnv) : undefined;
+  const landing =
+    item && !operatorBase(intent.bindingId, intent.launch.isolation)
+      ? await preparedLanding(host, codebase, item, runAsEnv)
+      : undefined;
   return { ...(await captureSource(host, intent, cwd, codebase, landing, runAsEnv)), landing };
 }
 
@@ -73,12 +78,7 @@ async function captureSource(
       const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
       return {
         source,
-        discovered: await discoverWorkflowsWithConfig(
-          cwd,
-          host.deps.loadConfig,
-          host.deps.providers,
-          source.roots
-        ),
+        discovered: await discoverWorkflowsWithConfig(cwd, host.deps.loadConfig, source.roots),
       };
     } catch (error) {
       await disposeWorkflowSource({ captureRoot: source.anchor.root });
@@ -127,18 +127,27 @@ async function preparedLanding(
 }
 
 /**
- * The item a binding start is on: the one admission's `namedItem` writes the run onto,
- * the binding's key, else the receipt's, in the project of the launch cwd. `item` is null
- * while the item is not written yet. Null for a start on no item, or in a project not
- * registered yet.
+ * The key of the item a binding start is on: the binding's, else the receipt's. Undefined for
+ * a start on no item.
+ */
+export async function bindingItemKey(
+  host: WorkflowHost,
+  intent: ResourceStartBindingIntent,
+  receiptId: string
+): Promise<string | undefined> {
+  return intent.itemKey ?? (await host.deps.store.getStartReceipt(receiptId))?.itemKey ?? undefined;
+}
+
+/**
+ * The item `itemKey` names: the one admission's `namedItem` writes the run onto, in the
+ * project of the launch cwd. `item` is null while the item is not written yet. Null in a
+ * project not registered yet.
  */
 export async function bindingItem(
   host: WorkflowHost,
   intent: ResourceStartBindingIntent,
-  receiptId: string
+  itemKey: string
 ): Promise<StartItemPlace | null> {
-  const itemKey = intent.itemKey ?? (await host.deps.store.getStartReceipt(receiptId))?.itemKey;
-  if (!itemKey) return null;
   // No registered project means no item yet: admission registers it and writes the item new.
   const { codebase } = await resolveCodebaseForPath(intent.launch.cwd, host.records.codebases);
   if (!codebase) return null;

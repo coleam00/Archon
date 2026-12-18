@@ -17,7 +17,6 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
-import { providerRegistry } from '@archon/providers';
 import { prepareWorkflowSource, preparedWorkflowSourceRecord } from '@archon/workflows/run-source';
 import { definitionsStartCommit } from './binding-definitions';
 import {
@@ -585,7 +584,6 @@ describe("a run's definitions", () => {
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
-    providers: providerRegistry,
     projectOf: async () => ({
       kind: 'repo' as const,
       name: 'project',

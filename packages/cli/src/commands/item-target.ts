@@ -4,7 +4,7 @@
  * own project. `archon:script` writes through `--item-of`, so a script that changes
  * directory still writes on its own run's item and on no other project's.
  */
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { readRunItemId } from '@archon/workflows/item-of-run';
 import { projectRefForCodebase } from '@archon/core/operations/attention-queue';
@@ -41,7 +41,7 @@ const noItemCode = (error: unknown): string | undefined =>
   error instanceof NoRunItemError ? 'no_item' : undefined;
 
 export async function resolveItemTarget(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   target: ItemTarget
 ): Promise<{ projectKey: string; key: string }> {
@@ -56,7 +56,7 @@ export async function resolveItemTarget(
 }
 
 /** The item the run's root is on, as `--item-of` names it. */
-export async function resolveRunItem(host: WorkflowHost, runId: string): Promise<WorkflowItem> {
+export async function resolveRunItem(host: CliReaders, runId: string): Promise<WorkflowItem> {
   const { store } = host.deps;
   // The root's item, the same walk `readItemOfRun` and the open-work inbox use.
   const itemId = await readRunItemId(store, runId);

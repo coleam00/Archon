@@ -4,7 +4,7 @@ import { printRunThroughput } from './workflow-throughput';
 import { printItemLine } from './workflow-run-items';
 import { existsSync, readdirSync, type Dirent } from 'node:fs';
 import * as archonPaths from '@archon/paths';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import {
   activeNodeLabels,
   type DashboardWorkflowRun,
@@ -25,6 +25,7 @@ import {
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { readRunLimit, type LimitFailure } from '@archon/workflows/node-record-reader';
 import { printEventWaitLine } from './event-wait-text';
 import {
   childBlockLines,
@@ -85,7 +86,7 @@ function printFiles(title: string, files: readonly { change: string; path: strin
 }
 
 export async function printStatusRun(
-  host: WorkflowHost,
+  host: CliReaders,
   run: DashboardWorkflowRun,
   verbose: boolean | undefined,
   notice?: LatestWorkflowNotice,
@@ -102,7 +103,8 @@ export async function printStatusRun(
       ? `unreachable — resume: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}   abandon: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`
       : (owner ?? null);
   if (ownerLine !== null) console.log(`  Owner:  ${ownerLine}`);
-  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run)) console.log(`  ${line}`);
+  const limit = await readRunLimit(host.deps.store, run);
+  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
   printEventWaitLine(run);
   await printStallMessages(host, run);
   const outcome = displayedRunOutcome(run);
@@ -134,7 +136,7 @@ export async function printStatusRun(
 }
 
 /** The engine's messages to a running run's stalled sessions: a CLI fact, not advice. */
-async function printStallMessages(host: WorkflowHost, run: DashboardWorkflowRun): Promise<void> {
+async function printStallMessages(host: CliReaders, run: DashboardWorkflowRun): Promise<void> {
   const attention = runAttention(run);
   if (attention?.kind !== 'stalled_tool_calls') return;
   const stalledSteps = new Set(attention.calls.map(call => call.nodeId));
@@ -143,7 +145,7 @@ async function printStallMessages(host: WorkflowHost, run: DashboardWorkflowRun)
 
 /** The engine's latest message to each step that has stalled calls now; other steps' history is left out. */
 async function stallMessageStatusLines(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   stalledSteps: ReadonlySet<string>
 ): Promise<string[]> {
@@ -370,7 +372,7 @@ interface ArtifactOmissions {
  * transcript reader exposes.
  */
 export async function resolveRunArtifactsDir(
-  host: WorkflowHost,
+  host: CliReaders,
   run: WorkflowRun
 ): Promise<string | null> {
   const codebase = run.codebase_id
@@ -380,7 +382,7 @@ export async function resolveRunArtifactsDir(
   return root ? archonPaths.getRunArtifactsDirForRoot(root, run.id) : null;
 }
 
-export async function buildLeaveBehind(host: WorkflowHost, run: WorkflowRun): Promise<LeaveBehind> {
+export async function buildLeaveBehind(host: CliReaders, run: WorkflowRun): Promise<LeaveBehind> {
   const leaveBehind: LeaveBehind = {
     adopted_by: [],
     artifactFiles: [],
@@ -516,6 +518,8 @@ export function printRunDetail(
     requestedBy?: RequestedBy;
     throughput?: RunThroughput;
     usage: RunUsageReport;
+    /** What a usage-limit wait waits for (`readRunLimit`); absent for any other run. */
+    limit?: LimitFailure;
   }
 ): void {
   const { transcriptPath, terminalRecord, leaveBehind, events, verbose } = detail;
@@ -534,7 +538,7 @@ export function printRunDetail(
   console.log(runTimeLine(run));
   for (const line of formatUsageReport(detail.usage)) console.log(line);
   printRunThroughput(detail.throughput);
-  printRunPauseLines(run);
+  printRunPauseLines(run, detail.limit);
   // Only a failed run's stop reason describes how it ended. A run can leave 'failed'
   // with the key still set (cancelWorkflowRun abandons a failed run without touching
   // metadata), and the console's runStatusLabel applies the same rule.
@@ -569,8 +573,8 @@ function printReason(terminalRecord: TerminalRecord | null): void {
  * it: an event or time wait, an answered attention wait, and a failed run's scheduled
  * resume.
  */
-function printRunPauseLines(run: WorkflowRun): void {
-  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run)) console.log(`  ${line}`);
+function printRunPauseLines(run: WorkflowRun, limit: LimitFailure | undefined): void {
+  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
   // Any wait beside an operator pause is history.
   if (operatorPause(run)?.state === 'paused') return;
   printWaitLines(run);

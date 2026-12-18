@@ -24,8 +24,8 @@ import { getArchonConfigPath, getLogLevel, setLogLevel } from '@archon/paths';
 import { clearPlatformPolicies } from '@archon/core/platforms/registry';
 
 // The file store where the CLI process is the subject: cli.ts store routing and startup
-// refusals, the progress a foreground run prints, admission and exit codes across
-// processes, SIGINT, a detached launch, and nodes that start a nested CLI. The store
+// refusals, a followed run's transcript and exit code, a detached executor, and nodes that
+// start a nested CLI. The store
 // behaviour itself is proven in process in workflow-file-store.integration.spec.ts.
 const scopes: CliTestScope[] = [];
 let originalEnv: NodeJS.ProcessEnv;
@@ -145,16 +145,27 @@ async function cli(
 ): Promise<{ output: string; error: string; code: number }> {
   return f.scope.run([process.execPath, f.entry, ...args], launchCwd, env, input);
 }
-/** Starts the CLI and resolves once it logs that its start waits for admission. */
-async function startUntilItWaits(f: Fixture, args: string[]) {
-  const command = [process.execPath, f.entry, ...args, '--verbose'];
-  const started = f.scope.start(command, f.project, f.env);
-  await until(() => started.printed().includes('workflow.start_wait'));
-  return started;
+/** `project add` of the fixture's project as `project`, a folder unless `folder` is false. */
+async function registerProject(f: Fixture, folder = true): Promise<void> {
+  const args = ['project', 'add', '--path', f.project, '--name', 'project'];
+  const added = await cli(f, folder ? [...args, '--folder'] : args);
+  expect(added, added.output + added.error).toMatchObject({ code: 0 });
 }
+/** `workflow run --workflow <name> --project project --no-worktree [args]`, followed. */
+const runArgs = (name: string, ...args: string[]): string[] => [
+  'workflow',
+  'run',
+  '--workflow',
+  name,
+  '--project',
+  'project',
+  '--no-worktree',
+  ...args,
+];
 
-test('a foreground run refuses per-user GitHub under files, and prints its progress to the gate', async () => {
+test('a start refuses per-user GitHub under files, and a followed run prints its transcript to the gate', async () => {
   const f = fixture();
+  await registerProject(f);
   f.env.GITHUB_APP_ID = '123';
   f.env.TOKEN_ENCRYPTION_KEY = 'ab'.repeat(32);
   f.env.GITHUB_TOKEN = '';
@@ -164,94 +175,28 @@ test('a foreground run refuses per-user GitHub under files, and prints its progr
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
   }).privateKey;
   // Per-user GitHub needs stored user tokens, so files refuse it rather than run unscrubbed.
-  const perUser = await cli(f, ['workflow', 'run', 'portable', '--folder', '--no-worktree']);
+  const perUser = await cli(f, runArgs('portable'));
   expect(perUser.code).toBe(1);
   expect(perUser.output + perUser.error).toContain('per-user GitHub');
   expect(perUser.output + perUser.error).toContain('store: database');
   expect(existsSync(join(f.project, 'before-count'))).toBe(false);
   // The GitHub App alone still initializes for file-backed runs.
   f.env.TOKEN_ENCRYPTION_KEY = '';
-  const started = await cli(f, ['workflow', 'run', 'portable', '--folder', '--no-worktree']);
+  const started = await cli(f, runArgs('portable'));
   expect(started.error).not.toContain('SQL open trap');
+  // Followed to its pause, the run exits 0, its transcript read from the file store.
   expect(started, started.output + started.error).toMatchObject({ code: 0 });
-  // The foreground renders progress from the file store's committed rows.
-  expect(started.error).toContain('[workflow] Transcript: ');
-  expect(started.error).toContain('[before] Started\n');
-  expect(started.error).toMatch(/\[before\] Completed \(\d/);
+  expect(started.output).toContain('[before] Started\n');
+  expect(started.output).toMatch(/\[before\] Completed \(\d/);
+  expect(started.error).toContain('needs attention: Approve?');
   expect((await listRuns(f, false)).map(run => run.status)).toEqual(['paused']);
   expect(existsSync(f.trap)).toBe(false);
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
 }, 30000);
 
-test('a hand start waits while its resource is full and --no-wait refuses it', async () => {
-  const f = fixture('store: files\nconcurrency:\n  resources:\n    build: 1\n');
-  const workflow = (name: string, bash: string): void =>
-    writeFileSync(
-      join(f.project, `.archon/workflows/${name}.yaml`),
-      `name: ${name}\ndescription: holds build\nresource: build\nmutates_checkout: false\nworktree:\n  enabled: false\nnodes:\n  - id: work\n    bash: ${bash}\n`
-    );
-  workflow('held', 'touch held-started; while [ ! -f release ]; do sleep 0.1; done');
-  workflow('quick', 'echo ran > quick-ran');
-  const run = (...args: string[]) =>
-    cli(f, ['workflow', 'run', ...args, '--folder', '--no-worktree']);
-  const held = run('held');
-  while (!existsSync(join(f.project, 'held-started'))) await Bun.sleep(50);
-
-  const refused = await run('quick', '--no-wait');
-  expect(refused.code, refused.output + refused.error).not.toBe(0);
-  // Both workflows are read-only, so the held run does not hold the checkout against this
-  // start; only the full slot refuses it.
-  expect(refused.output + refused.error).toContain("Resource 'build' is full (held by run ");
-  expect(existsSync(join(f.project, 'quick-ran'))).toBe(false);
-
-  const quick = ['workflow', 'run', 'quick', '--folder', '--no-worktree'];
-  const waiting = await startUntilItWaits(f, quick);
-  expect(existsSync(join(f.project, 'quick-ran'))).toBe(false);
-  writeFileSync(join(f.project, 'release'), '');
-  expect(await held).toMatchObject({ code: 0 });
-  const waited = await waiting.result;
-  expect(waited, waited.output + waited.error).toMatchObject({ code: 0 });
-  expect(readFileSync(join(f.project, 'quick-ran'), 'utf8')).toBe('ran\n');
-}, 60000);
-// Windows has no SIGINT or SIGTERM delivery to a child: kill() ends it at once, so no
-// handler can fail the pending run. There the wait ends like any abrupt kill.
-test.skipIf(process.platform === 'win32')(
-  'interrupting a hand start that waits for its resource leaves no pending run or request',
-  async () => {
-    const f = fixture('store: files\n');
-    const workflow = (name: string, bash: string): void =>
-      writeFileSync(
-        join(f.project, `.archon/workflows/${name}.yaml`),
-        `name: ${name}\ndescription: holds build\nresource: build\nmutates_checkout: false\nworktree:\n  enabled: false\nnodes:\n  - id: work\n    bash: ${bash}\n`
-      );
-    workflow('held', 'touch held-started; while [ ! -f release ]; do sleep 0.1; done');
-    workflow('quick', 'echo ran > quick-ran');
-    const args = (name: string) => ['workflow', 'run', name, '--folder', '--no-worktree'];
-    const held = cli(f, args('held'));
-    while (!existsSync(join(f.project, 'held-started'))) await Bun.sleep(50);
-
-    const waiting = await startUntilItWaits(f, args('quick'));
-    waiting.child.kill('SIGINT');
-    const interrupted = await waiting.result;
-    expect(interrupted.code).not.toBe(0);
-    writeFileSync(join(f.project, 'release'), '');
-    expect(await held).toMatchObject({ code: 0 });
-
-    const runs: { id: string; workflow_name: string; status: string }[] = JSON.parse(
-      (await cli(f, ['workflow', 'runs', '--json'])).output
-    ).runs;
-    const quick = runs.find(run => run.workflow_name === 'quick');
-    expect(quick?.status).toBe('failed');
-    const request = await cli(f, ['trigger', 'inspect', quick?.id ?? 'missing']);
-    expect(request.code).not.toBe(0);
-    expect(request.output + request.error).toContain('Trigger receipt or request not found');
-    expect(existsSync(join(f.project, 'quick-ran'))).toBe(false);
-  },
-  60000
-);
 test('isolated Claude CLI checks the worktree after the launch checkout (detached)', async () => {
-  // The detached child, not the launcher, refuses in the worktree: the launch exits 0 and
-  // the run fails before any node.
+  // The detached executor, not the start, refuses in the worktree: the start exits 0 and the
+  // run fails before any node.
   const f = fixture(
     'store: files\ndefaultAssistant: claude\nassistants:\n  claude:\n    settingSources: [project]\n',
     'real'
@@ -297,9 +242,13 @@ nodes:
   git('commit', '-m', 'Fixture');
   const claudeConfig = join(f.root, 'claude-config');
   mkdirSync(claudeConfig);
+  await registerProject(f, false);
   const started = await cli(
     f,
-    ['workflow', 'run', 'native', '--branch', 'credential-test', '--base', 'main', '--detach'],
+    [
+      ...['workflow', 'run', '--workflow', 'native', '--project', 'project'],
+      ...['--branch', 'credential-test', '--base', 'main', '--no-follow'],
+    ],
     { ...f.env, ...withoutClaudeLogin(claudeConfig) }
   );
   expect(started, started.output + started.error).toMatchObject({ code: 0 });
@@ -373,29 +322,8 @@ try {await startServer();process.exit(1);}catch(error){console.log(error.name+':
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
 }, 30000);
 
-test.each(['head', 'codebases'])(
-  'non-git folder lookup preserves malformed %s errors',
-  async member => {
-    const f = fixture();
-    mkdirSync(join(f.home, 'store/host'), { recursive: true });
-    writeFileSync(
-      join(f.home, member === 'head' ? 'store/head.json' : 'store/host/codebases.json'),
-      member === 'head' ? '{"format":99,"seq":0}' : '{'
-    );
-    const result = await cli(f, ['workflow', 'run', 'portable', '--quiet']);
-    expect(result.code).toBe(1);
-    expect(result.output + result.error).not.toContain('Not in a git repository');
-    expect(result.output + result.error).toContain(member === 'head' ? 'Invalid input' : 'JSON');
-    expect(existsSync(f.trap)).toBe(false);
-  },
-  30000
-);
 test('a timer fire under files hands its admitted start to a detached trigger execute', async () => {
   const f = fixture();
-  writeFileSync(
-    join(f.project, '.archon/workflows/register.yaml'),
-    'name: register\ndescription: register project\nworktree:\n  enabled: false\nnodes:\n  - id: ready\n    bash: echo ready\n'
-  );
   writeFileSync(
     join(f.project, '.archon/workflows/timer.yaml'),
     `name: timer
@@ -407,9 +335,8 @@ nodes:
     bash: echo "$PPID" > owner; touch started; for _ in $(seq 600); do [ -f release ] && break; sleep 0.1; done; [ -f release ]
 `
   );
-  // A trigger starts only in a registered project; a folder run registers this one.
-  const registered = await cli(f, ['workflow', 'run', 'register', '--folder', '--no-worktree']);
-  expect(registered, registered.output + registered.error).toMatchObject({ code: 0 });
+  // A trigger starts only in a registered project.
+  await registerProject(f);
   const identity = await cli(f, ['trigger', 'whoami']);
   expect(identity, identity.output + identity.error).toMatchObject({ code: 0 });
   const config = join(f.root, 'timer.json');
@@ -462,7 +389,7 @@ nodes:
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
 }, 30000);
 
-test('file-backed bash and script writes record run identity; checkout writes register their project', async () => {
+test('file-backed bash and script writes record run identity', async () => {
   const f = fixture();
   const initialized = Bun.spawnSync(['git', 'init', '-q', f.project]);
   expect(initialized.exitCode).toBe(0);
@@ -489,7 +416,8 @@ nodes:
       bun -e 'const command = JSON.parse(process.env.ARCHON_CLI_COMMAND); const child = Bun.spawn([...command, "state", "patch", "ledger"], {stdin:"pipe",stdout:"inherit",stderr:"inherit"}); child.stdin.write(JSON.stringify({ops:[{op:"append",path:"/seen",value:"bash"}]})); child.stdin.end(); process.exit(await child.exited);'
 `
   );
-  const run = await cli(f, ['workflow', 'run', 'state', '--no-worktree']);
+  await registerProject(f, false);
+  const run = await cli(f, runArgs('state'));
   expect(run, run.output + run.error).toMatchObject({ code: 0 });
   const log = await cli(f, ['state', 'log', 'ledger']);
   expect(log, log.output + log.error).toMatchObject({ code: 0 });
@@ -509,15 +437,12 @@ nodes:
         row.writer.runId === JSON.parse(runs.output).runs[0].id
     )
   ).toBe(true);
-  expect(existsSync(join(f.home, 'store/host/codebases.json'))).toBe(true);
   expect(existsSync(f.trap)).toBe(false);
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
 }, 30000);
 test('a refused JSON resume prints its refusal and exits 2', async () => {
   const f = fixture();
-  // A folder run registers the project the resume resolves in.
-  const started = await cli(f, ['workflow', 'run', 'portable', '--folder', '--no-worktree']);
-  expect(started, started.output + started.error).toMatchObject({ code: 0 });
+  await registerProject(f);
   const id = randomUUID();
   const result = await cli(f, ['workflow', 'resume', '--run', id, '--json']);
   expect(result.code, result.error).toBe(2);
@@ -539,7 +464,9 @@ nodes:
     bash: test -f failed-once || { touch failed-once; exit 1; }
 `
   );
-  const failed = await cli(f, ['workflow', 'run', 'flaky', '--folder', '--no-worktree']);
+  await registerProject(f);
+  // Followed to its end, the failed run exits 1.
+  const failed = await cli(f, runArgs('flaky'));
   expect(failed.code, failed.output + failed.error).toBe(1);
   const [run] = await listRuns(f, true);
   expect(run?.status).toBe('failed');

@@ -15,6 +15,7 @@ import {
 } from '@archon/workflows/model-validation';
 import {
   retiredQuotaPolicyError,
+  workflowRunConfigLayerRecordSchema,
   workflowRunConfigLayerSchema,
   type WorkflowRunConfigInput,
   type WorkflowRunConfigLayer,
@@ -27,9 +28,8 @@ import type {
   ItemRunConfigDegraded,
 } from '@archon/workflows/schemas/item-run-config';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
-import { encryptToken, getEncryptionKey } from '../utils/token-crypto';
+import { decryptToken, encryptToken, getEncryptionKey } from '../utils/token-crypto';
 import type { GlobalConfig, RepoConfig } from './config-types';
-import { unsealWorkflowRunConfigStructure } from './run-config-handoff';
 import { isRecord } from '@archon/paths/record';
 
 type ConfigKey = keyof GlobalConfig | keyof RepoConfig;
@@ -318,6 +318,27 @@ export function sealWorkflowRunConfig(
     source,
     keys: configuredKeyPaths(layer),
   };
+}
+
+/** Decrypt and structurally validate a sealed layer, before its provider semantics. */
+function unsealWorkflowRunConfigStructure(
+  metadata: WorkflowRunConfigMetadata
+): WorkflowRunConfigLayer {
+  let plaintext: string;
+  try {
+    plaintext = decryptToken(metadata.ciphertext, getEncryptionKey());
+  } catch {
+    throw new Error('Workflow run config could not be decrypted.');
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(plaintext) as unknown;
+  } catch {
+    throw new Error('Workflow run config payload is not valid JSON.');
+  }
+  const parsed = workflowRunConfigLayerRecordSchema.safeParse(value);
+  if (!parsed.success) throw new Error('Workflow run config payload is invalid.');
+  return parsed.data;
 }
 
 export function unsealWorkflowRunConfig(

@@ -2,8 +2,8 @@
  * The operator operations over HTTP: one route per entry of the core operator table, at the
  * entry's own HTTP address, each resolving the caller, invoking the operation (which checks
  * who may, then parses the input, then runs), and answering with its result or its refusal.
- * This module owns only the transport: the status of each refusal kind, and the OpenAPI each
- * entry's schemas describe.
+ * This module owns only the transport: answering with each refusal kind's status
+ * (`REFUSAL_KIND_STATUS`), and the OpenAPI each entry's schemas describe.
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
@@ -15,31 +15,20 @@ import {
   type DepsOf,
   type OperationTable,
   type Refusal,
-  type RefusalKind,
   type RefusalSet,
   type TableDeps,
 } from '@archon/core/operations/operation';
 import { operatorOperations, type OperatorDeps } from '@archon/core/operations/operator-operations';
 import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
 import { resolveRunActor } from './api-request-auth';
-import { apiError, getLog, jsonError } from './api-route-kit';
+import {
+  apiError,
+  getLog,
+  jsonError,
+  REFUSAL_KIND_STATUS,
+  type RefusalStatus,
+} from './api-route-kit';
 import { errorSchema as errorResponseSchema } from './schemas/common.schemas';
-
-type RefusalStatus = 400 | 403 | 404 | 409 | 500;
-
-/**
- * The status of each refusal kind: 404 when nothing has what the input names, 403 when the
- * caller may not act, 409 when the state refuses the request, 400 when the request itself
- * does not fit, 500 when part of the work was done or could not be done. A caller who cannot
- * be looked up is not a refusal: 503.
- */
-const REFUSAL_KIND_STATUS = {
-  unknown: 404,
-  forbidden: 403,
-  conflict: 409,
-  invalid: 400,
-  failed: 500,
-} as const satisfies Record<RefusalKind, RefusalStatus>;
 
 /** The status a refusal of `operation` with `code` answers with. */
 function refusalStatus(operation: AnyOperation, code: string): RefusalStatus {

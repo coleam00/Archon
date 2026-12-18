@@ -1,7 +1,7 @@
 /**
  * A drain of queued starts: what an operation that opens room for waiting work hands back
  * to the surface, so the starts that now fit are admitted at once rather than at the next
- * run end or wake pass. Raising a resource's limit needs it, and so does lifting a hold.
+ * run end or wake pass. Raising a resource's limit needs it, and so does withdrawing a hold.
  *
  * Each surface fills it with the drain it already runs: the CLI drains the hosts its
  * install's trigger files name (`drainInstallHosts`), a server its own host. A start queued
@@ -10,6 +10,8 @@
  * This module also owns how a drain is reported, so every surface reports it the same:
  * how a raw drain becomes the report (`queuedStartDrainOf`), how a failure is explained
  * (`drainFailureReasons`), and which waiting hosts it did not cover (`undrainedHosts`).
+ * The same explanation is the cause a host's failed drain records for attention
+ * (`recordHostDrain`).
  */
 import { z } from 'zod';
 import { redactCredentialText } from '@archon/paths/credential-redaction';

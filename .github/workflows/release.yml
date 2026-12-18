@@ -10,6 +10,11 @@ on:
         description: 'Version tag (e.g., v0.2.0)'
         required: true
         type: string
+      dry-run:
+        description: 'Build and smoke-test every binary, publish nothing (run before tagging)'
+        required: false
+        default: false
+        type: boolean
 
 env:
   BUN_VERSION: '1.4.5'
@@ -271,7 +276,8 @@ jobs:
             else
               EXPECTED='archon provider add <claude|codex|pi>'
             fi
-            if OUTPUT=$(env -u DEFAULT_AI_ASSISTANT "$BIN" workflow run archon-investigate "hello" 2>&1); then
+            "$BIN" project add --path "$TMP_REPO" --name smoke
+            if OUTPUT=$(env -u DEFAULT_AI_ASSISTANT "$BIN" workflow run --workflow archon-investigate --project smoke --message hello 2>&1); then
               echo "$OUTPUT"
               echo "::error::A CLI with no providers ran a workflow"
               exit 1
@@ -344,6 +350,8 @@ jobs:
           retention-days: 1
 
   release:
+    # A dry run proves the binaries build and pass their smoke tests without publishing.
+    if: ${{ github.event_name == 'push' || !inputs.dry-run }}
     needs:
       - build
     runs-on: ubuntu-latest

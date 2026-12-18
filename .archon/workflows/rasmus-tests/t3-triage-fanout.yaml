@@ -13,7 +13,7 @@ description: |
   The assertions that matter here are negative: a child returning `needs-human` must
   not fail the parent, and abandoning the parent must cascade-cancel the children.
 
-  Usage: archon workflow run t3-triage-fanout ""
+  Usage: archon workflow run --workflow t3-triage-fanout --project <project> --message ""
 model: '@mini'
 
 nodes:

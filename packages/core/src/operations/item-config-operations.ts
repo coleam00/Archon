@@ -97,7 +97,10 @@ export const setItemConfigInputSchema = z.strictObject({
 const keepsSchema = z.object({
   /** Pending, running or paused: each resumes on the config it started with. */
   runs: z.array(targetRunSchema),
-  /** Queued with a sealed launch; `archon trigger withdraw <requestId>` and a new start replace it. */
+  /**
+   * Queued with a sealed launch; `archon trigger withdraw --request <requestId>` and a new start
+   * replace it.
+   */
   queued: z.array(queuedItemStartSchema.pick({ requestId: true, workflow: true })),
   /** Being prepared now, so it may have read the config before the set. */
   preparing: z.array(

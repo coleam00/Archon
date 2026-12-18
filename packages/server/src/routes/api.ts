@@ -3,19 +3,7 @@ import { cors } from 'hono/cors';
 import { join } from 'node:path';
 import { loadConfig, type CloneOptions, type ConversationLockManager } from '@archon/core';
 import { webPushPayloadSchema } from '@archon/core/schemas/web-push';
-import {
-  createSqlWorkflowHost,
-  createSqlWorkflowOperations,
-  createWorkflowHostStore,
-} from '@archon/core/workflows/sql-host';
-import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
-import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
-import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import * as codebaseDb from '@archon/core/db/codebases';
-import { getUserById } from '@archon/core/db/users';
-import { homeBackupInstall } from '@archon/core/operations/home-backup';
-import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
 import { getArchonHome } from '@archon/paths/archon-paths';
 import {
@@ -26,9 +14,7 @@ import { createDiscoveryCache } from '@archon/core/workflows/discovery-cache';
 import { readPackGraph } from '@archon/core/workflows/pack-graph';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { getTriggersPath, launchProjectKey } from '@archon/core/workflows/run-ended';
-import { providerRegistry } from '@archon/providers';
 import type { WebAdapter } from '../adapters/web';
-import { appVersion } from '../app-version';
 import { dagNodeSseEventSchema } from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
 import type { AttentionRouter } from '../services/attention-router';
@@ -39,9 +25,10 @@ import {
 } from '../services/project-forge';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
-import { serverContinueRun } from '../services/workflow-resume-service';
-import { createOrchestratorDispatch } from './api-message-dispatch';
-import { identifyOptionalWebUser, requireWebUser, resolveAuthContext } from './api-request-auth';
+import { type OperatorRoutes, webOnlyOperatorRoutes } from '../services/operator-routes';
+import { routeStores } from '../services/route-stores';
+import { identifyOptionalWebUser, requireWebUser } from './api-request-auth';
+import { registerApiGate } from './api-gate';
 import { registerArtifactRoutes } from './api.artifacts';
 import { registerAuthRoutes } from './api.auth';
 import { registerCodebaseEnvironmentRoute, registerCodebaseRoutes } from './api.codebases';
@@ -61,13 +48,8 @@ import { registerProjectForgeRoute } from './api.project-forge';
 import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
-import { registerOperatorOperationRoutes } from './api.operator-operations';
-import { deleteProject } from '@archon/core/operations/project-delete';
-import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
-import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
-import { registerWorkflowRunLaunchRoute } from './api.workflow-run-launch';
 import { registerDashboardRunsRoute, registerWorkflowRunReadRoutes } from './api.workflow-runs';
 import { registerWorkflowListRoute } from './api.workflows';
 import type { AppCommit } from './schemas/system.schemas';
@@ -112,26 +94,17 @@ export function registerApiRoutes(
   host: {
     observing?: readonly ObservingSource[];
     /**
-     * Drain this server's resource-start host, for an operation that opens room for queued
-     * starts (`capacity set`). Without one (a server
-     * that hosts no starts, the API-types generator) a set drains nothing and says so.
+     * The operator table's routes over this server's operator deps, shared with its chat
+     * surfaces (`operatorRoutes`). Without them (the API-types generator, route tests) the
+     * routes run over deps for a server that hosts only Web chat (`webOnlyOperatorRoutes`).
      */
-    drainQueuedStarts?: () => Promise<QueuedStartDrain>;
-    /**
-     * Whether this server's continuation scheduler wakes due runs (false under `--no-wake`).
-     * Without it (the API-types generator, route tests) a signal reports that this server
-     * does not continue the run.
-     */
-    wakes?: boolean;
+    operator?: OperatorRoutes;
   } = {}
 ): ApiRoutes {
-  const {
-    observing = [],
-    drainQueuedStarts = async () => ({ hostIds: [], failures: [] }),
-    wakes = false,
-  } = host;
-  const operations = createSqlWorkflowOperations();
-  const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
+  const { observing = [] } = host;
+  const operator = host.operator ?? webOnlyOperatorRoutes(webAdapter, registration);
+  const stores = routeStores();
+  const dispatchToOrchestrator = operator.dispatch(webAdapter, lockManager);
 
   app.openAPIRegistry.register('DagNodeSseEvent', dagNodeSseEventSchema);
   app.openAPIRegistry.register('WorkflowEventType', workflowEventTypeSchema);
@@ -143,32 +116,7 @@ export function registerApiRoutes(
   // Override with WEB_UI_ORIGIN env var to restrict if exposing publicly.
   app.use('/api/*', cors({ origin: process.env.WEB_UI_ORIGIN || '*' }));
 
-  // Server-side access gate: when web auth is enabled (and not opted out via
-  // ARCHON_WEB_AUTH_REQUIRED=false), every /api/* request must resolve to an
-  // identity or get 401 — this is what makes Better Auth the real access
-  // boundary so a reverse-proxy auth sidecar can retire. Public exceptions:
-  //   - /api/auth/* — the login/status/device-flow surface (can't gate login)
-  //   - /api/health* — the Docker/uptime healthcheck MUST stay reachable
-  // /webhooks/* (HMAC-verified) is outside /api/* and untouched. No-op when web
-  // auth is disabled (solo/local unchanged).
-  //
-  // SECURITY: resolveAuthContext also accepts the trusted reverse-proxy header
-  // (`webAuthHeaderName()`) as an identity. That header
-  // is only safe to trust when the app is reachable solely through a proxy that
-  // STRIPS it from inbound requests (or the app binds 127.0.0.1). If you retire
-  // the proxy auth sidecar, the proxy MUST still strip that header — otherwise a
-  // client can forge it and walk straight through this gate.
-  const PUBLIC_API_GATE_PREFIXES = ['/api/auth/', '/api/health'];
-  app.use('/api/*', async (c, next) => {
-    if (!isApiGateEnabled()) return next();
-    const path = c.req.path;
-    if (PUBLIC_API_GATE_PREFIXES.some(p => path === p || path.startsWith(p))) return next();
-    if (await resolveAuthContext(c)) return next();
-    // Soft resolution reads an identity-backend outage as "signed out"; the strict
-    // path tells the two apart so an outage is a 503, not a 401.
-    const strict = await requireWebUser(c, 'Authentication required');
-    return 'error' in strict ? strict.error : next();
-  });
+  registerApiGate(app);
 
   registerAuthRoutes(app);
   registerProviderKeyRoutes(app);
@@ -183,58 +131,14 @@ export function registerApiRoutes(
   });
 
   registerWorkflowListRoute(app);
-  registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator });
-  // One queue for the attention routes and the forge routes' delivered-run reads.
-  const workflowStore = createWorkflowStore();
-  const hostStore = createWorkflowHostStore();
-  const queueSource = operatorAttentionQueue(workflowStore, hostStore.isolation);
-  const attentionItems = { queue: queueSource, operations };
-  registerRunAttentionRoutes(app, attentionItems);
-  registerOperatorOperationRoutes(app, {
-    ...attentionItems,
-    // The one role lookup the table reads to check an admin-only operation's caller.
-    roleOf: async userId => (await getUserById(userId))?.role,
-    projects: { codebases: codebaseDb, deleteProject },
-    // A retry's start is prepared by its host's drain, as an answer's starts are: on this
-    // server's trigger host at its next continuation tick, or by another host's drain.
-    ...triggerRetryDeps({ deps: createWorkflowDeps(), records: createWorkflowHostStore() }),
-    // A restart is recorded for this server's trigger host (`createResourceStarts`, the
-    // install's default host), whose drain prepares and admits it before the operation reads
-    // it back, so the answer names the new run.
-    ...runRestartDeps(
-      { deps: createWorkflowDeps(), records: createWorkflowHostStore() },
-      {
-        hostId: defaultTriggerHost().hostId,
-        started: async () => {
-          await drainQueuedStarts();
-        },
-      }
-    ),
-    runTargets: { store: workflowStore, codebases: hostStore.codebases },
-    continueRun: serverContinueRun(webAdapter),
-    // Reported, not run here: the scheduler admits a signalled wait as due on its next tick,
-    // so the request does not wait for the run.
-    continueSignaledWait: async (_ref, runId) => ({
-      runId,
-      kind: wakes ? 'scheduled' : 'not_scheduled',
-    }),
-    drainQueuedStarts,
-    capacity: { store: createWorkflowStore() },
-    itemConfig: { store: workflowStore },
-    holds: { store: workflowStore, codebases: hostStore.codebases },
-    install: homeBackupInstall(appVersion),
-  });
-  registerItemRoutes(app);
-  // A host per stream keeps registration free of I/O; the API-types generator registers too.
-  registerAttentionStreamRoute(app, (listener, options) =>
-    createSqlWorkflowHost().engine.watchAttention(listener, options)
-  );
-  registerDashboardRunsRoute(app);
+  registerRunAttentionRoutes(app, operator.attention);
+  operator.register(app);
+  registerItemRoutes(app, stores);
+  registerAttentionStreamRoute(app, stores.watchAttention);
+  registerDashboardRunsRoute(app, stores);
   registerConversationProcessingRoute(app, { lockManager });
-  registerRunControlRoutes(app, operations);
-  registerRunCleanupRoutes(app, operations);
-  registerWorkflowRunReadRoutes(app);
-  registerMetricsRoute(app, createWorkflowStore());
+  registerWorkflowRunReadRoutes(app, stores);
+  registerMetricsRoute(app, stores.store);
   registerMetricViewsRoute(app, {
     codebaseCwd: async id => (await codebaseDb.getCodebase(id))?.default_cwd ?? null,
     loadConfig,
@@ -252,19 +156,18 @@ export function registerApiRoutes(
       const codebase = await codebaseDb.getCodebase(id);
       return codebase === null ? undefined : codebase.repository_url;
     },
-    deliveredRun: deliveredRunFrom(createWorkflowStore(), run => queueSource.branchOf(run)),
+    deliveredRun: deliveredRunFrom(stores.store, run => operator.attention.queue.branchOf(run)),
     changeMergeState: (lookup, branches) => changeMergeState(lookup, branches, forgeOptions),
     viewWorkItem: (number, remote) => viewWorkItem(number, remote, forgeOptions),
     answerFile: forgeAnswerFile(() => join(getArchonHome(), 'cache', 'forge-subjects.json')),
   });
   const packDiscovery = createDiscoveryCache(loadConfig, root =>
-    discoverWorkflowsWithConfig(root, loadConfig, providerRegistry)
+    discoverWorkflowsWithConfig(root, loadConfig)
   );
   const packCodebaseCwd = async (id: string): Promise<string | null> =>
     (await codebaseDb.getCodebase(id))?.default_cwd ?? null;
   const packGraphDeps = {
     loadConfig,
-    providers: providerRegistry,
     triggersDirectory: getTriggersPath,
     projectKeyOf: launchProjectKey(path => registeredProjectKeyForPath(path, codebaseDb)),
     projectOf: (path: string) => registeredProjectForPath(path, codebaseDb),
@@ -295,7 +198,7 @@ export function registerApiRoutes(
         : identifyOptionalWebUser(c),
     readProjectForge: createProjectForgeReader({
       ...hostForgeAccess(),
-      credentialEnv: projectCredentialEnv(() => createSqlWorkflowHost().deps),
+      credentialEnv: projectCredentialEnv(stores.githubDeps),
       now: () => new Date(),
     }),
   });

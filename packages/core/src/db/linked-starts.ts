@@ -9,7 +9,7 @@
  * engine built for it, on the ended run's item.
  *
  * The link rows read here are share-locked on PostgreSQL, so an end of one of them
- * (`endItemLink`) waits until this completion commits: the links that count are the links
+ * (`withdrawItemLink`) waits until this completion commits: the links that count are the links
  * active when the run completed. SQLite already serializes writers.
  */
 import { randomUUID } from 'node:crypto';

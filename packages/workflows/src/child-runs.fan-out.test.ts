@@ -8,7 +8,6 @@ import {
   fanChildCond,
 } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import {
   isTerminalRunStatus,
   readRunDispatchMetadata,
@@ -68,7 +67,6 @@ describe('workflow: sub-run fan-out (#2121 slice 2)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -261,7 +259,6 @@ nodes:
     );
 
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.workflows.some(w => w.workflow.name === 'fan-parent-caller-schema')).toBe(false);

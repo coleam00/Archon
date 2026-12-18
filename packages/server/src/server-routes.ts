@@ -14,8 +14,22 @@ import type { WebPushDestination } from './services/web-push';
 import { registerGithubWebhookRoute, registerWebhookSourceRoutes } from './routes/webhooks';
 import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plugins';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
-import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
+import { getAuth, getMcpOAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
+import { getConnInfo } from 'hono/bun';
+import type { Context } from 'hono';
+import { withClientAddress } from './auth/client-address';
+import {
+  asOAuthRateLimit,
+  forMcpOAuth,
+  isOAuthProviderPath,
+  MCP_OAUTH_OFF_HINTS,
+  type McpOAuth,
+  withoutWithheldMetadata,
+} from './auth/mcp-oauth';
+import { apiError } from './routes/api-route-kit';
 import type { PlatformAdapters } from './platform-adapters';
+import { operatorRoutes } from './services/operator-routes';
 import { getLog } from './server-log';
 
 export interface ServerRouteDeps {
@@ -31,13 +45,10 @@ export interface ServerRouteDeps {
   /** Present whenever GitHub App credentials are configured, webhooks or not. */
   githubAppAuthProvider: IGitHubAppAuthProvider | null;
   webhookSources: WebhookSourcePluginHost | undefined;
-  /**
-   * Drain this server's resource-start host and report how it went: a webhook receipt
-   * requests one without waiting, `capacity set` waits for its outcome.
-   */
+  /** Drain this server's resource-start host: a webhook receipt requests one without waiting. */
   drainQueuedStarts: () => Promise<QueuedStartDrain>;
-  /** Whether this server's continuation scheduler wakes due runs (false under `--no-wake`). */
-  wakes: boolean;
+  /** What the operator operations read on this server (`serverOperatorDeps`). */
+  operatorDeps: OperatorDeps;
   webDistPath: string | undefined;
   commit: AppCommit | undefined;
 }
@@ -59,11 +70,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     deps.attention,
     { githubAppAuth: deps.githubAppAuthProvider ?? undefined },
     deps.commit,
-    {
-      observing: deps.webhookSources?.observing,
-      drainQueuedStarts: deps.drainQueuedStarts,
-      wakes: deps.wakes,
-    }
+    { observing: deps.webhookSources?.observing, operator: operatorRoutes(deps.operatorDeps) }
   );
 
   // GitHub webhook endpoint
@@ -107,16 +114,22 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
  * intercepted either. (Raw app.on, not registerOpenApiRoute: Better Auth is
  * an external handler serving its own non-OpenAPI surface, like the webhooks.)
  */
-function mountWebAuth(app: OpenAPIHono): void {
+export function mountWebAuth(app: OpenAPIHono): void {
+  mountMcpOAuthDiscovery(app);
   const webAuth = getAuth();
   if (!webAuth) return;
   // isArchonOwnedAuthPath (in ./auth/config) is the single source of truth for
   // which /api/auth/* paths fall through to Archon's own handlers vs. Better
   // Auth. A guard test asserts every Archon-registered /api/auth/* route is in
   // it, so adding a route without exempting it fails CI rather than 404ing live.
-  app.on(['POST', 'GET'], '/api/auth/*', (c, next) => {
+  const oauth = getMcpOAuth();
+  app.on(['POST', 'GET'], '/api/auth/*', async (c, next) => {
     if (isArchonOwnedAuthPath(c.req.path)) return next();
-    return webAuth.handler(c.req.raw);
+    const response = await webAuth.handler(forBetterAuth(c, oauth));
+    // A refused registration, the only limited path, answers in OAuth's error shape.
+    return oauth.kind === 'on' && isOAuthProviderPath(c.req.path)
+      ? asOAuthRateLimit(response)
+      : response;
   });
   getLog().info('web_auth.handler_registered');
   // Safe-default signal: web auth is on but no allowlist + no open-signup flag
@@ -130,4 +143,56 @@ function mountWebAuth(app: OpenAPIHono): void {
       'web_auth.signup_disabled_no_allowlist'
     );
   }
+}
+
+/**
+ * The OAuth discovery documents a hosted MCP client reads after `/mcp`'s 401: RFC 9728
+ * protected-resource metadata for `/mcp` and RFC 8414 authorization-server metadata. Better
+ * Auth's `mcp()` plugin serves both from its handler, less the fields Archon withholds
+ * (`MCP_OAUTH_WITHHELD_METADATA`). The issuer is `<public>/api/auth`, so its document is at
+ * the RFC 8414 path-inserted `/.well-known/oauth-authorization-server/api/auth`; the provider
+ * also answers `/api/auth/.well-known/oauth-authorization-server`, mounted here too so both
+ * get the same public issuer and withholding before the `/api/auth/*` catch-all. They are
+ * public, and before the SPA fallback. Without OAuth they are not mounted, the log line says
+ * why, and a client registration attempt is refused with that reason.
+ */
+function mountMcpOAuthDiscovery(app: OpenAPIHono): void {
+  const webAuth = getAuth();
+  const oauth = getMcpOAuth();
+  if (!webAuth || oauth.kind === 'off') {
+    const reason = oauth.kind === 'off' ? oauth.reason : 'no_web_login';
+    getLog().info({ reason, hint: MCP_OAUTH_OFF_HINTS[reason] }, 'mcp_oauth.unavailable');
+    // A client trying DCR learns why there is none, instead of a bare 404 from whatever
+    // answers the path. Registered before the `/api/auth/*` catch-all.
+    app.post('/api/auth/oauth2/register', c =>
+      apiError(c, 404, `Client registration is unavailable. ${MCP_OAUTH_OFF_HINTS[reason]}`)
+    );
+    return;
+  }
+  // Hono answers HEAD through the GET route; the plugin sees the raw method.
+  app.on(
+    'GET',
+    [
+      '/.well-known/oauth-protected-resource/mcp',
+      '/.well-known/oauth-authorization-server/api/auth',
+      '/api/auth/.well-known/oauth-authorization-server',
+    ],
+    async c => withoutWithheldMetadata(await webAuth.handler(forBetterAuth(c, oauth)))
+  );
+  getLog().info({ issuer: oauth.issuer, resource: oauth.resource }, 'mcp_oauth.enabled');
+}
+
+/** The request as Better Auth must see it: on the public origin for OAuth, with its client address. */
+function forBetterAuth(c: Context, oauth: McpOAuth): Request {
+  return withClientAddress(forMcpOAuth(c.req.raw, oauth, c.req.path), peerAddress(c));
+}
+
+/**
+ * The socket peer, from the Bun server `Bun.serve({ fetch: app.fetch })` passes as `c.env`. An
+ * in-process `app.request` without that env (tests) has none.
+ */
+function peerAddress(c: Context): string | undefined {
+  const env: unknown = c.env;
+  if (typeof env !== 'object' || env === null || !('requestIP' in env)) return undefined;
+  return getConnInfo(c).remote.address;
 }

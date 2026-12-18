@@ -20,6 +20,7 @@ import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import * as db from '@archon/core/db/conversations';
 import * as userDb from '@archon/core/db/users';
 import { UserLookupFailedError, type RunActor } from '@archon/core/operations/run-authorization';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
 import { isCheckRunCompletedEvent, type WebhookEvent } from './types';
 import type { GitHubAdapterAuth, GitHubApi, GitHubApiCall } from './types';
@@ -30,7 +31,6 @@ import { ensureRepoReady } from './repository-readiness';
 import { autoDetectAndLoadCommands, getOrCreateCodebaseForRepo } from './registration';
 import {
   buildCommentMessage,
-  buildIsolationHints,
   deliveryDedupKey,
   fetchCommentHistory,
   hasMention,
@@ -59,6 +59,8 @@ export class GitHubAdapter implements IPlatformAdapter {
   private allowlist: Allowlist;
   private botMention: string;
   private lockManager: ConversationLocker;
+  /** What the operator operations read on the hosting server, for this adapter's chat turns. */
+  private readonly operatorDeps: OperatorDeps;
   /**
    * Ingest idempotency: drops repeat deliveries of one logical comment event
    * (dual repo+App subscriptions, LB double-forwards, redeliveries) before
@@ -73,6 +75,7 @@ export class GitHubAdapter implements IPlatformAdapter {
     auth: GitHubAdapterAuth,
     webhookSecret: string,
     lockManager: ConversationLocker,
+    operatorDeps: OperatorDeps,
     botMention?: string,
     options?: {
       retryDelayMs?: (attempt: number) => number;
@@ -87,6 +90,7 @@ export class GitHubAdapter implements IPlatformAdapter {
         : null;
     this.webhookSecret = webhookSecret;
     this.lockManager = lockManager;
+    this.operatorDeps = operatorDeps;
     this.botMention = botMention ?? 'Archon';
 
     // GitHub logins are case-insensitive.
@@ -425,8 +429,12 @@ export class GitHubAdapter implements IPlatformAdapter {
     // Defaults are loaded at runtime, not copied
     if (isNewCodebase) await autoDetectAndLoadCommands(repoPath, codebase.id);
 
+    // A run a comment on a pull request starts works on its head; one on an issue works in
+    // the conversation's own checkout.
     const isPR = !!pullRequest || !!issue?.pull_request;
-    const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR);
+    const prRef = isPR
+      ? { repo: { host: this.github.host, path: `${owner}/${repo}` }, number }
+      : undefined;
     const { message, issueContext } = buildCommentMessage(
       stripMention(parsed.comment, this.botMention),
       issue,
@@ -440,7 +448,7 @@ export class GitHubAdapter implements IPlatformAdapter {
       'github.thread_context_loaded'
     );
 
-    // Route to orchestrator with isolation hints (with lock for concurrency control)
+    // Route to the orchestrator under the conversation's lock.
     // A queued turn starts from the turn before it, so it sets its own author again.
     const actorUserId = actor.kind === 'user' ? actor.userId : undefined;
     await this.lockManager.acquireLock(conversationId, () =>
@@ -449,8 +457,9 @@ export class GitHubAdapter implements IPlatformAdapter {
           await handleMessage(this, conversationId, message, {
             issueContext,
             threadContext,
-            isolationHints,
+            ...(prRef === undefined ? {} : { pullRequest: prRef }),
             actor,
+            operatorDeps: this.operatorDeps,
           });
         } catch (error) {
           await this.reportFailure(conversationId, error, 'github.message_handling_error');

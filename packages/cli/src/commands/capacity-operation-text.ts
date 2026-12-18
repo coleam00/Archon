@@ -1,5 +1,5 @@
 /**
- * How the capacity operations (`capacity list`, `capacity set`) read as CLI text. The
+ * How the capacity operations (`capacity list`, `capacity set`, `capacity release`) read as CLI text. The
  * command itself is the operator table's (`./operator-operations`).
  */
 import type { capacityOperationEntries } from '@archon/core/operations/capacity-operations';
@@ -36,8 +36,6 @@ export const CAPACITY_OPERATION_TEXT: {
       ];
       // A failed host is in `failures`, not `drainedHosts`: its retry advice below covers it.
       if (drainedHosts.length > 0) lines.push(`Drained host(s) ${drainedHosts.join(', ')}.`);
-      else if (failures.length === 0)
-        lines.push('No trigger file on this install names a host to drain.');
       if (slot !== null) {
         lines.push(slotLine(slot));
         if (undrainedHosts.length > 0)
@@ -49,5 +47,8 @@ export const CAPACITY_OPERATION_TEXT: {
         lines.push(drainFailureAdvice(failure, `${resource} is set to ${String(limit)}`));
       return lines.join('\n');
     },
+  },
+  capacityRelease: {
+    text: async ({ attempt }) => `Released provider attempt ${attempt}.`,
   },
 };

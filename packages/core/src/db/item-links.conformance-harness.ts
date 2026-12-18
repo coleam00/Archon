@@ -40,6 +40,7 @@ export function describeItemLinkConformance(
         kind: 'part_of',
         via: 'cli',
         by: { declared: 'triage-agent' },
+        byProof: 'declared',
         fromRun: null,
       });
       expect([link.from.title, link.to.title]).toEqual([null, 'Ship the order']);
@@ -56,7 +57,12 @@ export function describeItemLinkConformance(
         { name: 'conformance', default_cwd: '/conformance' },
         ''
       );
-      const byCli = { via: 'cli', by: { declared: 'triage-agent' }, fromRun: null } as const;
+      const byCli = {
+        via: 'cli',
+        by: { declared: 'triage-agent' },
+        byProof: 'declared',
+        fromRun: null,
+      } as const;
       // Every kind the schema names is one the database accepts.
       const recorded = [];
       for (const kind of itemLinkKindSchema.options) {
@@ -78,6 +84,7 @@ export function describeItemLinkConformance(
         to: { projectKey, key: 'whole' },
         via: 'cli',
         by: { declared: 'triage-agent' },
+        byProof: 'declared',
         ended: null,
       });
 
@@ -89,6 +96,7 @@ export function describeItemLinkConformance(
         kind: 'depends_on',
         via: 'api',
         by: null,
+        byProof: null,
         fromRun: null,
       });
       expect(again).toEqual({ link: dependsOn, created: false });
@@ -122,29 +130,35 @@ export function describeItemLinkConformance(
 
       // An end scoped to another project is refused and changes nothing.
       await expect(
-        store.endItemLink({ linkId: dependsOn.id, projectKey: 'other/project', ...byCli })
+        store.withdrawItemLink({ linkId: dependsOn.id, projectKey: 'other/project', ...byCli })
       ).rejects.toBeInstanceOf(ItemLinkOutsideProjectError);
       const beforeEnd = Date.now();
-      const ended = await store.endItemLink({
+      const ended = await store.withdrawItemLink({
         linkId: dependsOn.id,
         projectKey,
         via: 'cli',
         by: { declared: 'alice' },
+        byProof: 'declared',
         fromRun: null,
       });
       // The original fact is unchanged; the end records who and when.
       expect(ended).toEqual({ ...dependsOn, ended: expect.any(Object) });
-      expect(ended.ended).toMatchObject({ via: 'cli', by: { declared: 'alice' }, fromRun: null });
+      expect(ended.ended).toMatchObject({
+        via: 'cli',
+        by: { declared: 'alice' },
+        byProof: 'declared',
+        fromRun: null,
+      });
       // The end time is when the end was written, not when the link was.
       const endedAt = Date.parse(ended.ended?.at ?? '');
       expect(endedAt).toBeGreaterThanOrEqual(beforeEnd);
       expect(endedAt).toBeLessThanOrEqual(Date.now());
-      await expect(store.endItemLink({ linkId: dependsOn.id, ...byCli })).rejects.toBeInstanceOf(
-        ItemLinkEndedError
-      );
-      await expect(store.endItemLink({ linkId: 'no-such-link', ...byCli })).rejects.toBeInstanceOf(
-        ItemLinkNotFoundError
-      );
+      await expect(
+        store.withdrawItemLink({ linkId: dependsOn.id, ...byCli })
+      ).rejects.toBeInstanceOf(ItemLinkEndedError);
+      await expect(
+        store.withdrawItemLink({ linkId: 'no-such-link', ...byCli })
+      ).rejects.toBeInstanceOf(ItemLinkNotFoundError);
 
       // Once ended, the same link can be recorded again as a new active link.
       const renewed = await store.recordItemLink({

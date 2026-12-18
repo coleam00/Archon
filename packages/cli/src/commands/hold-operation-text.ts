@@ -1,6 +1,6 @@
 /**
- * How the hold operations (`archon hold set|allow|lift|list`) read as CLI text. The commands
- * are the operator table's (`./operator-operations`); a lift or allow reports the drain it
+ * How the hold operations (`archon hold set|allow|withdraw|list`) read as CLI text. The commands
+ * are the operator table's (`./operator-operations`); a withdrawal or allow reports the drain it
  * ran, and a failed drain is advice, never 'drained'.
  */
 import type { holdOperationEntries } from '@archon/core/operations/hold-operations';
@@ -8,20 +8,13 @@ import {
   describeHold,
   describeHolds,
   describeHoldScope,
+  holdScopeFlags,
   type HeldStart,
   type HoldAllow,
-  type HoldScope,
 } from '@archon/workflows/schemas/hold';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { drainFailureAdvice } from '../utils/install-hosts';
 import type { OperationText } from './operator-operations';
-
-/** The flags that name `scope` again, for a command the operator runs next. */
-function scopeFlags(scope: HoldScope): string {
-  if (scope.scope === 'install') return '';
-  if (scope.scope === 'project') return ` --project ${scope.projectKey}`;
-  return ` --project ${scope.item.projectKey} --item ${scope.item.key}`;
-}
 
 function allowLine(allow: HoldAllow): string {
   const reason = allow.reason === null ? '' : `: ${allow.reason}`;
@@ -29,7 +22,7 @@ function allowLine(allow: HoldAllow): string {
 }
 
 /**
- * What a lift or allow left and started: the hosts the drain after it drained, each drain
+ * What a withdrawal or allow left and started: the hosts the drain after it drained, each drain
  * that failed with what to run, the hosts it did not cover, and each start still held.
  */
 function openedLines(
@@ -49,7 +42,7 @@ function openedLines(
     ...(result.undrainedHosts.length === 0
       ? []
       : [
-          `Work waits on host(s) ${result.undrainedHosts.join(', ')}, which no trigger file here names; each host's own drain starts it (archon trigger drain --host <host> where it runs).`,
+          `Work waits on host(s) ${result.undrainedHosts.join(', ')}, which this install does not drain; each host's own drain starts it (archon trigger drain --host <host> where it runs).`,
         ]),
     ...result.stillHeld.map(
       start =>
@@ -71,7 +64,7 @@ export const HOLD_OPERATION_TEXT: {
       const scope = describeHoldScope(hold.target);
       return alreadySet
         ? `New runs on ${scope} were already held: ${describeHold(hold)}.`
-        : `New runs on ${scope} are held: ${describeHold(hold)}. Running runs continue. Lift with: archon hold lift${scopeFlags(hold.target)}`;
+        : `New runs on ${scope} are held: ${describeHold(hold)}. Running runs continue. Withdraw only this hold with: archon hold withdraw ${holdScopeFlags(hold.target)}${hold.setId === null ? '' : ` --set-id ${hold.setId}`}`;
     },
   },
   holdAllow: {
@@ -84,12 +77,13 @@ export const HOLD_OPERATION_TEXT: {
         ...openedLines(result, 'The allow is set'),
       ].join('\n'),
   },
-  holdLift: {
+  holdWithdraw: {
     text: async result => {
       const lines =
-        result.lifted === 'hold'
+        result.withdrawn === 'hold'
           ? [
-              `Lifted ${describeHold(result.hold)}. Waiting hand starts start on their own.`,
+              `Withdrew ${describeHold(result.hold)}. Waiting hand starts start on their own.`,
+              ...(result.setByOther ? [`It was set by ${result.hold.setBy}, not by you.`] : []),
               ...(result.allows.length === 0
                 ? []
                 : [
@@ -100,14 +94,17 @@ export const HOLD_OPERATION_TEXT: {
               allow =>
                 `Removed the allow: ${describeHold(allow.excepts)} keeps ${describeHoldScope(allow.target)} again.`
             );
-      return [...lines, ...openedLines(result, 'The hold is lifted')].join('\n');
+      return [...lines, ...openedLines(result, 'The hold is withdrawn')].join('\n');
     },
   },
   holdList: {
     text: async ({ holds, allows }) =>
       [
         ...(holds.length === 0 ? ['No hold is set.'] : []),
-        ...holds.map(hold => `Held: ${describeHold(hold)}`),
+        // The set id is what `hold withdraw --set-id` takes to withdraw only this set.
+        ...holds.map(
+          hold => `Held: ${describeHold(hold)}${hold.setId === null ? '' : `, set ${hold.setId}`}`
+        ),
         ...allows.map(allow => `Allowed: ${allowLine(allow)}`),
       ].join('\n'),
   },

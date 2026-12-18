@@ -1,38 +1,20 @@
 // @archon-test-isolated
-// @archon-test-scheduled
 import { afterEach, expect, test, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { listCodebaseRegistrations } from '@archon/core/db/codebases';
-import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { z } from '@hono/zod-openapi';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  terminalWorkflowRunStatusSchema,
-  workflowSourceMetadataSchema,
-} from '@archon/workflows/schemas/workflow-run';
-import { workflowRunCommand } from './workflow-run-owned';
-import { resolveRunCodebase } from './workflow-isolation';
-import type { WorkflowRunOptions } from './workflow-shared';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
+import { registerHostProviders } from '@archon/core/providers/register-host-providers';
+import { clearRegistry, isRegisteredProvider } from '@archon/providers';
+import * as routeLoader from '../routes/route-loader';
 import { captureCli, captureWorkflowCommand } from '../test-support/command';
+import { settle } from '../test-support/in-process-executor';
 import * as gitModule from '@archon/git';
-import { findRepoRoot } from '@archon/git';
-import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 
 const roots: string[] = [];
-const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
-
-/** A real CLI process in `cwd`, for the cases whose subject is the process itself. */
-function spawnCli(args: string[], cwd: string, home: string): SpawnSyncReturns<string> {
-  return spawnSync(process.execPath, [CLI_ENTRY, ...args], {
-    cwd,
-    encoding: 'utf8',
-    timeout: 30_000,
-    env: { ...process.env, ARCHON_HOME: home, DATABASE_URL: '', ARCHON_TELEMETRY_DISABLED: '1' },
-  });
-}
 
 afterEach(async () => {
   for (const root of roots.splice(0)) await removeTempTree(root);
@@ -42,6 +24,42 @@ function git(cwd: string, args: string[]): string {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 10_000 });
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
   return result.stdout.trim();
+}
+
+/** `archon project add --path <path> --name <name>`, as the operator registers a project. */
+async function addProject(home: string, path: string, name: string): Promise<void> {
+  const added = await captureWorkflowCommand(home, async host => {
+    const registered = await registerLocalProject(host.records.codebases, { path, name });
+    if (registered.status !== 'registered') throw new Error('project add refused');
+  });
+  if (added.status !== 0) throw new Error(added.output);
+}
+
+/**
+ * `workflow run --workflow <workflow> --project <project> --no-follow <flags>` from `cwd`, then
+ * the start's executor in this process; both must exit 0.
+ */
+async function runToEnd(
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  project: string,
+  workflow: string,
+  flags: string[]
+): Promise<void> {
+  const args = ['workflow', 'run', '--workflow', workflow, '--project', project, '--no-follow'];
+  const started = await captureCli([...args, ...flags, '--cwd', cwd], env);
+  expect(started.status, started.output).toBe(0);
+  // The route loader registers providers once per process, and `captureCli` clears them after
+  // each invocation, so the executor's route registers them again, as its own process would.
+  const register = spyOn(routeLoader, 'registerProviders').mockImplementation(async () => {
+    if (!isRegisteredProvider('claude')) await registerHostProviders();
+  });
+  try {
+    for (const ran of await settle(env, cwd)) expect(ran.exitCode, ran.stderr).toBe(0);
+  } finally {
+    register.mockRestore();
+    clearRegistry();
+  }
 }
 
 function initRepo(repo: string, remote: string, file: string): void {
@@ -78,180 +96,6 @@ function initRepo(repo: string, remote: string, file: string): void {
   git(repo, ['push', '-qu', 'origin', 'main']);
 }
 
-interface CodebaseRow {
-  id: string;
-  default_cwd: string;
-}
-
-interface RunRow {
-  codebase_id: string;
-  working_path: string;
-  status: string;
-}
-
-async function waitForTerminalRun(db: Database, runId: string): Promise<void> {
-  const runs = db.query<Pick<RunRow, 'status'>, [string]>(
-    'SELECT status FROM remote_agent_workflow_runs WHERE id = ?'
-  );
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    if (terminalWorkflowRunStatusSchema.safeParse(runs.get(runId)?.status).success) return;
-    await Bun.sleep(100);
-  }
-  throw new Error(`Detached run ${runId} did not reach terminal state`);
-}
-
-test('nested repo registers independently and its worktree retains the child owner', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'archon-codebase-resolution-'));
-  roots.push(root);
-  const home = join(root, 'home');
-  const parent = join(root, 'parent');
-  const child = join(parent, 'projects', 'apps', 'child');
-  initRepo(parent, join(root, 'parent.git'), 'parent-only.txt');
-  initRepo(child, join(root, 'child.git'), 'child-only.txt');
-
-  async function run(cwd: string, options: WorkflowRunOptions): Promise<string> {
-    const invocation = crypto.randomUUID();
-    const result = await captureWorkflowCommand(home, async host =>
-      workflowRunCommand(host, (await findRepoRoot(cwd)) ?? cwd, 'probe', invocation, {
-        ...options,
-        conversationId: invocation,
-      })
-    );
-    expect(result.status, result.output).toBe(0);
-    return invocation;
-  }
-
-  await run(parent, { noWorktree: true });
-  const db = new Database(join(home, 'archon.db'), { readonly: true });
-  try {
-    const codebases = db.query<CodebaseRow, []>(
-      'SELECT id, default_cwd FROM remote_agent_codebases'
-    );
-    const parentRow = codebases.get();
-    if (!parentRow) throw new Error('Parent repository was not registered');
-    expect(parentRow.default_cwd).toBe(await canonicalPath(parent));
-    const invocation = crypto.randomUUID();
-    const launched = await captureCli(
-      [
-        'workflow',
-        'run',
-        'probe-keep',
-        invocation,
-        '--conversation-id',
-        invocation,
-        '--branch',
-        'child-probe',
-        '--from',
-        'main',
-        '--cwd',
-        join(child, 'subdir'),
-      ],
-      { ARCHON_HOME: home }
-    );
-    expect(launched.status, launched.output).toBe(0);
-    const childPath = await canonicalPath(child);
-    const childRow = codebases.all().find(row => row.default_cwd === childPath);
-    expect(childRow).toBeDefined();
-    if (!childRow) throw new Error('Child repository was not registered');
-    const runs = db.query<RunRow, [string]>(
-      'SELECT codebase_id, working_path, status FROM remote_agent_workflow_runs WHERE user_message = ?'
-    );
-    const isolated = runs.get(invocation);
-    expect(isolated?.codebase_id).toBe(childRow.id);
-    expect(isolated?.status).toBe('completed');
-    if (!isolated) throw new Error('Missing child run');
-    expect(isolated.working_path).not.toBe(childPath);
-    expect(git(isolated.working_path, ['branch', '--show-current'])).toBe('child-probe');
-    expect(readFileSync(join(isolated.working_path, 'child-only.txt'), 'utf8')).toBe('committed\n');
-    expect(
-      git(isolated.working_path, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-    ).toBe(git(child, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
-    mkdirSync(join(isolated.working_path, 'subdir'));
-    const worktreeInvocation = await run(join(isolated.working_path, 'subdir'), {
-      noWorktree: true,
-    });
-    expect(runs.get(worktreeInvocation)?.codebase_id).toBe(childRow.id);
-    const subdirInvocation = await run(join(child, 'subdir'), { noWorktree: true });
-    expect(runs.get(subdirInvocation)?.codebase_id).toBe(childRow.id);
-    expect(codebases.all()).toHaveLength(2);
-    expect(codebases.all().find(row => row.id === parentRow.id)).toEqual(parentRow);
-  } finally {
-    db.close();
-  }
-}, 120_000);
-
-test.each(['primary', 'external linked worktree'])(
-  'healthy %s subdirectory resolves beside an unrelated legacy registration',
-  async checkout => {
-    const root = mkdtempSync(join(tmpdir(), 'archon-unrelated-legacy-'));
-    roots.push(root);
-    const home = join(root, 'home');
-    const repo = join(root, 'healthy');
-    initRepo(repo, join(root, 'remote.git'), 'probe.txt');
-    const initial = await captureWorkflowCommand(home, host =>
-      workflowRunCommand(host, repo, 'probe', 'initial', { noWorktree: true })
-    );
-    expect(initial.status, initial.output).toBe(0);
-    let checkoutPath = repo;
-    if (checkout === 'external linked worktree') {
-      git(repo, ['init', '--separate-git-dir', join(root, 'metadata')]);
-      checkoutPath = join(root, 'linked');
-      git(repo, ['worktree', 'add', '-qb', 'linked', checkoutPath]);
-      mkdirSync(join(checkoutPath, 'subdir'));
-    }
-    const db = new Database(join(home, 'archon.db'));
-    try {
-      const project = db
-        .query<CodebaseRow, []>('SELECT id, default_cwd FROM remote_agent_codebases')
-        .get();
-      if (!project) throw new Error('Missing healthy registration');
-      const legacyId = crypto.randomUUID();
-      db.run(
-        `INSERT INTO remote_agent_codebases (id, name, default_cwd)
-       VALUES (?, 'legacy', 'projects/legacy')`,
-        [legacyId]
-      );
-      const cwd = join(checkoutPath, 'subdir');
-      const resolved = await captureWorkflowCommand(home, async host => {
-        expect((await resolveRunCodebase(host, cwd, {})).codebase?.id).toBe(project.id);
-        await expect(resolveRunCodebase(host, cwd, { codebaseId: legacyId })).rejects.toThrow(
-          '/register-project "legacy" <absolute-path>'
-        );
-        expect(await listCodebaseRegistrations()).toContainEqual({
-          id: legacyId,
-          name: 'legacy',
-          kind: 'repo',
-          stored_default_cwd: 'projects/legacy',
-        });
-      });
-      expect(resolved.status, resolved.output).toBe(0);
-      // The primary checkout launches a real CLI from the subdirectory as its process
-      // cwd, without --cwd: the one case here whose subject is the process cwd.
-      const args = ['workflow', 'run', 'probe', '--no-worktree'];
-      const launched =
-        checkout === 'primary'
-          ? spawnCli(args, cwd, home)
-          : await captureCli([...args, '--cwd', cwd], { ARCHON_HOME: home });
-      if ('error' in launched && launched.error) throw launched.error;
-      expect(launched.status, `${launched.stdout}${launched.stderr}`).toBe(0);
-      const runs = db
-        .query<RunRow, []>(
-          'SELECT codebase_id, working_path, status FROM remote_agent_workflow_runs'
-        )
-        .all();
-      expect(runs).toHaveLength(2);
-      for (const run of runs) {
-        expect(run).toMatchObject({ codebase_id: project.id, status: 'completed' });
-      }
-      expect(db.query('SELECT id FROM remote_agent_codebases').all()).toHaveLength(2);
-    } finally {
-      db.close();
-    }
-  },
-  60_000
-);
-
 test('a run that reuses a worktree in a repository with no remote keeps the base it was cut from', async () => {
   const root = mkdtempSync(join(tmpdir(), 'archon-no-remote-reuse-'));
   roots.push(root);
@@ -280,15 +124,12 @@ test('a run that reuses a worktree in a repository with no remote keeps the base
       db.close();
     }
   };
+  await addProject(home, repo, 'repo');
+  const env = { ARCHON_HOME: home, DATABASE_URL: '', WORKFLOW_ID: '', ARCHON_NODE_EXECUTION: '' };
   // Create the worktree, reuse it by branch, then adopt the run that left it.
   for (const attempt of ['creates', 'reuses', 'adopts']) {
     const lane = attempt === 'adopts' ? ['--adopt', latestRun()] : ['--branch', 'repeat'];
-    const result = await captureCli(['workflow', 'run', 'base', ...lane, '--cwd', repo], {
-      ARCHON_HOME: home,
-      WORKFLOW_ID: '',
-      ARCHON_NODE_EXECUTION: '',
-    });
-    expect(result.status, `${attempt}: ${result.output}`).toBe(0);
+    await runToEnd(env, repo, 'repo', 'base', lane);
     expect(readFileSync(out, 'utf8').trim(), attempt).toBe('trunk');
   }
 });
@@ -308,17 +149,15 @@ test('legacy relative registration fails with recovery guidance', async () => {
       return execFileAsync(command, args, options);
     }
   );
-  const run = (args: string[]) => captureCli([...args, '--cwd', repo], { ARCHON_HOME: home });
-  const initial = await run([
-    'workflow',
-    'run',
-    'probe-keep',
+  const env = { ARCHON_HOME: home, DATABASE_URL: '', WORKFLOW_ID: '', ARCHON_NODE_EXECUTION: '' };
+  const run = (args: string[]) => captureCli([...args, '--cwd', repo], env);
+  await addProject(home, repo, 'legacy-project');
+  await runToEnd(env, repo, 'legacy-project', 'probe-keep', [
     '--branch',
     'legacy-probe',
     '--from',
     'main',
   ]);
-  expect(initial.status, initial.output).toBe(0);
   const db = new Database(join(home, 'archon.db'));
   try {
     const project = db
@@ -347,16 +186,16 @@ test('legacy relative registration fails with recovery guidance', async () => {
     );
     db.run("UPDATE remote_agent_codebases SET default_cwd = 'projects/some-repo'");
     gitCalls = [];
+    const start = ['workflow', 'run', '--workflow', 'probe', '--project', project.name];
     for (const args of [
-      ['workflow', 'run', 'probe'],
-      ['workflow', 'run', 'probe', '--no-worktree'],
-      ['workflow', 'run', 'probe', '--detach'],
+      [...start, '--no-follow'],
+      [...start, '--no-worktree', '--no-follow'],
       ['isolation', 'cleanup', '--days', '7'],
     ]) {
       const legacy = await run(args);
       expect(legacy.status, legacy.output).not.toBe(0);
       expect(legacy.output).toContain(project.name);
-      expect(legacy.output).toContain('/register-project');
+      expect(legacy.output).toContain('projectMove');
     }
     expect(
       recorded().filter(
@@ -384,150 +223,6 @@ test('legacy relative registration fails with recovery guidance', async () => {
     db.close();
   }
 });
-
-test('git-root folder runs in place, retains identity, and leaves nested repos independent', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'archon-git-folder-'));
-  roots.push(root);
-  const home = join(root, 'home');
-  const folder = join(root, 'platform');
-  const child = join(folder, 'projects', 'service');
-  initRepo(folder, join(root, 'platform.git'), 'platform.txt');
-  initRepo(child, join(root, 'service.git'), 'service.txt');
-  const canonicalFolder = await canonicalPath(folder);
-  const refs = git(folder, ['show-ref']);
-  const worktrees = git(folder, ['worktree', 'list', '--porcelain']);
-  const run = (cwd: string, flags: string[] = []) =>
-    captureCli(['workflow', 'run', 'probe', ...flags, '--cwd', cwd], { ARCHON_HOME: home });
-
-  const first = await run(folder, ['--folder']);
-  expect(first.status, first.output).toBe(0);
-  const db = new Database(join(home, 'archon.db'), { readonly: true });
-  try {
-    const projects = db.query<CodebaseRow & { kind: string }, []>(
-      'SELECT id, default_cwd, kind FROM remote_agent_codebases'
-    );
-    const project = projects.get();
-    expect(project).toMatchObject({ kind: 'folder', default_cwd: canonicalFolder });
-    for (const cwd of [folder, join(folder, 'subdir')]) {
-      const again = await run(cwd);
-      expect(again.status, again.output).toBe(0);
-    }
-    expect(projects.all()).toHaveLength(1);
-    const runs = db.query<RunRow, []>(
-      'SELECT codebase_id, working_path, status FROM remote_agent_workflow_runs'
-    );
-    expect(runs.all()).toHaveLength(3);
-    for (const completed of runs.all()) {
-      expect(completed).toMatchObject({
-        codebase_id: project?.id,
-        working_path: canonicalFolder,
-        status: 'completed',
-      });
-    }
-    expect(db.query('SELECT id FROM remote_agent_isolation_environments').all()).toEqual([]);
-    expect(git(folder, ['show-ref'])).toBe(refs);
-    expect(git(folder, ['worktree', 'list', '--porcelain'])).toBe(worktrees);
-
-    const nested = await run(join(child, 'subdir'), [
-      '--branch',
-      'service-probe',
-      '--from',
-      'main',
-    ]);
-    expect(nested.status, nested.output).toBe(0);
-    const childProject = projects.all().find(row => row.default_cwd !== canonicalFolder);
-    expect(childProject?.kind).toBe('repo');
-    const childRun = runs.all().find(row => row.codebase_id === childProject?.id);
-    expect(childRun?.working_path).not.toBe(await canonicalPath(child));
-    expect(db.query('SELECT id FROM remote_agent_isolation_environments').all()).toHaveLength(1);
-    const count = runs.all().length;
-    for (const flags of [['--folder'], ['--folder', '--detach']]) {
-      const conflict = await run(child, flags);
-      expect(conflict.status).not.toBe(0);
-      expect(conflict.output).toContain('already registered as a repo');
-    }
-    expect(runs.all()).toHaveLength(count);
-    expect(projects.all().find(row => row.id === childProject?.id)).toEqual(childProject);
-
-    const subdirectory = join(folder, 'subdir');
-    mkdirSync(join(subdirectory, '.archon', 'workflows'), { recursive: true });
-    writeFileSync(
-      join(subdirectory, '.archon', 'workflows', 'probe.yaml'),
-      'name: probe\ndescription: Probe folder directory\nnodes:\n  - id: probe\n    bash: pwd\n'
-    );
-    const explicitSubdirectory = await run(subdirectory, ['--folder']);
-    expect(explicitSubdirectory.status, explicitSubdirectory.output).toBe(0);
-    const canonicalSubdirectory = await canonicalPath(subdirectory);
-    const subdirectoryProject = projects
-      .all()
-      .find(row => row.default_cwd === canonicalSubdirectory);
-    expect(subdirectoryProject?.kind).toBe('folder');
-    expect(runs.all().find(row => row.codebase_id === subdirectoryProject?.id)).toMatchObject({
-      status: 'completed',
-      working_path: canonicalSubdirectory,
-    });
-    const descendant = join(subdirectory, 'ordinary');
-    mkdirSync(descendant);
-    const descendantRun = await run(descendant);
-    expect(descendantRun.status, descendantRun.output).toBe(0);
-    expect(runs.all().filter(row => row.codebase_id === subdirectoryProject?.id)).toHaveLength(2);
-    expect(runs.all().at(-1)).toMatchObject({
-      codebase_id: subdirectoryProject?.id,
-      status: 'completed',
-      working_path: canonicalSubdirectory,
-    });
-    expect(db.query('SELECT id FROM remote_agent_isolation_environments').all()).toHaveLength(1);
-    expect(git(folder, ['show-ref'])).toBe(refs);
-    expect(git(folder, ['worktree', 'list', '--porcelain'])).toBe(worktrees);
-  } finally {
-    db.close();
-  }
-});
-
-test('first detached git-root folder registration completes in place without Git changes', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'archon-detached-folder-'));
-  roots.push(root);
-  const home = join(root, 'home');
-  const folder = join(root, 'platform');
-  initRepo(folder, join(root, 'remote.git'), 'platform.txt');
-  const refs = git(folder, ['show-ref']);
-  const worktrees = git(folder, ['worktree', 'list', '--porcelain']);
-  // A process: detaching starts a child from the CLI's own entry.
-  const launched = spawnCli(
-    ['workflow', 'run', 'probe', '--folder', '--detach', '--json'],
-    folder,
-    home
-  );
-  expect(launched.status, launched.stdout + launched.stderr).toBe(0);
-  const receipt = z.object({ runId: z.string() }).parse(JSON.parse(launched.stdout));
-  const db = new Database(join(home, 'archon.db'), { readonly: true });
-  try {
-    const runs = db.query<RunRow, [string]>(
-      'SELECT codebase_id, working_path, status FROM remote_agent_workflow_runs WHERE id = ?'
-    );
-    const deadline = Date.now() + 30_000;
-    while (runs.get(receipt.runId)?.status !== 'completed' && Date.now() < deadline) {
-      await Bun.sleep(100);
-    }
-    const project = db
-      .query<CodebaseRow & { kind: string }, []>(
-        'SELECT id, default_cwd, kind FROM remote_agent_codebases'
-      )
-      .get();
-    const canonicalFolder = await canonicalPath(folder);
-    expect(project).toMatchObject({ kind: 'folder', default_cwd: canonicalFolder });
-    expect(runs.get(receipt.runId)).toMatchObject({
-      codebase_id: project?.id,
-      working_path: canonicalFolder,
-      status: 'completed',
-    });
-    expect(db.query('SELECT id FROM remote_agent_isolation_environments').all()).toEqual([]);
-    expect(git(folder, ['show-ref'])).toBe(refs);
-    expect(git(folder, ['worktree', 'list', '--porcelain'])).toBe(worktrees);
-  } finally {
-    db.close();
-  }
-}, 60_000);
 
 test('list and fixture testing discover only a registered inner folder from its descendant', async () => {
   const root = mkdtempSync(join(tmpdir(), 'archon-folder-discovery-'));
@@ -572,141 +267,3 @@ test('list and fixture testing discover only a registered inner folder from its 
     expect(result.stdout).not.toContain('outer-only');
   }
 });
-
-test('explicit project binds a separate clone while preserving launch source and execution context', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'archon-explicit-project-'));
-  roots.push(root);
-  const home = join(root, 'home');
-  const registered = join(root, 'registered');
-  const clone = join(root, 'clone');
-  initRepo(registered, join(root, 'remote.git'), 'content.txt');
-  const initial = await captureWorkflowCommand(home, host =>
-    workflowRunCommand(host, registered, 'probe', 'register', { noWorktree: true })
-  );
-  expect(initial.status, initial.output).toBe(0);
-  git(root, ['clone', '-q', join(root, 'remote.git'), clone]);
-  mkdirSync(join(clone, 'subdir'));
-  writeFileSync(join(clone, 'content.txt'), 'clone-content\n');
-  writeFileSync(join(registered, '.archon', 'config.yaml'), 'assistant: claude\n');
-  writeFileSync(join(clone, '.archon', 'config.yaml'), 'assistant: codex\n');
-  const probe = (marker: string): string =>
-    `name: binding\ndescription: Binding probe\nnodes:\n  - id: probe\n    bash: |\n      { echo ${marker}; cat content.txt; echo "$BINDING_ENV"; echo "$ARTIFACTS_DIR"; } > "$ARTIFACTS_DIR/proof.txt"\n      echo kept > kept.txt\n`;
-  writeFileSync(
-    join(registered, '.archon', 'workflows', 'binding.yaml'),
-    probe('registered-source')
-  );
-  writeFileSync(join(clone, '.archon', 'workflows', 'binding.yaml'), probe('clone-source'));
-  const db = new Database(join(home, 'archon.db'));
-  try {
-    const projects = db.query<CodebaseRow & { name: string }, []>(
-      'SELECT id, name, default_cwd FROM remote_agent_codebases'
-    );
-    const project = projects.get();
-    if (!project) throw new Error('Missing project');
-    db.run('UPDATE remote_agent_codebases SET name = ? WHERE id = ?', ['acme/app', project.id]);
-    project.name = 'acme/app';
-    db.run(
-      'INSERT INTO remote_agent_codebase_env_vars (id, codebase_id, key, value) VALUES (?, ?, ?, ?)',
-      [crypto.randomUUID(), project.id, 'BINDING_ENV', 'registered-env']
-    );
-    db.run('INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES (?, ?, ?)', [
-      'legacy-id',
-      'legacy/project',
-      'projects/legacy',
-    ]);
-    // A detached launch starts a child from the CLI's own entry, so it runs as a process;
-    // the rest run in process.
-    const run = async (
-      flags: string[]
-    ): Promise<{ status: number | null; stdout: string; output: string }> => {
-      const args = ['workflow', 'run', 'binding', '--cwd', join(clone, 'subdir'), ...flags];
-      if (!flags.includes('--detach')) return await captureCli(args, { ARCHON_HOME: home });
-      const result = spawnCli(args, root, home);
-      return {
-        status: result.status,
-        stdout: result.stdout,
-        output: result.stdout + result.stderr,
-      };
-    };
-    const runs = db.query<RunRow & { id: string; metadata: string; output_root: string }, []>(
-      'SELECT id, codebase_id, working_path, status, metadata, output_root FROM remote_agent_workflow_runs ORDER BY rowid'
-    );
-    for (const { selector, flags, source } of [
-      { selector: project.name, flags: ['--no-worktree'], source: 'clone-source' },
-      {
-        selector: project.name,
-        flags: ['--no-worktree', '--detach', '--json'],
-        source: 'clone-source',
-      },
-      {
-        selector: project.id,
-        flags: ['--no-worktree', '--detach', '--json'],
-        source: 'clone-source',
-      },
-      {
-        selector: project.id,
-        flags: ['--branch', 'binding-probe', '--from', 'main'],
-        source: 'clone-source',
-      },
-      {
-        selector: project.id,
-        flags: ['--no-worktree', '--workflow-source', registered],
-        source: 'registered-source',
-      },
-    ]) {
-      const launched = await run(['--project', selector, ...flags]);
-      expect(launched.status, launched.output).toBe(0);
-      if (flags.includes('--detach')) {
-        const receipt = z.object({ runId: z.string() }).parse(JSON.parse(launched.stdout));
-        await waitForTerminalRun(db, receipt.runId);
-        expect(runs.all().at(-1)?.id).toBe(receipt.runId);
-      }
-      const row = runs.all().at(-1);
-      if (!row) throw new Error('Missing run');
-      expect(row).toMatchObject({ codebase_id: project.id, status: 'completed' });
-      const metadata = z
-        .object({
-          workflow_source: workflowSourceMetadataSchema,
-          ai_configuration: z.object({ assistant: z.string() }),
-        })
-        .parse(JSON.parse(row.metadata));
-      expect(metadata.ai_configuration.assistant).toBe('codex');
-      const captured = metadata.workflow_source;
-      expect(await canonicalPath(captured.origin)).toBe(
-        await canonicalPath(source === 'clone-source' ? clone : registered)
-      );
-      expect(
-        readFileSync(join(captured.root, 'project', '.archon', 'workflows', 'binding.yaml'), 'utf8')
-      ).toBe(probe(source));
-      expect(row.output_root).toBe(join(home, 'workspaces', 'acme', 'app'));
-      expect(existsSync(join(row.output_root, 'logs', `${row.id}.jsonl`))).toBe(true);
-      const inPlace = flags.includes('--no-worktree');
-      if (inPlace) expect(await canonicalPath(row.working_path)).toBe(await canonicalPath(clone));
-      else
-        expect(
-          git(row.working_path, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-        ).toBe(git(registered, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
-      const artifacts = join(home, 'workspaces', 'acme', 'app', 'artifacts', 'runs', row.id);
-      expect(readFileSync(join(artifacts, 'proof.txt'), 'utf8')).toBe(
-        `${source}\n${inPlace ? 'clone-content' : 'committed'}\nregistered-env\n${artifacts}\n`
-      );
-    }
-    const count = runs.all().length;
-    for (const selector of ['legacy-id', 'legacy/project']) {
-      const refused = await run(['--project', selector, '--no-worktree']);
-      expect(refused.status, refused.output).toBe(1);
-      expect(refused.output).toContain('stored default_cwd that is not absolute');
-    }
-    for (const flags of [['--project', 'unknown/repo', '--no-worktree'], ['--no-worktree']]) {
-      const refused = await run(flags);
-      expect(refused.status, refused.output).toBe(1);
-    }
-    expect(runs.all()).toHaveLength(count);
-    expect(projects.all()).toEqual([
-      project,
-      { id: 'legacy-id', name: 'legacy/project', default_cwd: 'projects/legacy' },
-    ]);
-  } finally {
-    db.close();
-  }
-}, 120_000);

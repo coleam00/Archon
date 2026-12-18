@@ -1,4 +1,5 @@
 import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { clearRegistry, getRegistration, registerProvider } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -49,9 +50,9 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   toSafeConfig: (config: unknown) => config,
-  generateTitleForUser: mock(async () => {}),
+  generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   updateGlobalConfig: mockUpdateGlobalConfig,
   createLogger: () => ({
@@ -98,7 +99,7 @@ mock.module('@archon/paths', () => ({
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   isDocker: mock(() => false),
 }));
 
@@ -120,7 +121,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mock(async () => null),
   listConversations: mock(async () => []),
@@ -153,6 +153,7 @@ mock.module('@archon/core/db/workflows', () => ({
   getRunningWorkflows: mock(async () => []),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -451,24 +452,14 @@ describe('GET /api/providers/{id}/models', () => {
     });
   });
 
-  test("the user scope lists the calling user's own connection", async () => {
+  test("the user scope lists the install's chosen credentials without a web identity", async () => {
     mockListProviderModels.mockResolvedValueOnce({ state: 'failed', reason: 'key revoked' });
-    const res = await app.request('/api/providers/codex/models?scope=user', {
-      headers: { 'X-Archon-User': 'alice' },
-    });
+    const res = await app.request('/api/providers/codex/models?scope=user');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ state: 'failed', reason: 'key revoked' });
-    expect(mockListProviderModels.mock.calls[0]?.[0]).toMatchObject({
-      providerId: 'codex',
-      scope: 'user',
-      userId: 'user-alice',
-    });
-  });
-
-  test('the user scope without an identity is a 401 and lists nothing', async () => {
-    const res = await app.request('/api/providers/claude/models?scope=user');
-    expect(res.status).toBe(401);
-    expect(mockListProviderModels).not.toHaveBeenCalled();
+    const request = mockListProviderModels.mock.calls[0]?.[0];
+    expect(request).toMatchObject({ providerId: 'codex', scope: 'user' });
+    expect(request).not.toHaveProperty('userId');
   });
 
   test('an unknown provider is a 404 and a missing scope a 400; neither lists', async () => {

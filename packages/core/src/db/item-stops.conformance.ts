@@ -24,6 +24,7 @@ import {
 import { readItemOfRun } from '@archon/workflows/item-read';
 import { recordRunRefusedStart } from './item-stops';
 import { answerAttentionItem } from '../operations/attention-items';
+import { dropRetriedRefusal, recordRunRefusedStart } from './item-stops';
 import {
   ask,
   deleteByAge,
@@ -125,7 +126,6 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
         item: { key: 'pr-7' },
         stoppedIn: { runId: ended, workflow: 'deliver', outcome: 'replan' },
         summary: 'The plan missed the schema change.',
-        checkout: '/conformance',
         pausedAt: expect.any(String),
       });
       if (item === undefined || !('ref' in item)) throw new Error('No stopped item');
@@ -572,6 +572,9 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       };
       const run = await leaving(itemStoppedMetadata(null, { refused: [refused] }));
       expect(await standingAndStops(harness, run)).toEqual({ state: 'waiting', stops: [] });
+      const refusedOnRun = async () =>
+        (await readItemOfRun(deps.queue, run))?.runs.find(r => r.id === run)?.stopRecord?.refused;
+      expect(await refusedOnRun()).toEqual([refused]);
       await harness.store.withdrawItemWaits(run);
       expect(await stopped()).toEqual([
         expect.objectContaining({
@@ -579,6 +582,9 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
           refused: [refused],
         }),
       ]);
+      await completeOnItem(harness, 'land', 'landed');
+      expect(await stopped()).toEqual([]);
+      expect(await refusedOnRun()).toEqual([refused]);
     } finally {
       await harness.close();
     }
@@ -699,6 +705,51 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       expect(listed).toContainEqual(
         expect.objectContaining({ stoppedIn: expect.objectContaining({ runId: stop }) })
       );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a refusal with a reason a newer binary wrote survives this binary rewriting the stop', async () => {
+    const harness = await makeHarness();
+    try {
+      const runId = await createOnItem(harness, 'plan');
+      await harness.store.claimPendingWorkflowRun(runId);
+      const entry = { bindingId: 'b-1', workflow: 'review', refusedAt: new Date().toISOString() };
+      const newer = { ...entry, receiptId: 'r-newer', reason: 'reason_from_a_newer_archon' };
+      await harness.store.completeWorkflowRun(
+        runId,
+        { duration_ms: 1 },
+        // Written raw, as a newer binary would: this binary's writer takes only known reasons.
+        { item_stopped: { summary: 'Planned.', refused: [newer] } },
+        { outcome: { kind: 'enum', value: 'planned' } }
+      );
+      // The known refusal's receipt names the run as its cause, so a retry can drop it.
+      const receiptId = crypto.randomUUID();
+      await harness.store.acceptStartReceipt({
+        receipt: {
+          id: receiptId,
+          sourceInstanceId: 'run-ended',
+          deliveryId: runId,
+          contentDigest: receiptId,
+          receivedAt: new Date().toISOString(),
+          occurredAt: null,
+          sourceActor: { source: RUN_ENDED_SOURCE_ACTOR, id: runId },
+          itemKey: 'pr-7',
+        },
+        outcome: 'unmatched',
+        bindings: [],
+      });
+      const known = { ...entry, receiptId, reason: 'item_missing' as const, retryable: true };
+      const query = harness.db.query.bind(harness.db);
+      const stopped = async () =>
+        readItemStopped((await harness.store.getWorkflowRun(runId))?.metadata ?? {});
+
+      await recordRunRefusedStart(query, runId, { refused: known });
+      expect(await stopped()).toEqual({ summary: 'Planned.', refused: [newer, known] });
+
+      await dropRetriedRefusal(query, { receiptId, bindingId: 'b-1' });
+      expect(await stopped()).toEqual({ summary: 'Planned.', refused: [newer] });
     } finally {
       await harness.close();
     }
