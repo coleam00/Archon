@@ -152,18 +152,21 @@ async function fixture() {
     );
   };
   const check = async (
-    options: { requireBindings?: boolean } = {}
+    options: { requireBindings?: boolean; operatorHost?: WorkflowHost } = {}
   ): Promise<{
     bindings: CheckedBinding[];
     observing?: Record<string, unknown>;
     exitCode: number;
     stderr: string;
   }> => {
+    const { operatorHost, ...triggerOptions } = options;
     let exitCode = 0;
     // A failing check reports and returns 1; a throw means it could not report, so it propagates.
     const { stdout, stderr } = await captureStreams(async () => {
       exitCode =
-        (await triggerCommand(await hostForTest(), 'check', [], options, { schedules })) ?? 0;
+        (await triggerCommand(operatorHost ?? (await hostForTest()), 'check', [], triggerOptions, {
+          schedules,
+        })) ?? 0;
     });
     // The check prints one pretty JSON document; log lines are single-line.
     const start = stdout.lastIndexOf('\n{\n');
@@ -432,6 +435,62 @@ describe('tells a missing triggers directory, an empty one and registered bindin
     expect(checked.stderr).toBe('');
     expect(checked.exitCode).toBe(0);
     expect((await check({ requireBindings: true })).exitCode).toBe(0);
+  });
+
+  test("a project's missing default branch names the command that changes it", async () => {
+    const { root, archonHome, config, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    const project = join(root, 'project');
+    const remote = join(root, 'remote.git');
+    const git = (...args: string[]): void => {
+      const result = Bun.spawnSync(['git', ...args]);
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    };
+    git('init', '-q', '--bare', '--initial-branch=dev', remote);
+    await writeFile(join(project, '.archon', 'workflows', 'plan.yaml'), PLAN);
+    await writeFile(
+      join(project, '.archon', 'workflows', 'one.yaml'),
+      'name: one\ndescription: A stage\nnodes:\n  - id: one\n    bash: echo one\n'
+    );
+    git('-C', project, 'init', '-q', '--initial-branch=dev');
+    git('-C', project, 'add', '-A');
+    git('-C', project, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
+    git('-C', project, 'remote', 'add', 'origin', remote);
+    git('-C', project, 'push', '-q', 'origin', 'dev');
+
+    const host = await hostForTest();
+    const registered = await host.records.codebases.createCodebase({
+      name: 'acme/widget',
+      default_cwd: project,
+      default_branch: 'missing',
+    });
+    const base = config({}, false);
+    await writeFile(
+      join(archonHome, 'triggers', 'ended.json'),
+      JSON.stringify({
+        ...base,
+        sourceInstanceId: 'ended',
+        binding: {
+          ...base.binding,
+          launch: {
+            ...base.binding.launch,
+            workflowName: 'one',
+            isolation: { kind: 'default' },
+          },
+        },
+        on: { runEnded: { workflowName: 'plan', outcome: 'planned' } },
+      })
+    );
+
+    const checked = await check({ operatorHost: host });
+
+    expect(checked.exitCode).toBe(1);
+    const evaluated = (checked as unknown as { runEnded: CheckedBinding[] }).runEnded;
+    expect(evaluated[0]?.problems).toEqual([
+      expect.stringContaining(
+        `archon project set --project "${registered.id}" --base-branch <branch>`
+      ),
+    ]);
   });
 });
 

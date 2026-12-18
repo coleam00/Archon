@@ -15,11 +15,13 @@ import {
   execFileAsync,
   fetchWithRetry,
   getDefaultBranch,
+  inspectRemoteBranch,
   toBranchName,
   toRepoPath,
 } from '@archon/git';
-import { resolveWorktreeBase } from '@archon/isolation';
+import { resolveWorktreeBase, type BaseBranchSource } from '@archon/isolation';
 import { getArchonTempPath } from '@archon/paths';
+import { quoteCommandArg } from '../utils/command-args';
 import type { WorkflowDeps } from '@archon/workflows/deps';
 import type { BaseRunDefinitions, RunDefinitions } from '@archon/workflows/schemas/run-metadata';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
@@ -62,6 +64,8 @@ export interface LayeredDefinitionsInput {
   baseOverride?: string;
   /** The registered project's default branch. */
   defaultBranch?: string;
+  /** The registered project this base belongs to, for an actionable default-branch refusal. */
+  project?: { id: string; name: string };
   /**
    * The environment the base's remote reads (default-branch detection and the fetch)
    * authenticate with; this process's env when unset. A binding start sets it to its
@@ -177,7 +181,7 @@ export async function withLayeredDefinitions<T>(
  */
 export async function resolveDefinitionsBase(
   input: LayeredDefinitionsInput
-): Promise<{ remote: string | undefined; branch: string }> {
+): Promise<{ remote: string | undefined; branch: string; source?: BaseBranchSource }> {
   const repoPath = input.repoPath ?? input.checkout;
   try {
     const worktreeConfig = (await loadRepoConfig(repoPath)).worktree ?? null;
@@ -191,6 +195,7 @@ export async function resolveDefinitionsBase(
       branch:
         base.branch ??
         (await getDefaultBranch(toRepoPath(input.checkout), base.remote, input.remoteEnv)),
+      ...(base.source === undefined ? {} : { source: base.source }),
     };
   } catch (error) {
     throw new DefinitionSourceError(
@@ -260,7 +265,7 @@ async function fetchBase(
   input: LayeredDefinitionsInput
 ): Promise<{ remote: string | undefined; branch: string; commit: string }> {
   const repo = toRepoPath(input.checkout);
-  const { remote, branch } = await resolveDefinitionsBase(input);
+  const { remote, branch, source } = await resolveDefinitionsBase(input);
   const ref = baseRefName({ remote, branch });
   try {
     if (remote !== undefined)
@@ -274,8 +279,27 @@ async function fetchBase(
     ).trim();
     return { remote, branch, commit };
   } catch (error) {
+    let fix: string | undefined;
+    if (source === 'project' && input.project !== undefined && remote !== undefined) {
+      const presence = await inspectRemoteBranch(
+        {
+          kind: 'local',
+          repoPath: toRepoPath(input.repoPath ?? input.checkout),
+          remote,
+          env: input.remoteEnv,
+        },
+        branch,
+        { timeoutMs: 5_000 }
+      ).catch(() => ({ status: 'unavailable' as const }));
+      if (presence.status === 'available' && !presence.exists) {
+        const set = `archon project set --project ${quoteCommandArg(input.project.id)}`;
+        fix =
+          `The base comes from project ${quoteCommandArg(input.project.name)}'s stored default branch. ` +
+          `Set one the remote has with \`${set} --base-branch <branch>\`, or follow the remote's default with \`${set} --clear-base-branch\`.`;
+      }
+    }
     throw new DefinitionSourceError(
-      `Cannot read ${ref}, the base branch this run's definitions come from: ${(error as Error).message}`,
+      `Cannot read ${ref}, the base branch this run's definitions come from: ${(error as Error).message}${fix === undefined ? '' : ` ${fix}`}`,
       { cause: error }
     );
   }
@@ -378,7 +402,10 @@ async function readView<T>(read: () => Promise<T>): Promise<T> {
 }
 
 /** What a binding's definitions need to know about the registered project it launches in. */
-export type DefinitionsProject = Pick<Codebase, 'kind' | 'name' | 'default_cwd' | 'default_branch'>;
+export type DefinitionsProject = Pick<
+  Codebase,
+  'id' | 'kind' | 'name' | 'default_cwd' | 'default_branch'
+>;
 
 type BindingLaunch = Pick<ResourceStartBindingIntent['launch'], 'discoveryCwd' | 'isolation'>;
 
@@ -415,6 +442,7 @@ export function bindingDefinitionsPlan(
         landing ??
         (launch.isolation.kind === 'worktree' ? launch.isolation.baseOverride : undefined),
       defaultBranch: project?.default_branch?.trim() || undefined,
+      ...(project === null ? {} : { project: { id: project.id, name: project.name } }),
     },
   };
 }

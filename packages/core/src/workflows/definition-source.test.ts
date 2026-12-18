@@ -383,6 +383,27 @@ describe("a run's definitions", () => {
 
     expect(error).toBeInstanceOf(DefinitionSourceError);
     expect((error as Error).message).toContain('origin/missing');
+    expect((error as Error).message).not.toContain('archon project set');
+  });
+
+  test("a project's missing default branch names the project command that fixes it", async () => {
+    const { checkout } = project();
+
+    const error = await withLayeredDefinitions(
+      {
+        checkout,
+        defaultBranch: 'missing',
+        project: { id: 'cb-1', name: 'acme/widget' },
+      },
+      async () => undefined
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(DefinitionSourceError);
+    const message = (error as Error).message;
+    expect(message).toContain('origin/missing');
+    expect(message).toContain('project "acme/widget"');
+    expect(message).toContain('archon project set --project "cb-1" --base-branch <branch>');
+    expect(message).toContain('archon project set --project "cb-1" --clear-base-branch');
   });
 
   test('carry an uncommitted edit made through a definition symlink, listed under the link', async () => {
@@ -587,6 +608,7 @@ describe("a run's definitions", () => {
     }),
     providers: providerRegistry,
     projectOf: async () => ({
+      id: 'cb-1',
       kind: 'repo' as const,
       name: 'project',
       default_cwd: checkout,
