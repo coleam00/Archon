@@ -192,13 +192,14 @@ function secretParts(address: string): string[] {
 }
 
 /**
- * The characters any rule in {@link maskRemoteCredentialsInText} can act on. Callers that
+ * The characters {@link maskRemoteCredentialsInText} can act on with no addresses. The address
+ * rule needs no trigger, so do not gate a call that passes addresses on this. Callers that
  * need a cheap gate before masking, such as a JSON log line before per-string decoding, use
  * {@link mayHoldRemoteCredential} rather than restating this set.
  */
 const REMOTE_CREDENTIAL_TRIGGER = /[@?#]/;
 
-/** Whether `text` holds a character one of the rules in {@link maskRemoteCredentialsInText} keys on. */
+/** Whether `text` holds a character a rule in {@link maskRemoteCredentialsInText} keys on with no addresses. */
 export function mayHoldRemoteCredential(text: string): boolean {
   return REMOTE_CREDENTIAL_TRIGGER.test(text);
 }
