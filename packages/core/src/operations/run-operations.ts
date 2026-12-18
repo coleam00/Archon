@@ -417,7 +417,7 @@ export const runAbandonResultSchema = z.object({
 /**
  * Abandon a run: stop its live owner, record it `cancelled`, and release its worktrees. By
  * id it takes a pending, running, paused or failed run, or retries the worktree release of a
- * cancelled one; by item, the item's one pending, running or paused run, or with `all` each of
+ * cancelled one whose worktree is not yet released; by item, the item's one pending, running or paused run, or with `all` each of
  * them, in start order. A failed run or a cleanup retry is abandoned by id: counting them
  * would make almost every item with history ambiguous. With `all`, every run is attempted,
  * and any refusal refuses the operation as `some_refused`.

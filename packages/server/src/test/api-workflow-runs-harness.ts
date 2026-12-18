@@ -549,6 +549,7 @@ export { RealDetachedRunOwnerUnavailableError };
 export const mockReclaimContainerEnv = mock(async () => {});
 mock.module('@archon/core/services/cleanup/run-worktree', () => ({
   reclaimRunWorktree: async () => ({ warnings: [] }),
+  isOwnedWorktreeReleased: async () => false,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
 }));

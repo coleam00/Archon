@@ -3281,7 +3281,8 @@ other. It takes the same input as [`workflow cancel`](#workflow-cancel): no posi
 `--data-file` takes the same input as JSON: `{ "run" }` or `{ "project", "item", "all"? }`.
 
 By `--run`, abandon takes a `pending`, `running`, `paused` or `failed` run, or a
-`cancelled` run whose worktree removal you are retrying. With `--project <project> --item
+`cancelled` run whose worktree is not yet released, to retry its removal; a cancelled run
+with no worktree left to release is refused as `not_running`. With `--project <project> --item
 <key>`, it acts on the [item's](#items) run that is `pending`, `running` or `paused`,
 through the same path as `--run`, so a live owner is handled the same way. `--project` is a
 project id, a project name or a project key. Archon never chooses between runs: when
@@ -3289,8 +3290,8 @@ several runs on the item are live, abandon refuses and lists them; name one with
 pass `--all` to abandon each in start order. With `--all`, every run is attempted, and when
 any is refused the command refuses as `some_refused`, naming the runs it abandoned and why
 each other was refused. Abandon also refuses an item with no live run, and an item one of
-whose runs cannot be read. A failed run, or a cancelled run whose worktree removal you are
-retrying, is abandoned by `--run`.
+whose runs cannot be read. A failed run, or a cancelled run whose worktree is not yet released,
+is abandoned by `--run`.
 
 Abandon prints the command that starts the run again from its record, without its
 completed nodes: [`archon workflow restart --run <run-id>`](#workflow-restart) (see
@@ -3320,7 +3321,7 @@ message. The codes are cancel's for the same states:
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Abandon each run by `--run`. |
 | `no_run`, `several_runs` | The item has no pending, running or paused run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may abandon it. |
-| `not_running` | The run is completed, or cancelled with no worktree left to release, or it changed while abandon recorded it. |
+| `not_running` | The run is completed, or cancelled with no worktree left to release (its isolation record says destroyed and the checkout is gone), or it changed while abandon recorded it. |
 | `not_stopped` | A live owner answered but could not be stopped. |
 | `some_refused` | With `--all`: `abandoned` lists the runs abandoned, `refused` each other with its refusal. |
 | `input_invalid` | The input names neither one run nor one item. |
