@@ -1,5 +1,6 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { toPersistedMessageMetadata } from '@archon/core/types';
+import { createLogger } from '@archon/paths';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { assertKnownRunAsUser, fireBinding, fireConfig } from '@archon/core/workflows/fire-binding';
@@ -295,12 +296,21 @@ async function triggerExecute(
     // conversation it names, whatever platform that conversation is on.
     createDelivery: async (run, fallbackConversationId) => {
       const resultOwnerId = run.parent_conversation_id ?? run.conversation_id;
-      const resultOwner = resultOwnerId
-        ? await host.records.conversations.getConversationById(resultOwnerId)
-        : null;
+      let resultPlatformType: string | undefined;
+      if (resultOwnerId) {
+        try {
+          const resultOwner = await host.records.conversations.getConversationById(resultOwnerId);
+          resultPlatformType = resultOwner?.platform_type;
+        } catch (error) {
+          createLogger('cli.trigger').warn(
+            { err: error as Error, runId: run.id, conversationId: resultOwnerId },
+            'cli.trigger.conversation_lookup_failed'
+          );
+        }
+      }
       const { executionConversationId, resultConversationId } = runConversationDestinations(
         run,
-        resultOwner?.platform_type
+        resultPlatformType
       );
       const platform = new CLIAdapter({
         recordMessage: executionConversationId
