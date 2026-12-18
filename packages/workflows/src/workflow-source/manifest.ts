@@ -29,7 +29,8 @@ const MANIFEST_FILE = 'manifest.json';
  * the bundled scope a binary embeds rather than copies.
  *
  * A capture is never written after it is taken: runs that captured the same bytes share
- * one stored copy (see {@link entryKey}), so a write into one would change them all.
+ * one stored copy (see {@link entryKey}), so a write into one would change them all. The
+ * store enforces this by sealing each entry read-only when it publishes it (`store.ts`).
  */
 const manifestFields = {
   engine_version: z.string(),

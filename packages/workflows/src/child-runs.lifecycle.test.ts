@@ -13,7 +13,7 @@ import { ParentStatusReadError } from './parent-status-read';
 import { continueBlockedRun } from './parent-resume';
 import { readChildBlock, type WorkflowRunOrigin } from './schemas/workflow-run';
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
-import { mkdir, writeFile, rm, chmod } from 'fs/promises';
+import { mkdir, writeFile, rm, chmod, stat } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { existsSync } from 'fs';
 import { join } from 'path';
@@ -624,6 +624,7 @@ nodes:
         const fail = spyOn(store, 'failWorkflowRun');
         const persist = store.persistWorkflowEvent;
         let locked: string | undefined;
+        let lockedMode = 0;
         let inject = true;
         store.persistWorkflowEvent = async event => {
           await persist(event);
@@ -634,6 +635,8 @@ nodes:
             const capture = await resolveRunSourceCapture(child.metadata);
             if (!capture) throw new Error('missing child capture');
             locked = join(capture.anchor.root, 'project/.archon/scripts/check.ts');
+            // Put back the mode it had: the entry key covers permission bits.
+            lockedMode = (await stat(locked)).mode;
             await chmod(locked, 0o000);
           }
         };
@@ -650,7 +653,7 @@ nodes:
           );
         } finally {
           inject = false;
-          if (locked) await chmod(locked, 0o644);
+          if (locked) await chmod(locked, lockedMode);
         }
         const parent = [...store.runs.values()].find(run => run.workflow_name === 'source-parent');
         const child = [...store.runs.values()].find(run => run.workflow_name === 'source-child');
