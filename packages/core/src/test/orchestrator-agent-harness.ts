@@ -366,6 +366,7 @@ mock.module('../db/workflows', () => ({
   WorkflowNotResumableError: MockWorkflowNotResumableError,
 }));
 mock.module('../db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
