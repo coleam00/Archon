@@ -155,6 +155,20 @@ describe('redactLogLine', () => {
     expect(redactLogLine(line)).toBe(line);
   });
 
+  it('masks a URL query when `?` is the only remote-credential trigger', () => {
+    const line = `${JSON.stringify({ msg: 'clone failed for https://github.com/o/r?token=secret' })}\n`;
+    expect(JSON.parse(redactLogLine(line))).toEqual({
+      msg: 'clone failed for https://github.com/o/r?***',
+    });
+  });
+
+  it('masks a host path query when `#` is the only remote-credential trigger', () => {
+    const line = `${JSON.stringify({ msg: "push failed to 'git.example:a/b#secret'" })}\n`;
+    expect(JSON.parse(redactLogLine(line))).toEqual({
+      msg: "push failed to 'git.example:a/b#***'",
+    });
+  });
+
   it('masks URL userinfo before replacing a secret equal to the scheme', () => {
     process.env.SCHEME_TOKEN = 'git+https';
     const line = `${JSON.stringify({ msg: 'git+https://tok123@h/x' })}\n`;

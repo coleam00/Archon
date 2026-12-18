@@ -192,6 +192,18 @@ function secretParts(address: string): string[] {
 }
 
 /**
+ * The characters any rule in {@link maskRemoteCredentialsInText} can act on. Callers that
+ * need a cheap gate before masking, such as a JSON log line before per-string decoding, use
+ * {@link mayHoldRemoteCredential} rather than restating this set.
+ */
+const REMOTE_CREDENTIAL_TRIGGER = /[@?#]/;
+
+/** Whether `text` holds a character one of the rules in {@link maskRemoteCredentialsInText} keys on. */
+export function mayHoldRemoteCredential(text: string): boolean {
+  return REMOTE_CREDENTIAL_TRIGGER.test(text);
+}
+
+/**
  * `text`, such as a failed command and its output, with every remote address in it
  * masked by {@link maskRemoteCredentials}. `addresses` are ones the caller knows: their
  * secret parts are masked wherever they stand as a word, also outside the address.
