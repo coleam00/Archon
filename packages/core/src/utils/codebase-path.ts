@@ -1,7 +1,7 @@
-import { stat } from 'node:fs/promises';
 import * as hostPath from 'node:path';
 import type { PlatformPath } from 'node:path';
 import { operatorDeclarations } from '../operations/operator-declarations';
+import { checkoutExists } from '../services/cleanup/checkout-presence';
 import { quoteCommandArg } from '../utils/command-args';
 
 /**
@@ -56,8 +56,8 @@ export function missingCheckoutMessage(project: string, path: string): string {
 
 /**
  * What is wrong with a stored checkout as it stands now, or null when it can be used: a path
- * that is not absolute (`defaultCwdProblem`), or a directory that no longer exists. Only ENOENT
- * counts as missing; any other failure to read the path is thrown, not reported as missing.
+ * that is not absolute (`defaultCwdProblem`), or nothing at the path (`checkoutExists`, which
+ * cleanup reads too; any other failure to read the path is thrown, not reported as missing).
  */
 export async function storedCheckoutProblem(
   defaultCwd: string,
@@ -65,14 +65,7 @@ export async function storedCheckoutProblem(
 ): Promise<string | null> {
   const invalid = defaultCwdProblem(defaultCwd, project);
   if (invalid) return invalid.message;
-  try {
-    await stat(defaultCwd);
-    return null;
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      return missingCheckoutMessage(project, defaultCwd);
-    throw error;
-  }
+  return (await checkoutExists(defaultCwd)) ? null : missingCheckoutMessage(project, defaultCwd);
 }
 
 type DefaultCwdPathApi = Pick<PlatformPath, 'normalize' | 'parse' | 'sep'>;
