@@ -63,6 +63,22 @@ describe('archon project list', () => {
     );
   });
 
+  it('prints a row it cannot use in the table, and its problem after the table', async () => {
+    const row = { id: 'cb-old', name: 'old', kind: 'folder' as const, key: '_folder/old' };
+    const message = 'Project "old" has a stored default_cwd that is not absolute: rel.';
+    const problem = { kind: 'relative_path' as const, message };
+    const text = await PROJECT_OPERATION_TEXT.projectList.text(
+      { projects: [{ ...row, path: 'rel', baseBranch: null, problem }] },
+      NO_STORE
+    );
+    expect(text.split('\n')).toEqual([
+      'ID\tKIND\tNAME\tKEY\tPATH',
+      'cb-old\tfolder\told\t_folder/old\trel',
+      '',
+      message,
+    ]);
+  });
+
   it('refuses an unknown subcommand or a config without a project before opening the store', async () => {
     const stdout: string[] = [];
     const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(((
