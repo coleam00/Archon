@@ -120,18 +120,15 @@ export async function loadBundledScope(
  * An invalid declaration fails every workflow of the pack, as it does for a pack folder.
  */
 export function parseBundledWorkflow(
-  context: {
-    providers: WorkflowParseContext['providers'];
-    configuredEnvNames?: ReadonlySet<string>;
-  },
+  context: { configuredEnvNames?: ReadonlySet<string> },
   content: string,
   filename: string,
   owner: BundledWorkflowOwner | undefined,
   /** The pack's declaration text and schemas, when read from its folder; else the embedded pack's. */
   resources?: BundledPackResources
 ): ParseResult {
-  const { providers, configuredEnvNames } = context;
-  if (owner === undefined) return parseWorkflow(content, filename, providers, configuredEnvNames);
+  const { configuredEnvNames } = context;
+  if (owner === undefined) return parseWorkflow(content, filename, configuredEnvNames);
   const { declaration, schemas } = resources ?? embeddedPackResources(owner.pack);
   let declared: PackDeclaration;
   try {
@@ -147,7 +144,7 @@ export function parseBundledWorkflow(
     };
   }
   const { warnings = [], groups: _layout, ...settings } = declared;
-  const parsed = parseWorkflow(content, filename, providers, configuredEnvNames, {
+  const parsed = parseWorkflow(content, filename, configuredEnvNames, {
     pack: { key: owner.pack, source: 'bundled', ...settings },
     schemas,
   });

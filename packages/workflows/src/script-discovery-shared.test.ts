@@ -3,7 +3,6 @@
  * A pack workflow's named script falls back to the pack's shared scripts
  * (`<pack>/.shared/scripts/`) when the workflow's own `scripts/` does not hold it.
  */
-import { providerRegistry } from '@archon/providers';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -54,7 +53,6 @@ test("a named script resolves from the pack's shared scripts, and the workflow's
   });
 
   const { workflows, errors } = await discoverWorkflows(cwd, {
-    providers: providerRegistry,
     loadDefaults: false,
   });
   expect(errors).toEqual([]);

@@ -1,7 +1,6 @@
 // @archon-test-isolated
 import { makeDeps, makePlatform, realArchonPaths } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -31,7 +30,6 @@ describe('workflow: callee-owned result contracts (#2453)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -390,7 +388,6 @@ describe('workflow: artifact pointers across the child boundary (#2453)', () => 
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -661,7 +658,6 @@ describe('workflow: a child contract drives the parent composed path (#2453)', (
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);

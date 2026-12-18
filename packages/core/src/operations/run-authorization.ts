@@ -6,7 +6,7 @@ import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { ConversationVisibility } from '../db/conversation-visibility';
 import { userRoleSchema, type UserRole } from '../schemas/user';
 import { toError } from '../utils/error';
-import { installOperatorId } from './operator-identity';
+import { installOperatorName } from './operator-identity';
 
 /**
  * Who acts on a run. `declared` is the operator's name as `attentionAnswererSchema` describes
@@ -31,12 +31,25 @@ export type RunActor =
  */
 export type StartActor = Exclude<RunActor, { kind: 'unresolved' }>;
 
+/**
+ * One target run's outcome when a batch stopped because a later caller lookup failed, in
+ * start order: the run was applied (with its result), refused (with its refusal), or never
+ * attempted. Surfaces hand it on as structured data instead of leaving callers to parse
+ * the error text.
+ */
+export type UserLookupBatchOutcome =
+  | { readonly runId: string; readonly outcome: 'applied'; readonly result: unknown }
+  | { readonly runId: string; readonly outcome: 'refused'; readonly refusal: unknown }
+  | { readonly runId: string; readonly outcome: 'not_attempted' };
+
 /** An unavailable identity or role lookup. The message is shown as is. */
 export class UserLookupFailedError extends Error {
   constructor(
     cause: Error,
     message = 'Archon could not identify the user this would run as, so nothing was started. ' +
-      'Check the database with `archon doctor`, then try again.'
+      'Check the database with `archon doctor`, then try again.',
+    /** For a batch that stopped partway: one outcome per target run, in start order. */
+    readonly outcomes?: readonly UserLookupBatchOutcome[]
   ) {
     super(message, { cause });
     this.name = 'UserLookupFailedError';
@@ -68,10 +81,9 @@ export function executionUserIdOf(actor: StartActor): string | undefined {
 /**
  * Who an answer, claim or item fact by `actor` is recorded as coming from, and how that name
  * was established. The operator with no declared name (the CLI without `--as`, HTTP without an
- * operator token on an install without web login) is the install operator, by the rule a run
- * start uses (`installOperatorId`: `ARCHON_USER_ID`, else `$USER`), else `operator`. An
- * operator's name is `token` when an operator token named it and `declared` otherwise; a user,
- * whom Archon resolved itself, has no proof. Undefined for a caller nobody identified.
+ * operator token on an install without web login) is `installOperatorName`, the name a server
+ * runs an operator's run start as. An operator's name is `token` when an operator token named it
+ * and `declared` otherwise; a user, whom Archon resolved itself, has no proof. Undefined for a caller nobody identified.
  */
 export function answererOf(
   actor: RunActor
@@ -81,7 +93,7 @@ export function answererOf(
       return 'proof' in actor
         ? { by: { declared: actor.declared }, byProof: actor.proof }
         : {
-            by: { declared: actor.declared ?? installOperatorId(process.env) ?? 'operator' },
+            by: { declared: actor.declared ?? installOperatorName(process.env) },
             byProof: 'declared',
           };
     case 'user':

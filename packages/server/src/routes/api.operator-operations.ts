@@ -37,6 +37,30 @@ function refusalStatus(operation: AnyOperation, code: string): RefusalStatus {
 
 const errorSchemas = new WeakMap<RefusalSet<Refusal>, z.ZodType>();
 
+/** The per-run outcomes a batch carries when a later caller lookup failed (see UserLookupFailedError). */
+const batchOutcomeSchema = z.discriminatedUnion('outcome', [
+  z.object({
+    runId: z.string(),
+    outcome: z.literal('applied'),
+    result: z.record(z.string(), z.unknown()),
+  }),
+  z.object({
+    runId: z.string(),
+    outcome: z.literal('refused'),
+    refusal: z.record(z.string(), z.unknown()),
+  }),
+  z.object({ runId: z.string(), outcome: z.literal('not_attempted') }),
+]);
+
+/** A 503 from a lookup failure: `error` is the message; `outcomes` is present when a batch stopped partway. */
+const lookupFailedErrorSchema = z
+  .object({
+    error: z.string(),
+    detail: z.string().optional(),
+    outcomes: z.array(batchOutcomeSchema).optional(),
+  })
+  .openapi('UserLookupFailure');
+
 /**
  * A refused operation's body: `error` is the refusal's message, `refusal` what to branch on.
  * One OpenAPI component per refusal set, named after it, shared by every operation it serves.
@@ -109,7 +133,12 @@ function registerOperation<Op extends AnyOperation>(
       // Only an operation that checks the caller's permission needs to look them up.
       ...(operation.permission === 'anyone'
         ? {}
-        : { 503: jsonError('The caller could not be looked up') }),
+        : {
+            503: {
+              content: { 'application/json': { schema: lookupFailedErrorSchema } },
+              description: 'The caller could not be looked up',
+            },
+          }),
     },
   });
   const refuse = (c: Context, refusal: Refusal): Response =>
@@ -139,12 +168,21 @@ function registerOperation<Op extends AnyOperation>(
       return refuse(c, outcome.refusal);
     } catch (error) {
       // Not knowing who asks is the request's failure, never a refusal of the operation.
-      const lookupFailed = error instanceof UserLookupFailedError;
-      getLog().error(
-        { err: lookupFailed ? error.cause : error, operation: operation.name },
-        'api.operator_operation_failed'
-      );
-      return lookupFailed ? apiError(c, 503, error.message) : apiError(c, 500, http.failure);
+      if (error instanceof UserLookupFailedError) {
+        getLog().error(
+          { err: error.cause, operation: operation.name },
+          'api.operator_operation_failed'
+        );
+        return c.json(
+          {
+            error: error.message,
+            ...(error.outcomes === undefined ? {} : { outcomes: error.outcomes }),
+          },
+          503
+        );
+      }
+      getLog().error({ err: error, operation: operation.name }, 'api.operator_operation_failed');
+      return apiError(c, 500, http.failure);
     }
   });
 }

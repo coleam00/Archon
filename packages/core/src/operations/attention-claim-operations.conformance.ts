@@ -11,8 +11,11 @@ import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degrade
 import type { AttentionClaim, ClaimHolder } from '@archon/workflows/schemas/attention-claim';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
 import { answerAttentionItem, claimAttentionItem } from './attention-items';
-import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
-import { installOperatorId } from './operator-identity';
+import {
+  CONFORMANCE_OPERATOR,
+  type ConformanceHost,
+  type SurfaceOutcome,
+} from './operation.conformance';
 import type { RunActor } from './run-authorization';
 
 const ASK: ItemAsk = {
@@ -57,8 +60,8 @@ async function twoOperators(host: ConformanceHost): Promise<[Operator, Operator]
     {
       call: (op, input) => host.call(op as never, input),
       actor: { kind: 'operator' },
-      // The unnamed operator holds as the install operator (`itemActor`).
-      by: { declared: installOperatorId(process.env) ?? 'operator' },
+      // The unnamed operator holds as the install operator, fixed for the conformance install.
+      by: { declared: CONFORMANCE_OPERATOR },
     },
     {
       call: (op, input) => host.callAs(identity, op as never, input),

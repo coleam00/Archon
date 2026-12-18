@@ -396,7 +396,7 @@ const subscribeAttention: AttentionSignal = createAttentionSequenceWatcher(
 
 export function createWorkflowStore(): IWorkflowStore {
   // A wake binding's carried inputs are checked against the waiting run's own definitions.
-  const wakes = createWakeMapping({ loadConfig: loadMergedConfig, providers: providerRegistry });
+  const wakes = createWakeMapping({ loadConfig: loadMergedConfig });
   // The close that settles a set writes the starts its asks-settled bindings cause.
   const asksSettledStarts = createAsksSettledStarts({
     ...onBindingDeps(itemsDb.getItem),

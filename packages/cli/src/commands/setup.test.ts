@@ -739,3 +739,45 @@ describe('setup model preferences', () => {
     }
   });
 });
+
+describe('setup skill install', () => {
+  it('the summary lists the directories the installer wrote the skill into', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-setup-skill-'));
+    const project = join(root, 'project');
+    mkdirSync(project);
+    const savedHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = join(root, 'home');
+    const policies = spyOn(platformRegistry, 'getRegisteredPlatformPolicies').mockReturnValue([]);
+    const collect = spyOn(setupAi, 'collectAIConfig').mockResolvedValue({
+      claude: true,
+      claudeAuthType: 'global',
+      codex: false,
+      pi: false,
+      defaultAssistant: 'claude',
+      defaultAssistantSelected: true,
+    });
+    const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
+    const confirm = spyOn(prompts, 'confirm').mockImplementation(async options =>
+      options.message.startsWith('Install the Archon skill')
+    );
+    const input = spyOn(prompts, 'text').mockResolvedValue(project);
+    const note = spyOn(prompts, 'note').mockImplementation(() => undefined);
+    try {
+      expect(await setupCommand({ repoPath: root, inheritedEnv: {} })).toBe(0);
+      const dirs = [
+        join(project, '.agents', 'skills', 'archon-cli'),
+        join(project, '.claude', 'skills', 'archon-cli'),
+      ];
+      for (const dir of dirs) expect(existsSync(join(dir, 'SKILL.md'))).toBe(true);
+      expect(note).toHaveBeenCalledWith(
+        expect.stringContaining(`Archon skill installed:\n${dirs.map(d => `  ${d}`).join('\n')}\n`),
+        'Configuration Complete'
+      );
+    } finally {
+      for (const spy of [collect, platforms, confirm, input, note, policies]) spy.mockRestore();
+      if (savedHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = savedHome;
+      await removeTempTree(root);
+    }
+  });
+});

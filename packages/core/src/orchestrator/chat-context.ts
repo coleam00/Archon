@@ -2,7 +2,6 @@ import type { IPlatformAdapter, Conversation, Codebase, AttachedFile } from '../
 import { ConversationNotFoundError } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
-import { providerRegistry } from '@archon/providers';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { getDefaultRemote, syncWorkspace, toBranchName, toRepoPath } from '@archon/git';
 import type { WorkspaceSyncResult } from '@archon/git';
@@ -78,11 +77,7 @@ export async function discoverAllWorkflows(conversation: Conversation): Promise<
   try {
     // Home-scoped workflows at ~/.archon/workflows/ are discovered automatically
     // by discoverWorkflowsWithConfig — no option needed.
-    const result = await discoverWorkflowsWithConfig(
-      getArchonWorkspacesPath(),
-      loadConfig,
-      providerRegistry
-    );
+    const result = await discoverWorkflowsWithConfig(getArchonWorkspacesPath(), loadConfig);
     workflows = [...result.workflows];
     allErrors.push(...result.errors);
   } catch (error) {
@@ -112,7 +107,6 @@ export async function discoverAllWorkflows(conversation: Conversation): Promise<
       const repoResult = await discoverWorkflowsWithConfig(
         workflowCwd,
         () => Promise.resolve(loadedConfig),
-        providerRegistry,
         workflowSourceRoot === undefined ? undefined : liveSourceRoots(workflowSourceRoot)
       );
       const workflowMap = new Map(workflows.map(w => [w.workflow.name, w]));

@@ -24,7 +24,11 @@ import {
   type TableDeps,
 } from '../operations/operation';
 import { modelMayCall } from '../operations/model-surfaces';
-import type { RunActor } from '../operations/run-authorization';
+import {
+  UserLookupFailedError,
+  type RunActor,
+  type UserLookupBatchOutcome,
+} from '../operations/run-authorization';
 import { toError } from '../utils/error';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -123,12 +127,18 @@ export function modelOperationNames<T extends OperationTable>(table: T): (keyof 
 /** The reply every operation tool gives, on every tool surface: the envelope `--json` prints. */
 export type OperationToolReply =
   | { readonly ok: true; readonly [key: string]: unknown }
-  | { readonly ok: false; readonly refusal: Refusal };
+  | { readonly ok: false; readonly refusal: Refusal }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly outcomes: readonly UserLookupBatchOutcome[];
+    };
 
 /**
  * Run entry `name` of `table` as a tool call for `actor`, recorded as coming through `via`,
- * and answer with the reply envelope. A refusal is the reply; an unexpected failure is logged and thrown, which the tool surface
- * reports to the model as a failed call.
+ * and answer with the reply envelope. A refusal is the reply; a batch interrupted by a caller
+ * lookup failure replies with the error and one outcome per run; any other failure is logged
+ * and thrown, which the tool surface reports to the model as a failed call.
  */
 export async function invokeOperationTool<T extends OperationTable, N extends keyof T & string>(
   table: T,
@@ -145,6 +155,9 @@ export async function invokeOperationTool<T extends OperationTable, N extends ke
     const err = toError(e);
     // The operation's name and surface only: the input may carry the user's own words.
     getLog().error({ err, operation: name, via }, 'operation_tool.failed');
+    if (err instanceof UserLookupFailedError && err.outcomes !== undefined) {
+      return { ok: false, error: err.message, outcomes: err.outcomes };
+    }
     throw err;
   }
 }

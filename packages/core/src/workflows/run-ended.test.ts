@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { RunEndedFacts } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { providerRegistry } from '@archon/providers';
 import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
 import type {
   ResourceStartBindingIntent,
@@ -1081,7 +1080,6 @@ describe('the outcomes after which an item stops', () => {
           assistants: { claude: {}, codex: {} },
           commands: {},
         }),
-        providers: providerRegistry,
         projectOf: async () => null,
         projectKeyOf: async () => 'acme/widgets',
       }
@@ -1120,7 +1118,6 @@ test('each binding of a project reads the workflows of its own definition source
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
-    providers: providerRegistry,
     projectOf: async () => null,
     projectKeyOf: async () => 'acme/widgets',
   };

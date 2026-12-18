@@ -1,5 +1,4 @@
 import { loadConfig } from '@archon/core/config/config-loader';
-import { providerRegistry } from '@archon/providers';
 import { generateOutputTypes } from '@archon/workflows/output-types';
 import { writeJsonLine, writeStdout } from '../utils/stdout';
 
@@ -21,7 +20,6 @@ export async function workflowTypesCommand(
     targetCwd: invokingCwd,
     target,
     check: options.check === true,
-    providers: providerRegistry,
     envVarNames: Object.keys(config.envVars ?? {}),
     ...(options.out !== undefined ? { out: options.out } : {}),
   });

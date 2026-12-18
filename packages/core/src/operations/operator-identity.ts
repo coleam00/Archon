@@ -9,3 +9,12 @@ export function installOperatorId(env: NodeJS.ProcessEnv): string | null {
   if (explicit) return explicit;
   return env.USER?.trim() || env.USERNAME?.trim() || null;
 }
+
+/**
+ * The name the unnamed operator is recorded and started under: `installOperatorId`, else the
+ * literal `operator`. An answer, claim or end by an operator that declared no name records it,
+ * and a server runs an operator's `runStart` as the user it names.
+ */
+export function installOperatorName(env: NodeJS.ProcessEnv): string {
+  return installOperatorId(env) ?? 'operator';
+}

@@ -87,16 +87,29 @@ interface Acted<Done, Refused> {
 
 type InterruptedBatchRefusal = { code: string; message: string };
 
-function interruptedBatchMessage({
-  done,
-  refused,
-}: Acted<{ runId: string }, InterruptedBatchRefusal>): string {
+/** One run's result in a batch that stopped partway, in start order. */
+type BatchOutcome<Done extends { runId: string }, Refused> =
+  | { runId: string; outcome: 'applied'; result: Done }
+  | { runId: string; outcome: 'refused'; refusal: Refused }
+  | { runId: string; outcome: 'not_attempted' };
+
+/** The text of an interrupted batch, built from its per-run outcomes. */
+function interruptedBatchMessage<
+  Done extends { runId: string },
+  Refused extends InterruptedBatchRefusal,
+>(outcomes: readonly BatchOutcome<Done, Refused>[]): string {
   const message = ['Archon could not verify the caller for every run.'];
-  if (done.length > 0) {
-    message.push(`The operation already applied to: ${done.map(run => run.runId).join(', ')}.`);
+  const applied = outcomes.flatMap(outcome =>
+    outcome.outcome === 'applied' ? [outcome.runId] : []
+  );
+  if (applied.length > 0) {
+    message.push(`The operation already applied to: ${applied.join(', ')}.`);
   }
-  for (const { runId, refusal } of refused) {
-    message.push(`Run ${runId} was refused (${refusal.code}): ${refusal.message}`);
+  for (const outcome of outcomes) {
+    if (outcome.outcome === 'refused') {
+      const { code, message: refusal } = outcome.refusal;
+      message.push(`Run ${outcome.runId} was refused (${code}): ${refusal}`);
+    }
   }
   message.push(
     'Check the database with `archon doctor` and review the reported outcomes before retrying.'
@@ -106,24 +119,43 @@ function interruptedBatchMessage({
 
 /**
  * Act on each run of a resolved target, one at a time, in start order. One run's refusal
- * does not stop the rest. A failed caller lookup stops the batch and reports any progress.
+ * does not stop the rest. A failed caller lookup stops the batch and carries one outcome per
+ * target run: applied, refused, or not attempted.
  */
 async function actOnEach<Done extends { runId: string }, Refused extends InterruptedBatchRefusal>(
   runs: readonly WorkflowRun[],
   act: (run: WorkflowRun) => Promise<RunOutcome<Done, Refused>>
 ): Promise<Acted<Done, Refused>> {
   const acted: Acted<Done, Refused> = { done: [], refused: [] };
-  try {
-    for (const run of runs) {
-      const outcome = await act(run);
-      if (outcome.ok) acted.done.push(outcome.run);
-      else acted.refused.push({ runId: run.id, refusal: outcome.refusal });
+  const outcomes: BatchOutcome<Done, Refused>[] = [];
+  for (const [index, run] of runs.entries()) {
+    let outcome: RunOutcome<Done, Refused>;
+    try {
+      outcome = await act(run);
+    } catch (error) {
+      if (error instanceof UserLookupFailedError && outcomes.length > 0) {
+        const interrupted: BatchOutcome<Done, Refused>[] = [
+          ...outcomes,
+          ...runs.slice(index).map(target => ({
+            runId: target.id,
+            outcome: 'not_attempted' as const,
+          })),
+        ];
+        throw new UserLookupFailedError(
+          toError(error.cause),
+          interruptedBatchMessage(interrupted),
+          interrupted
+        );
+      }
+      throw error;
     }
-  } catch (error) {
-    if (error instanceof UserLookupFailedError && acted.done.length + acted.refused.length > 0) {
-      throw new UserLookupFailedError(toError(error.cause), interruptedBatchMessage(acted));
+    if (outcome.ok) {
+      acted.done.push(outcome.run);
+      outcomes.push({ runId: run.id, outcome: 'applied', result: outcome.run });
+    } else {
+      acted.refused.push({ runId: run.id, refusal: outcome.refusal });
+      outcomes.push({ runId: run.id, outcome: 'refused', refusal: outcome.refusal });
     }
-    throw error;
   }
   return acted;
 }

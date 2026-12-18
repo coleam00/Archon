@@ -186,7 +186,7 @@ export const MCP_OPERATION_TOOLS = {
           ...reply,
           next: WAIT_NEXT[operatorOperations.attentionFeed.result.parse(reply).outcome],
         };
-      if (reply.refusal.code === 'cursor_invalid')
+      if ('refusal' in reply && reply.refusal.code === 'cursor_invalid')
         return { ...reply, refusal: { ...reply.refusal, message: WAIT_CURSOR_INVALID } };
       return reply;
     },

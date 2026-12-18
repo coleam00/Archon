@@ -1976,7 +1976,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2079,7 +2079,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2182,7 +2182,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2361,7 +2361,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2464,7 +2464,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2567,7 +2567,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2708,7 +2708,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2811,7 +2811,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -2916,7 +2916,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3010,7 +3010,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3115,7 +3115,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3218,7 +3218,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3312,7 +3312,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3406,7 +3406,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3509,7 +3509,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3612,7 +3612,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3715,7 +3715,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3818,7 +3818,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -3921,7 +3921,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4024,7 +4024,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4127,7 +4127,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4230,7 +4230,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4317,7 +4317,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4413,7 +4413,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4509,7 +4509,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4603,7 +4603,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4697,7 +4697,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4791,7 +4791,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4885,7 +4885,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -4979,7 +4979,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5073,7 +5073,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5167,7 +5167,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5270,7 +5270,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5364,7 +5364,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5467,7 +5467,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5563,7 +5563,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5657,7 +5657,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5760,7 +5760,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -5919,7 +5919,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -6022,7 +6022,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -6125,7 +6125,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -6264,7 +6264,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -6349,7 +6349,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -6454,7 +6454,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -6550,7 +6550,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -6631,7 +6631,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -6738,7 +6738,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -6841,7 +6841,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -6944,7 +6944,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -7047,7 +7047,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -7195,7 +7195,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -7388,7 +7388,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -7458,7 +7458,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -7554,7 +7554,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -7624,7 +7624,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -7720,7 +7720,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['UserLookupFailure'];
           };
         };
       };
@@ -12553,6 +12553,33 @@ export interface components {
           continues: boolean;
           resumeCommand?: string;
         };
+    UserLookupFailure: {
+      error: string;
+      detail?: string;
+      outcomes?: (
+        | {
+            runId: string;
+            /** @enum {string} */
+            outcome: 'applied';
+            result: {
+              [key: string]: unknown;
+            };
+          }
+        | {
+            runId: string;
+            /** @enum {string} */
+            outcome: 'refused';
+            refusal: {
+              [key: string]: unknown;
+            };
+          }
+        | {
+            runId: string;
+            /** @enum {string} */
+            outcome: 'not_attempted';
+          }
+      )[];
+    };
     AttentionAnswerInput: {
       ref: string;
       /** @description The option ids to choose: one, or several at a multi_select item; omit for a message form */

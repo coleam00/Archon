@@ -1101,6 +1101,31 @@ test('a binding on a pull request head its forge cannot read is refused before a
   }
 });
 
+test('a preparation failure is stored as a refusal with its credentials masked', async () => {
+  const token = 'ghs_SECRET1234567890';
+  const { store, receiptId, started, drain, restore } = await prHeadBinding(async () => {
+    throw new Error(`forge refused token ${token}`);
+  });
+  try {
+    await expect(drain()).rejects.toBeInstanceOf(ResourceStartDrainError);
+    expect(started).toEqual([]);
+    const bindings = (await store.getStartReceipt(receiptId))?.bindings;
+    expect(bindings).toMatchObject([
+      {
+        status: 'rejected',
+        error: 'launch_preparation_failed',
+        refusal: {
+          reason: 'launch_preparation_failed',
+          problem: expect.stringContaining('[REDACTED]'),
+        },
+      },
+    ]);
+    expect(JSON.stringify(bindings)).not.toContain(token);
+  } finally {
+    restore();
+  }
+});
+
 test('a binding whose pack forge this checkout cannot reach is refused before admission', async () => {
   const { store, receiptId, started, drain } = await pendingForgeBinding();
   const error = await drain().catch((caught: unknown) => caught);

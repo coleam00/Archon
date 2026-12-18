@@ -959,8 +959,8 @@ Commands:
   help                       Show this help message
 
 Options:
-  --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the operator
-                             operations (attention --ref, answer --ref, withdraw, label, signal, cancel, pause, resume), whose scope is their input
+  --chat-project-id <id>     Confine chat workflow commands to a registered project ID; an operator operation refuses it,
+                             since its scope is its input
   --cwd <path>               Override working directory (default: current directory)
   --base-branch <name>       Initial repository registration, or 'project set' on a registered project; omit at registration
                              to follow the remote default. Use --base for a run's override.
@@ -983,8 +983,7 @@ Options:
   --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
   --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
-  --as <name>                For 'workflow answer': the name the answerer declares for itself,
-                             recorded with an attention wait's answer as said (never checked)
+  --as <name>                The name the operator acting declares for itself, recorded as said (never checked)
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)

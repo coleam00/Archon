@@ -5,6 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toBranchName } from '@archon/git';
 import {
+  CONFORMANCE_OPERATOR,
   runOperatorConformance,
   type ConformanceHost,
   type OperationSurface,
@@ -402,7 +403,9 @@ function callerOnTheRequest(host: ConformanceHost): void {
       const statuses = await Promise.all(runIds.map(statusOf));
       expect(statuses.filter(status => status === 'cancelled')).toHaveLength(1);
       expect(statuses.filter(status => status === 'pending')).toHaveLength(2);
-      const body = await result.json();
+      const body = (await result.json()) as {
+        outcomes?: { runId: string; outcome: string; result?: unknown }[];
+      };
       expect(body).not.toHaveProperty('refusal');
       const { error } = errorSchema.parse(body);
       expect(error).toContain('already applied');
@@ -411,6 +414,19 @@ function callerOnTheRequest(host: ConformanceHost): void {
         if (statuses[index] === 'pending') expect(error).not.toContain(id);
       }
       expect(error).not.toContain(cause.message);
+      const outcomes = body.outcomes as { runId: string; outcome: string; result?: unknown }[];
+      expect(outcomes.map(outcome => outcome.runId)).toEqual(runIds);
+      for (const [index, runId] of runIds.entries()) {
+        if (statuses[index] === 'cancelled') {
+          expect(outcomes[index]).toEqual({
+            runId,
+            outcome: 'applied',
+            result: expect.objectContaining({ runId, stop: 'pending' }),
+          });
+        } else {
+          expect(outcomes[index]).toEqual({ runId, outcome: 'not_attempted' });
+        }
+      }
     } finally {
       lookup.mockRestore();
     }
@@ -430,11 +446,29 @@ function callerOnTheRequest(host: ConformanceHost): void {
       const result = await cancelAs(owner, { project: 'conformance', item, all: true });
       expect(result.status).toBe(503);
       expect(cancel).toHaveBeenCalledTimes(2);
-      const { error } = errorSchema.parse(await result.json());
+      const body = (await result.json()) as { outcomes?: unknown[] };
+      const { error } = errorSchema.parse(body);
       expect(error).toContain(
         `Run ${cancel.mock.calls[0][0]} was refused (not_stopped): ${detail}`
       );
       expect(error).not.toContain('nothing was started');
+      const refusedRun = cancel.mock.calls[0][0];
+      expect(body.outcomes as unknown[]).toEqual(
+        runIds.map(runId =>
+          runId === refusedRun
+            ? {
+                runId,
+                outcome: 'refused',
+                refusal: {
+                  code: 'not_stopped',
+                  message: detail,
+                  runId,
+                  next: 'abandon',
+                },
+              }
+            : { runId, outcome: 'not_attempted' }
+        )
+      );
       expect(await Promise.all(runIds.map(statusOf))).toEqual(['pending', 'pending', 'pending']);
     } finally {
       cancel.mockRestore();
@@ -514,25 +548,23 @@ function operatorTokenRequests(host: ConformanceHost): void {
   });
 
   test('an Authorization value that is not an operator token is not ours: the request acts as the install operator', async () => {
-    const { installOperatorId } = await import('@archon/core/operations/operator-identity');
     const itemId = await failedStep('token-foreign');
     const response = await endWith('Bearer some-proxy-credential', 'token-foreign');
     expect(response.status).toBe(200);
     expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
-      by: { declared: installOperatorId(process.env) ?? 'operator' },
+      by: { declared: CONFORMANCE_OPERATOR },
       byProof: 'declared',
     });
   });
 
   test("a chat turn's credential is not an operator token over HTTP: it proves no name", async () => {
     const { mintTurnCredential } = await import('@archon/core/db/operator-tokens');
-    const { installOperatorId } = await import('@archon/core/operations/operator-identity');
     const { token } = await mintTurnCredential(null);
     const itemId = await failedStep('token-turn');
     const response = await endWith(`Bearer ${token}`, 'token-turn');
     expect(response.status).toBe(200);
     expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
-      by: { declared: installOperatorId(process.env) ?? 'operator' },
+      by: { declared: CONFORMANCE_OPERATOR },
       byProof: 'declared',
     });
   });

@@ -11,7 +11,7 @@ import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { findOrCreateUserByPlatformIdentity, getUserById } from '@archon/core/db/users';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { homeBackupInstall } from '@archon/core/operations/home-backup-install';
-import { installOperatorId } from '@archon/core/operations/operator-identity';
+import { installOperatorName } from '@archon/core/operations/operator-identity';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
@@ -94,7 +94,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
           await drainQueuedStarts();
         },
         runAs: async () => {
-          const id = installOperatorId(process.env) ?? 'operator';
+          const id = installOperatorName(process.env);
           return (await findOrCreateUserByPlatformIdentity('cli', id, id)).id;
         },
         distinctUsers: () => installHasDistinctUsers(),
