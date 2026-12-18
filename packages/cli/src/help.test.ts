@@ -683,6 +683,8 @@ Commands:
                              List the backups in <dir>: when, by which install and version, and what each holds
   home restore --backup <path> [--data-file <path|->] [--as <name>] [--json]
                              Put a backup back, with the server and every waker stopped; what it replaces is kept under restores/
+  home compact [--data-file <path|->] [--as <name>] [--json]
+                             Shrink the SQLite database file, with the server and every waker stopped
   home backup-schedule install|remove|status
                              Manage the OS timer that backs up the install to a directory and keeps its newest backups there
   tracker sync               Bring every tracked project's item tracker up to date in one pass (no server needed)

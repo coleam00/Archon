@@ -377,6 +377,7 @@ export function runOperatorConformance(
           engineVersion: 'conformance',
           storeKind: async () => 'sqlite',
           now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
+          freeBytes: async () => Number.MAX_SAFE_INTEGER,
         },
         operatorTokens,
         oauthGrants,

@@ -730,12 +730,13 @@ Run retention deletes the streamed provider events of the runs it covers, on SQL
 PostgreSQL alike. The freed space is reused by new rows. The database still grows with the
 events retention keeps and with the archive rows of runs deleted earlier.
 
-On SQLite the file keeps its size until it is rewritten. To shrink it once, stop every
-Archon process on the home, back up `archon.db`, and run `sqlite3 ~/.archon/archon.db
-'VACUUM;'`. `VACUUM` rewrites the whole file and needs free disk of about its size.
+On SQLite the file keeps its size until it is rewritten. To shrink it, stop the server and
+every waker for the home, take a backup with `archon home backup`, and run
+`archon home compact`. It refuses, and changes nothing, while a server, a waker, the install
+hold, a live or waiting run or another connection may use the store, or while the home's volume
+has less free space than the database; each refusal names what to stop or free. It reports the
+size before and after. See [`home compact`](/reference/cli/#home-compact).
 
-On PostgreSQL, autovacuum makes the space reusable, and a plain `VACUUM` of
-`remote_agent_workflow_events` and `remote_agent_workflow_event_archive` can also return
-empty pages at the end of a table to the operating system. Only when that does not reclaim
-enough is `VACUUM FULL` needed: it rewrites the tables and holds an exclusive lock on them
-while it runs. Archon runs none of these.
+On PostgreSQL, autovacuum makes the space reusable. Archon does not compact PostgreSQL:
+returning space to the operating system is up to your database tools or provider, and
+`archon home compact` refuses there.

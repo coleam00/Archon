@@ -1148,9 +1148,10 @@ connect Claude Code, Codex and claude.ai.
 | POST | `/api/backup/create` | Back up the install, while it runs, into a new directory under `to`, from `{ to, insideHome? }`. `to` is an absolute path on the server's machine. 200 with `{ path, takenAt, database: { quickCheck: "ok", bytes }, files: [{ name, secret, bytes }], unclassified, notHeld }`, the result `archon home backup --json` prints ([what a backup holds](/getting-started/updating/#back-up-the-install)); a refusal otherwise, as below |
 | GET | `/api/backup/list` | List the backups in the directory the `from` query parameter names (an absolute path on the server's machine), read from their manifests. 200 with `{ backups, unreadable }`, as `archon home backups --json` prints them; a refusal otherwise, as below |
 | POST | `/api/backup/restore` | Restore the install from the backup `{ backup }` names (an absolute path on the server's machine). The server holds the store open, so this always refuses with 409, naming the server (`server_running`, with its `pid` and `port`) or, when its record is missing, what its store records (`install_held`, `runs_live`) or else the open connection (`store_in_use`), read through the server's own connection, which stays open; a backup that does not read is refused first, as below. Restore with `archon home restore` once the server is stopped |
+| POST | `/api/backup/compact` | Compact the SQLite store. The server holds the store open, so this always refuses with 409, as restore does: `server_running`, or what its store records (`install_held`, `runs_live`), or the open connection (`store_in_use`); on PostgreSQL or the file store `store_not_compactable` comes first. Compact with `archon home compact` once the server is stopped |
 
-These are the operations `archon home backup`, `archon home backups` and `archon home restore`
-call, and only the operator or an admin may call them, since a backup holds the install's secrets. A refusal answers
+These are the operations `archon home backup`, `archon home backups`, `archon home restore` and
+`archon home compact` call, and only the operator or an admin may call them, since a backup holds the install's secrets. A refusal answers
 `{ error, refusal: { code, message, ... } }`, with the same `refusal` the CLI prints: 403 for
 `not_permitted`; 409 for `store_not_copyable` (PostgreSQL or the file store; `store` says which)
 and `store_absent`; 500 with a refusal for `copy_failed` (`verdict` holds what `quick_check` found,
@@ -1158,6 +1159,9 @@ when it ran; a `500` without `refusal` is a failure of Archon's own); 404 for `d
 Restore adds 404 for `backup_missing`, 400 for `backup_unreadable`, and 409 for `backup_incomplete`,
 `server_running`, `waker_may_run`, `install_held`, `runs_live`, `store_in_use` and `store_unreadable`;
 [`home restore`](/reference/cli/#home-restore) says what each means.
+Compact answers 409 for the restore codes it shares (`server_running` through `store_unreadable`), for
+`store_absent`, and for `store_not_compactable` (PostgreSQL or the file store; `store` says which) and
+`disk_insufficient` (`freeBytes`, `neededBytes`); [`home compact`](/reference/cli/#home-compact) says what each means.
 
 ---
 
