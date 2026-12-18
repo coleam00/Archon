@@ -797,8 +797,7 @@
       "onlyViewActions",
       "subtype",
       "types",
-      "verifySlackRequest",
-      "webApi"
+      "verifySlackRequest"
     ],
     "child_process": [
       "ChildProcess",

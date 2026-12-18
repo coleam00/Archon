@@ -23,6 +23,7 @@ type ViewHandler = (args: {
 
 export class StubSlack {
   posts: Post[] = [];
+  postAttempts = 0;
   updates: Update[] = [];
   ephemerals: Ephemeral[] = [];
   added: Reaction[] = [];
@@ -51,6 +52,7 @@ export class StubSlack {
   client = {
     chat: {
       postMessage: async (args: Post) => {
+        this.postAttempts++;
         if (this.failPost) {
           const error = this.failPost;
           this.failPost = undefined;

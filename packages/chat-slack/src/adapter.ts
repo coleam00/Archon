@@ -1,4 +1,4 @@
-import { App, LogLevel, type SlashCommand } from '@slack/bolt';
+import { App, LogLevel, webApi, type SlashCommand } from '@slack/bolt';
 import {
   ChatStartError,
   type ChatContext,
@@ -11,6 +11,26 @@ import { logFailure } from './log';
 import { descriptor } from './descriptor';
 
 const MAX_MARKDOWN_BLOCK_LENGTH = 12000;
+// Slack block validation errors mean the message was rejected and nothing was stored, so the
+// same body may be posted as plain text. Request, HTTP and other platform errors can arrive
+// after Slack stored the message, so they surface once and are never repeated.
+const MARKDOWN_BLOCK_REJECTION_CODES: ReadonlySet<string> = new Set([
+  'invalid_blocks',
+  'invalid_blocks_format',
+]);
+
+function isMarkdownBlockRejection(error: unknown): boolean {
+  if (
+    !(error instanceof Error) ||
+    !('code' in error) ||
+    error.code !== webApi.ErrorCode.PlatformError
+  ) {
+    return false;
+  }
+  if (!('data' in error) || typeof error.data !== 'object' || error.data === null) return false;
+  if (!('error' in error.data) || typeof error.data.error !== 'string') return false;
+  return MARKDOWN_BLOCK_REJECTION_CODES.has(error.data.error);
+}
 
 export interface SlackMessageRef {
   channel: string;
@@ -262,8 +282,8 @@ export class SlackAdapter {
           text: body.slice(0, 150) + (body.length > 150 ? '...' : ''),
         });
       } catch (err) {
-        // Keep the existing plain-text fallback for Slack clients rejecting markdown blocks.
         logFailure('chat.markdown', err);
+        if (!isMarkdownBlockRejection(err)) throw err;
         await this.getApp().client.chat.postMessage({ channel, thread_ts: threadTs, text: body });
       }
     }

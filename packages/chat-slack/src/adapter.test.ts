@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import type { App, SlashCommand } from '@slack/bolt';
+import { webApi, type App, type SlashCommand } from '@slack/bolt';
 import type { ChatContext } from '@archon/chat-contract';
 import { SlackAdapter, stripBotMention } from './adapter';
 import { SlackPlugin } from './plugin';
@@ -194,7 +194,7 @@ for (const missingTs of [true, false]) {
     expect(inbound).not.toHaveBeenCalled();
   });
 }
-test('markdown sends preserve threads and plain text fallback', async () => {
+test('markdown sends preserve threads', async () => {
   await start();
   await plugin.send({ conversationId: 'C1:1', text: 'hello' });
   expect(slack.posts[0]).toMatchObject({
@@ -202,10 +202,64 @@ test('markdown sends preserve threads and plain text fallback', async () => {
     thread_ts: '1',
     blocks: [{ type: 'markdown', text: 'hello' }],
   });
-  slack.failPost = new Error('unsupported blocks');
-  await plugin.send({ conversationId: 'C1', text: 'fallback' });
-  expect(slack.posts[1]).toMatchObject({ channel: 'C1', text: 'fallback' });
-  expect(slack.posts[1]).not.toHaveProperty('blocks');
+});
+
+test.each(['invalid_blocks', 'invalid_blocks_format'])(
+  'a Slack block rejection (%s) falls back to plain text once',
+  async errorCode => {
+    await start();
+    slack.failPost = Object.assign(new Error(`An API error occurred: ${errorCode}`), {
+      code: webApi.ErrorCode.PlatformError,
+      data: { ok: false, error: errorCode },
+    });
+
+    await plugin.send({ conversationId: 'C1:1', text: 'fallback' });
+
+    expect(slack.postAttempts).toBe(2);
+    expect(slack.posts).toHaveLength(1);
+    expect(slack.posts[0]).toMatchObject({ channel: 'C1', thread_ts: '1', text: 'fallback' });
+    expect(slack.posts[0]).not.toHaveProperty('blocks');
+  }
+);
+
+test.each([
+  [
+    'request',
+    () =>
+      Object.assign(new Error('A request error occurred'), { code: webApi.ErrorCode.RequestError }),
+  ],
+  [
+    'HTTP',
+    () =>
+      Object.assign(new Error('An HTTP protocol error occurred: statusCode = 502'), {
+        code: webApi.ErrorCode.HTTPError,
+        statusCode: 502,
+      }),
+  ],
+  ['untyped', () => new Error('unsupported blocks')],
+])('a markdown send with an unknown %s outcome fails once', async (_, makeError) => {
+  await start();
+  const error = makeError();
+  slack.failPost = error;
+
+  await expect(plugin.send({ conversationId: 'C1:1', text: 'do not repeat' })).rejects.toBe(error);
+
+  expect(slack.postAttempts).toBe(1);
+  expect(slack.posts).toHaveLength(0);
+});
+
+test('a non-block platform error fails once without a plain-text repost', async () => {
+  await start();
+  const error = Object.assign(new Error('An API error occurred: channel_not_found'), {
+    code: webApi.ErrorCode.PlatformError,
+    data: { ok: false, error: 'channel_not_found' },
+  });
+  slack.failPost = error;
+
+  await expect(plugin.send({ conversationId: 'C1:1', text: 'do not repeat' })).rejects.toBe(error);
+
+  expect(slack.postAttempts).toBe(1);
+  expect(slack.posts).toHaveLength(0);
 });
 test('long unbroken Unicode messages split within Slack limits without damaging content', async () => {
   const text = '🦊'.repeat(20000);
