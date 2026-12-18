@@ -1,4 +1,5 @@
 import { CANCELLED_REASON_METADATA_KEY } from '../schemas/run-metadata';
+import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '../schemas/pause-cause';
 import { inMemoryEventRows, unsetStoreMethods, type InMemoryStoreEvent } from '../test-utils';
 import { readEventsForRuns } from './test-events';
 import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
@@ -253,38 +254,19 @@ export class InMemoryStore {
     return Promise.resolve({ failed: r !== undefined });
   };
 
-  pauseWorkflowRun: IWorkflowStore['pauseWorkflowRun'] = (
-    id,
-    approvalContext,
-    extraMetadata,
-    event
-  ) => {
+  pauseWorkflowRunForWait: IWorkflowStore['pauseWorkflowRunForWait'] = (id, waitContext, pause) => {
     const r = this.runs.get(id);
     if (!r || r.status !== 'running') {
       return Promise.reject(new WorkflowRunPauseConflictError(id));
     }
-    if (r) {
-      r.status = 'paused';
-      // Mirrors the real store's write ORDER: run-level metadata is folded in first,
-      // then `approval` is set wholesale — so nothing from a prior gate survives and
-      // the gate context wins over a same-named extra key. Only the order; a JS
-      // spread cannot model both dialects' merge depth for `extraMetadata`.
-      r.metadata = {
-        ...r.metadata,
-        ...(extraMetadata ?? {}),
-        approval: { ...approvalContext },
-      };
-    }
-    if (event) this.events.push(event);
-    return Promise.resolve();
-  };
-
-  pauseWorkflowRunForWait: IWorkflowStore['pauseWorkflowRunForWait'] = (id, waitContext) => {
-    const r = this.runs.get(id);
-    if (r) {
-      r.status = 'paused';
-      r.metadata = { ...r.metadata, wait: { ...waitContext } };
-    }
+    r.status = 'paused';
+    // Mirrors the real store: the node's own row commits with the pause.
+    r.metadata = {
+      ...r.metadata,
+      wait: { ...waitContext },
+      [PAUSE_CAUSE_METADATA_KEY]: pauseCauseOfWait(waitContext),
+    };
+    if (pause.kind === 'started' && pause.nodeEvent) this.events.push(pause.nodeEvent);
     return Promise.resolve();
   };
 
@@ -298,9 +280,10 @@ export class InMemoryStore {
     const cursorMatches =
       wait?.kind === 'attention' && waitContext.kind === 'attention'
         ? wait.waitingSince === waitContext.waitingSince
-        : wait?.kind !== 'attention' &&
-          waitContext.kind !== 'attention' &&
-          wait?.resumeAt === waitContext.resumeAt;
+        : wait !== undefined &&
+          'resumeAt' in wait &&
+          'resumeAt' in waitContext &&
+          wait.resumeAt === waitContext.resumeAt;
     if (r?.status === 'running' && wait?.nodeId === waitContext.nodeId && cursorMatches) {
       const { wait: _wait, ...metadata } = r.metadata;
       r.metadata = metadata;
@@ -392,20 +375,21 @@ export class InMemoryStore {
   upsertWorkflowNodeSession = (): Promise<void> => Promise.resolve();
 
   // --- test helpers ---
-  /** Mimic approveWorkflow for a standard approval gate: write node_completed for
-   *  the gate node + stamp approval.resolved='approved'. */
-  approveGate(runId: string): void {
+  /** Answer the attention wait the run is paused at, as `workflow answer --ref` does. */
+  answerWait(runId: string, decision = 'approve'): void {
     const r = this.runs.get(runId);
-    if (!r) throw new Error(`no run ${runId}`);
-    const approval = r.metadata.approval as Record<string, unknown> | undefined;
-    const nodeId = approval?.nodeId as string;
-    this.events.push({
-      workflow_run_id: runId,
-      event_type: 'node_completed',
-      step_name: nodeId,
-      data: { node_output: '', approval_decision: 'approved' },
-    });
-    r.metadata = { ...r.metadata, approval: { ...(approval ?? {}), resolved: 'approved' } };
+    const wait = r?.metadata.wait as WorkflowWaitContext | undefined;
+    if (!r || wait?.kind !== 'attention')
+      throw new Error(`run ${runId} is not at an attention wait`);
+    r.metadata = {
+      ...r.metadata,
+      wait: {
+        ...wait,
+        answer: { decision, text: '' },
+        answeredVia: 'cli',
+        answeredAt: new Date().toISOString(),
+      },
+    };
   }
 }
 Object.setPrototypeOf(InMemoryStore.prototype, unsetStoreMethods());

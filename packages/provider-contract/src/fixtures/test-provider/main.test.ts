@@ -76,8 +76,18 @@ test('test provider conforms and carries identical chunks in process, over strea
           assistantConfig: { model: 'fixture/model' },
         })
       );
-      expect(await provider.listModels?.({ signal: new AbortController().signal })).toEqual(
-        await create().listModels?.({ signal: new AbortController().signal })
+      expect(
+        await provider.listModels({
+          scope: 'install',
+          env: {},
+          signal: new AbortController().signal,
+        })
+      ).toEqual(
+        await create().listModels({
+          scope: 'install',
+          env: {},
+          signal: new AbortController().signal,
+        })
       );
       expect(
         await Array.fromAsync(

@@ -3,5 +3,6 @@
   "kind": "provider",
   "name": "provider-pi",
   "description": "Archon maintained Pi provider.",
-  "executable": "archon-provider-pi"
+  "executable": "archon-provider-pi",
+  "companions": ["photon_rs_bg.wasm"]
 }

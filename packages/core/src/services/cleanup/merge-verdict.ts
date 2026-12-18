@@ -138,7 +138,7 @@ interface BranchPrEvidenceInput {
  * Asks the forge on `remote` about the branch and every local tip. An open PR on any of
  * them keeps the environment, whatever proves the work merged, because its review may still
  * need the checkout. A lookup that cannot run keeps it too: it cannot rule an open PR out.
- * Cleanup's verdict and `archon complete` both apply this rule. A tip that cannot be
+ * Cleanup's verdict and `archon isolation complete` both apply this rule. A tip that cannot be
  * resolved throws.
  *
  * Boundary: for a tip already on GitHub's default branch, the commit lookup lists only the

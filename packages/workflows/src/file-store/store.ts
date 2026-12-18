@@ -9,7 +9,7 @@ import {
   resumeRefusal,
 } from '../resource-start-store';
 import {
-  NODE_LIFECYCLE_EVENT_TYPES,
+  NODE_STATE_EVENT_TYPES,
   WorkflowResourceBusyError,
   foldActiveNodeIds,
   foldQueuedNodes,
@@ -31,15 +31,12 @@ import {
   type CheckoutClaimedRun,
   type CheckoutUse,
 } from '../store/checkout-claim';
-import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
+import type { WorkflowRun } from '../schemas/workflow-run';
 import {
   CheckoutHeldError,
   PendingClaimRefusedError,
   ResumeCheckoutHeldError,
   ResumeCheckoutReleasedError,
-  WorkflowRunDeleteRefusedError,
-  liveAdoptersRefusal,
-  liveDescendantsRefusal,
 } from '../store/errors';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import {
@@ -84,7 +81,7 @@ export interface FileWorkflowStoreOptions {
 }
 export async function createFileWorkflowStore(
   options: FileWorkflowStoreOptions
-): Promise<IWorkflowStore & { deleteWorkflowRun(id: string): Promise<void> }> {
+): Promise<IWorkflowStore> {
   const { root } = options;
   await openFileStore(root);
   const getCodebase = options.getCodebase ?? (async (): Promise<null> => null);
@@ -245,7 +242,7 @@ export async function createFileWorkflowStore(
     }
     return documents;
   }
-  const store: IWorkflowStore & { deleteWorkflowRun(id: string): Promise<void> } = {
+  const store: IWorkflowStore = {
     ...createFileEventFeed(root),
     getCodebase,
     getCodebaseEnvVars,
@@ -299,6 +296,8 @@ export async function createFileWorkflowStore(
       write([id], view => view.updateWorkflowRunMetadataIfRunning(id, metadata)),
     updateWorkflowRunMetadataIfPending: (id, metadata) =>
       write([id], view => view.updateWorkflowRunMetadataIfPending(id, metadata)),
+    recordPendingRunConversation: (id, conversations) =>
+      write([id], view => view.recordPendingRunConversation(id, conversations)),
     updateWorkflowActivity: id => write([id], view => view.updateWorkflowActivity(id)),
     recordWorkflowRunCheckoutBaseline: (id, baseline) =>
       write([id], view => view.recordWorkflowRunCheckoutBaseline(id, baseline)),
@@ -353,8 +352,6 @@ export async function createFileWorkflowStore(
         if (held) throw new ResumeCheckoutHeldError(run.id, run.status, held.id);
         return { ...recovered, ...checkout };
       }),
-    pauseWorkflowRun: (id, approval, extra, event) =>
-      write([id], view => view.pauseWorkflowRun(id, approval, extra, event)),
     pauseWorkflowRunForWait: (id, wait, pause) =>
       write([id], view => view.pauseWorkflowRunForWait(id, wait, pause)),
     releaseRunForUnreadableSource: (id, release, beforePublish) =>
@@ -365,14 +362,6 @@ export async function createFileWorkflowStore(
       write([id], view => view.pauseWorkflowRunForOperator(id, claimId)),
     clearWorkflowWaitContext: (id, wait, completion) =>
       write([id], view => view.clearWorkflowWaitContext(id, wait, completion)),
-    resolveApprovalGate: (id, metadata, events, expected) =>
-      write([id], view => view.resolveApprovalGate(id, metadata, events, expected)),
-    resolveAndCancelApprovalGate: async (id, events, cancellation, expected) =>
-      write(
-        [id],
-        view => view.resolveAndCancelApprovalGate(id, events, cancellation, expected),
-        await observedRun(id)
-      ),
     completeWorkflowRun: async (id, completion, metadata, result) =>
       write(
         [id],
@@ -477,6 +466,15 @@ export async function createFileWorkflowStore(
     recordItemLanding: async () => {
       throw new FileStoreUnsupportedError('items');
     },
+    getItemRunConfig: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
+    recordItemRunConfigs: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
+    listProjectItems: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     getItemChange: async () => {
       throw new FileStoreUnsupportedError('items');
     },
@@ -492,7 +490,7 @@ export async function createFileWorkflowStore(
     setItemPriority: async () => {
       throw new FileStoreUnsupportedError('items');
     },
-    clearItemPriority: async () => {
+    withdrawItemPriority: async () => {
       throw new FileStoreUnsupportedError('items');
     },
     listItemLinks: async () => {
@@ -501,7 +499,7 @@ export async function createFileWorkflowStore(
     recordItemLink: async () => {
       throw new FileStoreUnsupportedError('items');
     },
-    endItemLink: async () => {
+    withdrawItemLink: async () => {
       throw new FileStoreUnsupportedError('items');
     },
     // An ask belongs to an item, and this store holds none, so it holds no asks: the
@@ -514,6 +512,15 @@ export async function createFileWorkflowStore(
     },
     withdrawItemAsk: async () => {
       throw new FileStoreUnsupportedError('items');
+    },
+    // This store keeps no claims: a claim write is refused, so none is ever held and every
+    // answer passes as it does for a lone operator.
+    listAttentionClaims: async () => new Map(),
+    claimAttentionItem: async () => {
+      throw new FileStoreUnsupportedError('attention claims');
+    },
+    releaseAttentionClaim: async () => {
+      throw new FileStoreUnsupportedError('attention claims');
     },
     // A wait belongs to an item too: none are open, and none can be withdrawn.
     listOpenItemWaits: async () => [],
@@ -535,7 +542,7 @@ export async function createFileWorkflowStore(
           const active = new Set<string>();
           const queued = new Map<string, string>();
           for (const event of events) {
-            const type = NODE_LIFECYCLE_EVENT_TYPES.find(type => type === event.event_type);
+            const type = NODE_STATE_EVENT_TYPES.find(type => type === event.event_type);
             if (type) foldActiveNodeIds(active, event.step_name, type);
             foldQueuedNodes(queued, event.step_name, event.event_type, event.data);
           }
@@ -569,56 +576,12 @@ export async function createFileWorkflowStore(
     // Cleanup archives logs without hydrating current-state events.
     deleteOldWorkflowRuns: days =>
       write('all', view => view.deleteOldWorkflowRuns(days), { events: false }),
+    listOldWorkflowRuns: days => query('all', view => view.listOldWorkflowRuns(days)),
     listRunFilesRetention: days => query('all', view => view.listRunFilesRetention(days)),
     retireRunFiles: (ids, days) =>
       write('all', view => view.retireRunFiles(ids, days), { events: false }),
     countRunEventsPastRetention: fileStoreEventRetention,
     deleteRunEventsPastRetention: fileStoreEventRetention,
-    deleteWorkflowRun: id =>
-      commit(root, 'all', async runs => {
-        const run = runs.get(id);
-        if (!run) return { result: undefined, changes: {} };
-        if (!isTerminalRunStatus(run.status))
-          throw new WorkflowRunDeleteRefusedError(
-            `Cannot delete workflow run in '${run.status}' status — cancel it first`
-          );
-        // A sub-run that has not ended, at any depth, keeps its ancestors: deleting one would
-        // cut the tree that `concurrency.runs` counts as one.
-        const live: WorkflowRun[] = [];
-        const seen = new Set([id]);
-        const below = [id];
-        for (let parent = below.pop(); parent !== undefined; parent = below.pop()) {
-          for (const child of runs.values()) {
-            if (child.parent_run_id !== parent || seen.has(child.id)) continue;
-            seen.add(child.id);
-            below.push(child.id);
-            if (!isTerminalRunStatus(child.status)) live.push(child);
-          }
-        }
-        if (live.length > 0) throw liveDescendantsRefusal(id, live);
-        // A continuation that has not ended reads this run's artifacts.
-        const adopters = [...runs.values()].filter(
-          row => row.adopted_from_run_id === id && !isTerminalRunStatus(row.status)
-        );
-        if (adopters.length > 0) throw liveAdoptersRefusal(id, adopters);
-        const changed = [...runs.values()]
-          .filter(row => row.parent_run_id === id || row.adopted_from_run_id === id)
-          .map(row => ({
-            run: {
-              ...row,
-              parent_run_id: row.parent_run_id === id ? null : row.parent_run_id,
-              adopted_from_run_id: row.adopted_from_run_id === id ? null : row.adopted_from_run_id,
-            },
-          }));
-        return {
-          result: undefined,
-          changes: {
-            deleteRuns: [id],
-            runs: changed,
-            documents: await clearDeletedSessionReferences([id]),
-          },
-        };
-      }),
     listWorkflowNodeSessions: async scope => {
       await recoverBeforeRead(root);
       return readSessions(sessionPath(scope));

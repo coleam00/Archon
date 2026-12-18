@@ -97,6 +97,7 @@ describe('workflow_started configuration snapshot', () => {
       store,
       cwd: '/tmp/container',
       options: {
+        preCreatedRun: makeRun({ status: 'pending' }),
         execContext: { kind: 'container', containerId: 'container-1' },
         container: { envId: 'env', writeBack: 'approve', backend: containerBackend() },
         isolationContext: { branchName: 'feature/snapshot' },
@@ -223,7 +224,7 @@ describe('workflow_invoked telemetry', () => {
           id: 'iterate',
           depends_on: ['gen'],
           kind: 'loop',
-          loop: { prompt: 'Iterate.', until: 'DONE', fresh_context: true },
+          loop: { prompt: 'Iterate.', until_bash: 'true', fresh_context: true },
         },
         {
           id: 'summarize',

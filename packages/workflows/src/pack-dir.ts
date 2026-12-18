@@ -52,6 +52,6 @@ export function packDirOrThrow(scope: PackDirScope | undefined): string {
   throw new Error(
     "$PACK_DIR is referenced but this node's workflow was not loaded from a pack. " +
       '$PACK_DIR names the pack folder of a packaged workflow ' +
-      '(.archon/workflows/<pack>/<workflow>/).'
+      '(.archon/workflows/<pack>/[<group>/]<workflow>/).'
   );
 }

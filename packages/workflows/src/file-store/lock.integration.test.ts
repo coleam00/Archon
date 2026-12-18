@@ -514,14 +514,44 @@ describe('file store filesystem primitives', () => {
     const breaker = { ...currentProcessOwner, pid: live.pid, instance: randomUUID() };
     await writeFile(join(root, 'lock'), dead);
     await writeFile(join(root, 'lock.break'), JSON.stringify(breaker));
-    const error = await rejection(withFileStoreLock(root, async () => {}, 50));
+    // Every read advances this clock 30 ms, so the 50 ms deadline passes between two reads
+    // while the live breaker still holds `lock.break`.
+    let time = -30;
+    const clock = { now: () => (time += 30), sleep: () => Promise.resolve() };
+    const error = await rejection(withFileStoreLock(root, async () => {}, 50, clock));
     expect(error).toBeInstanceOf(FileStoreLockHeldError);
     expect({ ...(error as FileStoreLockHeldError) }).toMatchObject({
       path: join(root, 'lock.break'),
       owner: breaker,
     });
+    // The wait failed on its first read past the deadline, not before it.
+    expect(time).toBe(60);
     expect(await readFile(join(root, 'lock'), 'utf8')).toBe(dead);
     expect(JSON.parse(await readFile(join(root, 'lock.break'), 'utf8'))).toEqual(breaker);
+  });
+
+  test('a contended lock waits 10 seconds by default before naming its holder', async () => {
+    const root = await fixture();
+    const live = spawn('await Bun.sleep(60000)', root);
+    const holder = { ...currentProcessOwner, pid: live.pid, instance: randomUUID() };
+    await writeFile(join(root, 'lock'), JSON.stringify(holder));
+    // Each wait advances virtual time one second, so the default deadline falls on a read.
+    let time = 0;
+    const clock = {
+      now: () => time,
+      sleep: () => {
+        time += 1000;
+        return Promise.resolve();
+      },
+    };
+    const error = await rejection(withFileStoreLock(root, async () => {}, undefined, clock));
+    expect(error).toBeInstanceOf(FileStoreLockHeldError);
+    expect({ ...(error as FileStoreLockHeldError) }).toMatchObject({
+      path: join(root, 'lock'),
+      owner: holder,
+    });
+    expect(time).toBe(10_000);
+    expect(JSON.parse(await readFile(join(root, 'lock'), 'utf8'))).toEqual(holder);
   });
 
   test('a failed release is reported, and the next call reclaims the lock', async () => {

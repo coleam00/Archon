@@ -23,13 +23,9 @@ test('generated schema and runtime agree on actor and action constraints', () =>
     ChatStartFailure: [{ retryable: true }, { retryable: 'yes' }, {}],
     ChatRunAction: [
       { runId: 'r', sender: { platformUserId: 'u' }, action: 'cancel' },
-      { runId: 'r', sender: { platformUserId: 'u' }, action: 'respond' },
-      {
-        runId: 'r',
-        sender: { platformUserId: 'u' },
-        action: 'respond',
-        response: { decision: 'ship', pauseId: 'p', nodeId: 'n' },
-      },
+      { runId: 'r', sender: { platformUserId: 'u' }, action: 'approve' },
+      { ref: 'r:p', sender: { platformUserId: 'u' }, action: 'answer', choose: ['ship'] },
+      { runId: 'r', sender: { platformUserId: 'u' }, action: 'answer', choose: ['ship'] },
     ],
     ChatInbound: [
       { conversationId: 'c', sender: { platformUserId: 'u' }, text: 'hello' },
@@ -37,23 +33,6 @@ test('generated schema and runtime agree on actor and action constraints', () =>
     ],
     ChatRunEvent: [
       { type: 'provider_event', runId: 'r' },
-      { type: 'approval_pending', runId: 'r', nodeId: 'n', message: 'Choose' },
-      {
-        type: 'approval_pending',
-        runId: 'r',
-        nodeId: 'n',
-        message: 'Choose',
-        decisions: [{ id: 'ship' }],
-        authoredOutcome: 'succeeded',
-      },
-      {
-        type: 'approval_pending',
-        runId: 'r',
-        nodeId: 'n',
-        message: 'Choose',
-        decisions: [{ id: 'ship' }],
-        authoredOutcome: 'invalid',
-      },
       { type: 'terminal', runId: 'r', status: 'completed', authoredOutcome: 'succeeded' },
       { type: 'terminal', runId: 'r', status: 'completed', completedOutcome: 'built' },
       { type: 'terminal', runId: 'r', status: 'completed', completedOutcome: '' },

@@ -8,19 +8,17 @@ import { parseSlashCommand } from '../utils/command-args';
 import type { RunActor } from '../operations/run-authorization';
 import type { WorkflowOperations } from '../operations/workflow-operations';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { Conversation, CommandResult, IPlatformAdapter } from '../types';
+import type { Conversation, CommandReply, CommandResult, IPlatformAdapter } from '../types';
 import {
   handleDetachProject,
-  handleRegisterProject,
   handleRemoveProject,
   handleSetProject,
-  handleUpdateProject,
 } from '../orchestrator/project-commands';
 import { createSqlWorkflowOperations } from '../workflows/sql-host';
 import { helpCommand, listRegisteredCommands, type ChatCommandHelp } from './commands/help';
 import { handleStatusCommand } from './commands/status';
 import { handleResetCommand } from './commands/reset';
-import { handleWorktreeCommand } from './commands/worktree';
+import { REMOVED_CHAT_COMMANDS, findRemoved, removedCommandReply } from './commands/removed';
 import { WORKFLOW_COMMAND, handleWorkflowCommand } from './commands/workflow';
 import { handleInitCommand } from './commands/init';
 
@@ -48,25 +46,27 @@ interface PreConversationCommandInput {
 }
 
 /**
- * A chat command. Most run in the conversation (`phase: 'conversation'`),
+ * How a typed chat command runs. Most run in the conversation (`phase: 'conversation'`),
  * through `handleCommand`. A `before-conversation` command runs before the
  * orchestrator creates the conversation row or inherits thread context:
  * `/detach-project` must neither create a conversation nor bind one.
  */
-export type ChatCommand = ChatCommandHelp &
-  (
-    | {
-        readonly phase: 'conversation';
-        readonly handler: (input: ChatCommandInput) => Promise<CommandResult> | CommandResult;
-      }
-    | {
-        readonly phase: 'before-conversation';
-        readonly handler: (input: PreConversationCommandInput) => Promise<CommandResult>;
-      }
-  );
+export type ChatCommandRoute = { readonly name: string } & (
+  | {
+      readonly phase: 'conversation';
+      readonly handler: (input: ChatCommandInput) => Promise<CommandResult> | CommandResult;
+    }
+  | {
+      readonly phase: 'before-conversation';
+      readonly handler: (input: PreConversationCommandInput) => Promise<CommandReply>;
+    }
+);
+
+/** A chat command: how it runs and how `/help` presents it. */
+export type ChatCommand = ChatCommandHelp & ChatCommandRoute;
 
 /** A project command's reply; these report success and refusal alike as text. */
-async function projectReply(reply: Promise<string>): Promise<CommandResult> {
+async function projectReply(reply: Promise<string>): Promise<CommandReply> {
   return { success: true, message: await reply };
 }
 
@@ -82,24 +82,8 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: 'Run and drive workflows; the subcommands follow',
     group: 'workflows',
     phase: 'conversation',
-    handler: ({ operations, conversation, args, surface, actor }) =>
-      handleWorkflowCommand(operations, conversation, args, surface, actor),
-  },
-  {
-    name: 'register-project',
-    args: '<name> <path>',
-    summary: 'Register a local project',
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ message }) => projectReply(handleRegisterProject(message)),
-  },
-  {
-    name: 'update-project',
-    args: '<id|name> <new-path>',
-    summary: "Update a project's path",
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ message }) => projectReply(handleUpdateProject(message)),
+    handler: ({ conversation, args, surface }) =>
+      handleWorkflowCommand(conversation, args, surface),
   },
   {
     name: 'remove-project',
@@ -107,7 +91,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: 'Remove a registered project',
     group: 'projects',
     phase: 'conversation',
-    handler: ({ message }) => projectReply(handleRemoveProject(message)),
+    handler: ({ message, actor }) => projectReply(handleRemoveProject(message, actor)),
   },
   {
     name: 'setproject',
@@ -145,14 +129,6 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     handler: ({ conversation }) => handleInitCommand(conversation),
   },
   {
-    name: 'worktree',
-    args: '<create|list|remove|cleanup|orphans>',
-    summary: "Manage this conversation's worktree",
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ conversation, args }) => handleWorktreeCommand(conversation, args),
-  },
-  {
     name: 'status',
     summary: 'Show current session and project info',
     group: 'session',
@@ -172,12 +148,27 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: 'Show this help message',
     group: 'session',
     phase: 'conversation',
-    handler: ({ surface }) => helpCommand(surface, CHAT_COMMANDS),
+    handler: ({ surface, conversation }) => helpCommand(surface, CHAT_COMMANDS, conversation.id),
   },
 ];
 
-export function findChatCommand(command: string): ChatCommand | undefined {
-  return CHAT_COMMANDS.find(entry => entry.name === command);
+/**
+ * The route for a typed command name. A removed command routes too, so it is answered
+ * with its CLI replacement instead of reaching the AI turn; it is kept out of
+ * `CHAT_COMMANDS`, so `/help` never lists it as a command.
+ */
+export function findChatCommand(command: string): ChatCommandRoute | undefined {
+  const entry = CHAT_COMMANDS.find(c => c.name === command);
+  if (entry) return entry;
+  const removed = findRemoved(REMOVED_CHAT_COMMANDS, command);
+  return (
+    removed && {
+      name: removed.name,
+      phase: 'conversation',
+      handler: ({ conversation }) =>
+        removedCommandReply(`/${removed.name}`, removed, conversation.id),
+    }
+  );
 }
 
 /**

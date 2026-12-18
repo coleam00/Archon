@@ -24,7 +24,6 @@ import { substituteLoopBodyText, type LoopBodyScope } from '../../loop-scope';
 import type { DagNode } from '../../../schemas';
 import { dagNodeSchema, workflowDefinitionSchema } from '../../../schemas';
 import { OutputRefError } from '../../../output-ref';
-import type { IWorkflowStore } from '../../../store';
 
 describe('executeDagWorkflow -- loop_group node', () => {
   let testDir: string;
@@ -37,6 +36,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -44,68 +44,6 @@ describe('executeDagWorkflow -- loop_group node', () => {
 
   afterEach(async () => {
     await removeTempTree(testDir);
-  });
-
-  it('exhausts loop_group iterations after a negated final until signal', async () => {
-    let callCount = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      callCount++;
-      yield { type: 'agent_message_chunk', text: 'The task is not DONE' };
-      yield { type: 'result', sessionId: `lg-sess-${callCount}` };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('dag-loopgroup-maxiter');
-
-    const nodes: DagNode[] = [
-      {
-        id: 'fixer',
-        kind: 'loop_group',
-        loop_group: {
-          until: 'DONE',
-          max_iterations: 2,
-          fresh_context: false,
-          nodes: [
-            {
-              id: 'work',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'do work until it is done' },
-              depends_on: [],
-            },
-          ],
-        },
-        depends_on: [],
-      },
-    ];
-
-    const result = await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow: { name: 'dag-loopgroup-maxiter', nodes },
-        workflowRun,
-      })
-    );
-
-    expect(mockDeps.store.persistWorkflowEvent).toHaveBeenCalledWith({
-      workflow_run_id: workflowRun.id,
-      event_type: 'node_failed',
-      step_name: 'fixer',
-      data: expect.objectContaining({
-        type: 'loop_group',
-        aggregate: true,
-        failure_kind: 'max_iterations',
-        error: expect.stringContaining("Loop-group node 'fixer' exceeded max iterations (2)"),
-      }),
-    });
-    // The negated prose does not complete the group, so it exhausts max_iterations.
-    expect(callCount).toBe(2);
-    expect(result).toBeUndefined();
-    expect(mockDeps.store.failWorkflowRun).toHaveBeenCalledTimes(1);
-    expect(mockDeps.store.completeWorkflowRun).not.toHaveBeenCalled();
   });
 
   it('completes an exhausted loop_group with its last payload under on_exhausted: complete', async () => {
@@ -134,7 +72,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
               id: 'fixer',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 2,
                 on_exhausted: 'complete',
                 fresh_context: false,
@@ -182,7 +120,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       .map(call => String(call[1]))
       .join('\n');
     expect(sent).toContain(
-      "Loop-group node 'fixer' reached max iterations (2) without completion signal 'DONE' and completed with its last output"
+      "Loop-group node 'fixer' reached max iterations (2) without a passing 'until_bash' check and completed with its last output"
     );
   });
 
@@ -250,7 +188,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
         id: 'grp',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'test $gen.output = DONE',
           max_iterations: 3,
           fresh_context: false,
           nodes: [
@@ -491,7 +429,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
         id: 'consumer',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'echo $work.output | grep -q DONE',
           max_iterations: 3,
           fresh_context: false,
           nodes: [
@@ -523,7 +461,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
 
     // The body prompt received the outer node's output (seeded into the scoped map).
     expect(receivedPrompt).toContain('setup-context-123');
-    // Completed in 1 iteration (signal emitted immediately).
+    // Completed in 1 iteration (the body emitted DONE immediately).
     expect(result).toContain('saw setup output');
   });
 
@@ -533,13 +471,11 @@ describe('executeDagWorkflow -- loop_group node', () => {
     // { review, refine(nested group) }; refine's inner body = { polish }.
     const outer: LoopBodyScope = {
       loopPrevOutputs: undefined,
-      loopUserInput: '',
       knownBodyIds: new Set(['review', 'refine', 'polish']),
       directBodyIds: new Set(['review', 'refine']),
     };
     const inner: LoopBodyScope = {
       loopPrevOutputs: new Map([['polish', makeOutput('completed', '{"draft":"D1"}')]]),
-      loopUserInput: '',
       knownBodyIds: new Set(['polish']),
       directBodyIds: new Set(['polish']),
     };
@@ -585,7 +521,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
     mockSendQueryDag.mockImplementation(async function* (prompt: string) {
       capturedPrompts.push(prompt ?? '');
       const n = capturedPrompts.length;
-      // Call 1 emits MARK1 (no signal → inner iterates again); call 2 emits the signal.
+      // Call 1 emits MARK1 (inner iterates again); call 2 emits INNER_DONE, which completes it.
       yield { type: 'agent_message_chunk', text: n === 1 ? 'MARK1' : 'MARK2\nINNER_DONE' };
       yield { type: 'result', sessionId: `s-${n}` };
     });
@@ -599,7 +535,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
         id: 'outer',
         kind: 'loop_group',
         loop_group: {
-          until: 'OUTER_DONE',
+          until_bash: 'true',
           // One outer iteration is enough to run the inner group to its own completion.
           max_iterations: 1,
           fresh_context: false,
@@ -608,7 +544,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
               id: 'inner',
               kind: 'loop_group',
               loop_group: {
-                until: 'INNER_DONE',
+                until_bash: 'echo $w.output | grep -q INNER_DONE',
                 max_iterations: 3,
                 fresh_context: false,
                 nodes: [
@@ -653,7 +589,6 @@ describe('executeDagWorkflow -- loop_group node', () => {
     const scopes: LoopBodyScope[] = [
       {
         loopPrevOutputs: new Map([['work', makeOutput('completed', "it's done", undefined)]]),
-        loopUserInput: '',
       },
     ];
 
@@ -694,7 +629,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
             dagNodeSchema.parse({
               id: 'grp',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'test $use.output = DONE',
                 max_iterations: 2,
                 nodes: [
                   { id: 'block__review', prompt: 'review' },
@@ -750,7 +685,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
         id: 'cancellable',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'false',
           max_iterations: 5,
           fresh_context: false,
           nodes: [
@@ -808,7 +743,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
         id: 'paid',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'echo $work.output | grep -q DONE',
           max_iterations: 3,
           fresh_context: false,
           nodes: [
@@ -911,7 +846,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
         id: 'paid',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'echo $work.output | grep -q DONE',
           max_iterations: 3,
           fresh_context: false,
           nodes: [
@@ -972,106 +907,6 @@ describe('executeDagWorkflow -- loop_group node', () => {
     expect(naiveSum).toEqual({ input: 300, output: 30 });
   });
 
-  it('COST: a loop_group gate → bare approve → finalize does not double-count body tokens (#2333)', async () => {
-    // Both phases write to ONE event store, the way a real database behaves. Per-test
-    // isolation would hide the defect entirely: the body's per-iteration rows are
-    // persisted BEFORE the pause and survive it, so a finalize row carrying the same
-    // usage doubles it in the single stream a consumer actually reads.
-    const store = createMockStore();
-    const nodes: DagNode[] = [
-      {
-        id: 'refine',
-        kind: 'loop_group',
-        loop_group: {
-          until: 'APPROVED',
-          max_iterations: 5,
-          fresh_context: false,
-          interactive: true,
-          gate_message: 'Review the result.',
-          nodes: [
-            {
-              id: 'work',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'validate' },
-              depends_on: [],
-            },
-          ],
-        },
-        depends_on: [],
-      },
-    ];
-    const workflow = { name: 'lg-finalize-tokens', nodes };
-
-    // Phase 1 — iteration 1 signals but still gates (fresh interactive, no
-    // signal_completes). Its body row persists 100/10, the run's ONLY real usage.
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'validation PASS\nAPPROVED' };
-      yield { type: 'result', sessionId: 'lg-dbl-sess-1', tokens: { input: 100, output: 10 } };
-    });
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow,
-        workflowRun: makeWorkflowRun('lg-finalize-tokens-run'),
-      })
-    );
-
-    const pauseCalls = (store.pauseWorkflowRun as Mock<IWorkflowStore['pauseWorkflowRun']>).mock
-      .calls;
-    expect(pauseCalls.length).toBe(1);
-
-    // Phase 2 — bare approve. The resumed run carries EXACTLY the context the gate
-    // persisted, so what the pause writes is what the finalize reads.
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'should never run' };
-      yield { type: 'result', sessionId: 'never', tokens: { input: 999, output: 99 } };
-    });
-    const aiCallsBeforeResume = mockSendQueryDag.mock.calls.length;
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow,
-        workflowRun: makeWorkflowRun('lg-finalize-tokens-run', {
-          metadata: {
-            approval: pauseCalls[0][1],
-            loop_user_input: '',
-            loop_feedback_given: false,
-          },
-        }),
-      })
-    );
-
-    // Finalized from the persisted output — no body iteration re-ran.
-    expect(mockSendQueryDag.mock.calls.length).toBe(aiCallsBeforeResume);
-
-    const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls as Array<
-      [{ event_type: string; step_name: string; data?: Record<string, unknown> }]
-    >;
-    const completedRows = eventCalls.filter(([arg]) => arg.event_type === 'node_completed');
-    expect(completedRows.map(([arg]) => arg.step_name)).toEqual(['refine.work', 'refine']);
-    // The pre-pause body row is authoritative and still present after the resume.
-    expect(completedRows[0][0].data?.tokens).toEqual({ input: 100, output: 10 });
-    // The finalize row is an aggregate over body rows that already carry the usage —
-    // same reason the natural-completion group row omits `tokens`.
-    expect(completedRows[1][0].data).not.toHaveProperty('tokens');
-    // The property the persisted stream must hold across a gate: a naive consumer
-    // summing every node_completed row's tokens gets the run's real usage.
-    const naiveSum = completedRows.reduce(
-      (acc, [arg]) => {
-        const t = arg.data?.tokens as { input: number; output: number } | undefined;
-        return t ? { input: acc.input + t.input, output: acc.output + t.output } : acc;
-      },
-      { input: 0, output: 0 }
-    );
-    expect(naiveSum).toEqual({ input: 100, output: 10 });
-  });
-
   it('SESSION: fresh_context=false threads the body session between iterations', async () => {
     let calls = 0;
     mockSendQueryDag.mockImplementation(async function* () {
@@ -1089,7 +924,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
         id: 'stateful',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'echo $work.output | grep -q DONE',
           max_iterations: 5,
           fresh_context: false,
           nodes: [
@@ -1124,9 +959,9 @@ describe('executeDagWorkflow -- loop_group node', () => {
   });
 
   it('WHEN: a body node when: gates on a sibling output per iteration without leaking skip state', async () => {
-    // Iteration 1: gate node outputs 'stop' → work is skipped (when false) → no
-    // completed terminal output → no signal → iteration 2. Iteration 2: gate outputs
-    // 'go' → work runs and emits DONE. Proves (1) when: evaluates against the SAME
+    // Iteration 1: gate node outputs 'stop' → work is skipped (when false) → until_bash
+    // fails → iteration 2. Iteration 2: gate outputs 'go' → work runs and until_bash
+    // passes. Proves (1) when: evaluates against the SAME
     // iteration's scoped outputs and (2) skip state doesn't leak into iteration 2.
     let gateCalls = 0;
     mockSendQueryDag.mockImplementation(async function* (prompt: string) {
@@ -1149,7 +984,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
         id: 'gated',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'test $gate.output = go',
           max_iterations: 3,
           fresh_context: true,
           nodes: [
@@ -1211,7 +1046,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
         id: 'pipeline',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'false',
           max_iterations: 3,
           fresh_context: false,
           nodes: [
@@ -1279,7 +1114,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
         output_type: 'result',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'echo $work.output | grep -q DONE',
           max_iterations: 3,
           fresh_context: false,
           nodes: [
@@ -1336,7 +1171,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
         id: 'fixer',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'false',
           max_iterations: 3,
           fresh_context: false,
           nodes: [

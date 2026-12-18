@@ -1,4 +1,5 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
@@ -55,9 +56,9 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   toSafeConfig: (config: unknown) => config,
-  generateTitleForUser: mock(async () => {}),
+  generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   createLogger: () => ({
     fatal: mock(() => undefined),
@@ -98,7 +99,7 @@ mock.module('@archon/paths', () => ({
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   isDocker: mockIsDocker,
   isWSL: mockIsWSL,
   getWSLDistroName: mockGetWSLDistroName,
@@ -129,6 +130,8 @@ mock.module('@archon/git', () => ({
 }));
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mock(async () => null),
   listConversations: mock(async () => []),
   getOrCreateConversation: mock(async () => ({
@@ -173,11 +176,11 @@ mock.module('@archon/core/db/workflows', () => ({
   listDashboardRuns: makeListDashboardRunsMock(),
   getWorkflowRun: mock(async () => null),
   cancelWorkflowRun: mock(async () => {}),
-  getWorkflowRunByWorkerPlatformId: mock(async () => null),
   getRunningWorkflows: mockGetRunningWorkflows,
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -591,10 +594,9 @@ describe('GET /api/openapi.json', () => {
     expect(typeof doc.info.title).toBe('string');
     // A representative sample of registered routes must be present, including
     // ones whose schemas use the patterns touched by the zod v4 migration
-    // (z.record key types, z.string().datetime(), the node-sessions route).
+    // (z.record key types, z.string().datetime()).
     expect(Object.keys(doc.paths).length).toBeGreaterThan(0);
     expect(doc.paths['/api/health']).toBeDefined();
-    expect(doc.paths['/api/workflows/{name}/node-sessions']).toBeDefined();
     // The datetime-heavy, highest-traffic routes are the ones the zod-to-openapi
     // v7 -> v8 serialization change most threatens (z.string().datetime() fields
     // on conversation/codebase schemas). A route can register in `paths` while

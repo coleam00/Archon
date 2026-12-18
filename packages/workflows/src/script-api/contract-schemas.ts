@@ -118,11 +118,15 @@ const types: readonly (readonly [string, string, z.ZodType, 'input' | 'output'])
  * The engine-owned shapes a script reads and writes through `archon:script`, as JSON
  * Schema for the generator of its declaration file. The zod schemas stay the owner. A
  * value zod cannot state (any JSON) is left open.
+ *
+ * Each contract type is stated whole. The schemas' metadata is left out (an empty registry):
+ * an `id` there names an OpenAPI component, which JSON Schema would extract into `$defs`,
+ * and the declaration file has one type per contract name, no components to refer to.
  */
 export function scriptContractTypes(): ScriptContractType[] {
   return types.map(([name, doc, schema, io]) => ({
     name,
     doc,
-    schema: z.toJSONSchema(schema, { io, unrepresentable: 'any' }),
+    schema: z.toJSONSchema(schema, { io, unrepresentable: 'any', metadata: z.registry() }),
   }));
 }

@@ -1,8 +1,8 @@
 /**
- * Per-user AI-provider credential delivery map (Phase 2, vendor-canonical
+ * AI-provider credential delivery map (Phase 2, vendor-canonical
  * since #1955).
  *
- * Pure functions that say how a user's decrypted credentials reach a provider.
+ * Pure functions that say how decrypted stored credentials reach a provider.
  * {@link deliverUserCredentials} is the one answer workflow nodes, chat turns and
  * title calls share. Claude and Codex read their credentials from env, which their
  * CLIs need ({@link deliverCredential}). Pi receives its credentials as request data
@@ -103,7 +103,7 @@ function deliverOpenAi(cred: ResolvedCredential): DeliveryResult {
   const accountId = cred.rawCreds.accountId;
   if (typeof accountId !== 'string' || accountId === '') {
     throw new Error(
-      'Stored OpenAI subscription has no ChatGPT account id; reconnect it with `archon ai login openai`.'
+      'Stored OpenAI subscription has no ChatGPT account id; store it again with `archon ai login openai --name <name>`.'
     );
   }
   return {
@@ -140,7 +140,7 @@ function deliverPiBackend(vendor: string, cred: ResolvedCredential): DeliveryRes
   );
 }
 
-/** What a user's credentials deliver to a set of destination providers. */
+/** What stored credentials deliver to a set of destination providers. */
 export interface CredentialDelivery {
   /**
    * Per destination provider id that receives anything: what its requests alone carry
@@ -168,12 +168,8 @@ function jsonGrant(
   >['grant'];
 }
 
-/** Saves a grant a provider rotated, given the grant the delivery held before it. */
-export type SaveRotation = (
-  previous: OAuthUserCredential,
-  next: OAuthUserCredential
-) => Promise<void>;
-type OAuthUserCredential = Extract<UserCredential, { kind: 'oauth' }>;
+/** Reads a vendor's current stored credential again from its owner, the credential store. */
+export type ReadCurrentCredential = (vendor: string) => Promise<ResolvedCredential>;
 
 /** One stored credential under its vendor: the grant every destination is projected from. */
 interface Current {
@@ -181,7 +177,7 @@ interface Current {
   cred: ResolvedCredential;
 }
 
-/** What one destination's requests carry; filled in place, so a rotation reaches them. */
+/** What one destination's requests carry; filled in place, so a refreshed grant reaches them. */
 type Projection = { env: Record<string, string>; userCredentials: UserCredential[] };
 
 /**
@@ -191,16 +187,17 @@ type Projection = { env: Record<string, string>; userCredentials: UserCredential
  * provider. Selecting which credentials to deliver is the caller's policy. Throws when one
  * cannot be delivered; the message names the vendor, never a value.
  *
- * A delivery is reused by every request it reaches (each node of a workflow run), and a
- * refresh can invalidate the grant it replaced. So it holds one current grant per vendor
- * and projects every destination from it: a grant Pi rotates is saved as the user's stored
- * credential (`saveRotation`, see `providerRotationSaver`), becomes the vendor's current
- * grant, and every later request, Pi's or another provider's, carries it.
+ * A delivery is reused by every request it reaches (each node of a workflow run, including
+ * nodes running at once), and a refresh can invalidate the grant it replaced. So Pi never
+ * refreshes a delivered grant itself: it asks the delivery's `current`, which reads the
+ * vendor's current grant from its owner (`readCurrent`, see `storedCredentialReader`). The
+ * owner refreshes once and saves the rotation once. The answer becomes the vendor's current
+ * grant here, and every later request, Pi's or another provider's, carries it.
  */
 export function deliverUserCredentials(
   creds: readonly { provider: string; cred: ResolvedCredential }[],
   destinations: readonly string[],
-  saveRotation?: SaveRotation
+  readCurrent: ReadCurrentCredential
 ): CredentialDelivery {
   const current: Current[] = creds.map(({ provider, cred }) => ({
     vendor: normalizeCredentialVendor(provider),
@@ -219,9 +216,13 @@ export function deliverUserCredentials(
     if (!projectInto(projection, destination, current)) continue;
     projections.set(destination, projection);
     providers[destination] =
-      destination === piDescriptor.id && saveRotation
-        ? { ...projection, onRotated: rotate(current, saveRotation, project) }
-        : projection;
+      destination === piDescriptor.id
+        ? {
+            env: projection.env,
+            userCredentials: projection.userCredentials,
+            current: refreshCurrent(projection, current, readCurrent, project),
+          }
+        : { env: projection.env, userCredentials: [] };
   }
   const protectedValues = new Set([
     ...creds.flatMap(({ cred }) => (cred.kind === 'oauth' ? [cred.oauthApiKey] : [])),
@@ -254,35 +255,35 @@ function projectInto(
   return consumed.length > 0;
 }
 
-/** Saves a rotated grant, makes it the vendor's current grant and projects it everywhere. */
-function rotate(
+/**
+ * `projection`'s owner: reads a vendor's current grant from the store, makes it the
+ * vendor's current grant here and projects it into every destination, so later requests
+ * carry it. It answers only with what `projection` itself carries, so a destination never
+ * gets a credential `projectInto` would not give it: neither a vendor it was not delivered
+ * nor, after a reconnect, a kind it does not consume.
+ */
+function refreshCurrent(
+  projection: Projection,
   current: Current[],
-  saveRotation: SaveRotation,
+  readCurrent: ReadCurrentCredential,
   project: () => void
-): NonNullable<UserCredentialDelivery['onRotated']> {
-  return async rotated => {
-    const vendor = normalizeCredentialVendor(rotated.vendor);
+): (vendor: string) => Promise<UserCredential> {
+  const carried = (vendor: string): UserCredential | undefined =>
+    projection.userCredentials.find(credential => credential.vendor === vendor);
+  return async requested => {
+    const vendor = normalizeCredentialVendor(requested);
     const entry = current.find(candidate => candidate.vendor === vendor);
-    if (entry?.cred.kind !== 'oauth' || rotated.kind !== 'oauth') {
-      throw new Error(`A provider rotated a '${vendor}' credential this delivery did not hold.`);
+    if (entry === undefined || carried(vendor) === undefined) {
+      throw new Error(`A provider asked for a '${vendor}' credential it was not delivered.`);
     }
-    const previous: OAuthUserCredential = {
-      vendor,
-      kind: 'oauth',
-      grant: jsonGrant(entry.cred.rawCreds),
-    };
-    // Fields the provider does not return, such as the OIDC token, keep their values.
-    const next: OAuthUserCredential = {
-      ...previous,
-      grant: { ...previous.grant, ...rotated.grant },
-    };
-    await saveRotation(previous, next);
-    const access = next.grant.access;
-    entry.cred = {
-      kind: 'oauth',
-      oauthApiKey: typeof access === 'string' ? access : entry.cred.oauthApiKey,
-      rawCreds: next.grant,
-    };
+    entry.cred = await readCurrent(vendor);
     project();
+    const answer = carried(vendor);
+    if (answer === undefined) {
+      throw new Error(
+        `The stored '${vendor}' credential changed to a kind this provider does not take.`
+      );
+    }
+    return answer;
   };
 }

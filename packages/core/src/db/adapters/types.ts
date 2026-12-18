@@ -64,16 +64,23 @@ export interface IDatabase {
 }
 
 /**
- * The Postgres `NOTIFY` channel carrying one workflow-event insert, payload = the
- * bare `workflow_run_id`. Named once here because it is a wire value with a producer
- * (the trigger in `postgres.ts`) and several consumers, and a hand-copied literal in
- * each is how they drift.
+ * The Postgres `NOTIFY` channel. It carries two payloads: the bare `workflow_run_id` of
+ * each workflow-event insert (the trigger in `postgres.ts`), and
+ * `ATTENTION_NOTIFY_PAYLOAD` once per transaction that advanced the attention sequence
+ * (`attention-sequence-sql.ts`). Named once here because it is a wire value with producers
+ * and several consumers, and a hand-copied literal in each is how they drift.
  *
  * The name is a misnomer — it carries every workflow event, not only dashboard ones —
  * and is deliberately NOT renamed: an older binary sharing the same database listens
  * on this exact string, so a rename would need a dual-notify transition for nothing.
  */
 export const WORKFLOW_EVENT_NOTIFY_CHANNEL = 'archon_dashboard_event';
+
+/**
+ * The payload on `WORKFLOW_EVENT_NOTIFY_CHANNEL` that says the attention sequence moved. A
+ * fixed token with no item content, and never a run id, so a consumer of run ids ignores it.
+ */
+export const ATTENTION_NOTIFY_PAYLOAD = 'attention';
 
 /**
  * Optional capability for databases that support push notifications
@@ -111,6 +118,14 @@ export interface SqlDialect {
   now(): string;
 
   /**
+   * A time as this dialect stores it when a writer stamps it in code, to the millisecond.
+   * SQLite: UTC `YYYY-MM-DD HH:MM:SS.SSS`, which sorts as text correctly against rows its
+   * `datetime('now')` default wrote (ISO `T...Z` would sort after every one of the same day).
+   * PostgreSQL: ISO 8601.
+   */
+  timestamp(at: Date): string;
+
+  /**
    * Column that orders rows of one table whose timestamps tie. SQLite records timestamps to the
    * second, so rows written in one second tie and `rowid` (insertion order) breaks the tie truly;
    * PostgreSQL records microseconds and `id` only settles an exact tie. Every read and write that
@@ -139,7 +154,7 @@ export interface SqlDialect {
   daysSince(column: string): string;
 
   /**
-   * SQL expression reading the JSON value at a dotted key path (`approval.nodeId`).
+   * SQL expression reading the JSON value at a dotted key path (`wait.nodeId`).
    * A JSON string reads as its unquoted text on both dialects, and a JSON null or an
    * absent key reads as SQL NULL. Postgres returns every scalar as text; SQLite
    * returns numbers and booleans as SQL numbers.

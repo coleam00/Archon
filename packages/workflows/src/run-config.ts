@@ -1,6 +1,5 @@
 import type { WorkflowConfig } from './deps';
 import {
-  liveWorkflowPolicy,
   workflowRunConfigMetadataSchema,
   type WorkflowRunConfigLayer,
   type WorkflowRunConfigMetadata,
@@ -31,7 +30,7 @@ export function applyWorkflowRunConfigLayer(
   }
   const workflows =
     layer.workflows !== undefined && base.workflows !== undefined
-      ? { ...base.workflows, ...liveWorkflowPolicy(layer.workflows) }
+      ? { ...base.workflows, ...layer.workflows }
       : undefined;
   return {
     ...base,

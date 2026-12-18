@@ -1,7 +1,7 @@
 # Console
 
 The console is Archon's only shipped Web application. Its historical directory
-name remains in place to avoid a mechanical move while the builder is changing.
+name remains in place to avoid a mechanical move.
 
 ## Routes
 
@@ -9,9 +9,6 @@ name remains in place to avoid a mechanical move while the builder is changing.
 - `/console/metrics` → overview cards declared by packs, over `?window=7d|30d|90d`
 - `/console/metrics/details` → one row per metric, with calibration boxes
 - `/console/settings` → assistant, provider, system, and identity settings
-- `/console/builder` → experimental workflow builder and project picker
-- `/console/builder/:name` → edit a project workflow selected by
-  `?project=<id>`
 - `/console/r/:runId` → run detail without requiring a project URL
 - `/console/p/:projectId` → project runs
 - `/console/p/:projectId/chat` → project operator chat
@@ -28,8 +25,6 @@ name remains in place to avoid a mechanical move while the builder is changing.
 - Generated API shapes come from `@/lib/api.generated`.
 - Shared application code is limited to authentication, generated API types,
   node-reference parsing, IDE links, and global styling.
-- The `builder/` subtree remains experimental and keeps its own pure model,
-  validation, editor, and serialization layers.
 
 ## Chat behavior
 
@@ -52,7 +47,6 @@ installations operate without an identity.
 | `archon.console.runNodeSelection` | empty   | Filter the run stream by node ID       |
 | `archon.console.railWidth`       | unset   | Project rail width                     |
 | `archon.console.lastWorkflow`    | unset   | Last selected workflow                 |
-| `archon.console.builderProject`  | unset   | Builder project selection              |
 | `archon.console.attentionAlerts` | `0`     | Alert when a run needs you or finishes |
 
 Local storage reads are guarded and fall back to these defaults. The node selection

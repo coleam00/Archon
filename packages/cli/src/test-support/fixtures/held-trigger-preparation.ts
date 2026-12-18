@@ -32,6 +32,10 @@ await startAdmittedResourceStart({
   requestId,
   hostId,
   host,
-  createPlatform: () => new HeadlessPlatform(),
+  createDelivery: async (run, conversationId) => ({
+    platform: new HeadlessPlatform(),
+    conversationId,
+    run,
+  }),
 });
 throw new Error('Held preparation unexpectedly returned');

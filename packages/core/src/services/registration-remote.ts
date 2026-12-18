@@ -4,6 +4,8 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { execFileAsync, getDefaultRemote, isWorktreePath, toRepoPath } from '@archon/git';
 import { createLogger, getProjectSourcePath, parseOwnerRepo } from '@archon/paths';
 import { loadRepoConfig } from '../config/config-loader';
+import { quoteCommandArg } from '../utils/command-args';
+import { moveProjectRemedy } from '../utils/codebase-path';
 import type { Codebase } from '../schemas/codebase';
 import {
   remoteIdentity,
@@ -30,13 +32,12 @@ export async function registrationRemotes(path: string): Promise<{
     );
   });
   const selected = config.worktree?.remote ?? (await getDefaultRemote(toRepoPath(path)));
-  if (selected) return { selected, names: [] };
   const { stdout } = await execFileAsync('git', ['-C', path, 'remote']);
   const names = stdout
     .split(/\r?\n/)
     .map(name => name.trim())
     .filter(Boolean);
-  return { selected: null, names };
+  return { selected: selected ?? null, names };
 }
 
 export async function effectiveRegistrationUrl(
@@ -68,6 +69,9 @@ async function expandRegistrationUrl(
   ]);
   return stdout.trim();
 }
+
+/** The repair a refusal over a saved checkout offers when it does not know the project. */
+const RESTORE_OR_MOVE = `Restore its original checkout, or set its path explicitly: ${moveProjectRemedy()}.`;
 
 /**
  * A saved checkout belongs to a repository when any of its remotes points there.
@@ -111,8 +115,7 @@ export async function assertCheckoutRemote(
     throw new Error('No checkout remote matches the registered repository.');
   } catch (error) {
     throw new ProjectRegistrationError(
-      `Cannot verify checkout ownership at ${path}. ` +
-        'Restore its original checkout or use /update-project to set its path explicitly.',
+      `Cannot verify checkout ownership at ${path}. ${RESTORE_OR_MOVE}`,
       { cause: error }
     );
   }
@@ -137,13 +140,23 @@ export async function assertSavedCheckoutRemote(
     target = await inspectPath(checkout);
   } catch (error) {
     throw new ProjectRegistrationError(
-      `Cannot verify checkout ownership at ${path}. Restore its original checkout or use /update-project to set its path explicitly.`,
+      `Cannot verify checkout ownership at ${path}. ${RESTORE_OR_MOVE}`,
       { cause: error }
     );
   }
   if (!target) return;
   if (isManagedSource && (await readdir(checkout)).length === 0) return;
   await assertCheckoutRemote(checkout, remoteUrl, isManagedSource);
+}
+
+/**
+ * True when a registered checkout cannot be found at its path (ENOENT). A deleted checkout
+ * and one on a volume that is not mounted look the same, so the refusal it leads to names
+ * both. Any other inspection failure (permissions, ENOTDIR) answers false: such a checkout
+ * is treated as live.
+ */
+export async function isCheckoutMissing(path: string): Promise<boolean> {
+  return (await inspectPath(path).catch(() => undefined)) === null;
 }
 
 /** Null only when the path is confirmed absent; any other inspection failure throws. */
@@ -165,8 +178,7 @@ async function inspectPath(path: string): Promise<Stats | null> {
  */
 export async function resolveSavedCheckout(
   project: Pick<Codebase, 'name' | 'default_cwd'>,
-  remoteUrl: string,
-  recovery = 'Restore its original checkout or use /update-project to set its path explicitly.'
+  remoteUrl: string
 ): Promise<string> {
   const identity = parseOwnerRepo(project.name);
   const managedSource = identity && getProjectSourcePath(identity.owner, identity.repo);
@@ -184,7 +196,8 @@ export async function resolveSavedCheckout(
   }
   if (!managedSource) {
     throw new ProjectRegistrationError(
-      `Cannot safely repair checkout for project "${project.name}" at ${saved}. ${recovery}`
+      `Cannot safely repair checkout for project "${project.name}" at ${saved}. ` +
+        `Restore its original checkout, or set its path explicitly: ${moveProjectRemedy(project.name)}.`
     );
   }
   await assertSavedCheckoutRemote(managedSource, remoteUrl, managedSource);
@@ -213,7 +226,7 @@ async function readableRemoteIdentity(project: ProjectIdentity): Promise<string 
         project: project.name,
         path: project.default_cwd,
         reason: (error instanceof Error ? error.message : String(error)).split('\n', 1)[0],
-        fix: 'Restore the checkout or repair it with /update-project.',
+        fix: `Restore the checkout, or move the project: ${moveProjectRemedy(project.name)}.`,
       },
       'registration.lookup_legacy_unavailable'
     );
@@ -292,6 +305,42 @@ async function remoteIdentityOwner<T extends RemoteOwnerCandidate>(
     );
   }
   return owners[0] ?? null;
+}
+
+/**
+ * The refusal of a checkout whose remote `owner` already holds, with the way out. `missing`
+ * is {@link isCheckoutMissing} for the owner's checkout. A missing owner may be on a volume
+ * that is not mounted, a linked worktree an older version stored, or another project that
+ * shares one of this checkout's remotes (a fork's upstream), so its refusal names every
+ * repair. Moving and removing a project need the SQL store; restoring the checkout is the
+ * repair the file store has.
+ */
+export function remoteOwnedError(
+  owner: Codebase,
+  registeredPath: string,
+  missing: boolean
+): ProjectRegistrationError {
+  const name = quoteCommandArg(owner.name);
+  if (missing) {
+    return new ProjectRegistrationError(
+      // Each command stands on its own line so it pastes without sentence punctuation.
+      `Project "${owner.name}" is registered at ${owner.default_cwd}, which cannot be found.\n` +
+        'If it is on a volume that is not mounted, mount it and retry.\n' +
+        `If this checkout is that project moved, move it here with ${moveProjectRemedy(owner.name, registeredPath)}.\n` +
+        'If it is a different project (for example the upstream of a fork), remove the ' +
+        'registration and register again:\n' +
+        `  /remove-project ${name}\n` +
+        'A CLI install that uses the file store can do neither: restore a checkout of ' +
+        `that project at ${owner.default_cwd} instead.`
+    );
+  }
+  return new ProjectRegistrationError(
+    `Project "${owner.name}" is already registered at ${owner.default_cwd}, ` +
+      `a different clone of the same remote than ${registeredPath}. Two clones of one remote ` +
+      'cannot be separate projects: use worktrees for parallel checkouts (`git worktree add` ' +
+      `from ${owner.default_cwd}, or run workflows with --branch). If this checkout ` +
+      `replaces the registered one, move the project to it with ${moveProjectRemedy(owner.name, registeredPath)}.`
+  );
 }
 
 export async function assertProjectRegistrationAvailable(

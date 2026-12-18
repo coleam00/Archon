@@ -25,7 +25,7 @@ afterAll(async () => {
 
 const item = { id: 'item-1', projectKey: 'acme/widgets', key: 'issues/7' };
 const ask = (ref: string, question: string): ItemAsk => ({
-  kind: 'attention',
+  kind: 'ask',
   ref,
   project: { key: 'acme/widgets', codebaseId: 'cb-1', name: 'widgets' },
   item,

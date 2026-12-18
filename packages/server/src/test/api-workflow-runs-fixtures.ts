@@ -125,10 +125,14 @@ export const MOCK_PAUSED_RUN: MockWorkflowRun = {
   id: 'run-paused-1',
   status: 'paused',
   metadata: {
-    approval: {
-      type: 'approval',
+    wait: {
+      kind: 'attention',
+      owner: 'node',
       nodeId: 'review-gate',
+      waitingSince: '2026-10-14T00:00:00.000Z',
       message: 'Review the plan',
+      pauseId: 'pause-1',
+      form: 'approval',
     },
   },
 };

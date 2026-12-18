@@ -1,0 +1,173 @@
+/** The `project` operator operations, joined into the one table in `../operator-declarations`. */
+import { declareOperations } from '../operation-names';
+
+export const projectDeclarations = declareOperations({
+  projectList: {
+    resource: 'project',
+    action: 'list',
+    permission: 'anyone',
+    readOnly: true,
+    cli: { input: {} },
+    http: {
+      method: 'get',
+      summary:
+        'Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch. A row whose stored path is not absolute, or whose checkout no longer exists, is still listed and carries a problem: its kind (relative_path or missing_checkout) and a message naming its repair',
+      failure: 'Failed to read the projects',
+    },
+  },
+  projectAdd: {
+    resource: 'project',
+    action: 'add',
+    // A project has no starter: registering, renaming, moving, changing or removing one reaches
+    // every run in it.
+    permission: 'admin',
+    readOnly: false,
+    cli: {
+      input: {
+        url: {
+          kind: 'string',
+          value: '<url>',
+          description: 'A repository URL to clone as a managed checkout; or path',
+        },
+        path: {
+          kind: 'path',
+          value: '<path>',
+          description:
+            'A local directory to register in place: absolute, or starting with ~ (the CLI\nresolves a relative one against its working directory); a path in a git repository\nregisters its root',
+        },
+        folder: {
+          kind: 'boolean',
+          description: 'Register path, with or without git, as a folder project that runs in place',
+        },
+        baseBranch: {
+          kind: 'string',
+          value: '<name>',
+          description:
+            "The branch its worktrees start from; it must exist on the selected remote, or as a local branch when the repository has no remote. Omit to follow the remote's default branch, or with no remote the checked-out branch",
+        },
+        name: {
+          kind: 'string',
+          value: '<name>',
+          description: "The project's name, for path; a clone is named owner/repo",
+        },
+      },
+    },
+    http: {
+      method: 'post',
+      summary: 'Register a project: clone a repository URL, or register a local directory',
+      failure: 'Failed to register the project',
+    },
+  },
+  projectRename: {
+    resource: 'project',
+    action: 'rename',
+    permission: 'admin',
+    readOnly: false,
+    cli: {
+      input: {
+        project: {
+          kind: 'string',
+          required: true,
+          value: '<id|name>',
+          description: 'The project, by ID or exact name',
+        },
+        name: {
+          kind: 'string',
+          required: true,
+          value: '<name>',
+          description: 'Its new name; refused when another project has it',
+        },
+      },
+    },
+    http: {
+      method: 'post',
+      summary: 'Rename a registered project',
+      failure: 'Failed to rename the project',
+    },
+  },
+  projectMove: {
+    resource: 'project',
+    action: 'move',
+    permission: 'admin',
+    readOnly: false,
+    cli: {
+      input: {
+        project: {
+          kind: 'string',
+          required: true,
+          value: '<id|name>',
+          description: 'The project, by ID or exact name',
+        },
+        path: {
+          kind: 'path',
+          required: true,
+          value: '<path>',
+          description:
+            'The directory to move it to: absolute, or starting with ~ (the CLI resolves a\nrelative one against its working directory); a path in a git repository moves it\nto the repository root',
+        },
+      },
+    },
+    http: {
+      method: 'post',
+      summary: 'Move a registered project to another checkout path',
+      failure: 'Failed to move the project',
+    },
+  },
+  projectSet: {
+    resource: 'project',
+    action: 'set',
+    permission: 'admin',
+    readOnly: false,
+    cli: {
+      input: {
+        project: {
+          kind: 'string',
+          required: true,
+          value: '<id|name>',
+          description: 'The project, by ID or exact name',
+        },
+        baseBranch: {
+          kind: 'string',
+          value: '<name>',
+          description:
+            'The branch its worktrees start from; it must exist on the selected remote, or as a local branch when the repository has no remote',
+        },
+        clearBaseBranch: {
+          kind: 'boolean',
+          description: "Follow the remote's default branch instead of a pinned one",
+        },
+      },
+    },
+    http: {
+      method: 'post',
+      summary: "Set a registered project's base branch, or let it follow the remote default",
+      failure: "Failed to set the project's base branch",
+    },
+  },
+  projectRemove: {
+    resource: 'project',
+    action: 'remove',
+    permission: 'admin',
+    readOnly: false,
+    cli: {
+      input: {
+        project: {
+          kind: 'string',
+          required: true,
+          value: '<id|name>',
+          description: 'The project, by ID or exact name',
+        },
+        force: {
+          kind: 'boolean',
+          description:
+            'Remove even while runs or asks hold its checkouts; containers and a worktree\nGit will not remove still keep the project',
+        },
+      },
+    },
+    http: {
+      method: 'post',
+      summary: 'Remove a project: its worktrees, its registration, and its managed clone',
+      failure: 'Failed to remove the project',
+    },
+  },
+});

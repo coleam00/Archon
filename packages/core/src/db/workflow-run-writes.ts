@@ -21,9 +21,6 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import {
   DISPOSABLE_PROVIDER_EVENT_TYPES,
-  WorkflowRunDeleteRefusedError,
-  liveAdoptersRefusal,
-  liveDescendantsRefusal,
   type DeletedWorkflowRun,
   type RunEventRetention,
   type RunEventRetentionBatch,
@@ -38,6 +35,9 @@ import { closeRunFailuresBefore } from './item-stops';
 import { getWorkflowRun } from './workflow-run-reads';
 import { getLog, lockedRunRow } from './workflow-run-shared';
 import { sqlInList } from './sql-in-list';
+import { lockConversationOwnership } from './conversation-ownership';
+import { assertPublicConversation } from './workflow-origin-anchor';
+import { readWorkflowRunOrigin } from './workflow-run-normalization';
 
 /**
  * Write-once run checkout baseline (#3305). The `IS NULL` guard makes the first value
@@ -148,9 +148,9 @@ export async function updateWorkflowRun(
   if (updates.working_path !== undefined) {
     values.push(updates.working_path);
     // Write-once, structurally, exactly like `output_root` above (#2872): a run
-    // row created before its checkout existed — `run --detach` creates it in the
-    // launching process, before the fork — gets its path from the process that
-    // resolves the checkout, and no later writer can repoint a live run.
+    // row created before its checkout existed — admission creates it before its
+    // executor starts — gets its path from the process that resolves the checkout,
+    // and no later writer can repoint a live run.
     setClauses.push(`working_path = COALESCE(working_path, $${values.length})`);
   }
 
@@ -188,6 +188,43 @@ export function updateWorkflowRunMetadataIfPending(
   metadata: WorkflowRun['metadata']
 ): Promise<boolean> {
   return mergeRunMetadataIfStatus(id, 'pending', metadata);
+}
+
+/**
+ * Record the conversation a still-pending run executes in, and the one it reports to. The
+ * origin and its projected columns change together, under the same conversation locks
+ * creation takes; false means the run is no longer pending and nothing was written.
+ */
+export async function recordPendingRunConversation(
+  id: string,
+  { conversationId, parentConversationId }: { conversationId: string; parentConversationId: string }
+): Promise<boolean> {
+  assertPublicConversation(conversationId);
+  assertPublicConversation(parentConversationId);
+  return getDatabase().withTransaction(async query => {
+    await lockConversationOwnership(query, [conversationId, parentConversationId]);
+    const result = await query<{
+      status: string;
+      origin: string | null;
+      conversation_id: string | null;
+      parent_conversation_id: string | null;
+      user_id: string | null;
+    }>(
+      `SELECT status, CAST(origin AS TEXT) AS origin, conversation_id, parent_conversation_id, user_id
+         FROM remote_agent_workflow_runs WHERE id = $1${getDialect().rowLock()}`,
+      [id]
+    );
+    const row = result.rows[0];
+    if (row?.status !== 'pending') return false;
+    const origin = { ...readWorkflowRunOrigin(row), conversationId, parentConversationId };
+    await query(
+      `UPDATE remote_agent_workflow_runs
+          SET origin = $2, conversation_id = $3, parent_conversation_id = $4
+        WHERE id = $1`,
+      [id, JSON.stringify(origin), conversationId, parentConversationId]
+    );
+    return true;
+  });
 }
 
 async function mergeRunMetadataIfStatus(
@@ -341,22 +378,22 @@ async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise
 const DELETE_CHUNK = 500;
 
 /**
- * `workflow cleanup <days>`'s window: started, and last resumed, before `$1` days ago, so a
- * run resumed inside the window is not old however long ago it began.
+ * How old a run is, for the old-run sweep (`runDeleteOld`) and run-file retention alike: when
+ * it ended, however long ago it started. Every terminal write records `completed_at` and a
+ * resume clears it, so an ended run's `completed_at` is never before its latest start; a row
+ * with none (one that has not ended, or an older writer's) is measured from its latest start,
+ * the later of `started_at` and `active_phase_started_at`. A CASE rather than GREATEST or
+ * SQLite's scalar MAX: both dialects accept it, and a NULL `active_phase_started_at` falls to
+ * `started_at`. The file store's `endedAt` states the same rule in TypeScript; the store
+ * conformance case 'cleanup ages %s runs by when they ended, and older writers by their latest
+ * start' holds the two together on SQLite, PostgreSQL and the file store.
  */
-function startedBefore(): string {
-  const cutoff = getDialect().nowMinusDays(1);
-  return `started_at < ${cutoff} AND COALESCE(active_phase_started_at, started_at) < ${cutoff}`;
-}
+const RUN_ENDED_AT =
+  'COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END)';
 
-/**
- * Run-file retention's window: ended before `$1` days ago, so a long run keeps its files for
- * the whole window after it ends. Every terminal write records `completed_at` and a resume
- * clears it; a row with none (one that has not ended, or an older writer's) is measured from
- * its latest start.
- */
+/** Ended (`RUN_ENDED_AT`) before `$1` days ago: a long run keeps its row and files for the whole window after it ends. */
 function endedBefore(): string {
-  return `COALESCE(completed_at, active_phase_started_at, started_at) < ${getDialect().nowMinusDays(1)}`;
+  return `${RUN_ENDED_AT} < ${getDialect().nowMinusDays(1)}`;
 }
 
 /**
@@ -385,6 +422,13 @@ const FIRST_KEPT_REASON = `CASE ${retentionGuards
   .join('\n                   ')}
               END`;
 
+/** The old runs: what `deleteOldWorkflowRuns` deletes and `listOldWorkflowRuns` lists. */
+function oldRuns(): string {
+  return `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
+         WHERE ${endedBefore()}
+           AND ${ENDED_AND_UNREFERENCED}`;
+}
+
 function assertWindowDays(olderThanDays: number): void {
   if (!Number.isInteger(olderThanDays) || olderThanDays < 0) {
     throw new Error(
@@ -410,12 +454,9 @@ export async function deleteOldWorkflowRuns(
   assertWindowDays(olderThanDays);
   try {
     return await getDatabase().withTransaction(async query => {
-      const selected = await query<DeletedWorkflowRun>(
-        `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
-         WHERE ${startedBefore()}
-           AND ${ENDED_AND_UNREFERENCED}${getDialect().rowLock()}`,
-        [olderThanDays]
-      );
+      const selected = await query<DeletedWorkflowRun>(`${oldRuns()}${getDialect().rowLock()}`, [
+        olderThanDays,
+      ]);
       const runs = [...selected.rows];
       for (let start = 0; start < runs.length; start += DELETE_CHUNK) {
         const ids = runs.slice(start, start + DELETE_CHUNK).map(run => run.id);
@@ -439,6 +480,15 @@ export async function deleteOldWorkflowRuns(
   }
 }
 
+/** The runs `deleteOldWorkflowRuns(olderThanDays)` would delete now; reads only. */
+export async function listOldWorkflowRuns(
+  olderThanDays: number
+): Promise<{ runs: DeletedWorkflowRun[] }> {
+  assertWindowDays(olderThanDays);
+  const result = await pool.query<DeletedWorkflowRun>(oldRuns(), [olderThanDays]);
+  return { runs: [...result.rows] };
+}
+
 /**
  * The runs that ended more than `olderThanDays` days ago (`endedBefore`) whose files were
  * never retired, eligible or kept with the first of `RETENTION_GUARDS` that keeps them, the
@@ -452,7 +502,7 @@ export async function listRunFilesRetention(olderThanDays: number): Promise<RunF
               ${FIRST_KEPT_REASON} AS kept
          FROM remote_agent_workflow_runs
         WHERE files_retired_at IS NULL AND ${endedBefore()}
-        ORDER BY COALESCE(completed_at, active_phase_started_at, started_at), id`,
+        ORDER BY ${RUN_ENDED_AT}, id`,
       [olderThanDays]
     );
     const retention: RunFilesRetention = { eligible: [], kept: [] };
@@ -643,91 +693,5 @@ export async function deleteRunEventsPastRetention(
     const err = error as Error;
     getLog().error({ err, olderThanDays }, 'db.run_events_retention_failed');
     throw new Error(`Failed to remove retained run events: ${err.message}`);
-  }
-}
-
-/**
- * Delete a workflow run and its associated events.
- * Only terminal runs (completed, failed, cancelled) can be deleted, and not one that left
- * asks or waits still open: those asks would have no rule for who may answer them and no
- * run to record the answer on, and those waits none for who may withdraw them. Nor one with
- * a sub-run, at any depth, that has not ended: deleting it nulls the sub-run's parent link,
- * which splits the tree `concurrency.runs` counts as one. Nor one that a run which has not
- * ended continues from, whose artifacts that run still reads. Every refusal is a
- * `WorkflowRunDeleteRefusedError` whose message names what to do first.
- */
-export async function deleteWorkflowRun(id: string): Promise<void> {
-  try {
-    await getDatabase().withTransaction(async query => {
-      // Guard: verify run exists and is terminal before deleting
-      const check = await query<{ status: string }>(
-        'SELECT status FROM remote_agent_workflow_runs WHERE id = $1',
-        [id]
-      );
-      if (check.rows.length === 0) {
-        throw new WorkflowRunDeleteRefusedError(`Workflow run not found: ${id}`);
-      }
-      if (!TERMINAL_WORKFLOW_STATUSES.includes(check.rows[0].status as WorkflowRunStatus)) {
-        throw new WorkflowRunDeleteRefusedError(
-          `Cannot delete workflow run in '${check.rows[0].status}' status — cancel it first`
-        );
-      }
-      const asks = await query<{ open: number | string }>(
-        'SELECT COUNT(*) AS open FROM remote_agent_item_asks WHERE run_id = $1 AND closed_as IS NULL',
-        [id]
-      );
-      const open = Number(asks.rows[0]?.open ?? 0);
-      if (open > 0) {
-        throw new WorkflowRunDeleteRefusedError(
-          `Cannot delete workflow run ${id}: it left ${String(open)} open ask(s) on its item. Answer or withdraw them first (archon workflow answer --withdraw <ref>); archon workflow attention lists their refs.`
-        );
-      }
-      const waits = await query<{ open: number | string }>(
-        'SELECT COUNT(*) AS open FROM remote_agent_item_waits WHERE run_id = $1 AND closed_as IS NULL',
-        [id]
-      );
-      if (Number(waits.rows[0]?.open ?? 0) > 0) {
-        throw new WorkflowRunDeleteRefusedError(
-          `Cannot delete workflow run ${id}: its item still waits for what it named (returns.waits). Withdraw the waits first (archon workflow answer --withdraw wait:${id}).`
-        );
-      }
-      const live = await query<{ id: string; status: string }>(
-        `WITH RECURSIVE down(id) AS (
-           SELECT id FROM remote_agent_workflow_runs WHERE parent_run_id = $1
-           UNION
-           SELECT c.id FROM remote_agent_workflow_runs c JOIN down ON c.parent_run_id = down.id)
-         SELECT r.id, r.status FROM remote_agent_workflow_runs r JOIN down ON r.id = down.id
-          WHERE r.status NOT IN (${terminalList})
-          ORDER BY r.started_at, r.id`,
-        [id]
-      );
-      if (live.rows.length > 0) {
-        throw liveDescendantsRefusal(
-          id,
-          live.rows.map(row => ({ id: String(row.id), status: row.status }))
-        );
-      }
-      const adopters = await query<{ id: string; status: string }>(
-        `SELECT id, status FROM remote_agent_workflow_runs
-          WHERE adopted_from_run_id = $1 AND status NOT IN (${terminalList})
-          ORDER BY started_at, id`,
-        [id]
-      );
-      if (adopters.rows.length > 0) {
-        throw liveAdoptersRefusal(
-          id,
-          adopters.rows.map(row => ({ id: String(row.id), status: row.status }))
-        );
-      }
-      await recordItemsMovedOn(query, [id]);
-      await closeRunFailuresBefore(query, [id]);
-      await query('DELETE FROM remote_agent_workflow_events WHERE workflow_run_id = $1', [id]);
-      await query('DELETE FROM remote_agent_workflow_runs WHERE id = $1', [id]);
-    });
-  } catch (error) {
-    if (error instanceof WorkflowRunDeleteRefusedError) throw error;
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_run_delete_failed');
-    throw new Error(`Failed to delete workflow run: ${err.message}`);
   }
 }

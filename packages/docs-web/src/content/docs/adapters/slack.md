@@ -84,7 +84,7 @@ Archon uses **Socket Mode** for Slack integration, which means:
 
 ## Step 4b: Enable Interactivity
 
-Interactive buttons (gate decisions and Cancel on workflow runs) ride the same
+Interactive buttons (answer choices and Cancel on workflow runs) ride the same
 Socket Mode connection -- no public URL needed.
 
 1. In the left sidebar, click **Interactivity & Shortcuts**
@@ -99,7 +99,7 @@ Two slash commands give the team an alternative to @mention:
 | Command | What it does |
 | --- | --- |
 | `/archon <message>` | Starts a new thread in the current channel. To continue an existing thread, post `@archon <message>` in that thread. |
-| `/archon-workflow <subcommand>` | Direct workflow control. Supports `list`, `status`, `get <id>`, `run <name> <args>`, `approve <id> [comment]`, `reject <id> [reason]`, `respond <id> <decision> [text]`, `abandon <id>`, `resume <id>`. |
+| `/archon-workflow <subcommand>` | The chat `/workflow` commands: `list`, `reload` and `run <name> <args>`. Run control (status, get, cancel, resume, abandon), answering a pause and resetting saved sessions are not chat commands: use the CLI (`archon --help` lists each command), the run's controls in the Web UI, or the buttons Archon posts in the thread. A removed subcommand answers `Unknown command` and names its CLI replacement. |
 
 For each command:
 
@@ -177,16 +177,16 @@ For streaming mode details, see [Configuration](/getting-started/configuration/)
 
 ## Usage
 
-Select a registered project by posting `@your-bot /setproject <name>` in the target thread. To register a local directory first, post `@your-bot /register-project [--folder] <name> <path>`, then select it; registration alone does not bind the conversation. Projectless questions still work. Selection applies to that conversation, not every channel.
+Select a registered project by posting `@your-bot /setproject <name>` in the target thread. To register a local directory first, ask the bot to register it (the `projectAdd` tool, which needs an admin), or run [`archon project add`](/reference/cli/#project-add), then select it; registration alone does not bind the conversation. Projectless questions still work. Selection applies to that conversation, not every channel.
 
-Slack registers `/archon` and `/archon-workflow`, not raw `/setproject` or `/register-project` slash commands. `/archon <message>` creates a new thread; use an @mention in the existing thread to scope that conversation.
+Slack registers `/archon` and `/archon-workflow`, not raw `/setproject` slash commands. `/archon <message>` creates a new thread; use an @mention in the existing thread to scope that conversation.
 
 Once scoped, the assistant launches and manages runs through its native tools (Claude, Codex, Pi). See [Chat tools](/getting-started/ai-assistants/#chat-tools).
 
 ### @Mention in Channels
 
 ```
-@your-bot /clone https://github.com/user/repo
+@your-bot /setproject my-app
 ```
 
 ### Continue Work in Thread
@@ -195,12 +195,6 @@ Reply in the thread created by the initial message:
 
 ```
 @your-bot /status
-```
-
-### Start Parallel Work (Worktree)
-
-```
-@your-bot /worktree feature-branch
 ```
 
 ### Direct Messages
@@ -213,15 +207,17 @@ You can also DM the bot directly -- no @mention needed:
 
 ## In-Thread UX
 
-A workflow started in a Slack thread runs in that thread's checkout, and the thread
-stays free while it works or waits: messages, answers and cancels typed there are handled
-at once. The start posts a notice with the run's id, how to cancel it, and a link to
-the run when `ARCHON_PUBLIC_URL` is set, or a line saying it is not (see
+A workflow started in a Slack thread starts through `runStart`, as every start does, and
+runs in that thread's checkout: the worktree the thread's earlier run left bound to it,
+while it is still there, else a worktree of its own that the thread then keeps. The thread
+stays free while the run works or waits: messages and answers typed there are handled at
+once. The start posts a notice with the run's id, the CLI command that cancels it, and a
+link to the run when `ARCHON_PUBLIC_URL` is set, or a line saying it is not (see
 [configuration](/reference/configuration/#web-ui)). The run ends with a result card
 carrying its final output, or saying it finished, failed or was cancelled.
-A start on a checkout another run in the thread holds waits for that run, and says how to
-answer it when it is paused. A start typed while an earlier start is still setting up the
-thread's worktree waits for that setup first, and says so; either wait can be cancelled.
+A start the host refuses shows the refusal in the thread. A start on a checkout another run
+holds is queued: the thread is told which run it waits behind, and the run starts, with its
+notice, once that run ends.
 
 When a workflow runs in a Slack thread, Archon also:
 
@@ -232,13 +228,14 @@ When a workflow runs in a Slack thread, Archon also:
   A named outcome such as `built` gets no reaction; the status message shows it
 - Posts a single status message in the thread that's edited in place as DAG
   nodes start, complete, fail, or get skipped
-- When approval details are available, renders the gate's declared decisions as
-  buttons, using labels when supplied and sending the exact decision ID.
-  Legacy gates keep **Approve** / **Reject**.
-  The fallback text lists `/archon-workflow respond <id> <decision> [text]` commands;
-  use these to include optional text with a decision. For a parent blocked on a
-  child run, these parent controls redirect to the child instead of recording a
-  parent decision. Answer the child run using the displayed child command
+- When approval details are available, renders the attention wait's options as
+  buttons, using labels when supplied. A click answers the wait by its ref with the exact
+  option ID.
+  The card and its fallback text also list the CLI command for each decision,
+  `archon workflow answer --ref <run-id>:<occurrence> --choose <decision> [--text <text>]`;
+  use it to include text with a decision. A parent blocked on its sub-runs gets a card with
+  no decisions: its message names the child runs, and `archon workflow attention <child-run-id>`
+  shows how to answer each one
 - If approval details cannot be loaded, posts an **Approval details unavailable**
   notice naming the run instead of decision buttons or response commands. Check
   the run status before responding
@@ -254,7 +251,7 @@ When a workflow runs in a Slack thread, Archon also:
 - Annotates long responses split across multiple Slack messages with
   `_part i/n_` footers so it's clear they belong together
 
-All gate-decision and Cancel clicks run through the same
+All answer and Cancel clicks run through the same
 `SLACK_ALLOWED_USER_IDS` whitelist as inbound messages -- clicks from users
 outside it are dropped. A member who is not the run's starter or an admin sees
 a refusal only they can see.

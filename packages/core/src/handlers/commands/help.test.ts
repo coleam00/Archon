@@ -2,6 +2,7 @@
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import { CHAT_COMMANDS, handleCommand } from '../command-handler';
 import { WORKFLOW_SUBCOMMANDS } from './workflow';
+import { REMOVED_CHAT_COMMANDS, REMOVED_WORKFLOW_SUBCOMMANDS } from './removed';
 import { helpCommand } from './help';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import {
@@ -27,10 +28,25 @@ describe('CommandHandler', () => {
         expect(result.success).toBe(true);
         expect(result.message).toContain('Archon Orchestrator');
         expect(result.message).toContain('/workflow list');
-        expect(result.message).toContain(
-          '/workflow resume <id>` — Resume a failed, paused or killed run'
-        );
         expect(result.message).toContain('/status');
+      });
+
+      test('lists no removed command, and names the CLI and Web UI for run control', async () => {
+        const { message } = await handleCommand(baseConversation, '/help', operator);
+
+        for (const removed of REMOVED_WORKFLOW_SUBCOMMANDS) {
+          expect(message).not.toContain(`/workflow ${removed.name}`);
+        }
+        for (const removed of REMOVED_CHAT_COMMANDS) {
+          expect(message).not.toContain(`/${removed.name}`);
+        }
+        expect(message).toContain('`archon workflow cancel --run <run-id>`');
+        expect(message).toContain('`archon isolation list`');
+        // A command that takes the conversation's id names this conversation's.
+        expect(message).toContain(
+          '`archon workflow reset-sessions --workflow <name> --scope conv-123`'
+        );
+        expect(message).toContain('Web UI');
       });
 
       test('names every routed command and every /workflow verb', async () => {
@@ -53,10 +69,8 @@ describe('CommandHandler', () => {
           '`/workflow <subcommand>`',
           '`/workflow list` or `/workflow ls`',
           '`/workflow reload`',
-          '`/workflow cancel [id]`',
-          '`/workflow respond <id> <decision> [text]`',
-          '`/register-project <name> <path>`',
-          '`/worktree <create|list|remove|cleanup|orphans>`',
+          '`/workflow run <name> [message]`',
+          '`/remove-project <id|name>`',
           '`/init`',
           '`/commands`',
         ]) {
@@ -72,17 +86,16 @@ describe('CommandHandler', () => {
           CLI_WORKFLOW_SURFACE
         );
 
-        expect(message).toContain('`/workflow cancel [id]`');
-        expect(message).toContain('`/workflow reset-sessions <workflow-name> [<node-id>]`');
         expect(message).toContain('`/workflow reload`');
         expect(message).toContain('`/workflow list` or `/workflow ls`');
-        expect(message).not.toContain('archon workflow');
       });
 
       test('shows a command in the workflows group under its own name', () => {
-        const { message } = helpCommand({ formatWorkflowCommand: c => `/archon-workflow ${c}` }, [
-          { name: 'workflow-catalog', args: '<name>', summary: 'Browse', group: 'workflows' },
-        ]);
+        const { message } = helpCommand(
+          { formatWorkflowChatCommand: c => `/archon-workflow ${c}` },
+          [{ name: 'workflow-catalog', args: '<name>', summary: 'Browse', group: 'workflows' }],
+          'conv-123'
+        );
 
         expect(message).toContain('`/workflow-catalog <name>` — Browse');
       });

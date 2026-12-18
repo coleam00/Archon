@@ -577,3 +577,130 @@ describe('subscribeKey — revalidateOnSubscribe', () => {
     second();
   });
 });
+
+describe('subscribeKey — enabled: false', () => {
+  test('a passive subscriber starts no load', async () => {
+    const key = 'test:passive-no-load';
+    let loads = 0;
+    const unsubscribe = subscribeKey(
+      key,
+      () => {},
+      () => {
+        loads += 1;
+        return Promise.resolve('v');
+      },
+      { enabled: false }
+    );
+    await flush();
+    expect(loads).toBe(0);
+    expect(get(key)).toBeUndefined();
+    unsubscribe();
+  });
+
+  test('a passive subscriber hears the value an enabled subscriber loads', async () => {
+    const key = 'test:passive-hears';
+    let heard = 0;
+    const unsubPassive = subscribeKey(
+      key,
+      () => {
+        heard += 1;
+      },
+      () => Promise.resolve('unused'),
+      { enabled: false }
+    );
+    const unsubEnabled = subscribeKey(
+      key,
+      () => {},
+      () => Promise.resolve('loaded')
+    );
+    await flush();
+    expect(get(key)).toBe('loaded');
+    expect(heard).toBe(1);
+    unsubEnabled();
+    unsubPassive();
+  });
+
+  test('turning a subscriber on loads the key', async () => {
+    const key = 'test:passive-enable';
+    let loads = 0;
+    const loader = (): Promise<string> => {
+      loads += 1;
+      return Promise.resolve('v');
+    };
+    const unsubPassive = subscribeKey(key, () => {}, loader, { enabled: false });
+    unsubPassive();
+    const unsubEnabled = subscribeKey(key, () => {}, loader, { enabled: true });
+    await flush();
+    expect(loads).toBe(1);
+    expect(get(key)).toBe('v');
+    unsubEnabled();
+  });
+
+  test('invalidating a key only passive subscribers hold purges it and tells them', async () => {
+    const key = 'test:passive-purge';
+    set(key, 'warm');
+    let heard = 0;
+    const unsubscribe = subscribeKey(
+      key,
+      () => {
+        heard += 1;
+      },
+      () => Promise.resolve('unused'),
+      { enabled: false }
+    );
+    invalidate(key);
+    expect(get(key)).toBeUndefined();
+    expect(heard).toBe(1);
+    unsubscribe();
+  });
+
+  test('a departed loader leaves with its subscriber: a passive reader never reloads through it', async () => {
+    const key = 'test:passive-departed-loader';
+    let departedLoads = 0;
+    let heard = 0;
+    const unsubPassive = subscribeKey(
+      key,
+      () => {
+        heard += 1;
+      },
+      () => Promise.resolve('unused'),
+      { enabled: false }
+    );
+    const unsubEnabled = subscribeKey(
+      key,
+      () => {},
+      () => {
+        departedLoads += 1;
+        return Promise.resolve('loaded');
+      }
+    );
+    await flush();
+    unsubEnabled();
+    invalidate(key);
+    await flush();
+    expect(departedLoads).toBe(1);
+    expect(get(key)).toBeUndefined();
+    expect(heard).toBe(2); // the load, then the purge
+    unsubPassive();
+  });
+
+  test('with two enabled subscribers, the one left keeps loading through its own loader', async () => {
+    const key = 'test:two-enabled-loaders';
+    const unsubA = subscribeKey(
+      key,
+      () => {},
+      () => Promise.resolve('a')
+    );
+    await flush();
+    const unsubB = subscribeKey(
+      key,
+      () => {},
+      () => Promise.resolve('b')
+    );
+    unsubB();
+    invalidate(key);
+    await flush();
+    expect(get(key)).toBe('a');
+    unsubA();
+  });
+});

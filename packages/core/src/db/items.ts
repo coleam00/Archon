@@ -130,8 +130,7 @@ export async function getItemRuns(
   const runs = result.rows.map((run): AttentionRead<WorkflowRun> => {
     try {
       // Elsewhere metadata that does not read is taken as empty; on an item that would read
-      // as a run that recorded nothing, such as no run config, so a later start would
-      // silently run without the item's config.
+      // as a run that recorded nothing, and a reader of the item's runs would act on that.
       if (run.metadata !== null && parseJsonObject(run.metadata) === null)
         throw new Error('unreadable metadata');
       return normalizeWorkflowRun(run);
@@ -144,7 +143,7 @@ export async function getItemRuns(
   return {
     item: itemOf(row),
     runs,
-    descendantIds: await descendantRunIds(row.id),
+    descendantIds: await descendantRunIds(pool.query.bind(pool), row.id),
   };
 }
 
@@ -155,8 +154,8 @@ export async function getItemRuns(
  * `parent_run_id` is written only when a run is created, naming a run that already exists,
  * so the walk cannot cycle.
  */
-async function descendantRunIds(itemId: string): Promise<string[]> {
-  const found = await pool.query<{ id: string }>(
+export async function descendantRunIds(query: TransactionQuery, itemId: string): Promise<string[]> {
+  const found = await query<{ id: string }>(
     `WITH RECURSIVE tree(id) AS (
        SELECT c.id FROM remote_agent_workflow_runs c
         WHERE c.parent_run_id IN (SELECT r.id FROM remote_agent_workflow_runs r WHERE r.item_id = $1)
@@ -220,6 +219,31 @@ export async function listItemsInWindow(query: {
       WHERE i.project_key = $1 ${after}
         AND EXISTS (SELECT 1 FROM remote_agent_workflow_runs r
                      WHERE r.item_id = i.id AND ${from} AND ${to})
+      ORDER BY CAST(i.id AS TEXT) LIMIT $${String(params.length)}`,
+    params
+  );
+  return result.rows.map(itemOf);
+}
+
+/**
+ * Every item of a project, ordered by id, after `afterItemId` when given. The order is the key
+ * a cursor resumes from, not a ranking.
+ */
+export async function listProjectItems(query: {
+  projectKey: string;
+  afterItemId: string | null;
+  limit: number;
+}): Promise<WorkflowItem[]> {
+  const params: unknown[] = [query.projectKey];
+  let after = '';
+  if (query.afterItemId !== null) {
+    params.push(query.afterItemId);
+    after = `AND CAST(i.id AS TEXT) > $${String(params.length)}`;
+  }
+  params.push(query.limit);
+  const result = await pool.query<ItemRow>(
+    `SELECT ${ITEM_COLUMNS} FROM remote_agent_items i
+      WHERE i.project_key = $1 ${after}
       ORDER BY CAST(i.id AS TEXT) LIMIT $${String(params.length)}`,
     params
   );

@@ -61,7 +61,7 @@ export async function evaluateLoopCompletion(
     ctx.execCode &&
     control.until_bash !== undefined &&
     ctx.generatedOutputs.has(hydrated) &&
-    (completion.kind === 'field' || completion.kind === 'signal')
+    completion.kind === 'field'
   )
     throw new DryRunProbeOperationalError(
       `Node '${node.id}' completion requires an authored or executed output, not a generated placeholder`

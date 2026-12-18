@@ -5,32 +5,36 @@ import { removeUnlocked, renameUnlocked } from './unlocked-file';
 interface Publication {
   stagedReceipt: string;
   receiptFile: string;
-  stagedBinary: string;
-  target: string;
+  /** Each staged file and the path it is published to, executable first. */
+  staged: readonly { from: string; to: string }[];
   previousFiles: readonly string[];
 }
 
 /**
- * Moves a staged plugin binary and its receipt into place, then removes the files the
- * previous receipt owned. Any failure restores the previous install from backups taken
- * up front, so the receipt never names a binary that is not there.
+ * Moves a plugin's staged files and its receipt into place, then removes the files the
+ * previous receipt owned that this install no longer does. Any failure restores the
+ * previous install from backups taken up front, so the receipt never names a file that
+ * is not there.
  */
 export async function publishPlugin(publication: Publication): Promise<void> {
-  const { stagedReceipt, receiptFile, stagedBinary, target, previousFiles } = publication;
+  const { stagedReceipt, receiptFile, staged, previousFiles } = publication;
   const backups = await backupInstalledFiles(receiptFile, previousFiles);
   // Paths this publication has replaced, created or removed, in order. A step that
   // throws leaves its path untouched, so rollback restores exactly these.
   const changed: string[] = [];
 
   try {
-    // Receipt first: the other order could strand a binary no receipt owns, which
+    // Receipt first: the other order could strand a file no receipt owns, which
     // every later install would refuse to replace.
     await rename(stagedReceipt, receiptFile);
     changed.push(receiptFile);
-    await renameUnlocked(stagedBinary, target);
-    changed.push(target);
+    for (const { from, to } of staged) {
+      await renameUnlocked(from, to);
+      changed.push(to);
+    }
+    const targets = new Set(staged.map(file => file.to));
     for (const path of previousFiles) {
-      if (path === target) continue;
+      if (targets.has(path)) continue;
       await removeUnlocked(path);
       changed.push(path);
     }

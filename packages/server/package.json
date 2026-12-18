@@ -1,6 +1,6 @@
 {
   "name": "@archon/server",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "type": "module",
   "main": "./src/index.ts",
   "scripts": {
@@ -22,16 +22,19 @@
     "@archon/provider-contract": "workspace:*",
     "@archon/providers": "workspace:*",
     "@archon/workflows": "workspace:*",
+    "@better-auth/cimd": "~1.7.30",
+    "@better-auth/mcp": "~1.7.30",
+    "@better-auth/oauth-provider": "~1.7.30",
     "@hono/zod-openapi": "^1.4.0",
-    "better-auth": "~1.6.22",
-    "dotenv": "^17.2.3",
+    "@modelcontextprotocol/server": "2.5.0",
+    "better-auth": "~1.7.30",
     "hono": "^4.12.16",
     "pg": "^8.11.0",
     "web-push": "^3.6.7",
-    "yaml": "^2.8.2",
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.11.0",
     "@types/web-push": "^3.6.4"
@@ -50,12 +53,6 @@
       "src/routes/api.workflows.test.ts"
     ],
     [
-      "src/routes/api.workflows.by-name.test.ts"
-    ],
-    [
-      "src/routes/api.workflows-save.test.ts"
-    ],
-    [
       "src/routes/api.conversations.test.ts"
     ],
     [
@@ -71,6 +68,9 @@
       "src/routes/api.health.test.ts"
     ],
     [
+      "src/routes/api.home-backups.integration.test.ts"
+    ],
+    [
       "src/routes/api.workflow-runs.test.ts"
     ],
     [
@@ -80,12 +80,6 @@
       "src/routes/api.forge.test.ts"
     ],
     [
-      "src/routes/api.workflow-run-launch.test.ts"
-    ],
-    [
-      "src/routes/api.workflow-run-launch.schema-field.test.ts"
-    ],
-    [
       "src/routes/api.run-attention.test.ts"
     ],
     [
@@ -93,12 +87,6 @@
     ],
     [
       "src/routes/api.artifacts.test.ts"
-    ],
-    [
-      "src/routes/api.run-control.test.ts"
-    ],
-    [
-      "src/routes/api.run-gates.test.ts"
     ],
     [
       "src/routes/api.providers.test.ts"
@@ -123,6 +111,12 @@
     ],
     [
       "src/services/resource-start-hosting.integration.test.ts"
+    ],
+    [
+      "src/services/chat-start.integration.test.ts"
+    ],
+    [
+      "src/services/webhook-redelivery.integration.test.ts"
     ],
     [
       "src/services/setup-shutdown.integration.test.ts"
@@ -173,7 +167,34 @@
       "src/auth/config.test.ts"
     ],
     [
+      "src/bind-host.test.ts"
+    ],
+    [
       "src/auth/instance.test.ts"
+    ],
+    [
+      "src/auth/instance.login.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth.test.ts"
+    ],
+    [
+      "src/auth/client-address.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth.conformance.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth-tokens.conformance.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth-grants.postgres.integration.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth-registration.conformance.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth-cimd-transport.test.ts"
     ],
     [
       "src/routes/api.auth.test.ts"
@@ -201,9 +222,6 @@
     ],
     [
       "src/routes/schemas/config.schemas.test.ts"
-    ],
-    [
-      "src/routes/workflow-yaml.test.ts"
     ],
     [
       "src/adapters/web/console-attention.integration.test.ts"

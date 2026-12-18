@@ -105,7 +105,11 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
         return structuredClone(user);
       },
     },
-    conversations: { getConversationById: unsupported, updateConversation: unsupported },
+    conversations: {
+      getConversationById: unsupported,
+      updateConversation: unsupported,
+      bindConversationCheckout: unsupported,
+    },
     messages: { addMessage: unsupported },
     isolation: {
       getById: unsupported,
@@ -116,6 +120,7 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
       updateMetadata: unsupported,
       countActiveByCodebase: unsupported,
       findActiveByWorkflow: unsupported,
+      findActiveByBranchName: unsupported,
       listByCodebase: async () => [],
       listActive: async () => [],
       findLatestByCodebaseAndWorkingPath: async () => null,
@@ -164,7 +169,7 @@ export async function createScratchWorkflowHost(
     records,
     engine: new InProcessWorkflowEngine(deps),
     operations: createWorkflowOperations({
-      store: { ...hostStore, deleteWorkflowRun: effect },
+      store: hostStore,
       hostStore: records,
       getUserRole: async id => (await records.users.getUserById(id))?.role,
       requestDetachedRunStop: effect,

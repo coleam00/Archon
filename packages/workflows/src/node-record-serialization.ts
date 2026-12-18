@@ -12,6 +12,7 @@ import { nodeSkipReasonSchema, skipCauseSchema } from './schemas/node-state';
 import {
   childUsageSchema,
   executionBindingSchema,
+  nodeCredentialSchema,
   executionSpendSchema,
   nodeExecutionMetadataSchema,
   nodeExecutionMetadataPayloadSchema,
@@ -46,7 +47,10 @@ export const serializedNodeDataSchema = z.object({
   duration_ms: z.number().optional(),
   tokens: executionSpendSchema.shape.tokens.options[0].shape.value.optional(),
   cost_usd: z.number().optional(),
-  /** Carried gate spend; deferred `spend` contains only newly incurred usage. */
+  /**
+   * Spend a loop carried across an interactive gate an older version ran; its deferred
+   * `spend` holds only newly incurred usage. Read from history only.
+   */
   loopBaseline: executionSpendSchema.optional(),
   cost_partial: z.literal(true).optional(),
   stop_reason: z.string().optional(),
@@ -58,6 +62,7 @@ export const serializedNodeDataSchema = z.object({
   failure_kind: nodeFailureKindSchema.optional(),
   provider_failure: providerFailureSchema.optional(),
   failure_provider: z.string().optional(),
+  failure_credential: nodeCredentialSchema.optional(),
   reason: z.union([nodeSkipReasonSchema, z.literal('stale_dependency')]).optional(),
   cause: skipCauseSchema.optional(),
   expr: z.string().optional(),
@@ -175,14 +180,10 @@ export type SerializedDeferredNodeUsageEvent = Omit<SerializedNodeEvent, 'event_
 };
 
 export function serializeDeferredNodeUsage(
-  record: NodeExecutionRecord,
-  loopBaseline?: NodeExecutionRecord['spend']
+  record: NodeExecutionRecord
 ): SerializedDeferredNodeUsageEvent {
   const serialized = serializeNodeStateRecord(record);
-  const data = serializedDeferredNodeUsageDataSchema.parse({
-    ...serialized.data,
-    ...(loopBaseline !== undefined ? { loopBaseline } : {}),
-  });
+  const data = serializedDeferredNodeUsageDataSchema.parse(serialized.data);
   return {
     workflow_run_id: serialized.workflow_run_id,
     step_name: serialized.step_name,
@@ -395,6 +396,9 @@ function lifecycleFields(lifecycle: NodeExecutionRecord['lifecycle']): Serialize
           : {}),
         ...(lifecycle.failureProvider !== undefined
           ? { failure_provider: lifecycle.failureProvider }
+          : {}),
+        ...(lifecycle.failureCredential !== undefined
+          ? { failure_credential: lifecycle.failureCredential }
           : {}),
       };
     case 'skipped':

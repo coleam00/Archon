@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { delimiter } from 'node:path';
 import { installArchonCliShim } from '@archon/paths/cli-command';
 import { envPath } from '@archon/paths/env-path';
-import { hostCliEnvironment } from './exec-environment';
+import {
+  buildAiNodeEnvironment,
+  hostCliEnvironment,
+  type NodeExecutionIdentity,
+} from './exec-environment';
 
 const host = { kind: 'host' } as const;
 
@@ -30,6 +34,7 @@ describe('hostCliEnvironment', () => {
     const shim = installArchonCliShim(command);
     expect(hostCliEnvironment(host, { PATH: '/project/bin' })).toEqual({
       ARCHON_CLI_COMMAND: JSON.stringify(command),
+      ARCHON_HOME: process.env.ARCHON_HOME ?? '',
       PATH: shim + delimiter + '/project/bin',
     });
     // With no node PATH, the process's own is used, under the key the process spells it with
@@ -48,6 +53,7 @@ describe('hostCliEnvironment', () => {
     delete process.env.PATH;
     expect(hostCliEnvironment(host, {})).toEqual({
       ARCHON_CLI_COMMAND: JSON.stringify(command),
+      ARCHON_HOME: process.env.ARCHON_HOME ?? '',
       PATH: installArchonCliShim(command),
     });
   });
@@ -60,8 +66,37 @@ describe('hostCliEnvironment', () => {
 
   it('gives no shim when the host published no usable command', () => {
     delete process.env.ARCHON_CLI_COMMAND;
-    expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({ ARCHON_CLI_COMMAND: '' });
+    const home = process.env.ARCHON_HOME ?? '';
+    expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({
+      ARCHON_CLI_COMMAND: '',
+      ARCHON_HOME: home,
+    });
     process.env.ARCHON_CLI_COMMAND = 'not json';
-    expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({ ARCHON_CLI_COMMAND: 'not json' });
+    expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({
+      ARCHON_CLI_COMMAND: 'not json',
+      ARCHON_HOME: home,
+    });
+  });
+});
+
+describe('buildAiNodeEnvironment', () => {
+  const execution: NodeExecutionIdentity = {
+    runId: 'run-1',
+    path: 'review',
+    invocation: { id: 'inv-1', startedAt: '2026-12-10T10:00:00Z', loopPath: [] },
+    attempt: { id: 'attempt-1', startedAt: '2026-12-10T10:00:00Z' },
+  };
+
+  it("hands the provider the run's artifacts directory beside its identity", () => {
+    const env = buildAiNodeEnvironment(
+      execution,
+      '/archon/artifacts/runs/run-1',
+      { ARCHON_CLI_COMMAND: '' },
+      { ARCHON_HOME: '', ARCHON_INSTALL_HOME: '/archon' }
+    );
+    expect(env.WORKFLOW_ID).toBe('run-1');
+    expect(env.ARTIFACTS_DIR).toBe('/archon/artifacts/runs/run-1');
+    expect(JSON.parse(env.ARCHON_NODE_EXECUTION)).toMatchObject({ runId: 'run-1', path: 'review' });
+    expect(env.ARCHON_CLI_COMMAND).toBe('');
   });
 });

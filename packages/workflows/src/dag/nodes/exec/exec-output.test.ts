@@ -295,7 +295,7 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
     const node = dagNodeSchema.parse({
       id: 'my-loop',
       timeout: 600_000,
-      loop: { prompt: 'Do a task.', until: 'NEVER_EMITTED', until_bash: 'true', max_iterations: 1 },
+      loop: { prompt: 'Do a task.', until_bash: 'true', max_iterations: 1 },
     });
 
     const execSpy = spyOnExec();
@@ -324,7 +324,7 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
   it('passes no deadline when a loop node declares no timeout', async () => {
     const node = dagNodeSchema.parse({
       id: 'my-loop-no-timeout',
-      loop: { prompt: 'Do a task.', until: 'NEVER_EMITTED', until_bash: 'true', max_iterations: 1 },
+      loop: { prompt: 'Do a task.', until_bash: 'true', max_iterations: 1 },
     });
 
     const execSpy = spyOnExec();
@@ -357,7 +357,6 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
       id: 'my-group',
       timeout: 600_000,
       loop_group: {
-        until: 'NEVER_EMITTED',
         until_bash: 'true',
         max_iterations: 1,
         nodes: [{ id: 'work', prompt: 'Do a task.', depends_on: [] }],
@@ -399,7 +398,6 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
       {
         id: 'g',
         loop_group: {
-          until: 'NEVER_EMITTED',
           until_bash: 'echo UNDECLARED',
           max_iterations: 1,
           nodes: [{ id: 'work', prompt: 'Do a task.', depends_on: [] }],
@@ -1186,6 +1184,7 @@ describe('exec result contracts (#2453)', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));

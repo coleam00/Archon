@@ -7,7 +7,7 @@
 import { measureFailedChangeSize } from '../change-size';
 import { logWorkflowError } from '../logger';
 import { safeSendMessage } from '../platform-messages';
-import { executionClaim } from '../store';
+import { executionClaim, type LiveUnknownOutcome } from '../store';
 import { composeFanOutScopeSegment } from '../fan-out-identity';
 import { loopBodyStepNamePrefix } from '../graph-plan';
 import type { DagNode } from '../schemas';
@@ -20,7 +20,7 @@ import { getLog } from './log';
 import type { LayerNodeResult, RunLayersContext } from './run-context';
 import { failRun } from './fail-run';
 
-/** Fail the run with stop reason `outcome_unknown` naming `nodes`, under the pass's own claim. */
+/** Fail the run with stop reason `outcome_unknown` naming `outcomes`, under the pass's own claim. */
 export async function failRunOnUnknownOutcome(
   ctx: Pick<
     RunLayersContext,
@@ -37,11 +37,11 @@ export async function failRunOnUnknownOutcome(
     | 'totalCostUsd'
     | 'totalTokens'
   >,
-  nodes: readonly string[]
+  outcomes: readonly LiveUnknownOutcome[]
 ): Promise<void> {
   const { deps, workflowRun, platform } = ctx;
-  const failMsg = unknownOutcomeStopMessage(platform, ctx.workflowName, workflowRun.id, nodes);
-  getLog().warn({ workflowRunId: workflowRun.id, nodes }, 'dag.outcome_unknown_run_ended');
+  const failMsg = unknownOutcomeStopMessage(platform, ctx.workflowName, workflowRun.id, outcomes);
+  getLog().warn({ workflowRunId: workflowRun.id, outcomes }, 'dag.outcome_unknown_run_ended');
   await logWorkflowError(ctx.logDir, workflowRun.id, failMsg, {
     ...(ctx.totalCostUsd !== undefined ? { cost_usd: ctx.totalCostUsd } : {}),
     ...(ctx.totalTokens !== undefined ? { tokens: ctx.totalTokens } : {}),
@@ -91,11 +91,7 @@ export async function reachedUnknownOutcome(
     outcome => outcome.absorbedBy === undefined
   );
   if (!live.some(outcome => ownedBy(ctx, node.id, outcome))) return false;
-  if (ctx.stepNamePrefix === '')
-    await failRunOnUnknownOutcome(
-      ctx,
-      live.map(outcome => outcome.path)
-    );
+  if (ctx.stepNamePrefix === '') await failRunOnUnknownOutcome(ctx, live);
   return true;
 }
 

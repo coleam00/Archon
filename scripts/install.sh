@@ -500,8 +500,9 @@ main() {
 
   echo ""
   echo "Get started:"
+  echo "  archon project add --path ."
   echo "  archon workflow list"
-  echo "  archon workflow run archon-investigate \"Why does the test suite fail?\""
+  echo "  archon workflow run --workflow archon-investigate --project <name> --message \"Why does the test suite fail?\""
   echo ""
 }
 

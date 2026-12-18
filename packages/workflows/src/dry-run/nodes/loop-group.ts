@@ -1,6 +1,6 @@
 import { loopBodyAdmission } from '../../interaction-admission';
 import { planGraph, resolvedBodyNodes } from '../../graph-plan';
-import { describeUnmetCompletion, stripCompletionTags } from '../../executor-shared';
+import { describeUnmetCompletion } from '../../executor-shared';
 import { loopBodyScope } from '../../dag/loop-scope';
 import { loopGroupIterationOutput } from '../../dag/nodes/loop-group/loop-group-state';
 import { loopGroupBodyModelScope, resolveNodeModelScope } from '../../node-model-resolution';
@@ -62,10 +62,8 @@ export async function simulateLoopGroup(
   let loopPrevOutputs: Map<string, NodeOutput> | undefined;
   let lastOutput: NodeOutput = { state: 'completed', output: '' };
   for (let current = 1; current <= node.loop_group.max_iterations; current++) {
-    // A dry run never resumes, so `$LOOP_USER_INPUT` is '' on every iteration, as it is
-    // in a real run outside an interactive resume.
     loopPrevOutputs ??= new Map();
-    const iterScope = loopBodyScope(bodyNodes, loopPrevOutputs, '', ctx.artifactsDir);
+    const iterScope = loopBodyScope(bodyNodes, loopPrevOutputs, ctx.artifactsDir);
     const bodyPlan = planGraph(bodyNodes);
     const bodyOutputs = new Map(outputs);
     ctx.scope = bodyScope;
@@ -122,7 +120,7 @@ export async function simulateLoopGroup(
       return;
     }
     const previousOutput = lastOutput;
-    lastOutput = groupOutput(iterationResult, node.loop_group.until, ctx);
+    lastOutput = groupOutput(iterationResult, ctx);
     const groupCompletion = await evaluateLoopCompletion(
       node,
       iterationResult,
@@ -208,15 +206,8 @@ function publishGroupExports(
   }
 }
 
-function groupOutput(
-  output: NodeOutput,
-  signal: string | undefined,
-  ctx: DryRunContext
-): NodeOutput {
-  const result: NodeOutput = {
-    state: 'completed',
-    output: stripCompletionTags(output.output, signal),
-  };
+function groupOutput(output: NodeOutput, ctx: DryRunContext): NodeOutput {
+  const result: NodeOutput = { state: 'completed', output: output.output };
   if (ctx.generatedOutputs.has(output)) ctx.generatedOutputs.add(result);
   return result;
 }

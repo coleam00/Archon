@@ -6,14 +6,14 @@ import {
 } from '../schemas/wait-node';
 import type { RecordSurface } from '../schemas/record-surface';
 import {
-  attentionAnswererSchema,
   attentionAnsweringRunSchema,
-  attentionAnswerSchema,
   attentionForm,
   attentionLabels,
   attentionOptions,
   attentionRevision,
   pausedAttentionWait,
+  storedAttentionAnswererSchema,
+  storedAttentionAnswerSchema,
   workflowWaitStepName,
   type AttentionAnsweringRun,
   type WorkflowAttentionWaitContext,
@@ -62,13 +62,14 @@ export function attentionAskRecord(
 }
 
 /**
- * What a `wait_answered` row records: the surface, the occurrence, the answer, who, and
- * the run the answer was given from when it came from inside one.
+ * What a `wait_answered` row records, as the counts read it: the occurrence, the answer, who,
+ * and the run the answer was given from when it came from inside one. The row also carries
+ * the surface and how the answerer's name was established (`waitAnsweredEvent`).
  */
 export const attentionAnswerRecordSchema = z.object({
   occurrence: z.string(),
-  answer: attentionAnswerSchema,
-  by: attentionAnswererSchema.optional(),
+  answer: storedAttentionAnswerSchema,
+  by: storedAttentionAnswererSchema.optional(),
   /** Reported from the run's environment and not verified; attribution, never proof. */
   fromRun: attentionAnsweringRunSchema.optional(),
 });
@@ -91,6 +92,7 @@ export function waitAnsweredEvent(
       occurrence: wait.pauseId,
       answer: wait.answer,
       ...(wait.answeredBy === undefined ? {} : { by: wait.answeredBy }),
+      ...(wait.answeredByProof === undefined ? {} : { byProof: wait.answeredByProof }),
       ...(fromRun === undefined ? {} : { fromRun }),
     },
   };
@@ -100,7 +102,9 @@ export function waitAnsweredEvent(
 export type AttentionAnswerWrite = Required<
   Pick<WorkflowAttentionWaitContext, 'pauseId' | 'answer' | 'answeredVia' | 'answeredAt'>
 > &
-  Pick<WorkflowAttentionWaitContext, 'answeredBy'> & { fromRun?: AttentionAnsweringRun };
+  Pick<WorkflowAttentionWaitContext, 'answeredBy' | 'answeredByProof'> & {
+    fromRun?: AttentionAnsweringRun;
+  };
 
 /**
  * The wait `run` sits at once `write` lands: the stored wait, labels and revision

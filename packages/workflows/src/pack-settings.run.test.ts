@@ -8,7 +8,6 @@
  */
 import { makeProvider, makeDeps, makePlatform } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { settlingProvider } from './test-settling-provider';
 import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
@@ -57,7 +56,7 @@ async function writeProjectSettings(pack: string, yaml: string): Promise<void> {
 }
 
 async function discover(name: string): Promise<ResolvedWorkflow> {
-  const result = await discoverWorkflows(cwd, { providers: providerRegistry, loadDefaults: false });
+  const result = await discoverWorkflows(cwd, { loadDefaults: false });
   const wf = result.workflows.find(w => w.workflow.name === name);
   if (!wf) throw new Error(`workflow ${name} not found: ${JSON.stringify(result.errors)}`);
   return wf.workflow;
@@ -266,8 +265,9 @@ name: gated
 description: reads a setting after a gate
 nodes:
   - id: gate
-    approval:
-      message: hold
+    wait:
+      attention: hold
+      form: approval
   - id: after-gate
     prompt: "tone is $INPUTS.tone"
     depends_on: [gate]
@@ -298,7 +298,7 @@ nodes:
     expect(dispatchOf(run)).toMatchObject({ pack: 'alpha', pack_workflow: 'gated' });
 
     await writeProjectSettings('alpha', 'settings:\n  tone: after\n');
-    store.approveGate(run!.id);
+    store.answerWait(run!.id);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(run!.id))!);
     expect(hydrated).not.toBeNull();
     await executeWorkflow(
@@ -347,8 +347,9 @@ name: gated
 description: reads a setting after a gate
 nodes:
   - id: gate
-    approval:
-      message: hold
+    wait:
+      attention: hold
+      form: approval
   - id: after-gate
     prompt: "tone is $INPUTS.tone"
     depends_on: [gate]
@@ -421,7 +422,7 @@ nodes:
       ]);
       expect(String(notices(store, run.id)[0]?.data?.text)).toContain(`${found} is not read`);
 
-      store.approveGate(run.id);
+      store.answerWait(run.id);
       const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(run.id))!);
       await executeWorkflow(
         deps,
@@ -457,7 +458,7 @@ nodes:
       { text: message, node: null, labels: { kind: 'pack_deprecated', pack: 'kit' } },
     ]);
 
-    store.approveGate(run.id);
+    store.answerWait(run.id);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(run.id))!);
     const resumePlatform = makePlatform();
     await executeWorkflow(
@@ -521,7 +522,6 @@ nodes:
 
     // An includer that passes nothing does not load: the block's pack supplies no value.
     const { workflows, errors } = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(workflows.map(w => w.workflow.name)).not.toContain('alpha-silent');
@@ -750,7 +750,6 @@ nodes:
     }
 
     const { workflows, errors } = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const loaded = workflows.map(w => w.workflow.name);

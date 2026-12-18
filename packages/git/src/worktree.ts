@@ -1,5 +1,5 @@
 import { GitFailure } from './errors';
-import { readFile, access } from 'fs/promises';
+import { readFile, access, stat } from 'fs/promises';
 import * as nodePath from 'path';
 import { isAbsolute, join, relative, resolve } from 'path';
 import {
@@ -12,6 +12,7 @@ import {
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { isMissingPathError } from '@archon/paths/missing-path';
+import { readIndexHiding, readRemovalWork, removalWorkReason } from './branch';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
 import type { RepoPath, BranchName, WorktreePath, WorktreeInfo } from './types';
@@ -323,14 +324,115 @@ export async function readWorktreeLock(worktreePath: WorktreePath): Promise<Work
   }
 }
 
+/** Why `removeWorktree` would refuse a checkout, as `worktreeRemovalBlocker` predicts it. */
+export type WorktreeRemovalBlocker = {
+  kind: 'absent_but_registered' | 'locked' | 'submodules' | 'uncommitted_changes';
+  message: string;
+};
+
 /**
- * Remove a git worktree
- * Throws if uncommitted changes exist (git's natural guardrail)
+ * What would keep the checkout at `worktreePath` from being removed from `repoPath`, or null
+ * when nothing that can be foreseen would. A checkout that is on disk is refused by `git
+ * worktree remove` (without `--force`, as `removeWorktree` runs it) when it is locked, holds
+ * an initialized submodule, or holds uncommitted or untracked work. One that is gone while Git
+ * still registers it may be on storage that is only unmounted, so it is refused rather than
+ * pruned. Uncommitted work includes an edited file flagged skip-worktree or
+ * assume-unchanged (`readRemovalWork`), which `removeWorktree` refuses. A caller that
+ * removes several checkouts asks this of each before removing the first, so one refusal
+ * removes none. The submodule rule is Git's own
+ * (`validate_no_submodules`): a `modules` directory in the worktree's administrative
+ * directory, or a gitlink in its index whose checkout is populated.
+ */
+export async function worktreeRemovalBlocker(
+  repoPath: RepoPath,
+  worktreePath: WorktreePath
+): Promise<WorktreeRemovalBlocker | null> {
+  if (!(await checkoutOnDisk(worktreePath))) {
+    return (await isWorktreeRegistered(repoPath, worktreePath))
+      ? {
+          kind: 'absent_but_registered',
+          message:
+            'it is missing from disk but Git still registers it; its storage may be unmounted',
+        }
+      : null;
+  }
+  const lock = await readWorktreeLock(worktreePath);
+  if (lock)
+    return {
+      kind: 'locked',
+      message: `it is locked${lock.reason ? ` (${lock.reason})` : ''}; run git worktree unlock ${worktreePath}`,
+    };
+  if (await containsSubmodules(worktreePath))
+    return {
+      kind: 'submodules',
+      message: 'it contains initialized submodules, which Git will not remove',
+    };
+  const work = await readRemovalWork(worktreePath);
+  if (work !== 'none')
+    return { kind: 'uncommitted_changes', message: `it ${removalWorkReason(work)}` };
+  return null;
+}
+
+/** Whether a checkout is on disk; an error other than its absence propagates. */
+function checkoutOnDisk(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+      throw error;
+    }
+  );
+}
+
+async function containsSubmodules(worktreePath: WorktreePath): Promise<boolean> {
+  const { gitDir } = await getGitCheckoutIdentity(worktreePath);
+  if (await isDirectory(join(gitDir, 'modules'))) return true;
+  const { stdout } = await execFileAsync('git', ['-C', worktreePath, 'ls-files', '--stage', '-z'], {
+    timeout: 5 * 60 * 1000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  for (const entry of stdout.split('\0')) {
+    // `<mode> <object> <stage>\t<path>`; a gitlink's mode is 160000.
+    if (!entry.startsWith('160000 ')) continue;
+    const path = entry.slice(entry.indexOf('\t') + 1);
+    if (await pathExists(join(worktreePath, path, '.git'))) return true;
+  }
+  return false;
+}
+
+async function isDirectory(path: string): Promise<boolean> {
+  return stat(path).then(
+    info => info.isDirectory(),
+    (error: unknown) => {
+      if (isMissingPathError(error)) return false;
+      throw error;
+    }
+  );
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    (error: unknown) => {
+      if (isMissingPathError(error)) return false;
+      throw error;
+    }
+  );
+}
+
+/**
+ * Remove a git worktree without force. Throws if it holds uncommitted changes: Git refuses
+ * the ones its status sees, and this refuses a present file flagged skip-worktree or
+ * assume-unchanged, whose edits Git's status and `worktree remove` both miss.
+ * `worktreeRemovalBlocker` predicts the refusals it can.
  */
 export async function removeWorktree(
   repoPath: RepoPath,
   worktreePath: WorktreePath
 ): Promise<void> {
+  if ((await readIndexHiding(worktreePath)).flaggedFile) {
+    throw new Error(`Worktree ${worktreePath} ${removalWorkReason('flagged_file')}`);
+  }
   await execFileAsync('git', ['-C', repoPath, 'worktree', 'remove', worktreePath], {
     timeout: 30000,
   });

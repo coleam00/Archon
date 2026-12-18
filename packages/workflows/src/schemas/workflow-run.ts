@@ -5,13 +5,14 @@
 import { z } from 'zod';
 import { checkoutObservationSchema } from './checkout-observation';
 import { workflowRunOutcomeSchema, workflowRunStatusSchema } from './run-status';
+import { readRunStopReason } from './run-metadata';
+import { exitReasonAsksResume } from './run-terminal-reason';
 
 export * from './run-status';
 export * from './run-wait';
-export * from './pause-occurrence';
 export * from './node-output';
 export * from './run-metadata';
-export * from './approval-context';
+export * from './child-block';
 export * from './run-attention';
 
 // ---------------------------------------------------------------------------
@@ -41,7 +42,7 @@ export const itemKeySchema = z.string().min(1).max(ITEM_KEY_MAX_LENGTH);
 
 export const ITEM_TITLE_MAX_LENGTH = 300;
 /**
- * What an item is called, for a reader. Whoever knows it sets it (`archon workflow title`)
+ * What an item is called, for a reader. Whoever knows it sets it (`archon item title-set`)
  * and setting it again replaces it; the engine gives it no meaning and never derives it
  * from the key or any other text.
  */
@@ -186,6 +187,20 @@ export function recordedResumeRefusal(
 ): 'files_retired' | 'no_checkout' | undefined {
   if (run.files_retired_at != null) return 'files_retired';
   return run.working_path ? undefined : 'no_checkout';
+}
+
+/**
+ * Whether a failed run is cleared by the fix its error names and then a resume: its recorded
+ * stop reason asks for one (`exitReasonAsksResume`) and its record allows one. A resume
+ * continues in its worktree with its completed nodes; a restart would start over without them.
+ */
+export function resumesAfterFix(
+  run: Pick<WorkflowRun, 'metadata' | 'files_retired_at' | 'working_path'>
+): boolean {
+  return (
+    exitReasonAsksResume(readRunStopReason(run.metadata)?.reason) &&
+    recordedResumeRefusal(run) === undefined
+  );
 }
 
 /** A refusal of a run whose files retention retired; the message is `runFilesRetiredMessage`. */

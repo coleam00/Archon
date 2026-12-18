@@ -94,7 +94,7 @@ export const metadata = {
 } satisfies PluginMetadata;
 ```
 
-- `name` must match the executable: `archon-forge-example` must report `example`.
+- `name` must match the executable: `archon-forge-example` must report `example`. A name is lowercase letters and digits, in words joined by single hyphens (`gitlab`, `my-forge`). Discovery skips an `archon-forge-` executable whose name breaks this rule, such as `archon-forge-my_forge` or `archon-forge-gl-`, and says why on stderr. On Windows the executable also ends in `.exe`.
 - `forge` names the product. Two plugins for the same product can share it.
 - `hosts` lists the hosts every user of this forge has, such as a public service. Leave it empty for a product that is only self-hosted. The operator then maps each server under [`forge.hosts`](/reference/forge/#plugin-configuration). Two plugins that claim one host fail discovery.
 - `capabilities` lists the operations you implement, and nothing else. [`forgeRequestSchema`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/operations.ts) defines every operation, and `archon forge <operation> --help` prints one operation's request. Start with `resolve`, and add `pr.view` early: with it, `archon forge check` for a `repo` or `remote` also tests whether the forge accepts the credential.
@@ -571,7 +571,7 @@ bun test ./conformance.test.ts
 
 Expect no output from `tsc` and `3 pass` from the tests. Give `bun test` the file path, or it also runs the tests inside `vendor/`.
 
-Each runner returns a list of violations, and an empty list means the cases conform. `runForgeReadConformance` covers `checks.state` and `checks.commit`, including its `branch` form and, through a case's `settled`, the verdict `settledChecks` reaches, and `runForgeMutationConformance` covers every write. [`@archon/forge/conformance`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/conformance.ts) exports the runners for other operations. For a read without a runner, check the answer with `forgeResponseSchema` in your own test.
+Each runner returns a list of violations, and an empty list means the cases conform. `runForgeReadConformance` covers `checks.state` and `checks.commit`, including its `branch` form and, through a case's `settled`, the verdict `settledChecks` reaches, and `runForgeMutationConformance` covers every write. For the `branch` form, give a case whose head also carries a run another trigger started, such as a hand dispatch or a push to another branch at the same commit, and expect only the checks of pushes to the branch: that run's checks are not the branch's state. [`@archon/forge/conformance`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/conformance.ts) exports the runners for other operations. For a read without a runner, check the answer with `forgeResponseSchema` in your own test.
 
 Add a case for every write you implement and for each outcome it can report.
 

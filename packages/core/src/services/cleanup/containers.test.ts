@@ -138,7 +138,7 @@ describe('verification images after reaping', () => {
       mockContainerDestroy.mockRejectedValueOnce(new Error('Docker unavailable'));
     if (mode === 'lookup-failed')
       mockGetRunIdsByIsolationEnvId.mockRejectedValueOnce(new Error('store unavailable'));
-    const report = await reapContainerEnvironments(1);
+    const report = await reapContainerEnvironments(1, 'codebase-123');
     expect(mockReleaseVerificationImages).not.toHaveBeenCalled();
     expect(report.removed).toEqual(mode === 'destroy-failed' ? [] : ['env-1']);
     if (mode === 'completed') {
@@ -167,7 +167,7 @@ test('reaping releases every associated run and reports partial failures', async
     },
   }));
   mockContainerReleaseVerificationImages.mockRejectedValueOnce(new Error('image removal denied'));
-  const report = await reapContainerEnvironments(1);
+  const report = await reapContainerEnvironments(1, 'codebase-123');
   expect(mockReleaseVerificationImages).not.toHaveBeenCalled();
   expect(mockContainerReleaseVerificationImages.mock.calls).toEqual([
     ['older', 'env-1'],

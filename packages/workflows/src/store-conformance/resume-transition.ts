@@ -7,9 +7,7 @@ import {
 } from '../store';
 import { readExecutionOwner } from '../schemas/run-metadata';
 import type { WorkflowStoreHarness } from '../store-conformance';
-import { testRunOwnerLease } from './fixtures';
-
-const approval = { nodeId: 'review', message: 'Choose', type: 'approval' as const };
+import { pauseAtAttention, testRunOwnerLease } from './fixtures';
 const schedule = {
   reason: 'quota',
   resumeAt: '2026-01-02T00:00:00.000Z',
@@ -99,7 +97,7 @@ export function describeResumeTransitionConformance(getHarness: () => WorkflowSt
         await store.failWorkflowRun(run.id, typeof error === 'string' ? error : '', {
           exitReason: 'node_error',
         });
-      else await store.pauseWorkflowRun(run.id, approval);
+      else await pauseAtAttention(store, run.id);
       await store.updateWorkflowRun(run.id, { metadata: { error } });
       const before = (await store.listWorkflowEvents(run.id)).map(event => event.event_type);
       const results = await Promise.allSettled(
@@ -143,7 +141,7 @@ export function describeResumeTransitionConformance(getHarness: () => WorkflowSt
       const run = await store.createWorkflowRun({ workflow_name: 'resume', user_message: '' });
       await store.claimPendingWorkflowRun(run.id);
       if (status === 'failed') await store.failWorkflowRun(run.id, 'quota');
-      else if (status === 'paused') await store.pauseWorkflowRun(run.id, approval);
+      else if (status === 'paused') await pauseAtAttention(store, run.id);
       const scheduled = {
         ...schedule,
         ...(triggered ? { triggeredAt: '2026-01-01T00:00:00.000Z' } : {}),

@@ -523,7 +523,7 @@ describe('recorded usage coverage', () => {
       node: {
         id: 'loop',
         kind: 'loop',
-        loop: { prompt: 'p', until: 'DONE', max_iterations: 2, fresh_context: false },
+        loop: { prompt: 'p', until_bash: 'true', max_iterations: 2, fresh_context: false },
       },
       invocation: newNodeInvocation(),
       provider: 'claude',
@@ -550,14 +550,14 @@ describe('recorded usage coverage', () => {
     });
   });
 
-  it('does not exclude paid loop work when its approval gate is skipped after execution', () => {
+  it('does not exclude paid loop work when the loop is skipped after execution', () => {
     const start = startNodeExecution({
       runId: 'run',
       path: 'loop',
       node: {
         id: 'loop',
         kind: 'loop',
-        loop: { prompt: 'p', until: 'DONE', max_iterations: 2, fresh_context: false },
+        loop: { prompt: 'p', until_bash: 'true', max_iterations: 2, fresh_context: false },
       },
       invocation: newNodeInvocation(),
       provider: 'claude',

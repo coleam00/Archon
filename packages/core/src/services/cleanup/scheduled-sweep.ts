@@ -3,7 +3,7 @@
 // then a stale one.
 import { readWorktreeBranchCreated } from '@archon/isolation';
 import { holderLogFields } from '@archon/isolation/types';
-import type { RetentionReport } from './run-retention';
+import type { RetentionReport } from './reports';
 import type { PrLookup } from '@archon/isolation';
 import {
   getLastCommitDate,
@@ -28,11 +28,11 @@ import {
   checkRemoval,
   countUnpushedCommits,
   toUnpushedLock,
-  type ReleasedFailedRun,
   type RemoteTipsReader,
   type RemovalBlocker,
 } from './run-lock';
 import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
+import type { ReleasedFailedRun } from './reports';
 import { getLog } from './log';
 
 export interface CleanupReport {
@@ -224,7 +224,7 @@ async function sweepMerged(
   }
 
   const mergedResult = await removeEnvironment(env, {
-    deleteRemoteBranch: true,
+    deleteLocalBranch: true,
     release: check.release,
     removeUntouchedCopies: check.removeUntouchedCopies,
   });

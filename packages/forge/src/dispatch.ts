@@ -25,8 +25,9 @@ import {
 } from './discovery';
 import { ForgeConfigError, normalizeHost, type ForgePluginConfig } from './plugin-config';
 import { runPluginProcess, type PluginProcessResult } from './plugin-process';
-import { retryRead, waitOutLimit } from './repeat';
+import { type LimitWaitEnd, retryRead, waitOutLimit } from './repeat';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
+export type { LimitWaitEnd } from './repeat';
 import { selectCredential } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import { parseRemoteUrl } from './remote-url';
@@ -180,6 +181,10 @@ interface DispatchOptions {
   sleep?: (ms: number) => Promise<unknown>;
   /** The clock the rate-limit wait reads; tests replace it, as they do `sleep`. */
   now?: () => number;
+  /** How the host waits out a rate limit; `interrupted` answers the refusal, unsent again. */
+  waitForLimit?: (ms: number) => Promise<LimitWaitEnd>;
+  /** The longest rate-limit wait the caller can host (65 min by default); longer answers at once. */
+  limitWaitCapMs?: number;
   /**
    * Given only by a run-owned caller. Its presence turns the rate-limit wait on. It
    * receives the refused attempt's audit, with `limitWait.until` set, before the host

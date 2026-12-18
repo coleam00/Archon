@@ -37,10 +37,11 @@ describe('dockerExecPrefix', () => {
 describe('withUserCredentials', () => {
   test("lays a provider's delivery over the request: its env wins and is named and protected", () => {
     const credential = { vendor: 'openrouter', kind: 'api_key', key: 'k' } as const;
+    const current = async (): Promise<typeof credential> => credential;
     expect(
       withUserCredentials<AgentRequestOptions>(
         { model: 'm', env: { SHARED: 'project', KEEP: 'kept' }, protectedEnvKeys: ['KEEP'] },
-        { env: { SHARED: 'user' }, userCredentials: [credential] }
+        { env: { SHARED: 'user' }, userCredentials: [credential], current }
       )
     ).toEqual({
       model: 'm',
@@ -48,6 +49,7 @@ describe('withUserCredentials', () => {
       protectedEnvKeys: ['KEEP', 'SHARED'],
       userCredentialEnvKeys: ['SHARED'],
       userCredentials: [credential],
+      currentUserCredential: current,
     });
   });
 

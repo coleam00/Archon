@@ -1,17 +1,17 @@
 // @archon-test-isolated
 import { describe, test, expect } from 'bun:test';
-import { describeAbandonOwner } from './test-harness';
+import { abandonOwnerFacts, describeAbandonOwner } from './test-harness';
 
 describe('describeAbandonOwner', () => {
   const noOwner = (recordedOwner: { host: string; pid: number; uid?: number } | undefined) =>
-    ({
+    abandonOwnerFacts({
       kind: 'no_owner_answered',
       detail: 'ENOENT',
       recordedOwner,
       lastActivityAt: new Date('2026-09-20T10:00:00.000Z'),
       thisHost: 'here',
       thisUid: 501,
-    }) as const;
+    });
 
   test('shows the recorded host, pid, and last activity', () => {
     expect(describeAbandonOwner(noOwner({ host: 'here', pid: 4242 }))).toEqual([

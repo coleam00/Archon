@@ -24,6 +24,8 @@ const DOCS_DIRECTORY = 'packages/docs-web/';
  *     `docker-verification-label.test.ts` against the cleanup ownership label.
  *   - The brand guide holds the console token table that `check-console-tokens.ts` (`lint`)
  *     compares against the theme in `packages/web/src/index.css`.
+ *   - The chat commands reference's command cells are checked against the chat command tables
+ *     by `commands-reference.docs.test.ts` in `@archon/core`.
  *   - Directory-qualified tracked Markdown paths named by tests are checked against this gate by
  *     `markdownTestInputs` in `should-run-test-suite.test.ts`.
  */
@@ -36,6 +38,7 @@ const BUILD_INPUTS = [
   'packages/docs-web/src/content/docs/reference/database.md',
   'packages/docs-web/src/content/docs/reference/variables.md',
   'packages/docs-web/src/content/docs/reference/api.md',
+  'packages/docs-web/src/content/docs/reference/commands.md',
   'packages/docs-web/src/content/docs/reference/node-execution.md',
   'packages/docs-web/src/content/docs/deployment/docker.md',
   'packages/docs-web/src/content/docs/deployment/reverse-proxy.md',
@@ -325,6 +328,7 @@ const PUSH_ONLY_MODES = {
   ],
   'serve-binary': [
     'scripts/build-binaries.sh',
+    'scripts/plugin-companion-sources.ts',
     'scripts/smoke-serve.ts',
     'packages/core/src/test/provider-plugin-smoke.ts',
   ],

@@ -359,12 +359,6 @@ describe('dry-run reachability and missing stubs', () => {
       nodes: [
         { id: 'lens', prompt: 'lens' },
         {
-          id: 'signal',
-          loop: { prompt: 'refine $LOOP_PREV_OUTPUT', until: 'DONE', max_iterations: 3 },
-          depends_on: ['lens'],
-          trigger_rule: 'all_done',
-        },
-        {
           id: 'field',
           loop: { prompt: 'refine', until_field: 'done', max_iterations: 3 },
           output_format: {
@@ -372,7 +366,7 @@ describe('dry-run reachability and missing stubs', () => {
             properties: { done: { type: 'boolean' } },
             required: ['done'],
           },
-          depends_on: ['signal'],
+          depends_on: ['lens'],
           trigger_rule: 'all_done',
         },
         {
@@ -390,17 +384,14 @@ describe('dry-run reachability and missing stubs', () => {
     });
 
     expect(result.outcome).toBe('completed');
-    expect(result.missingStubs).toEqual(['checked', 'field', 'signal']);
-    expect(result.toleratedMissingStubs).toEqual(['checked', 'field', 'signal']);
-    for (const nodeId of ['signal', 'field', 'checked']) {
+    expect(result.missingStubs).toEqual(['checked', 'field']);
+    expect(result.toleratedMissingStubs).toEqual(['checked', 'field']);
+    for (const nodeId of ['field', 'checked']) {
       const entry = result.trace.find(traced => traced.nodeId === nodeId);
       expect(entry?.state).toBe('stubbed');
       expect(entry?.reason).toContain('all_done');
       expect(entry?.reason).toContain('after 1 iteration(s)');
     }
-    expect(result.trace.find(entry => entry.nodeId === 'signal')?.reason).toContain(
-      'completion signal'
-    );
     expect(result.trace.find(entry => entry.nodeId === 'field')?.reason).toContain(
       "'done' is true"
     );
@@ -417,7 +408,7 @@ describe('dry-run reachability and missing stubs', () => {
         { id: 'lens', prompt: 'lens' },
         {
           id: 'refine',
-          loop: { prompt: 'refine', until: 'DONE', max_iterations: 3 },
+          loop: { prompt: 'refine', until_bash: 'exit 1', max_iterations: 3 },
           depends_on: ['lens'],
         },
       ],
@@ -461,40 +452,6 @@ describe('all_done tolerance vs a placeholder that cannot be generated (#2869)',
     expect(result.outcome).toBe('failed');
     expect(result.trace.find(entry => entry.nodeId === 'join')?.state).toBe('failed');
     expect(result.missingStubs).toEqual(['join']);
-    expect(result.toleratedMissingStubs).toEqual([]);
-  });
-
-  test('does not call a loop gap tolerated when the placeholder ends no iteration (#2966)', async () => {
-    const workflow = makeTestWorkflow({
-      name: 'unendable-loop-join',
-      nodes: [
-        { id: 'a', prompt: 'a' },
-        {
-          id: 'refine',
-          loop: { prompt: 'refine', until: 'DONE', max_iterations: 3 },
-          output_format: {
-            type: 'object',
-            properties: { x: { type: 'string' } },
-            required: ['x'],
-          },
-          depends_on: ['a'],
-          trigger_rule: 'all_done',
-        },
-      ],
-    });
-
-    const result = await dryRunWorkflow({
-      workflow,
-      stubs: { a: 'stub' },
-    });
-
-    expect(result.outcome).toBe('failed');
-    const failure = result.trace.find(entry => entry.nodeId === 'refine');
-    expect(failure?.state).toBe('failed');
-    expect(failure?.reason).toContain(
-      "cannot tolerate it: a generated placeholder would run to max_iterations without completion signal 'DONE'"
-    );
-    expect(result.missingStubs).toEqual(['refine']);
     expect(result.toleratedMissingStubs).toEqual([]);
   });
 });

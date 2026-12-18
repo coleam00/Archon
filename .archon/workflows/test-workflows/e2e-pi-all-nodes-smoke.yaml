@@ -27,12 +27,12 @@ nodes:
     allowed_tools: []
     idle_timeout: 30000
 
-  # 3. loop: iterative AI prompt until completion signal
+  # 3. loop: iterative AI prompt, ended by its until_bash check
   #    Bounded by max_iterations: 2 so a misbehaving model can't hang CI.
   - id: loop-node
     loop:
       prompt: "Reply with exactly 'DONE' and nothing else."
-      until: 'DONE'
+      until_bash: 'true'
       max_iterations: 2
     allowed_tools: []
     idle_timeout: 60000

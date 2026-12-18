@@ -180,6 +180,7 @@ export async function runChatConformance(
               workflowName: 'fixture',
               nodeId: 'fixture',
               pauseId: 'fixture',
+              ref: 'fixture:fixture',
               message: 'fixture',
               form: 'select',
               options: [{ id: 'fixture' }],

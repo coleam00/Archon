@@ -3,7 +3,12 @@ import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { removeTempTree, testTimeout, DEFAULT_TEST_TIMEOUT_MS } from '@archon/paths/test-utils';
-import { TEST_TRANSPILER_CACHE, bunTestCommand, bunTestEnv } from './bun-test-command';
+import {
+  NO_AUTO_MAINTENANCE,
+  TEST_TRANSPILER_CACHE,
+  bunTestCommand,
+  bunTestEnv,
+} from './bun-test-command';
 
 describe('bunTestCommand', () => {
   it('sets the default per-test budget to 20 seconds', () => {
@@ -40,6 +45,12 @@ describe('bunTestEnv', () => {
     expect(bunTestEnv({}).ARCHON_TELEMETRY_DISABLED).toBe('1');
     expect(bunTestEnv({ ARCHON_TELEMETRY_DISABLED: '' }).ARCHON_TELEMETRY_DISABLED).toBe('');
     expect(bunTestEnv({ PATH: '/bin' }).PATH).toBe('/bin');
+  });
+
+  it("drops inherited git config: a node's credential helper never reaches a test's git", () => {
+    expect(
+      bunTestEnv({ GIT_CONFIG_PARAMETERS: "'credential.helper=!x'" }).GIT_CONFIG_PARAMETERS
+    ).toBe(NO_AUTO_MAINTENANCE);
   });
 
   it('pins the transpiler cache so a child given its own home starts warm', async () => {

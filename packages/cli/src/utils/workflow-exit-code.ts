@@ -1,4 +1,18 @@
 /**
+ * The exit code of every refusal, apart from success (0) and a usage or other failure (1):
+ * an operator operation's, and a schedule command's. The JSON `refusal.code` says which
+ * refusal; scripts branch on it, never on the message.
+ */
+export const OPERATION_REFUSAL_EXIT = 2;
+
+/**
+ * The exit code of a wait whose deadline came first: `workflow wait`, `workflow runs --item
+ * --wait`, and `workflow attention --wait`. It keeps "nothing yet" apart from an answer (0)
+ * and a failure (1).
+ */
+export const WAIT_DEADLINE_EXIT = 3;
+
+/**
  * Reserved launcher/child status for a workflow that ran and recorded failure. A plain non-zero
  * status cannot distinguish that outcome from a child that died during the startup window.
  */

@@ -531,15 +531,14 @@ describe('dry-run outcomes and trace', () => {
     ['command', { id: 'n', command: 'run' }],
     ['bash', { id: 'n', bash: 'echo' }],
     ['script', { id: 'n', runtime: 'bun', script: 'console.log(1)' }],
-    ['loop', { id: 'n', loop: { prompt: 'p', until: 'DONE', max_iterations: 1 } }],
+    ['loop', { id: 'n', loop: { prompt: 'p', until_bash: 'true', max_iterations: 1 } }],
     [
       'loop_group',
       {
         id: 'n',
-        loop_group: { until: 'DONE', max_iterations: 1, nodes: [{ id: 'b', prompt: 'p' }] },
+        loop_group: { until_bash: 'true', max_iterations: 1, nodes: [{ id: 'b', prompt: 'p' }] },
       },
     ],
-    ['approval', { id: 'n', approval: { message: 'ok?' } }],
     ['wait', { id: 'n', wait: { duration_ms: 1 } }],
     ['workflow', { id: 'n', workflow: 'other' }],
     ['cancel', { id: 'n', cancel: 'stop' }],

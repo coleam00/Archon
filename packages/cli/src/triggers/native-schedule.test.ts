@@ -1,17 +1,20 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { execFile } from 'node:child_process';
+import { constants } from 'node:fs';
 import {
+  access,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
   realpath,
+  rm,
   symlink,
   utimes,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -19,18 +22,22 @@ import {
   inspectNativeSchedule,
   installNativeSchedule,
   installedScheduleInterval,
+  installedScheduleKey,
   replaceNativeSchedule,
   scheduleLabel,
   listNativeSchedules,
   NativeScheduleUnsupportedError,
   removeNativeSchedule,
   scheduledJob,
+  SCHEDULE_KEY_ENV,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
 } from './native-schedule';
-import { renderMacosLaunchAgent } from './native-schedule-launchd';
+import { shellWord } from '@archon/workflows/shell-word';
+import { readMacosLaunchAgent, renderMacosLaunchAgent } from './native-schedule-launchd';
 import { renderSystemdUnits } from './native-schedule-systemd';
 import { renderTaskDefinition, renderTaskWrapper } from './native-schedule-task-scheduler';
+import { scheduledCliProgramArguments, stableExecutable } from '../utils/cli-program-arguments';
 
 const execFileAsync = promisify(execFile);
 const tempRoots: string[] = [];
@@ -51,6 +58,7 @@ function config(overrides: Partial<NativeScheduleConfig> = {}): NativeScheduleCo
     path: '/Users/example/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin',
     schedule: { intervalSeconds: 37, runAtLoad: false },
     output: 'log',
+    keyed: false,
     removeCommand: 'archon trigger schedule remove --config /tmp/a&b.json',
     installCommand: 'archon trigger schedule install --config /tmp/a&b.json',
     ...overrides,
@@ -199,6 +207,27 @@ describe('launchd', () => {
     }
   );
 
+  itOnPosixHost(
+    'names a changed PATH, and why the job records it, when that is what differs',
+    async () => {
+      const directory = await scratchDirectory();
+      const archonHome = await scratchDirectory();
+      const { runCommand } = recorder();
+      await installNativeSchedule(config({ archonHome }), darwin(directory, runCommand));
+
+      const refusal = await installNativeSchedule(
+        config({ archonHome, path: '/usr/bin:/bin' }),
+        darwin(directory, runCommand)
+      ).then(
+        () => '',
+        (error: unknown) => (error as Error).message
+      );
+      expect(refusal).toContain('It differs in PATH (installed: /Users/example/.bun/bin:');
+      expect(refusal).toContain("The job records the installing shell's PATH");
+      expect(refusal).not.toContain('interval (');
+    }
+  );
+
   itOnPosixHost('rolls back a newly written plist when launchd rejects installation', async () => {
     const directory = await scratchDirectory();
     const { runCommand } = recorder(() => true);
@@ -251,6 +280,143 @@ describe('launchd', () => {
       );
       expect(unloaded.commands.map(command => command[1])).toEqual(['print']);
       expect(await exists(path)).toBe(false);
+    }
+  );
+});
+
+/**
+ * A Homebrew-style install: a versioned file and the stable link that points at it. An
+ * upgrade installs the next version, repoints the link and deletes the old version.
+ */
+async function versionedInstall(): Promise<{
+  root: string;
+  link: string;
+  versioned: string;
+  upgrade: () => Promise<void>;
+}> {
+  const root = await realpath(await scratchDirectory());
+  const install = async (version: string): Promise<string> => {
+    const directory = join(root, 'Cellar', 'archon', version, 'bin');
+    await mkdir(directory, { recursive: true });
+    const file = join(directory, 'archon');
+    await writeFile(file, `#!/bin/sh\necho ${version}\n`, { mode: 0o755 });
+    return file;
+  };
+  const versioned = await install('1.0');
+  const link = join(root, 'bin', 'archon');
+  await mkdir(dirname(link));
+  await symlink(versioned, link);
+  return {
+    root,
+    link,
+    versioned,
+    upgrade: async () => {
+      const next = await install('2.0');
+      await rm(link);
+      await symlink(next, link);
+      await rm(join(root, 'Cellar', 'archon', '1.0'), { recursive: true });
+    },
+  };
+}
+
+describe('an installed job across an upgrade', () => {
+  const darwinAt = (directory: string) => ({
+    platform: 'darwin' as const,
+    uid: 501,
+    launchAgentsDirectory: directory,
+    runCommand: recorder().runCommand,
+  });
+
+  /** Installs a job whose argv is `programArguments`, then inspects it by its target alone. */
+  async function installed(programArguments: [string, ...string[]]) {
+    const directory = await scratchDirectory();
+    const archonHome = await scratchDirectory();
+    await installNativeSchedule(config({ archonHome, programArguments }), darwinAt(directory));
+    // Inspect with another interval and executable than the installed job's, so status can
+    // only report what the installed files hold.
+    const now = config({
+      archonHome,
+      programArguments: ['/now/archon', 'workflow', 'wake'],
+      schedule: { intervalSeconds: 999, runAtLoad: false },
+    });
+    return () => inspectNativeSchedule(now, darwinAt(directory));
+  }
+
+  itOnPosixHost(
+    'a job installed from the versioned file names the link, which still runs after the upgrade',
+    async () => {
+      const { link, versioned, upgrade } = await versionedInstall();
+      const inspect = await installed([
+        ...scheduledCliProgramArguments(versioned),
+        'workflow',
+        'wake',
+      ]);
+      expect(await inspect()).toMatchObject({
+        intervalSeconds: 37,
+        executable: link,
+        executableMissing: false,
+      });
+      await upgrade();
+      expect(await inspect()).toMatchObject({ executable: link, executableMissing: false });
+      await access(link, constants.X_OK);
+    }
+  );
+
+  itOnPosixHost(
+    'flags a job that names the versioned file once the upgrade deletes it',
+    async () => {
+      const { versioned, upgrade } = await versionedInstall();
+      const inspect = await installed([versioned, 'workflow', 'wake']);
+
+      expect(await inspect()).toMatchObject({
+        intervalSeconds: 37,
+        executable: versioned,
+        executableMissing: false,
+      });
+      await upgrade();
+      expect(await inspect()).toMatchObject({ executable: versioned, executableMissing: true });
+    }
+  );
+
+  // The CLI booted as cli.ts boots it (its shebang runs `bun --no-env-file`), started by this
+  // Bun's resolved path, installs the wake job through its real configuration. However the
+  // launch's PATH reads (a service PATH without the link, a cwd .env naming PATH that the boot
+  // leaves to the inherited value, a home .env replacing it), the job records the same
+  // executable, then the absolute entry script. On a host whose bun is a Homebrew link, that
+  // executable is the link.
+  itOnPosixHost.each([
+    ['the inherited PATH', {}],
+    ['a service PATH', { PATH: '/usr/bin:/bin' }],
+    ['a cwd .env naming PATH', { cwdEnv: 'PATH=/elsewhere\n' }],
+    ['a home .env replacing PATH', { homeEnv: 'PATH=/usr/bin:/bin\n' }],
+  ])(
+    'a source install started with %s records the stable bun and its entry script',
+    async (_, launch: { PATH?: string; cwdEnv?: string; homeEnv?: string }) => {
+      const cwd = await scratchDirectory();
+      const archonHome = await scratchDirectory();
+      if (launch.cwdEnv) await writeFile(join(cwd, '.env'), launch.cwdEnv);
+      if (launch.homeEnv) await writeFile(join(archonHome, '.env'), launch.homeEnv);
+      const agents = await scratchDirectory();
+      const fixture = resolve(import.meta.dir, 'fixtures', 'install-wake-schedule.ts');
+      const child = Bun.spawnSync(
+        [await realpath(process.execPath), '--no-env-file', fixture, agents],
+        {
+          cwd,
+          env: { ...process.env, ARCHON_HOME: archonHome, PATH: launch.PATH ?? process.env.PATH },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      );
+      expect(child.exitCode, child.stderr.toString()).toBe(0);
+      const recorded = readMacosLaunchAgent(await readFile(child.stdout.toString().trim(), 'utf8'));
+      expect(recorded?.programArguments).toEqual([
+        stableExecutable(process.execPath),
+        fixture,
+        'workflow',
+        'wake',
+        '--watch',
+        '--json',
+      ]);
     }
   );
 });
@@ -319,7 +485,10 @@ describe('systemd user timer', () => {
   itOnPosixHost('installs, reports and removes exactly the two owned units', async () => {
     const units = await scratchDirectory();
     const archonHome = await scratchDirectory();
-    const job = config({ archonHome });
+    // The job's executable is a file this test owns, so whether it exists is the test's.
+    const executable = join(archonHome, 'archon');
+    await writeFile(executable, '#!/bin/sh\n', { mode: 0o755 });
+    const job = config({ archonHome, programArguments: [executable, 'trigger', 'fire'] });
     const inactive = { value: false };
     const { commands, runCommand } = recorder(
       command => command[2] === 'is-active' && inactive.value
@@ -348,14 +517,19 @@ describe('systemd user timer', () => {
       registered: true,
       log,
       lastRunAt: null,
+      intervalSeconds: 37,
+      executable,
+      executableMissing: false,
     });
     await writeFile(log, 'ran\n');
     const ranAt = new Date('2026-11-18T08:00:00.000Z');
     await utimes(log, ranAt, ranAt);
     inactive.value = true;
+    await rm(executable);
     expect(await inspectNativeSchedule(job, linux)).toMatchObject({
       registered: false,
       lastRunAt: ranAt.toISOString(),
+      executableMissing: true,
     });
 
     commands.length = 0;
@@ -385,7 +559,7 @@ describe('systemd user timer', () => {
       expect(failure).toBeInstanceOf(NativeScheduleUnsupportedError);
       expect((failure as Error).message).toContain('systemctl --user is not reachable');
       expect((failure as Error).message).toContain(
-        `cd '/Users/example/Project <one>' && ARCHON_HOME='${units}' PATH='/Users/example/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin' '/opt/archon' 'it'\\''s'`
+        `cd '/Users/example/Project <one>' && ARCHON_HOME=${shellWord(units, 'linux')} PATH=/Users/example/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin /opt/archon 'it'\\''s'`
       );
       expect(commands).toHaveLength(1);
       expect(await readdir(units)).toEqual([]);
@@ -649,6 +823,77 @@ describe('reading installed jobs back', () => {
     expect(await installedScheduleInterval({ id: 'source-refresh', archonHome }, win32)).toBe(300);
   });
 
+  /** Installs a keyed job and reads back its key and PATH; another definition gets another key. */
+  async function keyedRoundTrip(
+    archonHome: string,
+    scheduler: Parameters<typeof installNativeSchedule>[1],
+    keyed: (intervalSeconds: number) => Parameters<typeof installNativeSchedule>[0]
+  ): Promise<void> {
+    const target = { id: 'source-refresh', archonHome };
+    const { key } = scheduledJob(keyed(300), scheduler?.platform);
+    expect(key).toStartWith(`${LABEL}:`);
+    await installNativeSchedule(keyed(300), scheduler);
+    // Identical definitions render identical files: installing again changes nothing.
+    await installNativeSchedule(keyed(300), scheduler);
+    expect(await installedScheduleKey(target, scheduler)).toBe(key);
+    expect(await listNativeSchedules(archonHome, scheduler)).toEqual([
+      expect.objectContaining({ key, path: keyed(300).path }),
+    ]);
+    await replaceNativeSchedule(target, keyed(600), scheduler);
+    const replaced = await installedScheduleKey(target, scheduler);
+    expect(replaced).toBe(scheduledJob(keyed(600), scheduler?.platform).key);
+    expect(replaced).not.toBe(key);
+  }
+
+  itOnPosixHost.each([
+    [
+      'launchd',
+      (directory: string) => ({
+        platform: 'darwin' as const,
+        uid: 501,
+        launchAgentsDirectory: directory,
+      }),
+    ],
+    [
+      'systemd',
+      (directory: string) => ({ platform: 'linux' as const, systemdUserDirectory: directory }),
+    ],
+  ] as const)(
+    "%s renders a keyed job's launch key into its environment and reads it back with its PATH",
+    async (_, options) => {
+      const root = await scratchDirectory();
+      const archonHome = join(root, 'home');
+      const scheduler = { ...options(join(root, 'jobs')), runCommand: recorder().runCommand };
+      await keyedRoundTrip(archonHome, scheduler, intervalSeconds =>
+        config({ archonHome, keyed: true, schedule: { intervalSeconds, runAtLoad: false } })
+      );
+      // An unkeyed job carries none.
+      expect(scheduledJob(config()).key).toBeUndefined();
+      expect(renderMacosLaunchAgent(scheduledJob(config()))).not.toContain(SCHEDULE_KEY_ENV);
+      expect(renderSystemdUnits(scheduledJob(config())).service).not.toContain(SCHEDULE_KEY_ENV);
+    }
+  );
+
+  it("Task Scheduler renders a keyed job's launch key into its wrapper and reads it back", async () => {
+    const archonHome = await scratchDirectory();
+    const win32 = {
+      platform: 'win32' as const,
+      windowsUserId: 'me',
+      runCommand: recorder().runCommand,
+    };
+    await keyedRoundTrip(archonHome, win32, intervalSeconds =>
+      config({
+        archonHome,
+        keyed: true,
+        programArguments: ['C:\\archon\\archon.exe', 'workflow', 'wake', '--watch'],
+        workingDirectory: 'C:\\Users\\me',
+        path: 'C:\\Windows\\System32',
+        schedule: { intervalSeconds, runAtLoad: false },
+      })
+    );
+    expect(renderTaskWrapper(scheduledJob(config(), 'win32'))).not.toContain(SCHEDULE_KEY_ENV);
+  });
+
   itOnPosixHost(
     'replace puts the old job back when the scheduler fails after removing it',
     async () => {
@@ -701,7 +946,7 @@ describe('a host with no supported scheduler', () => {
     expect(failure).toBeInstanceOf(NativeScheduleUnsupportedError);
     expect((failure as Error).message).toContain('every 37 seconds');
     expect((failure as Error).message).toContain(
-      "'/opt/archon/bin/archon' 'trigger' 'fire' '--config' '/tmp/a&b.json'"
+      "/opt/archon/bin/archon trigger fire --config '/tmp/a&b.json'"
     );
     await expect(inspectNativeSchedule(config(), { platform: 'freebsd' })).rejects.toBeInstanceOf(
       NativeScheduleUnsupportedError
@@ -735,7 +980,8 @@ describe('workflow wake native schedule', () => {
         '--watch',
         '--json',
       ]);
-      expect(generated.programArguments[0]).toBe(process.execPath);
+      // The executable by the link that outlives an upgrade, when there is one.
+      expect(generated.programArguments[0]).toBe(stableExecutable());
       expect(generated.programArguments[1]).toBe(resolve(process.argv[1]));
       expect(generated.workingDirectory).toBe(archonHomeIdentity(generated.archonHome));
       expect(generated.path).toBe(process.env.PATH ?? '');
@@ -756,9 +1002,16 @@ describe('workflow wake native schedule', () => {
         'print',
         `gui/501/com.archon.trigger.${originalId}`,
       ]);
-      await expect(installNativeSchedule(workflowWakeScheduleConfig(10), runtime)).rejects.toThrow(
-        /different configuration.*PATH.*archon workflow wake schedule remove.*install it again/
+      // Only the interval changed: the refusal names it, and blames neither PATH nor ARCHON_HOME.
+      const refusal = await installNativeSchedule(workflowWakeScheduleConfig(10), runtime).then(
+        () => '',
+        (error: unknown) => (error as Error).message
       );
+      expect(refusal).toMatch(
+        /different configuration.*It differs in interval \(installed: \d+s; this install: 10s\)\..*archon workflow wake schedule remove.*install it again/
+      );
+      expect(refusal).not.toContain('PATH');
+      expect(refusal).not.toContain('ARCHON_HOME');
       expect(await removeNativeSchedule(generated, runtime)).toBe(true);
       expect(commands.at(-1)).toEqual(['/bin/launchctl', 'bootout', 'gui/501', installed.path]);
       expect(await removeNativeSchedule(generated, runtime)).toBe(false);
@@ -847,12 +1100,12 @@ describe('isolation cleanup native schedule', () => {
       runCommand: recorder().runCommand,
     };
     const installed = await installNativeSchedule(generated(alias), runtime);
-    // The job records ARCHON_HOME as spelled at install, not the home's real path.
+    // The job records the ARCHON_HOME it is given, not the home's real path: a symlink stays.
     expect(await readFile(join(units, `${scheduleLabel(id)}.service`), 'utf8')).toContain(
       `Environment="ARCHON_HOME=${alias}"`
     );
     const files = await readdir(units);
-    // So another spelling is a different job: refused, naming the installed spelling and the
+    // So the symlink's target is a different job: refused, naming the installed home and the
     // commands that replace it, and never a second job.
     // Another interval as well: the timer file differs before the service that records the
     // home, and the refusal still names the installed home.
@@ -860,9 +1113,7 @@ describe('isolation cleanup native schedule', () => {
       () => '',
       (error: unknown) => (error as Error).message
     );
-    expect(refusal).toContain(
-      `It was installed with ARCHON_HOME ${alias}; this install would record ${archonHome}.`
-    );
+    expect(refusal).toContain(`ARCHON_HOME (installed: ${alias}; this install: ${archonHome})`);
     expect([...refusal.matchAll(/\(`([^`]+)`\)/g)].map(match => match[1])).toEqual([
       'archon isolation cleanup schedule remove',
       'archon isolation cleanup schedule install --interval 7200',

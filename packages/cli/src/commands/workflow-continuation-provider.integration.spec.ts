@@ -54,17 +54,21 @@ describe('workflow continuation provider registration', () => {
       ].join('\n')
     );
 
+    expect(runCli(['project', 'add', '--path', repo, '--name', 'scoped'], archonHome).status).toBe(
+      0
+    );
+    // Followed to its end, so the run has failed when this returns.
     const first = runCli(
-      ['workflow', 'run', 'provider-scoped', '--cwd', repo, '--no-worktree'],
+      ['workflow', 'run', '--workflow', 'provider-scoped', '--project', 'scoped', '--no-worktree'],
       archonHome
     );
-    // `run` registers providers today, so this half must genuinely execute the node and
-    // fail there. Asserting only a non-zero status would also accept the workflow never
+    // The start's executor registers providers, so this half must genuinely execute the node
+    // and fail there. Asserting only a non-zero status would also accept the workflow never
     // loading, which would leave nothing for the resume below to be a regression test of.
     expect(first.output).toContain('boom');
     expect(first.status).not.toBe(0);
 
-    // No concurrent writer: the run above is a finished synchronous child.
+    // No concurrent writer: the followed run above has ended.
     const database = new Database(join(archonHome, 'archon.db'), { readonly: true });
     let run: { id: string; status: string } | null;
     try {
@@ -79,7 +83,12 @@ describe('workflow continuation provider registration', () => {
     if (run === null) throw new Error(`no run row was recorded:\n${first.output}`);
     expect(run.status).toBe('failed');
 
-    const resumed = runCli(['workflow', 'resume', run.id, '--cwd', repo], archonHome);
+    // The process `workflow resume --run` starts to continue the run, run in the foreground so
+    // its output is the continuation's own.
+    const resumed = runCli(
+      ['workflow', 'run', '--internal-resume-run', run.id, '--cwd', repo],
+      archonHome
+    );
 
     // With an empty registry the loader drops the workflow for an unknown provider, and the
     // continuation reports the captured source as missing the workflow entirely.

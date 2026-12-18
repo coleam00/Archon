@@ -1,10 +1,8 @@
 import type { DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
 import {
   isComposeFanOutNode,
-  isGateNode,
   isIncludeDirective,
   isLoopGroupNode,
-  isLoopNode,
   isWaitNode,
   isWorkflowNode,
 } from '../schemas';
@@ -53,16 +51,9 @@ export function collectComposedSuspensionPaths(
         visitTarget(candidate.include, candidate.id, 'include');
         continue;
       }
-      if (isGateNode(candidate)) {
-        found.push({ id: candidate.id, reason: 'approval gate' });
-      } else if (isWaitNode(candidate)) {
+      if (isWaitNode(candidate)) {
         found.push({ id: candidate.id, reason: 'durable wait' });
-      } else if (isLoopNode(candidate) && candidate.loop.interactive === true) {
-        found.push({ id: candidate.id, reason: 'interactive loop' });
       } else if (isLoopGroupNode(candidate)) {
-        if (candidate.loop_group.interactive === true) {
-          found.push({ id: candidate.id, reason: 'interactive loop group' });
-        }
         visitNodes(candidate.loop_group.nodes);
       }
 

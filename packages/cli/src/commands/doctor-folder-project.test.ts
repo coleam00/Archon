@@ -111,27 +111,20 @@ describe('checkFolderProject', () => {
 // configures, the same records a run resolves against.
 describe('checkFolderProject on the configured store', () => {
   let root: string;
-  let saved: { home?: string; appId?: string };
+  let saved: string | undefined;
 
   beforeEach(() => {
-    saved = { home: process.env.ARCHON_HOME, appId: process.env.GITHUB_APP_ID };
+    saved = process.env.ARCHON_HOME;
     root = mkdtempSync(join(tmpdir(), 'archon-doctor-store-'));
     const home = join(root, 'home');
     mkdirSync(home);
     writeFileSync(join(home, 'config.yaml'), 'store: files\n');
     process.env.ARCHON_HOME = home;
-    // An inherited per-user GitHub App setup makes the file store refuse to open.
-    delete process.env.GITHUB_APP_ID;
   });
 
   afterEach(async () => {
-    for (const [key, value] of [
-      ['ARCHON_HOME', saved.home],
-      ['GITHUB_APP_ID', saved.appId],
-    ] as const) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
+    if (saved === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = saved;
     await removeTempTree(root);
   });
 

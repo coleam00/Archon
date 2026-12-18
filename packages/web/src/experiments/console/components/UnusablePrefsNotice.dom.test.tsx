@@ -22,8 +22,12 @@ const reads: Record<string, () => unknown> = {
   '/api/config': () => ({ config: { assistant: 'claude', assistants: {} }, database: 'sqlite' }),
   '/api/providers': () => ({ providers: [{ id: 'claude', displayName: 'Claude' }] }),
   '/api/auth/me/ai-prefs': () => prefs,
-  '/api/auth/providers': () => ({ connections: [], agents: [] }),
-  '/api/providers/pi/models': () => ({ models: [] }),
+  '/api/auth/providers': () => ({
+    manage: false,
+    available: [],
+    subscriptionAvailable: [],
+    agents: [],
+  }),
 };
 
 globalThis.fetch = Object.assign(
@@ -43,7 +47,7 @@ globalThis.fetch = Object.assign(
 );
 
 function clearCache(): void {
-  for (const key of [K.config, K.providers, K.userAiPrefs, K.providerConnections, K.piModels]) {
+  for (const key of [K.config, K.providers, K.userAiPrefs, K.providerConnections]) {
     invalidate(key);
   }
 }

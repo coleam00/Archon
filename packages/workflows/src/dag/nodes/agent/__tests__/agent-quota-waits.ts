@@ -18,7 +18,7 @@ import {
   persistedEvents,
 } from '../../../test-utils';
 import { executeDagWorkflow } from '../../../../dag-executor';
-import { limitFailureProvider } from '../../../../node-record-reader';
+import { limitFailure, type LimitFailure } from '../../../../node-record-reader';
 import type { DagNode } from '../../../../schemas';
 import type { WorkflowConfig, WorkflowDeps } from '../../../../deps';
 import type { IWorkflowStore } from '../../../../store';
@@ -42,6 +42,7 @@ export function setupCreditExhaustionTests() {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -89,6 +90,7 @@ export function setupCreditExhaustionTests() {
     mockGetAgentProviderDag.mockReturnValue({
       sendQuery,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     });
@@ -135,19 +137,32 @@ export function setupCreditExhaustionTests() {
   };
 }
 
-/** The provider the usage-limit wait on `nodeId` waits for, read from the recorded failures. */
-function limitedProvider(
+/** What the usage-limit wait on `nodeId` waits for, read from the recorded failures. */
+function limitedOn(
   store: ReturnType<typeof createMockStore>,
   runId: string,
   nodeId: string
-): string | undefined {
+): LimitFailure | undefined {
   const failures = persistedEvents(store).flatMap(event =>
     event.event_type === 'node_failed'
       ? [{ step_name: event.step_name ?? null, data: event.data ?? {} }]
       : []
   );
-  return limitFailureProvider(new Map([[runId, failures]]), runId, nodeId);
+  return limitFailure(new Map([[runId, failures]]), runId, nodeId);
 }
+
+/** The stored credential preflight chose for claude, and the limit a node that spent it records. */
+const workSource = {
+  provider: 'claude',
+  vendor: 'anthropic',
+  source: 'archon',
+  name: 'work',
+  scope: 'install',
+} as const;
+const onWork: LimitFailure = {
+  provider: 'claude',
+  credential: { vendor: 'anthropic', source: 'archon', name: 'work' },
+};
 
 export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExhaustionTests>) {
   it.each([
@@ -163,6 +178,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
     mockGetAgentProviderDag.mockReturnValue({
       sendQuery,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     });
@@ -209,6 +225,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       mockGetAgentProviderDag.mockReturnValue({
         sendQuery,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       });
@@ -339,7 +356,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
               id: 'refine',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 3,
                 nodes: [{ id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'draft' } }],
               },
@@ -347,7 +364,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
           ] as DagNode[],
         },
         workflowRun: makeWorkflowRun('credit-wait-group-run'),
-        config: fixture.quotaConfig(),
+        config: { ...fixture.quotaConfig(), credentialSources: [workSource] },
       })
     );
 
@@ -357,10 +374,10 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       expect.objectContaining({ kind: 'quota', nodeId: 'refine', resumeAt: resetAt }),
       { kind: 'started', stepName: 'refine' }
     );
-    expect(limitedProvider(store, 'credit-wait-group-run', 'refine')).toBe('claude');
+    expect(limitedOn(store, 'credit-wait-group-run', 'refine')).toEqual(onWork);
   });
 
-  it('a nested loop group forwards the body provider of the limit it waits for', async () => {
+  it('a nested loop group forwards the body provider and credential of the limit it waits for', async () => {
     const resetAt = new Date(Date.now() + 10 * 60_000).toISOString();
     fixture.useQuery(fixture.quotaExhaustedQuery(resetAt));
     const store = createMockStore();
@@ -368,7 +385,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       ({
         id,
         kind: 'loop_group',
-        loop_group: { until: 'DONE', max_iterations: 2, nodes },
+        loop_group: { until_bash: 'false', max_iterations: 2, nodes },
       }) as DagNode;
 
     await executeDagWorkflow(
@@ -387,7 +404,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
           ],
         },
         workflowRun: makeWorkflowRun('credit-wait-nested-run'),
-        config: fixture.quotaConfig(),
+        config: { ...fixture.quotaConfig(), credentialSources: [workSource] },
       })
     );
 
@@ -396,7 +413,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       expect.objectContaining({ kind: 'quota', nodeId: 'outer', resumeAt: resetAt }),
       { kind: 'started', stepName: 'outer' }
     );
-    expect(limitedProvider(store, 'credit-wait-nested-run', 'outer')).toBe('claude');
+    expect(limitedOn(store, 'credit-wait-nested-run', 'outer')).toEqual(onWork);
   });
 
   it('waits when a loop-group body node failed reading the limited node output', async () => {
@@ -416,7 +433,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
               id: 'refine',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 3,
                 nodes: [
                   { id: 'prep', kind: 'exec', runtime: 'sh', script: 'echo ready' },

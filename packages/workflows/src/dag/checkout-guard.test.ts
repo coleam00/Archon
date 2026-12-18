@@ -109,6 +109,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -132,6 +133,102 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     expect(error).toContain('guarded');
     expect(error).toContain('mutates_checkout: false');
     expect(error).toContain('stray.txt');
+  });
+
+  describe('HEAD moving fails the node even with a clean tree (#7381)', () => {
+    const commit = 'git -c user.email=t@t -c user.name=t commit -q';
+    const gitOut = async (...args: string[]): Promise<string> =>
+      (await git.execFileAsync('git', args, { cwd: testDir })).stdout.trim();
+    const expectRunFailed = (deps: ReturnType<typeof createMockDeps>): void => {
+      expect(deps.store.failWorkflowRun).toHaveBeenCalled();
+      expect(deps.store.completeWorkflowRun).not.toHaveBeenCalled();
+    };
+
+    it('an empty commit fails and names both commits', async () => {
+      await initRepo(testDir);
+      const before = await gitOut('rev-parse', 'HEAD');
+      const deps = await runBashNode(`${commit} --allow-empty -m x`, true);
+      const after = await gitOut('rev-parse', 'HEAD');
+      const error = nodeFailedError(deps, 'guarded');
+      expect(error).toContain('moved HEAD from');
+      expect(error).toContain(before);
+      expect(error).toContain(after);
+      expect(error).not.toContain('working tree');
+      expectRunFailed(deps);
+    });
+
+    it('committing a new file fails', async () => {
+      await initRepo(testDir);
+      const deps = await runBashNode(`echo c > c.txt && git add c.txt && ${commit} -m c`, true);
+      expect(nodeFailedError(deps, 'guarded')).toContain('moved HEAD from');
+      expectRunFailed(deps);
+    });
+
+    it('switching branch at the same commit fails and names both branches', async () => {
+      await initRepo(testDir);
+      const initial = await gitOut('symbolic-ref', '--short', 'HEAD');
+      const head = await gitOut('rev-parse', 'HEAD');
+      const deps = await runBashNode('git switch -q -c other', true);
+      expect(nodeFailedError(deps, 'guarded')).toBe(
+        `Node \`guarded\` declared \`mutates_checkout: false\` but moved HEAD from ${initial} at ${head} to other at ${head}`
+      );
+      expectRunFailed(deps);
+    });
+
+    it('paths and HEAD come from the checkout at cwd, not an inherited GIT_DIR', async () => {
+      await initRepo(testDir);
+      const other = join(testDir, 'other');
+      await mkdir(other);
+      await git.execFileAsync('git', ['init', '-q', '-b', 'elsewhere'], { cwd: other });
+      await writeFile(join(other, 'b-only'), '');
+      const inherited = { GIT_DIR: process.env.GIT_DIR, GIT_WORK_TREE: process.env.GIT_WORK_TREE };
+      process.env.GIT_DIR = join(other, '.git');
+      process.env.GIT_WORK_TREE = other;
+      try {
+        const before = await snapshotGuardedNode(
+          { cwd: testDir, guardedScratchCleanup: true },
+          { id: 'reader', kind: 'exec', runtime: 'sh', script: 'true', mutates_checkout: false },
+          []
+        );
+        expect(before?.head?.branch).not.toBe('refs/heads/elsewhere');
+        expect([...(before?.paths?.keys() ?? [])]).toEqual(['other/']);
+      } finally {
+        for (const [key, value] of Object.entries(inherited)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    });
+
+    it('a commit still fails when the status is too large to read', async () => {
+      await initRepo(testDir);
+      const execFile = git.execFileAsync;
+      const exec = spyOn(git, 'execFileAsync').mockImplementation(async (cmd, args, options) => {
+        if (cmd === 'git' && args[0] === 'status') {
+          throw new git.GitFailure('unclassified', 'stdout maxBuffer length exceeded');
+        }
+        return execFile(cmd, args, options);
+      });
+      try {
+        const deps = await runBashNode(`${commit} --allow-empty -m x`, true);
+        expect(nodeFailedError(deps, 'guarded')).toContain('moved HEAD from');
+        expectRunFailed(deps);
+      } finally {
+        exec.mockRestore();
+      }
+    });
+
+    it('detaching HEAD fails', async () => {
+      await initRepo(testDir);
+      const deps = await runBashNode('git checkout -q --detach', true);
+      expect(nodeFailedError(deps, 'guarded')).toContain('to detached HEAD at');
+    });
+
+    it('the first commit in an empty repository fails', async () => {
+      await git.execFileAsync('git', ['init', '-q'], { cwd: testDir });
+      const deps = await runBashNode(`${commit} --allow-empty -m first`, true);
+      expect(nodeFailedError(deps, 'guarded')).toContain('at no commit to');
+    });
   });
 
   it('detects a same-size edit to an already-dirty tracked file', async () => {
@@ -327,7 +424,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
   });
 
   it.each(['before', 'after'])(
-    'skips the assertion when the %s status exceeds the subprocess output buffer',
+    'skips the path comparison when the %s status exceeds the subprocess output buffer',
     async phase => {
       await initRepo(testDir);
       const execFile = git.execFileAsync;
@@ -347,7 +444,8 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       });
       try {
         const deps = await runBashNode('touch stray.txt', true);
-        expect(statusCalls).toBe(phase === 'before' ? 1 : 2);
+        // HEAD was still read on both sides, so the status is read after the node either way.
+        expect(statusCalls).toBe(2);
         expect(await readFile(join(testDir, 'stray.txt'), 'utf8')).toBe('');
         expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
         expect(deps.store.createWorkflowEvent).toHaveBeenCalledWith(
@@ -638,8 +736,6 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
   });
 
   describe('scratch cleanup when the run holds its worktree alone (#6750)', () => {
-    const commitNew = 'git add c.txt && git -c user.email=t@t -c user.name=t commit -qm c';
-
     const run = async (
       nodes: Parameters<typeof dagOptions>[0]['workflow']['nodes']
     ): Promise<ReturnType<typeof createMockDeps>> => {
@@ -831,12 +927,6 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         'existing.txt',
         ['existing.txt'],
       ],
-      [
-        'a commit made by the node beside a new file',
-        `echo c > c.txt && ${commitNew} && touch stray.txt`,
-        'stray.txt',
-        ['stray.txt'],
-      ],
     ])('%s fails exactly as before and moves nothing', async (_, script, named, kept) => {
       await writeFile(join(testDir, 'tracked.txt'), 'clean');
       await initRepo(testDir);
@@ -846,6 +936,20 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         `Node \`guarded\` declared \`mutates_checkout: false\` but modified the working tree: ${named}`
       );
       for (const path of kept) expect(existsSync(join(testDir, path))).toBe(true);
+      expect(warnings(deps)).toEqual([]);
+    });
+
+    it('a commit beside a new file keeps the file and fails on the moved HEAD', async () => {
+      await initRepo(testDir);
+      const deps = await run([
+        guarded(
+          'echo c > c.txt && git add c.txt && git -c user.email=t@t -c user.name=t commit -qm c && touch stray.txt'
+        ),
+      ]);
+      expect(nodeFailedError(deps, 'guarded')).toMatch(
+        /but moved HEAD from .+, and modified the working tree: stray\.txt$/
+      );
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
       expect(warnings(deps)).toEqual([]);
     });
 

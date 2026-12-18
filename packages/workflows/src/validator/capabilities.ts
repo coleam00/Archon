@@ -10,35 +10,34 @@ import {
   type ScopedCapability,
   ignoredFieldsMessage,
   ignoredNodeFields,
+  scopedCapabilityField,
   scopedCapabilityMismatchMessage,
   unsupportedScopedCapabilities,
 } from '../dag/provider-resolution';
 import { readComposedMeta, readWorkflowScopedFields } from '../compiled-command';
 import { findSimilar } from '../utils/fuzzy-match';
+import { spendCeilingCapabilityProblem } from '../run-budget';
 import type { NodeInvocation, NodeValidation, ResourceValidation } from './context';
 import type { ValidationIssue } from './types';
 
 type ProviderCapabilities = NonNullable<NodeValidation['capabilities']>;
 
-const SCOPED_CAPABILITY_HINT: Record<ScopedCapability, (provider: string) => string> = {
+/**
+ * A hint only where the remedy is not the one `scopedCapabilityMismatchMessage` already
+ * gives: `mcp:` and a required `skills:` entry can be declared optional, a Codex skill is
+ * invoked with `$skill-name`, and a node's spend cap can move to the run's
+ * `budget.max_spend_usd`. Every other axis repeats that message, which already names the
+ * field and the capability.
+ */
+const SCOPED_CAPABILITY_HINT: Partial<Record<ScopedCapability, (provider: string) => string>> = {
   mcp: () =>
     'Remove the mcp field, declare it optional (optional: true), or switch to a provider whose mcp capability is true',
   skills: provider =>
     provider === 'codex'
       ? 'Remove the skills field and invoke an installed Codex skill explicitly in the command or prompt with $skill-name'
       : 'Remove the required skills, declare them optional ({ name, optional: true }), or switch to a provider whose skills capability is true',
-  plugins: () =>
-    'Remove the plugins field or switch to a provider whose plugins capability is true',
-  nativeTools: () =>
-    'Remove the tools field or switch to a provider whose nativeTools capability is true',
-};
-
-/** The node field a scoped capability is named by. */
-const SCOPED_CAPABILITY_FIELD: Record<ScopedCapability, string> = {
-  mcp: 'mcp',
-  skills: 'skills',
-  plugins: 'plugins',
-  nativeTools: 'tools',
+  costControl: () =>
+    'Remove maxBudgetUsd or switch to a provider whose costControl capability is true; for a run-wide ceiling use budget.max_spend_usd on a provider that reports cost',
 };
 
 /** Where to change an ignored field, by where the node got it. */
@@ -95,14 +94,30 @@ export function validateProviderCapabilities(
   const { issues } = validation;
   const nodeId = invocation.node.id;
   for (const capability of unsupportedScopedCapabilities(invocation.node, capabilities)) {
+    const hint = SCOPED_CAPABILITY_HINT[capability]?.(invocation.provider);
     issues.push({
       level: 'error',
       nodeId,
-      field: SCOPED_CAPABILITY_FIELD[capability],
-      hint: SCOPED_CAPABILITY_HINT[capability](invocation.provider),
+      field: scopedCapabilityField(capability),
+      ...(hint !== undefined ? { hint } : {}),
       message: scopedCapabilityMismatchMessage([
         { nodeId, provider: invocation.provider, capabilities: [capability] },
       ]),
+    });
+  }
+  const spendProblem = spendCeilingCapabilityProblem(
+    validation.budget,
+    node.id,
+    invocation.provider,
+    capabilities
+  );
+  if (spendProblem !== undefined) {
+    issues.push({
+      level: 'error',
+      nodeId: node.id,
+      field: 'budget',
+      message: spendProblem,
+      hint: 'Run the node on a provider whose costReporting capability is true, or drop budget.max_spend_usd and keep budget.max_work_units',
     });
   }
   const session = sessionCapabilityProblem(

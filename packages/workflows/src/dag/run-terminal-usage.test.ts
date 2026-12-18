@@ -40,7 +40,13 @@ import {
   readTranscript,
 } from './test-utils';
 import { executeDagWorkflow } from '../dag-executor';
-import type { DagNode, AgentNode, NodeOutput, WorkflowRun } from '../schemas';
+import {
+  dagNodeSchema,
+  type DagNode,
+  type AgentNode,
+  type NodeOutput,
+  type WorkflowRun,
+} from '../schemas';
 import type { IWorkflowStore, PersistedNodeOutput } from '../store';
 import type { RunEnd, WorkflowDeps } from '../deps';
 import type { LinkedRunEndedStart, SourceReceiptAcceptance } from '../schemas/resource-start';
@@ -67,6 +73,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -182,7 +189,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
               id: 'grp',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 2,
                 fresh_context: false,
                 nodes: [
@@ -430,12 +437,12 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
                   id: 'grp',
                   kind: 'loop_group',
                   loop_group: {
-                    until: 'DONE',
-                    ...(exit === 'completion error'
-                      ? { until_bash: 'test -n "$skipped.output"' }
-                      : exit === 'until-bash cancel'
-                        ? { until_bash: 'true' }
-                        : {}),
+                    until_bash:
+                      exit === 'completion error'
+                        ? 'test -n "$skipped.output"'
+                        : exit === 'until-bash cancel'
+                          ? 'true'
+                          : 'false',
                     max_iterations: 4,
                     fresh_context: false,
                     nodes: [
@@ -638,7 +645,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     ]);
   });
 
-  it('records usage accumulated before an approval gate PAUSES the run', async () => {
+  it('records usage accumulated before an attention wait PAUSES the run', async () => {
     // A paused run may never resume (an operator can abandon it, cancelling it without
     // running it again), so the pause is its only chance to record what it spent.
     mockSendQueryDag.mockImplementation(async function* () {
@@ -653,7 +660,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
 
     const store = createMockStore();
     let paused = false;
-    store.pauseWorkflowRun = mock(() => {
+    store.pauseWorkflowRunForWait = mock(() => {
       paused = true;
       return Promise.resolve();
     });
@@ -671,22 +678,18 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
           name: 'usage-on-pause',
           nodes: [
             { id: 'analyze', kind: 'agent', source: { kind: 'inline', prompt: 'Analyze.' } },
-            {
+            dagNodeSchema.parse({
               id: 'review',
-              kind: 'gate',
-              message: 'Ship it?',
-              decisions: [{ id: 'approve' }, { id: 'reject' }],
-              captureResponse: false,
-              decisionsAuthored: false,
+              wait: { attention: 'Ship it?', form: 'approval' },
               depends_on: ['analyze'],
-            },
+            }),
           ],
         },
         workflowRun: makeWorkflowRun(),
       })
     );
 
-    expect(store.pauseWorkflowRun).toHaveBeenCalled();
+    expect(store.pauseWorkflowRunForWait).toHaveBeenCalled();
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
     expect(runUsageWrites(store)).toEqual([
       { total_cost_usd: 0.04, total_tokens_in: 60, total_tokens_out: 6 },
@@ -1562,58 +1565,6 @@ describe('executeDagWorkflow -- run budget (#2814)', () => {
     expect(runUsageWrites(counted).some(write => 'total_cost_usd' in write)).toBe(false);
   });
 
-  it('admits an approval rework attempt like any other attempt', async () => {
-    providerCosts(0.1);
-    const store = createMockStore();
-    store.getDagResumeSnapshot.mockImplementation(async () => ({
-      completedNodeOutputs: new Map(),
-      fanOutSnapshots: new Map(),
-      failedNodes: new Map(),
-      unresolvedNodeStarts: new Set(),
-      costUsd: 0.1,
-      budget: { workUnits: 1, spendUsd: 0.1 },
-    }));
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: {
-          name: 'rework',
-          budget: { max_work_units: 1 },
-          nodes: [
-            {
-              id: 'review',
-              kind: 'gate',
-              message: 'Approve?',
-              decisions: [
-                { id: 'approve' },
-                { id: 'reject', rework: { prompt: 'Fix: $REJECTION_REASON', maxAttempts: 3 } },
-              ],
-              captureResponse: false,
-              decisionsAuthored: false,
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('rework-run', {
-          metadata: {
-            approval: {
-              type: 'approval',
-              nodeId: 'review',
-              message: 'Approve?',
-              onRejectPrompt: 'Fix: $REJECTION_REASON',
-              onRejectMaxAttempts: 3,
-            },
-            rejection_reason: 'wrong',
-            rejection_count: 1,
-          },
-        }),
-      })
-    );
-    expect(mockSendQueryDag).not.toHaveBeenCalled();
-    expect(exitReason(store)).toBe('budget_refused');
-    expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
-  });
-
   it('charges an attempt once on resume when its failure is recorded twice', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
       yield {
@@ -1784,6 +1735,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
       asks?: boolean;
       workflowRun?: WorkflowRun;
       asksCheckout?: WorkflowDeps['asksCheckout'];
+      nodes?: DagNode[];
     } = {}
   ): Promise<void> => {
     await executeDagWorkflow(
@@ -1793,7 +1745,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
         cwd: testDir,
         workflow: {
           name: 'leaves-asks',
-          nodes: [resultNode],
+          nodes: options.nodes ?? [resultNode],
           returns: 'decide',
           ...(options.asks === false ? {} : { result: { asks: 'asks' } }),
         },
@@ -2060,6 +2012,31 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
       read: [],
       recorded: undefined,
     });
+  });
+
+  it('opens no ask when the run fails after its returns node ran', async () => {
+    mockStructuredResult({ summary: 'done', asks: [anAsk] });
+    const store = createMockStore();
+    const later: DagNode = {
+      id: 'later',
+      kind: 'exec',
+      runtime: 'sh',
+      script: 'exit 1',
+      depends_on: ['decide'],
+    };
+    // On an item, so the run is one whose asks would be opened if it completed.
+    await run(store, {
+      nodes: [resultNode, later],
+      workflowRun: makeWorkflowRun('asks-run', { item_id: 'item-1' }),
+    });
+    const completedNodes = store.createWorkflowEvent.mock.calls
+      .map(([event]) => event)
+      .filter(event => event.event_type === 'node_completed')
+      .map(event => event.step_name);
+    expect(completedNodes).toEqual(['decide']);
+    // Asks are opened only from the completing write, so a run never completed opens none.
+    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
   });
 
   it('fails the run naming the field when an ask does not hold together, and opens none', async () => {

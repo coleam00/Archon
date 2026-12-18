@@ -16,6 +16,7 @@ import { kindedPackBinding, type PackBinding, runEndedOutcomes } from './schemas
 import type { WorkflowWithSource } from './schemas/workflow';
 import { packDirectory, type WorkflowSourceRoots } from './workflow-source';
 import { readScopePacks } from './workflow-discovery/pack-layout';
+import { liveFiles } from './workflow-discovery/files';
 
 /**
  * A pack's bindings and the names they may name, both from the copy that declares the
@@ -71,7 +72,7 @@ async function readPackManifest(
  */
 export async function rootPackDirs(root: string): Promise<{ dir: string; key?: string }[]> {
   const [workflowFolder] = archonPaths.getWorkflowFolderSearchPaths();
-  const { packs } = await readScopePacks(join(root, workflowFolder));
+  const { packs } = await readScopePacks(liveFiles, join(root, workflowFolder));
   return [{ dir: root }, ...packs.map(pack => ({ dir: pack.path, key: pack.name }))];
 }
 

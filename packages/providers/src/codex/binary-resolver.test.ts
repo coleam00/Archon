@@ -5,7 +5,7 @@
  * with BUNDLED_IS_BINARY=true, which conflicts with other test files.
  */
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { describe, test, expect, mock, beforeEach, afterAll, spyOn } from 'bun:test';
 import { createMockLogger } from '../test/mocks/logger';
@@ -13,17 +13,26 @@ import { ClassifiedProviderError } from '../shared/failure';
 
 const mockLogger = createMockLogger();
 
-// Mock @archon/paths with BUNDLED_IS_BINARY = true (binary mode)
+// The real home resolution, captured before the mock replaces the module.
+const { getArchonHome } = await import('@archon/paths');
+
+// Mock @archon/paths with BUNDLED_IS_BINARY = true (binary mode). The home resolves for real
+// against the env each test sets, so the vendor tier is tested through getArchonHome.
 mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
   BUNDLED_IS_BINARY: true,
-  getArchonHome: mock(() => '/tmp/test-archon-home'),
+  getArchonHome,
 }));
 
 import * as resolver from './binary-resolver';
 
 const CODEX_BINARY_NAME = process.platform === 'win32' ? 'codex.exe' : 'codex';
-const VENDOR_BINARY_PATH = join('/tmp/test-archon-home', 'vendor', 'codex', CODEX_BINARY_NAME);
+const VENDOR_BINARY_PATH = join(
+  resolve('/tmp/test-archon-home'),
+  'vendor',
+  'codex',
+  CODEX_BINARY_NAME
+);
 const FIRST_AUTODETECT_PATH =
   process.platform === 'win32'
     ? process.env.APPDATA
@@ -42,10 +51,13 @@ async function rejectionMessage(promise: Promise<unknown>): Promise<string> {
 
 describe('resolveCodexBinaryPath (binary mode)', () => {
   const originalEnv = process.env.CODEX_BIN_PATH;
+  const originalHome = process.env.ARCHON_HOME;
   let pathKindSpy: ReturnType<typeof spyOn> | undefined;
 
   beforeEach(() => {
     delete process.env.CODEX_BIN_PATH;
+    process.env.ARCHON_HOME = '/tmp/test-archon-home';
+    process.env.ARCHON_INSTALL_HOME = '';
     pathKindSpy?.mockRestore();
     pathKindSpy = undefined;
   });
@@ -56,6 +68,8 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
     } else {
       delete process.env.CODEX_BIN_PATH;
     }
+    process.env.ARCHON_HOME = originalHome;
+    process.env.ARCHON_INSTALL_HOME = '';
     pathKindSpy?.mockRestore();
   });
 
@@ -128,6 +142,20 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
   test('the vendor directory wins over autodetect', async () => {
     pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
       path === VENDOR_BINARY_PATH || path === FIRST_AUTODETECT_PATH ? 'file' : 'missing'
+    );
+    expect(await resolver.resolveCodexBinaryWithSource()).toEqual({
+      path: VENDOR_BINARY_PATH,
+      source: 'vendor',
+    });
+  });
+
+  // A Codex provider process serving an agent node has ARCHON_HOME blank and the install's
+  // home carried in ARCHON_INSTALL_HOME: its vendor binary must still resolve there.
+  test("finds the vendor binary under the install's home carried for an agent node", async () => {
+    process.env.ARCHON_HOME = '';
+    process.env.ARCHON_INSTALL_HOME = '/tmp/test-archon-home';
+    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
+      path === VENDOR_BINARY_PATH ? 'file' : 'missing'
     );
     expect(await resolver.resolveCodexBinaryWithSource()).toEqual({
       path: VENDOR_BINARY_PATH,

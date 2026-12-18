@@ -97,8 +97,12 @@ async function fixture() {
   registerBuiltinProviders();
   setPlatformPolicies([]);
   const scheduled: string[][] = [];
+  // While set, the scheduler answers that it has loaded no job (launchd print, schtasks /Query).
+  const scheduler = { unloaded: false };
   const runCommand: NativeScheduleOptions['runCommand'] = async (executable, args) => {
     scheduled.push([executable, ...args]);
+    if (scheduler.unloaded && (args[0] === 'print' || args[0] === '/Query'))
+      throw new Error('not loaded');
   };
   // A job is validated by its scheduler's path rules, so the scheduler must be one whose
   // rules accept the host paths this fixture writes: Task Scheduler on Windows, launchd elsewhere.
@@ -144,6 +148,7 @@ async function fixture() {
         path: '/usr/bin:/bin',
         schedule: { intervalSeconds: 1800, runAtLoad: false },
         output: 'log',
+        keyed: false,
         removeCommand: `archon trigger schedule remove ${flag} ${path}`,
         installCommand: `archon trigger schedule install ${flag} ${path}`,
       },
@@ -182,6 +187,7 @@ async function fixture() {
     installTimer,
     check,
     scheduled,
+    scheduler,
     schedules,
     timerPrefix,
     removeByHand,
@@ -690,6 +696,37 @@ test('names the observing sources nothing watches with the fix, and the watcher 
   expect((await check()).observing).toMatchObject({ sources: observed, unwatched: false });
 });
 
+test('advises reinstalling an installed wake job the scheduler has not loaded at its own interval', async () => {
+  const { root, check, scheduler, schedules } = await fixture();
+  const plugin = join(root, 'source.mjs');
+  await writeFile(
+    plugin,
+    'export default () => ({ receive: async () => ({ kind: "ignored" }), observe: async () => ({ events: [] }) });\n'
+  );
+  const sources = join(root, 'sources.json');
+  await writeFile(
+    sources,
+    JSON.stringify({
+      version: 1,
+      sources: [
+        { sourceInstanceId: 'github', module: plugin, config: {}, observe: { everySeconds: 60 } },
+      ],
+    })
+  );
+  process.env.ARCHON_WEBHOOK_SOURCES = sources;
+  await installNativeSchedule(workflowWakeScheduleConfig(120), schedules);
+  scheduler.unloaded = true;
+
+  // A bare install would render another definition than the installed one, which install refuses.
+  expect((await check()).observing).toMatchObject({
+    watcher: { installed: true, registered: false },
+    unwatched: true,
+    fix: expect.stringContaining(
+      'Run archon workflow wake schedule remove, then archon workflow wake schedule install --interval 120.'
+    ),
+  });
+});
+
 test('sees the wake watcher, and removes it, under another spelling of the home', async () => {
   const { root, archonHome, check, schedules } = await fixture();
   const plugin = join(root, 'source.mjs');
@@ -725,13 +762,14 @@ test('sees the wake watcher, and removes it, under another spelling of the home'
   });
 
   process.env.ARCHON_HOME = `${archonHome}${sep}`;
-  // The job records ARCHON_HOME as spelled: another spelling is refused, never a second job.
+  // The job records the resolved home: the symlink it was installed under and the home it
+  // points at are two paths, so the second is refused, never a second job.
   const installed = await jobs();
   const refusal = await installNativeSchedule(workflowWakeScheduleConfig(120), schedules).then(
     () => '',
     (error: unknown) => (error as Error).message
   );
-  expect(refusal).toContain(`It was installed with ARCHON_HOME ${alias};`);
+  expect(refusal).toContain(`ARCHON_HOME (installed: ${alias};`);
   expect(commandsIn(refusal)).toEqual([
     'archon workflow wake schedule remove',
     'archon workflow wake schedule install --interval 120',
@@ -890,23 +928,23 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       expect(plist).toContain('<key>RunAtLoad</key>\n    <false/>');
     }
 
-    // The job records ARCHON_HOME as spelled, so another spelling is refused, never added,
-    // naming the spelling it was installed with and the commands that replace it.
-    for (const spelling of [archonHome, alias]) {
-      process.env.ARCHON_HOME = spelling;
-      const refusal = await schedule('install').then(
-        () => '',
-        (error: unknown) => (error as Error).message
-      );
-      expect(refusal).toContain(
-        `It was installed with ARCHON_HOME ${archonHome}${sep}; this install would record ${spelling}.`
-      );
-      expect(commandsIn(refusal).map(argumentsOf)).toEqual([
-        ['trigger', 'schedule', 'remove', '--config', path],
-        ['trigger', 'schedule', 'install', '--config', path],
-      ]);
-      expect(await timerFiles()).toEqual(installed);
-    }
+    // The job records the resolved home, so the plain spelling is the same job, and a
+    // symlink, which resolves to another path, is refused, never added, naming the home it
+    // was installed with and the commands that replace it.
+    process.env.ARCHON_HOME = archonHome;
+    await schedule('install');
+    expect(await timerFiles()).toEqual(installed);
+    process.env.ARCHON_HOME = alias;
+    const refusal = await schedule('install').then(
+      () => '',
+      (error: unknown) => (error as Error).message
+    );
+    expect(refusal).toContain(`ARCHON_HOME (installed: ${archonHome}; this install: ${alias})`);
+    expect(commandsIn(refusal).map(argumentsOf)).toEqual([
+      ['trigger', 'schedule', 'remove', '--config', path],
+      ['trigger', 'schedule', 'install', '--config', path],
+    ]);
+    expect(await timerFiles()).toEqual(installed);
   });
 
   // A job an earlier release installed spells the binding file `--config`; `fire` also
@@ -971,6 +1009,7 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
         path: '/usr/bin:/bin',
         schedule: { intervalSeconds: 1800, runAtLoad: false },
         output: 'log',
+        keyed: false,
         removeCommand: 'unused',
         installCommand: 'unused',
       },

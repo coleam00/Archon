@@ -2,7 +2,7 @@
  * Draft-start links: rerun a run, adopt one with a decision note, or start a fresh
  * draft with only a message. Each link carries only the state its kind of start owns.
  */
-import type { Run } from '../primitives/run';
+import { projectPath, type Run } from '../primitives/run';
 
 const RERUN = 'rerun';
 const WORKFLOW = 'workflow';
@@ -25,7 +25,7 @@ export function rerunPath(
   if (run.userMessage !== '') params.set(MESSAGE, run.userMessage);
   for (const [name, value] of Object.entries(run.suppliedInputs ?? {}))
     params.set(`${INPUT_PREFIX}${name}`, value);
-  return `/console/p/${run.projectId}?${params.toString()}`;
+  return `${projectPath(run.projectId)}?${params.toString()}`;
 }
 
 export function continuePath(
@@ -38,13 +38,13 @@ export function continuePath(
   });
   for (const [name, value] of Object.entries(run.suppliedInputs ?? {}))
     params.set(`${INPUT_PREFIX}${name}`, value);
-  return `/console/p/${run.projectId}?${params.toString()}`;
+  return `${projectPath(run.projectId)}?${params.toString()}`;
 }
 
 /** Opens the project's draft card with `message` filled and no workflow chosen. */
 export function startRunPath(projectId: string, message: string): string {
   const params = new URLSearchParams({ [RERUN]: '1', [MESSAGE]: message });
-  return `/console/p/${projectId}?${params.toString()}`;
+  return `${projectPath(projectId)}?${params.toString()}`;
 }
 
 /**

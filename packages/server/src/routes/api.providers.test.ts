@@ -1,4 +1,5 @@
 import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { clearRegistry, getRegistration, registerProvider } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -9,7 +10,9 @@ import {
   EFFORT_LADDER,
   type CredentialStatus,
   type IAgentProvider,
+  type ProviderModelCatalog,
 } from '@archon/provider-contract';
+import type { ProviderModelsRequest } from '@archon/core/services/provider-models';
 import { ConfigParseError, InvalidConfigError } from '@archon/core/config';
 import {
   makeDiscoverWorkflowsMock,
@@ -47,9 +50,9 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   toSafeConfig: (config: unknown) => config,
-  generateTitleForUser: mock(async () => {}),
+  generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   updateGlobalConfig: mockUpdateGlobalConfig,
   createLogger: () => ({
@@ -96,7 +99,7 @@ mock.module('@archon/paths', () => ({
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   isDocker: mock(() => false),
 }));
 
@@ -117,6 +120,8 @@ mock.module('@archon/git', () => ({
 }));
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mock(async () => null),
   listConversations: mock(async () => []),
   getOrCreateConversation: mock(async () => null),
@@ -145,10 +150,10 @@ mock.module('@archon/core/db/workflows', () => ({
   listDashboardRuns: makeListDashboardRunsMock(),
   getWorkflowRun: mock(async () => null),
   cancelWorkflowRun: mock(async () => {}),
-  getWorkflowRunByWorkerPlatformId: mock(async () => null),
   getRunningWorkflows: mock(async () => []),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -167,6 +172,25 @@ mock.module('@archon/core/db/env-vars', () => ({
 }));
 mock.module('@archon/core/utils/commands', () => ({
   findCommandFiles: mock(async () => []),
+}));
+// Read before mocking: a mock factory that spread the module would read the mock itself.
+const { installEnv } = await import('@archon/core/services/provider-models');
+const mockListProviderModels = mock(
+  async (_request: ProviderModelsRequest): Promise<ProviderModelCatalog> => ({
+    state: 'not_connected',
+  })
+);
+mock.module('@archon/core/services/provider-models', () => ({
+  installEnv,
+  listProviderModels: mockListProviderModels,
+}));
+const users = { ...(await import('@archon/core/db/users')) };
+mock.module('@archon/core/db/users', () => ({
+  ...users,
+  findOrCreateUserByPlatformIdentity: mock(async (_platform: string, id: string) => ({
+    id: `user-${id}`,
+    role: 'member',
+  })),
 }));
 
 // Bootstrap registry after mocks
@@ -327,17 +351,20 @@ describe('POST /api/providers/{id}/credential-check', () => {
     clearRegistry();
     registerProvider({
       ...claude,
-      factory: () =>
-        ({
-          checkCredential: async (request: CheckRequest) => {
-            requests.push(request);
-            return checkCredential(request);
-          },
-          sendQuery: () => {
-            throw new Error('a credential check starts no query');
-          },
-          getType: () => 'claude',
-        }) as unknown as IAgentProvider,
+      factory: (): IAgentProvider => ({
+        checkCredential: async request => {
+          requests.push(request);
+          return checkCredential(request);
+        },
+        listModels: () => {
+          throw new Error('a credential check lists no models');
+        },
+        sendQuery: () => {
+          throw new Error('a credential check starts no query');
+        },
+        getType: () => 'claude',
+        getCapabilities: () => claude.capabilities,
+      }),
     });
   });
 
@@ -395,6 +422,68 @@ describe('POST /api/providers/{id}/credential-check', () => {
     const res = await check('definitely-not-a-provider');
     expect(res.status).toBe(404);
     expect(requests).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tests: GET /api/providers/{id}/models
+// ---------------------------------------------------------------------------
+
+describe('GET /api/providers/{id}/models', () => {
+  let app: Hono;
+
+  beforeEach(() => {
+    app = makeApp();
+    mockListProviderModels.mockClear();
+  });
+
+  test("returns the provider's answer for the install scope", async () => {
+    const catalog: ProviderModelCatalog = {
+      state: 'models',
+      models: [{ id: 'opus', label: 'Opus', reasoningLevels: ['low', 'high'] }],
+    };
+    mockListProviderModels.mockResolvedValueOnce(catalog);
+    const res = await app.request('/api/providers/claude/models?scope=install');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(catalog);
+    expect(mockListProviderModels.mock.calls[0]?.[0]).toMatchObject({
+      providerId: 'claude',
+      scope: 'install',
+    });
+  });
+
+  test("the user scope lists the install's chosen credentials without a web identity", async () => {
+    mockListProviderModels.mockResolvedValueOnce({ state: 'failed', reason: 'key revoked' });
+    const res = await app.request('/api/providers/codex/models?scope=user');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ state: 'failed', reason: 'key revoked' });
+    const request = mockListProviderModels.mock.calls[0]?.[0];
+    expect(request).toMatchObject({ providerId: 'codex', scope: 'user' });
+    expect(request).not.toHaveProperty('userId');
+  });
+
+  test('an unknown provider is a 404 and a missing scope a 400; neither lists', async () => {
+    expect((await app.request('/api/providers/nope/models?scope=install')).status).toBe(404);
+    expect((await app.request('/api/providers/claude/models')).status).toBe(400);
+    expect(mockListProviderModels).not.toHaveBeenCalled();
+  });
+
+  test('the retired unscoped Pi route answers no catalog', async () => {
+    const res = await app.request('/api/providers/pi/models');
+    expect(res.status).not.toBe(200);
+    expect(mockListProviderModels).not.toHaveBeenCalled();
+  });
+
+  test('OpenAPI publishes the route with the discriminated catalog, and no Pi-only route', async () => {
+    const doc = (await (await app.request('/api/openapi.json')).json()) as {
+      paths: Record<string, unknown>;
+      components: { schemas: Record<string, { oneOf?: unknown[]; discriminator?: unknown }> };
+    };
+    expect(doc.paths['/api/providers/{id}/models']).toBeDefined();
+    expect(doc.paths['/api/providers/pi/models']).toBeUndefined();
+    expect(doc.components.schemas.ProviderModelCatalog?.oneOf).toHaveLength(4);
+    expect(doc.components.schemas.ProviderModel).toBeDefined();
+    expect(doc.components.schemas.ModelCatalogScope).toBeDefined();
   });
 });
 

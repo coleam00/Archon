@@ -60,6 +60,7 @@ async function fixture(update: boolean, renamed: boolean) {
     target,
     stagedReceipt,
     stagedBinary,
+    staged: [{ from: stagedBinary, to: target }],
     previousFiles: update ? [oldBinary] : [],
   };
 }
@@ -94,6 +95,26 @@ for (const update of [false, true]) {
     });
   }
 }
+
+test('a failed companion rename rolls back the executable published before it', async () => {
+  const data = await fixture(true, false);
+  const companion = join(data.root, 'photon.wasm');
+  const stagedCompanion = join(data.root, 'photon.wasm.partial');
+  await real.writeFile(companion, 'old companion');
+  await real.writeFile(stagedCompanion, 'new companion');
+  fail = (op, path) => op === 'rename' && path === stagedCompanion;
+  await expect(
+    publishPlugin({
+      ...data,
+      staged: [...data.staged, { from: stagedCompanion, to: companion }],
+      previousFiles: [data.target, companion],
+    })
+  ).rejects.toThrow('previous install restored');
+  expect(await Bun.file(data.receiptFile).text()).toBe('old receipt');
+  expect(await Bun.file(data.target).text()).toBe('old binary');
+  expect(await Bun.file(companion).text()).toBe('old companion');
+  expect((await real.readdir(data.root)).filter(isBackup)).toEqual([]);
+});
 
 test.each(['lstat', 'copyFile'])(
   '%s failure refuses publication before replacing installed files',

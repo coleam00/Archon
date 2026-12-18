@@ -91,8 +91,8 @@ Run workflows directly from your terminal without needing the server:
 │   - archon-investigate           Prove a root cause             │
 │   - archon-review                Parallel PR review             │
 │                                                                 │
-│ $ bun run cli workflow run archon-investigate "What does the    │
-│   orchestrator do?"                                             │
+│ $ bun run cli workflow run --workflow archon-investigate        │
+│   --project archon --message "What does the orchestrator do?"   │
 │                                                                 │
 │ 🔧 READ                                                         │
 │ Reading:                                                        │
@@ -144,10 +144,8 @@ Deterministic commands that don't involve AI:
 │ SLASH COMMANDS                                                  │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
-│ /clone https://github.com/user/repo    Clone a repository      │
+│ /setproject <name>                      Bind this conversation  │
 │ /status                                 Show current state      │
-│ /repos                                  List available repos    │
-│ /setcwd /path/to/dir                   Change working dir      │
 │ /reset                                  Clear AI session        │
 │ /help                                   Show all commands       │
 │                                                                 │
@@ -502,20 +500,19 @@ Each conversation gets its own isolated copy of the repo:
 │                                                                         │
 │   WHAT YOU WANT                     WHAT TO SAY (Platform/CLI)          │
 │                                                                         │
-│   Run workflow locally              bun run cli workflow run <name>     │
+│   Run workflow locally              bun run cli workflow run --workflow │
+│                                     <name> --project <project>          │
 │   List CLI workflows                bun run cli workflow list           │
 │   Fix a GitHub issue                "@archon fix this issue"            │
 │   Review a PR                       "@archon review this PR"            │
 │   Ask a question                    "What does handleMessage do?"       │
 │   Resolve conflicts                 "@archon resolve the conflicts"     │
 │   See current state                 "/status"                           │
-│   Clone a repo                      "/clone https://github.com/u/r"     │
-│   Switch repos                      "/repos" then pick one              │
+│   Switch projects                   "/setproject <name>"                │
 │   List available workflows          "/workflow list"                    │
 │   Reload workflow definitions       "/workflow reload"                  │
-│   Approve paused workflow           "/workflow approve <id> [comment]"  │
-│   Reject paused workflow           "/workflow reject <id> [reason]"   │
-│   Cancel stuck workflow             "/workflow cancel"                  │
+│   Answer paused workflow            archon workflow answer --ref <ref>  │
+│   Cancel stuck workflow             archon workflow cancel --run <id>   │
 │   Start fresh                       "/reset"                            │
 │   Get help                          "/help"                             │
 │                                                                         │

@@ -13,7 +13,7 @@ How-to guides for building and running AI coding workflows with Archon.
 
 ## Workflow Authoring
 
-- [Build your first workflow](/getting-started/first-workflow/) — Build, validate, dry-run and test a workflow with an approval gate
+- [Build your first workflow](/getting-started/first-workflow/) — Build, validate, dry-run and test a workflow with an approval wait
 - [Workflow language](/reference/workflow-language/) — Every workflow field, node type and engine behavior
 - [Authoring Commands](/guides/authoring-commands/) — Write prompt templates that serve as building blocks for workflow nodes
 - [Metrics](/guides/metrics/) — Return counts and judged scores from nodes and read them across runs with `archon metrics`
@@ -28,6 +28,8 @@ How-to guides for building and running AI coding workflows with Archon.
 
 - [Workflow Triggers](/guides/workflow-triggers/) — Start workflows from schedules and verified GitHub events
 - [Proactive Workflows](/guides/proactive-workflows/) — Let a cheap agent decide whether an event matters, then keep a person on the loop before the run acts
+- [Work attention from an MCP client](/guides/mcp-connector/) — Connect Claude Code, Codex or claude.ai to `/mcp` and work an install's attention with an operator token
+- [The attention skill as files](/guides/attention-skill-files/) — Export the `archon-attention` skill for ChatGPT or Codex plugins, Grok and Hermes Agent
 
 ## Node Features
 

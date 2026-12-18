@@ -53,18 +53,11 @@ describe('applyWorkflowRunConfigLayer', () => {
     expect(base.tiers?.large).toBeUndefined();
   });
 
-  it('drops the deprecated quota keys a persisted run config still carries', () => {
-    const resolved = applyWorkflowRunConfigLayer(baseConfig(), {
-      workflows: { quotaFallbackDelayMs: 60_000, quotaMaxAttempts: 4, quotaDeadlineMs: 1 },
-    });
-    expect(resolved.workflows).toEqual({ autoResumeOnQuotaReset: true });
-  });
-
   it('rejects a partial quota layer when the lower config omitted required defaults', () => {
     const base = { ...baseConfig(), workflows: undefined };
-    expect(() => applyWorkflowRunConfigLayer(base, { workflows: { quotaMaxAttempts: 2 } })).toThrow(
-      'missing quota policy defaults'
-    );
+    expect(() =>
+      applyWorkflowRunConfigLayer(base, { workflows: { toolCallAttentionMs: 2 } })
+    ).toThrow('missing quota policy defaults');
   });
 });
 

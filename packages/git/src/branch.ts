@@ -1,3 +1,6 @@
+import { lstat } from 'fs/promises';
+import { join } from 'path';
+import { isMissingPathError } from '@archon/paths/missing-path';
 import { GitFailure } from './errors';
 import { inspectRemoteDefaultBranch } from './remote-branches';
 import { createLogger } from '@archon/paths';
@@ -90,17 +93,44 @@ export async function getUniqueCommitCount(
   }
 }
 
+/** The work removing a checkout would discard, by what shows it. */
+export type RemovalWork = 'none' | 'status' | 'flagged_file';
+
 /**
- * Removal must see untracked and submodule changes regardless of user status settings.
+ * What work removing the checkout would discard. Removal must see untracked and
+ * submodule changes regardless of user status settings, and edits to a file flagged
+ * skip-worktree or assume-unchanged, which a plain status and `git worktree remove`
+ * without `--force` both miss. A submodule alone does not count: without `--force`, Git
+ * itself refuses to remove a worktree holding an initialized one.
+ * A present flagged file wins over status changes: a refusal that names only the visible
+ * changes would let an operator force the removal and lose the hidden edits with them.
  * Unlike `hasUncommittedChanges`, command failures propagate instead of becoming dirty evidence.
  * Strict: every untracked file is work, `worktree.copyFiles` copies included. Only merged
  * cleanup, which has ruled out an open PR, may let untouched copies go
  * (`readUncommittedWork` in `copy-record.ts`).
  */
-export async function hasUncommittedChangesStrict(
-  workingPath: RepoPath | WorktreePath
-): Promise<boolean> {
-  return (await readRemovalStatus(workingPath)).length > 0;
+export async function readRemovalWork(workingPath: RepoPath | WorktreePath): Promise<RemovalWork> {
+  const status = await readRemovalStatus(workingPath);
+  if ((await readIndexHiding(workingPath)).flaggedFile) return 'flagged_file';
+  return status.length > 0 ? 'status' : 'none';
+}
+
+/**
+ * Why removal keeps a checkout holding `work`, worded as a predicate of "the worktree".
+ * The one wording every refusal for kept work uses; the flagged-file text says how to find
+ * the hidden edits and that forcing the removal discards them.
+ */
+export function removalWorkReason(work: Exclude<RemovalWork, 'none'>): string {
+  switch (work) {
+    case 'status':
+      return 'has uncommitted changes';
+    case 'flagged_file':
+      return (
+        'has a file flagged skip-worktree or assume-unchanged, whose edits git status does not show; ' +
+        'list flagged files with git ls-files -v (an S or a lowercase letter marks one) and preserve ' +
+        'them first, because forcing the removal discards those edits'
+      );
+  }
 }
 
 /** The `git status --porcelain=v1 -z` output removal judges a checkout by. */
@@ -121,29 +151,55 @@ export async function readRemovalStatus(workingPath: RepoPath | WorktreePath): P
   return stdout;
 }
 
+/** What the index can hide from a plain status. */
+export interface IndexHiding {
+  /** A gitlink (mode 160000): its contents are invisible to the parent's status. */
+  submodule: boolean;
+  /** A skip-worktree or assume-unchanged entry whose path exists in the checkout. */
+  flaggedFile: boolean;
+}
+
 /**
- * Whether the checkout's index holds what a plain status cannot see: a submodule, or a
- * skip-worktree or assume-unchanged flag that can hide edits.
+ * Read what the checkout's index hides from a plain status, from its
+ * `ls-files -v --stage -z` records: `<flag> <mode> <sha> <stage>\t<path>`. Skip-worktree
+ * is the flag `S`, assume-unchanged a lowercase flag letter. A flagged entry counts only
+ * when its path exists: a sparse checkout marks every file outside its cone skip-worktree
+ * with nothing on disk, and an absent file holds nothing removal could discard.
  */
-export async function hasIndexHidingChanges(
-  workingPath: RepoPath | WorktreePath
-): Promise<boolean> {
+export async function readIndexHiding(workingPath: RepoPath | WorktreePath): Promise<IndexHiding> {
   const { stdout } = await execFileAsync(
     'git',
     ['-C', workingPath, 'ls-files', '-v', '--stage', '-z'],
     // Enough for a large checkout's full index listing: tens of MB at worst.
     { timeout: 5 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 }
   );
-  return stdout.split('\0').some(isUnsafeIndexEntry);
+  const hiding: IndexHiding = { submodule: false, flaggedFile: false };
+  for (const record of stdout.split('\0')) {
+    if (record.length === 0) continue;
+    if (record.startsWith('160000 ', 2)) hiding.submodule = true;
+    // Sequential, stopping at the first present file: a sparse monorepo can list tens of
+    // thousands of absent `S` entries.
+    if (!hiding.flaggedFile && /^[Sa-z] /.test(record)) {
+      hiding.flaggedFile = await pathExists(
+        join(workingPath, record.slice(record.indexOf('\t') + 1))
+      );
+    }
+  }
+  return hiding;
 }
 
-/**
- * Whether one `ls-files -v --stage -z` record can hide changes from a plain
- * status: a submodule (mode `160000`), skip-worktree (`S`), or an assume-unchanged
- * flag (a lowercase flag letter). The mode begins after the flag and a space.
- */
-function isUnsafeIndexEntry(entry: string): boolean {
-  return entry.startsWith('160000 ', 2) || entry.startsWith('S ') || /^[a-z] /.test(entry);
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    // ENOTDIR: the path runs through a regular file, so nothing exists at it. A sparse
+    // checkout can hold an ignored file at the name of a directory it excluded.
+    if (isMissingPathError(error) || (error as NodeJS.ErrnoException).code === 'ENOTDIR') {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /**

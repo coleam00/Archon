@@ -16,7 +16,7 @@ import { stageAskOptions, stageAskOptionsSchema } from './schemas/ask-option';
 import { z } from 'zod';
 import { declaredItemFate, declaredOutcome, outcomeValues } from './completed-outcome';
 import type { PackBinding } from './schemas/pack-bindings';
-import { kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
+import { asksSettledOptions, kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
 import { resolvedBodyNodes } from './graph-plan';
 import { fanOutBlocks, packGraphNodeSchema, stageNodes } from './pack-graph-nodes';
 import { isLoopGroupNode } from './schemas/node-guards';
@@ -248,19 +248,15 @@ export const packGraphSchema = z.object({
    */
   groups: z.array(packGroupSchema),
   /**
-   * How much runs at once: each resource the pack's registered arrows start work on, with
-   * the stages they start there. `declared` is the capacity those files name, null when
-   * none does. `limit` is the capacity the slot recorded at its last start, which is what
-   * admission applies, null for a slot nothing has started on. `held` is how many runs that have
-   * not ended hold a slot now.
+   * How much runs at once: each resource the pack's registered arrows start work on, its
+   * stages, and the capacity those files name (`declared`, null when none does). The limit
+   * admission applies, its holders and its queue are `capacity list`'s (`GET /api/capacity/list`).
    */
   capacity: z.array(
     z.object({
       resource: z.string(),
       stages: z.array(z.string()),
       declared: z.number().int().nullable(),
-      limit: z.number().int().nullable(),
-      held: z.number().int(),
     })
   ),
   /** The pack's declared settings with this project's values, in declaration order. */
@@ -587,10 +583,8 @@ function declaredArrows(input: GraphInput): DeclaredArrow[] {
     if (kinded.kind === 'asks_settled') {
       const stage = stageName(kinded.binding.asks_settled.workflow);
       const to = stageName(kinded.binding.workflow);
-      const { settled, option } = kinded.binding.asks_settled;
-      const options =
-        option === undefined ? [undefined] : typeof option === 'string' ? [option] : option;
-      return options.map(value => ({
+      const { settled } = kinded.binding.asks_settled;
+      return asksSettledOptions(kinded.binding.asks_settled).map(value => ({
         binding: { binding: id, problems: [...problems] },
         from: { stage, settled, ...(value === undefined ? {} : { option: value }) },
         to,

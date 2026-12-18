@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -9,6 +9,25 @@ import * as bundledBuild from '../packages/paths/src/bundled-build';
 import { MAINTAINED_PROVIDER_IDS } from '../packages/provider-contract/src/registration';
 
 const repoRoot = join(import.meta.dir, '..');
+/**
+ * The operator operations' declarations: plain data the CLI parses, routes and helps from at
+ * startup, joined here from one file per resource under `OPERATOR_DECLARATION_FAMILIES`. With
+ * `OPERATION_NAMES`, the only core modules CLI startup may load; the operations'
+ * implementations load only when one is selected.
+ */
+const OPERATOR_DECLARATIONS = 'packages/core/src/operations/operator-declarations.ts';
+const OPERATOR_DECLARATION_FAMILIES = 'packages/core/src/operations/operator-declarations/';
+/** How an operation is named: the declarations derive their names through it, at load. */
+const OPERATION_NAMES = 'packages/core/src/operations/operation-names.ts';
+function isDeclarationModule(input: string | undefined): boolean {
+  return (
+    input === OPERATOR_DECLARATIONS ||
+    input === OPERATION_NAMES ||
+    (input?.startsWith(OPERATOR_DECLARATION_FAMILIES) ?? false)
+  );
+}
+/** The operator table, which joins each declaration to its implementation. */
+const OPERATOR_TABLE = 'packages/core/src/operations/operator-operations.ts';
 const CLI_ENTRY = join(repoRoot, 'packages/cli/src/cli.ts');
 const SERVER_ENTRY = join(repoRoot, 'packages/server/src/bin.ts');
 const HOST_PROVIDERS = /packages[/\\]core[/\\]src[/\\]providers[/\\]register-host-providers\.ts$/;
@@ -197,14 +216,91 @@ const DEFINITION_FREE_ENTRIES = [
   'packages/core/src/workflows/sql-host.ts',
 ];
 
+/**
+ * Invocations that select no operation: the help forms, an option error, and an unrelated
+ * two-word command. Routing them reads declarations only, so none loads an implementation.
+ */
+const NO_OPERATION_INVOCATIONS = [
+  ['--help'],
+  ['help', 'workflow'],
+  ['workflow', '--help'],
+  ['version', '--json=oops'],
+  ['trigger', 'list'],
+];
+
+/** Records every core module a process evaluates, written to PROBE_OUT on exit. */
+const MODULE_LOAD_PROBE = `
+import { plugin } from 'bun';
+import { writeFileSync } from 'node:fs';
+const loaded = [];
+plugin({
+  name: 'module-load-probe',
+  setup(build) {
+    build.onLoad({ filter: /packages[/\\\\]core[/\\\\]src[/\\\\].*\\.ts$/ }, async args => {
+      loaded.push(args.path);
+      return { contents: await Bun.file(args.path).text(), loader: 'ts' };
+    });
+  },
+});
+process.on('exit', () => writeFileSync(process.env.PROBE_OUT, JSON.stringify(loaded)));
+`;
+
+/**
+ * Run the CLI for each invocation that selects no operation and assert, at runtime, that it
+ * loads neither the operator table nor any module the table imports beside the
+ * declarations. The static graph cannot see this: the table is reached by a dynamic import.
+ */
+async function assertNoOperationLoads(tableMetafile: BuildMetafile): Promise<void> {
+  const table = Object.entries(tableMetafile.inputs).find(
+    ([input]) => repositoryInput(input) === OPERATOR_TABLE
+  )?.[1];
+  assert.ok(table, `${OPERATOR_TABLE} is missing from its build graph`);
+  const implementations = new Set([
+    OPERATOR_TABLE,
+    ...table.imports
+      .map(imported => repositoryInput(imported.path))
+      .filter(
+        (input): input is string =>
+          input !== undefined && input.startsWith('packages/') && !isDeclarationModule(input)
+      ),
+  ]);
+  const scratch = mkdtempSync(join(tmpdir(), 'archon-cli-module-loads-'));
+  try {
+    const probe = join(scratch, 'probe.ts');
+    writeFileSync(probe, MODULE_LOAD_PROBE);
+    for (const [index, argv] of NO_OPERATION_INVOCATIONS.entries()) {
+      // A trace path of its own, absent before the spawn: no invocation can read another's trace.
+      const out = join(scratch, `loaded-${index}.json`);
+      const result = spawnSync(process.execPath, ['--preload', probe, CLI_ENTRY, ...argv], {
+        cwd: scratch,
+        // A scratch home, and no inherited Archon or GitHub configuration.
+        env: { PATH: process.env.PATH, HOME: scratch, ARCHON_HOME: scratch, PROBE_OUT: out },
+        encoding: 'utf8',
+        timeout: 60000,
+      });
+      const command = `archon ${argv.join(' ')}`;
+      // The exit status is not asserted: `version --json=oops` exits 1 by design, and
+      // `process.exit` still runs the probe's exit handler, so that trace is the whole run. A
+      // spawn error, a timeout or other signal, or a child that wrote no trace leaves none.
+      if (result.error || result.signal || !existsSync(out)) {
+        throw new Error(
+          `${command} was not observed (status ${result.status}, signal ${result.signal}):\n${result.stderr}`,
+          { cause: result.error }
+        );
+      }
+      const loaded = (JSON.parse(readFileSync(out, 'utf8')) as string[])
+        .map(repositoryInput)
+        .filter((input): input is string => input !== undefined && implementations.has(input));
+      assert.deepEqual(loaded, [], `${command} loads an operator operation's implementation`);
+    }
+  } finally {
+    await removeTempTree(scratch);
+  }
+}
+
 const buildDir = mkdtempSync(join(tmpdir(), 'archon-cli-import-graph-'));
 try {
   const metafile = buildImportGraph(CLI_ENTRY, join(buildDir, 'cli'));
-  // Isolate the handoff graph: shared CLI chunks can contain unrelated inputs.
-  const handoffMetafile = buildImportGraph(
-    join(repoRoot, 'packages/core/src/config/run-config-handoff.ts'),
-    join(buildDir, 'handoff')
-  );
   const entry = Object.entries(metafile.outputs).find(([, output]) =>
     output.entryPoint?.replaceAll('\\', '/').endsWith('packages/cli/src/cli.ts')
   )?.[0];
@@ -215,6 +311,7 @@ try {
     .filter(
       (input): input is string =>
         input !== undefined &&
+        !isDeclarationModule(input) &&
         (input.startsWith('packages/cli/src/commands/') ||
           input.startsWith('packages/core/src/') ||
           input.startsWith('packages/git/src/') ||
@@ -222,34 +319,21 @@ try {
           input.startsWith('packages/workflows/src/'))
     );
   assert.deepEqual(forbidden, [], 'CLI startup imports heavyweight implementation');
-  const internalInputs = Object.keys(handoffMetafile.inputs)
-    .map(repositoryInput)
-    .filter((input): input is string => input !== undefined)
-    .sort();
-  assert.deepEqual(internalInputs, [
-    'packages/core/src/config/run-config-handoff.ts',
-    'packages/core/src/utils/token-crypto.ts',
-    'packages/paths/src/archon-paths.ts',
-    'packages/paths/src/bundled-build.ts',
-    'packages/paths/src/canonical-path.ts',
-    'packages/paths/src/credential-redaction.ts',
-    'packages/paths/src/git-remote.ts',
-    'packages/paths/src/home-input-keys.ts',
-    'packages/paths/src/home-paths.ts',
-    'packages/paths/src/log-error-serializer.ts',
-    'packages/paths/src/logger.ts',
-    'packages/paths/src/markdown-discovery.ts',
-    'packages/paths/src/missing-path.ts',
-    'packages/paths/src/project-paths.ts',
-    'packages/paths/src/regexp.ts',
-    'packages/paths/src/run-paths.ts',
-    'packages/paths/src/source-tree-paths.ts',
-    'packages/provider-contract/src/effort.ts',
-    'packages/workflows/src/schemas/durable-wait.ts',
-    'packages/workflows/src/schemas/effort.ts',
-    'packages/workflows/src/schemas/model-binding.ts',
-    'packages/workflows/src/schemas/run-config.ts',
-  ]);
+  // The declarations stay plain data: they import nothing that runs.
+  const declarationsMetafile = buildImportGraph(
+    join(repoRoot, OPERATOR_DECLARATIONS),
+    join(buildDir, 'declarations')
+  );
+  assert.deepEqual(
+    Object.keys(declarationsMetafile.inputs).filter(
+      input => !isDeclarationModule(repositoryInput(input))
+    ),
+    [],
+    'The operator declarations import code; CLI startup would load it'
+  );
+  await assertNoOperationLoads(
+    buildImportGraph(join(repoRoot, OPERATOR_TABLE), join(buildDir, 'table'))
+  );
   const policyMetafile = buildImportGraph(
     join(repoRoot, 'packages/adapters/src/platform-policies.ts'),
     join(buildDir, 'platform-policies')
@@ -290,7 +374,7 @@ try {
       `A workflow command that reads no definition loads workflow discovery, the loader or Ajv: ${entryFile}`
     );
   }
-  console.log('CLI startup, detached handoff and definition-free command import boundaries pass.');
+  console.log('CLI startup and definition-free command import boundaries pass.');
   if (process.env.CI) {
     const cliForbidden = (input: string): boolean =>
       forbiddenBundleInput(input) || maintainedProviderInput(input);

@@ -16,7 +16,7 @@ import { runningBuildInsideWorkspaces } from '@archon/paths/source-tree-paths';
 import type { DbNotificationListener, IDatabase, SqlDialect, QueryResult } from './adapters/types';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
-import { DatabaseAbsentError } from './adapters/read-only';
+import { DatabaseAbsentError, DatabaseAlreadyOpenError } from './adapters/read-only';
 import { readSchemaVersion, type SchemaVersionInfo } from './schema-version';
 import { createLogger } from '@archon/paths';
 
@@ -79,7 +79,7 @@ function refuseCodeUnderWork(): void {
  */
 export function getDatabase({ readOnly = false }: { readOnly?: boolean } = {}): IDatabase {
   if (database) {
-    if (readOnly) throw new Error('The database is already open, so it cannot be opened read-only');
+    if (readOnly) throw new DatabaseAlreadyOpenError();
     return database;
   }
 

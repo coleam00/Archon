@@ -2,7 +2,7 @@
  * AI-powered conversation title generator
  *
  * Generates concise 3-6 word titles using the configured AI assistant. The caller
- * (`generateTitleForUser`) resolves the model, including TITLE_GENERATION_MODEL,
+ * (`generateTitle` in `title-credential.ts`) resolves the model, including TITLE_GENERATION_MODEL,
  * and credentials; this module only runs the turn and stores the title.
  * Designed to be fire-and-forget — never throws, all errors logged internally.
  */

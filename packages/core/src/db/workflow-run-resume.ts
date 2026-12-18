@@ -37,6 +37,7 @@ import {
   ResumeCheckoutReleasedError,
   ResumeOutcomeUnknownError,
   movedCheckoutRefusal,
+  type LiveUnknownOutcome,
   pauseCursorMatches,
   requireOwnerlessLease,
   resumeCursorMatches,
@@ -157,8 +158,8 @@ async function liveUnknownOutcomesOf(
   query: TransactionQuery,
   id: string,
   prior: PriorRunRow
-): Promise<string[]> {
-  // The rule's fold decodes each row's data once and skips one that is not JSON.
+): Promise<LiveUnknownOutcome[]> {
+  // The rule reads each row once (`readNodeRow`): a node whose latest row is unreadable is live.
   const params: unknown[] = [];
   const { rows } = await query<{ event_type: string; step_name: string | null; data: string }>(
     runEventsSql(
@@ -281,8 +282,7 @@ async function admitResume(
  * transaction as the clear, so the audit trail can never lose it. The stop reason
  * needs no such preservation: `failWorkflowRun` wrote the same category onto the
  * terminal `workflow_failed` event, which a resume never touches. The read,
- * the CAS and the event INSERT are one transaction (mirroring
- * resolveApprovalGate, #2146): the row is pinned by dialect.rowLock() so the
+ * the CAS and the event INSERT are one transaction (#2146): the row is pinned by dialect.rowLock() so the
  * value read is the value cleared, and the event is written ONLY by the
  * caller whose CAS matched — a losing concurrent resumer writes nothing.
  * Read-then-UPDATE rather than UPDATE…RETURNING because the SQLite adapter

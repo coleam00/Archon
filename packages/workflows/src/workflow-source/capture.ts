@@ -28,6 +28,7 @@ import { loadablePackFolder, sourcePackFiles } from './source-pack';
 import { getLog } from './log';
 import { packLookupGaps } from '../pack-files';
 import { readScopePacks } from '../workflow-discovery/pack-layout';
+import { liveFiles } from '../workflow-discovery/files';
 
 /**
  * Soft ceiling on a capture, in bytes. Exceeding it is NOT an error — a repo is
@@ -233,8 +234,10 @@ async function packGaps(
 ): Promise<Map<string, string>> {
   const [workflowFolder] = archonPaths.getWorkflowFolderSearchPaths();
   const roots = [
-    ...(await readScopePacks(join(sourceRoot, workflowFolder ?? ''))).packs.map(p => p.path),
-    ...(await readScopePacks(archonPaths.getHomeWorkflowsPath())).packs.map(p => p.path),
+    ...(await readScopePacks(liveFiles, join(sourceRoot, workflowFolder ?? ''))).packs.map(
+      p => p.path
+    ),
+    ...(await readScopePacks(liveFiles, archonPaths.getHomeWorkflowsPath())).packs.map(p => p.path),
   ];
   const sourcePack = await loadablePackFolder(sourceRoot);
   if (sourcePack !== null) roots.push(sourcePack.dir);

@@ -13,7 +13,7 @@ import type { DagNode } from './schemas';
 import { validationError } from './schema-test-utils';
 
 describe('loop iteration retry policy', () => {
-  const loop = { prompt: 'Work', until: 'DONE', max_iterations: 2, fresh_context: false };
+  const loop = { prompt: 'Work', until_bash: 'true', max_iterations: 2, fresh_context: false };
   test.each([
     { max_attempts: 1, delay_ms: 0 },
     { max_attempts: 5, delay_ms: 60000, on_error: 'transient' },
@@ -134,8 +134,9 @@ describe('dagNodeSchema — LoopNode AI-field survival', () => {
     // The conformance check: every AI field the loader could warn about, parsed on
     // a loop node and compared against the list that describes it. A field claimed
     // as supported but dropped is a silent no-op; a field claimed as ignored but
-    // carried is a warning the author did not need.
-    for (const field of [...BASH_NODE_AI_FIELDS, 'output_format']) {
+    // carried is a warning the author did not need. `agents` is in neither list: a
+    // loop naming it does not parse at all.
+    for (const field of [...BASH_NODE_AI_FIELDS, 'output_format'].filter(f => f !== 'agents')) {
       const value = SAMPLE_AI_FIELD_VALUES[field];
       expect(value, `no sample value declared for '${field}'`).toBeDefined();
       const node = parseLoopWith(field, value);
@@ -145,6 +146,21 @@ describe('dagNodeSchema — LoopNode AI-field survival', () => {
       );
       if (shouldSurvive) expect(node[field]).toEqual(value);
     }
+    expect(LOOP_NODE_AI_FIELDS).not.toContain('agents');
+  });
+
+  test('refuses agents: on a loop node, naming the field', () => {
+    // No provider starts the roles a loop declares, so the field is a load error rather
+    // than a warning: the loop would otherwise run without the role its author named.
+    const error = validationError(
+      dagNodeSchema.safeParse({
+        id: 'work',
+        loop: { prompt: 'go', until_bash: 'true', max_iterations: 1 },
+        agents: SAMPLE_AI_FIELD_VALUES.agents,
+      })
+    );
+    const issue = error.issues.find(i => i.path[0] === 'agents');
+    expect(issue?.message).toContain('is not supported on loop nodes');
   });
 });
 
@@ -153,7 +169,7 @@ describe('dagNodeSchema — loop_group', () => {
     const result = dagNodeSchema.parse({
       id: 'grp',
       loop_group: {
-        until: 'DONE',
+        until_bash: 'true',
         max_iterations: 5,
         fresh_context: false,
         nodes: [
@@ -172,7 +188,7 @@ describe('dagNodeSchema — loop_group', () => {
       dagNodeSchema.safeParse({
         id: 'grp',
         prompt: 'inline',
-        loop_group: { until: 'DONE', max_iterations: 3, nodes: [{ id: 'x', prompt: 'x' }] },
+        loop_group: { until_bash: 'true', max_iterations: 3, nodes: [{ id: 'x', prompt: 'x' }] },
       })
     );
     expect(error.issues[0].message).toContain('mutually exclusive');
@@ -183,8 +199,8 @@ describe('dagNodeSchema — loop_group', () => {
     const error = validationError(
       dagNodeSchema.safeParse({
         id: 'grp',
-        loop: { prompt: 'p', until: 'DONE', max_iterations: 3 },
-        loop_group: { until: 'DONE', max_iterations: 3, nodes: [{ id: 'x', prompt: 'x' }] },
+        loop: { prompt: 'p', until_bash: 'true', max_iterations: 3 },
+        loop_group: { until_bash: 'true', max_iterations: 3, nodes: [{ id: 'x', prompt: 'x' }] },
       })
     );
     expect(error.issues[0].message).toContain('mutually exclusive');
@@ -195,7 +211,7 @@ describe('dagNodeSchema — loop_group', () => {
       dagNodeSchema.safeParse({
         id: 'grp',
         retry: { max_attempts: 2, delay_ms: 1000 },
-        loop_group: { until: 'DONE', max_iterations: 3, nodes: [{ id: 'x', prompt: 'x' }] },
+        loop_group: { until_bash: 'true', max_iterations: 3, nodes: [{ id: 'x', prompt: 'x' }] },
       })
     );
     const retryIssue = error.issues.find(i => i.message.includes('retry'));
@@ -207,7 +223,7 @@ describe('dagNodeSchema — loop_group', () => {
     const error = validationError(
       dagNodeSchema.safeParse({
         id: 'grp',
-        loop_group: { until: 'DONE', max_iterations: 3, nodes: [] },
+        loop_group: { until_bash: 'true', max_iterations: 3, nodes: [] },
       })
     );
     expect(error.issues.some(i => i.message.includes('at least one node'))).toBe(true);
@@ -222,12 +238,12 @@ describe('dagNodeSchema — loop_group', () => {
     );
     const issue = error.issues.find(i => i.message.includes('completion channel'));
     expect(issue?.message).toBe(
-      "loop node requires a completion channel: set 'loop.until' (completion signal string) or 'loop.until_bash' (deterministic check, exit 0 = complete)"
+      "loop node requires a completion channel: set 'loop.until_bash' (deterministic check, exit 0 = complete)"
     );
-    expect(issue?.path).toEqual(['loop_group', 'until']);
+    expect(issue?.path).toEqual(['loop_group', 'until_bash']);
   });
 
-  test('loop_group accepts until_bash alone (no prose signal) — #2563', () => {
+  test('loop_group accepts until_bash alone — #2563', () => {
     const result = dagNodeSchema.parse({
       id: 'grp',
       loop_group: {
@@ -236,8 +252,7 @@ describe('dagNodeSchema — loop_group', () => {
         nodes: [{ id: 'x', bash: 'echo hi' }],
       },
     });
-    const grp = result as { loop_group?: { until?: string; until_bash?: string } };
-    expect(grp.loop_group?.until).toBeUndefined();
+    const grp = result as { loop_group?: { until_bash?: string } };
     expect(grp.loop_group?.until_bash).toBe('test -f ./done');
   });
 
@@ -245,13 +260,13 @@ describe('dagNodeSchema — loop_group', () => {
     const result = dagNodeSchema.parse({
       id: 'outer',
       loop_group: {
-        until: 'OUTER_DONE',
+        until_bash: 'true',
         max_iterations: 3,
         nodes: [
           {
             id: 'inner',
             loop_group: {
-              until: 'INNER_DONE',
+              until_bash: 'true',
               max_iterations: 2,
               nodes: [{ id: 'inner-work', prompt: 'work', depends_on: [] }],
             },
@@ -278,7 +293,6 @@ describe('loopGroupOutputNodes', () => {
     loopGroupOutputNodes(body(sink)).map(n => n.id);
 
   test('reads past a sink that asks a human to the work it depends on', () => {
-    expect(outputIds({ approval: { message: 'ok?' } })).toEqual(['work']);
     expect(outputIds({ wait: { attention: 'Check it.' } })).toEqual(['work']);
   });
 
@@ -289,7 +303,7 @@ describe('loopGroupOutputNodes', () => {
 });
 
 describe('dagNodeSchema — loop completion channel (#2563)', () => {
-  test('a loop declaring only until_bash parses, with no prose signal', () => {
+  test('a loop declaring only until_bash parses', () => {
     const result = dagNodeSchema.parse({
       id: 'deterministic',
       loop: {
@@ -298,19 +312,29 @@ describe('dagNodeSchema — loop completion channel (#2563)', () => {
         until_bash: 'bun run test',
       },
     });
-    const node = result as { loop?: { until?: string; until_bash?: string } };
-    expect(node.loop?.until).toBeUndefined();
+    const node = result as { loop?: { until_bash?: string } };
     expect(node.loop?.until_bash).toBe('bun run test');
   });
 
-  test('a loop declaring only until still parses (unchanged)', () => {
-    const result = dagNodeSchema.parse({
-      id: 'prose',
-      loop: { prompt: 'iterate', until: 'COMPLETE', max_iterations: 5 },
-    });
-    const node = result as { loop?: { until?: string } };
-    expect(node.loop?.until).toBe('COMPLETE');
-  });
+  test.each(['loop', 'loop_group'] as const)(
+    'a %s declaring the removed prose until is refused by name',
+    mode => {
+      const error = validationError(
+        dagNodeSchema.safeParse({
+          id: 'prose',
+          [mode]: {
+            until: 'COMPLETE',
+            until_bash: 'true',
+            max_iterations: 5,
+            ...(mode === 'loop' ? { prompt: 'iterate' } : { nodes: [{ id: 'x', prompt: 'x' }] }),
+          },
+        })
+      );
+      const issue = error.issues.find(i => i.message.includes('prose completion signal'));
+      expect(issue?.message).toContain(`'${mode}.until' the prose completion signal`);
+      expect(issue?.message).toContain(`'${mode}.until_bash'`);
+    }
+  );
 
   test('a loop with no channel is rejected, naming every channel it could declare', () => {
     const error = validationError(
@@ -322,32 +346,16 @@ describe('dagNodeSchema — loop completion channel (#2563)', () => {
     const issue = error.issues.find(i => i.message.includes('completion channel'));
     expect(issue).toBeDefined();
     expect(issue?.message).toBe(
-      "loop node requires a completion channel: set 'loop.until' (completion signal string) or 'loop.until_bash' (deterministic check, exit 0 = complete) or 'loop.until_field' (a declared boolean in output_format)"
+      "loop node requires a completion channel: set 'loop.until_bash' (deterministic check, exit 0 = complete) or 'loop.until_field' (a declared boolean in output_format)"
     );
-    expect(issue?.path).toEqual(['loop', 'until']);
+    expect(issue?.path).toEqual(['loop', 'until_bash']);
   });
 
-  test('an empty-string until is rejected rather than treated as absent', () => {
-    const result = dagNodeSchema.safeParse({
-      id: 'blank',
-      loop: { prompt: 'iterate', until: '', max_iterations: 5 },
-    });
-    expect(result.success).toBe(false);
-  });
-
-  describe('channel verdict matrix (twin: builder structural.test.ts)', () => {
+  describe('channel verdict matrix', () => {
     const cases: Array<[string, Record<string, string>, boolean]> = [
       ['neither declared', {}, false],
-      ['until only, real', { until: 'COMPLETE' }, true],
       ['until_bash only, real', { until_bash: 'bun run test' }, true],
-      ['both real', { until: 'COMPLETE', until_bash: 'bun run test' }, true],
-      ['until blank, no bash', { until: '  ' }, false],
-      ['until blank + real bash', { until: ' ', until_bash: 'bun run test' }, false],
-      ['real until + blank bash', { until: 'COMPLETE', until_bash: '   ' }, false],
-      ['both blank', { until: ' ', until_bash: '\t' }, false],
-      ['until empty string', { until: '' }, false],
       ['until_bash empty string', { until_bash: '' }, false],
-      ['padded until (legit)', { until: ' COMPLETE ' }, true],
       ['multiline until_bash (legit)', { until_bash: '  set -e\n  test -f x\n' }, true],
       ['until_field only, real', { until_field: 'done' }, true],
       ['until_field blank', { until_field: '  ' }, false],
@@ -374,20 +382,15 @@ describe('dagNodeSchema — loop completion channel (#2563)', () => {
   });
 
   test('a blank channel is rejected even when its sibling is valid', () => {
-    const blankSignalError = validationError(
-      dagNodeSchema.safeParse({
-        id: 'a',
-        loop: { prompt: 'p', until: ' ', until_bash: 'bun run test', max_iterations: 5 },
-      })
-    );
-    expect(blankSignalError.issues.some(i => i.message.includes("'loop.until' must be"))).toBe(
-      true
-    );
-
     const blankCheckError = validationError(
       dagNodeSchema.safeParse({
         id: 'b',
-        loop: { prompt: 'p', until: 'COMPLETE', until_bash: '   ', max_iterations: 5 },
+        output_format: {
+          type: 'object',
+          properties: { done: { type: 'boolean' } },
+          required: ['done'],
+        },
+        loop: { prompt: 'p', until_field: 'done', until_bash: '   ', max_iterations: 5 },
       })
     );
     expect(blankCheckError.issues.some(i => i.message.includes("'loop.until_bash' must be"))).toBe(
@@ -396,20 +399,17 @@ describe('dagNodeSchema — loop completion channel (#2563)', () => {
   });
 
   test('a declared channel is validated but never rewritten', () => {
-    // Trimming for validation is not trimming for storage: `until` is matched
-    // verbatim by detectCompletionSignal and `until_bash` is executed verbatim, so
-    // rewriting either here would silently change what an existing workflow does.
+    // Trimming for validation is not trimming for storage: `until_bash` is executed
+    // verbatim, so rewriting it here would silently change what an existing workflow does.
     const result = dagNodeSchema.parse({
       id: 'verbatim',
       loop: {
         prompt: 'p',
-        until: ' COMPLETE ',
         until_bash: '  set -e\n  test -f x\n',
         max_iterations: 5,
       },
     });
-    const node = result as { loop?: { until?: string; until_bash?: string } };
-    expect(node.loop?.until).toBe(' COMPLETE ');
+    const node = result as { loop?: { until_bash?: string } };
     expect(node.loop?.until_bash).toBe('  set -e\n  test -f x\n');
   });
 });
@@ -480,8 +480,8 @@ describe('dagNodeSchema — loop.until_field (#2563)', () => {
     expect(loopWith({ until_field: 'done' }, untyped).success).toBe(true);
   });
 
-  test('output_format without until_field is fine (structured output, prose termination)', () => {
-    expect(loopWith({ until: 'DONE' }, schema).success).toBe(true);
+  test('output_format without until_field is fine (structured output, until_bash termination)', () => {
+    expect(loopWith({ until_bash: 'true' }, schema).success).toBe(true);
   });
 
   test('until_field on a loop_group is an unknown key, leaving it channel-less', () => {
@@ -514,9 +514,13 @@ describe('LOOP_GROUP_NODE_AI_FIELDS', () => {
       expect(LOOP_NODE_AI_FIELDS).not.toContain(field);
       expect(LOOP_GROUP_NODE_AI_FIELDS).toContain(field);
     }
-    expect(LOOP_GROUP_NODE_AI_FIELDS.filter(f => !loopSendQueryFields.includes(f))).toEqual([
-      ...LOOP_NODE_AI_FIELDS,
-    ]);
+    // `agents` is the one field a loop refuses at load instead of warning about, so it is
+    // absent from the loop's warn list while a group still warns.
+    expect(LOOP_NODE_AI_FIELDS).not.toContain('agents');
+    expect(LOOP_GROUP_NODE_AI_FIELDS).toContain('agents');
+    expect(
+      LOOP_GROUP_NODE_AI_FIELDS.filter(f => !loopSendQueryFields.includes(f) && f !== 'agents')
+    ).toEqual([...LOOP_NODE_AI_FIELDS]);
   });
 });
 
@@ -527,7 +531,7 @@ describe('dagNodeSchema — loop and loop_group select timeout', () => {
     const result = dagNodeSchema.parse({
       id: 'l',
       timeout: 600_000,
-      loop: { prompt: 'p', until: 'DONE', max_iterations: 3 },
+      loop: { prompt: 'p', until_bash: 'true', max_iterations: 3 },
     });
     expect(result).toMatchObject({ kind: 'loop', timeout: 600_000 });
   });
@@ -536,7 +540,7 @@ describe('dagNodeSchema — loop and loop_group select timeout', () => {
     const result = dagNodeSchema.parse({
       id: 'grp',
       timeout: 600_000,
-      loop_group: { until: 'DONE', max_iterations: 3, nodes: [{ id: 'x', prompt: 'x' }] },
+      loop_group: { until_bash: 'true', max_iterations: 3, nodes: [{ id: 'x', prompt: 'x' }] },
     });
     expect(result).toMatchObject({ kind: 'loop_group', timeout: 600_000 });
   });
@@ -551,10 +555,10 @@ describe('dagNodeSchema — loop and loop_group select timeout', () => {
   ] as const)('rejects an invalid %s timeout of %s', (kind, timeout) => {
     const mode =
       kind === 'loop'
-        ? { loop: { prompt: 'p', until: 'DONE', max_iterations: 3 } }
+        ? { loop: { prompt: 'p', until_bash: 'true', max_iterations: 3 } }
         : {
             loop_group: {
-              until: 'DONE',
+              until_bash: 'true',
               max_iterations: 3,
               nodes: [{ id: 'x', prompt: 'x' }],
             },

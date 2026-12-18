@@ -25,6 +25,8 @@ export {
   findWorktreeByBranch,
   isWorktreePath,
   removeWorktree,
+  worktreeRemovalBlocker,
+  type WorktreeRemovalBlocker,
   unlockWorktree,
   readWorktreeLock,
   refreshWorktreeIndex,
@@ -55,8 +57,9 @@ export {
   countCommitsAhead,
   countCommitsNotReachedBy,
   hasUncommittedChanges,
-  hasUncommittedChangesStrict,
-  hasIndexHidingChanges,
+  readRemovalWork,
+  removalWorkReason,
+  readIndexHiding,
   isBranchMerged,
   isPatchEquivalent,
   isAncestorOf,
@@ -67,6 +70,7 @@ export {
   readUncommittedWork,
   recordUntrackedCopies,
 } from './copy-record';
+export type { IndexHiding, RemovalWork } from './branch';
 export type { UncommittedWork } from './copy-record';
 
 export { GITHUB_COM_HOST, parseGitHubHost, readGitHubHost, resolveGitHubHost } from './github-host';

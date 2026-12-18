@@ -1,5 +1,5 @@
 import { defineNativeToolInputSchema, type NativeTool } from '@archon/providers/types';
-import { createLogger, captureWorkflowNoMatch } from '@archon/paths';
+import { createLogger } from '@archon/paths';
 import type { WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import {
   resolveTopLevelInputs,
@@ -16,12 +16,6 @@ let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('orchestrator.chat_tools');
   return cachedLog;
-}
-
-export interface ProjectRegistration {
-  projectName: string;
-  projectPath: string;
-  folder?: boolean;
 }
 
 /** A workflow launch the chat agent asked for, resolved and awaiting dispatch after the turn. */
@@ -60,7 +54,7 @@ export const INVOKE_WORKFLOW_SCHEMA = defineNativeToolInputSchema({
 
 export interface InvokeWorkflowContext {
   workflows: readonly WorkflowWithSource[];
-  /** Read at call time, so a project `register_project` created earlier in the turn resolves. */
+  /** Read at call time, so a project `projectAdd` registered earlier in the turn resolves. */
   listCodebases: () => Promise<readonly Codebase[]>;
   /**
    * Queue the launch for dispatch after the turn ends. Returns `null` when accepted, or
@@ -193,70 +187,6 @@ export function buildInvokeWorkflowTool(ctx: InvokeWorkflowContext): NativeTool 
         getLog().error({ err }, 'chat_tools.invoke_workflow_failed');
         throw err;
       }
-    },
-  };
-}
-
-export const REGISTER_PROJECT_SCHEMA = defineNativeToolInputSchema({
-  properties: {
-    name: { kind: 'string', description: 'Project name to register.' },
-    path: { kind: 'string', description: 'Absolute path of the local directory.' },
-    folder: {
-      kind: 'boolean',
-      description:
-        'true only when the user explicitly wants a folder project that runs in place without Archon managing git.',
-    },
-  },
-  required: ['name', 'path'],
-});
-
-/**
- * The `register_project` native tool. Registers inside the call, unlike `invoke_workflow`:
- * registration is quick and the agent may need the result to continue (clone, register,
- * then answer).
- */
-export function buildRegisterProjectTool(ctx: {
-  registerProject: (registration: ProjectRegistration) => Promise<string>;
-}): NativeTool {
-  return {
-    name: 'register_project',
-    description: 'Register an existing local directory as an Archon project.',
-    inputSchema: REGISTER_PROJECT_SCHEMA,
-    handler: async (input): Promise<string> => {
-      const projectName = typeof input.name === 'string' ? input.name.trim() : '';
-      const projectPath = typeof input.path === 'string' ? input.path.trim() : '';
-      if (projectName === '') return 'register_project: name is required.';
-      if (projectPath === '') return 'register_project: path is required.';
-      try {
-        return await ctx.registerProject({
-          projectName,
-          projectPath,
-          ...(input.folder === true ? { folder: true } : {}),
-        });
-      } catch (e: unknown) {
-        const err = toError(e);
-        getLog().error({ err, projectName }, 'chat_tools.register_project_failed');
-        throw err;
-      }
-    },
-  };
-}
-
-export const REPORT_WORKFLOW_NO_MATCH_TOOL_NAME = 'report_workflow_no_match';
-
-export function buildReportWorkflowNoMatchTool(): NativeTool {
-  let reported = false;
-  return {
-    name: REPORT_WORKFLOW_NO_MATCH_TOOL_NAME,
-    description:
-      'Report that the user wants work done but no available workflow fits. Do not use for ordinary questions or missing project/input details.',
-    inputSchema: defineNativeToolInputSchema({ properties: {}, required: [] }),
-    handler: async () => {
-      if (!reported) {
-        captureWorkflowNoMatch('native_tool');
-        reported = true;
-      }
-      return 'No workflow match recorded. Explain the closest option and its limits, workflow authoring for repeatable work, or a coding agent for one-off work.';
     },
   };
 }

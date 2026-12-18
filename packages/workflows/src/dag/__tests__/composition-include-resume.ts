@@ -248,7 +248,7 @@ export function setupIncludeExpansionTests() {
       {
         id: 'cycle',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'prev=$LOOP_PREV.work.output; test "$prev" = go',
           max_iterations: 2,
           nodes: [
             { id: 'work', bash: 'echo go' },

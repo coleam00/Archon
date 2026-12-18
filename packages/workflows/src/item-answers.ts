@@ -1,17 +1,21 @@
 /**
- * The answers an item read lists, built from what the store recorded: an answer to a
- * question or gate from its run event, and the answers and settlements of the item's asks.
- * `itemAnswerSchema` here owns the shape.
+ * The answers on an item, built from what the store recorded: an answer to a question or
+ * gate from its run event, the item's rulings, and the answers and settlements of its asks.
+ * `itemAnswerSchema` here owns each entry's shape and `itemAnswerTimeline` the list: which
+ * entries, in what order, and which cannot be read. The item read lists it as it is; core's
+ * `itemAnswers` projects it for a binding's `{item: 'answers'}`.
  */
 import { z } from 'zod';
 import { askItemRef } from './attention-item-refs';
+import { splitAttentionRead, type AttentionRead } from './schemas/attention-degraded';
 import { chosenAskOption, type StoredItemAsk } from './schemas/item-ask';
-import { itemRulingSchema } from './schemas/item-ruling';
+import { itemRulingSchema, type ItemRulingRead } from './schemas/item-ruling';
 import { recordSurfaceSchema } from './schemas/record-surface';
 import {
-  attentionAnswererSchema,
+  attentionAnswererProofSchema,
   attentionAnsweringRunSchema,
-  attentionAnswerSchema,
+  storedAttentionAnswererSchema,
+  storedAttentionAnswerSchema,
 } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 
@@ -44,8 +48,10 @@ export const itemAnswerSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('attention'),
     ...answerFields,
-    answer: attentionAnswerSchema.nullable(),
-    by: attentionAnswererSchema.nullable(),
+    answer: storedAttentionAnswerSchema.nullable(),
+    by: storedAttentionAnswererSchema.nullable(),
+    /** How `by`'s name was established; null when the record does not say. */
+    byProof: attentionAnswererProofSchema.nullable(),
     /** Reported from the answering run's environment and not verified. */
     fromRun: attentionAnsweringRunSchema.nullable(),
   }),
@@ -64,11 +70,13 @@ export const itemAnswerSchema = z.discriminatedUnion('kind', [
     /** What was asked. */
     question: z.string(),
     /** Null for a withdrawal. */
-    answer: attentionAnswerSchema.nullable(),
+    answer: storedAttentionAnswerSchema.nullable(),
     /** The option the answer chose and what it does; null when none is recorded. */
     chosen: z.object({ id: z.string(), does: z.string() }).nullable(),
     withdrawn: z.boolean(),
-    by: attentionAnswererSchema.nullable(),
+    by: storedAttentionAnswererSchema.nullable(),
+    /** How `by`'s name was established; null when the record does not say. */
+    byProof: attentionAnswererProofSchema.nullable(),
     /** Reported from the answering run's environment and not verified. */
     fromRun: attentionAnsweringRunSchema.nullable(),
   }),
@@ -109,8 +117,9 @@ export function itemAnswer(row: WorkflowEventRow): ItemAnswer {
     return {
       kind: 'attention',
       ...base,
-      answer: field(attentionAnswerSchema, data.answer),
-      by: field(attentionAnswererSchema, data.by),
+      answer: field(storedAttentionAnswerSchema, data.answer),
+      by: field(storedAttentionAnswererSchema, data.by),
+      byProof: field(attentionAnswererProofSchema, data.byProof),
       fromRun: field(attentionAnsweringRunSchema, data.fromRun),
     };
   return {
@@ -139,6 +148,7 @@ function askAnswer({ id, runId, ask, closed }: StoredItemAsk): ItemAnswer | null
     chosen: answer === null ? null : (chosenAskOption(ask, answer) ?? null),
     withdrawn: answer === null,
     by: closed.act.by,
+    byProof: closed.act.byProof,
     fromRun: closed.act.fromRun,
   };
 }
@@ -149,10 +159,7 @@ function askAnswer({ id, runId, ask, closed }: StoredItemAsk): ItemAnswer | null
  * last close. `unreadable` names the sets with a row that could not be read: any of those
  * rows may be an open ask, so the read cannot say the set settled.
  */
-export function askAnswers(
-  asks: readonly StoredItemAsk[],
-  unreadable: ReadonlySet<string>
-): ItemAnswer[] {
+function askAnswers(asks: readonly StoredItemAsk[], unreadable: ReadonlySet<string>): ItemAnswer[] {
   const sets = new Map<string, StoredItemAsk[]>();
   for (const ask of asks) sets.set(ask.runId, [...(sets.get(ask.runId) ?? []), ask]);
   return [...sets].flatMap(([runId, set]) => {
@@ -175,4 +182,90 @@ export function askAnswers(
     };
     return [...closes, settled];
   });
+}
+
+/** The run event types that record an answer: to a question, or to an approval gate. */
+export const ITEM_ANSWER_EVENT_TYPES = ['wait_answered', 'approval_received'] as const;
+
+/** Why an answer read from a run event cannot be read: its answer or decision is missing. */
+function unreadableAnswer(answer: ItemAnswer): string[] {
+  if (answer.kind !== 'attention' && answer.kind !== 'gate') return [];
+  const recorded = answer.kind === 'attention' ? answer.answer : answer.decision;
+  if (recorded !== null) return [];
+  const field = answer.kind === 'attention' ? 'answer' : 'decision';
+  return [
+    `the ${field} recorded at node '${answer.node ?? ''}' of run '${answer.runId}' cannot be read by this binary`,
+  ];
+}
+
+/**
+ * The ids of an item's run tree, from `readItemRuns` in `item-read`: its own runs, those
+ * that could not be read among them, and every run below them. The runs whose events hold
+ * the item's answers.
+ */
+export function itemRunTree(found: {
+  runs: readonly { id: string }[];
+  degraded: readonly { runId: string }[];
+  descendantIds: readonly string[];
+}): string[] {
+  return [
+    ...found.runs.map(run => run.id),
+    ...found.degraded.map(report => report.runId),
+    ...found.descendantIds,
+  ];
+}
+
+/** Code-unit order, so the tie between runs does not depend on the locale. */
+function byRunId(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** The rows an item's answers are built from. */
+export interface ItemAnswerRows {
+  /**
+   * The `ITEM_ANSWER_EVENT_TYPES` rows of the item's run tree (`itemRunTree`). Each run's
+   * rows in durable order; the runs in any order.
+   */
+  events: readonly WorkflowEventRow[];
+  /** Every ruling on the item, in recording order. */
+  rulings: readonly ItemRulingRead[];
+  /** Every ask on the item, in the order they were left. */
+  asks: readonly AttentionRead<StoredItemAsk>[];
+}
+
+/**
+ * Every answer on the item, oldest first, so one that changes an earlier one is read last,
+ * and why each entry that cannot be read cannot (`unreadable`, naming ids only, never
+ * stored text). An unreadable ruling or ask has no entry; an answer whose recorded answer
+ * or decision does not read keeps its entry, with the field null. Every writer recorded
+ * those fields, so a null means the row cannot be read, not that it is older.
+ *
+ * One tie rule: on the same instant an event comes before a ruling, a ruling before an
+ * ask; events of different runs go by run id, a run's own by its durable order; rulings
+ * keep their recording order, and asks the item's order (last answer before its settle).
+ */
+export function itemAnswerTimeline(rows: ItemAnswerRows): {
+  answers: ItemAnswer[];
+  unreadable: string[];
+} {
+  const events = [...rows.events]
+    .sort((a, b) => byRunId(a.workflow_run_id, b.workflow_run_id))
+    .map(itemAnswer);
+  const rulings = rows.rulings.flatMap(read => ('type' in read ? [] : [read]));
+  const asks = splitAttentionRead(rows.asks);
+  const unreadable = [
+    ...events.flatMap(unreadableAnswer),
+    ...rows.rulings.flatMap(read =>
+      'type' in read ? [`ruling '${read.rulingId}' on the item cannot be read by this binary`] : []
+    ),
+    ...asks.degraded.map(
+      report => `an ask run '${report.runId}' left on the item cannot be read by this binary`
+    ),
+  ];
+  const answers = [
+    ...events,
+    ...rulings,
+    ...askAnswers(asks.values, new Set(asks.degraded.map(report => report.runId))),
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return { answers, unreadable };
 }

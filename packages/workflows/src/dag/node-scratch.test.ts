@@ -100,10 +100,10 @@ function exec(id: string, script: string, dependsOn: string[] = []): DagNode {
   return { id, kind: 'exec', runtime: 'sh', script, depends_on: dependsOn } as DagNode;
 }
 
-const gate = (): DagNode =>
+const review = (): DagNode =>
   dagNodeSchema.parse({
     id: 'check',
-    approval: { message: 'Review?', decisions: [{ id: 'approve' }, { id: 'reject' }] },
+    wait: { attention: 'Review?', form: 'approval' },
   }) as DagNode;
 
 describe('executeDagWorkflow -- node scratch', () => {
@@ -195,8 +195,8 @@ describe('executeDagWorkflow -- node scratch', () => {
     );
   });
 
-  it('keeps a suspended gate scratch, hands the resumed gate the same directory, and releases it once answered', async () => {
-    const runId = 'node-scratch-gate';
+  it('keeps a suspended wait scratch, and releases it once the wait completes', async () => {
+    const runId = 'node-scratch-wait';
     let store = createEscalationStore(runId);
     const run = (options: Partial<Parameters<typeof dagOptions>[0]>, nodes: DagNode[]) =>
       executeDagWorkflow(
@@ -205,12 +205,12 @@ describe('executeDagWorkflow -- node scratch', () => {
           platform: createMockPlatform(),
           cwd: testDir,
           artifactsDir,
-          workflow: { name: 'node-scratch-gate', nodes },
+          workflow: { name: 'node-scratch-wait', nodes },
           workflowRun: makeWorkflowRun(runId),
           ...options,
         })
       );
-    await run({}, [gate()]);
+    await run({}, [review()]);
 
     expect(store.getState().status).toBe('paused');
     const suspended = persistedEvents(store).find(
@@ -220,30 +220,14 @@ describe('executeDagWorkflow -- node scratch', () => {
     const invocationId = execution.invocation.id;
     const nodes = getNodeScratchRoot(artifactsDir);
     expect(await readdir(nodes)).toEqual([invocationId]);
-    await writeFile(join(nodes, invocationId, 'rework'), Buffer.alloc(4 * 1024 * 1024));
 
-    // Resumed while still unanswered: the gate reuses its invocation and its scratch.
-    // A fresh store is a run back in `running`, as a resume finds it.
-    store = createEscalationStore(runId);
-    store.getDagResumeSnapshot.mockImplementation(async () => ({
-      ...(await createMockDeps().store.getDagResumeSnapshot(runId)),
-      unfinishedInvocations: new Map([[nodeInvocationKey('check', []), execution]]),
-    }));
-    await run({ priorCompletedNodes: new Map() }, [gate()]);
-    expect(store.getState().status).toBe('paused');
-    const restarted = persistedEvents(store).find(
-      event => event.event_type === 'node_started' && event.step_name === 'check'
-    );
-    expect((restarted?.data as unknown as NodeExecutionMetadata).invocation.id).toBe(invocationId);
-    expect(existsSync(join(nodes, invocationId, 'rework'))).toBe(true);
-
-    // Resumed after approval recorded the gate completed: its scratch is gone before a
+    // Resumed after the answer recorded the wait completed: its scratch is gone before a
     // dependent runs, and scratch the workflow keeps under the same parent is not.
     await mkdir(join(nodes, 'shared'));
     await writeFile(join(nodes, 'shared', 'marker'), 'kept');
     store = createEscalationStore(runId);
     await run({ priorCompletedNodes: new Map([['check', { output: 'approve', execution }]]) }, [
-      gate(),
+      review(),
       exec(
         'after',
         `cat "${nodes}/shared/marker" > "$ARTIFACTS_DIR/marker.txt"; ls "${nodes}" > "$ARTIFACTS_DIR/after.txt"`,
@@ -258,14 +242,14 @@ describe('executeDagWorkflow -- node scratch', () => {
     expect(seen).not.toContain(invocationId);
   });
 
-  it('releases a suspended gate scratch, worktree included, when a resume skips the gate', async () => {
+  it('releases a suspended wait scratch, worktree included, when a resume skips the wait', async () => {
     const repo = await initRepo(join(testDir, 'repo'));
-    const runId = 'node-scratch-gate-skip';
+    const runId = 'node-scratch-wait-skip';
     const decision = join(testDir, 'decision');
     await writeFile(decision, 'go');
     const nodesFor = (): DagNode[] => [
       exec('prod', `cat "${decision}"`),
-      { ...gate(), when: "$prod.output == 'go'", depends_on: ['prod'] } as DagNode,
+      { ...review(), when: "$prod.output == 'go'", depends_on: ['prod'] } as DagNode,
     ];
     let store = createEscalationStore(runId);
     const run = (options: Partial<Parameters<typeof dagOptions>[0]>) =>
@@ -275,7 +259,7 @@ describe('executeDagWorkflow -- node scratch', () => {
           platform: createMockPlatform(),
           cwd: repo,
           artifactsDir,
-          workflow: { name: 'node-scratch-gate-skip', nodes: nodesFor() },
+          workflow: { name: 'node-scratch-wait-skip', nodes: nodesFor() },
           workflowRun: makeWorkflowRun(runId),
           ...options,
         })
@@ -285,11 +269,11 @@ describe('executeDagWorkflow -- node scratch', () => {
     const execution = persistedEvents(store).find(
       event => event.event_type === 'node_suspended' && event.step_name === 'check'
     )?.data as unknown as NodeExecutionMetadata;
-    const gateScratch = join(getNodeScratchRoot(artifactsDir), execution.invocation.id);
-    git(repo, 'worktree', 'add', '-q', '--detach', join(gateScratch, 'wt'), 'HEAD');
-    await writeFile(join(gateScratch, 'wt', 'bulk'), Buffer.alloc(4 * 1024 * 1024));
+    const waitScratch = join(getNodeScratchRoot(artifactsDir), execution.invocation.id);
+    git(repo, 'worktree', 'add', '-q', '--detach', join(waitScratch, 'wt'), 'HEAD');
+    await writeFile(join(waitScratch, 'wt', 'bulk'), Buffer.alloc(4 * 1024 * 1024));
 
-    // The producer re-runs on resume and turns the gate's condition false.
+    // The producer re-runs on resume and turns the wait's condition false.
     await writeFile(decision, 'stop');
     store = createEscalationStore(runId);
     store.getDagResumeSnapshot.mockImplementation(async () => ({
@@ -302,7 +286,7 @@ describe('executeDagWorkflow -- node scratch', () => {
         event => event.event_type === 'node_skipped' && event.step_name === 'check'
       )
     ).toBe(true);
-    expect(existsSync(gateScratch)).toBe(false);
+    expect(existsSync(waitScratch)).toBe(false);
     expect(worktreePaths(repo)).toHaveLength(1);
   });
 
@@ -520,7 +504,7 @@ describe('executeDagWorkflow -- node scratch', () => {
           nodes: [
             {
               id: 'check',
-              approval: { message: 'Continue?', decisions: [{ id: 'approve' }] },
+              wait: { attention: 'Continue?', form: 'approval' },
             },
           ],
         },
@@ -589,90 +573,77 @@ describe('executeDagWorkflow -- node scratch', () => {
 
   // A loop resume moves past the iteration it paused in without walking that iteration
   // again, so its suspended terminal node never reaches dispatch on the way out.
-  for (const terminal of ['gate', 'wait'] as const) {
-    it(`releases a loop_group body ${terminal} scratch when a resume moves past it, before the next iteration`, async () => {
-      const repo = await initRepo(join(testDir, 'repo'));
-      const runId = `node-scratch-resume-${terminal}`;
-      const seen = join(testDir, 'seen').replace(/\\/g, '/');
-      const groupFor = (probe: string): DagNode =>
-        dagNodeSchema.parse({
-          id: 'grp',
-          loop_group: {
-            max_iterations: 2,
-            until_bash: 'false',
-            nodes: [
-              { id: 'work', bash: probe },
-              terminal === 'gate'
-                ? {
-                    id: 'check',
-                    depends_on: ['work'],
-                    approval: { message: 'Continue?', decisions: [{ id: 'approve' }] },
-                  }
-                : { id: 'check', depends_on: ['work'], wait: { duration_ms: 60_000 } },
-            ],
-          },
-        }) as DagNode;
-      let store = createEscalationStore(runId);
-      const run = (probe: string, options: Partial<Parameters<typeof dagOptions>[0]>) =>
-        executeDagWorkflow(
-          dagOptions({
-            deps: createMockDeps(store),
-            platform: createMockPlatform(),
-            cwd: repo,
-            artifactsDir,
-            workflow: { name: `node-scratch-resume-${terminal}`, nodes: [groupFor(probe)] },
-            workflowRun: makeWorkflowRun(runId),
-            ...options,
-          })
-        );
-      await run('true', {});
-      const paused = store.getState();
-      expect(paused.status).toBe('paused');
-      const unfinished = (await foldDagResumeSnapshot(persistedEvents(store), runId))
-        .unfinishedInvocations;
-      if (!unfinished) throw new Error('no unfinished invocations');
-      const bodyKey = nodeInvocationKey('grp.check', [{ groupId: 'grp', iteration: 1 }]);
-      const body = unfinished.get(bodyKey);
-      if (!body) throw new Error('grp.check did not suspend');
-      // Approving a gate records it completed, so only the group is left unfinished; a
-      // settled wait is still unfinished until the resume settles it.
-      if (terminal === 'gate') unfinished.delete(bodyKey);
-      const bodyScratch = getNodeScratchDir(artifactsDir, body.invocation.id);
-      git(repo, 'worktree', 'add', '-q', '--detach', join(bodyScratch, 'wt'), 'HEAD');
-      await writeFile(join(bodyScratch, 'wt', 'bulk'), Buffer.alloc(4 * 1024 * 1024));
-
-      store = createEscalationStore(runId);
-      store.getDagResumeSnapshot.mockImplementation(async () => ({
-        ...(await createMockDeps().store.getDagResumeSnapshot(runId)),
-        unfinishedInvocations: unfinished,
-      }));
-      const metadata =
-        terminal === 'gate'
-          ? paused.metadata
-          : {
-              wait: {
-                ...(paused.metadata.wait as Record<string, unknown>),
-                waitingSince: '2026-08-23T00:00:00.000Z',
-                resumeAt: '2026-08-23T00:01:00.000Z',
-              },
-            };
-      await run(
-        `{ test -e "${bodyScratch.replace(/\\/g, '/')}" && echo kept || echo gone; git worktree list --porcelain | grep -c '^worktree '; } > "${seen}"`,
-        {
-          priorCompletedNodes: new Map(),
-          workflowRun: makeWorkflowRun(runId, { metadata }),
-        }
+  it('releases a loop_group body wait scratch when a resume moves past it, before the next iteration', async () => {
+    const repo = await initRepo(join(testDir, 'repo'));
+    const runId = 'node-scratch-resume-wait';
+    const seen = join(testDir, 'seen').replace(/\\/g, '/');
+    const groupFor = (probe: string): DagNode =>
+      dagNodeSchema.parse({
+        id: 'grp',
+        loop_group: {
+          max_iterations: 2,
+          until_bash: 'false',
+          nodes: [
+            { id: 'work', bash: probe },
+            { id: 'check', depends_on: ['work'], wait: { duration_ms: 60_000 } },
+          ],
+        },
+      }) as DagNode;
+    let store = createEscalationStore(runId);
+    const run = (probe: string, options: Partial<Parameters<typeof dagOptions>[0]>) =>
+      executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          platform: createMockPlatform(),
+          cwd: repo,
+          artifactsDir,
+          workflow: { name: 'node-scratch-resume-wait', nodes: [groupFor(probe)] },
+          workflowRun: makeWorkflowRun(runId),
+          ...options,
+        })
       );
-      // Iteration 2 ran, and found the paused iteration's scratch and worktree gone.
-      expect((await readFile(seen, 'utf8')).trim().split('\n')).toEqual(['gone', '1']);
-      expect(worktreePaths(repo)).toHaveLength(1);
-      // The group and its iteration 2 terminal node are suspended again and keep theirs.
-      expect(store.getState().status).toBe('paused');
-      const group = unfinished.get(nodeInvocationKey('grp', []));
-      if (!group) throw new Error('grp did not suspend');
-      expect(existsSync(getNodeScratchDir(artifactsDir, group.invocation.id))).toBe(true);
-    });
-  }
+    await run('true', {});
+    const paused = store.getState();
+    expect(paused.status).toBe('paused');
+    const unfinished = (await foldDagResumeSnapshot(persistedEvents(store), runId))
+      .unfinishedInvocations;
+    if (!unfinished) throw new Error('no unfinished invocations');
+    const bodyKey = nodeInvocationKey('grp.check', [{ groupId: 'grp', iteration: 1 }]);
+    const body = unfinished.get(bodyKey);
+    if (!body) throw new Error('grp.check did not suspend');
+    // A settled wait is still unfinished until the resume settles it.
+    const bodyScratch = getNodeScratchDir(artifactsDir, body.invocation.id);
+    git(repo, 'worktree', 'add', '-q', '--detach', join(bodyScratch, 'wt'), 'HEAD');
+    await writeFile(join(bodyScratch, 'wt', 'bulk'), Buffer.alloc(4 * 1024 * 1024));
+
+    store = createEscalationStore(runId);
+    store.getDagResumeSnapshot.mockImplementation(async () => ({
+      ...(await createMockDeps().store.getDagResumeSnapshot(runId)),
+      unfinishedInvocations: unfinished,
+    }));
+    const metadata = {
+      wait: {
+        ...(paused.metadata.wait as Record<string, unknown>),
+        waitingSince: '2026-08-23T00:00:00.000Z',
+        resumeAt: '2026-08-23T00:01:00.000Z',
+      },
+    };
+    await run(
+      `{ test -e "${bodyScratch.replace(/\\/g, '/')}" && echo kept || echo gone; git worktree list --porcelain | grep -c '^worktree '; } > "${seen}"`,
+      {
+        priorCompletedNodes: new Map(),
+        workflowRun: makeWorkflowRun(runId, { metadata }),
+      }
+    );
+    // Iteration 2 ran, and found the paused iteration's scratch and worktree gone.
+    expect((await readFile(seen, 'utf8')).trim().split('\n')).toEqual(['gone', '1']);
+    expect(worktreePaths(repo)).toHaveLength(1);
+    // The group and its iteration 2 terminal node are suspended again and keep theirs.
+    expect(store.getState().status).toBe('paused');
+    const group = unfinished.get(nodeInvocationKey('grp', []));
+    if (!group) throw new Error('grp did not suspend');
+    expect(existsSync(getNodeScratchDir(artifactsDir, group.invocation.id))).toBe(true);
+  });
 
   it('releases body invocations left unfinished in an iteration the resumed loop_group never reaches, when the group ends', async () => {
     const runId = 'node-scratch-group-end';

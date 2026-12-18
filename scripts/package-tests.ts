@@ -12,7 +12,13 @@ import {
 } from './package-test-groups';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
 import { parseTestArguments, resolveRequestedTestGroups } from './package-test-requests';
-import { runReportedGroup, writeCombinedReport, type TestReport } from './package-test-reports';
+import {
+  describeGroupOutcome,
+  runReportedGroup,
+  writeCombinedReport,
+  type GroupOutcome,
+  type TestReport,
+} from './package-test-reports';
 
 /**
  * Runs one package's tests, from that package's directory.
@@ -38,6 +44,13 @@ import { runReportedGroup, writeCombinedReport, type TestReport } from './packag
  * `update-test-weights.ts` reads the wall time back from a CI run to refresh the weights. Wall
  * time moves with machine load; the group process's CPU time (user plus system, its own
  * children included) and peak resident memory do not, so those are what runs compare.
+ *
+ * Every group writes Bun's JUnit report to a private file (`runReportedGroup`), unless the
+ * request names a console reporter, which Bun's last-wins `--reporter` would lose. When a group
+ * fails, a `✖ <package> <file> > <test>: <message>` line per failing test follows its `◀`
+ * line, or one `✖` line saying the report names no failing test or was never written. On
+ * Windows the end of `bun test`'s console output, its `(fail)` lines and summary included,
+ * can be missing from the CI log while the runner's own lines arrive (#7539).
  *
  * `--windows` runs only the package's files marked `WINDOWS_TEST_DIRECTIVE`, each named by its
  * exact path, in the package's isolation groups. A package with none runs nothing and passes.
@@ -145,8 +158,8 @@ function formatResourceUsage(usage: ResourceUsage | undefined): string {
 }
 
 /**
- * Runs one group and reports how long it took, for `update-test-weights.ts`, and the CPU
- * time and peak memory its process used.
+ * Runs one group and reports how long it took, for `update-test-weights.ts`, the CPU time and
+ * peak memory its process used, and, when it failed, its failing tests from Bun's report.
  */
 const timed = async (group: string[], runGroup: GroupRunner) => {
   const startedAt = performance.now();
@@ -155,18 +168,23 @@ const timed = async (group: string[], runGroup: GroupRunner) => {
     runGroup(args, exitedUsage => {
       usage = exitedUsage;
     });
-  let result: number;
-  if (request?.reporterOutfile !== undefined) {
-    const reported = await runReportedGroup(group, runOnce);
-    reports.push(reported.report);
-    result = reported.code;
+  let exitCode: number;
+  let outcome: GroupOutcome | undefined;
+  if (request?.consoleReporter) {
+    exitCode = await runOnce(group);
   } else {
-    result = await runOnce(group);
+    const reported = await runReportedGroup(group, runOnce);
+    if (request?.reporterOutfile !== undefined) reports.push(reported.report);
+    ({ code: exitCode, outcome } = reported);
   }
+  const groupName = selectedFiles(group)[0] ?? 'Test process';
   console.log(
-    `◀ ${packageName} ${selectedFiles(group)[0] ?? 'Test process'} ${((performance.now() - startedAt) / 1000).toFixed(1)}s${formatResourceUsage(usage)}`
+    `◀ ${packageName} ${groupName} ${((performance.now() - startedAt) / 1000).toFixed(1)}s${formatResourceUsage(usage)}`
   );
-  return result;
+  if (outcome !== undefined) {
+    for (const line of describeGroupOutcome(outcome, packageName, groupName)) console.log(line);
+  }
+  return exitCode;
 };
 
 const runBuffered: GroupRunner = async (group, exited) => {

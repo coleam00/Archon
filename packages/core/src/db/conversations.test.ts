@@ -14,7 +14,9 @@ mock.module('./connection', () => ({
 }));
 
 import {
+  bindConversationCheckout,
   getOrCreateConversation,
+  selectConversationProject,
   updateConversation,
   findConversationByPlatformId,
 } from './conversations';
@@ -429,6 +431,61 @@ describe('conversations', () => {
           'Conversation not found: test-conv-id'
         );
       }
+    });
+  });
+
+  describe('selectConversationProject', () => {
+    test.each([
+      ['an operator switch drops the binding', 'clear', 'FALSE'],
+      [
+        'a start keeps the binding only on the project the conversation names',
+        'keep-same-project',
+        'codebase_id = $1',
+      ],
+    ] as const)('%s', async (_label, binding, kept) => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+
+      await selectConversationProject('conv-123', 'codebase-a', binding);
+
+      const [sql, params] = mockQuery.mock.calls[0] ?? [];
+      expect(sql).toContain(`cwd = CASE WHEN ${kept} THEN cwd ELSE NULL END`);
+      expect(sql).toContain(
+        `isolation_env_id = CASE WHEN ${kept} THEN isolation_env_id ELSE NULL END`
+      );
+      expect(params).toEqual(['codebase-a', 'conv-123']);
+    });
+
+    test('throws ConversationNotFoundError when the conversation does not exist', async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([], 0));
+
+      await expect(selectConversationProject('missing', 'codebase-a', 'clear')).rejects.toThrow(
+        ConversationNotFoundError
+      );
+    });
+  });
+
+  describe('bindConversationCheckout', () => {
+    test('writes the checkout only while the conversation names the project, and says it did', async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+
+      const bound = await bindConversationCheckout('conv-123', 'codebase-a', {
+        cwd: '/wt/a',
+        isolation_env_id: 'env-a',
+      });
+
+      expect(bound).toBe(true);
+      expect(mockQuery).toHaveBeenCalledWith(
+        'UPDATE remote_agent_conversations SET cwd = $1, isolation_env_id = $2, updated_at = NOW() WHERE id = $3 AND codebase_id = $4',
+        ['/wt/a', 'env-a', 'conv-123', 'codebase-a']
+      );
+    });
+
+    test('reports a skip when the conversation names another project', async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([], 0));
+
+      expect(
+        await bindConversationCheckout('conv-123', 'codebase-a', { isolation_env_id: null })
+      ).toBe(false);
     });
   });
 });

@@ -8,9 +8,18 @@ import { captureLogLines, trackTempRoots } from '@archon/paths/test-utils';
 import { OVERLAY_MODES } from '@archon/workflows/container-context';
 import * as containerModule from '../container';
 import { ContainerBackend } from '../container';
+import { readContainerTeardownFailure } from '../../container-metadata';
 import type { DockerRunner } from '../../container/docker-exec';
 import { IsolationFailure, isKnownIsolationError } from '../../errors';
-import { CONFIG, FOLDER, fakeDocker, fakeStore, seedContainerRow } from './container-fixtures';
+import {
+  CONFIG,
+  FOLDER,
+  fakeDocker,
+  fakeStore,
+  landProbe,
+  ownUid,
+  seedContainerRow,
+} from './container-fixtures';
 
 export function registerDestroyTests() {
   const trackTempRoot = trackTempRoots();
@@ -163,13 +172,23 @@ export function registerDestroyTests() {
         return { stdout: '', stderr: '' };
       });
       const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
-      const prepared = await backend.prepare({ codebase: FOLDER });
+      const prepared = await backend.prepare({ codebase: FOLDER, runId: 'run-1' });
       // Real failure → surfaced (not swallowed), and the row is NOT marked destroyed
       // so a later cleanup/resume can retry.
       await expect(backend.destroy(prepared.envId as string)).rejects.toThrow(
         /Failed to remove the isolation container/
       );
-      expect(store.rows.get(prepared.envId as string)?.status).toBe('active');
+      const row = store.rows.get(prepared.envId as string);
+      expect(row?.status).toBe('active');
+      // The failure stays on the row, naming the run, until a later destroy succeeds.
+      expect(row && readContainerTeardownFailure(row)).toMatchObject({
+        envId: prepared.envId,
+        runId: 'run-1',
+        containerName: store.created?.metadata?.containerName,
+        error: expect.stringContaining('Cannot connect to the Docker daemon'),
+      });
+      if (row) row.status = 'destroyed';
+      expect(row && readContainerTeardownFailure(row)).toBeUndefined();
     });
 
     // The SQLite-vs-Postgres metadata-shape mismatch (SQLite returns a JSON STRING,
@@ -215,13 +234,16 @@ export function registerSuspendTests() {
       async failing => {
         const store = fakeStore();
         seedContainerRow(store, { artifactsMount: '/artifacts' });
+        // A rootful daemon, so the probe and the chown both run.
+        const uid = (await ownUid()) + 1;
         const identity = spyOn(containerModule, 'currentHostIdentity').mockReturnValue({
-          uid: 1000,
+          uid,
           gid: 1000,
         });
         const calls: { args: string[]; timeout: number | undefined }[] = [];
         const docker: DockerRunner = async (args, options) => {
           calls.push({ args, timeout: options?.timeout });
+          if (landProbe(args)) return { stdout: '', stderr: '' };
           if (args[0] === failing || args[0] === 'stop') throw new Error('Docker timed out');
           return { stdout: 'cid-orig\tarchon-res-1\trunning\n', stderr: '' };
         };
@@ -229,17 +251,17 @@ export function registerSuspendTests() {
           const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
           const stop = await backend.prepareSuspend('env-c', 'cid-orig', 2_000);
           await expect(stop()).rejects.toThrow('Failed to suspend');
-          expect(calls.map(call => call.args[0])).toEqual(['exec', 'stop', 'container']);
-          expect(calls.map(call => call.timeout)).toEqual([2_000, 2_000, 2_000]);
-          expect(calls[0]?.args).toEqual([
+          expect(calls.map(call => call.args[0])).toEqual(['run', 'exec', 'stop', 'container']);
+          expect(calls.map(call => call.timeout)).toEqual([2_000, 2_000, 2_000, 2_000]);
+          expect(calls[1]?.args).toEqual([
             'exec',
             'cid-orig',
             'chown',
             '-R',
-            '1000:1000',
+            `${String(uid)}:1000`,
             '/artifacts',
           ]);
-          expect(calls[1]?.args).toEqual(['stop', '--time', '1', 'cid-orig']);
+          expect(calls[2]?.args).toEqual(['stop', '--time', '1', 'cid-orig']);
           expect(calls.reduce((total, call) => total + (call.timeout ?? 60_000), 0)).toBeLessThan(
             10_000
           );
@@ -645,7 +667,7 @@ export function registerResumeTests() {
       expect(prepared.execContext).toEqual({ kind: 'container', containerId: 'cid-recreated' });
     });
 
-    test('recreation records the current image for both write-back helpers', async () => {
+    test('recreation records the current image for every write-back helper', async () => {
       const store = fakeStore();
       const row = seedContainerRow(store);
       const image = 'archon-runner:new';
@@ -654,6 +676,7 @@ export function registerResumeTests() {
         if (args[0] === 'volume') return { stdout: 'archon-res-1-upper', stderr: '' };
         if (args[0] === 'run' && args.includes('-d'))
           return { stdout: 'cid-recreated', stderr: '' };
+        landProbe(args);
         return { stdout: '', stderr: '' };
       });
       const backend = new ContainerBackend({
@@ -664,9 +687,19 @@ export function registerResumeTests() {
       await backend.resumeEnv(row.id);
       expect((await store.getById(row.id))?.metadata?.image).toBe(image);
       await backend.finalize(row.id);
-      await backend.applyChanges(row.id);
+      // Fixed, because a host without uids (Windows) has no ownership to probe.
+      const identity = spyOn(containerModule, 'currentHostIdentity').mockReturnValue({
+        uid: 1000,
+        gid: 1000,
+      });
+      try {
+        await backend.applyChanges(row.id);
+      } finally {
+        identity.mockRestore();
+      }
+      // The run container, the summary, the ownership probe and the apply.
       const runs = docker.calls.filter(args => args[0] === 'run');
-      expect(runs).toHaveLength(3);
+      expect(runs).toHaveLength(4);
       for (const args of runs) {
         expect(args).toContain(image);
         expect(args).not.toContain(CONFIG.image);
@@ -732,14 +765,73 @@ export function registerFinalizeTests() {
       ]);
     });
 
+    /**
+     * A daemon whose probe container's file lands as this process, and whose apply
+     * prints `applyStdout`. `uid` is the owner the host then reads.
+     */
+    async function probingDaemon(
+      applyStdout = ''
+    ): Promise<{ docker: DockerRunner & { calls: string[][] }; uid: number }> {
+      const calls: string[][] = [];
+      const docker = (async (args: string[]) => {
+        calls.push(args);
+        if (landProbe(args)) return { stdout: '', stderr: '' };
+        return { stdout: applyStdout, stderr: '' };
+      }) as DockerRunner & { calls: string[][] };
+      docker.calls = calls;
+      return { docker, uid: await ownUid() };
+    }
+
     test('applyChanges returns the written + deleted counts', async () => {
       const store = fakeStore();
       seedContainerRow(store);
-      const docker = fakeDocker(() => ({ stdout: 'A\ta.txt\0D\tb.txt\0', stderr: '' }));
+      const { docker } = await probingDaemon('A\ta.txt\0D\tb.txt\0');
       const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
       const summary = await backend.applyChanges('env-c');
       expect(summary.filesApplied).toBe(1);
       expect(summary.filesDeleted).toBe(1);
+    });
+
+    // A rootful daemon's writes are root's, so the walk gets the host user (#7602).
+    test('applyChanges passes the walk the owner the daemon probe chose', async () => {
+      const store = fakeStore();
+      seedContainerRow(store);
+      const { docker, uid } = await probingDaemon();
+      const identity = spyOn(containerModule, 'currentHostIdentity').mockReturnValue({
+        uid: uid + 1,
+        gid: 1001,
+      });
+      try {
+        const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
+        await backend.applyChanges('env-c');
+        expect(docker.calls).toHaveLength(2);
+        expect(docker.calls[1]?.at(-1)).toBe(`${String(uid + 1)}:1001`);
+      } finally {
+        identity.mockRestore();
+      }
+    });
+
+    test('a failed ownership probe refuses the apply before it runs', async () => {
+      const store = fakeStore();
+      seedContainerRow(store);
+      const calls: string[][] = [];
+      const docker: DockerRunner = async args => {
+        calls.push(args);
+        throw new IsolationFailure('unclassified', 'docker run failed', new Error('boom'));
+      };
+      const identity = spyOn(containerModule, 'currentHostIdentity').mockReturnValue({
+        uid: 1000,
+        gid: 1000,
+      });
+      try {
+        const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
+        await expect(backend.applyChanges('env-c')).rejects.toThrow(
+          'Write-back apply refused before writing'
+        );
+        expect(calls).toHaveLength(1);
+      } finally {
+        identity.mockRestore();
+      }
     });
 
     test('discardChanges is a no-op that never touches docker', async () => {

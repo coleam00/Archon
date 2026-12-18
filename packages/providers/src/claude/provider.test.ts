@@ -2325,7 +2325,7 @@ describe('subprocess environment and binary', () => {
       // install key alongside the user's subscription token (the CLI would prefer
       // the API key and rebill).
       [
-        'per-user subscription via requestOptions.env suppresses the mirror',
+        'a delivered subscription via requestOptions.env suppresses the mirror',
         { CLAUDE_API_KEY: 'sk-install-fallback' },
         {
           CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-user',
@@ -3590,7 +3590,7 @@ describe('provider contract', () => {
     const options = {
       nativeTools: [
         {
-          name: 'manage_run',
+          name: 'sample_tool',
           description: 'Inspect a run',
           inputSchema: {
             properties: { action: { kind: 'string' as const } },
@@ -3604,7 +3604,7 @@ describe('provider contract', () => {
     for (const provider of [createProvider(), overStreams(createProvider, descriptor)]) {
       mockQuery.mockImplementation(async function* ({ options }) {
         expect(options?.mcpServers?.archon).toBeDefined();
-        const result = await sdkToolHandlers.get('manage_run')!(
+        const result = await sdkToolHandlers.get('sample_tool')!(
           { action: 'inspect' },
           { requestId: 1 }
         );
@@ -3872,7 +3872,7 @@ describe('buildRequestSubprocessEnv credential input log', () => {
     userCredentialEnvKeys: ['CLAUDE_CODE_OAUTH_TOKEN'],
   };
 
-  test('a delivered per-user credential is logged as delivered, even when an install key competes', () => {
+  test('a delivered stored credential is logged as delivered, even when an install key competes', () => {
     process.env.ANTHROPIC_API_KEY = 'install-secret-token';
     claudeModule.buildRequestSubprocessEnv(delivered);
     expect(credentialInputLogs()).toEqual([

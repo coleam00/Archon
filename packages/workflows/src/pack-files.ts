@@ -1,6 +1,8 @@
 import { lstat, readFile, readdir, realpath, stat } from 'fs/promises';
 import { dirname, join } from 'path';
 import { isPathInside } from '@archon/paths';
+import { liveFiles } from './workflow-discovery/files';
+import { readPackWorkflowFolders } from './workflow-discovery/pack-layout';
 import {
   isValidWorkflowFolderSegment,
   PACK_SHARED_COMMANDS_PATH,
@@ -81,7 +83,7 @@ export function directoryPackFiles(
   return { kind: 'directory', root, gaps };
 }
 
-/** A workflow's own command file, relative to its pack. */
+/** A workflow's own command file, relative to its pack; `workflow` is its pack-relative folder. */
 export function ownCommandPath(workflow: string, name: string): string {
   return `${workflow}/commands/${name}.md`;
 }
@@ -301,9 +303,10 @@ export async function listPackDirectory(
 
 /**
  * Every file of a pack the lookup can select, as the lookup judges it: the shared commands,
- * the named schemas, and the own commands of each of `workflows` (each non-dot folder of
- * the pack when omitted). This is the one enumeration of lookup files: capture records the
- * refused ones and keeps the found ones, and bundle generation ships exactly the found ones.
+ * the named schemas, and the own commands of each of `workflows` (each folder the pack
+ * layout lists when omitted). This is the one enumeration of lookup files: capture records
+ * the refused ones and keeps the found ones, and bundle generation ships exactly the found
+ * ones. `workflows` is the folders it scanned, for `isLookupResourcePath`.
  *
  * `refused` holds each file or folder the lookup refuses, by pack-relative path, with the
  * reason. A `.yaml` whose name no `output_format:` can spell is no named schema: it is
@@ -312,7 +315,7 @@ export async function listPackDirectory(
 export async function scanPackLookup(
   files: DirectoryPackFiles,
   workflows?: readonly string[]
-): Promise<{ found: FoundPackFile[]; refused: Map<string, string> }> {
+): Promise<{ found: FoundPackFile[]; refused: Map<string, string>; workflows: readonly string[] }> {
   const found: FoundPackFile[] = [];
   const refused = new Map<string, string>();
   const folders = workflows ?? (await packFolders(files.root));
@@ -334,37 +337,34 @@ export async function scanPackLookup(
       if (file.kind === 'found' && named) found.push(file);
     }
   }
-  return { found, refused };
+  return { found, refused, workflows: folders };
 }
 
 /**
- * Whether `packPath` names a lookup resource (a shared command, a named schema, or a
- * workflow's own command) in any letter case. A listing taken elsewhere, such as Git's,
- * drops these and takes the found ones from `scanPackLookup`, in their on-disk spelling, so
- * it cannot hold a file the lookup refused or a stale spelling of one it found.
+ * Whether `packPath` names a lookup resource (a shared command, a named schema, or the own
+ * command of one of `workflows`, the folders `scanPackLookup` scanned) in any letter case.
+ * A listing taken elsewhere, such as Git's, drops these and takes the found ones from
+ * `scanPackLookup`, in their on-disk spelling, so it cannot hold a file the lookup refused
+ * or a stale spelling of one it found.
  */
-export function isLookupResourcePath(packPath: string): boolean {
-  const [first = '', second = '', name = '', ...rest] = packPath
-    .replaceAll('\\', '/')
-    .toLowerCase()
-    .split('/');
-  if (rest.length > 0 || name === '') return false;
-  if (first === PACK_SHARED_DIRECTORY) {
-    return (
-      (second === 'commands' && name.endsWith('.md')) ||
-      (second === 'schemas' && name.endsWith('.yaml'))
-    );
-  }
-  return !first.startsWith('.') && second === 'commands' && name.endsWith('.md');
+export function isLookupResourcePath(packPath: string, workflows: readonly string[]): boolean {
+  const path = packPath.replaceAll('\\', '/').toLowerCase();
+  const slash = path.lastIndexOf('/');
+  const dir = path.slice(0, slash);
+  const name = path.slice(slash + 1);
+  if (slash < 0 || name === '') return false;
+  if (dir === PACK_SHARED_COMMANDS_PATH) return name.endsWith('.md');
+  if (dir === PACK_SHARED_SCHEMAS_PATH) return name.endsWith('.yaml');
+  return (
+    name.endsWith('.md') && workflows.some(folder => `${folder.toLowerCase()}/commands` === dir)
+  );
 }
 
+/** Every folder the pack layout lists, workflow or not, as the lookup's default scan. */
 async function packFolders(root: string): Promise<string[]> {
-  try {
-    return (await readdir(root)).filter(entry => !entry.startsWith('.')).sort();
-  } catch {
-    // An unreadable pack root is the capture walk's to report; it cannot copy it either.
-    return [];
-  }
+  const listing = await readPackWorkflowFolders(liveFiles, root, root);
+  // An unreadable pack root is the capture walk's to report; it cannot copy it either.
+  return 'error' in listing ? [] : listing.folders.map(entry => entry.folder);
 }
 
 /**

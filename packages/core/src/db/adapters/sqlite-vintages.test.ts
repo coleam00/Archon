@@ -161,10 +161,24 @@ function diffColumns(
   }
 }
 
+/**
+ * `def` without the attention trigger's comparison of an expected extra column: that trigger
+ * compares the columns the table has, so it rightly names the column the upgrade kept.
+ */
+function withoutExtraColumnChecks(def: string): string {
+  let kept = def;
+  for (const qualified of EXPECTED_EXTRA_COLUMNS) {
+    const column = qualified.slice(qualified.indexOf('.') + 1);
+    kept = kept.replace(`OLD.${column} IS NOT NEW.${column} OR `, '');
+  }
+  return kept;
+}
+
 function diffObjects(fresh: Map<string, string>, upgraded: Map<string, string>): string[] {
   const diffs: string[] = [];
   for (const [name, def] of fresh) {
-    const got = upgraded.get(name);
+    const stored = upgraded.get(name);
+    const got = stored === undefined ? undefined : withoutExtraColumnChecks(stored);
     if (got === undefined) diffs.push(`missing after upgrade [index/trigger]: ${name} (${def})`);
     else if (got !== def)
       diffs.push(`changed after upgrade [index/trigger]: ${name}: fresh=${def} upgraded=${got}`);
@@ -290,6 +304,33 @@ describe('SqliteAdapter upgrades from released schema vintages', () => {
         "SELECT kind FROM remote_agent_codebases WHERE id = 'old'"
       );
       expect(rows.rows).toEqual([{ kind: 'repo' }]);
+    } finally {
+      await upgraded.close();
+    }
+  });
+
+  // A wait written before `about_kind` existed was about the exact value it names.
+  test('a wait from v0.19.0 reads as about its exact value after the upgrade', async () => {
+    const dbPath = tempDbPath();
+    const raw = new Database(dbPath);
+    try {
+      raw.exec(readFileSync(join(FIXTURES_DIR, 'v0.19.0.sql'), 'utf8'));
+      raw.run(
+        "INSERT INTO remote_agent_items (id, project_key, key) VALUES ('item', 'owner/repo', 'pr-7')"
+      );
+      raw.run(
+        `INSERT INTO remote_agent_item_waits (item_id, run_id, workflow_name, position, event, about, deadline_at)
+         VALUES ('item', 'run', 'host', 0, 'checks', 'dev', '2026-01-01T00:00:00.000Z')`
+      );
+    } finally {
+      raw.close();
+    }
+    const upgraded = new SqliteAdapter(dbPath);
+    try {
+      const rows = await upgraded.query<{ about: string; about_kind: string }>(
+        'SELECT about, about_kind FROM remote_agent_item_waits'
+      );
+      expect(rows.rows).toEqual([{ about: 'dev', about_kind: 'commit' }]);
     } finally {
       await upgraded.close();
     }

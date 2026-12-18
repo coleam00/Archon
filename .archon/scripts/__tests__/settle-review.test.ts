@@ -12,9 +12,9 @@ const { runPackScript } = packScriptRunner();
 
 const REPORT = { type: 'archon_artifact', run_id: 'run', path: 'review/report.md' };
 
-interface Finding { id: string; severity: string; sources: string[]; claim: string; status: string; round: number; action?: string }
-const blocker = (id: string, sources: string[], action = 'correct'): Finding => ({ id, severity: 'blocking', sources, claim: `${id} is wrong`, status: 'open', round: 1, action });
-const vote = (id: string, real: boolean, belongs: boolean) => ({ id, real, belongs, reason: `${id} at a.ts:1` });
+interface Finding { id: string; severity: string; sources: string[]; claim: string; status: string; round: number; action?: string; evidence?: string[] }
+const blocker = (id: string, sources: string[], action = 'correct'): Finding => ({ id, severity: 'blocking', sources, claim: `${id} is wrong`, status: 'open', round: 1, action, evidence: ['src/a.ts:3'] });
+const vote = (id: string, real: boolean, belongs: boolean) => ({ id, real, belongs, reason: `${id} at /host/checkout/a.ts:1` });
 
 function run(findings: unknown[], votes: Record<number, unknown[]>, gaps: string[], action: string) {
   const artifacts: Record<string, string> = {
@@ -55,6 +55,20 @@ describe('settle-review', () => {
     expect(settled.verdict).toMatchObject({ ready: false, action: 'correct' });
     expect(settled.findings).toEqual(findings);
     expect(settled.read('review/report.md')).toBe('Not ready.\n');
+  });
+
+  // The discovery is published on the pull request: it cites the finding's own
+  // locations, and the verifiers' prose stays out of it.
+  it('turns a real blocker outside the change into a discovery citing the finding, not the votes', () => {
+    const preExisting = { 1: [vote('R1', true, false)], 2: [vote('R1', true, false)] };
+    const settled = settle([blocker('R1', ['code'])], preExisting);
+    expect(settled.verdict.discoveries).toEqual([
+      { title: 'R1 predates this change', claim: 'R1 is wrong', evidence: ['src/a.ts:3'], relation: 'unrelated', source_nodes: ['code', 'verify'] },
+    ]);
+    const { evidence: _, ...unlocated } = blocker('R1', ['code']);
+    const refused = run([unlocated], preExisting, [], 'correct');
+    expect(refused.code).not.toBe(0);
+    expect(refused.stderr).toContain('R1 predates this change but carries no evidence');
   });
 
   it('refuses findings it cannot settle soundly rather than settling around them', () => {

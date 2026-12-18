@@ -1,8 +1,15 @@
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import {
+  finishNodeExecution,
+  newNodeInvocation,
+  startNodeExecution,
+} from '@archon/workflows/node-execution';
+import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import type { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import type { wakeDueWorkflowContinuations } from '@archon/core/workflows/continuation-resume';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
+import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowResumeCursor } from '@archon/workflows/store';
 const scan = mock<typeof wakeDueWorkflowContinuations>(async () => []);
@@ -41,6 +48,22 @@ afterEach(() => {
   resume.mockResolvedValue(NOT_ACCEPTED);
   recordWakePass.mockClear();
 });
+
+/** One executed node that is not an AI node: the run recorded no spend for a card to report. */
+function executedNonAiNodeEvent(runId: string): WorkflowEventRow {
+  const started = startNodeExecution({
+    runId,
+    path: 'build',
+    node: { id: 'build', kind: 'exec', runtime: 'sh', script: 'true' },
+    invocation: newNodeInvocation(),
+  });
+  return {
+    ...serializeNodeStateRecord(finishNodeExecution(started, { status: 'completed' })),
+    id: 'build',
+    created_at: '2026-11-25T00:00:00Z',
+    step_index: 0,
+  };
+}
 
 test('routes a scheduled continuation to its execution destination and delivers the settled result', async () => {
   const due: WorkflowRun = {
@@ -119,7 +142,18 @@ test('routes a scheduled continuation to its execution destination and delivers 
     () => ({ unref: () => undefined }) as unknown as ReturnType<typeof setInterval>
   );
   spyOn(globalThis, 'clearInterval').mockImplementation(() => undefined);
-  startWorkflowContinuationScheduler(createSqlWorkflowHost(), resolver);
+  const host = createSqlWorkflowHost();
+  spyOn(host.deps.store, 'getWorkflowRun').mockResolvedValue({
+    ...freshRun,
+    status: 'completed',
+    completed_at: new Date(),
+  });
+  spyOn(host.deps.store, 'listUsageHistories').mockResolvedValue(
+    new Map([[due.id, [executedNonAiNodeEvent(due.id)]]])
+  );
+  startWorkflowContinuationScheduler({
+    wake: { host, resolveDestination: resolver },
+  });
   await delivery;
   expect(sendMessage).toHaveBeenCalledWith('visible-parent', 'Scheduled work finished', {
     category: 'workflow_result',
@@ -143,7 +177,10 @@ test('delegates immediately, guards overlap, ticks other host work and stops the
   });
   const clear = spyOn(globalThis, 'clearInterval').mockImplementation(() => undefined);
   const otherHostWork = mock(() => undefined);
-  startWorkflowContinuationScheduler(createSqlWorkflowHost(), undefined, otherHostWork);
+  startWorkflowContinuationScheduler({
+    wake: { host: createSqlWorkflowHost() },
+    onTick: otherHostWork,
+  });
   expect(scan).toHaveBeenCalledTimes(1);
   tick?.();
   expect(scan).toHaveBeenCalledTimes(1);
@@ -160,4 +197,22 @@ test('delegates immediately, guards overlap, ticks other host work and stops the
   expect(recordWakePass).toHaveBeenCalledTimes(2);
   stopWorkflowContinuationScheduler();
   expect(clear).toHaveBeenCalledTimes(1);
+});
+
+test('without a wake input the tick runs other host work but never wakes or records a pass', async () => {
+  let tick: (() => void) | undefined;
+  spyOn(globalThis, 'setInterval').mockImplementation((callback: () => void) => {
+    tick = callback;
+    return { unref: () => undefined } as unknown as ReturnType<typeof setInterval>;
+  });
+  spyOn(globalThis, 'clearInterval').mockImplementation(() => undefined);
+  const otherHostWork = mock(() => undefined);
+  startWorkflowContinuationScheduler({ onTick: otherHostWork });
+  tick?.();
+  tick?.();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(scan).not.toHaveBeenCalled();
+  expect(resume).not.toHaveBeenCalled();
+  expect(recordWakePass).not.toHaveBeenCalled();
+  expect(otherHostWork).toHaveBeenCalledTimes(3);
 });

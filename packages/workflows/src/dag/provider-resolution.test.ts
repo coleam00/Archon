@@ -4,7 +4,6 @@ import { mkdtemp, mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { providerRegistry } from '@archon/providers';
 import { loadMcpConfig } from '@archon/providers/mcp/config';
 import type { MessageChunk } from '@archon/provider-contract';
 import type { WorkflowDeps, IWorkflowPlatform } from '../deps';
@@ -17,6 +16,8 @@ import { discoverWorkflows } from '../workflow-discovery';
 import { captureWorkflowSource, capturedSourceRoots } from '../workflow-source';
 import { readHomeMcpDirectory } from '../compiled-command';
 import { expandWorkflowIncludes } from '../include-expander';
+import { createRunBudgetLedger, emptyRunBudgetUsage } from '../run-budget';
+import { resolveNodeProviderAndModel } from './provider-resolution';
 import {
   createMockStore,
   createMockDeps,
@@ -75,6 +76,7 @@ describe('executor capability ownership', () => {
         const factory = mock<WorkflowDeps['getAgentProvider']>(() => ({
           sendQuery,
           checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+          listModels: async () => ({ state: 'unsupported' as const }),
           getType: () => 'claude',
           getCapabilities: () => {
             throw new Error('Instance capabilities are not the executor owner');
@@ -145,11 +147,12 @@ describe('executor capability ownership', () => {
             yield {
               type: 'result',
               sessionId: 'owner-session',
-              text: '<promise>COMPLETE</promise>',
+              text: 'done',
             };
             yield { type: 'settled' };
           },
           checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+          listModels: async () => ({ state: 'unsupported' as const }),
           getType: () => 'claude',
           getCapabilities: () => {
             throw new Error('Instance capabilities are not the executor owner');
@@ -165,7 +168,7 @@ describe('executor capability ownership', () => {
                   prompt: 'work',
                   fresh_context: false,
                   max_iterations: 1,
-                  until: 'COMPLETE',
+                  until_bash: 'true',
                 },
               };
         await executeDagWorkflow(
@@ -222,6 +225,7 @@ describe('executeDagWorkflow -- skills options', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -480,6 +484,80 @@ describe('executeDagWorkflow -- skills options', () => {
     const nodeConfig = optionsArg?.nodeConfig as Record<string, unknown>;
     expect(nodeConfig?.agents).toEqual(agentsMap);
   });
+
+  it('refuses a Codex DAG node with inline agents before any node runs', async () => {
+    mockGetAgentProviderDag.mockReturnValue({
+      sendQuery: mockSendQueryDag,
+      checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
+      getType: () => 'codex',
+      getCapabilities: mockCodexCapabilities,
+    });
+
+    const mockDeps = createMockDeps();
+    const platform = createMockPlatform();
+    const workflowRun = makeWorkflowRun();
+
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: mockDeps,
+          platform,
+          cwd: testDir,
+          workflow: {
+            name: 'dag-codex-agents',
+            nodes: [
+              {
+                id: 'review',
+                kind: 'agent',
+                source: { kind: 'command', name: 'my-cmd' },
+                provider: 'codex',
+                agents: {
+                  'brief-gen': { description: 'd', prompt: 'p' },
+                },
+              },
+            ],
+          },
+          workflowRun,
+          workflowProvider: 'codex',
+          config: { ...minimalConfig, assistant: 'codex' },
+        })
+      )
+    ).rejects.toThrow("Node 'review' (provider 'codex') names agents");
+    expect(mockSendQueryDag).not.toHaveBeenCalled();
+  });
+
+  it('refuses a Codex DAG node that declares a tool restriction before any node runs', async () => {
+    const mockDeps = createMockDeps();
+    const platform = createMockPlatform();
+    const workflowRun = makeWorkflowRun();
+
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: mockDeps,
+          platform,
+          cwd: testDir,
+          workflow: {
+            name: 'dag-codex-tools',
+            nodes: [
+              {
+                id: 'scout',
+                kind: 'agent',
+                source: { kind: 'command', name: 'my-cmd' },
+                provider: 'codex',
+                allowed_tools: ['Read'],
+              },
+            ],
+          },
+          workflowRun,
+          workflowProvider: 'codex',
+          config: { ...minimalConfig, assistant: 'codex' },
+        })
+      )
+    ).rejects.toThrow("Node 'scout' (provider 'codex') names allowed_tools/denied_tools");
+    expect(mockSendQueryDag).not.toHaveBeenCalled();
+  });
 });
 
 describe('executeDagWorkflow -- Claude SDK advanced options', () => {
@@ -505,6 +583,7 @@ describe('executeDagWorkflow -- Claude SDK advanced options', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -792,6 +871,7 @@ describe('executeDagWorkflow -- Claude SDK advanced options', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'codex',
       getCapabilities: mockCodexCapabilities,
     }));
@@ -830,6 +910,7 @@ describe('executeDagWorkflow -- Claude SDK advanced options', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'codex',
       getCapabilities: mockCodexCapabilities,
     }));
@@ -845,9 +926,8 @@ describe('executeDagWorkflow -- Claude SDK advanced options', () => {
         workflow: {
           name: 'codex-workflow-options-test',
           nodes: [{ id: 'step1', kind: 'agent', source: { kind: 'command', name: 'my-cmd' } }],
-          // #2556: the loader translates `modelReasoningEffort:` into `effort:`,
-          // so the executor only ever sees the canonical field. `webSearchMode:`
-          // keeps its Codex gate and its assistantConfig home.
+          // `effort:` is provider-agnostic; `webSearchMode:` keeps its Codex gate
+          // and its assistantConfig home.
           effort: 'minimal',
           webSearchMode: 'live',
         },
@@ -869,6 +949,7 @@ describe('executeDagWorkflow -- Claude SDK advanced options', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'codex',
       getCapabilities: mockCodexCapabilities,
     }));
@@ -1002,7 +1083,6 @@ nodes:
 `
     );
     const catalog = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
       sourceRoots,
     });
@@ -1130,7 +1210,6 @@ nodes:
       if (checkoutWins)
         await writeFile(join(testDir, 'servers.json'), '{"checkout":{"command":"example"}}');
       const catalog = await discoverWorkflows(testDir, {
-        providers: providerRegistry,
         loadDefaults: false,
         sourceRoots: roots,
       });
@@ -1222,6 +1301,7 @@ describe('executeDagWorkflow -- MCP failure filtering', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -1395,6 +1475,7 @@ describe('provider resolution -- regression for #1610', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -1404,6 +1485,7 @@ describe('provider resolution -- regression for #1610', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -1451,6 +1533,7 @@ describe('provider resolution -- regression for #1610', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'codex',
       getCapabilities: mockCodexCapabilities,
     }));
@@ -1556,5 +1639,54 @@ describe('executeDagWorkflow -- a workflow-level provider/model conflict is not 
     expect(conflictMessages).toEqual([]);
     // All three nodes still RESOLVED to codex — only the reporting moved.
     expect(mockSendQueryDag.mock.calls).toHaveLength(3);
+  });
+});
+
+describe('resolveNodeProviderAndModel -- spend the provider cannot see or cap is refused at dispatch', () => {
+  const resolve = (
+    limits: { max_spend_usd?: number; max_work_units?: number },
+    node: DagNode = { id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'work' } }
+  ) =>
+    resolveNodeProviderAndModel(
+      {
+        deps: createMockDeps(),
+        workflowProvider: 'codex',
+        workflowModel: undefined,
+        workflowPreset: undefined,
+        workflowLevelOptions: {},
+        aiProfile: undefined,
+        config: minimalConfig,
+        platform: createMockPlatform(),
+        conversationId: 'conv',
+        workflowRun: makeWorkflowRun(),
+        execContext: { kind: 'host' },
+        runBudget: createRunBudgetLedger(limits, emptyRunBudgetUsage()),
+      },
+      node,
+      { resolveAiText: text => text, warnedProviderConflicts: undefined }
+    );
+
+  it('throws before the attempt when the provider cannot report cost', async () => {
+    await expect(resolve({ max_spend_usd: 5 })).rejects.toThrow(
+      "node 'work' runs on provider 'codex', which does not report cost"
+    );
+  });
+
+  it('throws before the attempt when a node caps spend on a provider without cost control', async () => {
+    await expect(
+      resolve(
+        { max_work_units: 2 },
+        {
+          id: 'capped',
+          kind: 'agent',
+          source: { kind: 'inline', prompt: 'work' },
+          maxBudgetUsd: 1,
+        }
+      )
+    ).rejects.toThrow("Node 'capped' (provider 'codex') names maxBudgetUsd");
+  });
+
+  it('resolves under a work-unit ceiling alone', async () => {
+    await expect(resolve({ max_work_units: 2 })).resolves.toMatchObject({ provider: 'codex' });
   });
 });

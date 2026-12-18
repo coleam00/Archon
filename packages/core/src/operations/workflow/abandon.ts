@@ -6,7 +6,11 @@ import type {
   OwnedWorktree,
   WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
-import type { ReleasedWorktree, RunWorktreeRelease } from '../../services/cleanup/run-worktree';
+import {
+  isOwnedWorktreeReleased,
+  type ReleasedWorktree,
+  type RunWorktreeRelease,
+} from '../../services/cleanup/run-worktree';
 import type { RunActor } from '../run-authorization';
 import { getLog, releaseRunResources, type OperationContext } from './context';
 import {
@@ -21,17 +25,6 @@ import {
   type AbandonWorkflowResult,
 } from './teardown';
 
-/**
- * A live owner answered, but abandon could not stop it. The run is unchanged.
- * Surfaces show the message as is; it states the reason and what the operator can do.
- */
-export class AbandonOwnerNotStoppedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'AbandonOwnerNotStoppedError';
-  }
-}
-
 /** Report each removed worktree with the branch that keeps its committed work. */
 export function describeReleasedWorktrees(released: readonly ReleasedWorktree[] = []): string[] {
   return released.map(
@@ -44,15 +37,48 @@ export function describeReleasedWorktrees(released: readonly ReleasedWorktree[] 
   );
 }
 
-export class AbandonRefusedError extends Error {}
+/**
+ * Why abandon left a run unchanged.
+ *
+ * `not_running`: the run is completed, or cancelled with no worktree left to release (its
+ *   isolation record says destroyed and the checkout is gone), or its state changed while
+ *   abandon was recording.
+ * `not_stopped`: a live owner answered, or its endpoint could not be asked, and abandon
+ *   could not stop it.
+ *
+ * The message states the reason and what the operator can do; surfaces show it as is.
+ */
+export type AbandonRefusal = 'not_running' | 'not_stopped';
 
-export function assertAbandonable(run: WorkflowRun): void {
+export class AbandonRefusedError extends Error {
+  constructor(
+    readonly reason: AbandonRefusal,
+    message: string
+  ) {
+    super(message);
+    this.name = 'AbandonRefusedError';
+  }
+}
+
+const ABANDON_TAKES =
+  'Abandon takes a pending, running, paused or failed run, or a cancelled run whose worktree is not yet released';
+
+/** Refuse, before any side effect, a run abandon has nothing to do for. */
+async function assertAbandonable(ctx: OperationContext, run: WorkflowRun): Promise<void> {
+  if (run.status === 'completed') {
+    throw new AbandonRefusedError(
+      'not_running',
+      `Cannot abandon run ${run.id}: it is completed. ${ABANDON_TAKES}.`
+    );
+  }
   if (
-    run.status === 'completed' ||
-    (run.status === 'cancelled' && !readOwnedWorktree(run.metadata))
+    run.status === 'cancelled' &&
+    (!readOwnedWorktree(run.metadata) ||
+      (await isOwnedWorktreeReleased(run, ctx.hostStore.isolation, ctx.store.getCodebase)))
   ) {
     throw new AbandonRefusedError(
-      `Cannot abandon run with status '${run.status}'. Only running, paused, or failed runs can be abandoned.`
+      'not_running',
+      `Cannot abandon run ${run.id}: it is cancelled and has no worktree left to release. ${ABANDON_TAKES}; abandon a cancelled sub-run that still holds a worktree by its own id.`
     );
   }
 }
@@ -73,10 +99,11 @@ export interface AbandonConversationRunsResult {
 /**
  * Abandon a workflow run (marks it as cancelled).
  *
- * Running, paused, AND failed runs can be abandoned. A `failed` run is terminal
+ * Pending, running, paused and failed runs can be abandoned. A `failed` run is terminal
  * per TERMINAL_WORKFLOW_STATUSES but remains resumable, so the user must be able
  * to discard it — hence the inline check here intentionally diverges from that
- * constant. Cancelled runs with creation proof allow a cleanup-only retry.
+ * constant. A cancelled run whose owned worktree is not yet released allows a cleanup-only
+ * retry.
  *
  * `cancelled` releases the run's worktree lock and resource slot, so a live owner is
  * stopped first. When no owner answers, the result carries the recorded owner facts;
@@ -89,9 +116,9 @@ export async function abandonWorkflow(
 ): Promise<AbandonWorkflowResult & { owner: AbandonOwnerOutcome }> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_abandon_lookup_failed');
   await ctx.assertMayAct(run, actor, 'abandon');
-  assertAbandonable(run);
+  await assertAbandonable(ctx, run);
   const owner = await stopLiveOwner(ctx, run);
-  if (owner.kind === 'not_stopped') throw new AbandonOwnerNotStoppedError(owner.message);
+  if (owner.kind === 'not_stopped') throw new AbandonRefusedError('not_stopped', owner.message);
   const result = await recordAbandonment(
     ctx,
     run,
@@ -119,7 +146,7 @@ async function recordAbandonment(
   run: WorkflowRun,
   stopWarnings: string[] = []
 ): Promise<AbandonAttemptResult> {
-  // A cancelled run reaches here only with creation proof: the retry finishes a
+  // A cancelled run reaches here only with a worktree not yet released: the retry finishes a
   // worktree release that an earlier abandonment reported as failed.
   if (run.status === 'cancelled') {
     const persistenceWarnings = await persistCleanupWarnings(ctx, run, stopWarnings);
@@ -138,6 +165,7 @@ async function recordAbandonment(
   const result = await cancelRunAndCleanup(ctx, run, stopWarnings);
   if (!result.cancelled)
     throw new AbandonRefusedError(
+      'not_running',
       `Run ${run.id} changed before abandonment; no worktree was released. Inspect its current status.`
     );
   return result;

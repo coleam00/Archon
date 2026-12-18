@@ -32,7 +32,6 @@ import {
   getRunByIsolationEnvId,
   getRunIdsByIsolationEnvId,
   findWorkflowRunsByIdPrefix,
-  getWorkflowRunByWorkerPlatformId,
   WorkflowStatusReadError,
   getActiveWorkflowRun,
   findChildRuns,
@@ -97,7 +96,6 @@ describe('workflow run reads', () => {
     ['isolation', () => getRunByIsolationEnvId('env')],
     ['prefix', () => findWorkflowRunsByIdPrefix('abc', 'codebase')],
     ['children', () => findChildRuns('parent')],
-    ['worker', () => getWorkflowRunByWorkerPlatformId('worker')],
   ] as const)('%s preserves unsupported full-row status errors', async (_name, read) => {
     mockQuery.mockResolvedValueOnce(
       createQueryResult(
@@ -116,7 +114,6 @@ describe('workflow run reads', () => {
 
   test.each([
     () => findWorkflowRunsByIdPrefix('abc', 'project'),
-    () => getWorkflowRunByWorkerPlatformId('worker'),
     () => getRunByIsolationEnvId('env'),
   ])('preserves query failure diagnostics', async read => {
     mockQuery.mockRejectedValueOnce(new Error('offline'));

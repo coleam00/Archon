@@ -9,12 +9,17 @@ test('matching launcher starts the server with parsed overrides', async () => {
   const startServer = mock(async () => {});
   const loadServer = mock(async () => ({ startServer }));
   await runServerEntry(
-    serverLaunchArgv({ cliVersion: BUNDLED_VERSION, port: 8080, webDistPath: '/web dist' }),
+    serverLaunchArgv({
+      cliVersion: BUNDLED_VERSION,
+      port: 8080,
+      webDistPath: '/web dist',
+      noWake: true,
+    }),
     env,
     loadServer
   );
   expect(loadServer).toHaveBeenCalledTimes(1);
-  expect(startServer).toHaveBeenCalledWith({ port: 8080, webDistPath: '/web dist' });
+  expect(startServer).toHaveBeenCalledWith({ port: 8080, webDistPath: '/web dist', noWake: true });
 });
 
 test('application env loading cannot replace the validated launcher command', async () => {

@@ -8,12 +8,13 @@
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
+import { projectPath } from '../primitives/run';
 import { CHIP } from '../routes/board/standing';
 import { INNER } from './BoardCardProgress';
 
 /** The project's Needs you tab, filtered to one item. */
 export function needsYouPath(projectId: string, itemKey: string): string {
-  return `/console/p/${encodeURIComponent(projectId)}/needs-you?${new URLSearchParams({ item: itemKey }).toString()}`;
+  return `${projectPath(projectId, 'needs-you')}?${new URLSearchParams({ item: itemKey }).toString()}`;
 }
 
 export function NeedsYouLink({

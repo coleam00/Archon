@@ -43,6 +43,7 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -56,6 +57,7 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -438,7 +440,7 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
       expect(workflowRun.status).toBe('running');
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
       expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
-      expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
+      expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
       expect(
         store.createWorkflowEvent.mock.calls.some(
           ([event]) => event.event_type === 'node_started' && event.step_name === 'implement'
@@ -618,7 +620,7 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
                 loop: {
                   fresh_context: false,
                   prompt: 'Implement the change.',
-                  until: 'COMPLETE',
+                  until_bash: 'true',
                   max_iterations: 1,
                 },
                 idle_timeout: 50,

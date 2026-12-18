@@ -7,7 +7,7 @@ import { runRoute } from './cli-route';
  * Admitted starts run in this process instead of a detached `trigger execute` each.
  *
  * Every CLI path that hands an admitted start to its executor goes through
- * `utils/spawn-admitted` (a run's end, a wake pass, `trigger fire` and `drain`, `hold lift`).
+ * `utils/spawn-admitted` (a run's end, a wake pass, `trigger fire` and `drain`, `hold withdraw`).
  * Importing this module replaces it: each hand-off is queued and reported as started by this
  * process, which is what production records when the spawn succeeds. The test then runs a
  * queued start through the real `trigger execute` route, so the executor's host and its own

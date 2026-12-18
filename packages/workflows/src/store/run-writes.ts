@@ -40,11 +40,13 @@ export type DeletedWorkflowRun = Pick<WorkflowRun, 'id' | 'output_root' | 'codeb
  * Why an old run keeps its files: the guards `deleteOldWorkflowRuns` applies, named. A
  * store without items never keeps a run for `open_asks_or_waits`.
  */
-export type RunFilesKeptReason =
-  | 'not_ended'
-  | 'open_asks_or_waits'
-  | 'live_sub_run'
-  | 'live_continuation';
+export const RUN_FILES_KEPT_REASONS = [
+  'not_ended',
+  'open_asks_or_waits',
+  'live_sub_run',
+  'live_continuation',
+] as const;
+export type RunFilesKeptReason = (typeof RUN_FILES_KEPT_REASONS)[number];
 
 /**
  * The runs past a retention window whose files were never retired: those whose files may
@@ -78,7 +80,14 @@ export interface WorkflowWaitCompletion {
   answer?: AttentionAnswer;
 }
 
-export type WorkflowWaitPause = { kind: 'started'; stepName: string } | { kind: 'continued' };
+/**
+ * How a wait pause reaches the event feed. `nodeEvent` is the node's own state row, for a
+ * node whose re-entry reads it (a `children` wait's `node_suspended`): it commits in the
+ * pause's transaction, so a resume never finds the pause without it.
+ */
+export type WorkflowWaitPause =
+  | { kind: 'started'; stepName: string; nodeEvent?: NodeStateEventInput }
+  | { kind: 'continued' };
 
 /**
  * The audit row of a new wait pause, written in the pause's transaction by every store.
@@ -99,7 +108,9 @@ export function waitStartedEvent(
       kind: wait.kind,
       ...(wait.kind === 'attention'
         ? { labels: wait.labels ?? {}, ...attentionAskRecord(wait) }
-        : { resume_at: wait.resumeAt }),
+        : wait.kind === 'children'
+          ? { child_run_ids: wait.childRunIds }
+          : { resume_at: wait.resumeAt }),
       ...(wait.kind === 'event' ? { event: wait.event } : {}),
     },
   };

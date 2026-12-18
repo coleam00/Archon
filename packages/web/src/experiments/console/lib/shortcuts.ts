@@ -37,8 +37,6 @@ export const SHORTCUTS: readonly KeymapGroup[] = [
       { keys: ['3'], label: 'Artifacts tab' },
       { keys: ['t'], label: 'Cycle log filter' },
       { keys: ['s'], label: 'Toggle system events' },
-      { keys: ['a'], label: 'Approve (paused only)' },
-      { keys: ['r'], label: 'Reject (paused only)' },
       { keys: ['Escape'], label: 'Back to runs' },
       { keys: ['h'], label: 'Back to runs' },
     ],

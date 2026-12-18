@@ -270,7 +270,7 @@ export function registerBoundaryReportingTests(
         {
           id: 'cycle',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'false',
             max_iterations: 3,
             on_exhausted: 'complete',
             nodes: [
@@ -373,6 +373,8 @@ export function registerBoundaryReportingTests(
           workflow,
           userMessage: '',
           cwd: fixture.testDir,
+          // Executes until_bash so the dry run iterates as often as the real run did.
+          execCode: true,
           stubs: {
             work: 'go',
             inc__entry: 'entry',

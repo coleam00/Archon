@@ -22,7 +22,7 @@ describe('expandWorkflowIncludes — loop_group in an included block', () => {
         id: 'lg',
         depends_on: ['seed'],
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 3,
           nodes: [
             {
@@ -53,7 +53,7 @@ describe('expandWorkflowIncludes — loop_group in an included block', () => {
         id: 'lg',
         depends_on: ['seed'],
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 2,
           nodes: [{ id: 'clash', prompt: 'work', depends_on: [] }],
         },
@@ -212,68 +212,6 @@ describe('expandWorkflowIncludes — loop_group body composition (#2623)', () =>
       "Node 'missing': include target 'does-not-exist' not found"
     );
   });
-});
-
-describe('loop_group structured completion after include expansion (#2998)', () => {
-  test.each([
-    { type: 'object', properties: { done: { type: 'boolean' } } },
-    { type: ['object', 'null'] },
-  ])('checks an included terminal schema: %j', outputFormat => {
-    for (const withBash of [false, true]) {
-      const block = wf('structured-review', [
-        {
-          id: 'review',
-          prompt: 'Review',
-          output_format: outputFormat,
-        },
-      ]);
-      const parent = wf('parent', [
-        {
-          id: 'refine',
-          loop_group: {
-            until: 'DONE',
-            max_iterations: 3,
-            ...(withBash ? { until_bash: 'exit 0' } : {}),
-            nodes: [{ id: 'check', include: 'structured-review' }],
-          },
-        },
-      ]);
-      const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent));
-      if (withBash) {
-        expect(errors).toEqual([]);
-        expect(workflows.has('parent')).toBe(true);
-      } else {
-        expect(errors).toHaveLength(1);
-        expect(errors[0].error).toContain(
-          "node 'check__review', which the group's output is read from"
-        );
-        expect(errors[0].error).toContain('until_bash');
-        expect(workflows.has('parent')).toBe(false);
-      }
-    }
-  });
-
-  test.each([{ type: 'string' }, { type: ['string', 'object'] }])(
-    'preserves included schemas that permit strings: %j',
-    outputFormat => {
-      const block = wf('string-review', [
-        { id: 'review', prompt: 'Review', output_format: outputFormat },
-      ]);
-      const parent = wf('parent', [
-        {
-          id: 'refine',
-          loop_group: {
-            until: 'DONE',
-            max_iterations: 3,
-            nodes: [{ id: 'check', include: 'string-review' }],
-          },
-        },
-      ]);
-      const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent));
-      expect(errors).toEqual([]);
-      expect(workflows.has('parent')).toBe(true);
-    }
-  );
 });
 
 describe('named loop owner ancestry after composition', () => {

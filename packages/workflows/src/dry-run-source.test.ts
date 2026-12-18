@@ -179,7 +179,7 @@ describe('dry-run source integrity', () => {
           ? { id: 'inspect', command: 'inspect', depends_on: ['mutate'] }
           : {
               id: 'inspect',
-              loop: { command: 'inspect', until: 'DONE', max_iterations: 1 },
+              loop: { command: 'inspect', until_bash: 'true', max_iterations: 1 },
               depends_on: ['mutate'],
             };
       const workflow = makeTestWorkflow({

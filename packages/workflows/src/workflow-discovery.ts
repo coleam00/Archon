@@ -20,7 +20,6 @@
  * precedence: each pack resolves its includes within itself, and only its manifest
  * entrypoints are dispatchable, as `owner/plugin:<entrypoint>`.
  */
-import { type ProviderRegistry } from '@archon/provider-contract';
 import type { WorkflowLoadResult } from './schemas';
 import {
   WorkflowSourceUnavailableError,
@@ -41,6 +40,7 @@ import {
   type ScopeFiles,
 } from './workflow-discovery/scopes';
 import { getLog } from './workflow-discovery/log';
+import { liveFiles } from './workflow-discovery/files';
 import { configEnvVarNames, configuredEnvNames } from './workflow-discovery/env-names';
 // Re-exported here because this is the module callers already import to discover with.
 export { liveSourceRoots } from './workflow-source';
@@ -65,7 +65,6 @@ export { isValidWorkflowFolderSegment } from './packaged-workflow';
 export async function discoverWorkflows(
   cwd: string | null,
   options: {
-    providers: ProviderRegistry;
     loadDefaults?: boolean;
     commandFolder?: string;
     loadDefaultCommands?: boolean;
@@ -91,7 +90,6 @@ export async function discoverWorkflows(
   const context: DiscoveryContext = {
     cwd,
     roots,
-    providers: options.providers,
     capture:
       roots.kind === 'captured'
         ? await loadWorkflowSource(
@@ -108,6 +106,7 @@ export async function discoverWorkflows(
     },
     allErrors: [],
     admittedRun: options.admittedRun,
+    files: liveFiles,
   };
   // Map of filename -> workflow + source + parse warnings, for deduplication.
   // A later scope's `set()` replaces all three together, so a clean project file
@@ -190,7 +189,6 @@ export async function discoverWorkflowsWithConfig(
     commands?: { folder?: string };
     envVars?: Record<string, string>;
   }>,
-  providers: ProviderRegistry,
   /**
    * Where source is read from, when that is not `cwd`, and the settings that govern it.
    *
@@ -221,7 +219,6 @@ export async function discoverWorkflowsWithConfig(
     envVarNames = configEnvVarNames(cfg);
   }
   return discoverWorkflows(cwd, {
-    providers,
     loadDefaults,
     commandFolder,
     loadDefaultCommands,

@@ -65,8 +65,8 @@ export function parseAttentionQueueCountBy(text: string): AttentionQueueCountBy 
 }
 
 /**
- * Parse `k=v` label assignments, for filters and label writes alike. The key ends at the
- * first `=`; the value is the rest, and may be empty. A key given twice is refused.
+ * Parse `--label k=v` filter assignments. The key ends at the first `=`; the value is the
+ * rest, and may be empty. A key given twice is refused.
  */
 export function parseAttentionLabelPairs(pairs: readonly string[]): AttentionLabels {
   const labels: AttentionLabels = {};
@@ -129,16 +129,24 @@ export function matchesAttentionLabels(
 }
 
 /**
- * True when an item is in the query's scope and carries its labels. An install's own items
- * (`no_waker`, `unread_trigger_files`) are in every scope: they are about no one project.
+ * The install's own kinds, in every scope: they are about no one project. A host's failed
+ * drain holds starts of any project on that host. So does an unreadable queued start, which
+ * fails every drain of its host and stands for that host's `drain_failed`.
  */
+const INSTALL_KINDS: ReadonlySet<AttentionQueueItem['kind']> = new Set([
+  'no_waker',
+  'unread_trigger_files',
+  'drain_failed',
+  'unreadable_start',
+]);
+
+/** True when an item is in the query's scope and carries its labels. */
 export function inQuery(
   item: Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: AttentionQueueItem['kind'] },
   query: AttentionQueueQuery
 ): boolean {
   return (
-    (item.kind === 'no_waker' ||
-      item.kind === 'unread_trigger_files' ||
+    ((item.kind !== undefined && INSTALL_KINDS.has(item.kind)) ||
       isInAttentionScope(item.project, query.scope)) &&
     matchesAttentionLabels(item, query.labels)
   );

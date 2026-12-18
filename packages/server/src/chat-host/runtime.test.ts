@@ -1,3 +1,4 @@
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -31,7 +32,8 @@ test(
       {},
       new ConversationLockManager(),
       platforms,
-      health
+      health,
+      unusedOperatorDeps
     );
     try {
       const platform = platforms.get(descriptor.id);
@@ -69,7 +71,8 @@ test(
       {},
       new ConversationLockManager(),
       new Map(),
-      health
+      health,
+      unusedOperatorDeps
     );
     try {
       host.start();
@@ -123,7 +126,8 @@ test(
       {},
       locks,
       new Map(),
-      health
+      health,
+      unusedOperatorDeps
     );
     try {
       expect(warnings).toHaveLength(1);
@@ -163,7 +167,14 @@ test(
 test('no receipts leave platform and health registries unchanged', async () => {
   const platforms = new Map<string, IWorkflowPlatform>();
   const health = ['Web'];
-  const host = createChatHost([], {}, new ConversationLockManager(), platforms, health);
+  const host = createChatHost(
+    [],
+    {},
+    new ConversationLockManager(),
+    platforms,
+    health,
+    unusedOperatorDeps
+  );
   host.start();
   await host.stop();
   expect(platforms.size).toBe(0);

@@ -1,27 +1,50 @@
 import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
-import {
-  mockCreateWorkflowRun,
-  firstDetachedSpawnOptions,
-  createDetachedChildFixture,
-  finishStartupWindow,
-  createTestWorkflowHost,
-} from '../test-support/workflow-command-harness';
-import { describe, it, expect, beforeEach, afterEach, spyOn, mock, jest } from 'bun:test';
+import { createTestWorkflowHost } from '../test-support/workflow-command-harness';
+import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
 import {
   makeTestComposedWorkflow,
   makeTestWorkflow,
   makeTestWorkflowWithSource,
 } from '@archon/workflows/test-utils';
-import { workflowRunCommand } from './workflow-run-owned';
+import { executeResumedRun } from './workflow-run-owned';
 import { maybePrintTierNotice } from './workflow-run-preflight';
 
-describe('workflowRunCommand — requires: [github] gate', () => {
+describe('executeResumedRun — requires: [github] gate', () => {
+  let tempRoot: string;
   let consoleSpy: ReturnType<typeof spyOn>;
   let priorArchonUserId: string | undefined;
 
+  /** Resume a failed run of `workflowName` in this process. */
+  function resume(workflowName: string): Promise<void> {
+    return executeResumedRun(createTestWorkflowHost(), '/repo/root', workflowName, 'go', {
+      continuationRun: makeContinuationRun({
+        id: 'run-dead',
+        working_path: tempRoot,
+        workflow_name: workflowName,
+        codebase_id: null,
+        status: 'failed',
+      }),
+    });
+  }
+
+  /** The registered project an admitted resume runs in; only a resume that passes the gate reads it. */
+  async function stubProject(): Promise<void> {
+    const codebaseDb = await import('@archon/core/db/codebases');
+    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
+      id: 'cb-resume',
+      default_cwd: '/repo/root',
+      default_branch: 'main',
+    });
+  }
+
   beforeEach(async () => {
+    tempRoot = mkdtempSync(join(tmpdir(), 'archon-cli-resume-gate-'));
     consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
-    // Deterministic CLI identity (resolveCliUserId reads ARCHON_USER_ID).
+    // Deterministic CLI identity (installOperatorId reads ARCHON_USER_ID).
     priorArchonUserId = process.env.ARCHON_USER_ID;
     process.env.ARCHON_USER_ID = 'cli-tester';
 
@@ -34,10 +57,11 @@ describe('workflowRunCommand — requires: [github] gate', () => {
     (usersDb.findOrCreateUserByPlatformIdentity as ReturnType<typeof mock>).mockClear();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     consoleSpy.mockRestore();
     if (priorArchonUserId === undefined) delete process.env.ARCHON_USER_ID;
     else process.env.ARCHON_USER_ID = priorArchonUserId;
+    await removeTempTree(tempRoot);
   });
 
   it('blocks a requires:[github] workflow before any cost when enabled and not connected', async () => {
@@ -51,9 +75,7 @@ describe('workflowRunCommand — requires: [github] gate', () => {
     (isPerUserGitHubEnabled as ReturnType<typeof mock>).mockReturnValueOnce(true);
     (getDecryptedAccessToken as ReturnType<typeof mock>).mockResolvedValueOnce(null);
 
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'ship', 'go', { noWorktree: true })
-    ).rejects.toThrow(/connected github identity/i);
+    await expect(resume('ship')).rejects.toThrow(/connected github identity/i);
 
     // Hard-blocked before any worktree/AI cost — executeWorkflow never ran.
     expect(executeWorkflow).not.toHaveBeenCalled();
@@ -87,15 +109,11 @@ describe('workflowRunCommand — requires: [github] gate', () => {
     (isPerUserGitHubEnabled as ReturnType<typeof mock>).mockReturnValueOnce(true);
     (getDecryptedAccessToken as ReturnType<typeof mock>).mockResolvedValueOnce(null);
 
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'composes-gh', 'go', {
-        noWorktree: true,
-      })
-    ).rejects.toThrow(/connected github identity/i);
+    await expect(resume('composes-gh')).rejects.toThrow(/connected github identity/i);
     expect(executeWorkflow).not.toHaveBeenCalled();
   });
 
-  it('allows the run when the acting CLI user has a connected GitHub identity', async () => {
+  it('allows the resume when the acting CLI user has a connected GitHub identity', async () => {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     const { isPerUserGitHubEnabled, getDecryptedAccessToken } = await import('@archon/core');
     const { executeWorkflow } = await import('@archon/workflows/executor');
@@ -110,9 +128,8 @@ describe('workflowRunCommand — requires: [github] gate', () => {
       workflowRunId: 'run-ok',
     });
 
-    await workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'ship', 'go', {
-      noWorktree: true,
-    });
+    await stubProject();
+    await resume('ship');
 
     expect(executeWorkflow).toHaveBeenCalledTimes(1);
   });
@@ -132,9 +149,8 @@ describe('workflowRunCommand — requires: [github] gate', () => {
       workflowRunId: 'run-ok',
     });
 
-    await workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'ship', 'go', {
-      noWorktree: true,
-    });
+    await stubProject();
+    await resume('ship');
 
     expect(executeWorkflow).toHaveBeenCalledTimes(1);
     // Gate short-circuited on the env check — no token lookup happened.
@@ -156,9 +172,8 @@ describe('workflowRunCommand — requires: [github] gate', () => {
       workflowRunId: 'run-ok',
     });
 
-    await workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'assist', 'go', {
-      noWorktree: true,
-    });
+    await stubProject();
+    await resume('assist');
 
     expect(executeWorkflow).toHaveBeenCalledTimes(1);
     expect(getDecryptedAccessToken).not.toHaveBeenCalled();
@@ -174,7 +189,7 @@ describe('workflowRunCommand — requires: [github] gate', () => {
     });
     (isPerUserGitHubEnabled as ReturnType<typeof mock>).mockReturnValueOnce(true);
 
-    // No resolvable CLI identity → resolveCliUserId() returns null → treated as
+    // No resolvable CLI identity → installOperatorId() returns null → treated as
     // "not connected" (fail closed). Clear every identity source for this test.
     const savedUser = process.env.USER;
     const savedUsername = process.env.USERNAME;
@@ -182,11 +197,7 @@ describe('workflowRunCommand — requires: [github] gate', () => {
     delete process.env.USER;
     delete process.env.USERNAME;
     try {
-      await expect(
-        workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'ship', 'go', {
-          noWorktree: true,
-        })
-      ).rejects.toThrow(/connected github identity/i);
+      await expect(resume('ship')).rejects.toThrow(/connected github identity/i);
     } finally {
       if (savedUser !== undefined) process.env.USER = savedUser;
       if (savedUsername !== undefined) process.env.USERNAME = savedUsername;
@@ -209,9 +220,7 @@ describe('workflowRunCommand — requires: [github] gate', () => {
     (getDecryptedAccessToken as ReturnType<typeof mock>).mockRejectedValueOnce(
       new Error('db unavailable')
     );
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'ship', 'go', { noWorktree: true })
-    ).rejects.toThrow(/connected github identity/i);
+    await expect(resume('ship')).rejects.toThrow(/connected github identity/i);
 
     expect(executeWorkflow).not.toHaveBeenCalled();
   });
@@ -362,249 +371,5 @@ describe('maybePrintTierNotice', () => {
     await maybePrintTierNotice(createTestWorkflowHost(), workflow, '/cwd', 'user-1', false);
     expect(stderrSpy).not.toHaveBeenCalled();
     expect(markTierNoticeShown).not.toHaveBeenCalled();
-  });
-});
-
-describe('workflowRunCommand — supersedes run-id prefix resolution (#2990)', () => {
-  let consoleSpy: ReturnType<typeof spyOn>;
-
-  // The suites above leave queued mockOnce values and call history behind on the shared
-  // module mocks. Re-install the module-mock defaults so this describe starts from a
-  // clean queue and leaves one behind for the suites after it.
-  function resetSharedMocks(): void {
-    const discoverMock = require('@archon/workflows/workflow-discovery')
-      .discoverWorkflowsWithConfig as ReturnType<typeof mock>;
-    discoverMock.mockReset();
-    discoverMock.mockImplementation(() => Promise.resolve({ workflows: [], errors: [] }));
-    const codebaseDb = require('@archon/core/db/codebases');
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockReset();
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockImplementation(() =>
-      Promise.resolve(null)
-    );
-    (codebaseDb.findCodebaseByPathPrefix as ReturnType<typeof mock>).mockReset();
-    (codebaseDb.findCodebaseByPathPrefix as ReturnType<typeof mock>).mockImplementation(() =>
-      Promise.resolve(null)
-    );
-    const conversationDb = require('@archon/core/db/conversations');
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockReset();
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockImplementation(() =>
-      Promise.resolve({
-        id: 'conv-123',
-        platform_type: 'cli',
-        platform_conversation_id: 'cli-123',
-      })
-    );
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockReset();
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockImplementation(() =>
-      Promise.resolve(undefined)
-    );
-    const workflowDb = require('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockReset();
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockImplementation(() =>
-      Promise.resolve(null)
-    );
-    (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockReset();
-    (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockImplementation(() =>
-      Promise.resolve([])
-    );
-    mockCreateWorkflowRun.mockReset();
-    mockCreateWorkflowRun.mockImplementation(
-      (data: {
-        workflow_name: string;
-        origin?: import('@archon/workflows/schemas/workflow-run').WorkflowRunOrigin;
-      }) =>
-        Promise.resolve({
-          origin: data.origin ?? null,
-          id: 'run-detached-created',
-          workflow_name: data.workflow_name,
-          conversation_id: data.origin?.conversationId ?? null,
-          status: 'pending',
-          working_path: null,
-          started_at: new Date(),
-          metadata: {},
-        })
-    );
-    const adoption = require('@archon/core/operations/workflow-adoption');
-    (adoption.resolveWorkflowAdoption as ReturnType<typeof mock>).mockReset();
-    (adoption.resolveWorkflowAdoption as ReturnType<typeof mock>).mockImplementation(() =>
-      Promise.reject(new Error('adoption not expected'))
-    );
-  }
-
-  beforeEach(() => {
-    consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
-    resetSharedMocks();
-  });
-
-  afterEach(() => {
-    consoleSpy.mockRestore();
-    resetSharedMocks();
-  });
-
-  function setupSupersedesMocks(): void {
-    const discoverMock = require('@archon/workflows/workflow-discovery')
-      .discoverWorkflowsWithConfig as ReturnType<typeof mock>;
-    discoverMock.mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    const codebaseDb = require('@archon/core/db/codebases');
-    // Not once: the launch resolves the prefix for the item's run config, then again for
-    // the supersession itself.
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValue({
-      id: 'cb-sup',
-      name: 'test-repo',
-      default_cwd: '/test/path',
-      kind: 'repo',
-    });
-  }
-
-  it('supersedes a run from a unique short run-id prefix', async () => {
-    const supersededRunId = '0b1ee8da-1111-2222-3333-444455556666';
-    const workflowDb = await import('@archon/core/db/workflows');
-    setupSupersedesMocks();
-    (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockResolvedValue([
-      makeContinuationRun({ id: supersededRunId }),
-    ]);
-
-    const host = createTestWorkflowHost();
-    const submit = spyOn(host.engine, 'submit');
-    await workflowRunCommand(host, '/test/path', 'assist', 'hello', {
-      supersedesRunId: '0b1ee8da',
-      noWorktree: true,
-    });
-
-    expect(submit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        options: expect.objectContaining({
-          adoptedFromRunId: supersededRunId,
-          continuationMode: 'supersede',
-        }),
-      })
-    );
-    expect(workflowDb.findWorkflowRunsByIdPrefix).toHaveBeenCalledWith('0b1ee8da', 'cb-sup');
-    expect(workflowDb.getWorkflowRun).not.toHaveBeenCalledWith('0b1ee8da');
-    expect(consoleSpy).toHaveBeenCalledWith(
-      expect.stringContaining(`Superseding run ${supersededRunId}`)
-    );
-  });
-
-  it('still refuses a supersedes run that is not terminal', async () => {
-    const supersededRunId = '0b1ee8da-1111-2222-3333-444455556666';
-    const workflowDb = await import('@archon/core/db/workflows');
-    setupSupersedesMocks();
-    (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockResolvedValue([
-      makeContinuationRun({ id: supersededRunId, status: 'running' }),
-    ]);
-
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
-        supersedesRunId: '0b1ee8da',
-        noWorktree: true,
-      })
-    ).rejects.toThrow(`Cannot supersede run '${supersededRunId}': it is still running.`);
-  });
-
-  it('resolves a supersedes run prefix before passing it to the detached child', async () => {
-    const supersededRunId = '0b1ee8da-1111-2222-3333-444455556666';
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const workflowDb = await import('@archon/core/db/workflows');
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    // The detach pre-flight resolves the project the same way the adopt pre-flight
-    // does: a subdir cwd misses the exact default-cwd lookup, then the path-prefix
-    // lookup resolves the covering folder project. Not once: the item's run config
-    // resolves the project and the prefix too, before the supersession does.
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValue(null);
-    (codebaseDb.findCodebaseByPathPrefix as ReturnType<typeof mock>).mockResolvedValue({
-      id: 'cb-1',
-      name: 'test/folder',
-      default_cwd: '/test/path',
-      kind: 'folder',
-    });
-    (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockResolvedValue([
-      makeContinuationRun({ id: supersededRunId }),
-    ]);
-
-    const child = createDetachedChildFixture();
-    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-    const savedArgv = process.argv;
-    process.argv = ['bun', '/abs/cli.ts', 'workflow', 'run', 'assist', 'hello', '--detach'];
-
-    let spawnCmd: string[] = [];
-    // finishStartupWindow advances the 500 ms startup window on fake timers.
-    jest.useFakeTimers();
-    try {
-      const commandPromise = workflowRunCommand(
-        createTestWorkflowHost(),
-        '/test/path/subdir',
-        'assist',
-        'hello',
-        {
-          detach: true,
-          supersedesRunId: '0b1ee8da',
-        }
-      );
-      await finishStartupWindow(commandPromise, spawnSpy);
-      spawnCmd = firstDetachedSpawnOptions(spawnSpy).cmd.slice();
-    } finally {
-      jest.useRealTimers();
-      process.argv = savedArgv;
-      spawnSpy.mockRestore();
-    }
-
-    const supIndex = spawnCmd.indexOf('--supersedes');
-    expect(supIndex).toBeGreaterThan(-1);
-    expect(spawnCmd[supIndex + 1]).toBe(supersededRunId);
-    expect(workflowDb.findWorkflowRunsByIdPrefix).toHaveBeenCalledWith('0b1ee8da', 'cb-1');
-    expect(mockCreateWorkflowRun).toHaveBeenCalledWith(
-      expect.objectContaining({
-        adopted_from_run_id: supersededRunId,
-        metadata: expect.objectContaining({ continuation: { mode: 'supersede' } }),
-      })
-    );
-  });
-
-  it('refuses a non-terminal supersedes run in the detach pre-flight before forking', async () => {
-    const supersededRunId = '0b1ee8da-1111-2222-3333-444455556666';
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const workflowDb = await import('@archon/core/db/workflows');
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValue(null);
-    (codebaseDb.findCodebaseByPathPrefix as ReturnType<typeof mock>).mockResolvedValue({
-      id: 'cb-1',
-      name: 'test/folder',
-      default_cwd: '/test/path',
-      kind: 'folder',
-    });
-    (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockResolvedValue([
-      makeContinuationRun({ id: supersededRunId, status: 'running' }),
-    ]);
-
-    const spawnSpy = spyOn(Bun, 'spawn');
-    try {
-      // The refusal names the resolved full id, so terminality is checked on the
-      // resolution, not on the raw prefix.
-      await expect(
-        workflowRunCommand(createTestWorkflowHost(), '/test/path/subdir', 'assist', 'hello', {
-          detach: true,
-          supersedesRunId: '0b1ee8da',
-        })
-      ).rejects.toThrow(`Cannot supersede run '${supersededRunId}': it is still running.`);
-    } finally {
-      spawnSpy.mockRestore();
-    }
-
-    // The refusal reached the parent: no child was forked and no pending run row
-    // was left behind for a launch that cannot proceed (#2872).
-    expect(spawnSpy).not.toHaveBeenCalled();
-    expect(mockCreateWorkflowRun).not.toHaveBeenCalled();
   });
 });

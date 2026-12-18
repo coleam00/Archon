@@ -44,6 +44,7 @@ export function registerTransientTests() {
       mockGetAgentProviderDag.mockImplementation(() => ({
         sendQuery: mockSendQueryDag,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       }));
@@ -57,6 +58,7 @@ export function registerTransientTests() {
       mockGetAgentProviderDag.mockImplementation(() => ({
         sendQuery: mockSendQueryDag,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       }));
@@ -466,7 +468,7 @@ export function registerTransientTests() {
             mockSendQueryDag.mockImplementation(async function* () {
               calls++;
               if (recoverAt && calls > recoverAt) {
-                yield { type: 'agent_message_chunk', text: '<promise>COMPLETE</promise>' };
+                yield { type: 'agent_message_chunk', text: 'done' };
                 yield { type: 'result', sessionId: 'capacity-recovered' };
                 return;
               }
@@ -487,7 +489,7 @@ export function registerTransientTests() {
                   kind: 'loop',
                   loop: {
                     prompt: 'Complete the task.',
-                    until: 'COMPLETE',
+                    until_bash: 'true',
                     max_iterations: 2,
                     fresh_context: false,
                   },
@@ -652,7 +654,7 @@ export function registerTransientTests() {
                   failure: { class: 'overloaded', evidence: 'opaque capacity evidence' },
                 };
               } else {
-                yield { type: 'agent_message_chunk', text: '<promise>COMPLETE</promise>' };
+                yield { type: 'agent_message_chunk', text: 'done' };
                 yield { type: 'result', sessionId: 'unexpected-retry' };
               }
             });
@@ -669,7 +671,7 @@ export function registerTransientTests() {
                   kind: 'loop',
                   loop: {
                     prompt: 'Do work.',
-                    until: 'COMPLETE',
+                    until_bash: 'true',
                     max_iterations: 2,
                     fresh_context: false,
                   },

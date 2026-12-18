@@ -11,6 +11,7 @@ import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
 import type { Project } from '../primitives/project';
+import { projectPath } from '../primitives/run';
 import { formatProjectLocator } from '../lib/format';
 
 interface ProjectPaletteProps {
@@ -63,7 +64,7 @@ export function ProjectPalette({ open, onClose }: ProjectPaletteProps): ReactEle
   if (!open) return null;
 
   const choose = (project: Project): void => {
-    navigate(`/console/p/${project.id}`);
+    navigate(projectPath(project.id));
     onClose();
   };
 

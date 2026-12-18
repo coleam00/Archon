@@ -11,7 +11,11 @@ import type { ResourceStartRequestInspection } from '@archon/workflows/resource-
 
 // The executor is a script run by this Bun, which writes its own pid where it starts.
 let program: [string, ...string[]] = [process.execPath];
-mock.module('./cli-program-arguments', () => ({ cliProgramArguments: () => program }));
+const realCliProgramArguments = await import('./cli-program-arguments');
+mock.module('./cli-program-arguments', () => ({
+  ...realCliProgramArguments,
+  cliProgramArguments: () => program,
+}));
 const { spawnAdmitted } = await import('./spawn-admitted');
 const { RUN_JOB_ESCAPE_ENV } = await import('./run-job-escape');
 const { HandOffUncertainError } = await import('@archon/core/workflows/start-executor');

@@ -7,7 +7,6 @@
 export {
   WorkflowNotResumableError,
   WorkflowResourceBusyError,
-  type GateResolutionEvent,
 } from '@archon/workflows/store';
 export type {
   DashboardWorkflowRun,
@@ -28,7 +27,6 @@ export {
   findChildRuns,
   getRunAncestry,
   isRunTranscriptConversation,
-  getWorkflowRunByWorkerPlatformId,
   listConversationDetachBlockers,
 } from './workflow-run-reads';
 export {
@@ -46,11 +44,6 @@ export {
   recoverCancelledFanOutRun,
   releasePausedRunSlot,
 } from './workflow-run-resume';
-export {
-  resolveApprovalGate,
-  resolveAndCancelApprovalGate,
-  pauseWorkflowRun,
-} from './workflow-run-gates';
 export {
   pauseWorkflowRunForWait,
   clearWorkflowWaitContext,
@@ -84,5 +77,4 @@ export {
   claimWriteback,
   releaseWritebackClaim,
   deleteOldWorkflowRuns,
-  deleteWorkflowRun,
 } from './workflow-run-writes';

@@ -25,9 +25,12 @@ import {
   AdmissionMetadataError,
   preparedWorkflowLaunchSchema,
   readAdmissionCheckoutGuard,
+  type RunStartOrigin,
 } from './schemas/resource-start';
+import { startCauseText, startOriginText } from './schemas/start-origin-text';
 import { START_PROVIDERS_METADATA_KEY, readStartProviders } from './schemas/prepared-launch';
 import { jsonValueSchema } from './output-ref';
+import { launchCheckout, pathCheckout } from './checkout-keys';
 
 describe('prepared checkout guard declaration', () => {
   const launch = {
@@ -93,48 +96,49 @@ describe('prepared checkout guard declaration', () => {
       expect(prepared.run.metadata).toEqual(launch.run.metadata);
     }
   });
-  test('the shipped strict v2 envelope accepts and preserves the additive metadata key', () => {
-    // Historical reader fixture: changing this would stop proving rollback compatibility.
-    const shippedV2 = z
-      .object({
-        version: z.literal(2),
-        run: z
-          .object({
-            id: z.string().uuid(),
-            workflow_name: z.string().min(1),
-            codebase_id: z.string().min(1),
-            user_message: z.string(),
-            metadata: z.record(z.string(), jsonValueSchema),
-            working_path: z.string().min(1).optional(),
-            origin: z
+  // Historical reader fixture: changing this would stop proving rollback compatibility.
+  const shippedV2 = z
+    .object({
+      version: z.literal(2),
+      run: z
+        .object({
+          id: z.string().uuid(),
+          workflow_name: z.string().min(1),
+          codebase_id: z.string().min(1),
+          user_message: z.string(),
+          metadata: z.record(z.string(), jsonValueSchema),
+          working_path: z.string().min(1).optional(),
+          origin: z
+            .object({
+              conversationId: z.string().optional(),
+              parentConversationId: z.string().optional(),
+              userId: z.string().optional(),
+            })
+            .strict()
+            .optional(),
+        })
+        .strict(),
+      execution: z
+        .object({
+          cwd: z.string().min(1),
+          conversationId: z.string().min(1),
+          isolation: z.discriminatedUnion('kind', [
+            z.object({ kind: z.literal('in-place') }).strict(),
+            z
               .object({
-                conversationId: z.string().optional(),
-                parentConversationId: z.string().optional(),
-                userId: z.string().optional(),
+                kind: z.literal('worktree'),
+                branch: z.string().min(1).optional(),
+                fromBranch: z.string().min(1).optional(),
+                baseOverride: z.string().min(1).optional(),
               })
-              .strict()
-              .optional(),
-          })
-          .strict(),
-        execution: z
-          .object({
-            cwd: z.string().min(1),
-            conversationId: z.string().min(1),
-            isolation: z.discriminatedUnion('kind', [
-              z.object({ kind: z.literal('in-place') }).strict(),
-              z
-                .object({
-                  kind: z.literal('worktree'),
-                  branch: z.string().min(1).optional(),
-                  fromBranch: z.string().min(1).optional(),
-                  baseOverride: z.string().min(1).optional(),
-                })
-                .strict(),
-            ]),
-          })
-          .strict(),
-      })
-      .strict();
+              .strict(),
+          ]),
+        })
+        .strict(),
+    })
+    .strict();
+
+  test('the shipped strict v2 envelope accepts and preserves the additive metadata key', () => {
     const current = preparedWorkflowLaunchSchema.parse({
       ...launch,
       run: {
@@ -142,7 +146,23 @@ describe('prepared checkout guard declaration', () => {
         metadata: { ...launch.run.metadata, [ADMISSION_CHECKOUT_GUARD_METADATA_KEY]: false },
       },
     });
-    expect(shippedV2.parse(current)).toEqual(current);
+    expect(current).toEqual(shippedV2.parse(current));
+  });
+  test('a container lane is its own kind, which the shipped reader refuses rather than running it in place', () => {
+    const container = {
+      ...launch,
+      execution: { ...launch.execution, isolation: { kind: 'container' } },
+    };
+    const prepared = preparedWorkflowLaunchSchema.parse(container);
+    expect(prepared.execution.isolation).toEqual({ kind: 'container' });
+    expect(launchCheckout(prepared)).toBe(pathCheckout('/project'));
+    expect(shippedV2.safeParse(container).success).toBe(false);
+    expect(
+      preparedWorkflowLaunchSchema.safeParse({
+        ...container,
+        execution: { ...container.execution, isolation: { kind: 'container', branch: 'b' } },
+      }).success
+    ).toBe(false);
   });
 });
 
@@ -472,5 +492,43 @@ describe('a binding file cannot choose its starts’ config', () => {
         binding: { ...file.binding, startOverrides: { config: { path: '/cfg.yaml' } } },
       }).success
     ).toBe(false);
+  });
+});
+
+describe('why a binding started a run, in words', () => {
+  const run = '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
+
+  test('every cause kind is worded, with the run cut to 8 characters', () => {
+    const cases: [RunStartOrigin['cause'], string][] = [
+      [null, 'binding b'],
+      [
+        { kind: 'run_ended', runId: run, sourceInstanceId: 'b' },
+        'binding b · after run 1a2b3c4d ended',
+      ],
+      [
+        { kind: 'run_failed', runId: run, sourceInstanceId: 'b' },
+        'binding b · after run 1a2b3c4d failed',
+      ],
+      [{ kind: 'asks_settled', runId: run }, 'binding b · after the asks of run 1a2b3c4d settled'],
+      [{ kind: 'run_fired', runId: run, node: null }, 'binding b · fired by run 1a2b3c4d'],
+      [
+        { kind: 'run_fired', runId: run, node: 'plan.fire' },
+        'binding b · fired by run 1a2b3c4d (plan.fire)',
+      ],
+      [
+        { kind: 'receipt', receiptId: 'r', sourceInstanceId: 'cron-nightly' },
+        'binding b · trigger cron-nightly',
+      ],
+      // A trigger named like its binding (pack-generated files) is not repeated.
+      [{ kind: 'receipt', receiptId: 'r', sourceInstanceId: 'b' }, 'binding b'],
+    ];
+    for (const [cause, text] of cases)
+      expect(startOriginText({ bindingId: 'b', cause })).toBe(text);
+  });
+
+  test('a cause alone carries no binding', () => {
+    expect(startCauseText({ kind: 'run_ended', runId: run, sourceInstanceId: 'b' })).toBe(
+      'after run 1a2b3c4d ended'
+    );
   });
 });

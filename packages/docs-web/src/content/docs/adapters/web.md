@@ -37,8 +37,12 @@ bun run build
 bun run start
 ```
 
-The backend binds to `0.0.0.0` by default. The Vite development server binds to
-localhost; pass `--host 0.0.0.0` only when you intentionally want to expose it:
+The backend binds to `127.0.0.1` by default, so only this machine can reach it.
+It binds to `0.0.0.0` when Web authentication gates the API (enabled, with
+`ARCHON_WEB_AUTH_REQUIRED` not `false`), and to `HOST` whenever
+you set it. At startup the `server_listening` line names the address and whether
+other machines can reach it. The Docker image sets `HOST=0.0.0.0`. The Vite
+development server binds to localhost; pass `--host 0.0.0.0` only when you intentionally want to expose it:
 
 ```bash
 bun run dev:web -- --host 0.0.0.0
@@ -64,8 +68,6 @@ The project rail is the main navigation surface:
   `/console/p/:projectId/metrics` scopes them to that project.
 - **Settings** at `/console/settings` manages assistant defaults, model tiers,
   aliases, provider credentials, system status, GitHub identity, and alerts.
-- **Workflow builder** at `/console/builder` opens the experimental visual
-  authoring surface. Select a project before opening or creating a workflow.
 
 Register a project with the add button in the rail. Remote Git URLs are cloned;
 local paths are registered in place. Removing a project removes its registration,
@@ -85,15 +87,15 @@ project. Run details include the event log and artifacts; a graph is shown when
 the run has the project context needed to load its workflow definition.
 
 Turn on **Alerts** in Settings to hear a sound, and see a browser notification
-where the browser allows it, when a run stops at an approval gate or an
+where the browser allows it, when a run stops at an
 attention wait, or when it completes, fails, or is cancelled. The setting
 is saved in the current browser and is off by default. Runs that were already
 waiting or finished when the console loaded do not alert. Settings shows when
 the browser blocks the sound or notifications.
 
-Old settings, workflow-list, workflow-builder, and run bookmarks redirect to the
-closest console route. Old chat and other retired pages land on the console
-overview because the conversation browser is no longer shipped.
+Old settings and run bookmarks redirect to the closest console route. Old
+workflow-list, workflow-builder, chat and other retired pages land on the
+console overview.
 
 ## Project chat
 
@@ -105,18 +107,6 @@ without a user identity.
 Attachments are limited to five files of at most 10 MB each. The first message in
 a new conversation cannot include attachments; create the conversation with a
 text message, then attach files on the next turn.
-
-## Experimental workflow builder
-
-The builder is retained as a bounded experiment inside the console. Use its
-canvas, inspector, validation, and YAML preview to draft new workflows with
-prompt, command, bash, script, loop, approval, wait, and cancel nodes. Editing an
-existing workflow and relying on a load/edit/save round trip is not supported
-until [#3378](https://github.com/coleam00/Archon/pull/3378) and
-[#3379](https://github.com/coleam00/Archon/pull/3379) land. Edit existing
-workflows as YAML. The builder also does not represent include directives, loop
-groups, or workflow sub-run nodes. Workflow YAML remains the authoritative
-artifact.
 
 ## Further reading
 

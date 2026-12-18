@@ -2,6 +2,7 @@
 import {
   containerBackend,
   cwdPath,
+  makeRun,
   mockExecuteDagWorkflow,
   resetExecutorMocks,
   startWorkflow,
@@ -49,6 +50,7 @@ describe('artifact writes under executor isolation', () => {
           options:
             isolation === 'container'
               ? {
+                  preCreatedRun: makeRun({ status: 'pending' }),
                   execContext: { kind: 'container', containerId: 'cid' },
                   container: { envId: 'env-x', writeBack: 'approve', backend: containerBackend() },
                 }
@@ -99,6 +101,7 @@ describe('artifact writes under executor isolation', () => {
       const result = await startWorkflow({
         cwd,
         options: {
+          preCreatedRun: makeRun({ status: 'pending' }),
           execContext: { kind: 'container', containerId: 'cid' },
           container: { envId: 'env-x', writeBack: 'approve', backend: containerBackend() },
         },

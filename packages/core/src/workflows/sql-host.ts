@@ -3,7 +3,6 @@ import { createRunResourceRelease } from '../services/cleanup/run-verification-i
 import { createLogger } from '@archon/paths';
 import { WORKFLOW_EVENT_NOTIFY_CHANNEL } from '../db/adapters/types';
 import * as connection from '../db/connection';
-import { deleteWorkflowRun } from '../db/workflows';
 import type { IWorkflowHostStore, WorkflowHost } from './host-store';
 import * as isolationDb from '../db/isolation-environments';
 import * as codebases from '../db/codebases';
@@ -31,6 +30,7 @@ export function createWorkflowHostStore(): IWorkflowHostStore {
     isolation: {
       ...isolationDb.createIsolationStore(),
       listByCodebase: isolationDb.listByCodebase,
+      findActiveByBranchName: isolationDb.findActiveByBranchName,
       findLatestByCodebaseAndWorkingPath: isolationDb.findLatestByCodebaseAndWorkingPath,
     },
   };
@@ -45,7 +45,7 @@ export function createSqlWorkflowOperations(
 ): WorkflowOperations {
   return createWorkflowOperations({
     getUserRole: async userId => (await hostStore.users.getUserById(userId))?.role,
-    store: { ...store, deleteWorkflowRun },
+    store,
     hostStore,
     releaseRunResources: effects.releaseRunResources,
     requestDetachedRunStop,
@@ -67,7 +67,6 @@ export function createSqlWorkflowHost(deps = createWorkflowDeps()): WorkflowHost
   return {
     deps,
     records,
-    doorbell: subscribeToSqlRunDoorbell,
     engine: new InProcessWorkflowEngine(deps, {
       ...watchSource(attentionQueueSource(deps.store, records.isolation)),
       ownerLoss: runOwnerLossWatch(deps.store),
@@ -77,27 +76,25 @@ export function createSqlWorkflowHost(deps = createWorkflowDeps()): WorkflowHost
   };
 }
 
-/** Rings for every committed workflow event: one notification listener, whatever the run. */
+/**
+ * Rings for every committed workflow event, and for each advance of the attention sequence,
+ * which shares the channel: one notification listener, whatever the run.
+ */
 export async function subscribeToSqlEventDoorbell(
-  onEvent: (runId: string) => void
+  onEvent: () => void
 ): Promise<(() => void) | null> {
   const listener = connection.getDbNotificationListener();
   if (!listener) return null;
   try {
-    return await listener.listen(WORKFLOW_EVENT_NOTIFY_CHANNEL, onEvent, err => {
-      createLogger('run-attention').debug({ err }, 'run_attention.doorbell_dropped');
-    });
+    return await listener.listen(
+      WORKFLOW_EVENT_NOTIFY_CHANNEL,
+      () => onEvent(),
+      err => {
+        createLogger('run-attention').debug({ err }, 'run_attention.doorbell_dropped');
+      }
+    );
   } catch (err) {
     createLogger('run-attention').debug({ err }, 'run_attention.doorbell_unavailable');
     return null;
   }
-}
-
-export function subscribeToSqlRunDoorbell(
-  runId: string,
-  onDoorbell: () => void
-): Promise<(() => void) | null> {
-  return subscribeToSqlEventDoorbell(payload => {
-    if (payload === runId) onDoorbell();
-  });
 }

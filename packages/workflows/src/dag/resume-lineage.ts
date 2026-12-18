@@ -94,6 +94,24 @@ export function isExportedSessionKey(key: string): boolean {
 }
 
 /**
+ * Clear every exported session key a loop group owns from both the current scope's
+ * handles and any enclosing body's persisted cursors. Used whenever a group invocation
+ * finishes without completing (skipped or failed), before publishing a new completion's
+ * exports, or when a cached group result is invalidated on resume.
+ */
+export function clearGroupExports(
+  group: LoopGroupNode,
+  handles: Map<string, SessionCursor> | undefined,
+  bodyCursors?: Map<string, SessionCursor> | undefined
+): void {
+  for (const sourceId of exportableSources(group)) {
+    const key = exportedSessionKey(group.id, sourceId);
+    handles?.delete(key);
+    bodyCursors?.delete(key);
+  }
+}
+
+/**
  * Forget the sessions a node left under its keys: its own, and a group's exports. Used
  * when its prior success is discarded, so it leaves one again only by completing again.
  */
@@ -102,10 +120,7 @@ export function deleteSessionsOf(
   node: DagNode
 ): void {
   handles?.delete(node.id);
-  if (!isLoopGroupNode(node)) return;
-  for (const sourceId of exportableSources(node)) {
-    handles?.delete(exportedSessionKey(node.id, sourceId));
-  }
+  if (isLoopGroupNode(node)) clearGroupExports(node, handles);
 }
 
 /** Every source a node inside the group resumes, nested groups included. */

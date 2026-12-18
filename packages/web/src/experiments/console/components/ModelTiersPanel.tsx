@@ -2,7 +2,6 @@ import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type {
   ConfigResponse,
-  PiModelInfo,
   ProviderInfo,
   ProviderKeyList,
   SafeConfig,
@@ -82,10 +81,6 @@ export function ModelTiersPanel(): ReactElement {
     K.userAiPrefs,
     skill.getUserAiPrefs
   );
-  // Pi catalog for the model picker's suggestions + cost/reasoning hints.
-  // Best-effort: the server returns [] when the catalog can't load, and a
-  // fetch error simply means no suggestions.
-  const { data: piModels } = useEntity<PiModelInfo[]>(K.piModels, skill.listPiModels);
   // Agent credential matrix for readiness hints in the provider dropdowns.
   // Shares the AgentsPanel cache key (one fetch); a 401/error means no hints.
   const { data: keyData } = useEntity<ProviderKeyList>(
@@ -132,14 +127,12 @@ export function ModelTiersPanel(): ReactElement {
   };
 
   const onSave = (): void => {
+    const { tiers } = skill.buildTiersUpdate(form);
     if (scope === 'install') {
-      void saveInstall(() => skill.updateTiers(skill.buildTiersUpdate(form)));
+      void saveInstall(() => skill.updateTiers({ tiers: changedEntries(tiers, cfg.tiers) }));
       return;
     }
-    void saveUser(() => {
-      const { tiers } = skill.buildTiersUpdate(form);
-      return skill.updateUserTiers({ tiers: changedEntries(tiers, userPrefs?.tiers) });
-    });
+    void saveUser(() => skill.updateUserTiers({ tiers: changedEntries(tiers, userPrefs?.tiers) }));
   };
 
   // A write that names no tier still removes the stored ones that are not valid.
@@ -151,7 +144,7 @@ export function ModelTiersPanel(): ReactElement {
   };
 
   return (
-    <SettingsSection title="Model Tiers">
+    <SettingsSection title="Model Tiers" saving={saving}>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <p className="min-w-65 flex-1 text-console-13 leading-relaxed text-text-tertiary">
           Bundled workflows resolve <code className="font-mono">small</code> /{' '}
@@ -179,7 +172,6 @@ export function ModelTiersPanel(): ReactElement {
         {TIER_ORDER.map(tier => {
           const row = form[tier];
           const unset = row.provider === '';
-          const effortOptions = effortOptionsForAgent(row.provider, providers);
           return (
             <div
               key={tier}
@@ -214,51 +206,25 @@ export function ModelTiersPanel(): ReactElement {
                 </select>
               </SelectShell>
               <ModelPickerField
-                // Re-key per agent so picker-internal state (Pi "show all")
-                // never bleeds across a switch.
-                key={row.provider}
-                agentId={row.provider}
+                providerId={row.provider}
+                scope={scope}
                 value={row.model}
                 onChange={v => {
                   setRow(tier, { model: v });
                 }}
                 disabled={unset}
-                placeholder={
-                  unset
-                    ? `default: ${defaultHint(cfg, tier, scope)}`
-                    : 'model (e.g. opus, gpt-6.1-terra)'
-                }
+                placeholder={unset ? `default: ${defaultHint(cfg, tier, scope)}` : 'model ID'}
                 ariaLabel={`${tier} model`}
                 className="min-w-40 flex-1"
-                agents={keyData?.agents}
-                piModels={piModels}
+                effort={{
+                  value: row.effort,
+                  onChange: effort => {
+                    setRow(tier, { effort });
+                  },
+                  ladder: effortOptionsForAgent(row.provider, providers),
+                  ariaLabel: `${tier} effort`,
+                }}
               />
-              {effortOptions !== null ? (
-                <SelectShell className="w-27.5 shrink-0">
-                  <select
-                    value={row.effort}
-                    onChange={e => {
-                      setRow(tier, {
-                        effort: effortOptions.find(option => option === e.target.value) ?? '',
-                      });
-                    }}
-                    // Currently unreachable while disabled (unset rows have no
-                    // effort vocabulary), but every row control rides the
-                    // shared disabled state so a future widening of `unset`
-                    // can't silently skip this one.
-                    disabled={unset}
-                    aria-label={`${tier} effort`}
-                    className={`${SELECT_CLASS} ${unset ? 'opacity-50' : ''}`}
-                  >
-                    <option value="">effort</option>
-                    {effortOptions.map(o => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
-                  </select>
-                </SelectShell>
-              ) : null}
             </div>
           );
         })}

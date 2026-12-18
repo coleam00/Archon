@@ -94,24 +94,12 @@ const emittedIds = (t: FakeTransport): string[] =>
   t.emitted.map(({ event }) => (JSON.parse(event) as { runId: string }).runId);
 
 describe('mapWorkflowEventRow', () => {
-  test('retains replay frame bytes for workflow, approval, and node events', () => {
+  test('retains replay frame bytes for workflow and node events', () => {
     const clock = spyOn(Date, 'now').mockReturnValue(1000);
     const cases: [Partial<WorkflowEventRow>, string][] = [
       [
         { event_type: 'workflow_failed', data: { workflowName: 'build', error: 'oops' } },
         '{"type":"workflow_status","runId":"r1","workflowName":"build","status":"failed","error":"oops","timestamp":1000}',
-      ],
-      [
-        {
-          event_type: 'approval_requested',
-          step_name: null,
-          data: { node_id: 'gate', message: 'Choose' },
-        },
-        '{"type":"workflow_status","runId":"r1","workflowName":"","status":"paused","timestamp":1000,"approval":{"nodeId":"gate","message":"Choose"}}',
-      ],
-      [
-        { event_type: 'approval_received' },
-        '{"type":"workflow_status","runId":"r1","workflowName":"","status":"running","timestamp":1000}',
       ],
       [
         {
@@ -287,21 +275,6 @@ describe('mapWorkflowEventRow', () => {
     expect(e).toMatchObject({ type: 'dag_node', status: 'completed', nodeId: 'plan' });
     expect(e).not.toHaveProperty('reason');
     expect(e).not.toHaveProperty('cause');
-  });
-
-  test('approval_requested → workflow_status paused with approval', () => {
-    const e = JSON.parse(
-      mapWorkflowEventRow(
-        row({ event_type: 'approval_requested', step_name: 'gate', data: { message: 'ok?' } })
-      ) as string
-    );
-    expect(e).toMatchObject({ type: 'workflow_status', runId: 'r1', status: 'paused' });
-    expect(e.approval).toMatchObject({ nodeId: 'gate', message: 'ok?' });
-  });
-
-  test('approval_received → workflow_status running (clears the paused banner)', () => {
-    const e = JSON.parse(mapWorkflowEventRow(row({ event_type: 'approval_received' })) as string);
-    expect(e).toMatchObject({ type: 'workflow_status', status: 'running' });
   });
 
   test('high-frequency / internal events are skipped (null)', () => {

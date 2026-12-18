@@ -16,17 +16,3 @@ export function configuredEnvNames(
 export function configEnvVarNames(cfg: { envVars?: Record<string, string> }): string[] | undefined {
   return cfg.envVars && Object.keys(cfg.envVars);
 }
-
-/**
- * The env names live discovery of `cwd` parses with, so a caller that parses one of the
- * workflows it found again (a by-name read or save) judges env reads the same way.
- */
-export async function liveConfiguredEnvNames(
-  cwd: string | null,
-  loadConfig: (cwd: string) => Promise<{ envVars?: Record<string, string> }>
-): Promise<ReadonlySet<string>> {
-  return configuredEnvNames(
-    cwd,
-    cwd === null ? undefined : configEnvVarNames(await loadConfig(cwd))
-  );
-}

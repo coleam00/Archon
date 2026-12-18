@@ -1,13 +1,21 @@
 /**
  * The answers a binding passes a stage: one settled set (`{answers: true}`) or every
- * answer on the item (`{item: 'answers'}`). Both build each entry here, so the two shapes
- * cannot drift apart.
+ * decision on the item (`{item: 'answers'}`). Both build each ask entry here, so the two
+ * shapes cannot drift apart. The item's list is `itemAnswerTimeline`'s, the one the item
+ * read lists; this only projects it. The engine passes a ruling's text through and never
+ * reads it.
  */
 import type { JsonValue } from '@archon/workflows/output-ref';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { askItemRef } from '@archon/workflows/attention-item-refs';
 import {
-  isAttentionDegraded,
-  type AttentionRead,
-} from '@archon/workflows/schemas/attention-degraded';
+  ITEM_ANSWER_EVENT_TYPES,
+  itemAnswerTimeline,
+  itemRunTree,
+  type ItemAnswerRows,
+} from '@archon/workflows/item-answers';
+import { readItemRuns } from '@archon/workflows/item-read';
+import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { chosenAskOption, type StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 
 /**
@@ -35,26 +43,67 @@ export function settledAnswer(row: StoredItemAsk): Record<string, JsonValue> {
 export type ItemAnswers = { entries: JsonValue[] } | { unreadable: string };
 
 /**
- * Every answered or withdrawn ask on an item, oldest answer first, each as `settledAnswer`
- * builds it plus the workflow that asked it, so an answer that changes an earlier one is
- * read last. The sort is stable, so asks closed at the same instant keep the order given
- * (the item's: the order they were left). Open asks and replaced ones are left out: a
- * replaced ask was never answered, and the set that replaced it carries the question
- * again. One unreadable row makes the whole list unreadable, rather than passing the
+ * Every decision on an item, as the item read lists them (`itemAnswerTimeline`) and in its
+ * order, less two that are not decisions a stage acts on: `asks_settled`, which records a
+ * set closing, and a withdrawn ruling, which no longer holds. An answer to a wait or gate in
+ * one of the item's runs and a standing ruling pass as the item read lists them; an ask
+ * entry passes as `settledAnswer` builds it plus the workflow that asked it, and has no
+ * `kind`. One unreadable entry makes the whole list unreadable, rather than passing the
  * stage a list with a decision missing.
  */
-export function itemAnswers(rows: readonly AttentionRead<StoredItemAsk>[]): ItemAnswers {
-  const closed: { at: number; entry: JsonValue }[] = [];
-  for (const row of rows) {
-    if (isAttentionDegraded(row))
-      return {
-        unreadable: `an ask run '${row.runId}' left on the item cannot be read by this binary`,
-      };
-    if (row.closed?.as !== 'answered' && row.closed?.as !== 'withdrawn') continue;
-    closed.push({
-      at: Date.parse(row.closed.act.at),
-      entry: { ...settledAnswer(row), workflowName: row.workflowName },
-    });
-  }
-  return { entries: closed.sort((a, b) => a.at - b.at).map(({ entry }) => entry) };
+export function itemAnswers(rows: ItemAnswerRows): ItemAnswers {
+  const { answers, unreadable } = itemAnswerTimeline(rows);
+  const [first] = unreadable;
+  if (first !== undefined) return { unreadable: first };
+  const asks = new Map<string, StoredItemAsk>();
+  for (const row of rows.asks) if (!isAttentionDegraded(row)) asks.set(askItemRef(row.id), row);
+  const entries = answers.flatMap((answer): JsonValue[] => {
+    switch (answer.kind) {
+      case 'asks_settled':
+        return [];
+      case 'ruling':
+        return answer.withdrawn === null ? [answer] : [];
+      case 'ask': {
+        const row = asks.get(answer.ref);
+        // Unreachable: the timeline builds each ask entry from one of these rows.
+        if (row === undefined) throw new Error(`Ask entry '${answer.ref}' has no ask row`);
+        return [{ ...settledAnswer(row), workflowName: row.workflowName }];
+      }
+      case 'attention':
+      case 'gate':
+        return [answer];
+    }
+  });
+  return { entries };
+}
+
+/**
+ * Outside a transaction: the rows the item's answers are built from, read as the item read
+ * reads them, with the events of the item's run tree (`itemRunTree`).
+ */
+export async function readItemAnswerRows(
+  store: Pick<
+    IWorkflowStore,
+    'getItem' | 'getItemRuns' | 'listEventsForRuns' | 'listItemAsks' | 'listItemRulings'
+  >,
+  itemId: string
+): Promise<ItemAnswerRows> {
+  const item = await store.getItem(itemId);
+  // Items are never deleted, so null only for an id no item has: no runs, so no events.
+  const found = item === null ? null : await readItemRuns(store, item.projectKey, item.key);
+  const tree = found === null ? [] : itemRunTree(found);
+  const [events, asks, rulings] = await Promise.all([
+    store.listEventsForRuns(tree, ITEM_ANSWER_EVENT_TYPES),
+    store.listItemAsks(itemId),
+    store.listItemRulings(itemId),
+  ]);
+  return { events: [...events.values()].flat(), asks, rulings };
+}
+
+/** Outside a transaction: read the item's answer rows and build `{item: 'answers'}`. */
+export async function readItemAnswers(
+  store: Parameters<typeof readItemAnswerRows>[0],
+  itemId: string
+): Promise<ItemAnswers> {
+  return itemAnswers(await readItemAnswerRows(store, itemId));
 }

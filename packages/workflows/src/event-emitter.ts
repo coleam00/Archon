@@ -1,4 +1,3 @@
-import type { ApprovalContext } from './schemas/workflow-run';
 import type {
   ComposedNodeOrigin,
   NodeExecutionMetadata,
@@ -170,15 +169,6 @@ export type ProviderEventEmitterEvent = {
   stepName: string;
 } & ProviderEventEnvelope;
 
-interface ApprovalPendingEvent {
-  type: 'approval_pending';
-  runId: string;
-  nodeId: string;
-  message: string;
-  decisions?: ApprovalContext['decisions'];
-  pauseId?: ApprovalContext['pauseId'];
-}
-
 interface WorkflowCancelledEvent {
   type: 'workflow_cancelled';
   runId: string;
@@ -222,7 +212,6 @@ export type WorkflowEmitterEvent =
   | NodeSkippedPriorSuccessEvent
   | WorkflowArtifactEvent
   | ProviderEventEmitterEvent
-  | ApprovalPendingEvent
   | WorkflowCancelledEvent
   | ContainerLifecycleEvent;
 

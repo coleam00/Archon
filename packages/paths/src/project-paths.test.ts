@@ -1,6 +1,9 @@
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { homedir, tmpdir } from 'os';
 import { basename, dirname, join, resolve } from 'path';
+
+// Resolved like getArchonHome resolves it, so the expectations hold on Windows too.
+const CUSTOM_HOME = resolve('/custom/archon');
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'fs';
 import { mkdir, writeFile, lstat, readlink, symlink } from 'fs/promises';
@@ -196,7 +199,7 @@ describe('project-paths', () => {
     beforeEach(() => {
       delete process.env.WORKSPACE_PATH;
       delete process.env.ARCHON_DOCKER;
-      process.env.ARCHON_HOME = '/custom/archon';
+      process.env.ARCHON_HOME = CUSTOM_HOME;
     });
 
     test('each storage key kind yields its workspace-relative key', () => {
@@ -227,13 +230,13 @@ describe('project-paths', () => {
     });
 
     test('a first segment that merely starts with two dots is still a key', () => {
-      expect(projectKeyForStorageRoot(join('/custom/archon', 'workspaces', '..foo', 'bar'))).toBe(
+      expect(projectKeyForStorageRoot(join(CUSTOM_HOME, 'workspaces', '..foo', 'bar'))).toBe(
         '..foo/bar'
       );
     });
 
     test('a root outside the workspaces directory has no key', () => {
-      for (const root of ['/elsewhere/acme/widget', join('/custom/archon', 'workspaces')])
+      for (const root of ['/elsewhere/acme/widget', join(CUSTOM_HOME, 'workspaces')])
         expect(() => projectKeyForStorageRoot(root)).toThrow('not inside the workspaces directory');
     });
   });
@@ -242,11 +245,11 @@ describe('project-paths', () => {
     beforeEach(() => {
       delete process.env.WORKSPACE_PATH;
       delete process.env.ARCHON_DOCKER;
-      process.env.ARCHON_HOME = '/custom/archon';
+      process.env.ARCHON_HOME = CUSTOM_HOME;
     });
 
     test('repo key composes every root under owner/repo', () => {
-      const root = join('/custom/archon', 'workspaces', 'acme', 'widget');
+      const root = join(CUSTOM_HOME, 'workspaces', 'acme', 'widget');
       expect(getProjectStoragePaths({ kind: 'repo', owner: 'acme', repo: 'widget' })).toEqual({
         root,
         artifactsRoot: join(root, 'artifacts'),
@@ -258,7 +261,7 @@ describe('project-paths', () => {
     });
 
     test('folder key composes every root under _folder/<slug>', () => {
-      const root = join('/custom/archon', 'workspaces', '_folder', 'my-ops-folder');
+      const root = join(CUSTOM_HOME, 'workspaces', '_folder', 'my-ops-folder');
       expect(getProjectStoragePaths({ kind: 'folder', slug: 'my-ops-folder' })).toEqual({
         root,
         artifactsRoot: join(root, 'artifacts'),
@@ -272,7 +275,7 @@ describe('project-paths', () => {
     test('cwd key resolves UNDER ARCHON_HOME at @cwd/<basename>-<digest>, never into the repo', () => {
       const paths = getProjectStoragePaths({ kind: 'cwd', cwd: '/home/u/scratch-repo' });
       const root = join(
-        '/custom/archon',
+        CUSTOM_HOME,
         'workspaces',
         '@cwd',
         `scratch-repo-${cwdDigest('/home/u/scratch-repo')}`
@@ -286,8 +289,8 @@ describe('project-paths', () => {
         worktreesDir: join(root, 'worktrees'),
       });
       // Build both expectations with join() — on Windows the separators differ
-      // from the POSIX literals and a hard-coded '/custom/archon' never matches.
-      expect(paths.root.startsWith(join('/custom/archon', 'workspaces'))).toBe(true);
+      // from the POSIX literals and a hard-coded CUSTOM_HOME never matches.
+      expect(paths.root.startsWith(join(CUSTOM_HOME, 'workspaces'))).toBe(true);
       expect(paths.root).not.toContain(join('.archon', 'artifacts'));
     });
 
@@ -319,16 +322,11 @@ describe('project-paths', () => {
 
     test('cwd basename is sanitised to a single traversal-safe segment', () => {
       expect(getProjectStoragePaths({ kind: 'cwd', cwd: '/home/u/my repo.v2' }).root).toBe(
-        join(
-          '/custom/archon',
-          'workspaces',
-          '@cwd',
-          `my_repo_v2-${cwdDigest('/home/u/my repo.v2')}`
-        )
+        join(CUSTOM_HOME, 'workspaces', '@cwd', `my_repo_v2-${cwdDigest('/home/u/my repo.v2')}`)
       );
       // basename('/') is '' → the `_` fallback, not an empty segment.
       expect(getProjectStoragePaths({ kind: 'cwd', cwd: '/' }).root).toBe(
-        join('/custom/archon', 'workspaces', '@cwd', `_-${cwdDigest('/')}`)
+        join(CUSTOM_HOME, 'workspaces', '@cwd', `_-${cwdDigest('/')}`)
       );
     });
   });

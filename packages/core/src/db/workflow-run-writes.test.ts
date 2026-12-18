@@ -23,7 +23,6 @@ import {
   updateWorkflowRun,
   updateWorkflowActivity,
   deleteOldWorkflowRuns,
-  deleteWorkflowRun,
 } from './workflow-run-writes';
 
 describe('workflow run writes', () => {
@@ -102,9 +101,9 @@ describe('workflow run writes', () => {
     });
 
     // working_path (#2872) is write-once for the same reason as output_root, and it
-    // exists for a row created before its checkout was decided: `run --detach` writes
-    // the row in the launching process so `Started` names a queryable run, then forks
-    // before any worktree exists.
+    // exists for a row created before its checkout was decided: admission writes the row
+    // so `Started` names a queryable run, and its executor starts before any worktree
+    // exists.
     test('writes working_path through COALESCE so the first value wins', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
 
@@ -208,9 +207,8 @@ describe('workflow run writes', () => {
       expect(mockQuery).toHaveBeenCalledTimes(1);
       for (const [sql, params] of mockQuery.mock.calls as [string, unknown[]][]) {
         expect(sql).toContain(
-          `COALESCE(active_phase_started_at, started_at) < ${mockPostgresDialect.nowMinusDays(1)}`
+          `WHERE COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END) < ${mockPostgresDialect.nowMinusDays(1)}`
         );
-        expect(sql).toContain(`WHERE started_at < ${mockPostgresDialect.nowMinusDays(1)}`);
         expect(params).toEqual([7]);
       }
     });
@@ -225,53 +223,6 @@ describe('workflow run writes', () => {
 
       await expect(deleteOldWorkflowRuns(30)).rejects.toThrow(
         'Failed to clean up old workflow runs: disk full'
-      );
-    });
-  });
-
-  describe('deleteWorkflowRun', () => {
-    test('deletes events then run within a transaction for terminal run', async () => {
-      mockQuery
-        .mockResolvedValueOnce(createQueryResult([{ status: 'completed' }])) // SELECT guard
-        .mockResolvedValueOnce(createQueryResult([{ open: 0 }])) // open asks guard
-        .mockResolvedValueOnce(createQueryResult([{ open: 0 }])) // open waits guard
-        .mockResolvedValueOnce(createQueryResult([])) // live descendants guard
-        .mockResolvedValueOnce(createQueryResult([])) // live adopters guard
-        .mockResolvedValueOnce(createQueryResult([])) // the item it moved on: none
-        .mockResolvedValueOnce(createQueryResult([], 0)) // the observer failures it closed: none
-        .mockResolvedValueOnce(createQueryResult([], 1)) // events DELETE
-        .mockResolvedValueOnce(createQueryResult([], 1)); // run DELETE
-
-      await deleteWorkflowRun('run-123');
-
-      expect(mockQuery).toHaveBeenCalledTimes(9);
-      const [selectSql] = mockQuery.mock.calls[0] as [string, unknown[]];
-      expect(selectSql).toContain('SELECT status');
-      const [eventsSql] = mockQuery.mock.calls[7] as [string, unknown[]];
-      expect(eventsSql).toContain('DELETE FROM remote_agent_workflow_events');
-      const [runsSql] = mockQuery.mock.calls[8] as [string, unknown[]];
-      expect(runsSql).toContain('DELETE FROM remote_agent_workflow_runs');
-    });
-
-    test('throws "not found" when run does not exist', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([])); // SELECT guard — empty
-
-      await expect(deleteWorkflowRun('missing')).rejects.toThrow('Workflow run not found: missing');
-    });
-
-    test('throws when run is not in terminal status', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ status: 'running' }])); // SELECT guard
-
-      await expect(deleteWorkflowRun('run-active')).rejects.toThrow(
-        "Cannot delete workflow run in 'running' status"
-      );
-    });
-
-    test('throws on database error', async () => {
-      mockQuery.mockRejectedValueOnce(new Error('constraint violation'));
-
-      await expect(deleteWorkflowRun('run-123')).rejects.toThrow(
-        'Failed to delete workflow run: constraint violation'
       );
     });
   });

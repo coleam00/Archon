@@ -85,7 +85,8 @@ test("counts a run's rows as the feed returns them before and after deletion, an
   const live = await read();
   expect(live.fed).toBeGreaterThan(history);
   expect(live.snapshot.events.get(run.id)).toBe(live.fed);
-  await store.deleteWorkflowRun(run.id);
+  await Bun.sleep(2);
+  expect((await store.deleteOldWorkflowRuns(0)).runs.map(deleted => deleted.id)).toEqual([run.id]);
 
   const { snapshot, fed } = await read();
   expect(snapshot.events.get(run.id)).toBe(fed);

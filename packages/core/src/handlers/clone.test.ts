@@ -22,7 +22,7 @@ import { createGitHubAppAuthProvider } from '../github-auth/auth';
 import { AppNotInstalledError } from '../github-auth/errors';
 import type * as CodebaseDb from '../db/codebases';
 import type * as Commands from '../utils/commands';
-import { quoteCommandArg } from '../utils/command-args';
+import { moveProjectRemedy } from '../utils/codebase-path';
 import {
   CheckoutCodebaseAmbiguousError,
   findCodebaseForCheckoutPath,
@@ -391,6 +391,50 @@ describe('findCodebaseForCheckoutPath', () => {
     });
 
     await expect(findCodebaseForCheckoutPath(cwd, deps)).resolves.toBeNull();
+  });
+
+  describe('a linked worktree whose primary checkout has no row', () => {
+    const primary = resolve('/workspace/primary');
+    const sibling = makeCodebase({ default_cwd: resolve('/workspace/sibling') }) as Codebase;
+
+    function siblingDeps(
+      readIdentity: CodebaseCheckoutResolverDeps['getGitCheckoutIdentity']
+    ): CodebaseCheckoutResolverDeps {
+      return makeResolverDeps({
+        getCanonicalRepoPath: async () => primary,
+        listCodebaseClaims: async () => [sibling],
+        getGitCheckoutIdentity: readIdentity,
+      });
+    }
+
+    test('matches the row an older version stored at a sibling worktree', async () => {
+      const deps = siblingDeps(async path => ({
+        gitDir: `${commonGitDir}/worktrees/${path}`,
+        commonGitDir,
+        linkedWorktree: true,
+      }));
+      await expect(findCodebaseForCheckoutPath(cwd, deps)).resolves.toBe(sibling);
+    });
+
+    test('does not match a sibling row whose worktree is gone', async () => {
+      const deps = siblingDeps(async path => {
+        if (path === sibling.default_cwd) throw new Error('not a git repository');
+        return { gitDir: `${commonGitDir}/worktrees/linked`, commonGitDir, linkedWorktree: true };
+      });
+      await expect(findCodebaseForCheckoutPath(cwd, deps)).resolves.toBeNull();
+    });
+  });
+
+  test('a checkout that is not a linked worktree never reads Git identity', async () => {
+    const readIdentity = mock(async (): Promise<gitUtils.GitCheckoutIdentity> => {
+      throw new Error('not reached');
+    });
+    const deps = makeResolverDeps({
+      listCodebaseClaims: async () => [makeCodebase({ default_cwd: resolve('/elsewhere') })],
+      getGitCheckoutIdentity: readIdentity,
+    });
+    await expect(findCodebaseForCheckoutPath(cwd, deps)).resolves.toBeNull();
+    expect(readIdentity).not.toHaveBeenCalled();
   });
 
   test('rejects ambiguous registrations sharing one external Git directory', async () => {
@@ -1387,6 +1431,66 @@ describe('registerRepository', () => {
     expect(mockUpdateCodebase).not.toHaveBeenCalled();
   });
 
+  /** Git for a linked worktree: no registered row shares its common directory. */
+  function mockLinkedWorktreeGit(): void {
+    spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) =>
+      Promise.resolve({
+        stdout: args.includes('--git-common-dir')
+          ? '/metadata/repository/worktrees/linked\n/metadata/repository\n'
+          : '.git',
+        stderr: '',
+      })
+    );
+  }
+
+  test('records the primary checkout when first registered from a linked worktree', async () => {
+    const primary = resolve('/home/user/primary-checkout');
+    mockLinkedWorktreeGit();
+    spyGetCanonicalRepoPath.mockResolvedValue(gitUtils.toRepoPath(primary));
+    mockCreateCodebase.mockResolvedValueOnce(makeCodebase({ default_cwd: primary }));
+
+    await registerRepository('/home/user/first-worktree');
+
+    expect(mockCreateProjectSourceSymlink).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      primary
+    );
+    expect(mockCreateCodebase).toHaveBeenCalledWith(
+      expect.objectContaining({ default_cwd: primary })
+    );
+  });
+
+  test('records a --separate-git-dir worktree itself, having no primary to point to', async () => {
+    const worktree = resolve('/home/user/external-worktree');
+    mockLinkedWorktreeGit();
+    spyGetCanonicalRepoPath.mockRejectedValue(
+      new gitUtils.CanonicalRepoPathUnavailableError(worktree, '/metadata/repository')
+    );
+    mockCreateCodebase.mockResolvedValueOnce(makeCodebase({ default_cwd: worktree }));
+
+    await registerRepository(worktree);
+
+    expect(mockCreateCodebase).toHaveBeenCalledWith(
+      expect.objectContaining({ default_cwd: worktree })
+    );
+  });
+
+  test('refuses a worktree whose primary checkout is a folder project', async () => {
+    const primary = resolve('/home/user/primary-checkout');
+    const folder = makeCodebase({ name: 'notes', kind: 'folder', default_cwd: primary });
+    spyExecFileAsync.mockResolvedValue({ stdout: '.git', stderr: '' });
+    spyGetCanonicalRepoPath.mockResolvedValue(gitUtils.toRepoPath(primary));
+    mockFindCodebaseByDefaultCwd.mockImplementation(async path =>
+      path === primary ? folder : null
+    );
+
+    await expect(registerRepository('/home/user/first-worktree')).rejects.toThrow(
+      `Project "notes" is registered as a folder project at ${primary}`
+    );
+    expect(mockCreateCodebase).not.toHaveBeenCalled();
+  });
+
   // ── Validation ─────────────────────────────────────────────────────────
   test('throws when path is not a git repository', async () => {
     spyExecFileAsync.mockRejectedValueOnce(new Error('not a git repository'));
@@ -1554,9 +1658,7 @@ describe('remote registration identity', () => {
     );
 
     expect(error?.message).toContain('/home/test/.archon/workspaces/owner/repo/source');
-    expect(error?.message).toContain(
-      `/update-project ${quoteCommandArg('owner/repo')} ${quoteCommandArg(resolve('/home/user/repo'))}`
-    );
+    expect(error?.message).toContain(moveProjectRemedy('owner/repo', resolve('/home/user/repo')));
     expect(mockUpdateCodebase).not.toHaveBeenCalled();
     expect(mockCreateCodebase).not.toHaveBeenCalled();
     // The refusal is decided before anything is written to disk.
@@ -1585,9 +1687,7 @@ describe('remote registration identity', () => {
       (err: unknown) => err as Error
     );
 
-    expect(error?.message).toContain(
-      `/update-project ${quoteCommandArg('owner/repo')} ${quoteCommandArg(resolve(lookalike))}`
-    );
+    expect(error?.message).toContain(moveProjectRemedy('owner/repo', resolve(lookalike)));
   });
 
   test('should not downgrade default_cwd from local to managed path', async () => {

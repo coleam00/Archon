@@ -166,7 +166,7 @@ describe('which nodes the workflow scope reaches, and the record of what it push
     const expanded = expandWorkflowIncludes(
       mapOf({
         ...wf('loops', [
-          { id: 'iterate', loop: { prompt: 'Work', until: 'DONE', max_iterations: 1 } },
+          { id: 'iterate', loop: { prompt: 'Work', until_bash: 'true', max_iterations: 1 } },
           { id: 'shell', bash: 'echo hi' },
         ]),
         model: '@x',

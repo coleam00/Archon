@@ -48,7 +48,6 @@ function worker(windows: WindowClient[] = [], scope = 'https://archon.example/')
 test('the service worker names the workflow and attention kind and collapses duplicates by run id', async () => {
   const sw = worker();
   const bodies: Record<components['schemas']['WebPushPayload']['kind'], string> = {
-    gate: 'Waiting for your decision',
     attention: 'Needs attention',
     terminal: 'Run finished',
     stalled: 'No progress at inspect: shell, web_search still open',
@@ -68,10 +67,8 @@ test('the service worker names the workflow and attention kind and collapses dup
     'nightly',
     'nightly',
     'nightly',
-    'nightly',
   ]);
   expect(sw.showNotification.mock.calls.map(call => call[1])).toEqual([
-    { body: 'Waiting for your decision', tag: 'run-1', data: { runId: 'run-1' } },
     { body: 'Needs attention', tag: 'run-1', data: { runId: 'run-1' } },
     { body: 'Run finished', tag: 'run-1', data: { runId: 'run-1' } },
     { body: bodies.stalled, tag: 'run-1', data: { runId: 'run-1' } },
@@ -85,7 +82,7 @@ test('click opens the run with no console tab, or navigates and focuses an exist
   expect(closed.openWindow).toHaveBeenCalledWith('https://archon.example/runs/run-1');
   const openedUrl = closed.openWindow.mock.calls[0]?.[0];
   if (!openedUrl) throw new Error('The notification did not open a window');
-  expect(legacyDestination(new URL(openedUrl).pathname, '')).toBe('/console/r/run-1');
+  expect(legacyDestination(new URL(openedUrl).pathname)).toBe('/console/r/run-1');
   const focus = mock(async () => {});
   const navigate = mock(async (_url: string) => ({ focus }));
   const open = worker([{ url: 'https://archon.example/settings', controlled: true, navigate }]);

@@ -31,8 +31,11 @@ mock.module('@archon/core/db/isolation-environments', () => ({
 }));
 
 const { captureCommand, captureWorkflowCommand } = await import('../test-support/command');
-const { workflowRunCommand } = await import('./workflow-run-owned');
-const { isolationCleanupCommand } = await import('./isolation');
+const { route, runRoute } = await import('../test-support/cli-route');
+const { settle } = await import('../test-support/in-process-executor');
+const { registerLocalProject } = await import('@archon/core/handlers/register-local-project');
+const { sweepStaleCleanup } = await import('@archon/core/operations/isolation-operations');
+type StaleSweep = Awaited<ReturnType<typeof sweepStaleCleanup>>;
 const { resumeWorkflowRun } = await import('@archon/core/db/workflows');
 
 const trackTempRoot = trackTempRoots();
@@ -64,7 +67,26 @@ function fixture(): { repo: string; home: string } {
   return { repo, home };
 }
 
-/** Backdate the run, its environment and its conversation past the stale window. */
+/** Start the failing workflow on `branch` and run it to its end, in this process. */
+async function failOnBranch(home: string, repo: string, branch: string): Promise<void> {
+  const added = await captureWorkflowCommand(home, async host => {
+    const registered = await registerLocalProject(host.records.codebases, {
+      path: repo,
+      name: 'cleanup',
+    });
+    if (registered.status !== 'registered') throw new Error('project add refused');
+  });
+  if (added.status !== 0) throw new Error(added.output);
+  const env = { ARCHON_HOME: home, DATABASE_URL: '', WORKFLOW_ID: '' };
+  const start = await runRoute(env, repo, route.run, [
+    ...['workflow', 'run', '--workflow', 'fail', '--project', 'cleanup'],
+    ...['--branch', branch, '--no-follow'],
+  ]);
+  if (start.exitCode !== 0) throw new Error(start.stderr);
+  await settle(env, repo);
+}
+
+/** Backdate the run, its environment and any conversation past the stale window. */
 function ageEverything(home: string): { runId: string; workingPath: string } {
   const db = new Database(join(home, 'archon.db'));
   try {
@@ -107,49 +129,53 @@ function readState(home: string): { runStatus?: string; envStatus?: string } {
   }
 }
 
-test('a stale checkout with uncommitted edits is skipped and the command succeeds', async () => {
+/** The stale cleanup by one day, as the operation runs it, in `home`. */
+async function staleSweep(home: string): Promise<StaleSweep> {
+  let sweep: StaleSweep | undefined;
+  const run = await captureCommand({ ARCHON_HOME: home }, async () => {
+    const { setPlatformPolicies } = await import('@archon/core/platforms/registry');
+    const { defaultPlatformPolicies } = await import('@archon/adapters/platform-policies');
+    setPlatformPolicies(defaultPlatformPolicies);
+    sweep = await sweepStaleCleanup(1);
+  });
+  if (sweep === undefined) throw new Error(`The stale cleanup failed: ${run.output}`);
+  return sweep;
+}
+
+test('a stale checkout with uncommitted edits is skipped', async () => {
   const { repo, home } = fixture();
-  await captureWorkflowCommand(home, host =>
-    workflowRunCommand(host, repo, 'fail', '', { branchName: 'edited-branch' })
-  );
+  await failOnBranch(home, repo, 'edited-branch');
   const { workingPath } = ageEverything(home);
   const edited = join(workingPath, '.archon', 'config.yaml');
   writeFileSync(edited, 'edited\n');
 
-  const cleanup = await captureCommand({ ARCHON_HOME: home }, async () => {
-    const { setPlatformPolicies } = await import('@archon/core/platforms/registry');
-    const { defaultPlatformPolicies } = await import('@archon/adapters/platform-policies');
-    setPlatformPolicies(defaultPlatformPolicies);
-    return isolationCleanupCommand(1);
-  });
+  const sweep = await staleSweep(home);
 
-  expect(cleanup.status).toBe(0);
-  expect(cleanup.stdout).toContain('Status: Skipped — has uncommitted changes');
-  expect(cleanup.stdout).toContain('Cleanup complete: 0 cleaned, 1 skipped, 0 failed');
+  expect(sweep.totals).toEqual({ cleaned: 0, skipped: 1, failed: 0, notChecked: 0 });
+  expect(sweep.projects[0]?.worktrees[0]).toMatchObject({
+    outcome: 'skipped',
+    reason: 'has uncommitted changes',
+  });
   expect(readFileSync(edited, 'utf8')).toBe('edited\n');
   expect(readState(home).envStatus).toBe('active');
 }, 30_000);
 
 test('a failed run resumed after the stale read and before the claim keeps its checkout', async () => {
   const { repo, home } = fixture();
-  await captureWorkflowCommand(home, host =>
-    workflowRunCommand(host, repo, 'fail', '', { branchName: 'resume-branch' })
-  );
+  await failOnBranch(home, repo, 'resume-branch');
   const { runId, workingPath } = ageEverything(home);
   expect(existsSync(workingPath)).toBe(true);
 
-  const cleanup = await captureCommand({ ARCHON_HOME: home }, async () => {
-    const { setPlatformPolicies } = await import('@archon/core/platforms/registry');
-    const { defaultPlatformPolicies } = await import('@archon/adapters/platform-policies');
-    setPlatformPolicies(defaultPlatformPolicies);
-    beforeClaim = async () => {
-      await resumeWorkflowRun(runId);
-    };
-    return isolationCleanupCommand(1);
-  });
+  beforeClaim = async () => {
+    await resumeWorkflowRun(runId);
+  };
+  const sweep = await staleSweep(home);
 
   expect(beforeClaim).toBeUndefined();
-  expect(cleanup.stdout).toContain(`Status: Skipped — run ${runId.slice(0, 8)} is running`);
+  expect(sweep.projects[0]?.worktrees[0]).toMatchObject({
+    outcome: 'skipped',
+    reason: expect.stringContaining(`run ${runId.slice(0, 8)} is running`),
+  });
   expect(existsSync(workingPath)).toBe(true);
   expect(readState(home)).toEqual({ runStatus: 'running', envStatus: 'active' });
 }, 30_000);

@@ -13,6 +13,7 @@ import {
   createScratchWorkflowStore,
   createInMemoryWorkflowHostStore,
 } from '../test-support/workflow-store';
+import { cliHostWriters } from '../utils/cli-host-writers';
 
 const track = trackTempRoots();
 const project = { kind: 'project', key: 'owner/repo' } as const;
@@ -25,7 +26,7 @@ async function fixture() {
   process.env.ARCHON_HOME = join(root, 'home');
   const records = createInMemoryWorkflowHostStore();
   const store = await createScratchWorkflowStore(track, records);
-  const host = {
+  const workflowHost = {
     records,
     deps: {
       store,
@@ -36,6 +37,7 @@ async function fixture() {
       },
     },
   };
+  const host = { ...workflowHost, writers: cliHostWriters(workflowHost) };
   const output: unknown[] = [];
   const run = await store.createWorkflowRun({ workflow_name: 'state', user_message: '' });
   await store.updateWorkflowRun(run.id, {

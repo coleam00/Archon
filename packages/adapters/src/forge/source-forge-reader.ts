@@ -63,6 +63,22 @@ export function hostSourceForgeReader(
       throw new SourceForgeReadError('no_plugin_for_host', 'The remote names no forge');
     return resolved.result.value.repo;
   };
+  const commitChecksAt = async (
+    remote: string,
+    at: Extract<ForgeRequest, { op: 'checks.commit' }>['at']
+  ) => {
+    const checks = await read(remote, async forge =>
+      forge({
+        operationId: randomUUID(),
+        op: 'checks.commit',
+        repo: await repoOf(forge, remote),
+        at,
+      })
+    );
+    if (checks.result.op !== 'checks.commit')
+      throw new SourceForgeReadError('invalid_response', 'The forge answered another operation');
+    return checks.result.value;
+  };
   return {
     async prReviews({ remote, number }) {
       const reviews = await read(remote, async forge =>
@@ -89,19 +105,9 @@ export function hostSourceForgeReader(
         throw new SourceForgeReadError('invalid_response', 'The forge answered another operation');
       return checks.result.value;
     },
-    async commitChecks({ remote, revision }) {
-      const checks = await read(remote, async forge =>
-        forge({
-          operationId: randomUUID(),
-          op: 'checks.commit',
-          repo: await repoOf(forge, remote),
-          at: { kind: 'revision', revision },
-        })
-      );
-      if (checks.result.op !== 'checks.commit')
-        throw new SourceForgeReadError('invalid_response', 'The forge answered another operation');
-      return checks.result.value;
-    },
+    commitChecks: ({ remote, revision }) => commitChecksAt(remote, { kind: 'revision', revision }),
+    // The head the branch had when read; its checks are the ones its pushes ran.
+    branchChecks: ({ remote, branch }) => commitChecksAt(remote, { kind: 'branch', name: branch }),
     // A label binding names its repository, not a remote, so these need no resolve.
     async issuesWithLabel({ repo, label }) {
       const listed = await read(repo.host, forge =>

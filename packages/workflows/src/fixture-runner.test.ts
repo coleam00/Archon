@@ -1,7 +1,6 @@
 // @archon-test-isolated
 import { applyRunEnvironment } from './run-preflight';
 /** Tests for the declared-data dry-run fixture runner (#2772). */
-import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeAll, afterAll, mock, spyOn } from 'bun:test';
 import {
   cpSync,
@@ -54,7 +53,7 @@ import {
 function workflowsOnDisk(cwd: string, names: string[], pack = 'pack'): WorkflowWithSource[] {
   return names.map(name => {
     const path = join(cwd, '.archon', 'workflows', pack, `${name}.yaml`);
-    const parsed = parseWorkflow(readFileSync(path, 'utf8'), `${name}.yaml`, providerRegistry);
+    const parsed = parseWorkflow(readFileSync(path, 'utf8'), `${name}.yaml`);
     if (!parsed.workflow) throw new Error(parsed.error.error);
     const raw = new Map([[parsed.workflow.name, parsed.workflow]]);
     const expanded = expandWorkflowIncludes(raw);
@@ -103,6 +102,26 @@ function writeWorkflowDirs(cwd: string, paths: readonly string[]): void {
 
 function makeTempProject(prefix = 'fixture-runner-'): string {
   return trackTempRoot(mkdtempSync(join(tmpdir(), prefix)));
+}
+
+/** An exec-code fixture runs only inside a git checkout, which it copies to isolate execution. */
+async function commitEmptyCheckout(cwd: string): Promise<void> {
+  await execFileAsync('git', ['init', '-q'], { cwd });
+  await execFileAsync(
+    'git',
+    [
+      '-c',
+      'user.name=fixture',
+      '-c',
+      'user.email=fixture@test',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'init',
+    ],
+    { cwd }
+  );
 }
 
 function isolatedSourceRoots(cwd: string): WorkflowSourceRoots {
@@ -603,7 +622,7 @@ describe('runFixtures', () => {
 
   it.each([
     {
-      name: 'a parallel interactive deadline under expect: cancelled',
+      name: 'a parallel loop deadline under expect: cancelled',
       workflowYaml: [
         'name: test-wf',
         'description: test',
@@ -618,8 +637,6 @@ describe('runFixtures', () => {
           '          timeout: 250',
           '          loop:',
           '            prompt: review',
-          '            interactive: true',
-          '            gate_message: Review required',
           '            max_iterations: 1',
           '            until_bash: "trap \'exit 0\' TERM; while :; do :; done"',
         ]),
@@ -640,16 +657,20 @@ describe('runFixtures', () => {
       failedAt: '(first|second)',
     },
     {
-      name: 'a generated completion signal under expect: failed',
+      name: 'a generated completion field under expect: failed',
       workflowYaml: [
         'name: test-wf',
         'description: test',
         'nodes:',
         '  - id: review',
         '    trigger_rule: all_done',
+        '    output_format:',
+        '      type: object',
+        '      properties: { done: { type: boolean } }',
+        '      required: [done]',
         '    loop:',
         '      prompt: review',
-        '      until: DONE',
+        '      until_field: done',
         '      max_iterations: 2',
         '      until_bash: "true"',
         '',
@@ -1049,7 +1070,7 @@ describe('runFixtures', () => {
         '  - id: corrections',
         '    depends_on: [fix]',
         '    loop_group:',
-        '      until: DONE',
+        '      until_bash: "false"',
         '      max_iterations: 2',
         '      on_exhausted: complete',
         '      nodes:',
@@ -1067,6 +1088,7 @@ describe('runFixtures', () => {
         '    fix: implement',
         '    owner: fix',
         `    report: ${expected}`,
+        'exec-code: true',
         'implement: done',
         'fix: done',
         'owner: working',
@@ -1074,6 +1096,7 @@ describe('runFixtures', () => {
       ].join('\n'),
     });
 
+    await commitEmptyCheckout(cwd);
     const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
 
     expect(report.results[0]).toMatchObject({
@@ -1131,7 +1154,7 @@ describe('runFixtures', () => {
         '  - id: g',
         '    depends_on: [s]',
         '    loop_group:',
-        '      until: DONE',
+        '      until_bash: "false"',
         '      max_iterations: 2',
         '      on_exhausted: complete',
         '      nodes:',
@@ -1147,6 +1170,7 @@ describe('runFixtures', () => {
         'fixture:',
         '  session-continues:',
         '    report: g__archon_resume__s',
+        'exec-code: true',
         's: done',
         'a: done',
         'b: done',
@@ -1155,6 +1179,7 @@ describe('runFixtures', () => {
       ].join('\n'),
     });
 
+    await commitEmptyCheckout(cwd);
     const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
 
     expect(report.results[0]).toMatchObject({ pass: true, outcome: 'completed' });
@@ -1171,7 +1196,7 @@ describe('runFixtures', () => {
         '  - id: g',
         '    depends_on: [s]',
         '    loop_group:',
-        '      until: DONE',
+        '      until_bash: "true"',
         '      max_iterations: 1',
         '      on_exhausted: complete',
         '      nodes:',
@@ -1261,7 +1286,7 @@ describe('runFixtures', () => {
         'nodes:',
         '  - id: group',
         '    loop_group:',
-        '      until: DONE',
+        '      until_bash: "false"',
         '      max_iterations: 2',
         '      on_exhausted: complete',
         '      nodes:',
@@ -1277,10 +1302,12 @@ describe('runFixtures', () => {
         'fixture:',
         '  wait-labels:',
         '    ask: { stage: "" }',
+        'exec-code: true',
         'ask: { decision: merge, text: "" }',
       ].join('\n'),
     });
 
+    await commitEmptyCheckout(cwd);
     const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
 
     expect(report.results[0]).toMatchObject({
@@ -1685,7 +1712,6 @@ describe('discovery and fixture execution agree (#3183)', () => {
       writeWorkflowDirs(cwd, [path]);
 
       const discovered = await discoverWorkflows(cwd, {
-        providers: providerRegistry,
         loadDefaults: false,
         sourceRoots: isolatedSourceRoots(cwd),
       });

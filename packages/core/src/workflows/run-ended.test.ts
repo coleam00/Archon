@@ -6,14 +6,12 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { RunEndedFacts } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { providerRegistry } from '@archon/providers';
 import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
 import type {
   ResourceStartBindingIntent,
   SourceReceiptInput,
   TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
-import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import {
   createRunEndedStarts,
@@ -24,6 +22,7 @@ import {
   rebuiltStart,
   type OnBinding,
 } from './run-ended';
+import { itemAnswers, type ItemAnswers } from './item-answers';
 import { runEndedStops } from './run-ended-stops';
 import { readUnknownTriggerKeys } from './trigger-files';
 
@@ -169,14 +168,14 @@ describe('rebuilt waiting starts', () => {
 // A binding without `checkout` never reads the ended run's checkout.
 const noCheckout = (): Promise<EndedCheckout> =>
   Promise.reject(new Error('no binding here reads the checkout'));
-// A binding without `{item: 'answers'}` never reads the item's asks.
+// A binding without `{item: 'answers'}` never reads the item's answers.
 const noItemAnswers = (): Promise<never> =>
   Promise.reject(new Error("no binding here reads the item's answers"));
 
 async function triggersWith(
   files: Record<string, unknown>,
   endedCheckout: (run: WorkflowRun) => Promise<EndedCheckout> = noCheckout,
-  listItemAsks: (itemId: string) => Promise<AttentionRead<StoredItemAsk>[]> = noItemAnswers
+  readItemAnswers: (itemId: string) => Promise<ItemAnswers> = noItemAnswers
 ) {
   const directory = track(await mkdtemp(join(tmpdir(), 'archon-run-ended-')));
   for (const [name, value] of Object.entries(files))
@@ -189,7 +188,7 @@ async function triggersWith(
     getItem: async id => (id === ITEM.id ? ITEM : null),
     projectKeyOf: async cwd => (cwd === PROJECT_CWD ? ITEM.projectKey : 'acme/other'),
     endedCheckout,
-    listItemAsks,
+    readItemAnswers,
     now: () => new Date('2026-11-16T10:00:00.000Z'),
   });
 }
@@ -248,7 +247,7 @@ describe('run-ended starts', () => {
       getItem: async () => ITEM,
       projectKeyOf: async () => ITEM.projectKey,
       endedCheckout: noCheckout,
-      listItemAsks: noItemAnswers,
+      readItemAnswers: noItemAnswers,
     };
     const noItem = endedRun({ item_id: null });
     expect(await createRunEndedStarts(dependencies)(facts({ run: noItem }))).toEqual({
@@ -274,7 +273,7 @@ describe('run-ended starts', () => {
       getItem: async () => ITEM,
       projectKeyOf: async () => ITEM.projectKey,
       endedCheckout: noCheckout,
-      listItemAsks: noItemAnswers,
+      readItemAnswers: noItemAnswers,
     });
     expect(await starts(facts())).toEqual({ receipts: [], linked: [], unread: [] });
   });
@@ -366,6 +365,8 @@ describe('run-ended starts', () => {
       expect(first?.unlinked).toMatchObject({
         outcome: 'unmatched',
         receipt: { itemKey: ITEM.key, deliveryId: `${endedRun().id}:unlinked:m1` },
+        // The item it was for, which a retry rebuilds it toward.
+        evaluatedBindings: [{ status: 'rejected', itemKey: 'm1' }],
       });
       expect(first?.unlinked.reason).toContain(
         `item 'm1' is named at linked.items '/start' but holds no active part_of link (holder: from) to '${ITEM.key}'`
@@ -573,7 +574,7 @@ describe('run-ended starts', () => {
       getItem: async () => ITEM,
       projectKeyOf: () => Promise.reject(new Error('Failed to find repo root for /srv/widgets')),
       endedCheckout: noCheckout,
-      listItemAsks: noItemAnswers,
+      readItemAnswers: noItemAnswers,
     };
     const refused = createRunEndedStarts(dependencies)(facts());
     await expect(refused).rejects.toThrow('build.json');
@@ -648,7 +649,13 @@ describe('run-ended starts', () => {
   });
 
   test("a binding reading the item's answers gets every settled set on the item, oldest answer first", async () => {
-    const act = (at: string) => ({ at, via: 'cli' as const, by: null, fromRun: null });
+    const act = (at: string) => ({
+      at,
+      via: 'cli' as const,
+      by: null,
+      byProof: null,
+      fromRun: null,
+    });
     const stored = (
       runId: string,
       workflowName: string,
@@ -708,7 +715,7 @@ describe('run-ended starts', () => {
       noCheckout,
       async itemId => {
         reads.push(itemId);
-        return rows;
+        return itemAnswers({ events: [], asks: rows, rulings: [] });
       }
     );
     const { receipts } = await starts(facts());
@@ -768,7 +775,12 @@ describe('run-ended starts', () => {
         'check.json': trigger({ sourceInstanceId: 'check' }),
       },
       noCheckout,
-      async () => [{ type: 'degraded', reason: 'run_unreadable', runId: 'old-run' }]
+      async () =>
+        itemAnswers({
+          events: [],
+          asks: [{ type: 'degraded', reason: 'run_unreadable', runId: 'old-run' }],
+          rulings: [],
+        })
     );
     const receipts = (await starts(facts())).receipts;
     const build = receipts.find(receipt => receipt.receipt.sourceInstanceId === 'build-after-plan');
@@ -1069,7 +1081,6 @@ describe('the outcomes after which an item stops', () => {
           assistants: { claude: {}, codex: {} },
           commands: {},
         }),
-        providers: providerRegistry,
         projectOf: async () => null,
         projectKeyOf: async () => 'acme/widgets',
       }
@@ -1080,17 +1091,23 @@ describe('the outcomes after which an item stops', () => {
     // starts no step. `review:approve` is bound by a file that starts a missing workflow, so
     // its runs start nothing, and `review` stops its item only when a run leaves no ask.
     // `shadow` observes its item, so none of its outcomes stops it.
+    // Which outcomes stop, not their order: discovery lists a directory in the file system's
+    // order, which is sorted on APFS and hash order on ext4.
     const project = 'acme/widgets';
-    expect(stops).toEqual([
-      { project, workflow: 'deliver', outcome: 'replan', unless: [] },
-      { project, workflow: 'deliver', outcome: 'advise', unless: [] },
-      ...['approve', 'replan', 'landed', 'advise'].map(outcome => ({
-        project,
-        workflow: 'review',
-        outcome,
-        unless: ['asks' as const],
-      })),
-    ]);
+    const byKey = (a: { workflow: string; outcome: string }, b: typeof a): number =>
+      `${a.workflow}:${a.outcome}`.localeCompare(`${b.workflow}:${b.outcome}`);
+    expect([...stops].sort(byKey)).toEqual(
+      [
+        { project, workflow: 'deliver', outcome: 'replan', unless: [] },
+        { project, workflow: 'deliver', outcome: 'advise', unless: [] },
+        ...['approve', 'replan', 'landed', 'advise'].map(outcome => ({
+          project,
+          workflow: 'review',
+          outcome,
+          unless: ['asks' as const],
+        })),
+      ].sort(byKey)
+    );
   });
 });
 
@@ -1102,7 +1119,6 @@ test('each binding of a project reads the workflows of its own definition source
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
-    providers: providerRegistry,
     projectOf: async () => null,
     projectKeyOf: async () => 'acme/widgets',
   };

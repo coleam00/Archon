@@ -62,6 +62,7 @@ const read: ItemRead = {
       blockedBy: null,
       heldBehind: null,
       waitsForRunLimit: false,
+      movesItem: true,
     },
   ],
   skipped: [],
@@ -73,7 +74,7 @@ const read: ItemRead = {
   waits: [],
   questions: [
     {
-      kind: 'awaiting_response',
+      kind: 'ask',
       project: null,
       priority: false,
       revision: 1,
@@ -90,6 +91,8 @@ const read: ItemRead = {
         occurrence: 'gate-3',
       },
       message: 'Ship the fix?',
+      form: 'approval',
+      options: [{ id: 'approve' }, { id: 'reject' }],
     },
   ],
   answers: [
@@ -112,6 +115,7 @@ const read: ItemRead = {
       via: 'cli',
       answer: { decision: 'accept', text: 'scope ok' },
       by: { declared: 'triage-agent' },
+      byProof: 'declared',
       fromRun: null,
     },
     {
@@ -131,8 +135,15 @@ const read: ItemRead = {
       at: '2026-11-01T09:45:00.000Z',
       via: 'cli',
       by: { declared: 'operator-agent' },
+      byProof: 'declared',
       fromRun: null,
-      withdrawn: { at: '2026-11-01T10:05:00.000Z', via: 'api', by: null, fromRun: null },
+      withdrawn: {
+        at: '2026-11-01T10:05:00.000Z',
+        via: 'api',
+        by: null,
+        byProof: null,
+        fromRun: null,
+      },
     },
   ],
   links: [
@@ -144,11 +155,13 @@ const read: ItemRead = {
       at: '2026-11-01T08:00:00.000Z',
       via: 'cli',
       by: null,
+      byProof: null,
       fromRun: null,
       ended: {
         at: '2026-11-01T08:30:00.000Z',
         via: 'cli',
         by: { declared: 'alice' },
+        byProof: 'declared',
         fromRun: null,
       },
     },
@@ -160,6 +173,7 @@ const read: ItemRead = {
       at: '2026-11-01T08:10:00.000Z',
       via: 'cli',
       by: null,
+      byProof: null,
       fromRun: null,
       ended: null,
     },
@@ -171,6 +185,7 @@ const read: ItemRead = {
       at: '2026-11-01T08:20:00.000Z',
       via: 'cli',
       by: null,
+      byProof: null,
       fromRun: null,
       ended: null,
     },
@@ -183,6 +198,15 @@ const read: ItemRead = {
     branch: 'feat/order',
     from: { kind: 'part_of', item: { id: 'wo-row', projectKey: 'acme/web', key: 'WO-12' } },
   },
+  runConfig: {
+    source: { kind: 'cli', label: 'models.yaml' },
+    keys: ['aliases.reviewer'],
+    at: '2026-12-14T10:58:57.685Z',
+    via: 'cli',
+    by: { declared: 'factory operator' },
+    byProof: 'declared',
+    fromRun: null,
+  },
   priority: {
     own: false,
     inheritedFrom: [{ id: 'wo-row', projectKey: 'acme/web', key: 'WO-12' }],
@@ -194,6 +218,7 @@ const read: ItemRead = {
     at: '2026-11-01T12:00:00.000Z',
     via: 'cli',
     by: { declared: 'alice' },
+    byProof: 'declared',
     fromRun: null,
   },
   workOrder: null,
@@ -287,18 +312,21 @@ test('an item read prints its runs, open questions and answers', () => {
   const text = lines.join('\n');
   expect(text).toContain('Merged 2026-11-01T11:00Z: https://github.com/acme/web/pull/12');
   expect(text).toContain('Lands on: feat/order (part_of WO-12)');
+  expect(text).toContain(
+    'Run config: models.yaml (aliases.reviewer), set 2026-12-14T10:58Z via cli by operator factory operator (declared)'
+  );
   expect(text).toContain('Priority: part_of WO-12');
   const endLine = lines.find(line => line.includes('Done by hand elsewhere.'));
   expect(endLine).toContain('2026-11-01T12:00Z');
   expect(endLine).toContain('alice');
   expect(text).toContain('result: archon workflow get run-done-1 --json, holds at a1b2c3d4e5f6');
   expect(text).toContain('Ship the fix?');
-  expect(text).toContain('archon workflow approve run-ask-1 --occurrence gate-3');
+  expect(text).toContain('archon workflow answer --ref run-ask-1:gate-3 --choose approve');
   const answerLine = lines.find(line => line.includes('needs tests'));
   expect(answerLine).toContain('2026-11-01T09:20Z');
   expect(answerLine).toContain('rejected');
   expect(answerLine).toContain('api');
-  expect(text).toContain('answered accept: scope ok by triage-agent (self-declared)');
+  expect(text).toContain('answered accept: scope ok by operator triage-agent (declared)');
   // Answers print oldest first.
   const rejected = lines.findIndex(line => line.includes('needs tests'));
   const answered = lines.findIndex(line => line.includes('scope ok'));
@@ -309,7 +337,7 @@ test('an item read prints its runs, open questions and answers', () => {
   const ruling = lines.findIndex(line => line.includes('leave the chat readers'));
   expect(ruling).toBeGreaterThan(approved);
   expect(lines[ruling]).toContain('ruling ruling-1');
-  expect(lines[ruling]).toContain('by operator-agent (self-declared)');
+  expect(lines[ruling]).toContain('by operator operator-agent (declared)');
   expect(lines[ruling]).toContain('(withdrawn 2026-11-01T10:05Z)');
   expect(text).toContain('1 ruling(s) on this item could not be read: ruling-lost');
 });
@@ -486,8 +514,8 @@ test('a start held behind a run whose owner is gone prints both actions on that 
   ).join('\n');
   expect(text).toContain('req-queued');
   expect(text).toContain(`waits behind run ${holder.slice(0, 8)}`);
-  expect(text).toContain(`archon workflow resume ${holder}`);
-  expect(text).toContain(`archon workflow abandon ${holder}`);
+  expect(text).toContain(`archon workflow resume --run ${holder}`);
+  expect(text).toContain(`archon workflow abandon --run ${holder}`);
 });
 
 test('an admitted start shows the execute command only when nobody runs it', () => {
@@ -551,7 +579,7 @@ test('a queued start behind an unreadable request names it instead of what would
   const lines = itemReadLines({ ...read, queued: [{ ...queued, blockedBy: 'q-head' }] }, SERVED);
   const section = lines.slice(lines.indexOf('Waiting to start:') + 1, lines.indexOf('Links:'));
   expect(section.join('\n')).toContain('request q-head ahead of it cannot be read');
-  expect(section.join('\n')).toContain('archon trigger withdraw q-head');
+  expect(section.join('\n')).toContain('archon trigger withdraw --request q-head');
   expect(section.join('\n')).not.toContain('wake watcher');
 });
 
@@ -566,7 +594,7 @@ test('an item read prints a start waiting for capacity with the id that withdraw
   expect(section[1]).toContain('wake watcher');
   expect(section[1]).toContain('archon trigger drain --host host');
   const elsewhere = itemReadLines(read, new Set());
-  expect(elsewhere.join('\n')).toContain('no trigger file on this install names host host');
+  expect(elsewhere.join('\n')).toContain('this install does not drain host host');
   // The host that must drain the start shows when it is next, too.
   const next = itemReadLines(
     {
@@ -610,6 +638,7 @@ test('an unprepared start names what prepares it: the install hold, or its host'
     setBy: 'operator',
     setAt: '2026-11-01T09:30:00.000Z',
     reason: 'deploy',
+    setId: 'hold-1',
   } as const;
   const held = itemReadLines({ ...read, queued: [], held: [start], holds: [hold] }, SERVED).join(
     '\n'
@@ -631,7 +660,7 @@ test('a start being prepared names its owner and the recovery for when that proc
   const text = itemReadLines({ ...read, queued: [], preparing: [start] }, SERVED).join('\n');
   expect(text).toContain('preparing since 2026-11-01T09:40Z (owner owner-1)');
   expect(text).toContain(
-    'archon trigger recover-preparation receipt-1 build --owner owner-1 --yes'
+    'archon trigger recover-preparation --receipt receipt-1 --binding build --owner owner-1 --yes'
   );
   const lines = text.split('\n');
   const section = lines.slice(lines.indexOf('Waiting to start:') + 1);
@@ -680,4 +709,40 @@ test('a result that holds at a commit prints it even when the result is not read
   ).join('\n');
   expect(text).toContain('result: holds at a1b2c3d4e5f6');
   expect(text).not.toContain('archon workflow get run-truncated');
+});
+
+test("a run's refused starts print under it as its record, at its start limit and before launch", () => {
+  const stopRecord = {
+    limit: {
+      name: 'reviews',
+      starts: 2,
+      granted: 0,
+      used: 2,
+      bindingId: 'review',
+      workflow: 'review',
+      receiptId: 'receipt-limit',
+    },
+    refused: [
+      {
+        receiptId: 'receipt-refused',
+        bindingId: 'land',
+        workflow: 'land',
+        reason: 'no_default_provider',
+        refusedAt: '2026-11-01T09:31:00.000Z',
+        retryable: true,
+      },
+    ],
+  };
+  const text = itemReadLines({ ...read, runs: [{ ...read.runs[0]!, stopRecord }] }, SERVED).join(
+    '\n'
+  );
+  expect(text).toContain('Its next stage was refused:');
+  expect(text).toContain("its start of review was refused at start limit 'reviews'");
+  expect(text).toContain('archon trigger inspect receipt-limit');
+  expect(text).toContain('archon trigger inspect receipt-refused');
+  // A refusal reads as everywhere else, with its fix and the retry its refusal recorded; the
+  // limit names no grant, which a later step can make stale.
+  expect(text).toContain('set one: archon ai default <provider>');
+  expect(text).toContain('archon trigger retry --receipt receipt-refused --binding land');
+  expect(text).not.toContain('--grant');
 });

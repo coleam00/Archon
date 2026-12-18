@@ -3,7 +3,7 @@ import { z } from 'zod';
 /**
  * Which credential Archon handed a provider's runtime for one request. Diagnostic only:
  * nothing branches on it. It reports Archon's input, not the runtime's choice:
- *  - `delivered`  a per-user credential Archon delivered replaced every install-wide one.
+ *  - `delivered`  a stored credential Archon delivered replaced every credential env key.
  *  - `forwarded`  Archon passed install-wide credential, auth header or backend-selector
  *                 env keys (`credentialKeys`); the runtime picks among them and its own
  *                 settings.

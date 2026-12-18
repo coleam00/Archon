@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { describe, expect, it } from 'bun:test';
 import type { WorkflowDefinition } from './schemas';
+import { isValidCommandName } from './command-validation';
 import {
   formatPackagedResourceReference,
   parsePackagedResourceReference,
@@ -72,5 +73,16 @@ describe('packaged workflow resource qualification (#2527)', () => {
     expect(() => formatPackagedResourceReference(owner, '../review')).toThrow(
       'Invalid packaged resource reference'
     );
+  });
+
+  it('carries a grouped workflow folder as a valid command name, at most one group deep', () => {
+    const grouped = { source: 'installed' as const, pack: 'kit', workflow: 'flows/main' };
+    const reference = formatPackagedResourceReference(grouped, 'review');
+    expect(isValidCommandName(reference)).toBe(true);
+    expect(parsePackagedResourceReference(reference)).toEqual({ owner: grouped, name: 'review' });
+    expect(() =>
+      formatPackagedResourceReference({ ...grouped, workflow: 'a/b/c' }, 'review')
+    ).toThrow('Invalid packaged resource reference');
+    expect(parsePackagedResourceReference('__archon_pack__installed:kit:a:b:c::review')).toBeNull();
   });
 });

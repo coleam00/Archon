@@ -5,7 +5,6 @@ import { z } from '@hono/zod-openapi';
 import {
   codebaseRowSchema,
   codebaseSourceSchema,
-  codebaseSourceError,
   projectBaseBranchInspectionSchema,
 } from '@archon/core/schemas/codebase';
 
@@ -31,40 +30,6 @@ export const codebaseListResponseSchema = z
 
 /** Path params for routes with :id (codebase ID). */
 export const codebaseIdParamsSchema = z.object({ id: z.string() });
-
-const registrationFields = { base_branch: z.string().trim().min(1).nullable().optional() };
-/** POST /api/codebases request body. Exactly one of url or path must be provided. */
-export const addCodebaseBodySchema = z
-  .union(
-    [
-      codebaseSourceSchema.options[0].extend(registrationFields),
-      codebaseSourceSchema.options[1].extend({
-        ...registrationFields,
-        folder: z.boolean().optional(),
-      }),
-    ],
-    { error: codebaseSourceError }
-  )
-  .openapi('AddCodebaseBody');
-
-/** PATCH /api/codebases/:id request body. */
-export const renameCodebaseBodySchema = z
-  .object({ name: z.string().trim().min(1).max(255) })
-  .strict()
-  .openapi('RenameCodebaseBody');
-
-/** DELETE /api/codebases/:id query. */
-export const deleteCodebaseQuerySchema = z.object({
-  force: z.enum(['true', 'false']).optional().openapi({
-    description:
-      '`true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree Git will not remove still keep the project. Without it such a request is refused with 409 and nothing is removed.',
-  }),
-});
-
-/** DELETE /api/codebases/:id response. */
-export const deleteCodebaseResponseSchema = z
-  .object({ success: z.boolean() })
-  .openapi('DeleteCodebaseResponse');
 
 /** Response for GET /api/codebases/:id/env — returns only keys, never values */
 export const codebaseEnvVarsResponseSchema = z

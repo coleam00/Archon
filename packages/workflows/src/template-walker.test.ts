@@ -138,12 +138,7 @@ const STRING_FIELD_CLASSIFICATIONS = {
   command: { kind: 'literal', reason: 'Resource identifier resolved before execution' },
   prompt: { kind: 'template', slots: ['agent.prompt'] },
   bash: { kind: 'template', slots: ['exec.bash'] },
-  'loop.until': { kind: 'literal', reason: 'Loop completion signal is matched verbatim' },
   'loop.until_bash': { kind: 'template', slots: ['loop.until_bash'] },
-  'loop.gate_message': {
-    kind: 'literal',
-    reason: 'Interactive-loop gate message is operator display text',
-  },
   'loop.prompt': { kind: 'template', slots: ['loop.prompt'] },
   'loop.command': { kind: 'literal', reason: 'Loop command is a resource identifier' },
   'loop.until_field': {
@@ -158,25 +153,7 @@ const STRING_FIELD_CLASSIFICATIONS = {
     kind: 'literal',
     reason: 'Loop-group exhaustion policy is an enum the executor reads',
   },
-  'loop_group.until': {
-    kind: 'literal',
-    reason: 'Loop-group completion signal is matched verbatim',
-  },
   'loop_group.until_bash': { kind: 'template', slots: ['loop_group.until_bash'] },
-  'loop_group.gate_message': {
-    kind: 'literal',
-    reason: 'Loop-group gate message is operator display text',
-  },
-  'approval.message': { kind: 'template', slots: ['approval.message'] },
-  'approval.decisions.*.id': {
-    kind: 'literal',
-    reason: 'Approval decision id is a response wire value',
-  },
-  'approval.decisions.*.label': {
-    kind: 'literal',
-    reason: 'Display text is not an execution template',
-  },
-  'approval.on_reject.prompt': { kind: 'template', slots: ['approval.on_reject.prompt'] },
   'wait.until': { kind: 'template', slots: ['wait.until'] },
   'wait.event': { kind: 'template', slots: ['wait.event'] },
   'wait.attention': { kind: 'template', slots: ['wait.attention'] },

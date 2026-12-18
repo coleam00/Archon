@@ -22,7 +22,8 @@ import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { startAdmittedResourceStart } from '@archon/core/workflows/resource-start-host';
-import { spawnAdmitted, triggerCommand } from '../commands/trigger';
+import { triggerCommand } from '../commands/trigger';
+import { spawnAdmitted } from '../utils/spawn-admitted';
 import { captureWorkflowCommand } from './command';
 
 /** Scratch roots the current test made; removed after it. */
@@ -33,17 +34,10 @@ const DEADLINE_MS = 15_000;
 export const cliPath = resolve(import.meta.dir, '..', 'cli.ts');
 
 // A suite run inside a workflow node inherits its run identity; the in-process commands, and
-// the detached owners they start, must not act as that node's caller. Forge credentials from
-// the operator's shell must not reach the host either: a GitHub App id without its key fails
-// host setup.
+// the detached owners they start, must not act as that node's caller.
 const callerEnv: NodeJS.ProcessEnv = {
   WORKFLOW_ID: '',
   ARCHON_NODE_EXECUTION: '',
-  GITHUB_TOKEN: '',
-  GH_TOKEN: '',
-  GITHUB_APP_ID: '',
-  GITHUB_APP_PRIVATE_KEY: '',
-  GITHUB_APP_PRIVATE_KEY_PATH: '',
 };
 
 /**
@@ -183,7 +177,11 @@ export async function execute(
     host,
     hostId,
     requestId,
-    createPlatform: () => new HeadlessPlatform(),
+    createDelivery: async (run, conversationId) => ({
+      platform: new HeadlessPlatform(),
+      conversationId,
+      run,
+    }),
   });
 }
 

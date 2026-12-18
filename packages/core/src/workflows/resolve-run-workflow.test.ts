@@ -239,7 +239,7 @@ describe('resolveRunWorkflow', () => {
     if (!result.ok) {
       expect(result.message).toStartWith('Workflow `continued` for run run-1 was not found.');
       expect(result.message).toContain('Did you mean:');
-      expect(result.message).toEndWith('Use /workflow list to check available workflows.');
+      expect(result.message).toEndWith('Use archon workflow list to check available workflows.');
     }
   });
 

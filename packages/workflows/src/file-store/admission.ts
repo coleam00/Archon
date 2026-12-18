@@ -11,34 +11,43 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths/logger';
 import { FileStoreUnsupportedError } from './errors';
+import { ENGINE_RESOURCE_PREFIXES } from '../schemas/resource-name';
 import {
   preparedWorkflowLaunchSchema,
   type ResourceStartDisposition,
 } from '../schemas/resource-start';
 import { drainableStarts, drainDecision, usageLimitedStarts } from '../host-start-decision';
 import {
+  admissionCapacity,
   compareCodeUnits,
+  type ResourceSlotInspection,
   type ReusableCheckout,
   type ResourceCapacityOverride,
   type IResourceStartStore,
   type ResourceStartRequestInspection,
   type QueuedResourceStartInspection,
+  type OffHostQueuedStart,
   type UsageLimitedStart,
 } from '../resource-start-store';
 import { commit, readJson, readSnapshot, recoverBeforeRead } from './commit';
-import { createAdmissionTransaction, documentPaths } from './admission-transaction';
+import {
+  createAdmissionTransaction,
+  documentPaths,
+  type AdmissionTransaction,
+} from './admission-transaction';
 import {
   createReceiptOperations,
   type AdmissionQuery,
   type AdmissionWrite,
 } from './admission-receipts';
+import { createHostDrainOperations } from './host-drains';
 
 const log = createLogger('file-store.admission');
 
 export function createFileAdmissionStore(
   root: string,
   listReusableCheckouts?: () => Promise<readonly ReusableCheckout[]>,
-  resourceCapacity?: ResourceCapacityOverride
+  resourceCapacity: ResourceCapacityOverride = async () => undefined
 ): IResourceStartStore {
   const transaction = () =>
     createAdmissionTransaction(root, listReusableCheckouts, resourceCapacity);
@@ -71,6 +80,49 @@ export function createFileAdmissionStore(
       if (!(error instanceof z.ZodError || error instanceof SyntaxError)) throw error;
       return { error: new Error(`Invalid queued document '${path}'`, { cause: error }) };
     }
+  }
+  /**
+   * Every resource a request names. A slot document does not name its resource, so the names
+   * come from the requests that made the slots; an unreadable request is reported by the
+   * reads that list it.
+   */
+  async function requestedResources(): Promise<string[]> {
+    const names: string[] = [];
+    for (const path of await documentPaths(root, 'requests')) {
+      const row = await queueCandidate(path, requestSchema.pick({ resource: true }));
+      if ('data' in row) names.push(row.data.resource);
+    }
+    return names;
+  }
+  /** A slot as admission reads it: its limit, its live run holders and its queue in order. */
+  async function inspectSlot(
+    tx: AdmissionTransaction,
+    resource: string
+  ): Promise<ResourceSlotInspection> {
+    const row = await tx.live(resource);
+    const holders: ResourceSlotInspection['holders'] = [];
+    for (const holder of row.holders)
+      if (holder.kind === 'run')
+        holders.push({
+          runId: holder.id,
+          workflowName: (await readSnapshot(root, holder.id))?.workflow_name ?? null,
+        });
+    const queued: ResourceSlotInspection['queued'] = [];
+    for (const id of row.queue) {
+      const request = await tx.request(id);
+      if (!request) throw new Error(`Queued resource request '${id}' is missing`);
+      queued.push({
+        requestId: id,
+        hostId: request.hostId,
+        workflowName: request.launch.run.workflow_name,
+      });
+    }
+    return {
+      resource,
+      ...admissionCapacity(await resourceCapacity(resource), row.capacity),
+      holders,
+      queued,
+    };
   }
   async function receiptIdForRequest(id: string): Promise<string | undefined> {
     const schema = receiptSchema
@@ -140,7 +192,7 @@ export function createFileAdmissionStore(
     allowHold: async () => {
       throw new FileStoreUnsupportedError('hold');
     },
-    liftHold: async () => ({ lifted: null }),
+    withdrawHold: async () => ({ withdrawn: null }),
     holdsKeeping: async () => [],
     listHeldStarts: async () => [],
     listHeldItemStarts: async () => [],
@@ -150,6 +202,11 @@ export function createFileAdmissionStore(
     listPreparingStarts: async () => [],
     // The file store keeps no items, so no refused start is any item's step.
     listRefusedStarts: async () => [],
+    refusedStartStanding: async () => null,
+    // Nor start limits, so no start is refused at one for an operator to grant past.
+    acceptGrantedRetry: async () => {
+      throw new FileStoreUnsupportedError('start grant');
+    },
     // The file store keeps no run limit: `assertFileStoreConfiguration` refuses the key.
     getRunLimit: async () => null,
     // Each resource drains on its own here, so each is decided as its drain decides it
@@ -227,6 +284,18 @@ export function createFileAdmissionStore(
         );
         return queued.map(row => row.inspection);
       }),
+    listResourceSlots: ({ resources } = {}) =>
+      query(async tx => {
+        const names = [...new Set(resources ?? (await requestedResources()))];
+        const slots: ResourceSlotInspection[] = [];
+        for (const resource of names.sort(compareCodeUnits))
+          if (
+            !ENGINE_RESOURCE_PREFIXES.some(prefix => resource.startsWith(prefix)) &&
+            (await tx.read(pathFor('slots', resource), z.unknown())) !== null
+          )
+            slots.push(await inspectSlot(tx, resource));
+        return slots;
+      }),
     withdrawQueuedResourceStart: id =>
       write(async tx => {
         const row = await tx.request(id);
@@ -239,6 +308,32 @@ export function createFileAdmissionStore(
       }),
     // Every request document is parsed when it is read, so none sits unreadable in a queue.
     listUnreadableQueuedStarts: async () => [],
+    // The file store records no time a request was queued; its position orders the queue.
+    listQueuedStartsOffHosts: hostIds =>
+      query(async () => {
+        const off: (OffHostQueuedStart & { position: number })[] = [];
+        for (const path of await documentPaths(root, 'requests')) {
+          const row = await queueCandidate(path, requestSchema);
+          // An unreadable request is reported by the reads that list it, not here.
+          if (!('data' in row) || row.data.status !== 'queued') continue;
+          const { id, resource, hostId, blocker, position } = row.data;
+          if (hostIds.includes(hostId)) continue;
+          const blockerRunId = blocker?.kind === 'run' ? blocker.id : null;
+          off.push({
+            requestId: id,
+            resource,
+            hostId,
+            itemId: null,
+            queuedAt: null,
+            blockerRunId,
+            position,
+          });
+        }
+        return off
+          .sort((a, b) => a.position - b.position)
+          .map(({ position: _position, ...start }) => start);
+      }),
     ...createReceiptOperations(root, write, query),
+    ...createHostDrainOperations(root, write, query),
   };
 }

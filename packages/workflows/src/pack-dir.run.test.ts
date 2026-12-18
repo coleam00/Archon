@@ -7,7 +7,6 @@
  */
 import { makeProvider, makeDeps, makePlatform } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { settlingProvider } from './test-settling-provider';
 import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
@@ -39,14 +38,18 @@ afterEach(async () => {
 
 const packRoot = (pack: string): string => join(cwd, '.archon', 'workflows', pack);
 
-/** A packaged workflow plus a `.shared/doc.md` naming its pack, so a read proves which pack it reached. */
+/**
+ * A packaged workflow, in `group` when given, plus a `.shared/doc.md` naming its pack, so
+ * a read proves which pack it reached.
+ */
 async function writePackWorkflow(
   pack: string,
   name: string,
   yaml: string,
-  commands: Record<string, string> = {}
+  commands: Record<string, string> = {},
+  group?: string
 ): Promise<void> {
-  const dir = join(packRoot(pack), name);
+  const dir = join(packRoot(pack), ...(group === undefined ? [] : [group]), name);
   await mkdir(join(dir, 'commands'), { recursive: true });
   await writeFile(join(dir, `${name}.yaml`), yaml);
   for (const [command, body] of Object.entries(commands)) {
@@ -54,10 +57,14 @@ async function writePackWorkflow(
   }
   await mkdir(join(packRoot(pack), '.shared'), { recursive: true });
   await writeFile(join(packRoot(pack), '.shared', 'doc.md'), `doc of ${pack}`);
+  if (group !== undefined) {
+    await mkdir(join(packRoot(pack), '.pack'), { recursive: true });
+    await writeFile(join(packRoot(pack), '.pack', 'pack.yaml'), `groups: [${group}]\n`);
+  }
 }
 
 async function discover(name: string): Promise<ResolvedWorkflow> {
-  const result = await discoverWorkflows(cwd, { providers: providerRegistry, loadDefaults: false });
+  const result = await discoverWorkflows(cwd, { loadDefaults: false });
   const wf = result.workflows.find(w => w.workflow.name === name);
   if (!wf) throw new Error(`workflow ${name} not found: ${JSON.stringify(result.errors)}`);
   return wf.workflow;
@@ -98,6 +105,7 @@ function recordingDeps(
 }
 
 describe('$PACK_DIR', () => {
+  // Both workflows sit one group folder deep (#7302): $PACK_DIR is the pack, not the group.
   it("names the pack of the file that authored each node, in the run's source", async () => {
     await writePackWorkflow(
       'beta',
@@ -108,7 +116,9 @@ description: included from another pack
 nodes:
   - id: read
     bash: cat "$PACK_DIR/.shared/doc.md"
-`
+`,
+      {},
+      'steps'
     );
     await writePackWorkflow(
       'alpha',
@@ -133,7 +143,8 @@ nodes:
   - id: blk
     include: beta-block
 `,
-      { ask: 'Policy at $PACK_DIR/.shared/doc.md' }
+      { ask: 'Policy at $PACK_DIR/.shared/doc.md' },
+      'flows'
     );
 
     const store = new InMemoryStore();
@@ -145,7 +156,6 @@ nodes:
     const { workflows } = await discoverWorkflowsWithConfig(
       cwd,
       deps.loadConfig,
-      providerRegistry,
       preparedSource.roots
     );
     const host = workflows.find(w => w.workflow.name === 'host')?.workflow;
@@ -272,7 +282,6 @@ nodes:
       'name: host\ndescription: d\nnodes:\n  - id: blk\n    include: beta-block\n    with: { doc: ["$PACK_DIR/.shared/doc.md"] }\n'
     );
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.workflows.find(w => w.workflow.name === 'host')).toBeUndefined();
@@ -287,7 +296,6 @@ nodes:
       'name: flat\ndescription: flat\nnodes:\n  - id: reader\n    bash: cat "$PACK_DIR/x"\n'
     );
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.workflows.find(w => w.workflow.name === 'flat')).toBeUndefined();

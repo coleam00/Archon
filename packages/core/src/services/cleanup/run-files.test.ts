@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import {
+  chmod,
   lstat,
   lutimes,
   mkdir,
@@ -21,7 +22,6 @@ import {
   getWorkflowSourceStoreDirForRoot,
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { createFileWorkflowHost } from '../../workflows/file-host';
 import {
   ORPHAN_MIN_AGE_MS,
@@ -162,7 +162,7 @@ test('the orphan sweep lists only old run-id paths without a row, and removes on
   expect(linked).toEqual([]);
   // The young paths with no row are counted, with when the newest becomes old enough.
   expect(deferred.paths.map(({ path }) => path).sort()).toEqual([...young].sort());
-  expect(deferred.readyAt?.getTime()).toBeGreaterThan(Date.now());
+  expect(Date.parse(deferred.readyAt ?? '')).toBeGreaterThan(Date.now());
   expect(listed.map(entry => entry.path).sort()).toEqual([...orphan].sort());
   expect(listed.every(entry => entry.bytes >= 50)).toBe(true);
   for (const path of [...orphan, ...withRow, ...young, foreign])
@@ -290,7 +290,7 @@ test('a link out of the workspace placed in an orphan after it was listed is not
   expect(existsSync(external)).toBe(true);
 });
 
-test('a run that a live run adopted is not deleted, and keeps its files', async () => {
+test('cleanup keeps a run that a live run adopted, and its files', async () => {
   const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
   const store = host.deps.store;
   const source = await store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
@@ -305,34 +305,21 @@ test('a run that a live run adopted is not deleted, and keeps its files', async 
   });
   await store.claimPendingWorkflowRun(adopter.id);
 
-  await expect(host.operations.deleteWorkflowRun(source.id, { kind: 'operator' })).rejects.toThrow(
-    `${adopter.id} (running)`
-  );
   expect(await store.deleteOldWorkflowRuns(0)).toEqual({ runs: [] });
   expect(await store.getWorkflowRunStatus(source.id)).toBe('completed');
   for (const path of paths) expect(existsSync(path)).toBe(true);
 });
 
-test("deleting a run through operations removes the run's files", async () => {
-  const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
-  const store = host.deps.store;
-  const run: WorkflowRun = await store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
-  await store.updateWorkflowRun(run.id, { output_root: projectRoot });
-  await store.claimPendingWorkflowRun(run.id);
-  await store.completeWorkflowRun(run.id, { duration_ms: 1 });
-  const paths = await writeRunFiles(projectRoot, run.id);
-
-  const report = await host.operations.deleteWorkflowRun(run.id, { kind: 'operator' });
-  expect(await store.getWorkflowRun(run.id)).toBeNull();
-  for (const path of paths) expect(existsSync(path)).toBe(false);
-  expect(report.failed).toEqual([]);
-});
-
-/** A shared store entry named `key`, holding `bytes` bytes of content. */
+/**
+ * A shared store entry named `key`, holding `bytes` bytes of content, sealed read-only as a
+ * current build publishes it: a sweep's default remover must still take it.
+ */
 async function writeStoreEntry(root: string, key: string, bytes = 10): Promise<string> {
   const entry = join(getWorkflowSourceStoreDirForRoot(root), key);
   await mkdir(entry, { recursive: true });
   await writeFile(join(entry, 'workflow.yaml'), 'b'.repeat(bytes));
+  await chmod(join(entry, 'workflow.yaml'), 0o444);
+  await chmod(entry, 0o555);
   return entry;
 }
 

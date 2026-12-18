@@ -29,8 +29,12 @@ const reads: Record<string, () => unknown> = {
     await readGate;
     return prefs;
   },
-  '/api/auth/providers': () => ({ connections: [], agents: [] }),
-  '/api/providers/pi/models': () => ({ models: [] }),
+  '/api/auth/providers': () => ({
+    manage: false,
+    available: [],
+    subscriptionAvailable: [],
+    agents: [],
+  }),
 };
 
 globalThis.fetch = Object.assign(
@@ -48,7 +52,7 @@ globalThis.fetch = Object.assign(
 );
 
 function clearCache(): void {
-  for (const key of [K.config, K.providers, K.userAiPrefs, K.providerConnections, K.piModels]) {
+  for (const key of [K.config, K.providers, K.userAiPrefs, K.providerConnections]) {
     invalidate(key);
   }
 }
@@ -130,19 +134,6 @@ test('a tier the last save returned can be unset before the next read lands', as
   gate.resolve();
   await settle();
   expect(patches[1]?.body).toEqual({ tiers: { small: null } });
-});
-
-test('an install tiers save still sends null for every blank row', async () => {
-  prefs = {};
-  const container = await open(<ModelTiersPanel />);
-  await choose(container, 'select[aria-label="large effort"]', 'high');
-  await click(container, 'Save changes');
-  expect(patches).toEqual([
-    {
-      path: '/api/config/tiers',
-      body: { tiers: { small: null, medium: null, large: { ...opus, effort: 'high' } } },
-    },
-  ]);
 });
 
 test('an aliases save names the removed entries', async () => {

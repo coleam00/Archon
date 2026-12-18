@@ -111,7 +111,7 @@ export async function* streamPiTurn(
     requestOptions?.env,
     requestOptions?.protectedEnvKeys,
     requestOptions?.userCredentials,
-    requestOptions?.onUserCredentialRotated
+    requestOptions?.currentUserCredential
   );
   const requestModelRuntime = await openTurnModelRuntime(modules.pi, parsed.provider, authEnv);
   modules.backendErrors.redactBackendErrors(
@@ -442,7 +442,7 @@ async function* translateNodeOptions(
 }
 
 /**
- * In-process tools (native tools such as manage_run, and the structured_output
+ * In-process tools (native tools such as attention, and the structured_output
  * tool) via Pi customTools. Because setting customTools forces
  * noTools:'builtin' (dropping Pi's defaults), an unrestricted node re-supplies
  * the same default tools a session without customTools would start with.

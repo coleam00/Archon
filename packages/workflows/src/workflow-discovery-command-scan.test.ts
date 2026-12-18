@@ -27,7 +27,6 @@ test('discovery reports an inaccessible global workflow scope but tolerates a mi
   });
   try {
     const result = await discoverWorkflows(null, {
-      providers: providerRegistry,
       loadDefaults: false,
       sourceRoots,
     });
@@ -39,7 +38,6 @@ test('discovery reports an inaccessible global workflow scope but tolerates a mi
     });
     code = 'ENOENT';
     const missing = await discoverWorkflows(null, {
-      providers: providerRegistry,
       loadDefaults: false,
       sourceRoots,
     });
@@ -95,7 +93,6 @@ describe('discoverWorkflows — nested included command compilation', () => {
     await writeFile(join(commandDir, 'review-item.md'), 'Review $INPUTS.item.');
 
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
 
@@ -131,13 +128,13 @@ describe('discoverWorkflows — nested included command compilation', () => {
           {
             id: 'group',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'false',
               max_iterations: 1,
               nodes: [
                 {
                   id: 'inner',
                   loop_group: {
-                    until: 'DONE',
+                    until_bash: 'false',
                     max_iterations: 1,
                     nodes: [
                       {
@@ -157,7 +154,6 @@ describe('discoverWorkflows — nested included command compilation', () => {
     await writeFile(join(commandDir, 'body-review.md'), 'Review $INPUTS.context and emit DONE.');
 
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
 
@@ -198,12 +194,12 @@ describe('discoverWorkflows — nested included command compilation', () => {
           {
             id: 'group',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'false',
               max_iterations: 1,
               nodes: [
                 {
                   id: 'repeat',
-                  loop: { command: 'nested-command', until: 'DONE', max_iterations: 1 },
+                  loop: { command: 'nested-command', until_bash: 'false', max_iterations: 1 },
                 },
               ],
             },
@@ -222,7 +218,6 @@ describe('discoverWorkflows — nested included command compilation', () => {
     await writeFile(join(commandDir, 'nested-command.md'), 'Read $seed.output and continue.');
 
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
 
@@ -271,7 +266,6 @@ describe('discoverWorkflows — nested included command compilation', () => {
     await writeFile(join(commandDir, 'leaky-command.md'), 'Use $caller.output directly.');
 
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
 
@@ -325,7 +319,6 @@ describe('discoverWorkflows — nested included command compilation', () => {
       process.env.ARCHON_HOME = archonHome;
       try {
         const result = await discoverWorkflows(cwd, {
-          providers: providerRegistry,
           loadDefaults: false,
         });
 
@@ -385,7 +378,6 @@ describe('discoverWorkflows — nested included command compilation', () => {
       process.env.ARCHON_HOME = archonHome;
       try {
         const result = await discoverWorkflows(cwd, {
-          providers: providerRegistry,
           loadDefaults: false,
         });
 
@@ -432,7 +424,9 @@ describe('INTEG-8 packaged command resolution', () => {
       );
       await write(
         join(pack, 'loop', 'loop.yaml'),
-        def('loop', [{ id: 'loop', loop: { command: 'check', until: 'DONE', max_iterations: 2 } }])
+        def('loop', [
+          { id: 'loop', loop: { command: 'check', until_bash: 'false', max_iterations: 2 } },
+        ])
       );
       await write(
         join(pack, 'loop-caller', 'loop-caller.yaml'),
@@ -445,7 +439,6 @@ describe('INTEG-8 packaged command resolution', () => {
       };
       const discover = () =>
         discoverWorkflows(cwd, {
-          providers: providerRegistry,
           loadDefaults: false,
           sourceRoots: roots,
         });

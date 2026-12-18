@@ -12,9 +12,12 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { asksResultMetadata } from '@archon/workflows/schemas/run-metadata';
-import type { IWorkflowStore } from '@archon/workflows/store';
+import type { AttentionAnswerWrite, IWorkflowStore } from '@archon/workflows/store';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { openAskItems } from '@archon/workflows/queue-items-without-run';
+import { readItem } from '@archon/workflows/item-read';
+import { itemAnswerKindSchema, type ItemAnswer } from '@archon/workflows/item-answers';
+import { attentionQueueSource } from '../operations/attention-queue';
 import { answerAttentionItem, withdrawAttentionItem } from '../operations/attention-items';
 import {
   ask,
@@ -141,6 +144,51 @@ async function startsFor(harness: Harness, runId: string) {
 async function receiptsFor(harness: Harness, runId: string) {
   const listed = await harness.store.listStartReceipts();
   return listed.filter(receipt => receipt.deliveryId === runId);
+}
+
+/** The item read of `issue-1`, as `runs --item --json` reads it. */
+function readIssue(store: IWorkflowStore, projectKey: string) {
+  const runs = { findLatestByCodebaseAndWorkingPath: async () => null, listActive: async () => [] };
+  return readItem(attentionQueueSource(store, runs), projectKey, 'issue-1');
+}
+
+/** A run on the item, or below `parent_run_id`, paused at a question. */
+async function waitingRun(
+  harness: Harness,
+  on: { item_key: string } | { parent_run_id: string }
+): Promise<string> {
+  const run = await harness.store.createWorkflowRun({
+    workflow_name: 'host',
+    user_message: '',
+    codebase_id: CONFORMANCE_CODEBASE_ID,
+    ...on,
+  });
+  await harness.store.claimPendingWorkflowRun(run.id);
+  await harness.store.pauseWorkflowRunForWait(
+    run.id,
+    {
+      owner: 'node',
+      nodeId: 'ask',
+      kind: 'attention',
+      waitingSince: new Date().toISOString(),
+      message: 'Which base?',
+      pauseId: 'ask-1',
+      form: 'select',
+      options: [{ id: 'use-main' }, { id: 'use-dev' }],
+    },
+    { kind: 'started', stepName: 'ask' }
+  );
+  return run.id;
+}
+
+/** The answer to `waitingRun`'s question. */
+function waitAnswer(decision: string): AttentionAnswerWrite {
+  return {
+    pauseId: 'ask-1',
+    answer: { decision, text: '' },
+    answeredVia: 'cli',
+    answeredAt: new Date().toISOString(),
+  };
 }
 
 export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Harness>): void {
@@ -316,6 +364,281 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
     }
   });
 
+  test("a binding reading the item's answers holds every decision the item read lists, in the same order", async () => {
+    const harness = await makeHarness();
+    const { store, directory } = await storeWithBindings(harness, {
+      'build-after-plan.json': {
+        ...asksSettledFile('build-after-plan', 'answered'),
+        on: {
+          asksSettled: {
+            workflowName: 'plan',
+            settled: 'answered',
+            inputs: { decided: { item: 'answers' }, decisions: { answers: true } },
+          },
+        },
+      },
+      // Maps no item answers, so no decision on the item reaches it.
+      'check-after-plan.json': {
+        ...asksSettledFile('check-after-plan', 'answered'),
+        on: {
+          asksSettled: {
+            workflowName: 'plan',
+            settled: 'answered',
+            inputs: { decisions: { answers: true } },
+          },
+        },
+      },
+    });
+    try {
+      const run = await completePlan(harness, [ask('Keep the flag?'), ask('Rename it?')]);
+      const [keep, rename] = await openRefs(harness);
+      const item = await harness.store.getItem(
+        String((await harness.store.getWorkflowRun(run))?.item_id)
+      );
+      const act = { via: 'cli' as const, by: null, byProof: null, fromRun: null };
+      const on = { projectKey: String(item?.projectKey), key: 'issue-1', ...act };
+      const deps = itemDeps(harness, store);
+      // Close and record times are milliseconds; keep acts apart unless a tie is meant.
+      await Bun.sleep(5);
+      // A wait answered in a run on the item, and one in a run below it.
+      const host = await waitingRun(harness, { item_key: 'issue-1' });
+      await harness.store.answerAttentionWait(host, waitAnswer('use-main'));
+      await Bun.sleep(5);
+      const child = await waitingRun(harness, { parent_run_id: host });
+      await harness.store.answerAttentionWait(child, waitAnswer('use-dev'));
+      await Bun.sleep(5);
+      // No operation writes a gate decision any more; an older run still holds one.
+      await harness.store.persistWorkflowEvent({
+        workflow_run_id: host,
+        event_type: 'approval_received',
+        step_name: 'gate',
+        data: { decision: 'approved', comment: 'Ship it.' },
+      });
+      await store.recordItemRuling({ ...on, text: 'Land only with a permission check.' });
+      await Bun.sleep(5);
+      await withdrawAttentionItem(deps, rename ?? '', operator, 'cli');
+      // Recorded at the instant the ask was withdrawn: on a tie the ruling comes first.
+      const { ruling: tied } = await store.recordItemRuling({
+        ...on,
+        text: 'Keep it behind a flag.',
+      });
+      await harness.db.query(
+        `UPDATE remote_agent_item_rulings SET created_at =
+           (SELECT closed_at FROM remote_agent_item_asks WHERE closed_as = 'withdrawn')
+         WHERE id = $1`,
+        [tied.id]
+      );
+      await Bun.sleep(5);
+      const { ruling: lifted } = await store.recordItemRuling({ ...on, text: 'Skip the tests.' });
+      await store.withdrawItemRuling({ rulingId: lifted.id, ...act });
+      await Bun.sleep(5);
+      // This close settles the set; the binding reads the item's answers in its transaction.
+      await answerAttentionItem(deps, keep ?? '', { choose: ['keep'] }, operator, 'cli');
+
+      const receipts = await Promise.all(
+        (await receiptsFor(harness, run)).map(listed => harness.store.getStartReceipt(listed.id))
+      );
+      const inputsOf = (sourceInstanceId: string) => {
+        const receipt = receipts.find(found => found?.sourceInstanceId === sourceInstanceId);
+        expect(receipt?.outcome).toBe('matched');
+        return receipt?.bindings[0]?.intent?.eventInputs;
+      };
+      const [before, tiedNow] = await store.listItemRulings(item?.id ?? '');
+      expect(tiedNow).toMatchObject({ id: tied.id });
+      const decided = inputsOf('build-after-plan')?.decided;
+      const answerIn = (runId: string, decision: string) =>
+        expect.objectContaining({ kind: 'attention', runId, answer: { decision, text: '' } });
+      // Wait answers and rulings pass as the item read lists them, asks in the settled
+      // set's shape, and the withdrawn ruling is left out.
+      expect(decided).toEqual([
+        answerIn(host, 'use-main'),
+        answerIn(child, 'use-dev'),
+        expect.objectContaining({ kind: 'gate', runId: host, decision: 'approved' }),
+        before,
+        tiedNow,
+        expect.objectContaining({ question: 'Rename it?', closedAs: 'withdrawn' }),
+        expect.objectContaining({ question: 'Keep the flag?', closedAs: 'answered' }),
+      ]);
+      // The settled set stays the set, and a binding that maps no item answers gets none.
+      const settled = [
+        expect.objectContaining({ question: 'Keep the flag?', closedAs: 'answered' }),
+        expect.objectContaining({ question: 'Rename it?', closedAs: 'withdrawn' }),
+      ];
+      expect(inputsOf('build-after-plan')?.decisions).toEqual(settled);
+      expect(inputsOf('check-after-plan')).toEqual({ decisions: settled });
+      // Read outside a transaction, as a run's end reads it, the list is the same.
+      const { readItemAnswers } = await import('../workflows/item-answers');
+      expect(await readItemAnswers(harness.store, item?.id ?? '')).toEqual({
+        entries: Array.isArray(decided) ? decided : [],
+      });
+
+      // The item read (`runs --item --json`) lists the same decisions in the same order. Each
+      // kind says what a binding makes of it, so a new kind fails here until it is decided.
+      const read = await readIssue(store, on.projectKey);
+      const asBinding: {
+        [Kind in ItemAnswer['kind']]: (answer: Extract<ItemAnswer, { kind: Kind }>) => unknown[];
+      } = {
+        attention: answer => [answer],
+        gate: answer => [answer],
+        ruling: answer => (answer.withdrawn === null ? [answer] : []),
+        ask: answer => [{ question: answer.question, at: answer.at }],
+        asks_settled: () => [],
+      };
+      const projected = (read?.answers ?? []).flatMap(answer =>
+        (asBinding[answer.kind] as (entry: ItemAnswer) => unknown[])(answer)
+      );
+      expect(Object.keys(asBinding).sort()).toEqual([...itemAnswerKindSchema.options].sort());
+      expect(projected).toEqual(
+        (Array.isArray(decided) ? decided : []).map(entry =>
+          typeof entry === 'object' && entry !== null && 'question' in entry && 'at' in entry
+            ? { question: entry.question, at: entry.at }
+            : entry
+        )
+      );
+    } finally {
+      await removeTempTree(directory);
+      await harness.close();
+    }
+  });
+
+  test("a wait answer and a ruling recorded in one second keep that order in the item read and the item's answers", async () => {
+    const harness = await makeHarness();
+    try {
+      const first = await waitingRun(harness, { item_key: 'issue-1' });
+      const run = await harness.store.getWorkflowRun(first);
+      const item = await harness.store.getItem(String(run?.item_id));
+      const act = { via: 'cli' as const, by: null, byProof: null, fromRun: null };
+      const on = { projectKey: String(item?.projectKey), key: 'issue-1', ...act };
+      // Each pair lands in one second, so a whole-second event time would misorder it.
+      const inOneSecond = async (): Promise<void> => {
+        while (Date.now() % 1000 >= 800) await Bun.sleep(5);
+      };
+      await inOneSecond();
+      await harness.store.answerAttentionWait(first, waitAnswer('use-main'));
+      await Bun.sleep(2);
+      const { ruling: after } = await harness.store.recordItemRuling({ ...on, text: 'After.' });
+      // The item is held by the first run: the second waits in a run below it.
+      const second = await waitingRun(harness, { parent_run_id: first });
+      await inOneSecond();
+      const { ruling: before } = await harness.store.recordItemRuling({ ...on, text: 'Before.' });
+      await Bun.sleep(2);
+      await harness.store.answerAttentionWait(second, waitAnswer('use-dev'));
+
+      // Wait answers by run id, rulings by ruling id; ask entries carry neither kind.
+      const order = (entries: readonly unknown[]) =>
+        entries.flatMap(entry => {
+          const e = entry as { kind?: string; runId?: string; id?: string };
+          return e.kind === 'attention' ? [e.runId] : e.kind === 'ruling' ? [e.id] : [];
+        });
+      const recorded = [first, after.id, before.id, second];
+      const { readItemAnswers } = await import('../workflows/item-answers');
+      const answers = await readItemAnswers(harness.store, item?.id ?? '');
+      expect('entries' in answers ? order(answers.entries) : answers).toEqual(recorded);
+      const read = await readIssue(harness.store, on.projectKey);
+      expect(order(read?.answers ?? [])).toEqual(recorded);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("a wait answer this binary cannot read refuses a binding reading the item's answers; the item read still lists it", async () => {
+    const harness = await makeHarness();
+    const { store, directory } = await storeWithBindings(harness, {
+      'build-after-plan.json': {
+        ...asksSettledFile('build-after-plan', 'answered'),
+        on: {
+          asksSettled: {
+            workflowName: 'plan',
+            settled: 'answered',
+            inputs: { decided: { item: 'answers' } },
+          },
+        },
+      },
+    });
+    try {
+      const run = await completePlan(harness, [ask('Keep the flag?')]);
+      const host = await waitingRun(harness, { item_key: 'issue-1' });
+      await harness.store.answerAttentionWait(host, waitAnswer('use-main'));
+      await harness.db.query(
+        `UPDATE remote_agent_workflow_events SET data = '{}'
+          WHERE workflow_run_id = $1 AND event_type = 'wait_answered'`,
+        [host]
+      );
+      const [ref] = await openRefs(harness);
+      await answerAttentionItem(
+        itemDeps(harness, store),
+        ref ?? '',
+        { choose: ['keep'] },
+        operator,
+        'cli'
+      );
+      const [listed] = await receiptsFor(harness, run);
+      const receipt = await harness.store.getStartReceipt(listed?.id ?? '');
+      expect(receipt?.outcome).toBe('unmatched');
+      expect(receipt?.reason).toContain(`run '${host}'`);
+      const item = await harness.store.getItem(
+        String((await harness.store.getWorkflowRun(run))?.item_id)
+      );
+      const read = await readIssue(store, String(item?.projectKey));
+      expect(read?.answers).toContainEqual(
+        expect.objectContaining({ kind: 'attention', runId: host, answer: null })
+      );
+    } finally {
+      await removeTempTree(directory);
+      await harness.close();
+    }
+  });
+
+  test("a ruling this binary cannot read refuses a binding reading the item's answers, not a partial list", async () => {
+    const harness = await makeHarness();
+    const { store, directory } = await storeWithBindings(harness, {
+      'build-after-plan.json': {
+        ...asksSettledFile('build-after-plan', 'answered'),
+        on: {
+          asksSettled: {
+            workflowName: 'plan',
+            settled: 'answered',
+            inputs: { decided: { item: 'answers' } },
+          },
+        },
+      },
+    });
+    try {
+      const run = await completePlan(harness, [ask('Keep the flag?')]);
+      const item = await harness.store.getItem(
+        String((await harness.store.getWorkflowRun(run))?.item_id)
+      );
+      const { ruling } = await store.recordItemRuling({
+        projectKey: String(item?.projectKey),
+        key: 'issue-1',
+        text: 'Land only with a permission check.',
+        via: 'cli',
+        by: null,
+        byProof: null,
+        fromRun: null,
+      });
+      // Empty text passes the table's check but not the ruling's schema.
+      await harness.db.query("UPDATE remote_agent_item_rulings SET text = '' WHERE id = $1", [
+        ruling.id,
+      ]);
+      const [ref] = await openRefs(harness);
+      await answerAttentionItem(
+        itemDeps(harness, store),
+        ref ?? '',
+        { choose: ['keep'] },
+        operator,
+        'cli'
+      );
+      const [listed] = await receiptsFor(harness, run);
+      const receipt = await harness.store.getStartReceipt(listed?.id ?? '');
+      expect(receipt?.outcome).toBe('unmatched');
+      expect(receipt?.reason).toContain(`ruling '${ruling.id}'`);
+    } finally {
+      await removeTempTree(directory);
+      await harness.close();
+    }
+  });
+
   test('a result with nulls reaches the binding as written, at any depth and whole', async () => {
     const harness = await makeHarness();
     const file = asksSettledFile('build-after-answers', 'answered');
@@ -415,7 +738,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       const second = await completePlan(harness, [ask('C?')]);
       expect(
         await answerAttentionItem(deps, b ?? '', { choose: ['keep'] }, operator, 'cli')
-      ).toEqual({ kind: 'none' });
+      ).toEqual({ kind: 'none', closedAs: 'replaced' });
       expect(await withdrawAttentionItem(deps, b ?? '', operator, 'cli')).toMatchObject({
         kind: 'refused',
       });
@@ -486,9 +809,10 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
             answer: { decision: 'keep', text: '' },
             via: 'cli',
             by: null,
+            byProof: null,
             fromRun: null,
           },
-          () => [taken]
+          () => ({ receipts: [taken], read: [], unread: [] })
         )
       ).rejects.toThrow(`Source receipt id '${taken.receipt.id}' already exists`);
       expect(await openRefs(harness)).toEqual([b ?? '']);

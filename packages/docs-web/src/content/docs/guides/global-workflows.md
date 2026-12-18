@@ -37,21 +37,31 @@ mkdir -p ~/.archon/workflows ~/.archon/commands ~/.archon/scripts
 
 ## Supported layouts
 
-Shared commands/scripts and legacy grouped workflows support one grouping folder. Packaged workflows instead use exactly `<pack>/<workflow>/`, with one YAML file directly inside the workflow folder.
+Projects, home scopes and packs all allow one grouping folder. A packaged workflow is a workflow folder holding one YAML file directly, at the pack root or inside a group folder the pack declares in its `.pack/pack.yaml`. A project groups implicitly, since its workflows folder holds nothing but workflows; a pack declares its groups, since its root also holds whatever else its repository carries, such as tests and docs.
 
 ```text
 ~/.archon/workflows/
 ├── my-review.yaml              # ✅ top-level file
 ├── triage/                     # ✅ 1-level subfolder (grouping)
 │   └── weekly-cleanup.yaml     # ✅ resolvable as `weekly-cleanup`
-└── team/                       # ✅ packaged workflow
-    └── personal/
-        └── personal.yaml       # exactly one direct YAML is required
+└── team/                       # ✅ a pack
+    ├── .pack/pack.yaml         # groups: [flows, steps]
+    ├── personal/
+    │   └── personal.yaml       # exactly one direct YAML is required
+    ├── flows/                  # ✅ a declared group: no YAML of its own
+    │   └── release/
+    │       └── release.yaml    # a workflow, one group deep
+    └── steps/
+        └── build/
+            ├── compile-step.yaml   # any file name
+            └── scripts/compile.ts
 ```
 
-Workflows of one scope are keyed by file name, so a top-level `deploy.yaml` and a grouped `team/deploy.yaml` hold the same key in one scope, and only one of them loads. Give each file a unique name.
+Grouping only organizes files: `release.yaml` above can `include:` the workflow in `steps/build/` by its YAML `name:`, and each grouped workflow keeps its own `commands/` and `scripts/`, the pack's `.shared/`, and `$PACK_DIR`.
 
-YAML nested below the workflow folder is not loaded. Inside a pack, a folder with no direct YAML (tests, docs, assets) and any dot directory (`.shared`, `.github`) are not workflow folders and are skipped. A folder with two or more direct YAML files is reported as invalid rather than ignored silently.
+Workflows of one scope are keyed by file name, so a top-level `deploy.yaml`, a grouped `team/deploy.yaml` and a packaged `team/deploy/deploy.yaml` hold the same key in one scope, and only one of them loads. Give each file a unique name. A workflow in a pack's group is keyed by its path instead (`team/flows/deploy/deploy.yaml`), so files in different group folders may share a name; its `name:` must still be unique.
+
+Inside a pack, each folder of a declared group that holds YAML loads as a workflow, whatever its file is named. A folder the pack does not declare is never read deeper, so a pack can keep test data and docs, such as `tests/cases/example.yaml`, beside its workflows. A declared group that is missing or holds YAML of its own is reported as a load error, and YAML in a group's folder that is not a workflow fails to load as one. YAML deeper than one group is not loaded. A dot directory (`.shared`, `.github`) and a `fixtures` folder are never read, at the pack root or in a group. A workflow folder with two or more direct YAML files is reported as invalid rather than ignored silently.
 
 Commands resolve by **filename without extension**. Project, global, and bundled workflows launch and compose by their exact, case-sensitive YAML **`name:`**, regardless of which subfolder the file lives in. Launch [installed pack entrypoints](#installed-workflow-packs) by their qualified **`owner/plugin:entrypoint`** name; references within that pack can use the YAML `name:`. Duplicate basenames within the same scope are a user error -- keep each name unique within `~/.archon/commands/` (or `<repoRoot>/.archon/commands/`), across whatever subfolders you use.
 
@@ -78,7 +88,7 @@ review-kit/                     # plugin root: owner/repo or owner/repo/<path>
 │   ├── scripts/preflight.ts    # a script any workflow of the pack can name
 │   └── util.ts
 ├── .github/workflows/ci.yml    # a dot directory: never a workflow folder
-├── tests/                      # no direct YAML: not a workflow folder
+├── tests/cases/smoke.yaml      # tests/ is no declared group: not read
 ├── review/                     # an entrypoint
 │   ├── review.yaml
 │   ├── commands/scope.md
@@ -88,7 +98,7 @@ review-kit/                     # plugin root: owner/repo or owner/repo/<path>
     └── commands/summarize.md
 ```
 
-The whole plugin directory is installed, so a pack at the repository root can keep its CI configuration, tests and README next to its workflows. Only folders holding exactly one direct YAML file load as workflows.
+The whole plugin directory is installed, so a pack at the repository root can keep its CI configuration, tests and README next to its workflows. Only folders holding exactly one direct YAML file load as workflows, at the plugin root or in a [group the pack declares](#supported-layouts); an entrypoint such as `flows/review/review.yaml` names a grouped one.
 
 ```json
 {
@@ -101,12 +111,12 @@ The whole plugin directory is installed, so a pack at the repository root can ke
 }
 ```
 
-- **Identity.** An entrypoint is listed and run as `owner/plugin:entrypoint`: `owner` is the GitHub owner from the install id and `plugin` is the manifest `name`, so the pack above installed from `acme/review-kit` runs as `archon workflow run acme/review-kit:review`. The YAML `name:` is how workflows refer to each other inside the pack: in `include:`, `workflow:` and an input's `result_of`. A bare `result_of` names the pack's own workflow even when a project workflow has the same name; a name the pack does not hold names the project's workflow.
+- **Identity.** An entrypoint is listed and run as `owner/plugin:entrypoint`: `owner` is the GitHub owner from the install id and `plugin` is the manifest `name`, so the pack above installed from `acme/review-kit` runs as `archon workflow run --workflow acme/review-kit:review --project <project>`. The YAML `name:` is how workflows refer to each other inside the pack: in `include:`, `workflow:` and an input's `result_of`. A bare `result_of` names the pack's own workflow even when a project workflow has the same name; a name the pack does not hold names the project's workflow.
 - **Support workflows.** Every workflow that is not an entrypoint is support. An entrypoint uses it with `include:` (by its YAML `name:`), and nothing else can run it: not the CLI, chat, the router, the API, another pack, or a project workflow. Inside a pack, a `workflow:` child run may launch another entrypoint of the pack by its YAML `name:`, but not a support workflow, because a child run is dispatch.
 - **Names.** A qualified name matches exactly (case-sensitive) and never by suffix or substring, and a project or global workflow that declares an installed name is not loaded. Inside a pack, a reference to a YAML `name:` shared by multiple files fails discovery; when the files have distinct public identities, use a qualified identity such as `acme/review-kit:review` to select the intended target. Qualified identities take precedence over colliding authored names. Support identities use the YAML `name:`, so two support files with the same name also have the same public identity and fail discovery. Rename one support workflow and update its references; qualification cannot distinguish them.
 - **Runs keep their revision.** A run freezes the pack at the commit it started with, and a `workflow:` child takes the packs its parent froze. `archon plugin update` or `remove` affects only runs that start afterwards.
 - **Installed or copied.** An installed pack is read-only and changes only through `archon plugin update`. To change one for a single project, `archon plugin copy <id>` writes it to `.archon/workflows/<name>/`, where it is an ordinary project pack: its workflows run under their own `name:`, and `update` no longer touches it.
-- **Trying a change before installing.** Pass the pack's own folder as the source, `archon workflow run <name> --workflow-source <pack folder>`, and it runs as that project pack without being copied or installed. See [A pack folder as the source](/reference/cli/#a-pack-folder-as-the-source).
+- **Trying a change before installing.** Pass the pack's own folder as the source, `archon workflow try --workflow <name> --project <project> --source <pack folder>`, and it runs as that project pack without being copied or installed. See [A pack folder as the source](/reference/cli/#a-pack-folder-as-the-source).
 
 ## Practical Examples
 
@@ -229,13 +239,9 @@ The CLI, server, and Web UI discover home-scoped content automatically -- no fla
 # Lists bundled + global + repo-specific workflows
 archon workflow list
 
-# Run a global workflow from any repo
-archon workflow run my-review
+# Run a global workflow in any registered project
+archon workflow run --workflow my-review --project my-app
 ```
-
-In the Web UI workflow builder, add a command node and enter the command name in
-the inspector. The builder does not currently provide source-grouped command
-browsing.
 
 ## Migrating from the old path
 

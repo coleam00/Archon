@@ -9,6 +9,7 @@ import {
   type RunCommand,
   type ScheduleBackend,
   type ScheduledJob,
+  SCHEDULE_KEY_ENV,
 } from './native-schedule';
 
 const SYSTEMCTL = 'systemctl';
@@ -42,7 +43,7 @@ KillMode=process
 WorkingDirectory=${unitValue(job.workingDirectory)}
 Environment=${quoted(`ARCHON_HOME=${job.archonHome}`)}
 Environment=${quoted(`PATH=${job.path}`)}
-ExecStart=${execStart}
+${job.key === undefined ? '' : `Environment=${quoted(`${SCHEDULE_KEY_ENV}=${job.key}`)}\n`}ExecStart=${execStart}
 StandardOutput=${output}
 StandardError=${output}
 `,
@@ -75,14 +76,20 @@ function quotedWords(line: string, dollarsDoubled: boolean): string[] {
 export function readSystemdService(service: string): InstalledJob | undefined {
   const lines = service.split('\n');
   const execStart = lines.find(line => line.startsWith('ExecStart='));
-  const home = lines
+  const environment = lines
     .filter(line => line.startsWith('Environment='))
-    .map(line => quotedWords(line, false)[0])
-    .find(value => value?.startsWith('ARCHON_HOME='));
+    .map(line => quotedWords(line, false)[0]);
+  const value = (name: string) =>
+    environment.find(entry => entry?.startsWith(`${name}=`))?.slice(name.length + 1);
+  const home = value('ARCHON_HOME');
+  const path = value('PATH');
+  const key = value(SCHEDULE_KEY_ENV);
   if (execStart === undefined || home === undefined) return undefined;
   return {
-    archonHome: home.slice('ARCHON_HOME='.length),
+    archonHome: home,
     programArguments: quotedWords(execStart, true),
+    ...(path === undefined ? {} : { path }),
+    ...(key === undefined ? {} : { key }),
   };
 }
 

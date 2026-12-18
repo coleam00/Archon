@@ -50,8 +50,6 @@ export function resolveFanOutItems(
       ctx.docsDir,
       ctx.issueContext,
       undefined,
-      undefined,
-      undefined,
       { references: nodeTemplateReferences(fanOut.items, ctx) }
     );
     parsedItems = JSON.parse(itemsResolved);

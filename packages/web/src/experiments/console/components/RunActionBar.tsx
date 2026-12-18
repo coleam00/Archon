@@ -4,35 +4,41 @@ import { continuePath, rerunPath } from '../lib/rerun';
 import { workflowEnding } from '../lib/run-status';
 import { useRunActions } from '../lib/use-run-actions';
 import type { Run } from '../primitives/run';
-import { isLegacyAttention } from './AttentionAnswerPanel';
-import { AbandonButton, ActionFeedback, ResumeButton } from './RunActionButtons';
+import {
+  AbandonButton,
+  ActionFeedback,
+  CancelButton,
+  PauseButton,
+  ResumeButton,
+} from './RunActionButtons';
 import { extractStructuredReturnEntries } from './RunReturnDetails';
 
 interface RunActionBarProps {
   run: Run;
 }
 
-function offersRunningAbandon(run: Run, cancelRefused: boolean): boolean {
-  return run.status === 'running' && (cancelRefused || run.ownerObservation === 'unreachable');
+function offersRunningAbandon(run: Run, cancelOffersAbandon: boolean): boolean {
+  return (
+    run.status === 'running' && (cancelOffersAbandon || run.ownerObservation === 'unreachable')
+  );
 }
 
 /**
  * Sticky bottom action bar. Contents are state-sensitive:
- *   running   → Cancel; Abandon too when the server reports the owner unreachable or
- *               once cancel was refused (409: no live owner answered, or it could not
- *               be stopped). Abandon is then how the
- *               operator releases a run whose process is gone.
+ *   running   → Pause, until a pause is requested · Cancel; Abandon too when the server reports the owner unreachable or
+ *               once cancel was refused because no live owner answered or it could not
+ *               be stopped. Abandon is then how the operator releases a run whose
+ *               process is gone.
  *   paused    → Abandon for attention and provider-limit waits; Resume too for a
- *               provider-limit wait (it continues by itself, Resume tries sooner) and for
- *               an attention wait paused before answers existed; AttentionAnswerPanel
- *               answers attention waits, gates use ApprovalPanel
+ *               provider-limit wait (it continues by itself, Resume tries sooner);
+ *               AttentionAnswerPanel answers attention waits
  *   failed    → Resume · Abandon · Re-run; no Resume for a run that failed at launch,
  *               which has no checkout to resume in
  *   completed → Re-run when the run has a project
  *   cancelled → Re-run
  */
 export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
-  const { busy, error, notice, cancelRefused, resumeRefused, call } = useRunActions(run);
+  const { busy, error, notice, cancelOffersAbandon, resumeRefused, call } = useRunActions(run);
 
   const abandonableWait =
     run.attention?.kind === 'attention' || run.attention?.kind === 'usage_limit';
@@ -44,18 +50,15 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
   return (
     <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
       <div className="flex flex-wrap items-center gap-2.75">
-        {run.status === 'running' ? (
-          <button
-            type="button"
-            onClick={() => void call('cancel')}
-            disabled={busy !== null}
-            className="rounded-lg border border-error/40 px-4.5 py-2.5 text-console-13 font-semibold text-error transition-colors hover:bg-error/10 disabled:opacity-50"
-          >
-            {busy === 'cancel' ? 'Cancelling…' : 'Cancel'}
-          </button>
+        {run.status === 'running' && run.operatorPause?.state !== 'requested' ? (
+          <PauseButton busy={busy} onClick={() => void call('pause')} />
         ) : null}
 
-        {offersRunningAbandon(run, cancelRefused) ? (
+        {run.status === 'running' ? (
+          <CancelButton busy={busy} onClick={() => void call('cancel')} />
+        ) : null}
+
+        {offersRunningAbandon(run, cancelOffersAbandon) ? (
           <AbandonButton busy={busy} onClick={() => void call('abandon')} />
         ) : null}
 
@@ -77,8 +80,7 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
 function offersResume(run: Run): boolean {
   return (
     (run.status === 'failed' && run.stopReason?.reason !== 'launch_failed') ||
-    run.attention?.kind === 'usage_limit' ||
-    (run.attention?.kind === 'attention' && isLegacyAttention(run.attention))
+    run.attention?.kind === 'usage_limit'
   );
 }
 

@@ -1,24 +1,21 @@
 /**
  * Workflow loader - parses and validates a workflow YAML file
  */
-import type { ProviderRegistry } from '@archon/provider-contract';
 import type { WorkflowDefinition, WorkflowLoadError, DagNode, IncludeDirective } from './schemas';
 import type { WorkflowPack } from './schemas/pack-settings';
 import { sandboxSettingsSchema } from './schemas/dag-node';
-import { modelReasoningEffortSchema, webSearchModeSchema } from './schemas/workflow';
+import { webSearchModeSchema } from './schemas/workflow';
 import { validateInlineExecInputs } from './exec-input-validation';
 import { isIncludeDirective, isLoopGroupNode } from './schemas';
 import { PACK_DIR_REFERENCE } from './workflow-variables';
 import { getLog } from './loader/log';
 import {
-  validateLoopGroupProseCompletion,
   validateNodeOutputFormats,
   validateRunBudgetShape,
   validateWorkflowResultContract,
 } from './loader/contracts';
 import {
   collectConditionalJoinWarnings,
-  collectLegacyPauseWarnings,
   collectUnknownWorkflowKeys,
 } from './loader/parse-warnings';
 import {
@@ -39,7 +36,7 @@ import {
   parseRunBudget,
   parseTags,
   parseWorktreePolicy,
-  resolveEffort,
+  parseWorkflowEffort,
 } from './loader/workflow-fields';
 import { parseDagNodes } from './loader/node-parse';
 import { withoutDisplayProblems } from './loader/display-contract';
@@ -74,6 +71,9 @@ function parseWorkflowHeader(
 
   if (Object.hasOwn(raw, 'thinking')) {
     return "'thinking:' has been removed; use 'effort:' instead";
+  }
+  if (Object.hasOwn(raw, 'modelReasoningEffort')) {
+    return "'modelReasoningEffort:' has been removed; use 'effort:' instead";
   }
   if (Object.hasOwn(raw, 'outcome_field')) {
     return "'outcome_field:' has been removed; declare 'returns: { node: <id>, outcome: <field> }' instead";
@@ -122,28 +122,19 @@ function nodeGraphError(
     getLog().debug({ filename, outputFormatError }, 'output_format_rejected');
     return outputFormatError;
   }
-
-  const proseCompletionError = validateLoopGroupProseCompletion(dagNodes);
-  if (proseCompletionError) {
-    getLog().debug({ filename, proseCompletionError }, 'loop_group_prose_completion_rejected');
-    return proseCompletionError;
-  }
   return null;
 }
 
 /**
- * Parse and validate a workflow YAML file.
+ * Parse and validate a workflow YAML file. Whether a node's provider is installed is not a
+ * load concern: `archon validate` warns about it and a run start refuses it.
  *
- * @param _providers unused: whether a provider is installed is decided when the workflow is
- *   validated and when a run starts, never at load. Removing the parameter from every
- *   caller is a separate change.
  * @param pack the pack the file was loaded from, set by discovery for a packaged workflow.
  *   Its settings count as declared inputs for the checks that need every input name.
  */
 export function parseWorkflow(
   content: string,
   filename: string,
-  _providers: ProviderRegistry,
   configuredEnvNames?: ReadonlySet<string>,
   pack?: PackParseContext
 ): ParseResult {
@@ -182,7 +173,8 @@ function parseWorkflowDocument(
   if (typeof header === 'string') return reject(header);
 
   // The HTTP routes address a workflow by this rule, so a name they would refuse does not
-  // load. The error carries the name so `workflow run <name>` finds it instead of "not found".
+  // load. The error carries the name so `workflow run --workflow <name>` finds it instead of
+  // "not found".
   // An installed pack's workflow is addressed as `owner/pack:<manifest key>`, which the
   // manifest schema keeps valid; its `name:` only names it inside the pack.
   if (pack?.pack.source !== 'installed' && !isValidWorkflowName(header.name)) {
@@ -190,10 +182,19 @@ function parseWorkflowDocument(
     return reject(`Invalid workflow name '${header.name}': ${WORKFLOW_NAME_RULE}`);
   }
 
+  if (raw.interactive !== undefined) {
+    return reject(
+      `Workflow '${header.name}': workflow-level 'interactive:' was removed in 0.20. Remove the ` +
+        'line: any workflow can start in the foreground, in the background or from a trigger. ' +
+        "To ask for an answer, add a 'wait: { attention: <message>, form: approval }' node; a " +
+        'pause waits in the attention queue until it is answered.'
+    );
+  }
+
   const schemaError = resolveNamedSchemas(header.nodes, pack);
   if (schemaError !== null) {
-    // A surface that refuses the workflow (the Web UI builder has no pack to resolve
-    // names in) finds it by its declared name.
+    // A surface that refuses the workflow (a definition validated through the API has
+    // no pack to resolve names in) finds it by its declared name.
     return reject(schemaError);
   }
   const parsedNodes = parseDagNodes(header.nodes, filename);
@@ -204,8 +205,6 @@ function parseWorkflowDocument(
   if (graphError !== null) return reject(graphError);
 
   collectConditionalJoinWarnings(dagNodes, parseWarnings);
-  collectLegacyPauseWarnings(dagNodes, header.nodes, parseWarnings);
-  warnInteractiveDeprecated(raw, header.name, filename, parseWarnings);
 
   const fields = parseWorkflowFields(raw, header.name, dagNodes, filename, parseWarnings);
   if (typeof fields === 'string') return reject(fields);
@@ -227,21 +226,6 @@ function parseWorkflowDocument(
   };
 }
 
-function warnInteractiveDeprecated(
-  raw: Record<string, unknown>,
-  workflowName: string,
-  filename: string,
-  parseWarnings: string[]
-): void {
-  if (raw.interactive === undefined) return;
-  const message =
-    `Workflow '${workflowName}': workflow-level 'interactive:' is deprecated and has no effect. ` +
-    'Any workflow can start in the foreground, in the background or from a trigger; a ' +
-    'pause waits in the attention queue until it is answered. Remove the line.';
-  parseWarnings.push(message);
-  getLog().debug({ filename, warning: message }, 'workflow_interactive_deprecated');
-}
-
 /** The workflow-level fields, each already validated, before they are assembled. */
 interface WorkflowFields {
   readonly provider: string | undefined;
@@ -250,7 +234,7 @@ interface WorkflowFields {
   readonly persistSessions: boolean;
   readonly mutatesCheckout: ReturnType<typeof parseMutatesCheckout>;
   readonly resource: WorkflowDefinition['resource'];
-  readonly effort: ReturnType<typeof resolveEffort>;
+  readonly effort: ReturnType<typeof parseWorkflowEffort>;
   readonly fallbackModel: ReturnType<typeof parseFallbackModel>;
   readonly betas: ReturnType<typeof parseBetas>;
   readonly sandbox: WorkflowDefinition['sandbox'];
@@ -269,7 +253,7 @@ interface WorkflowFields {
 
 /**
  * Every workflow-level field, or the first error. Fields that are invalid but harmless
- * (`modelReasoningEffort`, `webSearchMode`, `sandbox` and the warn-only parsers) are
+ * (`webSearchMode`, `sandbox` and the warn-only parsers) are
  * logged and ignored rather than rejected, as they always were.
  */
 function parseWorkflowFields(
@@ -286,16 +270,6 @@ function parseWorkflowFields(
 
   const persistSessions = raw.persist_sessions === true;
 
-  const modelReasoningEffort = parseOptionalField(
-    raw.modelReasoningEffort,
-    modelReasoningEffortSchema,
-    filename,
-    'invalid_model_reasoning_effort',
-    { valid: modelReasoningEffortSchema.options }
-  );
-  // Parsed here for validation only. The deprecation is RESOLVED below, in
-  // `resolveEffort`, because translating needs `effort` too:
-  // `modelReasoningEffort` becomes `effort` and is never carried forward.
   const webSearchMode = parseOptionalField(
     raw.webSearchMode,
     webSearchModeSchema,
@@ -322,13 +296,7 @@ function parseWorkflowFields(
   const observes = parseObserves(raw.observes);
   if ('error' in observes) return observes.error;
   const display = parseDisplay(raw.display, workflowName, parseWarnings);
-  const effort = resolveEffort(
-    raw.effort,
-    modelReasoningEffort,
-    workflowName,
-    filename,
-    parseWarnings
-  );
+  const effort = parseWorkflowEffort(raw.effort, filename);
   const sandbox = parseOptionalField(
     raw.sandbox,
     sandboxSettingsSchema,
@@ -374,8 +342,6 @@ function buildWorkflowDefinition(
     description: header.description,
     provider: fields.provider,
     model: fields.model,
-    // `modelReasoningEffort` is deliberately absent — it was translated into
-    // `effort` by `resolveEffort`, so nothing downstream ever sees the deprecated field.
     webSearchMode: fields.webSearchMode,
     ...executionSettings(fields),
     nodes: dagNodes,

@@ -105,7 +105,11 @@ export async function loadPackParseContext(
   pack: Pick<WorkflowPack, 'key' | 'source' | 'published'>,
   label = pack.key
 ): Promise<{ context: PackParseContext; warnings: readonly string[] }> {
-  const { warnings = [], ...declaration } = await loadPackDeclaration(files.root, label);
+  const {
+    warnings = [],
+    groups: _layout,
+    ...declaration
+  } = await loadPackDeclaration(files.root, label);
   const schemas = await loadPackSchemas(files);
   warnUnusableSchemas(label, schemas);
   return { context: { pack: { ...pack, ...declaration }, schemas }, warnings };

@@ -71,7 +71,10 @@ beforeAll(() => {
       },
       async listModels({ signal }) {
         signal.throwIfAborted();
-        return { models: [{ id: `${this.getType()}/model` }] };
+        return {
+          state: 'models' as const,
+          models: [{ id: `${this.getType()}/model`, label: 'Model' }],
+        };
       },
       async resolveCredentialModel(request): Promise<string> {
         return `${this.getType()}/${request.model ?? 'default'}`;
@@ -738,13 +741,13 @@ test('forwards provider diagnostics and model listing without acquiring capacity
   expect(await provider.diagnose?.({ signal: new AbortController().signal })).toEqual({
     checks: [{ id: PROVIDER, label: 'Provider', status: 'ok', message: 'Ready' }],
   });
-  expect(await provider.listModels?.({ signal: new AbortController().signal })).toEqual({
-    models: [{ id: `${PROVIDER}/model` }],
-  });
+  expect(
+    await provider.listModels({ scope: 'install', env: {}, signal: new AbortController().signal })
+  ).toEqual({ state: 'models', models: [{ id: `${PROVIDER}/model`, label: 'Model' }] });
   const controller = new AbortController();
   controller.abort(new Error('cancelled'));
   const error = await provider
-    .listModels?.({ signal: controller.signal })
+    .listModels({ scope: 'install', env: {}, signal: controller.signal })
     .catch((cause: unknown) => cause);
   expect(error).toEqual(new Error('cancelled'));
   expect(calls).toHaveLength(0);

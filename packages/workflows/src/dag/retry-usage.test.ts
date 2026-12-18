@@ -143,6 +143,7 @@ describe('retry usage completeness', () => {
               },
             ],
           ]),
+          head: undefined,
           absence: undefined,
         },
         { ...serializeNodeOutput(execution), costPartial: true }
