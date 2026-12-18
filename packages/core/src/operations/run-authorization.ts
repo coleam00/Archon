@@ -43,13 +43,9 @@ export class UserLookupFailedError extends Error {
 }
 
 /** An unavailable user lookup is a failure, never a permission refusal. */
-export function requireResolvedActor(actor: RunActor): StartActor {
+export function requireStartActor(actor: RunActor): StartActor {
   if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
   return actor;
-}
-
-export function requireStartActor(actor: RunActor): StartActor {
-  return requireResolvedActor(actor);
 }
 
 /**
@@ -118,7 +114,7 @@ export async function resolveRunActorRole(
   actor: RunActor,
   roleOf: RoleOf
 ): Promise<UserRole | undefined> {
-  const known = requireResolvedActor(actor);
+  const known = requireStartActor(actor);
   if (known.kind !== 'user') return undefined;
   try {
     return await roleOf(known.userId);

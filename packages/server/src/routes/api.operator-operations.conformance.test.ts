@@ -415,7 +415,7 @@ function callerOnTheRequest(host: ConformanceHost): void {
     }
   });
 
-  test('an item-wide cancel retains an earlier cleanup refusal when a later lookup fails', async () => {
+  test('an item-wide cancel retains an earlier refusal message when a later lookup fails', async () => {
     const item = 'caller-role-batch-refusal';
     const owner = 'batch-refusal-starter';
     const runIds = [await runOf(owner, item), await runOf(owner, item), await runOf(owner, item)];
@@ -430,10 +430,9 @@ function callerOnTheRequest(host: ConformanceHost): void {
       expect(result.status).toBe(503);
       expect(cancel).toHaveBeenCalledTimes(2);
       const { error } = errorSchema.parse(await result.json());
-      expect(error).toContain(cancel.mock.calls[0][0]);
-      expect(error).toContain('not_stopped');
-      expect(error).toContain('Inspect the managed container');
-      expect(error).not.toContain(detail);
+      expect(error).toContain(
+        `Run ${cancel.mock.calls[0][0]} was refused (not_stopped): ${detail}`
+      );
       expect(error).not.toContain('nothing was started');
       expect(await Promise.all(runIds.map(statusOf))).toEqual(['pending', 'pending', 'pending']);
     } finally {

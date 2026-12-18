@@ -42,7 +42,7 @@ import { z } from 'zod';
 import { itemAct, itemActor } from './item-act';
 import {
   answererOf,
-  requireResolvedActor,
+  requireStartActor,
   RunActionForbiddenError,
   type RunActor,
 } from './run-authorization';
@@ -236,7 +236,7 @@ async function runPermission(
   actor: RunActor
 ): Promise<AnswerPermission> {
   // Resolve failure takes precedence even if the run has disappeared.
-  const known = requireResolvedActor(actor);
+  const known = requireStartActor(actor);
   const run = await deps.queue.store.getWorkflowRun(runId);
   if (run === null) return { kind: 'run_deleted' };
   try {

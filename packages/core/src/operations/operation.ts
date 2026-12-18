@@ -14,7 +14,7 @@ import { modelMayCall, readsIntoModel } from './model-surfaces';
 import {
   ADMIN_GRANT,
   adminMay,
-  requireResolvedActor,
+  requireStartActor,
   type NotPermittedRefusal,
   type RoleOf,
   type RunActor,
@@ -376,7 +376,7 @@ const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
   anyone: async () => undefined,
   // The engine decides whether a known caller is permitted; a failed lookup is not a refusal.
   runStarter: async (_deps, actor) => {
-    requireResolvedActor(actor);
+    requireStartActor(actor);
     return undefined;
   },
   // `run` refuses an unidentified caller, and the engine another user's run it continues.

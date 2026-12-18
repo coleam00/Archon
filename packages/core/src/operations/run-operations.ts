@@ -84,7 +84,7 @@ interface Acted<Done, Refused> {
   refused: { runId: string; refusal: Refused }[];
 }
 
-type InterruptedBatchRefusal = { code: string; next?: string };
+type InterruptedBatchRefusal = { code: string; message: string };
 
 function interruptedBatchMessage({
   done,
@@ -95,10 +95,7 @@ function interruptedBatchMessage({
     message.push(`The operation already applied to: ${done.map(run => run.runId).join(', ')}.`);
   }
   for (const { runId, refusal } of refused) {
-    message.push(`Run ${runId} was refused (${refusal.code}).`);
-    if (refusal.code === 'not_stopped' && refusal.next === 'abandon') {
-      message.push('Inspect the managed container and confirm it stopped before retrying.');
-    }
+    message.push(`Run ${runId} was refused (${refusal.code}): ${refusal.message}`);
   }
   message.push(
     'Check the database with `archon doctor` and review the reported outcomes before retrying.'
