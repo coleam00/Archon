@@ -359,21 +359,29 @@ async function resolveWake(
   const notStarted = (
     status: Evaluated['status'],
     reason: string,
-    refused?: NonNullable<Evaluated['refused']>
+    detail: Pick<Evaluated, 'refused' | 'intent' | 'itemKey'> = {}
   ): { evaluated: Evaluated } => ({
     evaluated: {
       bindingId: binding.bindingId,
       bindingRevision: binding.bindingRevision,
       status,
       reason,
-      ...(refused === undefined ? {} : { refused }),
+      ...detail,
     },
   });
+  // A wake rejected before any wait was matched keeps the binding's template, without the
+  // event's inputs or pull request, to name its workflow and place it; its item goes in its
+  // own slot. Never on a carried refusal: its `retryable` reads `intent`.
+  const { eventInputs: _event, checkoutFrom: _from, checkoutPr: _pr, itemKey, ...template } = rest;
+  const rejected = (reason: string) =>
+    notStarted('rejected', reason, {
+      intent: template,
+      ...(itemKey === undefined ? {} : { itemKey }),
+    });
   const scope = waitScope(wake, binding.itemKey);
   const { named } = scope;
   if (projectKey === null)
-    return notStarted(
-      'rejected',
+    return rejected(
       `launch.cwd '${binding.launch.cwd}' is in no registered project, so no ${named} can be on its items`
     );
   const lock = getDatabaseType() === 'postgresql' ? ' FOR UPDATE OF w' : '';
@@ -390,8 +398,7 @@ async function resolveWake(
   const row = found.rows[0];
   if (row === undefined) return notStarted('unmatched', `no open ${named}`);
   if (items.length > 1)
-    return notStarted(
-      'rejected',
+    return rejected(
       `an open ${named} is on more than one item (${items.join(', ')}), so which one it is for cannot be known; nothing was started`
     );
   // Read before the set closes, so a start that cannot be mapped leaves the wait open.
@@ -406,7 +413,7 @@ async function resolveWake(
     const { evaluated } = notStarted(
       'rejected',
       `${named} on item '${row.item_key}': ${carried.refused.detail}; '${binding.launch.workflowName}' was not started and the wait stays open`,
-      refused
+      { refused }
     );
     // On the waiting run, where the run and item reads show it; the stop it makes shows once
     // the set closes. Whether a retry applies is read from the binding as it is written.
