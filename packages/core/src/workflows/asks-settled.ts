@@ -251,8 +251,8 @@ export async function rebuildAsksSettledStart(
 
 /**
  * The asks run `runId` left on item `itemId`, and the item's rows its answers are built
- * from (`readItemAnswerRows`). Throws when an ask of the set does not read: this binary cannot read the
- * set, so whatever reads it waits for one that can.
+ * from (`readItemAnswerRows`). Throws when an ask of the set does not read: this binary
+ * cannot read the set, so whatever reads it waits for one that can.
  */
 export async function readSettledSet(
   store: RebuildReads['store'],

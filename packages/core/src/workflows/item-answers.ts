@@ -89,8 +89,7 @@ export async function readItemAnswerRows(
   itemId: string
 ): Promise<ItemAnswerRows> {
   const item = await store.getItem(itemId);
-  // Never null for a caller: each reads the item of a run that is still on it. Were it gone,
-  // it would have no runs, so no events to read.
+  // Items are never deleted, so null only for an id no item has: no runs, so no events.
   const found = item === null ? null : await readItemRuns(store, item.projectKey, item.key);
   const tree = found === null ? [] : itemRunTree(found);
   const [events, asks, rulings] = await Promise.all([
