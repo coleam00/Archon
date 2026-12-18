@@ -54,6 +54,16 @@ export function missingCheckoutMessage(project: string, path: string): string {
   return `Project ${quoteCommandArg(project)} checkout is missing at ${path}. Restore that checkout, or move the project: ${moveProjectRemedy(project)}.`;
 }
 
+/** `relative_path`: the stored path is not absolute; `missing_checkout`: nothing is at it. */
+export const STORED_CHECKOUT_PROBLEM_KINDS = ['relative_path', 'missing_checkout'] as const;
+
+/** Why a stored checkout cannot be used: `kind` for a reader that acts on it, `message` for one that reads it. */
+export type StoredCheckoutProblem = {
+  kind: (typeof STORED_CHECKOUT_PROBLEM_KINDS)[number];
+  /** What is wrong, with the `projectMove` that repairs it. */
+  message: string;
+};
+
 /**
  * What is wrong with a stored checkout as it stands now, or null when it can be used: a path
  * that is not absolute (`defaultCwdProblem`), or nothing at the path (`checkoutExists`, which
@@ -62,10 +72,12 @@ export function missingCheckoutMessage(project: string, path: string): string {
 export async function storedCheckoutProblem(
   defaultCwd: string,
   project: string
-): Promise<string | null> {
+): Promise<StoredCheckoutProblem | null> {
   const invalid = defaultCwdProblem(defaultCwd, project);
-  if (invalid) return invalid.message;
-  return (await checkoutExists(defaultCwd)) ? null : missingCheckoutMessage(project, defaultCwd);
+  if (invalid) return { kind: 'relative_path', message: invalid.message };
+  return (await checkoutExists(defaultCwd))
+    ? null
+    : { kind: 'missing_checkout', message: missingCheckoutMessage(project, defaultCwd) };
 }
 
 type DefaultCwdPathApi = Pick<PlatformPath, 'normalize' | 'parse' | 'sep'>;

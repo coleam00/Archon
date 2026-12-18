@@ -65,7 +65,8 @@ describe('archon project list', () => {
 
   it('prints a row it cannot use in the table, and its problem after the table', async () => {
     const row = { id: 'cb-old', name: 'old', kind: 'folder' as const, key: '_folder/old' };
-    const problem = 'Project "old" has a stored default_cwd that is not absolute: rel.';
+    const message = 'Project "old" has a stored default_cwd that is not absolute: rel.';
+    const problem = { kind: 'relative_path' as const, message };
     const text = await PROJECT_OPERATION_TEXT.projectList.text(
       { projects: [{ ...row, path: 'rel', baseBranch: null, problem }] },
       NO_STORE
@@ -74,7 +75,7 @@ describe('archon project list', () => {
       'ID\tKIND\tNAME\tKEY\tPATH',
       'cb-old\tfolder\told\t_folder/old\trel',
       '',
-      problem,
+      message,
     ]);
   });
 

@@ -84,11 +84,15 @@ export function projectConformance(host: ConformanceHost): void {
 
     // A relative path is what older versions could write; an absolute one whose directory is
     // gone is a checkout moved or deleted after registration.
-    for (const [kind, storedAs] of [
-      ['a relative path', () => 'projects/repo'],
-      ['a checkout that no longer exists', () => join(host.home, 'gone', 'checkout')],
+    for (const [kind, label, storedAs] of [
+      ['relative_path', 'a relative path', () => 'projects/repo'],
+      [
+        'missing_checkout',
+        'a checkout that no longer exists',
+        () => join(host.home, 'gone', 'checkout'),
+      ],
     ] as const) {
-      test(`a row stored with ${kind} is listed, marked with its repair, and not rewritten`, async () => {
+      test(`a row stored with ${label} is listed, marked with its repair, and not rewritten`, async () => {
         const [bad, good] = [await registered('folder'), await registered('folder')];
         const stored = storedAs();
         const { getDatabase } = await import('../db/connection');
@@ -99,7 +103,7 @@ export function projectConformance(host: ConformanceHost): void {
               [bad.id]
             )
           ).rows[0]?.default_cwd;
-        type Row = { id: string; problem?: string };
+        type Row = { id: string; problem?: { kind: string; message: string } };
         const list = async (): Promise<Row[]> => {
           const listed = await call('projectList', {});
           if (!listed.ok) throw new Error('the list was refused');
@@ -112,9 +116,10 @@ export function projectConformance(host: ConformanceHost): void {
         try {
           const rows = await list();
           const problem = rows.find(row => row.id === bad.id)?.problem;
-          expect(problem).toContain(bad.name);
-          expect(problem).toContain(stored);
-          expect(problem).toContain('archon project move');
+          expect(problem?.kind).toBe(kind);
+          expect(problem?.message).toContain(bad.name);
+          expect(problem?.message).toContain(stored);
+          expect(problem?.message).toContain('archon project move');
           expect(rows.find(row => row.id === good.id)).not.toHaveProperty('problem');
           expect(await storedPath()).toBe(stored);
         } finally {

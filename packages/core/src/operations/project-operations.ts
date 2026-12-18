@@ -28,7 +28,7 @@ import {
 } from '../db/codebases';
 import type { Codebase } from '../schemas/codebase';
 import { resolveProjectReference } from '../services/project-reference';
-import { storedCheckoutProblem } from '../utils/codebase-path';
+import { STORED_CHECKOUT_PROBLEM_KINDS, storedCheckoutProblem } from '../utils/codebase-path';
 import { quoteCommandArg } from '../utils/command-args';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import {
@@ -354,7 +354,13 @@ function projectRow(codebase: Codebase): z.infer<typeof projectRowSchema> {
 /** A listed project: its row, and what is wrong with it when the stored row cannot be used as is. */
 const projectListRowSchema = projectRowSchema.extend({
   /** Present only when the row's checkout cannot be used: what is wrong, and the `projectMove` that repairs it. */
-  problem: z.string().optional(),
+  problem: z
+    .object({
+      kind: z.enum(STORED_CHECKOUT_PROBLEM_KINDS),
+      /** What is wrong, with the `projectMove` command that repairs it. */
+      message: z.string(),
+    })
+    .optional(),
 });
 
 /**

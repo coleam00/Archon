@@ -4417,11 +4417,11 @@ archon operator whoami --as reviewer   # by: reviewer, byProof: declared, role: 
 
 ### `project list`
 
-`archon project list` lists every registered project in the install without collapsing duplicate remotes, and needs no server. Every row is listed as stored, and listing writes nothing. A row whose checkout cannot be used is still listed and carries `problem`: what is wrong, and the [`project move`](#project-move) command that repairs it. That is a stored path that is not absolute (older versions could write one), or a checkout directory that no longer exists. The text output prints it after the table. It is the operator operation `projectList`: `GET /api/project/list`, the chat tools and MCP's `operate_read` run the same one, and anyone may run it.
+`archon project list` lists every registered project in the install without collapsing duplicate remotes, and needs no server. Every row is listed as stored, and listing writes nothing. A row whose checkout cannot be used is still listed and carries `problem`, as `{ kind, message }`. `kind` is `relative_path` for a stored path that is not absolute (older versions could write one), or `missing_checkout` when nothing exists at the path. `message` says what is wrong and gives the [`project move`](#project-move) command that repairs it. The text output prints each `message` after the table. It is the operator operation `projectList`: `GET /api/project/list`, the chat tools and MCP's `operate_read` run the same one, and anyone may run it.
 
 ```bash
 archon project list          # ID, KIND, NAME, KEY and PATH per project
-archon project list --json   # { "ok": true, "projects": [ { id, name, kind, key, path, baseBranch, problem? } ] }
+archon project list --json   # { "ok": true, "projects": [ { id, name, kind, key, path, baseBranch, problem?: { kind, message } } ] }
 ```
 
 Each row is the one [`project add`](#project-add) returns. `id` and `name` are what every command that names a project takes; `key` is the project key, which the hold, attention and state commands take too. `path` is its checkout, and `baseBranch` the base branch [`project set`](#project-set) pinned, or null to follow the remote default. A refusal that names no registered project (`unknown_project`) points to this command. The list is read-only; register a project with [`project add`](#project-add), rename it with [`project rename`](#project-rename), move it with [`project move`](#project-move), change its base branch with [`project set`](#project-set), and remove it with [`project remove`](#project-remove).
