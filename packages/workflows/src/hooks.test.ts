@@ -1,3 +1,4 @@
+// @archon-test-isolated
 import { describe, test, expect } from 'bun:test';
 import { buildSDKHooksFromYAML } from '@archon/providers/claude';
 import type { WorkflowNodeHooks, DagNode } from './schemas';

@@ -1,3 +1,4 @@
+// @archon-test-isolated
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import * as fs from 'fs/promises';

@@ -1,3 +1,8 @@
+// @archon-test-isolated
+/**
+ * A pack workflow's named script falls back to the pack's shared scripts
+ * (`<pack>/.shared/scripts/`) when the workflow's own `scripts/` does not hold it.
+ */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

@@ -1,3 +1,8 @@
+// @archon-test-isolated
+/**
+ * Pack settings at load: a pack's declaration, the project's settings file, and the pack
+ * a discovered workflow carries. Every failure names the file and the key.
+ */
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { chmod, mkdir, rm, symlink, writeFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';

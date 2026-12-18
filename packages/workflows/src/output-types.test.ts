@@ -1,3 +1,8 @@
+// @archon-test-isolated
+/**
+ * `archon workflow types`: which nodes a target's generated file holds, and what
+ * check mode reports. The converter's own cases live in output-types/schema-to-ts.test.ts.
+ */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
