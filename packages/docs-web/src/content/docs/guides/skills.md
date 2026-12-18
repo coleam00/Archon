@@ -288,6 +288,8 @@ skill. Direct Codex chat and other non-workflow calls keep their normal Codex be
 - **`agents:` and tool restrictions fail the run on Codex** — Codex cannot start a
   declared role or apply `allowed_tools`/`denied_tools`, so a node naming either on
   Codex is refused by the run's preflight, naming the field, before any node starts.
+  A `loop:` naming `agents:` fails to load on every provider instead: the loop's own
+  call never applies the field.
   The reference owns the rule: [Tool Restrictions](/reference/workflow-language/#allowed_tools-and-denied_tools-for-tool-restrictions)
   and [Inline sub-agents](/reference/workflow-language/#inline-sub-agents) say which
   node kinds the refusal covers and which ones only warn at load.

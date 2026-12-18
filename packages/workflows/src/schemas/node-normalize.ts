@@ -19,7 +19,7 @@ import {
   type IncludeDirective,
   includeDirectiveSchema,
 } from './include-node';
-import { attachDroppedLoopAgents, loopAiAuthoringSchema, type LoopNode } from './loop-node';
+import { loopAiAuthoringSchema, type LoopNode } from './loop-node';
 import { nodeBindingsSchema } from './node-bindings';
 import type { NodeMcp, NodeSkill } from './provider-options';
 import { loopRetryConfigSchema } from './retry';
@@ -245,18 +245,13 @@ const NODE_BUILDERS: Record<NodeMode, NodeBuilder> = {
       loop_group: selectedField(data.loop_group, 'loop_group'),
       ...definedFields(data, ['timeout']),
     }) as LoopGroupNode,
-  loop: data => {
-    const node = {
+  loop: data =>
+    ({
       ...executableFields(data),
       ...loopAiAuthoringSchema.parse(data),
       ...(data.retry !== undefined ? { retry: loopRetryConfigSchema.parse(data.retry) } : {}),
       kind: 'loop',
       loop: selectedField(data.loop, 'loop'),
       ...definedFields(data, ['timeout']),
-    } satisfies LoopNode;
-    // The projection above drops what the loop's own call never applies; the run still
-    // refuses a loop whose provider cannot honour a role the author named.
-    if (data.agents !== undefined) attachDroppedLoopAgents(node);
-    return node;
-  },
+    }) satisfies LoopNode,
 };

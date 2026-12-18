@@ -32,7 +32,6 @@ import {
   skillDeclaration,
 } from '../schemas';
 import type { SkillUnavailable } from '../schemas/node-execution';
-import { droppedLoopAgents } from '../schemas/loop-node';
 import { type McpPathResolution, resolveMcpPath, missingMcpConfigMessage } from '../mcp-path';
 import type { McpUnavailable } from '../schemas/node-execution';
 import { capturedSourceReadGuard } from '../workflow-source';
@@ -743,9 +742,8 @@ export function scopedCapabilityField(capability: ScopedCapability): string {
 export function namesScopedCapability(node: DagNode, capability: ScopedCapability): boolean {
   // Only a kind that never invokes a provider with its own fields is exempt: nothing
   // spends there, and the loader already warned that the field is ignored. A `loop:`
-  // ignores `mcp`/`skills`/`plugins`/`tools`/`agents` exactly as a gate does, but it
-  // calls the provider on every iteration, so a required capability it names and drops
-  // must still fail the run before the first one.
+  // drops `mcp`/`skills`/`plugins`/`tools` the same way and names no requirement for
+  // them; `agents:` it cannot name at all, because that node does not load.
   if (providerInvocation(node).kind !== 'invokes') return false;
   switch (capability) {
     case 'mcp':
@@ -763,9 +761,7 @@ export function namesScopedCapability(node: DagNode, capability: ScopedCapabilit
     case 'toolRestrictions':
       return node.allowed_tools !== undefined || node.denied_tools !== undefined;
     case 'agents':
-      // A loop drops `agents:` from the node its own call runs, so the declaration the
-      // loader recorded is what says the loop named a role.
-      return node.agents !== undefined || droppedLoopAgents(node);
+      return node.agents !== undefined;
     case 'costControl':
       return node.maxBudgetUsd !== undefined;
   }

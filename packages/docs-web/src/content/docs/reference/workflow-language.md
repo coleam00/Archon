@@ -798,7 +798,7 @@ Keys:
 - Agent IDs must be **kebab-case** (`^[a-z0-9]+(-[a-z0-9]+)*$`)
 - Each definition requires `description` and `prompt`; `model`, `tools`, `disallowedTools`, `skills`, and `maxTurns` are optional
 - Map is merged with any SDK-level agents and composes independently with native Claude `skills:` selection
-- Claude only. A node naming `agents:` on a provider without the `agents` capability — Codex, and community providers that don't support inline agents — fails the run before any node starts, naming the field. A `loop:` drops `agents:` from the call it makes, so a loop naming it is refused as well: the declared role would never start. A composed `include:` with `fan_out:` is judged on its body nodes' own providers when the run starts, and an `include:` whose target does not exist fails to load.
+- Claude only. A node naming `agents:` on a provider without the `agents` capability — Codex, and community providers that don't support inline agents — fails the run before any node starts, naming the field. A `loop:` node cannot name `agents:` at all: the loop's own provider call never applies the field, so a loop naming it fails to load on every provider, and `archon validate` reports it. A composed `include:` with `fan_out:` is judged on its body nodes' own providers when the run starts, and an `include:` whose target does not exist fails to load.
 
 **When to use `agents:` vs `.claude/agents/*.md` files:**
 

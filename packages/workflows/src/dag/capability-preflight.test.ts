@@ -19,7 +19,6 @@ import { discoverWorkflows } from '../workflow-discovery';
 import { buildAiProfile } from '../model-validation';
 import { settlingProvider } from '../test-settling-provider';
 import { executeDagWorkflow } from '../dag-executor';
-import { validateWorkflowResources } from '../validator';
 import {
   assertRunCapabilities,
   collectContainerIncompatibleProviders,
@@ -785,46 +784,6 @@ nodes:
         )
       ).rejects.toThrow("Node 'grind' (provider 'codex') names skills");
       expect(mockSendQueryDag).not.toHaveBeenCalled();
-    } finally {
-      await removeTempTree(testDir);
-    }
-  });
-
-  // The loader drops `agents:` from the loop it builds, so the declaration has to survive
-  // normalization for admission to refuse what the author named.
-  it('refuses a loaded loop that names a role its provider cannot start', async () => {
-    const testDir = await mkdtemp(join(tmpdir(), 'dag-loaded-loop-agents-'));
-    try {
-      const parsed = parseWorkflow(
-        `
-name: loop-agents
-description: a loop whose provider cannot start the role it names
-nodes:
-  - id: grind
-    provider: codex
-    agents:
-      helper:
-        description: d
-        prompt: p
-    loop:
-      prompt: work
-      max_iterations: 2
-      until_bash: "false"
-`,
-        'loop-agents.yaml',
-        providerRegistry
-      );
-      expect(parsed.error).toBeNull();
-      if (parsed.workflow === null) throw new Error(parsed.error.error);
-      expect(() =>
-        assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('codex'), {
-          kind: 'host',
-        })
-      ).toThrow("Node 'grind' (provider 'codex') names agents");
-      const issues = await validateWorkflowResources(parsed.workflow, testDir, providerRegistry);
-      expect(issues.filter(issue => issue.level === 'error')).toEqual([
-        expect.objectContaining({ nodeId: 'grind', field: 'agents' }),
-      ]);
     } finally {
       await removeTempTree(testDir);
     }
