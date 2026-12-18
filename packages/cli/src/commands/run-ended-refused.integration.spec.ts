@@ -96,6 +96,7 @@ describe('a start refused before launch', () => {
             workflow: 'stage-ai',
             reason: 'no_default_provider',
             refusedAt: expect.any(String),
+            retryable: true,
           },
         ],
       }),

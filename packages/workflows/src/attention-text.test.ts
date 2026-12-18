@@ -270,6 +270,50 @@ describe('a stopped refusal with a reason a newer binary wrote', () => {
   });
 });
 
+describe('a stopped refusal whose inputs were refused while mapped', () => {
+  test('names the binding fix and the route that works, never a retry it cannot accept', () => {
+    const lines = refusedStartLines([
+      {
+        receiptId: 'r-1',
+        bindingId: 'b-1',
+        workflow: 'review',
+        reason: 'inputs_unmapped',
+        refusedAt: '2026-12-01T10:00:00.000Z',
+        binding: {
+          file: '.archon/triggers/review.yaml',
+          reason: 'it maps input pr from a field the event lacks',
+          fix: 'archon trigger remove b-1',
+        },
+      },
+    ]);
+    expect(lines.slice(1)).toEqual([
+      'its binding is .archon/triggers/review.yaml',
+      'fix: archon trigger remove b-1',
+      'archon trigger retry does not apply: it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)',
+      'see the refusal: archon trigger inspect r-1',
+    ]);
+  });
+});
+
+describe('a stopped wake refused while it mapped', () => {
+  test('names a start by hand, never a retry, a redelivery or a fire', () => {
+    const lines = refusedStartLines([
+      {
+        receiptId: 'r-1',
+        bindingId: 'b-1',
+        workflow: 'review',
+        reason: 'checkout_refused',
+        refusedAt: '2026-12-01T10:00:00.000Z',
+        route: { kind: 'wake' },
+        retryable: false,
+      },
+    ]);
+    expect(lines.slice(1, -1)).toEqual([
+      "archon trigger retry does not apply: it was refused while its wake carried the waiting run's inputs or checkout, so no start was recorded, and once its wait has closed no event meets it; start the stage by hand: `archon workflow run` on its item, with the inputs it requires",
+    ]);
+  });
+});
+
 describe('a failed run whose stop reason asks for a fix and a resume', () => {
   const base = { project: null, priority: false, revision: 1, labels: {}, pausedAt: null };
   const item = { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' };

@@ -139,6 +139,8 @@ export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema
   disposition: ResourceStartDisposition | null;
   /** Why a `rejected` binding was refused, as its row records it (`bindingRefusalSchema`). */
   refusal?: BindingRefusal;
+  /** The receipt that retried this binding's refusal (`trigger retry`), or null. Not stored. */
+  retriedBy: string | null;
 };
 
 export interface StartReceiptInspection {

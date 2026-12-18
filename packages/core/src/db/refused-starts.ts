@@ -37,6 +37,7 @@ import {
   RESTART_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
 import { getDatabase, getDialect } from './connection';
+import { retryingReceiptSql } from './start-receipt-reads';
 import { heldIntent } from './install-hold';
 import { blockerOf, holdingItemEnd } from './item-ends';
 import { readItemLinks } from './item-links';
@@ -96,10 +97,7 @@ const REFUSED_START_SELECT = `SELECT b.receipt_id, b.binding_id, b.host_id, b.in
 
 export const refusedStartBindingsSql = `${REFUSED_START_SELECT}
         -- A retried refusal is listed as its retry, not beside it.
-        AND NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts rr
-                          JOIN remote_agent_start_receipt_bindings rb ON rb.receipt_id = rr.id
-                         WHERE rr.retries_receipt_id = b.receipt_id
-                           AND rb.binding_id = b.binding_id)
+        AND NOT EXISTS (${retryingReceiptSql})
         -- A refused restart is listed as the later restart of its run, not beside it. Each
         -- restart of a run writes the same source actor text.
         AND NOT (r.source_instance_id = '${RESTART_SOURCE_ACTOR}'

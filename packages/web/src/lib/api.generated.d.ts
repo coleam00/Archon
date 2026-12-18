@@ -11879,6 +11879,27 @@ export interface components {
           reason: string;
           fix: string;
         };
+        route?:
+          | {
+              /** @enum {string} */
+              kind: 'redeliver';
+              deliveryId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'resend';
+              messageId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'readd_label';
+              label: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'wake';
+            };
+        retryable?: boolean;
       }[];
       handOffIncomplete?: {
         file: string;
@@ -12012,6 +12033,10 @@ export interface components {
               /** @enum {string} */
               kind: 'readd_label';
               label: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'wake';
             };
         problem?: string;
         inputs?: string[];
@@ -12539,6 +12564,10 @@ export interface components {
                       /** @enum {string} */
                       kind: 'readd_label';
                       label: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'wake';
                     };
                 problem?: string;
                 inputs?: string[];
@@ -12685,6 +12714,10 @@ export interface components {
                   /** @enum {string} */
                   kind: 'readd_label';
                   label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
                 };
             problem?: string;
             inputs?: string[];
@@ -13230,6 +13263,10 @@ export interface components {
                       /** @enum {string} */
                       kind: 'readd_label';
                       label: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'wake';
                     };
                 problem?: string;
                 inputs?: string[];
@@ -13357,6 +13394,10 @@ export interface components {
                             /** @enum {string} */
                             kind: 'readd_label';
                             label: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'wake';
                           };
                       problem?: string;
                       inputs?: string[];
@@ -13509,6 +13550,10 @@ export interface components {
                   /** @enum {string} */
                   kind: 'readd_label';
                   label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
                 };
             problem?: string;
             inputs?: string[];
@@ -14650,6 +14695,10 @@ export interface components {
                     /** @enum {string} */
                     kind: 'readd_label';
                     label: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'wake';
                   };
               problem?: string;
               inputs?: string[];
@@ -14854,6 +14903,10 @@ export interface components {
                   /** @enum {string} */
                   kind: 'readd_label';
                   label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
                 };
             problem?: string;
             inputs?: string[];
@@ -14937,6 +14990,10 @@ export interface components {
                   /** @enum {string} */
                   kind: 'readd_label';
                   label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
                 };
             problem?: string;
             inputs?: string[];
@@ -15090,6 +15147,10 @@ export interface components {
                   /** @enum {string} */
                   kind: 'readd_label';
                   label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
                 };
             problem?: string;
             inputs?: string[];

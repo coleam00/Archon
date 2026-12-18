@@ -3103,6 +3103,19 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         };
+        readonly route?: {
+          readonly kind: 'redeliver';
+          readonly deliveryId: string;
+        } | {
+          readonly kind: 'resend';
+          readonly messageId: string;
+        } | {
+          readonly kind: 'readd_label';
+          readonly label: string;
+        } | {
+          readonly kind: 'wake';
+        };
+        readonly retryable?: boolean;
       }>;
       readonly handOffIncomplete?: ReadonlyArray<{
         readonly file: string;
@@ -3205,6 +3218,8 @@ declare module 'archon:script' {
         } | {
           readonly kind: 'readd_label';
           readonly label: string;
+        } | {
+          readonly kind: 'wake';
         };
         readonly problem?: string;
         readonly inputs?: ReadonlyArray<string>;
@@ -4330,6 +4345,19 @@ declare module 'archon:script' {
             readonly reason: string;
             readonly fix: string;
           };
+          readonly route?: {
+            readonly kind: 'redeliver';
+            readonly deliveryId: string;
+          } | {
+            readonly kind: 'resend';
+            readonly messageId: string;
+          } | {
+            readonly kind: 'readd_label';
+            readonly label: string;
+          } | {
+            readonly kind: 'wake';
+          };
+          readonly retryable?: boolean;
         }>;
         readonly handOffIncomplete?: ReadonlyArray<{
           readonly file: string;
@@ -4432,6 +4460,8 @@ declare module 'archon:script' {
           } | {
             readonly kind: 'readd_label';
             readonly label: string;
+          } | {
+            readonly kind: 'wake';
           };
           readonly problem?: string;
           readonly inputs?: ReadonlyArray<string>;

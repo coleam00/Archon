@@ -65,6 +65,7 @@ function inspectionOf(
       intent,
       requestStatus: null,
       disposition,
+      retriedBy: null,
       ...(answer.status === 'refused' ? { refusal: answer.refusal } : {}),
     })),
   };

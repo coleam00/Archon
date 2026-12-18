@@ -7,6 +7,7 @@
 import { ZodError } from 'zod';
 import {
   type BindingRefusal,
+  refusedStartRetryable,
   rejectedPreparationRefusal,
 } from '@archon/workflows/schemas/binding-refusal';
 import type { IResourceStartStore } from '@archon/workflows/resource-start-store';
@@ -58,6 +59,7 @@ export async function failStartBindingPreparation(input: FailedPreparation): Pro
         workflow,
         reason: refusal,
         refusedAt: new Date().toISOString(),
+        retryable: refusedStartRetryable(intent, { reason: refusal }),
         ...refusalDetail(input),
       },
     });
