@@ -207,7 +207,7 @@ describe('workflow run writes', () => {
       expect(mockQuery).toHaveBeenCalledTimes(1);
       for (const [sql, params] of mockQuery.mock.calls as [string, unknown[]][]) {
         expect(sql).toContain(
-          `WHERE COALESCE(completed_at, active_phase_started_at, started_at) < ${mockPostgresDialect.nowMinusDays(1)}`
+          `WHERE COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END) < ${mockPostgresDialect.nowMinusDays(1)}`
         );
         expect(params).toEqual([7]);
       }
