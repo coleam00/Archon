@@ -4795,6 +4795,8 @@ archon chat "What does the orchestrator do?"
 
 Chat prints text; `--json` is not supported.
 
+It exits 0 when the message was answered and every run it started succeeded, and 1 when handling the message failed, for example when no provider is configured or the assistant's turn ended in an error; the error is still printed as the reply. Otherwise it exits with the code of the run that ended worst. A reply that refuses or asks a question, such as which project a `/workflow run` should use, exits 0; `archon workflow run` reports a start's own status.
+
 ### `trigger`
 
 Start workflows from deployment bindings and inspect durable resource admission; `archon trigger --help` lists the subcommands. A running server hosts the same bindings without these commands for [the install's trigger host](/guides/workflow-triggers/#the-installs-trigger-host). See [workflow triggers](/guides/workflow-triggers/) for configuration, capacity, overlap policy and recovery.
