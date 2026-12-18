@@ -88,7 +88,8 @@ The file `.archon/scripts/fetch-github-pages.ts` is loaded and executed with
    `stderr` are logged as a warning and posted to the conversation, but stderr
    does **not** fail the node. A non-zero exit
    code fails the node; on failure, tails of both streams are surfaced in the
-   error message (`Script node 'X' failed [exit N]: [stderr] ... [stdout] ...`),
+   error message (`Script node 'X' failed [exit N] running 'bun': [stderr] ... [stdout] ...`,
+   naming the executable the host ran),
    sharing a ~2 KB diagnostic budget — stderr keeps priority, stdout gets the
    remainder, and a label prefixes each stream only when both are populated.
    With stderr empty, the stdout tail becomes the diagnostic. The script body
