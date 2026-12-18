@@ -37,6 +37,7 @@ mock.module('../auth', () => ({
   installHasDistinctUsers: () => false,
   getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
   verifyMcpAccessToken: async () => null,
+  webPersonOf: async () => null,
 }));
 
 // --- Identity resolution (X-Archon-User → user) ---

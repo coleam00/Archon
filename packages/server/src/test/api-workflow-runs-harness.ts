@@ -78,6 +78,7 @@ mock.module('../auth', () => ({
   isArchonOwnedAuthPath: () => true,
   getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
   verifyMcpAccessToken: async () => null,
+  webPersonOf: async () => null,
 }));
 export function makeUser(id: string): User {
   return {
