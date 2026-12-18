@@ -330,7 +330,7 @@ The ladder is the union of every provider's vocabulary. Codex accepts all eight 
 
 **systemPrompt** replaces Claude's `claude_code` preset. Codex includes the instructions in the user prompt.
 
-**sandbox** adds OS-level filesystem and network restrictions to the Claude subprocess, on top of worktree isolation:
+**sandbox** passes Claude's sandbox settings through to Claude Code; Archon only forwards them. Claude's [sandbox documentation](https://code.claude.com/docs/en/sandboxing) says which commands it confines and what runs outside it:
 
 ```yaml
 - id: untrusted-code-analysis

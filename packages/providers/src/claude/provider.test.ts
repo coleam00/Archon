@@ -2325,7 +2325,7 @@ describe('subprocess environment and binary', () => {
       // install key alongside the user's subscription token (the CLI would prefer
       // the API key and rebill).
       [
-        'per-user subscription via requestOptions.env suppresses the mirror',
+        'a delivered subscription via requestOptions.env suppresses the mirror',
         { CLAUDE_API_KEY: 'sk-install-fallback' },
         {
           CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-user',
@@ -3872,7 +3872,7 @@ describe('buildRequestSubprocessEnv credential input log', () => {
     userCredentialEnvKeys: ['CLAUDE_CODE_OAUTH_TOKEN'],
   };
 
-  test('a delivered per-user credential is logged as delivered, even when an install key competes', () => {
+  test('a delivered stored credential is logged as delivered, even when an install key competes', () => {
     process.env.ANTHROPIC_API_KEY = 'install-secret-token';
     claudeModule.buildRequestSubprocessEnv(delivered);
     expect(credentialInputLogs()).toEqual([

@@ -75,6 +75,8 @@ steps by hand:
 3. If a [wake watcher](/reference/cli/#wake-timers) is installed, remove it. It
    is a second process running the old code, and it keeps continuing runs. On
    macOS removal stops it at once; elsewhere it stops itself within one poll.
+   Note its interval first: `status` prints "restarted within Ns", and
+   `status --json` reports it as `intervalSeconds`.
 
    ```bash
    archon workflow wake schedule status   # installed: true means you have one
@@ -99,13 +101,16 @@ steps by hand:
    The server reads the GitHub source plugin's config only when it starts, so
    do this before starting it.
 
-7. Start the server. If you removed a wake watcher, install it again, and check
-   that its status shows a successful pass:
+7. Start the server. If you removed a wake watcher, install it again with the
+   interval you noted in step 3, and check that its status shows a successful
+   pass:
 
    ```bash
-   archon workflow wake schedule install
+   archon workflow wake schedule install --interval <seconds>
    archon workflow wake schedule status
    ```
+
+   Without `--interval` the job gets the default (5 seconds, 60 on Windows).
 
 8. Check the install. `archon doctor` names each check that failed. A failure
    for a provider nothing on this install uses does not mean the update went
@@ -307,7 +312,8 @@ way:
   since the backup was taken, run `archon pack bindings --apply` again.
 - **Worktrees, clones, workspaces and logs**: runs recreate them when they
   need them.
-- **The wake job**: install it again with `archon workflow wake schedule install`.
+- **The wake job**: install it again with `archon workflow wake schedule install`, adding
+  `--interval <seconds>` when the old job had another interval than the default.
 
 Then check the install with `archon doctor` and `archon trigger check`.
 

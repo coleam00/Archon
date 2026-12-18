@@ -45,7 +45,7 @@ Archon runs the Claude Code SDK in `bypassPermissions` mode. This means the AI a
 - There is no per-action confirmation step.
 
 **Mitigations:**
-- Each conversation runs in a git worktree by default, a checkout separate from the repository's main checkout. Runs that reuse a worktree, such as two runs on the same named branch, share its files. A worktree is not a security or network boundary: commands still run on the host, with its network and environment.
+- A repository project's conversation runs in a git worktree by default, a checkout separate from the repository's main checkout. Runs that reuse a worktree, such as two runs on the same named branch, share its files. A folder project runs in place, in its own directory, with no worktree; its opt-in isolation is a [container run](/reference/configuration/#container-isolation-folder-projects). A worktree is not a security or network boundary: commands still run on the host, with its network and environment.
 - Workflows support per-node tool restrictions (see below) to constrain what the AI can do at each step.
 - The system is designed as a single-developer tool -- there is no multi-tenant isolation.
 

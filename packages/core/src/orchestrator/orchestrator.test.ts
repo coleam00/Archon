@@ -383,7 +383,7 @@ mock.module('fs', () => ({
   existsSync: mockExistsSync,
   // token-crypto.ts imports these from node:fs for the auto-provisioned credential
   // key. readFileSync returns a valid 64-hex key so getEncryptionKey() resolves
-  // without any real disk write when the per-user credential path is exercised.
+  // without any real disk write when the stored-credential path is exercised.
   readFileSync: mock(() => 'a'.repeat(64)),
   writeFileSync: mock(() => undefined),
   mkdirSync: mock(() => undefined),

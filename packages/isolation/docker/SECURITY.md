@@ -44,8 +44,8 @@ apparmor=unconfined` because the kernel `mount -t overlay` needs it. With
   bypassing the overlay entirely. Treat native mode as _isolation for cooperative
   runs_, not containment of an adversary.
 
-- **`docker exec -e` puts secrets in the host process table.** Per-user API
-  keys / tokens are delivered to in-container processes as `-e KEY=VALUE` flags on
+- **`docker exec -e` puts secrets in the host process table.** Stored AI
+  credentials and tokens are delivered to in-container processes as `-e KEY=VALUE` flags on
   the `docker exec` argv, so they are briefly visible to anything that can read the
   **host** process list (`ps auxe`, `/proc/<pid>/cmdline`) during a node's
   execution. This is acceptable only on a single-tenant host the operator controls.
