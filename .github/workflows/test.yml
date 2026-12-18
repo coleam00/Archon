@@ -316,7 +316,9 @@ jobs:
       - name: Run compiled Slack chat conformance
         run: bun packages/chat-slack/src/test/conformance-cli.ts "$RUNNER_TEMP/archon-chat-slack-conformance"
 
-      - name: Build and smoke-test Slack chat release binary
+      # A plain compile of the plugin, so every pull request gets the Slack smoke early. The
+      # release recipe (scripts/build-binaries.sh) is smoked by `serve-binary`.
+      - name: Build and smoke-test Slack chat binary
         run: |
           bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig packages/chat-slack/src/main.ts --outfile "$RUNNER_TEMP/archon-chat-slack"
           bun packages/chat-slack/src/test/smoke.ts "$RUNNER_TEMP/archon-chat-slack"
