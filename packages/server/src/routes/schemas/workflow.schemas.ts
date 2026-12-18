@@ -1,6 +1,7 @@
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import { operatorPauseSchema } from '@archon/workflows/schemas/operator-pause';
 import { START_WAIT_METADATA_KEY, startWaitSchema } from '@archon/workflows/schemas/start-wait';
+import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
 import {
   toolCallAttentionArraySchema,
@@ -92,6 +93,14 @@ export const cancelledByNodeMetadataSchema = engineCancelledByNodeMetadataSchema
 /** Run metadata stays open-ended; what the engine owns in it is typed. */
 export const workflowRunMetadataSchema = z
   .object({
+    [SUBRUN_METADATA_KEYS.inputs]: z.record(z.string(), z.string()).optional().openapi({
+      description:
+        "The run's resolved inputs, as canonical text by name. Omitted from summary list responses.",
+    }),
+    [SUBRUN_METADATA_KEYS.inputsValues]: z.record(z.string(), z.unknown()).optional().openapi({
+      description:
+        "The run's logical input values, when any is non-string. Omitted from summary list responses.",
+    }),
     [TOOL_CALL_ATTENTION_METADATA_KEY]: toolCallAttentionArraySchema.optional(),
     wait: workflowWaitContextSchema.optional(),
     [RUN_STOP_REASON_METADATA_KEY]: runStopReasonSchema.optional(),
@@ -101,6 +110,14 @@ export const workflowRunMetadataSchema = z
   })
   .catchall(z.unknown())
   .openapi('WorkflowRunMetadata');
+
+/** Run metadata with the input payloads left out for list views. */
+export const workflowRunMetadataSummarySchema = workflowRunMetadataSchema
+  .omit({
+    [SUBRUN_METADATA_KEYS.inputs]: true,
+    [SUBRUN_METADATA_KEYS.inputsValues]: true,
+  })
+  .openapi('WorkflowRunMetadataSummary');
 
 export const RUN_ATTENTION_SCHEMA_NAME = 'RunAttention';
 export const runAttentionSchema = createRunAttentionSchema(z.string().datetime()).openapi(
@@ -150,10 +167,21 @@ export const workflowRunSchema = engineWorkflowRunSchema
   })
   .openapi('WorkflowRun');
 
+/** A workflow run in a summary list: input payloads and supplied inputs are omitted. */
+export const workflowRunSummarySchema = workflowRunSchema
+  .omit({ supplied_inputs: true })
+  .extend({ metadata: workflowRunMetadataSummarySchema })
+  .openapi('WorkflowRunSummary');
+
 /** GET /api/workflows/runs response. */
 export const workflowRunListResponseSchema = z
   .object({ runs: z.array(workflowRunSchema) })
   .openapi('WorkflowRunListResponse');
+
+/** GET /api/workflows/runs?view=summary response. */
+export const workflowRunSummaryListResponseSchema = z
+  .object({ runs: z.array(workflowRunSummarySchema) })
+  .openapi('WorkflowRunSummaryListResponse');
 
 /**
  * Every event type this Archon writes: the engine's closed list. Registered beside the routes
@@ -333,6 +361,12 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
   })
   .openapi('DashboardWorkflowRun');
 
+/** A dashboard run in a summary list: input payloads and supplied inputs are omitted. */
+export const dashboardWorkflowRunSummarySchema = dashboardWorkflowRunSchema
+  .omit({ supplied_inputs: true })
+  .extend({ metadata: workflowRunMetadataSummarySchema })
+  .openapi('DashboardWorkflowRunSummary');
+
 /**
  * GET /api/runs/attention query. A server has no working directory, so without
  * `project` the queue is install-wide; `all=true` says so explicitly. `label` repeats.
@@ -456,6 +490,13 @@ export const listArtifactsResponseSchema = z
   })
   .openapi('ListArtifactsResponse');
 
+/** How a run list serves each run: full by default, or summary without input payloads. */
+export const runListViewSchema = z.enum(['full', 'summary']).default('full').openapi({
+  description:
+    'full (default) returns complete runs; summary omits metadata.inputs, metadata.inputs_values, and supplied_inputs. The detail route always returns the full run.',
+});
+export type RunListView = z.infer<typeof runListViewSchema>;
+
 /** GET /api/dashboard/runs query params. */
 export const dashboardRunsQuerySchema = z.object({
   status: workflowRunStatusSchema.optional(),
@@ -465,6 +506,7 @@ export const dashboardRunsQuerySchema = z.object({
   before: z.string().optional(),
   limit: pageLimitSchema({ fallback: 50, max: 200 }),
   offset: z.coerce.number().int().min(0).default(0),
+  view: runListViewSchema,
 });
 
 /** GET /api/workflows/runs query params. */
@@ -481,4 +523,5 @@ export const workflowRunsQuerySchema = z.object({
   // adopted or superseded, excluding items whose end holds. Mutually exclusive with
   // status/conversationId.
   open: z.enum(['true', 'false']).optional(),
+  view: runListViewSchema,
 });

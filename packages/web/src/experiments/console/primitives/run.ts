@@ -103,7 +103,10 @@ export interface Run {
   /** workflow_runs.working_path — used to join against worktrees. */
   workingPath: WorkflowRun['working_path'];
   userMessage: NonNullable<WorkflowRun['user_message']>;
-  /** The inputs the run was invoked with, by name; a re-run restores these. */
+  /**
+   * The inputs the run was invoked with, by name; a re-run restores these. Absent when a
+   * summary list omitted the field, so the detail must be read before re-running.
+   */
   suppliedInputs?: Readonly<WorkflowRun['supplied_inputs']>;
   activeNodes: NonNullable<components['schemas']['DashboardWorkflowRun']['active_nodes']>;
   /** The active nodes waiting for a provider slot, and whose (`provider_slot_wait`). */
@@ -174,7 +177,7 @@ export function runDetailPath(run: Pick<Run, 'id' | 'projectId'>): string {
 type WorkflowRun = components['schemas']['WorkflowRun'];
 type DashboardWorkflowRun = components['schemas']['DashboardWorkflowRun'];
 type DetailRun = components['schemas']['WorkflowRunDetail']['run'];
-type RawWorkflowRun = Pick<
+export type RawRun = Pick<
   WorkflowRun,
   'id' | 'workflow_name' | 'codebase_id' | 'status' | 'started_at'
 > &
@@ -260,7 +263,7 @@ export function runMessageConversationId(run: Run | undefined): string | null {
   return run.conversationPlatformId ?? run.workerPlatformId;
 }
 
-function readRunProvenance(raw: RawWorkflowRun) {
+function readRunProvenance(raw: RawRun) {
   return {
     projectId: raw.codebase_id,
     projectName: raw.codebase_name ?? null,
@@ -282,13 +285,13 @@ function readRunProvenance(raw: RawWorkflowRun) {
  * cannot import the engine; `scripts/run-outcome-parity.test.ts` holds the two equal.
  */
 export function readOutcome(
-  raw: Pick<RawWorkflowRun, 'status' | 'outcome' | 'completed_outcome'>
+  raw: Pick<RawRun, 'status' | 'outcome' | 'completed_outcome'>
 ): RunOutcome {
   return raw.completed_outcome ?? (raw.status === 'completed' ? (raw.outcome ?? null) : null);
 }
 
 /** The wait the run is paused at; a wait beside an operator pause is history. */
-function readCurrentWait(raw: RawWorkflowRun): NormalizedWorkflowWait | null {
+function readCurrentWait(raw: RawRun): NormalizedWorkflowWait | null {
   if (raw.operator_pause?.state === 'paused') return null;
   // The server could not read this pause, so there is no wait here to draw from it.
   if (raw.attention?.kind === 'unreadable') return null;
@@ -297,11 +300,11 @@ function readCurrentWait(raw: RawWorkflowRun): NormalizedWorkflowWait | null {
 }
 
 /** The run's queued nodes; a run from a server that predates them has none. */
-function readQueuedNodes(raw: RawWorkflowRun): Run['queuedNodes'] {
+function readQueuedNodes(raw: RawRun): Run['queuedNodes'] {
   return raw.queued_nodes ?? [];
 }
 
-export function toRun(raw: RawWorkflowRun): Run {
+export function toRun(raw: RawRun): Run {
   const activeNodes = Array.isArray(raw.active_nodes)
     ? raw.active_nodes.filter(nodeId => typeof nodeId === 'string' && nodeId.length > 0)
     : [];
@@ -330,7 +333,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     finishedAt: raw.completed_at ?? null,
     workingPath: raw.working_path ?? null,
     userMessage: raw.user_message ?? '',
-    suppliedInputs: raw.supplied_inputs ?? {},
+    ...(raw.supplied_inputs === undefined ? {} : { suppliedInputs: raw.supplied_inputs }),
     activeNodes,
     queuedNodes: readQueuedNodes(raw),
     toolCallAttention: raw.status === 'running' ? (raw.metadata?.tool_call_attention ?? []) : [],
@@ -341,7 +344,7 @@ export function toRun(raw: RawWorkflowRun): Run {
 }
 
 /** What a pending run records it waits for; a cancelled or failed start may keep the record. */
-function readStartWait(raw: Pick<RawWorkflowRun, 'status' | 'metadata'>): Run['startWait'] {
+function readStartWait(raw: Pick<RawRun, 'status' | 'metadata'>): Run['startWait'] {
   return raw.status === 'pending' ? (raw.metadata?.start_wait ?? null) : null;
 }
 

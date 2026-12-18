@@ -108,6 +108,22 @@ describe('toRun — provenance', () => {
     expect(toRun(raw({ id: 'r2', workflow_name: 'plan', status: 'running' })).userMessage).toBe('');
   });
 
+  test('keeps supplied inputs absent when a summary omitted them, and empty when full said none', () => {
+    expect(
+      toRun(raw({ id: 'summary', workflow_name: 'plan', status: 'completed' })).suppliedInputs
+    ).toBeUndefined();
+    expect(
+      toRun(
+        raw({
+          id: 'full',
+          workflow_name: 'plan',
+          status: 'completed',
+          supplied_inputs: {},
+        })
+      ).suppliedInputs
+    ).toEqual({});
+  });
+
   test('origin is the recorded platform_type, or null when none was recorded', () => {
     const r = toRun(
       raw({ id: 'r1', workflow_name: 'plan', status: 'running', platform_type: 'matrix' })

@@ -6,6 +6,7 @@ import type { DashboardWorkflowRun, RunOwnerObservation } from '@archon/core/sch
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import type { RunProgress } from '@archon/workflows/schemas/run-progress';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
 import {
@@ -17,7 +18,13 @@ import { boundMetadataToolOutputs } from '../adapters/web/truncate';
 import { getLog } from './api-route-kit';
 import { codebaseSchema } from './schemas/codebase.schemas';
 import { conversationSchema, messageSchema } from './schemas/conversation.schemas';
-import { dashboardWorkflowRunSchema, workflowRunSchema } from './schemas/workflow.schemas';
+import {
+  dashboardWorkflowRunSchema,
+  dashboardWorkflowRunSummarySchema,
+  type RunListView,
+  workflowRunSchema,
+  workflowRunSummarySchema,
+} from './schemas/workflow.schemas';
 
 // ---------------------------------------------------------------------------
 // API transform helpers (Date → ISO string for wire shape)
@@ -27,7 +34,9 @@ type ApiConversation = z.infer<typeof conversationSchema>;
 type ApiCodebase = z.infer<typeof codebaseSchema>;
 type ApiMessage = z.infer<typeof messageSchema>;
 type ApiWorkflowRun = z.infer<typeof workflowRunSchema>;
+type ApiWorkflowRunSummary = z.infer<typeof workflowRunSummarySchema>;
 type ApiDashboardWorkflowRun = z.infer<typeof dashboardWorkflowRunSchema>;
+type ApiDashboardWorkflowRunSummary = z.infer<typeof dashboardWorkflowRunSummarySchema>;
 
 // Rows typed `Date` still arrive as TEXT from SQLite, so a string is rendered too, not passed
 // through: `toIsoTimestamp` owns that rule.
@@ -93,19 +102,25 @@ function toApiRunAttention(row: WorkflowRun): ApiWorkflowRun['attention'] {
     : attention;
 }
 
-function toApiRunMetadata(metadata: WorkflowRun['metadata']): ApiWorkflowRun['metadata'] {
+function toApiRunMetadata(
+  metadata: WorkflowRun['metadata'],
+  view: RunListView
+): ApiWorkflowRun['metadata'] {
   const projected = { ...metadata };
   for (const [key, schema] of Object.entries(runCostMetadataShape)) {
     if (!schema.safeParse(projected[key]).success) delete projected[key];
   }
+  if (view === 'summary') {
+    delete projected[SUBRUN_METADATA_KEYS.inputs];
+    delete projected[SUBRUN_METADATA_KEYS.inputsValues];
+  }
   return projected;
 }
 
-export function toApiWorkflowRun(row: WorkflowRun): ApiWorkflowRun {
+function toApiRunFields<T extends WorkflowRun>(row: T, view: RunListView) {
   return {
     ...row,
-    metadata: toApiRunMetadata(row.metadata),
-    supplied_inputs: readSuppliedRunInputs(row.metadata),
+    metadata: toApiRunMetadata(row.metadata, view),
     attention: toApiRunAttention(row),
     operator_pause: operatorPause(row),
     event_wait_ref: eventWaitRef(row) ?? null,
@@ -114,25 +129,54 @@ export function toApiWorkflowRun(row: WorkflowRun): ApiWorkflowRun {
     completed_at: toISOString(row.completed_at),
     last_activity_at: toISOString(row.last_activity_at),
   };
+}
+
+export function toApiWorkflowRun(row: WorkflowRun, view: 'summary'): ApiWorkflowRunSummary;
+export function toApiWorkflowRun(row: WorkflowRun, view?: 'full'): ApiWorkflowRun;
+export function toApiWorkflowRun(
+  row: WorkflowRun,
+  view?: RunListView
+): ApiWorkflowRun | ApiWorkflowRunSummary;
+export function toApiWorkflowRun(
+  row: WorkflowRun,
+  view: RunListView = 'full'
+): ApiWorkflowRun | ApiWorkflowRunSummary {
+  const common = toApiRunFields(row, view);
+  return view === 'summary'
+    ? common
+    : { ...common, supplied_inputs: readSuppliedRunInputs(row.metadata) };
 }
 
 export function toApiDashboardWorkflowRun(
   row: DashboardWorkflowRun,
   ownerObservation: RunOwnerObservation | null,
-  progress: RunProgress | null
-): ApiDashboardWorkflowRun {
-  return {
-    ...row,
+  progress: RunProgress | null,
+  view: 'summary'
+): ApiDashboardWorkflowRunSummary;
+export function toApiDashboardWorkflowRun(
+  row: DashboardWorkflowRun,
+  ownerObservation: RunOwnerObservation | null,
+  progress: RunProgress | null,
+  view?: 'full'
+): ApiDashboardWorkflowRun;
+export function toApiDashboardWorkflowRun(
+  row: DashboardWorkflowRun,
+  ownerObservation: RunOwnerObservation | null,
+  progress: RunProgress | null,
+  view?: RunListView
+): ApiDashboardWorkflowRun | ApiDashboardWorkflowRunSummary;
+export function toApiDashboardWorkflowRun(
+  row: DashboardWorkflowRun,
+  ownerObservation: RunOwnerObservation | null,
+  progress: RunProgress | null,
+  view: RunListView = 'full'
+): ApiDashboardWorkflowRun | ApiDashboardWorkflowRunSummary {
+  const common = {
+    ...toApiRunFields(row, view),
     owner_observation: ownerObservation,
     progress,
-    metadata: toApiRunMetadata(row.metadata),
-    supplied_inputs: readSuppliedRunInputs(row.metadata),
-    attention: toApiRunAttention(row),
-    operator_pause: operatorPause(row),
-    event_wait_ref: eventWaitRef(row) ?? null,
-    started_at: toISOString(row.started_at),
-    active_phase_started_at: toISOString(row.active_phase_started_at),
-    completed_at: toISOString(row.completed_at),
-    last_activity_at: toISOString(row.last_activity_at),
   };
+  return view === 'summary'
+    ? common
+    : { ...common, supplied_inputs: readSuppliedRunInputs(row.metadata) };
 }

@@ -38,9 +38,13 @@ import {
   providerEventsResponseSchema,
   workflowRunDetailSchema,
   workflowRunListResponseSchema,
+  workflowRunSummaryListResponseSchema,
   workflowRunsQuerySchema,
 } from './schemas/workflow.schemas';
-import { dashboardRunsResponseSchema } from './schemas/dashboard-runs.schemas';
+import {
+  dashboardRunsResponseSchema,
+  dashboardRunsSummaryResponseSchema,
+} from './schemas/dashboard-runs.schemas';
 
 const getDashboardRunsRoute = createRoute({
   method: 'get',
@@ -50,7 +54,11 @@ const getDashboardRunsRoute = createRoute({
   request: { query: dashboardRunsQuerySchema },
   responses: {
     200: {
-      content: { 'application/json': { schema: dashboardRunsResponseSchema } },
+      content: {
+        'application/json': {
+          schema: z.union([dashboardRunsResponseSchema, dashboardRunsSummaryResponseSchema]),
+        },
+      },
       description: 'OK',
     },
     400: jsonError('Bad request'),
@@ -66,7 +74,11 @@ const listWorkflowRunsRoute = createRoute({
   request: { query: workflowRunsQuerySchema },
   responses: {
     200: {
-      content: { 'application/json': { schema: workflowRunListResponseSchema } },
+      content: {
+        'application/json': {
+          schema: z.union([workflowRunListResponseSchema, workflowRunSummaryListResponseSchema]),
+        },
+      },
       description: 'OK',
     },
     400: jsonError('Bad request'),
@@ -147,7 +159,7 @@ export function registerDashboardRunsRoute(
   // Supports server-side search, status/date filtering, and offset pagination.
   registerOpenApiRoute(getDashboardRunsRoute, async c => {
     try {
-      const { status, codebaseId, search, after, before, limit, offset } = getValidatedQuery(
+      const { status, codebaseId, search, after, before, limit, offset, view } = getValidatedQuery(
         c,
         dashboardRunsQuerySchema
       );
@@ -168,7 +180,8 @@ export function registerDashboardRunsRoute(
             ...toApiDashboardWorkflowRun(
               run,
               await observeRunOwner(store, run),
-              progress.get(run.id) ?? null
+              progress.get(run.id) ?? null,
+              view
             ),
             start_origin:
               run.start_origin === null
@@ -204,7 +217,7 @@ export function registerWorkflowRunReadRoutes(
   // GET /api/workflows/runs - List workflow runs
   registerOpenApiRoute(listWorkflowRunsRoute, async c => {
     try {
-      const { conversationId, status, codebaseId, limit, mine, open } = getValidatedQuery(
+      const { conversationId, status, codebaseId, limit, mine, open, view } = getValidatedQuery(
         c,
         workflowRunsQuerySchema
       );
@@ -216,7 +229,7 @@ export function registerWorkflowRunReadRoutes(
       // Mutually exclusive with the other filters by contract; the inbox wins when combined.
       if (open === 'true') {
         const openRuns = await readOpenWorkRuns(store, { codebaseId, limit });
-        return c.json({ runs: openRuns.map(toApiWorkflowRun) });
+        return c.json({ runs: openRuns.map(run => toApiWorkflowRun(run, view)) });
       }
 
       const runs = await workflowDb.listWorkflowRuns({
@@ -226,7 +239,7 @@ export function registerWorkflowRunReadRoutes(
         codebaseId,
         userId,
       });
-      return c.json({ runs: runs.map(toApiWorkflowRun) });
+      return c.json({ runs: runs.map(run => toApiWorkflowRun(run, view)) });
     } catch (error) {
       getLog().error({ err: error }, 'list_workflow_runs_failed');
       return apiError(c, 500, 'Failed to list workflow runs');

@@ -51,13 +51,33 @@ import { z } from '@hono/zod-openapi';
 import type { ProviderEventRecord } from '@archon/workflows/schemas/provider-event';
 import {
   dashboardWorkflowRunSchema as apiDashboardWorkflowRunSchema,
+  dashboardWorkflowRunSummarySchema as apiDashboardWorkflowRunSummarySchema,
   workflowRunDetailSchema,
   workflowRunSchema as apiWorkflowRunSchema,
+  workflowRunSummarySchema as apiWorkflowRunSummarySchema,
 } from './schemas/workflow.schemas';
 import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
-import { listedWorkflowRunSchema } from './schemas/dashboard-runs.schemas';
+import {
+  listedWorkflowRunSchema,
+  listedWorkflowRunSummarySchema,
+} from './schemas/dashboard-runs.schemas';
 import { makeDashboardRunsResult } from '../test/workflow-mock-factories';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
+
+const LARGE_INPUT = 'x'.repeat(160_000);
+
+function runWithInputPayload() {
+  return {
+    ...MOCK_COMPLETED_RUN,
+    metadata: {
+      inputs: { split: LARGE_INPUT, issue: '42' },
+      inputs_values: { split: LARGE_INPUT, count: 14 },
+      dispatch: { base_branch: 'dev', supplied_inputs: ['issue'] },
+      custom: { kept: true },
+      total_cost_usd: 0.5,
+    },
+  };
+}
 
 describe('workflow run API cost metadata', () => {
   // A cost that is not a finite number is dropped; a number passes through.
@@ -95,6 +115,28 @@ describe('workflow run API cost metadata', () => {
       expect(run.metadata).toEqual(original);
     }
   );
+
+  test('summary serializers omit input payloads and supplied inputs without mutating metadata', () => {
+    const run = runWithInputPayload();
+    const original = structuredClone(run.metadata);
+    const expected = {
+      dispatch: { base_branch: 'dev', supplied_inputs: ['issue'] },
+      custom: { kept: true },
+      total_cost_usd: 0.5,
+    };
+    for (const [wire, schema] of [
+      [toApiWorkflowRun(run, 'summary'), apiWorkflowRunSummarySchema],
+      [
+        toApiDashboardWorkflowRun(makeDashboardWorkflowRun(run), null, null, 'summary'),
+        apiDashboardWorkflowRunSummarySchema,
+      ],
+    ] as const) {
+      expect(schema.safeParse(wire).success).toBe(true);
+      expect(wire.metadata).toEqual(expected);
+      expect('supplied_inputs' in wire).toBe(false);
+    }
+    expect(run.metadata).toEqual(original);
+  });
 });
 
 describe('workflow run API event wait ref', () => {
@@ -345,6 +387,52 @@ describe('GET /api/workflows/runs', () => {
     expect(body.runs.map(run => run.outcome)).toEqual([null, 'failed']);
   });
 
+  test('view=summary omits input payloads and supplied inputs; the default remains full', async () => {
+    const run = runWithInputPayload();
+    mockListWorkflowRuns.mockImplementation(async () => [run]);
+    const { app } = makeApp();
+
+    const fullResponse = await app.request('/api/workflows/runs');
+    const summaryResponse = await app.request('/api/workflows/runs?view=summary');
+    expect(fullResponse.status).toBe(200);
+    expect(summaryResponse.status).toBe(200);
+
+    const full = (await fullResponse.json()) as {
+      runs: Array<{
+        metadata: Record<string, unknown>;
+        supplied_inputs?: Record<string, string>;
+      }>;
+    };
+    const summary = (await summaryResponse.json()) as typeof full;
+    expect(apiWorkflowRunSchema.safeParse(full.runs[0]).success).toBe(true);
+    expect(apiWorkflowRunSummarySchema.safeParse(summary.runs[0]).success).toBe(true);
+    expect(full.runs[0]?.metadata).toEqual(run.metadata);
+    expect(full.runs[0]?.supplied_inputs).toEqual({ issue: '42' });
+
+    expect('supplied_inputs' in (summary.runs[0] ?? {})).toBe(false);
+    expect(summary.runs[0]?.metadata).toEqual({
+      dispatch: { base_branch: 'dev', supplied_inputs: ['issue'] },
+      custom: { kept: true },
+      total_cost_usd: 0.5,
+    });
+    const fullBytes = Buffer.byteLength(JSON.stringify(full));
+    const summaryBytes = Buffer.byteLength(JSON.stringify(summary));
+    expect(summaryBytes).toBeLessThan(fullBytes / 2);
+  });
+
+  test('open work honors view=summary', async () => {
+    mockFindOpenWorkRuns.mockResolvedValueOnce([runWithInputPayload()]);
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs?open=true&view=summary');
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      runs: Array<{ metadata: Record<string, unknown>; supplied_inputs?: unknown }>;
+    };
+    expect(body.runs[0]?.metadata).not.toHaveProperty('inputs');
+    expect(body.runs[0]?.metadata).not.toHaveProperty('inputs_values');
+    expect('supplied_inputs' in (body.runs[0] ?? {})).toBe(false);
+  });
+
   // What reaches the store is the only observable effect of these query parameters here.
   test.each([
     ['?status=running', { status: 'running' }],
@@ -368,6 +456,7 @@ describe('GET /api/workflows/runs', () => {
     '?limit=201',
     '?limit=',
     '?open=true&limit=1.5',
+    '?view=compact',
   ])('refuses the list query %s', async query => {
     const { app } = makeApp();
     expect((await app.request(`/api/workflows/runs${query}`)).status).toBe(400);
@@ -1046,6 +1135,47 @@ describe('GET /api/dashboard/runs', () => {
     ]);
   });
 
+  test('view=summary omits input payloads and supplied inputs; the default remains full', async () => {
+    const run = runWithInputPayload();
+    mockListDashboardRuns.mockImplementation(async () =>
+      makeDashboardRunsResult({ runs: [makeDashboardWorkflowRun(run)] })
+    );
+    const { app } = makeApp();
+
+    const fullResponse = await app.request('/api/dashboard/runs');
+    const summaryResponse = await app.request('/api/dashboard/runs?view=summary');
+    expect(fullResponse.status).toBe(200);
+    expect(summaryResponse.status).toBe(200);
+
+    const full = (await fullResponse.json()) as {
+      runs: Array<{
+        metadata: Record<string, unknown>;
+        supplied_inputs?: Record<string, string>;
+        start_origin: unknown;
+      }>;
+      total: number;
+      counts: Record<string, number>;
+    };
+    const summary = (await summaryResponse.json()) as typeof full;
+    expect(listedWorkflowRunSchema.safeParse(full.runs[0]).success).toBe(true);
+    expect(listedWorkflowRunSummarySchema.safeParse(summary.runs[0]).success).toBe(true);
+    expect(full.runs[0]?.metadata).toEqual(run.metadata);
+    expect(full.runs[0]?.supplied_inputs).toEqual({ issue: '42' });
+
+    expect('supplied_inputs' in (summary.runs[0] ?? {})).toBe(false);
+    expect(summary.runs[0]?.metadata).toEqual({
+      dispatch: { base_branch: 'dev', supplied_inputs: ['issue'] },
+      custom: { kept: true },
+      total_cost_usd: 0.5,
+    });
+    expect(summary.runs[0]?.start_origin).toEqual(full.runs[0]?.start_origin);
+    expect(summary.total).toBe(full.total);
+    expect(summary.counts).toEqual(full.counts);
+    expect(Buffer.byteLength(JSON.stringify(summary))).toBeLessThan(
+      Buffer.byteLength(JSON.stringify(full)) / 2
+    );
+  });
+
   test('serves why a binding started each run: its binding, source, item and the run it followed', async () => {
     const run = makeDashboardWorkflowRun(MOCK_RUNNING_RUN);
     const origins = [
@@ -1444,6 +1574,7 @@ describe('GET /api/dashboard/runs', () => {
     '?limit=201',
     '?offset=1.5',
     '?offset=-1',
+    '?view=compact',
   ])('refuses the dashboard query %s', async query => {
     const { app } = makeApp();
     expect((await app.request(`/api/dashboard/runs${query}`)).status).toBe(400);
