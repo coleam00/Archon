@@ -1,6 +1,7 @@
 /**
- * Settled-run result delivery: the one rule every drain (server or CLI) uses to post a run's
- * final result or failure card to the conversation it names.
+ * Settled-run result delivery: the one rule every drain (server or CLI) uses to decide
+ * which conversation records execution, which (if any) receives the terminal result card,
+ * and how that result or failure card is posted.
  */
 import { createLogger } from '@archon/paths';
 import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
@@ -18,9 +19,56 @@ export interface RunResultDestination {
 }
 
 /** The run and its destination, once delivery decided them; read when the run settles. */
-export interface Delivered<D extends RunResultDestination = RunResultDestination> {
+export interface Delivered {
   run: WorkflowRun;
-  destination: D | undefined;
+  destination: RunResultDestination | undefined;
+}
+
+/**
+ * Which conversation records a run's execution messages and which (if any) receives its
+ * terminal `workflow_result` card.
+ */
+export interface RunConversationDestinations {
+  /** Conversation DB id that records execution messages (worker, else origin), if any. */
+  executionConversationId: string | undefined;
+  /** Conversation DB id that receives the terminal result or failure card, if any. */
+  resultConversationId: string | undefined;
+}
+
+/**
+ * Whether a conversation on `platformType` receives a terminal `workflow_result` card.
+ * Every hosted chat platform (`web`, `slack`, `telegram`, `github`, etc.) does; headless
+ * (`cli`, `api`) and missing (`undefined`) conversations do not.
+ */
+export function conversationGetsResultCard(platformType: string | undefined): boolean {
+  return platformType !== undefined && platformType !== 'cli' && platformType !== 'api';
+}
+
+/**
+ * Decide which conversation records execution and which (if any) receives the terminal result
+ * card, given the run and the platform type of its result-owning conversation
+ * (`parent_conversation_id ?? conversation_id`).
+ *
+ * - Execution messages record on the worker (`conversation_id`) when present, else the parent.
+ * - The terminal result card goes to the parent of a worker, else the run's conversation,
+ *   whenever `conversationGetsResultCard(resultPlatformType)` holds (all hosted platforms;
+ *   headless `cli`/`api` conversations receive no card).
+ */
+export function runConversationDestinations(
+  run: Pick<WorkflowRun, 'conversation_id' | 'parent_conversation_id'>,
+  resultPlatformType: string | undefined
+): RunConversationDestinations {
+  const executionConversationId = run.conversation_id ?? run.parent_conversation_id ?? undefined;
+  if (executionConversationId === undefined) {
+    return { executionConversationId: undefined, resultConversationId: undefined };
+  }
+  const resultOwnerId = run.parent_conversation_id ?? run.conversation_id ?? undefined;
+  return {
+    executionConversationId,
+    resultConversationId: conversationGetsResultCard(resultPlatformType)
+      ? resultOwnerId
+      : undefined,
+  };
 }
 
 /**
@@ -64,10 +112,10 @@ function failureCard(platform: IWorkflowPlatform, run: WorkflowRun, error: unkno
  * error, which is then rethrown for the caller to log. `delivered` is read once `settled`
  * ends; undefined when the run never reached delivery.
  */
-export async function deliverSettled<D extends RunResultDestination = RunResultDestination>(
+export async function deliverSettled(
   store: ResultMessageStore,
   settled: Promise<WorkflowExecutionResult>,
-  delivered: () => Delivered<D> | undefined
+  delivered: () => Delivered | undefined
 ): Promise<WorkflowExecutionResult> {
   let result: WorkflowExecutionResult;
   try {

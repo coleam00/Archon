@@ -15,8 +15,8 @@ import { toPersistedMessageMetadata } from '@archon/core/types';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import {
-  deliverSettled,
-  type Delivered as CoreDelivered,
+  conversationGetsResultCard,
+  runConversationDestinations,
 } from '@archon/core/workflows/run-settled-delivery';
 import { runStartAnnouncement } from '@archon/core/workflows/run-start-announcement';
 import { createWorkerConversation } from '@archon/core/workflows/worker-conversation';
@@ -25,8 +25,6 @@ import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 
 const log = createLogger('run-delivery');
-
-export { deliverSettled };
 
 /** A platform that may also show a worker conversation's run in its parent conversation. */
 export type RunDeliveryPlatform = IWorkflowPlatform &
@@ -95,7 +93,11 @@ export function deliveryForConversation(
       conversationId: executionConversationId ?? conversation.platform_conversation_id,
       // A run's result card goes where it was asked for: the parent of a worker, else the
       // conversation it streams in.
-      resultConversationId: resultConversationId ?? conversation.platform_conversation_id,
+      ...(resultConversationId !== undefined
+        ? { resultConversationId }
+        : conversationGetsResultCard(conversation.platform_type)
+          ? { resultConversationId: conversation.platform_conversation_id }
+          : {}),
     },
   };
 }
@@ -105,14 +107,20 @@ export async function runDeliveryTarget(
   run: WorkflowRun,
   platforms: RunDeliveryPlatforms
 ): Promise<RunDeliveryTarget> {
-  const conversationId = runHistoryConversationId(run);
-  if (conversationId === null) return { kind: 'headless' };
-  const conversation = await conversations.getConversationById(conversationId);
+  const { executionConversationId } = runConversationDestinations(run, undefined);
+  if (executionConversationId === undefined) return { kind: 'headless' };
+  const conversation = await conversations.getConversationById(executionConversationId);
   if (!conversation) {
     return { kind: 'unavailable', reason: 'origin conversation no longer exists' };
   }
   if (run.parent_conversation_id === null || run.conversation_id === null) {
-    return deliveryForConversation(conversation, platforms);
+    const { resultConversationId } = runConversationDestinations(run, conversation.platform_type);
+    return deliveryForConversation(
+      conversation,
+      platforms,
+      undefined,
+      resultConversationId ? (conversation.platform_conversation_id ?? undefined) : undefined
+    );
   }
 
   const parent = await conversations.getConversationById(run.parent_conversation_id);
@@ -122,11 +130,12 @@ export async function runDeliveryTarget(
   if (!conversation.platform_conversation_id) {
     return { kind: 'unavailable', reason: 'worker conversation has no platform id' };
   }
+  const { resultConversationId } = runConversationDestinations(run, parent.platform_type);
   return deliveryForConversation(
     parent,
     platforms,
     conversation.platform_conversation_id,
-    parent.platform_conversation_id
+    resultConversationId ? parent.platform_conversation_id : undefined
   );
 }
 
@@ -277,6 +286,3 @@ export async function followInParent(
     parentConversationId,
   });
 }
-
-/** The run and its destination, once delivery decided them; read when the run settles. */
-export type Delivered = CoreDelivered<RunDeliveryDestination>;

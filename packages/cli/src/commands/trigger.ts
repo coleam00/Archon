@@ -8,7 +8,11 @@ import {
   findOrRegisterCodebase,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
-import { deliverSettled, type Delivered } from '@archon/core/workflows/run-settled-delivery';
+import {
+  deliverSettled,
+  runConversationDestinations,
+  type Delivered,
+} from '@archon/core/workflows/run-settled-delivery';
 import { firedSource } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { hostDrainCause } from '@archon/core/workflows/host-drain-record';
@@ -449,28 +453,33 @@ async function triggerExecute(
     // The CLI's own drain prints to the terminal and keeps the run's messages in the
     // conversation it names, whatever platform that conversation is on.
     createDelivery: async (run, fallbackConversationId) => {
-      const executionConversationDbId = run.conversation_id ?? run.parent_conversation_id;
-      const resultConversationDbId = run.parent_conversation_id ?? run.conversation_id;
+      const resultOwnerId = run.parent_conversation_id ?? run.conversation_id;
+      const resultOwner = resultOwnerId
+        ? await host.records.conversations.getConversationById(resultOwnerId)
+        : null;
+      const { executionConversationId, resultConversationId } = runConversationDestinations(
+        run,
+        resultOwner?.platform_type
+      );
       const platform = new CLIAdapter({
-        recordMessage:
-          executionConversationDbId || resultConversationDbId
-            ? async (targetConversationId, message, metadata): Promise<void> => {
-                await host.records.messages.addMessage(
-                  targetConversationId,
-                  'assistant',
-                  message,
-                  toPersistedMessageMetadata(metadata)
-                );
-              }
-            : undefined,
+        recordMessage: executionConversationId
+          ? async (targetConversationId, message, metadata): Promise<void> => {
+              await host.records.messages.addMessage(
+                targetConversationId,
+                'assistant',
+                message,
+                toPersistedMessageMetadata(metadata)
+              );
+            }
+          : undefined,
       });
-      if (resultConversationDbId) {
+      if (resultConversationId) {
         delivered = {
           run,
-          destination: { platform, resultConversationId: resultConversationDbId },
+          destination: { platform, resultConversationId },
         };
       }
-      return { platform, conversationId: executionConversationDbId ?? fallbackConversationId, run };
+      return { platform, conversationId: executionConversationId ?? fallbackConversationId, run };
     },
     guardOwnedRun: owned =>
       registerOwnedRunTermination({
