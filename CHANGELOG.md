@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-18
+
+The first 0.20 release with binaries: 0.20.0 was tagged but its release build failed, so it shipped none.
+
+Updating from 0.19? Follow https://archon.diy/upgrading/0-20/ : 0.20.1 carries every 0.20.0 change listed there.
+
+### Fixed
+
+- **First release with working binaries after v0.20.0's missing-provider smoke failure.** v0.20.0 was tagged, but its release build stopped at the missing-provider smoke test, so it shipped no binaries; its GitHub release was removed and the tag is kept for history. `install.sh` and Homebrew never moved to v0.20.0. (#8114)
+- A workflow start on an install with no AI provider says `no AI provider is installed` and names `archon provider add <claude|codex|pi>`, instead of telling a new install to set a default provider it does not have. (#8114)
+
 ## [0.20.0] - 2026-12-18
 
 Every operator action is one operation on one table that the CLI, HTTP, chat and a new MCP server at `/mcp` all reach, hosted AI clients sign in over OAuth, operators claim attention and name themselves with tokens, projects spend named AI credentials, `archon update` and home backups cover every install kind, and the approval gate is gone.
