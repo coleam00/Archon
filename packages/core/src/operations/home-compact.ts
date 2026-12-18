@@ -56,12 +56,12 @@ function compactStoreRefusal(store: ArchonStoreKind) {
 
 /** The bytes of the database file and its WAL, which holds pages not yet in the file. */
 async function storeBytes(path: string): Promise<number> {
-  const size = (file: string) =>
-    stat(file).then(
-      entry => entry.size,
-      () => 0
-    );
-  return (await size(path)) + (await size(`${path}-wal`));
+  const wal = await stat(`${path}-wal`).catch((error: NodeJS.ErrnoException) => {
+    // No WAL file holds no pages; any other error is a failure, not a size.
+    if (error.code === 'ENOENT') return { size: 0 };
+    throw error;
+  });
+  return (await stat(path)).size + wal.size;
 }
 
 const readable = (bytes: number): string =>
