@@ -3,7 +3,7 @@ import { describe, test, expect, beforeEach } from 'bun:test';
 import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
 import {
   makeEnvironment,
-  mockHasUncommittedChanges,
+  mockReadRemovalWork,
   mockWorktreeExists,
   mockDestroy,
   mockMarkDestroyed,
@@ -139,14 +139,14 @@ describe('removeEnvironment', () => {
   test('refuses when the worktree has uncommitted changes without force', async () => {
     mockGetById.mockResolvedValue(makeEnvironment());
     mockWorktreeExists.mockResolvedValue(true);
-    mockHasUncommittedChanges.mockResolvedValue(true);
+    mockReadRemovalWork.mockResolvedValue('status');
 
     const result = await removeEnvironment(await selectedEnvironment());
 
     expect(mockDestroy).not.toHaveBeenCalled();
     expect(mockMarkDestroyed).not.toHaveBeenCalled();
     expect(result).toEqual({
-      outcome: { kind: 'refused', reason: 'has uncommitted changes' },
+      outcome: { kind: 'refused', work: 'status', reason: 'has uncommitted changes' },
       worktreeRemoved: false,
       branchDeleted: false,
       warnings: [],
@@ -157,7 +157,7 @@ describe('removeEnvironment', () => {
     mockGetById.mockResolvedValue(makeEnvironment());
     mockWorktreeExists.mockResolvedValue(true);
     const failure = new Error('status unavailable');
-    mockHasUncommittedChanges.mockRejectedValueOnce(failure);
+    mockReadRemovalWork.mockRejectedValueOnce(failure);
 
     await expect(removeEnvironment(await selectedEnvironment())).rejects.toBe(failure);
     expect(mockDestroy).not.toHaveBeenCalled();
@@ -165,9 +165,12 @@ describe('removeEnvironment', () => {
   });
 
   test('a refusal reason is a closed vocabulary callers can branch on', () => {
-    // Callers compare refusal reasons, so an unlisted one must fail type-check
-    // instead of silently missing those branches.
-    type RefusalReason = Extract<RemoveEnvironmentResult['outcome'], { kind: 'refused' }>['reason'];
+    // Callers compare the reasons of a refusal not for work (kept work they tell apart by
+    // `work`), so an unlisted one must fail type-check instead of silently missing those branches.
+    type RefusalReason = Exclude<
+      Extract<RemoveEnvironmentResult['outcome'], { kind: 'refused' }>,
+      { work: unknown }
+    >['reason'];
     // @ts-expect-error -- not a reason removeEnvironment produces
     const unknown: RefusalReason = 'already removed';
     expect(unknown).toBeDefined();

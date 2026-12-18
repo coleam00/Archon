@@ -1453,7 +1453,7 @@ failed check also prints a warning naming the path:
 | `cancelled` | The run was cancelled; `workflow abandon` attempts release, retaining checkouts with owner warnings for inspection and retry |
 | `workspace_retained` | The originating platform keeps its workspaces |
 | `in_use` | Another claimable run uses the checkout; `detail` names it |
-| `uncommitted_changes` | The checkout has uncommitted changes |
+| `uncommitted_changes` | The checkout has uncommitted changes; `detail` names which kind, including an edit to a file flagged skip-worktree or assume-unchanged that `git status` does not show |
 | `unpushed_commits` | A commit on the HEAD or branch is on no remote; `detail` gives the count |
 | `published_branch` | Written by earlier versions: the configured remote had the branch |
 | `check_failed` | The check could not run; `detail` gives the error |
@@ -4206,7 +4206,10 @@ A refusal exits `2`, and with `--json` prints `{ "ok": false, "refusal": { "code
   one in `blockers`, each with a `reason` (`uncommitted_work`, `uncommitted_unverified`,
   `held`, `holder_unverified`, `open_pull_request`, `pull_request_unverified`,
   `remote_branch_missing`, `remote_branch_unverified`, `unpushed_commits`, `unique_commits`,
-  `commits_unverified`) and a `message`. `--force` overrides them all.
+  `commits_unverified`) and a `message`. `--force` overrides them all. An `uncommitted_work`
+  blocker for a present file flagged skip-worktree or assume-unchanged says so, since
+  `git status` does not show its edits: `git ls-files -v` lists the flagged files (an `S` or a
+  lowercase letter), and `--force` discards those edits.
 - `unknown_branch`: no active environment has the branch.
 - `branch_ambiguous`: active environments in several projects have the branch.
 - `not_a_worktree`: the branch's environment is a container.

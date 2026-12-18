@@ -14,7 +14,7 @@ import {
   WorktreeRemovalInProgressError,
 } from '@archon/isolation/types';
 import { createMockLogger } from '../../test/mocks/logger';
-import { GitFailure, toBranchName } from '@archon/git';
+import { GitFailure, removalWorkReason, toBranchName } from '@archon/git';
 import type {
   CheckoutRemoval,
   CheckoutRemovalLease,
@@ -176,7 +176,7 @@ mock.module('@archon/paths', () => ({
 // Every mock's default is installed by the top-level beforeEach, so no test sees
 // another's leftovers.
 export const mockExecFileAsync = mock<typeof Git.execFileAsync>();
-export const mockHasUncommittedChanges = mock<typeof Git.hasUncommittedChangesStrict>();
+export const mockReadRemovalWork = mock<typeof Git.readRemovalWork>();
 export const mockWorktreeExists = mock<typeof Git.worktreeExists>();
 export const mockGetDefaultBranch = mock<typeof Git.getDefaultBranch>();
 export const mockGetDefaultRemote = mock<typeof Git.getDefaultRemote>();
@@ -197,10 +197,10 @@ mock.module('@archon/git', () => ({
   }),
   countCommitsNotReachedBy: mockCountCommitsNotReachedBy,
   execFileAsync: mockExecFileAsync,
-  hasUncommittedChangesStrict: mockHasUncommittedChanges,
+  readRemovalWork: mockReadRemovalWork,
   // The copy-aware read answers as the strict mock does; real git proves the copy rule.
-  readUncommittedWork: async (path: Git.WorktreePath) =>
-    (await mockHasUncommittedChanges(path)) ? 'work' : 'none',
+  readUncommittedWork: mockReadRemovalWork,
+  removalWorkReason,
   worktreeExists: mockWorktreeExists,
   getDefaultBranch: mockGetDefaultBranch,
   getDefaultRemote: mockGetDefaultRemote,
@@ -415,7 +415,7 @@ export function resetCleanupMocks(): void {
   ]);
   mockLogger.warn.mockClear();
   mockRunConfiguredRetention.mockReset().mockResolvedValue(undefined);
-  mockHasUncommittedChanges.mockReset().mockResolvedValue(false);
+  mockReadRemovalWork.mockReset().mockResolvedValue('none');
   mockWorktreeExists.mockReset().mockResolvedValue(false);
   mockGetDefaultBranch.mockReset().mockResolvedValue(toBranchName('main'));
   mockGetDefaultRemote.mockReset().mockResolvedValue('origin');

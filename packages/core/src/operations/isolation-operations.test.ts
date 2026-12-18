@@ -390,7 +390,7 @@ describe('sweepStaleCleanup', () => {
       blocker: { reason: 'uncommitted_changes', display: 'has uncommitted changes' },
     });
     mockRemoveEnvironment.mockResolvedValueOnce({
-      outcome: { kind: 'refused', reason: 'has uncommitted changes' },
+      outcome: { kind: 'refused', work: 'status', reason: 'has uncommitted changes' },
       worktreeRemoved: false,
       branchDeleted: false,
       warnings: [],
@@ -694,10 +694,10 @@ describe('completeBranch', () => {
 
   test.each<{ outcome: RemoveEnvironment.RemovalOutcome; refusal: object }>([
     {
-      outcome: { kind: 'refused', reason: 'has uncommitted changes' },
+      outcome: { kind: 'refused', work: 'status', reason: 'has uncommitted changes' },
       refusal: {
         code: 'completion_blocked',
-        blockers: [{ reason: 'uncommitted_work', message: 'has uncommitted changes' }],
+        blockers: [{ reason: 'uncommitted_work', message: 'worktree has uncommitted changes' }],
       },
     },
     {

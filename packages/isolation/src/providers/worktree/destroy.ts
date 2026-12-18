@@ -10,8 +10,8 @@ import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   execFileAsync,
   getGitCheckoutIdentity,
-  hasUncommittedChangesStrict,
   isWorktreeRegistered,
+  readRemovalWork,
   readUncommittedWork,
   removeSafeDirectory,
   toRepoPath,
@@ -244,14 +244,17 @@ async function removeCheckout(
     gitArgs.push('--force');
   } else if (options.removeUntouchedCopies) {
     const work = await readUncommittedWork(toWorktreePath(worktreePath));
-    if (work === 'work') throw new WorktreeUncommittedChangesError(worktreePath);
+    if (work === 'status' || work === 'flagged_file') {
+      throw new WorktreeUncommittedChangesError(worktreePath, work);
+    }
     // Git counts every untracked file as a change; this read has just proven they are
     // untouched copies and that the index hides nothing. One `--force` still leaves a
     // lock to refuse the removal, and nothing in the checkout moves before Git decides.
     if (work === 'untouched-copies') gitArgs.push('--force');
-  } else if (await hasUncommittedChangesStrict(toWorktreePath(worktreePath))) {
+  } else {
     // A caller that did not opt in never opens a copy: any untracked file is work.
-    throw new WorktreeUncommittedChangesError(worktreePath);
+    const work = await readRemovalWork(toWorktreePath(worktreePath));
+    if (work !== 'none') throw new WorktreeUncommittedChangesError(worktreePath, work);
   }
   gitArgs.push(worktreePath);
 

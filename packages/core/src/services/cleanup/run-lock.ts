@@ -8,9 +8,10 @@ import {
   countCommitsNotReachedBy,
   execFileAsync,
   getDefaultRemote,
-  hasUncommittedChangesStrict,
   localBranchExists,
+  readRemovalWork,
   readUncommittedWork,
+  removalWorkReason,
   toBranchName,
   toWorktreePath,
   worktreeExists,
@@ -247,13 +248,13 @@ export async function checkRemoval(
   // A merged or closed verdict has ruled out an open PR, so only it may let untouched
   // copyFiles copies go; every other settlement keeps the strict read.
   const removeUntouchedCopies = settlement.kind === 'merged' || settlement.kind === 'pr-closed';
-  if (
-    (await worktreeExists(workingPath)) &&
-    (removeUntouchedCopies
-      ? (await readUncommittedWork(workingPath)) === 'work'
-      : await hasUncommittedChangesStrict(workingPath))
-  ) {
-    return { blocker: { reason: 'uncommitted_changes', display: 'has uncommitted changes' } };
+  const work = !(await worktreeExists(workingPath))
+    ? 'none'
+    : removeUntouchedCopies
+      ? await readUncommittedWork(workingPath)
+      : await readRemovalWork(workingPath);
+  if (work === 'status' || work === 'flagged_file') {
+    return { blocker: { reason: 'uncommitted_changes', display: removalWorkReason(work) } };
   }
   const lock = await getCleanupRunLock(env, repoPath, settlement);
   switch (lock.kind) {

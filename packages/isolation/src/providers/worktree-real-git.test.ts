@@ -40,7 +40,7 @@ import { join, resolve } from 'node:path';
 
 import {
   execFileAsync,
-  hasUncommittedChangesStrict,
+  readRemovalWork,
   readUncommittedWork,
   resolveBashPath,
   toBranchName,
@@ -564,7 +564,7 @@ describe('WorktreeProvider against real git', () => {
         'untouched-copies'
       );
       await writeFile(copy, '{"real":2}\n');
-      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe('work');
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe('status');
     });
 
     test('a record that cannot be written fails the creation', async () => {
@@ -602,12 +602,14 @@ describe('WorktreeProvider against real git', () => {
       await writeFile(readme, 'valuable work');
       expect(await git(created.workingPath, 'status', '--porcelain')).toBe('');
 
-      await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
-        WorktreeUncommittedChangesError
-      );
-      await expect(
-        provider.destroy(created.workingPath, { ...options, removeUntouchedCopies: true })
-      ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
+      for (const removeUntouchedCopies of [false, true]) {
+        const error = await provider
+          .destroy(created.workingPath, { ...options, removeUntouchedCopies })
+          .catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(WorktreeUncommittedChangesError);
+        expect((error as WorktreeUncommittedChangesError).work).toBe('flagged_file');
+        expect((error as Error).message).toContain('git ls-files -v');
+      }
       expect(await readFile(readme, 'utf8')).toBe('valuable work');
       expect(await registeredWorktrees()).toContain(resolve(created.workingPath));
     });
@@ -636,7 +638,7 @@ describe('WorktreeProvider against real git', () => {
       };
       await writeFile(join(created.workingPath, 'new-file'), 'valuable work');
       await git(created.workingPath, 'config', 'status.showUntrackedFiles', 'no');
-      expect(await hasUncommittedChangesStrict(toWorktreePath(created.workingPath))).toBe(true);
+      expect(await readRemovalWork(toWorktreePath(created.workingPath))).toBe('status');
 
       await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
         WorktreeUncommittedChangesError

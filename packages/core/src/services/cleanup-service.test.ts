@@ -30,7 +30,7 @@ import {
   makeEnvironmentWithAge,
   makeContainerEnvironment,
   mockLogger,
-  mockHasUncommittedChanges,
+  mockReadRemovalWork,
   mockWorktreeExists,
   mockGetDefaultBranch,
   mockIsBranchMerged,
@@ -266,7 +266,7 @@ describe('runScheduledCleanup', () => {
     scheduledSweepFinds(sweptWorktreeEnv('issue-10'));
     mockWorktreeExists.mockResolvedValue(true);
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    mockHasUncommittedChanges.mockResolvedValue(true);
+    mockReadRemovalWork.mockResolvedValue('status');
 
     const report = await runScheduledCleanup();
 
@@ -281,7 +281,7 @@ describe('runScheduledCleanup', () => {
     scheduledSweepFinds(makeEnvironmentWithCodebase());
     mockWorktreeExists.mockResolvedValue(true);
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    mockHasUncommittedChanges.mockRejectedValueOnce(new Error('status unavailable'));
+    mockReadRemovalWork.mockRejectedValueOnce(new Error('status unavailable'));
 
     const report = await runScheduledCleanup();
 
