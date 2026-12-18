@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test';
 import { discoverPlugins } from './plugins';
-import { commit, fixtureResponse, searchItems } from '../../tests/github-fixture.mjs';
+import {
+  commit,
+  fixtureFetchResponse,
+  fixtureResponse,
+  searchItems,
+} from '../../tests/github-fixture.mjs';
 
 function fixture() {
   const requests: string[] = [];
@@ -13,7 +18,7 @@ function fixture() {
       fetch: async (url: string, init?: RequestInit) => {
         requests.push(url);
         expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-token');
-        return Response.json(fixtureResponse(url));
+        return fixtureFetchResponse(url);
       },
       log: (message: string) => {
         messages.push(message);
@@ -236,4 +241,30 @@ test('catalog accepts a chat manifest and supplies its install command', async (
     manifest: {kind: 'chat', executable: 'archon-chat-example'},
     installCommand: 'archon plugin add test-author/archived-forge',
   });
+});
+
+test('official plugins are marked, and listed from a repository without the topic', async () => {
+  const { options, messages } = fixture();
+  const plugins = await discoverPlugins({
+    ...options,
+    officialPlugins: [
+      'Test-Author/Test-Pack/packs/second',
+      'test-author/official-pack/packs/second',
+      'test-author/gone',
+    ],
+  });
+  expect(plugins.filter(plugin => plugin.official).map(plugin => plugin.id)).toEqual([
+    'test-author/official-pack/packs/second',
+    'test-author/test-pack/packs/second',
+  ]);
+  // The untagged repository did not ask to be listed: its other plugin stays out.
+  expect(plugins.map(plugin => plugin.id)).not.toContain('test-author/official-pack');
+  expect(plugins.find(plugin => plugin.id === 'test-author/official-pack/packs/second')).toMatchObject({
+    stars: 99,
+    installCommand: 'archon plugin add test-author/official-pack/packs/second',
+  });
+  expect(plugins.find(plugin => plugin.id === 'test-author/test-pack')?.official).toBe(false);
+  expect(messages).toContain(
+    '[plugins] Official plugin test-author/gone is not listed: no valid manifest was found for it'
+  );
 });

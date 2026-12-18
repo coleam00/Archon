@@ -25,8 +25,26 @@ export const searchItems = Object.fromEntries(
     { full_name, default_branch: 'main', archived, stargazers_count, pushed_at },
   ])
 );
+// Not in the topic search: reachable only through an official list.
+export const officialOnlyRepositories = {
+  'test-author/official-pack': {
+    full_name: 'test-author/official-pack',
+    default_branch: 'main',
+    archived: false,
+    stargazers_count: 99,
+    pushed_at: '2026-12-01T00:00:00Z',
+  },
+};
+/** The fixture's answer as GitHub would send it: 404 for a repository it does not have. */
+export function fixtureFetchResponse(url) {
+  const body = fixtureResponse(url);
+  return body === null ? new Response('{}', { status: 404 }) : Response.json(body);
+}
 export function fixtureResponse(url) {
   const { pathname, searchParams } = new URL(url);
+  // A repository lookup by name: how an official plugin without the topic is found.
+  const lookup = pathname.match(/^\/repos\/([^/]+\/[^/]+)$/);
+  if (lookup) return officialOnlyRepositories[lookup[1]] ?? null;
   if (pathname === '/search/repositories') {
     if (searchParams.get('q') !== 'topic:archon-plugin is:public fork:true')
       throw new Error('Expected topic search');
@@ -48,7 +66,7 @@ export function fixtureResponse(url) {
       tree: [
         { path: 'archon-plugin.json', type: 'blob', mode: '100644', sha: 'root' },
         { path: 'README.md', type: 'blob', mode: '100644', sha: 'readme' },
-        ...(pathname.includes('test-pack')
+        ...(pathname.includes('test-pack') || pathname.includes('official-pack')
           ? [
               {
                 path: 'packs/second/archon-plugin.json',

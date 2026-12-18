@@ -29,20 +29,34 @@ for (const id of ids) {
   const page = readFileSync(new URL(`${id}/index.html`, root), 'utf8');
   const card = cards.find(entry => entry.id === id);
   const { stargazers_count, pushed_at } = searchItems[id.split('/').slice(0, 2).join('/')];
-  assert.deepEqual(card.dataset, { stars: String(stargazers_count), pushed: pushed_at });
+  const kind = id.endsWith('/archived-forge') ? 'forge' : 'workflow-pack';
+  // Sorting and filtering read these; no plugin in the fixture is official.
+  assert.deepEqual(card.dataset, {
+    official: 'false',
+    kind,
+    stars: String(stargazers_count),
+    pushed: pushed_at,
+  });
+  const pushed = new RegExp(`<time datetime="${pushed_at}"[^>]*>${pushed_at.slice(0, 10)}</time>`);
+  const tag = id.endsWith('/untagged-pack') ? 'No tags published' : 'v1.0.0';
   for (const html of [card.html, page]) {
-    // Astro adds scoped style classes to these elements, so match tags with any attributes.
-    assert.match(html, new RegExp(`Repository stars</dt><dd[^>]*>${stargazers_count}</dd>`));
-    assert.match(
-      html,
-      new RegExp(`<time datetime="${pushed_at}"[^>]*>${pushed_at.slice(0, 10)}</time>`)
-    );
+    assert.match(html, pushed);
     assert.ok(html.includes(`archon plugin add ${id}`));
-    assert.ok(html.includes(commit));
-    assert.ok(html.includes(id.endsWith('/untagged-pack') ? 'No tags published' : 'v1.0.0'));
-    assert.ok(html.includes('Read on GitHub'));
+    assert.ok(html.includes(tag));
+    // The trust boundary is on every listing that is not official.
+    assert.ok(html.includes('Community · unvetted'));
+    assert.ok(!html.includes('tag-official'));
   }
+  assert.match(card.html, new RegExp(`<b[^>]*>${stargazers_count}</b> on GitHub`));
+  // Astro adds scoped style classes to these elements, so match tags with any attributes.
+  assert.match(page, new RegExp(`Repository stars</dt><dd[^>]*>${stargazers_count}</dd>`));
+  assert.ok(page.includes(commit));
+  assert.ok(page.includes('Read on GitHub'));
+  assert.ok(page.includes('runs code as your user'));
 }
+assert.ok(index.includes('runs code as your user'));
+// The shelf appears only when a plugin is official.
+assert.ok(!index.includes('Official Archon plugins'));
 
 // Run the shipped sort script against the rendered cards. The context offers only `document`
 // and a fetch spy, so any runtime call (fetch or another browser API) fails this check.

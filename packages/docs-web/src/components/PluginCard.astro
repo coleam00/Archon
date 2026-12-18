@@ -1,0 +1,34 @@
+---
+import { kindLabel } from '../data/plugin-labels';
+import type { ListedPlugin } from '../data/plugins';
+interface Props { plugin: ListedPlugin }
+const { plugin } = Astro.props;
+const { manifest } = plugin;
+---
+<article
+  class="card"
+  data-official={String(plugin.official)}
+  data-kind={manifest.kind}
+  data-stars={plugin.stars}
+  data-pushed={plugin.pushedAt}
+>
+  <div class="tags">
+    {plugin.official
+      ? <span class="tag tag-official">Official</span>
+      : <span class="tag tag-unvetted">Community · unvetted</span>}
+    <span class="tag">{kindLabel(manifest.kind)}</span>
+    {plugin.archived && <span class="tag tag-archived">Archived</span>}
+  </div>
+  <h3 class="card-name"><a href={`/plugins/${plugin.id}/`}>{manifest.name}</a></h3>
+  <div class="card-source mono">{plugin.id}</div>
+  <p class="card-desc">{manifest.description}</p>
+  <div class="signals">
+    <span>★ <b>{plugin.stars}</b> on GitHub</span>
+    <span>Pushed <time datetime={plugin.pushedAt}>{plugin.pushedAt.slice(0, 10)}</time></span>
+    <span>{plugin.latestTag ?? 'No tags published'}</span>
+  </div>
+  <div class="install">
+    <code>{plugin.installCommand}</code>
+    <button type="button" data-copy={plugin.installCommand}>Copy</button>
+  </div>
+</article>
