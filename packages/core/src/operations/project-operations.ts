@@ -113,7 +113,10 @@ export const projectRefusalSchema = z.union([
   z.object({ code: z.literal('storage_would_move'), message: z.string() }),
   /** A folder project has no base branch, or the name is not a valid branch name. */
   z.object({ code: z.literal('base_branch_invalid'), message: z.string() }),
-  /** The project's reachable remote does not advertise the branch. */
+  /**
+   * The project's reachable remote does not advertise the branch, or, with no remote, the
+   * repository has no local branch of that name.
+   */
   z.object({ code: z.literal('base_branch_not_found'), message: z.string() }),
   /** Removal refused, or removal done in part; `deleteProject`'s refusals, by their kind. */
   z.object({ code: z.enum(REMOVAL_CODES), message: z.string() }),

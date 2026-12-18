@@ -43,7 +43,7 @@ export const projectDeclarations = declareOperations({
           kind: 'string',
           value: '<name>',
           description:
-            "The branch its worktrees start from; omit to follow the remote's default branch",
+            "The branch its worktrees start from; it must exist on the selected remote, or as a local branch when the repository has no remote. Omit to follow the remote's default branch, or with no remote the checked-out branch",
         },
         name: {
           kind: 'string',
@@ -130,7 +130,7 @@ export const projectDeclarations = declareOperations({
           kind: 'string',
           value: '<name>',
           description:
-            "The branch its worktrees start from; the project's reachable remote must advertise it",
+            'The branch its worktrees start from; it must exist on the selected remote, or as a local branch when the repository has no remote',
         },
         clearBaseBranch: {
           kind: 'boolean',
