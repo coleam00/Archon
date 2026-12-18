@@ -108,6 +108,11 @@ async function prepare(root: string, home: string) {
     requiresApproval: false,
     reviewDigest: 'reviewed-digest',
   });
+  // The gate's approval path asks for the digest; answer with what `finalize` says.
+  watch(spyOn(ContainerBackend.prototype, 'finalizeForApproval')).mockImplementation(async () => ({
+    ...(await finalize()),
+    reviewDigest: 'reviewed-digest',
+  }));
   const apply = watch(spyOn(ContainerBackend.prototype, 'applyChanges')).mockImplementation(
     async (id, reviewDigest) => {
       expect(id).toBe(envId);
@@ -161,7 +166,9 @@ async function prepare(root: string, home: string) {
     // An answered pause: the write-back wait with its decision, or a plain question.
     if (decision)
       await store.updateWorkflowRun(run.id, {
-        metadata: { pending_writeback: { envId, reviewDigest: 'reviewed-digest' } },
+        metadata: {
+          pending_writeback: { envId, reviewDigest: 'reviewed-digest', pauseId: 'original-pause' },
+        },
       });
     const nodeId = decision ? '__writeback__' : 'review';
     await store.pauseWorkflowRunForWait(
@@ -414,6 +421,7 @@ test.each(['apply', 'discard'] as const)(
       expect(answered?.metadata.pending_writeback).toEqual({
         envId: f.envId,
         reviewDigest: 'reviewed-digest',
+        pauseId: wait.pauseId,
       });
       expect(answered?.metadata.wait).toMatchObject({
         pauseId: wait.pauseId,
@@ -507,6 +515,7 @@ test('a failed apply after an answered write-back wait fails the run and keeps t
     expect(failed?.metadata.pending_writeback).toEqual({
       envId: f.envId,
       reviewDigest: 'reviewed-digest',
+      pauseId: wait.pauseId,
     });
     expect(failed?.metadata.writeback_resolved).toBeUndefined();
     expect(f.apply).toHaveBeenCalledTimes(1);
