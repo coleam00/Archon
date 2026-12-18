@@ -230,13 +230,9 @@ export async function resolveContinuationWorkflow(
   // Admission judged this run when it started. A command file emptied since then fails
   // its node, not the whole graph; callers continuing a pre-capture run from live source
   // pass the same option.
-  const { workflows, errors } = await discoverWorkflowsWithConfig(
-    cwd,
-    deps.loadConfig,
-    deps.providers,
-    roots,
-    { admittedRun: true }
-  );
+  const { workflows, errors } = await discoverWorkflowsWithConfig(cwd, deps.loadConfig, roots, {
+    admittedRun: true,
+  });
   const workflow = workflows.find(entry => entry.workflow.name === run.workflow_name)?.workflow;
   if (!workflow) {
     const readErrors = errors.filter(error => error.errorType === 'read_error');

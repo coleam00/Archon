@@ -116,8 +116,8 @@ Repository env normally overrides home env. The CLI preserves the user-scope `GH
                                │
                                ▼
 ┌──────────────────────────────────────────────────────────────────┐
-│ @archon/workflows/workflow-discovery                              │
-│ discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry)    │
+│ @archon/workflows/workflow-discovery                             │
+│ discoverWorkflowsWithConfig(cwd, loadConfig)                     │
 │ - Loads bundled defaults                                         │
 │ - Searches .archon/workflows/ recursively                        │
 │ - Merges (repo overrides defaults by name)                       │
@@ -426,7 +426,7 @@ Implements `IPlatformAdapter` for terminal output.
 
 | Function | Package | Location | Purpose |
 |----------|---------|----------|---------|
-| `discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry)` | `@archon/workflows/workflow-discovery` | `workflows/src/workflow-discovery.ts` | Find and parse workflow YAML |
+| `discoverWorkflowsWithConfig(cwd, loadConfig)` | `@archon/workflows/workflow-discovery` | `workflows/src/workflow-discovery.ts` | Find and parse workflow YAML |
 | `executeWorkflow(...)` | `@archon/workflows/executor` | `workflows/src/executor.ts` | Run workflow steps |
 | `getIsolationProvider()` | `@archon/isolation` | `isolation/src/factory.ts` | Get WorktreeProvider singleton |
 | `conversationDb.*` | `@archon/core` | `core/src/db/conversations.ts` | Conversation CRUD |

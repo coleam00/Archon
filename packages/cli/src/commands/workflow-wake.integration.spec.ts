@@ -172,12 +172,7 @@ async function seed(first: string, second = ''): Promise<Fixture> {
     );
     const deps = createWorkflowDeps();
     const source = await prepareWorkflowSource(deps, { sourceRoot: project });
-    const discovery = await discoverWorkflowsWithConfig(
-      project,
-      loadConfig,
-      deps.providers,
-      source.roots
-    );
+    const discovery = await discoverWorkflowsWithConfig(project, loadConfig, source.roots);
     const workflow = discovery.workflows.find(entry => entry.workflow.name === 'cold')?.workflow;
     if (!workflow) throw new Error(JSON.stringify(discovery.errors));
     // The seed's owner closes before any continuation, as the seeding process exiting did.

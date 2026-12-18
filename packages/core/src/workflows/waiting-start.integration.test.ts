@@ -23,7 +23,6 @@ import { readWorkflowRunConfigMetadata } from '@archon/workflows/run-config';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
 import { refusePendingStart } from '@archon/workflows/start-refusal';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { providerRegistry } from '@archon/providers';
 import { loadConfig } from '../config/config-loader';
 import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-config';
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
@@ -603,7 +602,7 @@ test('a binding whose stage is gone, beside a file that does not read, refuses n
   const elsewhere = join(root, 'elsewhere');
   await mkdir(elsewhere, { recursive: true });
   const other = await registerFolder(host.records.codebases, elsewhere, 'elsewhere');
-  const { workflows } = await discoverWorkflowsWithConfig(project, loadConfig, providerRegistry);
+  const { workflows } = await discoverWorkflowsWithConfig(project, loadConfig);
   const stageA = workflows.find(found => found.workflow.name === 'stage-a')?.workflow;
   if (!stageA) throw new Error('stage-a did not load');
 

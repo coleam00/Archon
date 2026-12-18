@@ -600,12 +600,7 @@ async function pausedRun(f: Fixture): Promise<RunRow> {
       user.id
     );
     const source = await prepareWorkflowSource(host.deps, { sourceRoot: f.project });
-    const discovery = await discoverWorkflowsWithConfig(
-      f.project,
-      loadConfig,
-      host.deps.providers,
-      source.roots
-    );
+    const discovery = await discoverWorkflowsWithConfig(f.project, loadConfig, source.roots);
     const workflow = discovery.workflows.find(entry => entry.workflow.name === 'app')?.workflow;
     if (!workflow) throw new Error('Fixture discovery failed');
     const result = await new InProcessWorkflowEngine(host.deps).submit({

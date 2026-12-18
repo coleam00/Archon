@@ -4,8 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { UserRole } from '../schemas/user';
-import type { ConformanceHost } from './operation.conformance';
-import { installOperatorId } from './operator-identity';
+import { CONFORMANCE_OPERATOR, type ConformanceHost } from './operation.conformance';
 
 export function whoamiConformance(host: ConformanceHost): void {
   describe('whoami', () => {
@@ -14,7 +13,7 @@ export function whoamiConformance(host: ConformanceHost): void {
         ok: true,
         // A surface that names its operator with a token records `token`, any other `declared`.
         result: {
-          by: { declared: installOperatorId(process.env) ?? 'operator' },
+          by: { declared: CONFORMANCE_OPERATOR },
           byProof: expect.any(String),
           role: 'operator',
         },

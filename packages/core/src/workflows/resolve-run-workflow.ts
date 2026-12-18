@@ -46,13 +46,9 @@ export async function resolveRunWorkflow(
   // A config or discovery failure is a fault, not a refusal: it propagates to the caller's
   // error boundary rather than reading as an unavailable source. A run that predates source
   // capture continues from live source, as admitted.
-  const discovery = await discoverWorkflowsWithConfig(
-    workflowCwd,
-    deps.loadConfig,
-    deps.providers,
-    undefined,
-    { admittedRun: true }
-  );
+  const discovery = await discoverWorkflowsWithConfig(workflowCwd, deps.loadConfig, undefined, {
+    admittedRun: true,
+  });
 
   const workflow = resolveWorkflowName(
     run.workflow_name,

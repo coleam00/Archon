@@ -1,4 +1,3 @@
-import { providerRegistry } from '@archon/providers';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { resolveWorkflowName, suggestWorkflowNames } from '@archon/workflows/router';
@@ -114,7 +113,7 @@ async function listWorkflows(conversation: Conversation): Promise<CommandResult>
   let workflowEntries: readonly WorkflowWithSource[];
   let errors: readonly WorkflowLoadError[];
   try {
-    const result = await discoverWorkflowsWithConfig(workflowCwd, loadConfig, providerRegistry);
+    const result = await discoverWorkflowsWithConfig(workflowCwd, loadConfig);
     workflowEntries = result.workflows;
     errors = result.errors;
   } catch (error) {
@@ -168,7 +167,7 @@ async function reloadWorkflows(conversation: Conversation): Promise<CommandResul
   const workflowCwd = await resolveWorkflowCwd(conversation);
   try {
     const { workflows: reloadedWorkflows, errors: reloadErrors } =
-      await discoverWorkflowsWithConfig(workflowCwd, loadConfig, providerRegistry);
+      await discoverWorkflowsWithConfig(workflowCwd, loadConfig);
     let msg = `Discovered ${String(reloadedWorkflows.length)} workflow(s).`;
     if (reloadErrors.length > 0) {
       msg += `\n\n**${String(reloadErrors.length)} failed to load:**\n`;
@@ -255,7 +254,7 @@ export async function startWorkflow(
   let workflowEntries: readonly WorkflowWithSource[];
   let loadErrors: readonly WorkflowLoadError[];
   try {
-    const result = await discoverWorkflowsWithConfig(workflowCwd, loadConfig, providerRegistry);
+    const result = await discoverWorkflowsWithConfig(workflowCwd, loadConfig);
     workflowEntries = result.workflows;
     loadErrors = result.errors;
   } catch (error) {

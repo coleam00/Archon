@@ -5,6 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toBranchName } from '@archon/git';
 import {
+  CONFORMANCE_OPERATOR,
   runOperatorConformance,
   type ConformanceHost,
   type OperationSurface,
@@ -402,25 +403,23 @@ function operatorTokenRequests(host: ConformanceHost): void {
   });
 
   test('an Authorization value that is not an operator token is not ours: the request acts as the install operator', async () => {
-    const { installOperatorId } = await import('@archon/core/operations/operator-identity');
     const itemId = await failedStep('token-foreign');
     const response = await endWith('Bearer some-proxy-credential', 'token-foreign');
     expect(response.status).toBe(200);
     expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
-      by: { declared: installOperatorId(process.env) ?? 'operator' },
+      by: { declared: CONFORMANCE_OPERATOR },
       byProof: 'declared',
     });
   });
 
   test("a chat turn's credential is not an operator token over HTTP: it proves no name", async () => {
     const { mintTurnCredential } = await import('@archon/core/db/operator-tokens');
-    const { installOperatorId } = await import('@archon/core/operations/operator-identity');
     const { token } = await mintTurnCredential(null);
     const itemId = await failedStep('token-turn');
     const response = await endWith(`Bearer ${token}`, 'token-turn');
     expect(response.status).toBe(200);
     expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
-      by: { declared: installOperatorId(process.env) ?? 'operator' },
+      by: { declared: CONFORMANCE_OPERATOR },
       byProof: 'declared',
     });
   });

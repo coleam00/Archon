@@ -5,7 +5,6 @@ import { loadConfig, loadRepoConfig } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { registeredProjectForPath } from '@archon/core/services/codebase-checkout-resolver';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { nodeTypeName } from '@archon/workflows/node-type-name';
 import { resolvedBodyNodes } from '@archon/workflows/graph-plan';
@@ -95,7 +94,7 @@ function refuseCwd(c: Context, code: CwdRefusal): Response {
 
 /** The workflows of a project: its own, the home ones and the bundled ones. */
 function discover(cwd: string): Promise<WorkflowLoadResult> {
-  return discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry);
+  return discoverWorkflowsWithConfig(cwd, loadConfig);
 }
 
 /**

@@ -1,4 +1,3 @@
-import { providerRegistry } from '@archon/providers';
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -37,7 +36,7 @@ function indent(text: string, spaces = 2): string {
 }
 
 function expectWorkflowToLoad(yaml: string): void {
-  const result = parseWorkflow(yaml, 'archon-cli-skill-example.yaml', providerRegistry);
+  const result = parseWorkflow(yaml, 'archon-cli-skill-example.yaml');
   expect(result.error).toBeNull();
   expect(result.workflow).not.toBeNull();
 }
@@ -114,7 +113,7 @@ ${indent(loopGroup)}
   test('certified result and downstream field binding satisfy the loader', () => {
     const yaml = yamlFenceAfter('### Result contracts:');
     expectWorkflowToLoad(yaml);
-    const { workflow } = parseWorkflow(yaml, 'certified-result.yaml', providerRegistry);
+    const { workflow } = parseWorkflow(yaml, 'certified-result.yaml');
     const consumer = workflow?.nodes.find(node => node.id === 'consume');
     if (consumer?.kind !== 'exec') throw new Error('Expected an exec consumer');
     expect(consumer.with).toEqual({

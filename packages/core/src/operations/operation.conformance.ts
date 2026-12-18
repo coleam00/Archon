@@ -216,7 +216,13 @@ export function runOperatorConformance(
       call: (name, input) => live().call(name, input),
     };
 
+    let priorUserId: string | undefined;
     beforeAll(async () => {
+      // The unnamed operator is the install operator (`installOperatorName`); fixing it to the
+      // user `runAs` starts as keeps who starts and who answers the same on every machine. Set
+      // before any surface connects: a surface may name its operator once, on first call.
+      priorUserId = process.env.ARCHON_USER_ID;
+      process.env.ARCHON_USER_ID = CONFORMANCE_OPERATOR;
       // Resolved, as a start resolves its checkout, so a start in it is in the conformance project.
       const home = await realpath(await mkdtemp(join(tmpdir(), 'archon-operator-conformance-')));
       process.env.ARCHON_HOME = home;
@@ -409,6 +415,8 @@ export function runOperatorConformance(
       const { closeDatabase } = await import('../db/connection');
       await closeDatabase();
       if (open !== undefined) await removeTempTree(open.home);
+      if (priorUserId === undefined) delete process.env.ARCHON_USER_ID;
+      else process.env.ARCHON_USER_ID = priorUserId;
     });
 
     for (const fixtures of [...FIXTURES, ...ownFixtures]) fixtures(host);

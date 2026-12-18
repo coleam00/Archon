@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { providerRegistry } from '@archon/providers';
 import type { WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
@@ -94,7 +93,6 @@ describe('trigger check refuses what a fire refuses', () => {
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
-    providers: providerRegistry,
     projectOf: async () => null,
   };
 
@@ -110,7 +108,7 @@ describe('trigger check refuses what a fire refuses', () => {
       const source = join(root, 'source');
       const workflowsDir = join(source, '.archon', 'workflows');
       await mkdir(workflowsDir, { recursive: true });
-      const discovered = await discoverWorkflowsWithConfig(source, deps.loadConfig, deps.providers);
+      const discovered = await discoverWorkflowsWithConfig(source, deps.loadConfig);
       const bundled = discovered.workflows.find(found => found.source === 'bundled');
       if (!bundled) throw new Error('expected a bundled workflow to shadow');
       if (state === 'cannot load')
