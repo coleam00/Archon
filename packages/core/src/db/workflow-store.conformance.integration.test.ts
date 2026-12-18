@@ -30,6 +30,7 @@ import {
 import { describeSqlRunEventRetentionConformance } from './run-event-retention.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
+import { describeSqlItemStopPreservationConformance } from './item-stop-preservation.conformance';
 import { describeSqlItemStopHandOffConformance } from './item-stop-handoff.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
@@ -84,6 +85,7 @@ describeSqlAttentionSequenceConformance(makeHarness);
 describeSqliteAttentionReadTablesConformance(makeHarness);
 describeSqlItemWaitConformance(makeHarness);
 describeSqlItemStopConformance(makeHarness);
+describeSqlItemStopPreservationConformance(makeHarness);
 describeSqlItemStopHandOffConformance(makeHarness);
 describeSqlDerivedItemStopConformance(makeHarness);
 describeSqlCheckoutGoneWakeConformance(makeHarness);
