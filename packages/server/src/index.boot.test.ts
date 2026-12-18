@@ -427,6 +427,7 @@ mock.module('./auth', () => ({
   isArchonOwnedAuthPath: (): boolean => false,
   getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
   verifyMcpAccessToken: async () => null,
+  webPersonOf: async () => null,
 }));
 // The git credential source reads one run and its codebase through the workflow store.
 const credentialRun = {

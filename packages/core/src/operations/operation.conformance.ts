@@ -285,7 +285,7 @@ export function runOperatorConformance(
       const deps: OperatorDeps = {
         queue: operatorAttentionQueue(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
-        roleOf: async userId => (await records.users.getUserById(userId))?.role,
+        userOf: records.users.getUserById,
         projects: {
           codebases: records.codebases,
           renameProject: renameCodebase,

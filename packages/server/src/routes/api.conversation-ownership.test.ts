@@ -47,6 +47,7 @@ mock.module('../auth', () => ({
   installHasDistinctUsers: () => ownershipEnforced,
   getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
   verifyMcpAccessToken: async () => null,
+  webPersonOf: async () => null,
 }));
 
 // `X-Archon-User: alice` resolves to `user-alice`. `usersDown` simulates the

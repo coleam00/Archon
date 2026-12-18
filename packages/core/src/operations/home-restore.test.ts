@@ -62,7 +62,7 @@ let tick = 0;
 // The operator, who every call here acts as, is let through with no role read.
 function deps(storeKind: 'sqlite' | 'postgresql' = 'sqlite'): HomeBackupDeps & PermissionDeps {
   return {
-    roleOf: async () => undefined,
+    userOf: async () => null,
     install: {
       engineVersion: '9.9.9',
       storeKind: async () => storeKind,
@@ -558,9 +558,9 @@ test('refuses a run that went live once the install hold was set, checked again 
   // The run goes live, from another connection, the first time restore reads the clock while
   // its install hold is in the store: only a check made after the hold can see it.
   let wentLive = false;
-  const { install, roleOf } = deps();
+  const { install, userOf } = deps();
   const liveUnderTheHold: HomeBackupDeps & PermissionDeps = {
-    roleOf,
+    userOf,
     install: {
       ...install,
       now: () => {
