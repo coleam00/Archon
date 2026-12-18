@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import { modelCallUsageSchema } from '@archon/provider-contract';
-import { NODE_STATE_EVENT_TYPES } from './store';
+import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
+import { pausedUsageLimitWait } from './schemas/run-wait';
+import type { WorkflowRun } from './schemas/workflow-run';
 import {
   nodeExecutionMetadataSchema,
   nodeExecutionMetadataPayloadSchema,
@@ -154,6 +156,24 @@ export function limitFailure(
         ];
   if (provider === undefined) return undefined;
   return credential === undefined ? { provider } : { provider, credential };
+}
+
+/**
+ * What `run`'s usage-limit wait waits for, read from the store; undefined, without a read,
+ * when the run sits at no usage-limit wait. The wait itself stores no provider or credential,
+ * so a binary that reads it strictly still reads it: the failure record owns them.
+ */
+export async function readRunLimit(
+  store: Pick<IWorkflowStore, 'listEventsForRuns'>,
+  run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'>
+): Promise<LimitFailure | undefined> {
+  const wait = pausedUsageLimitWait(run);
+  if (wait === undefined) return undefined;
+  return limitFailure(
+    await store.listEventsForRuns([run.id], ['node_failed']),
+    run.id,
+    wait.nodeId
+  );
 }
 
 /** A stored row's `data` decoded once, or why it holds no record. */

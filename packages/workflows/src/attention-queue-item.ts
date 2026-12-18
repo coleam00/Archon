@@ -160,6 +160,12 @@ export function limitCredentialLabel(credential: NodeCredential): string {
     : `the provider's own ${credential.vendor} login`;
 }
 
+/** A usage limit as a line names it: its provider, and the credential that ran out when recorded. */
+export function usageLimitName(limit: { provider: string; credential?: NodeCredential }): string {
+  const on = limit.credential === undefined ? '' : ` on ${limitCredentialLabel(limit.credential)}`;
+  return `${limit.provider} usage or rate limit${on}`;
+}
+
 const usageLimitItemSchema = z
   .object({
     kind: z.literal('usage_limit'),
