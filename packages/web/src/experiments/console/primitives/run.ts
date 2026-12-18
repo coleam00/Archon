@@ -89,6 +89,8 @@ export interface Run {
   attention: components['schemas']['WorkflowRun']['attention'];
   /** An operator's pause, requested or in effect; null or absent otherwise. */
   operatorPause?: components['schemas']['WorkflowRun']['operator_pause'];
+  /** Actions the server currently allows for this run's lifecycle and run-tree state. */
+  operatorActions?: components['schemas']['WorkflowRun']['operator_actions'];
   outcome: RunOutcome;
   terminalRecord: components['schemas']['WorkflowRunDetail']['run']['terminal_record'];
   startedAt: WorkflowRun['started_at'];
@@ -194,6 +196,7 @@ type RawWorkflowRun = Pick<
       | 'supplied_inputs'
       | 'attention'
       | 'operator_pause'
+      | 'operator_actions'
       | 'parent_run_id'
       | 'last_activity_at'
       | 'adopted_from_run_id'
@@ -272,6 +275,7 @@ function readRunProvenance(raw: RawWorkflowRun) {
     workerPlatformId: raw.worker_platform_id ?? null,
     origin: raw.platform_type ?? null,
     parentRunId: raw.parent_run_id ?? null,
+    operatorActions: raw.operator_actions ?? { pause: true },
     rootRun: raw.root_run ? { id: raw.root_run.id, projectId: raw.root_run.codebase_id } : null,
     continuedFromRunId: raw.continued_from_run_id ?? null,
     adoptedBy: raw.adopted_by ?? [],

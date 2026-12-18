@@ -101,6 +101,14 @@ function toApiRunMetadata(metadata: WorkflowRun['metadata']): ApiWorkflowRun['me
   return projected;
 }
 
+function toApiRunActions(
+  row: Pick<WorkflowRun, 'status' | 'parent_run_id' | 'metadata'>
+): ApiWorkflowRun['operator_actions'] {
+  return {
+    pause: row.status === 'running' && row.parent_run_id === null && operatorPause(row) === null,
+  };
+}
+
 export function toApiWorkflowRun(row: WorkflowRun): ApiWorkflowRun {
   return {
     ...row,
@@ -108,6 +116,7 @@ export function toApiWorkflowRun(row: WorkflowRun): ApiWorkflowRun {
     supplied_inputs: readSuppliedRunInputs(row.metadata),
     attention: toApiRunAttention(row),
     operator_pause: operatorPause(row),
+    operator_actions: toApiRunActions(row),
     event_wait_ref: eventWaitRef(row) ?? null,
     started_at: toISOString(row.started_at),
     active_phase_started_at: toISOString(row.active_phase_started_at),
@@ -129,6 +138,7 @@ export function toApiDashboardWorkflowRun(
     supplied_inputs: readSuppliedRunInputs(row.metadata),
     attention: toApiRunAttention(row),
     operator_pause: operatorPause(row),
+    operator_actions: toApiRunActions(row),
     event_wait_ref: eventWaitRef(row) ?? null,
     started_at: toISOString(row.started_at),
     active_phase_started_at: toISOString(row.active_phase_started_at),

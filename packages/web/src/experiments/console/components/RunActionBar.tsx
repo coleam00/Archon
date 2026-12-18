@@ -69,11 +69,11 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
     <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
       <div className="flex flex-wrap items-center gap-2.75">
         {run.status === 'running' && run.operatorPause?.state !== 'requested' ? (
-          run.parentRunId ? (
-            <SubRunPauseHint run={run} parentRunId={run.parentRunId} />
-          ) : (
+          run.operatorActions?.pause !== false ? (
             <PauseButton busy={busy} onClick={() => void call('pause')} />
-          )
+          ) : run.parentRunId ? (
+            <SubRunPauseHint run={run} parentRunId={run.parentRunId} />
+          ) : null
         ) : null}
 
         {run.status === 'running' ? (

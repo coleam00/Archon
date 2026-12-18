@@ -136,6 +136,7 @@ describe('workflow run detail root projection', () => {
     expect(response.status).toBe(200);
     const body = workflowRunDetailSchema.parse(await response.json());
     expect(body.run.root_run).toEqual({ id: root.id, codebase_id: root.codebase_id });
+    expect(body.run.operator_actions).toEqual({ pause: false });
   });
 });
 

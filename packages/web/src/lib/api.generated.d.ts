@@ -10646,6 +10646,7 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      operator_actions: components['schemas']['WorkflowRunActions'];
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
@@ -11005,6 +11006,10 @@ export interface components {
       heldBy?: string;
       /** Format: date-time */
       since: string;
+    };
+    WorkflowRunActions: {
+      /** @description Whether the run currently accepts an operator pause request by its lifecycle and run-tree state. The pause operation still checks current ownership and permission. */
+      pause: boolean;
     };
     /** @description What an active run is doing: its steps, when it last recorded anything (the later of its heartbeat and its newest event), its last agent message and its branch. */
     RunProgress: {
@@ -18950,6 +18955,7 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      operator_actions: components['schemas']['WorkflowRunActions'];
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
     };
@@ -19380,7 +19386,7 @@ export interface components {
               };
         } | null;
         /** @description The root of a sub-run's parent chain, with its own project ID. Null for a root run or an incomplete chain. */
-        root_run?: {
+        root_run: {
           id: string;
           codebase_id: string | null;
         } | null;
