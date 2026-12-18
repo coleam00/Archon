@@ -10,6 +10,11 @@
  *    ANTHROPIC_API_KEY can override Claude subscription auth and incur API
  *    billing; other project keys can override Archon's defaults/environment.
  *    Install credentials belong in ~/.archon/.env, loaded after this strip.
+ *    The exception is an install-only key (see INSTALL_ONLY_KEYS): it is never
+ *    removed, because its value here is the install env's. The boot refuses a
+ *    process in which Bun may have loaded it from these files
+ *    (see refuseAutoloadedInstallKeys), so deleting it could only drop the
+ *    operator's exported ARCHON_HOME, PATH or GitHub App identity.
  *
  * 2. Nested Claude Code session markers: When archon is launched from inside a
  *    Claude Code terminal, the parent shell exports CLAUDECODE=1 and several
@@ -22,6 +27,7 @@
  */
 import { config } from 'dotenv';
 import { resolve } from 'path';
+import { installOnlyKeysIn } from './install-only-keys';
 
 /** Project env filenames parsed for key-name isolation. */
 const BUN_AUTO_LOADED_ENV_FILES = ['.env', '.env.local', '.env.development', '.env.production'];
@@ -33,16 +39,23 @@ const CLAUDE_CODE_AUTH_VARS = new Set([
   'CLAUDE_CODE_USE_VERTEX',
 ]);
 
-/** The target repo env files and key names stripCwdEnv() removed. Names only, never values. */
-export interface CwdEnvStrip {
-  cwd: string;
+/** The key names the target repo env files in `cwd` name, split by what the boot does with them. Names only, never values. */
+export interface CwdEnvKeys {
   files: string[];
+  /** Removed from process.env by stripCwdEnv(), whatever their source. */
   keys: string[];
+  /** Install-only keys the files name; never removed, and never loaded from the files. */
+  installKeys: string[];
+}
+
+/** What stripCwdEnv() found in `cwd`. */
+export interface CwdEnvStrip extends CwdEnvKeys {
+  cwd: string;
 }
 
 /**
- * Strip every key named in CWD .env files, whatever its value or source, and nested Claude
- * Code session markers from process.env.
+ * Strip every key named in CWD .env files, whatever its value or source, except the
+ * install-only keys, and nested Claude Code session markers from process.env.
  * Keys in ~/.archon/.env (loaded afterward by each entry point) are unaffected.
  * Safe to call even when no CWD .env files exist.
  *
@@ -50,14 +63,14 @@ export interface CwdEnvStrip {
  * and `archon doctor` shows it.
  */
 export function stripCwdEnv(cwd: string = process.cwd()): CwdEnvStrip {
-  const { files, keys } = readCwdEnvKeys(cwd);
-  for (const key of keys) {
+  const named = readCwdEnvKeys(cwd);
+  for (const key of named.keys) {
     Reflect.deleteProperty(process.env, key);
   }
 
   stripNestedSessionMarkers();
   stripDebuggerEnv();
-  return { cwd, files, keys };
+  return { cwd, ...named };
 }
 
 function stripNestedSessionMarkers(): void {
@@ -92,11 +105,11 @@ function stripDebuggerEnv(): void {
 }
 
 /**
- * The env files in `cwd` that name keys, and the sorted key names; never values. The
- * single source for what the guard strips: stripCwdEnv() and loadArchonEnv's debug
- * record read it.
+ * The env files in `cwd` that name keys, and the sorted key names split into install-only
+ * keys and the rest; never values. The single source for what the guard strips:
+ * stripCwdEnv() and loadArchonEnv's debug record read it.
  */
-export function readCwdEnvKeys(cwd: string): { files: string[]; keys: string[] } {
+export function readCwdEnvKeys(cwd: string): CwdEnvKeys {
   const keys = new Set<string>();
   const files: string[] = [];
   for (const filename of BUN_AUTO_LOADED_ENV_FILES) {
@@ -121,5 +134,7 @@ export function readCwdEnvKeys(cwd: string): { files: string[]; keys: string[] }
     files.push(filename);
     for (const key of parsedKeys) keys.add(key);
   }
-  return { files, keys: [...keys].sort() };
+  const all = [...keys].sort();
+  const installKeys = installOnlyKeysIn(all);
+  return { files, keys: all.filter(key => !installKeys.includes(key)), installKeys };
 }

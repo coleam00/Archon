@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { cpSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { trackTempRoots } from './test-utils';
@@ -8,14 +8,13 @@ const trackTempRoot = trackTempRoots();
 const repoRoot = resolve(import.meta.dir, '..', '..', '..');
 
 /**
- * Run the boot module the way a source CLI starts: the scratch checkout holds a copy of
- * `packages/paths/src`, so the module finds the scratch root as its checkout, and the child
- * runs there with Bun's dotenv autoload on. ARCHON_HOME and GITHUB_APP_ID are exported.
+ * A scratch checkout holding a copy of `packages/paths/src`, so the boot module finds the
+ * scratch root as its checkout, and a `boot.ts` there that prints the env it ends with.
  */
-async function bootAtScratchRoot(
-  checkoutFiles: Record<string, string>,
-  nodeEnv?: string
-): Promise<{ exitCode: number; stdout: string; stderr: string; checkout: string }> {
+function scratchCheckout(checkoutFiles: Record<string, string>): {
+  root: string;
+  checkout: string;
+} {
   const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-boot-checkout-')));
   const checkout = join(root, 'checkout');
   cpSync(import.meta.dir, join(checkout, 'packages', 'paths', 'src'), {
@@ -28,8 +27,8 @@ async function bootAtScratchRoot(
     join(checkout, 'boot.ts'),
     `import './packages/paths/src/strip-cwd-env-boot.ts';
 console.log(JSON.stringify({
-  home: process.env.ARCHON_HOME,
-  app: process.env.GITHUB_APP_ID,
+  home: process.env.ARCHON_HOME ?? null,
+  app: process.env.GITHUB_APP_ID ?? null,
   dev: process.env.TEST_DEV_SETTING ?? null,
 }));
 `
@@ -37,18 +36,17 @@ console.log(JSON.stringify({
   for (const [file, content] of Object.entries(checkoutFiles)) {
     writeFileSync(join(checkout, file), content);
   }
-  const home = join(root, 'home');
-  mkdirSync(home);
-  const child = Bun.spawn([process.execPath, 'boot.ts'], {
-    cwd: checkout,
-    env: {
-      PATH: process.env.PATH,
-      HOME: home,
-      USERPROFILE: home,
-      ARCHON_HOME: join(root, 'install-home'),
-      GITHUB_APP_ID: '1111',
-      ...(nodeEnv ? { NODE_ENV: nodeEnv } : {}),
-    },
+  return { root, checkout };
+}
+
+async function runBoot(
+  bunArgs: string[],
+  cwd: string,
+  env: Record<string, string | undefined>
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const child = Bun.spawn([process.execPath, ...bunArgs], {
+    cwd,
+    env,
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -57,7 +55,54 @@ console.log(JSON.stringify({
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ]);
-  return { exitCode, stdout, stderr, checkout };
+  return { exitCode, stdout, stderr };
+}
+
+/**
+ * Run the boot module the way a source CLI starts at its checkout root, with Bun's dotenv
+ * autoload on. ARCHON_HOME and GITHUB_APP_ID are exported.
+ */
+async function bootAtScratchRoot(
+  checkoutFiles: Record<string, string>,
+  nodeEnv?: string
+): Promise<{ exitCode: number; stdout: string; stderr: string; checkout: string }> {
+  const { root, checkout } = scratchCheckout(checkoutFiles);
+  const home = join(root, 'home');
+  mkdirSync(home);
+  const result = await runBoot(['boot.ts'], checkout, {
+    PATH: process.env.PATH,
+    HOME: home,
+    USERPROFILE: home,
+    ARCHON_HOME: join(root, 'install-home'),
+    GITHUB_APP_ID: '1111',
+    ...(nodeEnv ? { NODE_ENV: nodeEnv } : {}),
+  });
+  return { ...result, checkout };
+}
+
+/**
+ * Run the boot module from a target repo whose `.env` holds `targetEnv`, the way an operator
+ * launches the source CLI inside the repo it works on. `exported` is the shell's env.
+ */
+async function bootFromTarget(
+  targetEnv: string,
+  opts: { noEnvFile: boolean; exported: Record<string, string> }
+): Promise<{ exitCode: number; stdout: string; stderr: string; target: string }> {
+  const { root, checkout } = scratchCheckout({});
+  const home = join(root, 'home');
+  const target = join(root, 'target');
+  mkdirSync(home);
+  mkdirSync(target);
+  writeFileSync(join(target, '.env'), targetEnv);
+  const bootPath = join(checkout, 'boot.ts');
+  const result = await runBoot(opts.noEnvFile ? ['--no-env-file', bootPath] : [bootPath], target, {
+    PATH: process.env.PATH,
+    HOME: home,
+    USERPROFILE: home,
+    ...opts.exported,
+  });
+  // The child sees its cwd resolved (macOS tmp is a symlink), and names files from it.
+  return { ...result, target: realpathSync(target) };
 }
 
 test.each([
@@ -85,4 +130,43 @@ test('a source boot keeps exported install keys when no checkout env file names 
   // A CLI started at the checkout root does not take its development settings: the strip
   // keeps the CWD's .env keys out, as on dev. Only the source server fills them.
   expect(env.dev).toBeNull();
+});
+
+const repoInstallKeys = 'ARCHON_HOME=/repo-home\nGITHUB_APP_ID=2222\n';
+
+test('a launch from a target repo keeps the exported install keys its .env names', async () => {
+  const { exitCode, stdout } = await bootFromTarget(repoInstallKeys, {
+    noEnvFile: true,
+    exported: { ARCHON_HOME: '/exported-home', GITHUB_APP_ID: '1111' },
+  });
+  expect(exitCode).toBe(0);
+  expect(JSON.parse(stdout)).toMatchObject({ home: '/exported-home', app: '1111' });
+});
+
+test("a launch from a target repo never takes the install keys from the repo's .env", async () => {
+  const { exitCode, stdout } = await bootFromTarget(repoInstallKeys, {
+    noEnvFile: true,
+    exported: {},
+  });
+  expect(exitCode).toBe(0);
+  expect(JSON.parse(stdout)).toMatchObject({ home: null, app: null });
+});
+
+test('a launch that autoloaded a target .env naming an install key refuses to start', async () => {
+  const { exitCode, stderr, target } = await bootFromTarget('ARCHON_HOME=/repo-home\n', {
+    noEnvFile: false,
+    exported: { ARCHON_HOME: '/exported-home' },
+  });
+  expect(exitCode).toBe(1);
+  expect(stderr).toContain(`Target repo env files ${join(target, '.env')} name ARCHON_HOME.`);
+  expect(stderr).toContain('--no-env-file');
+});
+
+test('a launch that autoloaded a target .env still strips its ordinary keys', async () => {
+  const { exitCode, stdout } = await bootFromTarget('TEST_DEV_SETTING=1\n', {
+    noEnvFile: false,
+    exported: {},
+  });
+  expect(exitCode).toBe(0);
+  expect(JSON.parse(stdout).dev).toBeNull();
 });

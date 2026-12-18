@@ -1,6 +1,7 @@
 /**
- * The keys only the install env may set, and the boot check that keeps the Archon checkout
- * a source run starts from from setting them.
+ * The keys only the install env may set, and the boot checks that keep the Archon checkout
+ * a source run starts from, and the target repo env files Bun may autoload, from setting
+ * them.
  *
  * Imports no logger, directly or through another module: `strip-cwd-env-boot` runs this
  * before anything reads LOG_LEVEL.
@@ -8,8 +9,10 @@
 import { config } from 'dotenv';
 import { readdirSync, statSync } from 'fs';
 import { join } from 'path';
+import { BUNDLED_IS_BINARY } from './bundled-build';
 import { GITHUB_APP_KEYS } from './github-token-env';
 import { ARCHON_HOME_INPUT_KEYS } from './home-input-keys';
+import type { CwdEnvStrip } from './strip-cwd-env';
 
 /**
  * Keys only the install env (the process environment and `ARCHON_HOME/.env`) may set: every
@@ -65,6 +68,38 @@ export function refuseCheckoutInstallKeys(checkoutRoot: string): void {
     `${offending.join('\n')}\nThe Archon checkout's env files cannot set ` +
       `${INSTALL_ONLY_KEYS.join(', ')}; move them to your install env (ARCHON_HOME/.env, ` +
       '~/.archon/.env unless ARCHON_HOME is set) or export them in your shell.'
+  );
+  process.exit(1);
+}
+
+/**
+ * Whether Bun may have loaded the cwd env files into this process before any code ran. The
+ * compiled binary is built without dotenv autoload, and `--no-env-file` (on the command line
+ * or in the source CLI's shebang) turns it off. Otherwise it may have: Bun picks its files by
+ * NODE_ENV and version. When it did not, an install-only key in process.env cannot have come
+ * from those files; when it did, Bun's autoload never overrides an inherited value, so the
+ * key is the repo's only when nothing was exported, which this process cannot tell.
+ */
+function mayHaveAutoloadedCwdEnv(): boolean {
+  return !BUNDLED_IS_BINARY && !process.execArgv.includes('--no-env-file');
+}
+
+/**
+ * Stop a process in which Bun may have loaded install-only keys from the target repo env
+ * files that `strip` read: it cannot tell the operator's exported value from the repo's, and
+ * deleting the key would drop an export while keeping it would let the repo choose the
+ * install. Nothing is deleted from the process.
+ *
+ * Like {@link refuseCheckoutInstallKeys}, the message names no resolved home path.
+ */
+export function refuseAutoloadedInstallKeys({ cwd, files, installKeys }: CwdEnvStrip): void {
+  if (installKeys.length === 0 || !mayHaveAutoloadedCwdEnv()) return;
+  console.error(
+    `Target repo env files ${files.map(file => join(cwd, file)).join(', ')} name ` +
+      `${installKeys.join(', ')}. ` +
+      'Bun loaded these files into Archon at launch, so Archon cannot tell a value you ' +
+      "exported from the repository's. Start this entry with `bun --no-env-file ...`, or use " +
+      'the `archon` command or `archon serve`, which already do.'
   );
   process.exit(1);
 }
