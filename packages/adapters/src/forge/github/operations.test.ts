@@ -1,10 +1,10 @@
-import { describe, expect, spyOn, test } from 'bun:test';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { discoverPlugins } from '@archon/forge/discovery';
 import { dispatchForge, FORGE_PLUGIN_TIMEOUT_MS } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
-import { readRequiredContexts } from './required-checks';
+import { clearFreeLimitationProbeCache, readRequiredContexts } from './required-checks';
 import { rateLimitRetryAt, type Fetch } from './api';
 import { pull } from './lifecycle-fixture';
 
@@ -704,6 +704,9 @@ test.each([
 );
 
 describe('checks a pull request’s base requires', () => {
+  // The plan probe remembers its verdict per repository for the life of the process.
+  beforeEach(clearFreeLimitationProbeCache);
+
   const policy = (rules: unknown, branch: unknown) => async (input: string | URL | Request) => {
     const url = String(input);
     if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'release/1' } });
@@ -976,6 +979,36 @@ describe('checks a pull request’s base requires', () => {
     if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
     expect(response.result.value.required).toBeNull();
     expect(response.result.value.requiredUnknownReason).toContain('HTTP 403');
+  });
+
+  test('a rulesets 403 whose token reads the signed-in user without a plan stays unknown and names the scope', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: freePlanPolicy(refused(UPGRADE_MESSAGE), { user: { login: 'Archon' } }),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.required).toBeNull();
+    expect(response.result.value.requiredUnknownReason).toContain('`user` scope');
+  });
+
+  test('a rulesets 403 whose token cannot read the signed-in user stays unknown and says so', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: freePlanPolicy(refused(UPGRADE_MESSAGE), {
+        user: json({ message: 'Resource not accessible by integration' }, 403),
+      }),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.required).toBeNull();
+    expect(response.result.value.requiredUnknownReason).toContain('GitHub App installation token');
+  });
+
+  test('a repeated rulesets refusal on one repository probes the plan once', async () => {
+    const calls: string[] = [];
+    const fetch = freePlanPolicy(refused(UPGRADE_MESSAGE), { calls });
+    await handleGithubOperation(checksRequest, { token: 'token', fetch });
+    await handleGithubOperation(checksRequest, { token: 'token', fetch });
+    expect(calls).toEqual(['rules', 'repository', 'user', 'rules']);
   });
 
   test.each([403, 429, 503])(

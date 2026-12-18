@@ -18,7 +18,7 @@ const repositoryPolicyProbeSchema = z.object({
 });
 const userPlanProbeSchema = z.object({
   login: z.string().min(1),
-  plan: z.object({ name: z.string().min(1) }),
+  plan: z.object({ name: z.string().min(1) }).optional(),
 });
 const branchSchema = z.object({
   protection: z
@@ -109,8 +109,9 @@ async function requiredContexts(
     githubPages(fetchImpl, token, `${root}/repos/${path}/rules/branches/${ref}`, value =>
       z.array(ruleSchema).parse(value)
     ).catch(async error => {
-      if (await rulesetsUnavailableOnFreePersonalRepo(fetchImpl, token, repo, error)) return [];
-      return abortSibling(error);
+      const verdict = await rulesetsUnavailableOnFreePersonalRepo(fetchImpl, token, repo, error);
+      if (verdict.unavailable) return [];
+      return abortSibling(verdict.reason === undefined ? error : new Error(verdict.reason));
     }),
     githubRequest(fetchImpl, token, `${root}/repos/${path}/branches/${ref}`)
       .then(value => branchSchema.parse(value))
@@ -131,19 +132,46 @@ async function requiredContexts(
 }
 
 /**
+ * What a rulesets refusal proves: the GitHub Free private-repository limitation, or why the
+ * probe could not prove it when it can say.
+ */
+type FreeLimitationVerdict = { unavailable: true } | { unavailable: false; reason?: string };
+
+/** The rulesets read was refused and the token cannot read the account plan at all. */
+const APP_TOKEN_REASON =
+  'the rulesets read was refused and this token cannot read the account plan (GET /user answers HTTP 403, as it does for a GitHub App installation token), so the required checks are unknown';
+
+/** The rulesets read was refused and the token reads the signed-in user without its plan. */
+const MISSING_SCOPE_REASON =
+  'the rulesets read was refused and this token cannot read the account plan: a classic token needs the `user` scope for it, so the required checks are unknown';
+
+/**
+ * The verdict per repository, for the life of the process: the same repository's rulesets
+ * read is refused on every wait, and each refusal costs two probe calls.
+ * shortcut: keyed by repository alone, so a second credential for one repository in one
+ * process reuses the first verdict; key by credential if that happens.
+ */
+const freeLimitationByRepository = new Map<string, FreeLimitationVerdict>();
+
+/** Forget every remembered verdict; the tests clear it between cases. */
+export function clearFreeLimitationProbeCache(): void {
+  freeLimitationByRepository.clear();
+}
+
+/**
  * Whether a rulesets refusal is the GitHub Free private-repository limitation. GitHub's
  * response message is not inspected: only a structured HTTP 403 authorization refusal
  * followed by a probe proving the repository is private and owned by the authenticated
  * GitHub Free user counts. A rate limit, an organization repository, a GitHub App token,
  * a public repository, a paid plan, or any failed probe proves nothing and keeps the
- * required set unknown.
+ * required set unknown; when the probe can say why, its reason is reported instead.
  */
 async function rulesetsUnavailableOnFreePersonalRepo(
   fetchImpl: Fetch,
   token: string,
   repo: RepoRef,
   error: unknown
-): Promise<boolean> {
+): Promise<FreeLimitationVerdict> {
   if (
     !(
       error instanceof GitHubError &&
@@ -151,22 +179,53 @@ async function rulesetsUnavailableOnFreePersonalRepo(
       error.detail.status === 403
     )
   )
-    return false;
+    return { unavailable: false };
+  const { root, path } = location(repo);
+  const key = `${root}/${path}`;
+  const remembered = freeLimitationByRepository.get(key);
+  if (remembered !== undefined) return remembered;
+  const verdict = await probeFreeLimitation(fetchImpl, token, root, path);
+  freeLimitationByRepository.set(key, verdict);
+  return verdict;
+}
+
+/** Probe the repository and the signed-in user for the Free limitation. */
+async function probeFreeLimitation(
+  fetchImpl: Fetch,
+  token: string,
+  root: string,
+  path: string
+): Promise<FreeLimitationVerdict> {
+  let repository: z.infer<typeof repositoryPolicyProbeSchema>;
   try {
-    const { root, path } = location(repo);
-    const repository = repositoryPolicyProbeSchema.parse(
+    repository = repositoryPolicyProbeSchema.parse(
       await githubRequest(fetchImpl, token, `${root}/repos/${path}`)
-    );
-    if (!repository.private || repository.owner.type !== 'User') return false;
-    const user = userPlanProbeSchema.parse(await githubRequest(fetchImpl, token, `${root}/user`));
-    return (
-      user.plan.name.toLowerCase() === 'free' &&
-      user.login.toLowerCase() === repository.owner.login.toLowerCase()
     );
   } catch {
     // A failed probe proves nothing; report the original rulesets refusal instead.
-    return false;
+    return { unavailable: false };
   }
+  if (!repository.private || repository.owner.type !== 'User') return { unavailable: false };
+  let body: unknown;
+  try {
+    body = await githubRequest(fetchImpl, token, `${root}/user`);
+  } catch (error) {
+    // An installation token cannot read the signed-in user at all.
+    if (
+      error instanceof GitHubError &&
+      error.detail.kind === 'authorization' &&
+      error.detail.status === 403
+    )
+      return { unavailable: false, reason: APP_TOKEN_REASON };
+    return { unavailable: false };
+  }
+  const user = userPlanProbeSchema.safeParse(body);
+  if (!user.success) return { unavailable: false };
+  if (user.data.plan === undefined) return { unavailable: false, reason: MISSING_SCOPE_REASON };
+  return user.data.plan.name.toLowerCase() === 'free' &&
+    user.data.login.toLowerCase() === repository.owner.login.toLowerCase()
+    ? { unavailable: true }
+    : { unavailable: false };
 }
 
 /**

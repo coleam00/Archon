@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import {
   createItemWaitObserver,
   loadWebhookSourcePlugins,
@@ -11,6 +11,7 @@ import { type CheckObservation, summarizeChecks } from '@archon/forge/operations
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { Fetch } from './api';
 import { handleGithubOperation } from './operations';
+import { clearFreeLimitationProbeCache } from './required-checks';
 import createGitHubWebhookSource from './source-plugin';
 import { githubWebhookSourceConfigSchema } from './source-config';
 import type {
@@ -623,6 +624,9 @@ describe('GitHub source plugin starting on a pull request head', () => {
 });
 
 describe('GitHub source plugin observing open waits', () => {
+  // The plan probe remembers its verdict per repository for the life of the process.
+  beforeEach(clearFreeLimitationProbeCache);
+
   /** A webhook's start as the observation of the wait on `item` makes it. */
   const observedFor = (start: ResourceStartBindingIntent, item: string) => ({
     ...start,
@@ -1233,6 +1237,9 @@ describe('GitHub source plugin observing open waits', () => {
 });
 
 describe('GitHub source plugin observing a wait about a branch', () => {
+  // The plan probe remembers its verdict per repository for the life of the process.
+  beforeEach(clearFreeLimitationProbeCache);
+
   const remote = 'https://github.com/owner/repo.git';
   const head = 'a'.repeat(40);
   const wait: ObservedItemWait = {
