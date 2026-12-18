@@ -1,8 +1,8 @@
 import { spellWorkflowChatCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { CommandResult, Conversation } from '../../types';
+import type { CommandReply, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
 import { WORKFLOW_COMMAND, WORKFLOW_SUBCOMMANDS, spellingsOf } from './workflow';
-import { REMOVED_CHAT_COMMANDS, REMOVED_WORKFLOW_SUBCOMMANDS } from './removed';
+import { REMOVED_CHAT_COMMANDS, REMOVED_WORKFLOW_SUBCOMMANDS, insteadIn } from './removed';
 
 /** How `/help` presents one top-level chat command. */
 export interface ChatCommandHelp {
@@ -18,12 +18,13 @@ export interface ChatCommandHelp {
  * command-handler.ts) and from `WORKFLOW_SUBCOMMANDS`, so help names every
  * command the router accepts and every `/workflow` subcommand. The run-control
  * list renders from the removed-command tables, so it names each CLI command a
- * removed chat command points to.
+ * removed chat command points to, with this conversation's id where one takes it.
  */
 export function helpCommand(
   surface: WorkflowCommandSurface,
-  commands: readonly ChatCommandHelp[]
-): CommandResult {
+  commands: readonly ChatCommandHelp[],
+  conversationId: string
+): CommandReply {
   const line = (spellings: readonly string[], summary: string): string =>
     `- ${spellings.map(spelling => `\`${spelling}\``).join(' or ')} — ${summary}`;
   const usage = ({ name, args }: ChatCommandHelp): string =>
@@ -37,7 +38,7 @@ export function helpCommand(
     ...WORKFLOW_SUBCOMMANDS.map(s => line(spellingsOf(surface, s), s.summary)),
   ];
   const runControlLines = [...REMOVED_WORKFLOW_SUBCOMMANDS, ...REMOVED_CHAT_COMMANDS]
-    .flatMap(removed => removed.instead)
+    .flatMap(removed => insteadIn(removed, conversationId))
     .map(command => `- \`${command}\``);
   return {
     success: true,
@@ -62,7 +63,7 @@ ${groupLines('projects').join('\n')}
 ${groupLines('session').join('\n')}
 
 **Run control**
-Chat does not operate runs or worktrees. Use the CLI, or the run's controls in the Web UI:
+Chat commands do not operate runs, worktrees or saved sessions. Use the CLI, or the run's controls in the Web UI:
 ${runControlLines.join('\n')}
 - \`archon workflow logs <run-id>\` and the rest of \`archon --help\`
 
@@ -74,7 +75,7 @@ ${runControlLines.join('\n')}
 }
 
 /** `/commands`: the commands registered for this conversation's project. */
-export async function listRegisteredCommands(conversation: Conversation): Promise<CommandResult> {
+export async function listRegisteredCommands(conversation: Conversation): Promise<CommandReply> {
   if (!conversation.codebase_id) {
     return { success: false, message: 'No codebase configured.' };
   }

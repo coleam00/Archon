@@ -1,45 +1,34 @@
 /**
  * The operator operations over HTTP: one route per entry of the core operator table, at the
- * entry's own HTTP address, each validating the operation's input schema, calling its `run`,
- * and answering with its result or its refusal. This module owns only the transport: the
- * status of each refusal kind, and the OpenAPI each entry's schemas describe.
+ * entry's own HTTP address, each resolving the caller, invoking the operation (which checks
+ * who may, then parses the input, then runs), and answering with its result or its refusal.
+ * This module owns only the transport: answering with each refusal kind's status
+ * (`REFUSAL_KIND_STATUS`), and the OpenAPI each entry's schemas describe.
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import {
   depsOf,
+  invokeOperation,
   operationNames,
-  parseOperationInput,
-  runOperation,
   type AnyOperation,
   type DepsOf,
   type OperationTable,
   type Refusal,
-  type RefusalKind,
   type RefusalSet,
   type TableDeps,
 } from '@archon/core/operations/operation';
 import { operatorOperations, type OperatorDeps } from '@archon/core/operations/operator-operations';
 import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
 import { resolveRunActor } from './api-request-auth';
-import { apiError, getLog, jsonError } from './api-route-kit';
+import {
+  apiError,
+  getLog,
+  jsonError,
+  REFUSAL_KIND_STATUS,
+  type RefusalStatus,
+} from './api-route-kit';
 import { errorSchema as errorResponseSchema } from './schemas/common.schemas';
-
-type RefusalStatus = 400 | 403 | 404 | 409 | 500;
-
-/**
- * The status of each refusal kind: 404 when nothing has what the input names, 403 when the
- * caller may not act, 409 when the state refuses the request, 400 when the request itself
- * does not fit, 500 when part of the work was done or could not be done. A caller who cannot
- * be looked up is not a refusal: 503.
- */
-const REFUSAL_KIND_STATUS = {
-  unknown: 404,
-  forbidden: 403,
-  conflict: 409,
-  invalid: 400,
-  failed: 500,
-} as const satisfies Record<RefusalKind, RefusalStatus>;
 
 /** The status a refusal of `operation` with `code` answers with. */
 function refusalStatus(operation: AnyOperation, code: string): RefusalStatus {
@@ -72,8 +61,14 @@ function registerOperation<Op extends AnyOperation>(
   // A query is a flat object of strings; an operation read by GET must take one.
   if (http.method === 'get' && !(input instanceof z.ZodObject))
     throw new Error(`Operation ${operation.name} is read by GET but takes no object`);
-  // Every operation refuses an input its schema does not match, before `run`.
-  const kinds = new Set([...refusals.codes, 'input_invalid'].map(code => refusals.set.kinds[code]));
+  // Every operation refuses an input its schema does not match, before `run`; the table
+  // refuses an `admin` entry's caller who may not, before that.
+  const codes = [
+    ...refusals.codes,
+    'input_invalid',
+    ...(operation.permission === 'admin' ? ['not_permitted'] : []),
+  ];
+  const kinds = new Set(codes.map(code => refusals.set.kinds[code]));
   const errorSchema = refusalErrorSchema(refusals.set);
   const refused = Object.fromEntries(
     [...kinds].map(kind => [
@@ -112,7 +107,9 @@ function registerOperation<Op extends AnyOperation>(
       ...(http.method === 'post' ? { 415: jsonError('The body is not a JSON document') } : {}),
       500: serverError,
       // Only an operation that checks the caller's permission needs to look them up.
-      ...(kinds.has('forbidden') ? { 503: jsonError('The caller could not be looked up') } : {}),
+      ...(operation.permission === 'anyone'
+        ? {}
+        : { 503: jsonError('The caller could not be looked up') }),
     },
   });
   const refuse = (c: Context, refusal: Refusal): Response =>
@@ -135,11 +132,9 @@ function registerOperation<Op extends AnyOperation>(
     }
     // An input the schema refuses is the operation's `input_invalid` refusal, as on every
     // surface, not the API's generic validation error.
-    const parsed = parseOperationInput<Op['input']>(operation, raw);
-    if (!parsed.ok) return refuse(c, parsed.refusal);
     try {
       const actor = await resolveRunActor(c);
-      const outcome = await runOperation(operation, deps, parsed.input, actor, 'api');
+      const outcome = await invokeOperation(operation, deps, raw, actor, 'api');
       if (outcome.ok) return c.json(outcome.result, 200);
       return refuse(c, outcome.refusal);
     } catch (error) {

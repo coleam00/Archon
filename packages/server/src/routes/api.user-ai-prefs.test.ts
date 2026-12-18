@@ -1,4 +1,5 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, DroppedUserAiPrefs } from '@archon/core';
 import type { StoredAiPrefProblem } from '@archon/core/schemas/stored-ai-pref-problem';
@@ -34,6 +35,8 @@ mock.module('../auth', () => ({
   getSignupMode: () => 'disabled',
   isApiGateEnabled: () => false,
   installHasDistinctUsers: () => false,
+  getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
+  verifyMcpAccessToken: async () => null,
 }));
 
 // --- Identity resolution (X-Archon-User → user) ---
@@ -123,15 +126,15 @@ mock.module('@archon/core', () => ({
   cloneRepository: mock(async () => ({ codebaseId: 'x', alreadyExisted: false })),
   registerRepository: mock(async () => ({ codebaseId: 'x', alreadyExisted: false })),
   ConversationNotFoundError: class ConversationNotFoundError extends Error {},
-  generateTitleForUser: mock(async () => {}),
+  generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   isPerUserGitHubEnabled: () => false,
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   createLogger: noopLogger,
   persistProviderApiKey: mock(async () => ({})),
   InvalidProviderKeyError: class InvalidProviderKeyError extends Error {},
-  listUserProviderKeys: mock(async () => []),
-  deleteUserProviderKey: mock(async () => {}),
+  removeCredential: mock(async () => false),
+  installCredentialKinds: mock(async () => []),
   listConnectableVendors: () => ['anthropic'],
   buildAgentCredentialMatrix: () => [],
   normalizeCredentialVendor: (id: string) => id,
@@ -164,8 +167,8 @@ mock.module('@archon/paths', () => ({
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
-  getArchonHome: () => '/tmp/.archon',
+  getArchonWorkspacesPath,
+  getArchonHome,
 }));
 
 mockAllWorkflowModules();
@@ -179,7 +182,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   listConversations: mock(async () => []),
   findConversationByPlatformId: mock(async () => null),

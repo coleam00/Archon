@@ -22,8 +22,6 @@ import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
-import { itemRulingSchema } from '@archon/workflows/schemas/item-ruling';
-import { itemEndBlockerSchema, itemEndSchema } from '@archon/workflows/schemas/item-end';
 import {
   attentionWatchLevelSchema,
   classifiedAttentionStreamLineSchema,
@@ -34,8 +32,6 @@ import {
 } from '@archon/workflows/schemas/workflow';
 import {
   createRunAttentionSchema,
-  declaredAnswererNameSchema,
-  itemKeySchema,
   workflowRunSchema as engineWorkflowRunSchema,
   workflowRunOutcomeSchema as engineWorkflowRunOutcomeSchema,
   workflowRunStatusSchema as engineWorkflowRunStatusSchema,
@@ -125,12 +121,12 @@ const ownerObservationSchema = runOwnerObservationSchema.nullable().openapi({
 
 const suppliedInputsFieldSchema = z.record(z.string(), z.string()).openapi({
   description:
-    "The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it.",
+    "The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it.",
 });
 
 const eventWaitRefFieldSchema = z.string().nullable().openapi({
   description:
-    'The ref of the event wait the run is paused at: what `POST /api/waits/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row.',
+    'The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row.',
 });
 
 const operatorPauseFieldSchema = operatorPauseSchema.nullable().openapi({
@@ -310,39 +306,6 @@ export const providerEventsResponseSchema = z
   .object({ events: z.array(providerEventRecordSchema) })
   .openapi('ProviderEventsResponse');
 
-/** Generic workflow run action response (resume, signal, end-turn). */
-export const workflowRunActionResponseSchema = z
-  .object({ success: z.boolean(), message: z.string() })
-  .openapi('WorkflowRunActionResponse');
-
-/** DELETE /api/workflows/:name/node-sessions path params. */
-export const resetWorkflowNodeSessionsParamsSchema = z
-  .object({ name: z.string().min(1) })
-  .openapi('ResetWorkflowNodeSessionsParams');
-
-/**
- * DELETE /api/workflows/:name/node-sessions query params.
- *
- * `scope` and `node` narrow the deletion. Omitting `scope` wipes every scope for the
- * workflow — a destructive cross-scope reset that requires `confirm=all-scopes`
- * (mirrors the CLI's `--yes` guard) so it can't happen by an accidentally-dropped param.
- */
-export const resetWorkflowNodeSessionsQuerySchema = z
-  .object({
-    scope: z.string().optional(),
-    node: z.string().optional(),
-    confirm: z.enum(['all-scopes']).optional(),
-  })
-  .openapi('ResetWorkflowNodeSessionsQuery');
-
-/** DELETE /api/workflows/:name/node-sessions response. */
-export const resetWorkflowNodeSessionsResponseSchema = z
-  .object({
-    success: z.boolean(),
-    deleted: z.number().int().nonnegative(),
-  })
-  .openapi('ResetWorkflowNodeSessionsResponse');
-
 export const runProgressSchema = engineRunProgressSchema.meta({
   id: 'RunProgress',
   description:
@@ -433,7 +396,7 @@ export const attentionQueueCountsResponseSchema = z
 
 /**
  * GET /api/items query. `project` names the project as the attention queue's `project`
- * does: a codebase id, a codebase name, or a project key. `key` is a query parameter
+ * does: a project id, a project name or a project key. `key` is a query parameter
  * rather than a path segment because an item key is free text and may hold `/`.
  */
 export const itemReadQuerySchema = z.object({
@@ -476,47 +439,6 @@ export const itemWindowQuerySchema = z.object({
       'true answers every item of the window in one answer, with next null. With states or pack, each page places every item of the window again, so a reader that wants them all reads them this way to place each once. Not with after or limit.',
   }),
 });
-
-/** POST /api/items/rulings body: the item, by project and key, and the ruling's text. */
-export const recordItemRulingBodySchema = z
-  .object({
-    project: z.string().min(1),
-    key: itemKeySchema,
-    text: z.string().refine(text => text.trim() !== '', 'A ruling needs text'),
-    /** The name the operator declares for itself; ignored for an identified user. */
-    as: declaredAnswererNameSchema.optional(),
-  })
-  .openapi('RecordItemRulingBody');
-
-/**
- * POST /api/items/rulings/{rulingId}/withdraw body. With `project`, a ruling on another
- * project's item is refused; without it the id alone names the ruling.
- */
-export const withdrawItemRulingBodySchema = z
-  .object({ project: z.string().min(1).optional(), as: declaredAnswererNameSchema.optional() })
-  .openapi('WithdrawItemRulingBody');
-
-/** A ruling as recorded on its item, withdrawn or not. */
-export const itemRulingResponseSchema = itemRulingSchema.meta({ id: 'ItemRuling' });
-
-/** POST /api/items/ends body: the item, by project and key, and why nothing more will happen on it. */
-export const recordItemEndBodySchema = z
-  .object({
-    project: z.string().min(1),
-    key: itemKeySchema,
-    reason: z.string().refine(reason => reason.trim() !== '', 'An end needs a reason'),
-    /** The name the operator declares for itself, required for it; ignored for an identified user. */
-    as: declaredAnswererNameSchema.optional(),
-  })
-  .openapi('RecordItemEndBody');
-
-/** An end as recorded on its item. */
-export const itemEndResponseSchema = itemEndSchema.meta({ id: 'ItemEnd' });
-
-/** POST /api/items/ends 409: what on the item is still active or waiting. */
-export const itemEndRefusedResponseSchema = z
-  .object({ error: z.string(), blocker: itemEndBlockerSchema })
-  .openapi('ItemEndRefused');
 
 /** A single artifact file listed by GET /api/runs/:runId/artifacts. */
 export const artifactFileSchema = z

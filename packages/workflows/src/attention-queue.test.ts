@@ -243,6 +243,7 @@ describe('a usage-limit wait', () => {
         getCodebase: async () => null,
         getItem: async () => null,
         getItemPriority: async () => null,
+        listAttentionClaims: async () => new Map(),
         listEventsForRuns: async () => new Map([['limited', events]]),
       },
       branchOf: async () => null,
@@ -312,6 +313,7 @@ describe('owner observations', () => {
         getCodebase: async () => null,
         getItem: async () => null,
         getItemPriority: async () => null,
+        listAttentionClaims: async () => new Map(),
         listEventsForRuns: async () => new Map(),
       },
       branchOf: async () => null,
@@ -390,6 +392,7 @@ describe('a continuation a host gave up on', () => {
       getCodebase: async () => null,
       getItem: async () => null,
       getItemPriority: async () => null,
+      listAttentionClaims: async () => new Map(),
       listEventsForRuns: async () => new Map(),
     },
     branchOf: async () => null,
@@ -430,7 +433,7 @@ describe('a continuation a host gave up on', () => {
     expect(await goneDetail(null)).toContain('archon workflow abandon --run parked');
     const child = await goneDetail('parent-run');
     expect(child).toContain('archon workflow abandon --run parent-run');
-    expect(child).not.toContain('--supersedes parked');
+    expect(child).not.toContain('restart --run parked');
   });
 
   test('a run with nothing left to wait for reads the same in the list and on its own', async () => {

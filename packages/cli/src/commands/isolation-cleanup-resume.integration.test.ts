@@ -31,7 +31,9 @@ mock.module('@archon/core/db/isolation-environments', () => ({
 }));
 
 const { captureCommand, captureWorkflowCommand } = await import('../test-support/command');
-const { workflowRunCommand } = await import('./workflow-run-owned');
+const { route, runRoute } = await import('../test-support/cli-route');
+const { settle } = await import('../test-support/in-process-executor');
+const { registerLocalProject } = await import('@archon/core/handlers/register-local-project');
 const { sweepStaleCleanup } = await import('@archon/core/operations/isolation-operations');
 type StaleSweep = Awaited<ReturnType<typeof sweepStaleCleanup>>;
 const { resumeWorkflowRun } = await import('@archon/core/db/workflows');
@@ -65,7 +67,26 @@ function fixture(): { repo: string; home: string } {
   return { repo, home };
 }
 
-/** Backdate the run, its environment and its conversation past the stale window. */
+/** Start the failing workflow on `branch` and run it to its end, in this process. */
+async function failOnBranch(home: string, repo: string, branch: string): Promise<void> {
+  const added = await captureWorkflowCommand(home, async host => {
+    const registered = await registerLocalProject(host.records.codebases, {
+      path: repo,
+      name: 'cleanup',
+    });
+    if (registered.status !== 'registered') throw new Error('project add refused');
+  });
+  if (added.status !== 0) throw new Error(added.output);
+  const env = { ARCHON_HOME: home, DATABASE_URL: '', WORKFLOW_ID: '' };
+  const start = await runRoute(env, repo, route.run, [
+    ...['workflow', 'run', '--workflow', 'fail', '--project', 'cleanup'],
+    ...['--branch', branch, '--no-follow'],
+  ]);
+  if (start.exitCode !== 0) throw new Error(start.stderr);
+  await settle(env, repo);
+}
+
+/** Backdate the run, its environment and any conversation past the stale window. */
 function ageEverything(home: string): { runId: string; workingPath: string } {
   const db = new Database(join(home, 'archon.db'));
   try {
@@ -123,9 +144,7 @@ async function staleSweep(home: string): Promise<StaleSweep> {
 
 test('a stale checkout with uncommitted edits is skipped', async () => {
   const { repo, home } = fixture();
-  await captureWorkflowCommand(home, host =>
-    workflowRunCommand(host, repo, 'fail', '', { branchName: 'edited-branch' })
-  );
+  await failOnBranch(home, repo, 'edited-branch');
   const { workingPath } = ageEverything(home);
   const edited = join(workingPath, '.archon', 'config.yaml');
   writeFileSync(edited, 'edited\n');
@@ -143,9 +162,7 @@ test('a stale checkout with uncommitted edits is skipped', async () => {
 
 test('a failed run resumed after the stale read and before the claim keeps its checkout', async () => {
   const { repo, home } = fixture();
-  await captureWorkflowCommand(home, host =>
-    workflowRunCommand(host, repo, 'fail', '', { branchName: 'resume-branch' })
-  );
+  await failOnBranch(home, repo, 'resume-branch');
   const { runId, workingPath } = ageEverything(home);
   expect(existsSync(workingPath)).toBe(true);
 

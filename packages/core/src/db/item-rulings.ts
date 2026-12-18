@@ -5,15 +5,15 @@
  */
 import {
   ItemRulingNotFoundError,
-  ItemRulingOutsideProjectError,
   ItemRulingWithdrawnError,
   itemRulingSchema,
   type ItemRuling,
   type ItemRulingRead,
+  type ItemRulingWritten,
 } from '@archon/workflows/schemas/item-ruling';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import { getDatabase, pool } from './connection';
-import { actColumns, actRead, type ActColumns } from './item-act';
+import { ACT_COLUMNS, actColumns, actRead, type ActColumns } from './item-act';
 import { ensureItemInProject } from './items';
 import type { TransactionQuery } from './resource-slots';
 import { getLog } from './workflow-run-shared';
@@ -24,6 +24,7 @@ interface RulingRow extends ActColumns {
   w_id: string | null;
   w_by_declared: string | null;
   w_by_user_id: string | null;
+  w_by_proof: string | null;
   w_via: string | null;
   w_from_run_id: string | null;
   w_from_node_path: string | null;
@@ -42,6 +43,7 @@ function rulingRead(row: RulingRow): ItemRulingRead {
         : actRead({
             by_declared: row.w_by_declared,
             by_user_id: row.w_by_user_id,
+            by_proof: row.w_by_proof,
             // NOT NULL in the schema; a missing value fails the parse below.
             via: row.w_via ?? '',
             from_run_id: row.w_from_run_id,
@@ -56,7 +58,7 @@ function rulingRead(row: RulingRow): ItemRulingRead {
 }
 
 const RULINGS_SELECT = `SELECT r.*, w.id AS w_id, w.by_declared AS w_by_declared,
-    w.by_user_id AS w_by_user_id, w.via AS w_via, w.from_run_id AS w_from_run_id,
+    w.by_user_id AS w_by_user_id, w.by_proof AS w_by_proof, w.via AS w_via, w.from_run_id AS w_from_run_id,
     w.from_node_path AS w_from_node_path, w.created_at AS w_created_at
   FROM remote_agent_item_rulings r
   LEFT JOIN remote_agent_item_rulings w ON w.withdraws = r.id
@@ -86,47 +88,54 @@ async function readRuling(query: TransactionQuery, rulingId: string): Promise<It
   return read;
 }
 
-const INSERT_COLUMNS =
-  'item_id, withdraws, text, by_declared, by_user_id, via, from_run_id, from_node_path, created_at';
+const INSERT_COLUMNS = `item_id, withdraws, text, ${ACT_COLUMNS}`;
 
 export async function recordItemRuling(
   input: { projectKey: string; key: string; text: string } & ItemAct
-): Promise<ItemRuling> {
+): Promise<ItemRulingWritten> {
   if (input.text.trim() === '') throw new Error('A ruling needs text.');
   return getDatabase().withTransaction(async query => {
     const itemId = await ensureItemInProject(query, input.projectKey, input.key);
     const inserted = await query<{ id: string }>(
       `INSERT INTO remote_agent_item_rulings (${INSERT_COLUMNS})
-       VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+       VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
       [itemId, input.text, ...actColumns(input)]
     );
     const id = inserted.rows[0]?.id;
     if (id === undefined) throw new Error('The ruling was not written');
-    return readRuling(query, id);
+    return {
+      ruling: await readRuling(query, id),
+      item: { id: itemId, projectKey: input.projectKey, key: input.key },
+    };
   });
 }
 
-/** With `projectKey`, a ruling on an item of another project is refused and not withdrawn. */
 export async function withdrawItemRuling(
-  input: { rulingId: string; projectKey?: string } & ItemAct
-): Promise<ItemRuling> {
+  input: { rulingId: string } & ItemAct
+): Promise<ItemRulingWritten> {
   return getDatabase().withTransaction(async query => {
-    const found = await query<{ item_id: string; withdraws: string | null; project_key: string }>(
-      `SELECT r.item_id, r.withdraws, i.project_key FROM remote_agent_item_rulings r
+    const found = await query<{
+      item_id: string;
+      withdraws: string | null;
+      project_key: string;
+      key: string;
+    }>(
+      `SELECT r.item_id, r.withdraws, i.project_key, i.key FROM remote_agent_item_rulings r
        JOIN remote_agent_items i ON i.id = r.item_id WHERE r.id = $1`,
       [input.rulingId]
     );
     const ruling = found.rows[0];
     if (!ruling || ruling.withdraws !== null) throw new ItemRulingNotFoundError(input.rulingId);
-    if (input.projectKey !== undefined && ruling.project_key !== input.projectKey)
-      throw new ItemRulingOutsideProjectError(input.rulingId, input.projectKey);
     // UNIQUE(withdraws) decides a race between two withdrawals: the loser inserts nothing.
     const inserted = await query(
       `INSERT INTO remote_agent_item_rulings (${INSERT_COLUMNS})
-       VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8) ON CONFLICT (withdraws) DO NOTHING`,
+       VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (withdraws) DO NOTHING`,
       [ruling.item_id, input.rulingId, ...actColumns(input)]
     );
     if (inserted.rowCount === 0) throw new ItemRulingWithdrawnError(input.rulingId);
-    return readRuling(query, input.rulingId);
+    return {
+      ruling: await readRuling(query, input.rulingId),
+      item: { id: ruling.item_id, projectKey: ruling.project_key, key: ruling.key },
+    };
   });
 }

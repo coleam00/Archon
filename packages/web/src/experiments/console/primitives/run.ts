@@ -360,11 +360,11 @@ export interface ListRunsOptions {
 type AttentionResponse = components['schemas']['RunsNeedingAttentionResponse'];
 type AttentionQueueItem = components['schemas']['AttentionQueueItem'];
 
-/** An ask a completed run left on its item: an attention item no run holds. */
-export type ItemAsk = Extract<AttentionQueueItem, { kind: 'attention' }> & { run?: undefined };
+/** An ask a completed run left on its item: an ask no run holds. */
+export type ItemAsk = Extract<AttentionQueueItem, { kind: 'ask' }> & { run?: undefined };
 
 export function isItemAsk(item: AttentionQueueItem): item is ItemAsk {
-  return item.kind === 'attention' && item.run === undefined;
+  return item.kind === 'ask' && item.run === undefined;
 }
 
 /**
@@ -458,12 +458,10 @@ type RunFailedItem = Extract<AttentionQueueItem, { kind: 'run_failed' }>;
  * stopped no item, a refused or lost start, an overdue wait, an unreadable queued start, or due continuations no waker resumes. No
  * answer form fits it.
  */
-type EntryItem =
-  | Exclude<AttentionQueueItem, { run: unknown } | { kind: 'attention' }>
-  | StalledItem;
+type EntryItem = Exclude<AttentionQueueItem, { run: unknown } | { kind: 'ask' }> | StalledItem;
 
 function isEntryItem(item: AttentionQueueItem): item is EntryItem {
-  return item.kind === 'stalled' || (item.kind !== 'attention' && !('run' in item));
+  return item.kind === 'stalled' || (item.kind !== 'ask' && !('run' in item));
 }
 
 interface EntryFacts {
@@ -481,30 +479,55 @@ export interface StalledEntry extends EntryFacts {
 
 /** Any other entry: its card draws what `archon workflow attention` prints under the heading. */
 export interface TextEntry extends EntryFacts {
-  kind: Exclude<EntryItem['kind'], 'stalled' | 'stopped' | 'run_failed'>;
+  kind: Exclude<EntryItem['kind'], 'stalled' | 'stopped' | 'run_failed' | 'refused_start'>;
   /** The server's own text, next step included. */
   lines: string[];
 }
 
-/** A stopped item: its card draws the server's text and links the run that stopped it. */
+/**
+ * A stopped item: its card draws the server's text, links the run that stopped it, and offers
+ * its restart where the text does (`restartable`).
+ */
 export interface StoppedEntry extends EntryFacts {
   kind: 'stopped';
   lines: string[];
   stoppedIn: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'>;
+  /**
+   * The stop offers restarting its run (`restartable` on the item): it failed with a known
+   * outcome, or a restart of it was refused. Its text names `archon workflow restart` then.
+   */
+  restartable: boolean;
 }
 
 /**
  * A failed run that stopped no item, one that observes its item or one on no item: its card
- * draws the server's text, links the run and offers resume and abandon.
+ * draws the server's text, links the run and offers resume, restart from its record and
+ * abandon, as the entry allows.
  */
 export interface RunFailedEntry extends EntryFacts {
   kind: 'run_failed';
   lines: string[];
   failedIn: RunFailedItem['failedIn'];
   resumable: RunFailedItem['resumable'];
+  restart: RunFailedItem['restart'];
 }
 
-export type AttentionEntry = StalledEntry | StoppedEntry | RunFailedEntry | TextEntry;
+/**
+ * A refused start: its card draws the server's text, and offers the restart again when the
+ * start was the restart of a run (`restartOf`).
+ */
+export interface RefusedStartEntry extends EntryFacts {
+  kind: 'refused_start';
+  lines: string[];
+  restartOf: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'> | undefined;
+}
+
+export type AttentionEntry =
+  | StalledEntry
+  | StoppedEntry
+  | RunFailedEntry
+  | RefusedStartEntry
+  | TextEntry;
 
 export interface RunsAttention {
   runs: Run[];
@@ -541,11 +564,30 @@ export function toAttentionEntries(
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);
     if (item.kind === 'stopped') {
       const { runId, workflow } = item.stoppedIn;
-      return { ...entry, kind: item.kind, lines: text, stoppedIn: { runId, workflow } };
+      return {
+        ...entry,
+        kind: item.kind,
+        lines: text,
+        stoppedIn: { runId, workflow },
+        restartable: item.restartable === true,
+      };
     }
     if (item.kind === 'run_failed') {
-      const { failedIn, resumable } = item;
-      return { ...entry, kind: item.kind, lines: text, failedIn, resumable };
+      const { failedIn, resumable, restart } = item;
+      return { ...entry, kind: item.kind, lines: text, failedIn, resumable, restart };
+    }
+    if (item.kind === 'refused_start') {
+      const { restartOf, workflow } = item.start;
+      return {
+        ...entry,
+        kind: item.kind,
+        lines: text,
+        // The workflow names the run only in the confirmations restart never asks for.
+        restartOf:
+          restartOf === undefined
+            ? undefined
+            : { runId: restartOf, workflow: workflow ?? 'its workflow' },
+      };
     }
     return { ...entry, kind: item.kind, lines: text };
   });

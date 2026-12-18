@@ -54,18 +54,17 @@ nodes:
 
 When execution reaches `review`, the run pauses and the question is sent to the
 conversation that started it. The pause is durable: it waits in the attention
-queue until it is answered, whether the run started in the foreground, with
-`--detach`, from the web console, or from a trigger. If the notice cannot be
+queue until it is answered, whether the CLI followed the run, it started with
+`--no-follow`, from the web console, or from a trigger. If the notice cannot be
 delivered, the run still waits; the failed delivery is logged and recorded on
 the run as a `pause_notice_undelivered` event. When web push is configured, the
 owner of a run on a chat platform is then notified by push instead, once per pause.
 
 `reject` is an answer like any other and never cancels the run by itself. The
 `stop` node is what ends it; leave it out when a rejection should continue
-somewhere else. A run ended by its `stop` node is not a failure. When a
-foreground `archon workflow run` reaches it, it prints
-`Ended by the workflow at node 'stop': The plan was rejected.` and exits 0; the
-Web UI labels the run `Ended by the workflow`.
+somewhere else. A run ended by its `stop` node is recorded `cancelled`, but it is
+not a failure: the Web UI labels the run `Ended by the workflow`. A followed
+`archon workflow run` exits 1 for it, as for any cancelled run.
 
 ## Forms
 
@@ -111,7 +110,7 @@ surface and the run stays paused.
   ```
 
 - **Chat**: say what you want in the conversation. The chat agent reads the
-  open question and your full message, and answers through its `attention` tool
+  open question and your full message, and answers through its `attentionAnswer` tool
   only when your message clearly is one. A continuation host (the server, or
   `archon workflow wake`) then continues the run. Slack's decision buttons answer
   by the same ref. A question or an
@@ -191,8 +190,10 @@ Two pauses are created by the engine, not authored:
   to the live folder and `discard` drops it. See
   [Container isolation](/guides/container-isolation/).
 - **A parent blocked on a `workflow:` child**: the child run pauses with its own
-  question. Answer the child by its run id; answering the parent is refused with
-  a redirect to the child, and the parent continues when the child finishes.
+  question. Answer the child by its own ref (`archon workflow answer --ref <ref>`,
+  with the ref `archon workflow attention` lists for the child); answering the
+  parent is refused with a redirect to the child, and the parent continues when
+  the child finishes.
 
 ## The removed approval gate
 
@@ -263,6 +264,6 @@ wait:
 
 ### Dry runs and fixtures
 
-`archon workflow run --dry-run` pauses the simulation at an attention wait, unless
+`archon workflow dry-run` pauses the simulation at an attention wait, unless
 the stubs give the wait node a value: that stub stands in for the answer and must
 match the form's output, for example `review: { decision: approve, text: "" }`.

@@ -3,7 +3,7 @@ import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { smallGraph } from '../factory/__fixtures__/small-pack';
 import { installDom } from '../factory/test-dom.test-helpers';
-import type { ListCapacityResponse, SetCapacityResponse } from '../skills/capacity';
+import type { CapacityListResult, CapacitySetResult } from '../skills/capacity';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 import { capacitySetLines, PackSetupPage } from './PackSetupPage';
@@ -12,13 +12,13 @@ const { dom, mount, settle } = await installDom();
 
 const holder = { runId: 'run-1', workflowName: 'check' };
 const waiting = { requestId: 'run-2', hostId: 'host', workflowName: 'check' };
-/** What `GET /api/capacity` answers now. */
-let listed: ListCapacityResponse;
+/** What `GET /api/capacity/list` answers now. */
+let listed: CapacityListResult;
 /** What `POST /api/capacity/set` answers. */
 let answer: () => Response;
 let posted: unknown[];
 let capacityReads: number;
-/** When set, `GET /api/capacity` answers only once it resolves. */
+/** When set, `GET /api/capacity/list` answers only once it resolves. */
 let capacityLoaded: Promise<void> | null;
 
 beforeEach(() => {
@@ -46,7 +46,7 @@ beforeEach(() => {
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const path = String(input);
-      if (path === '/api/capacity') {
+      if (path === '/api/capacity/list') {
         capacityReads += 1;
         await capacityLoaded;
         return Response.json(listed);
@@ -123,7 +123,8 @@ test('Set writes the limit through the capacity operation, says what it did, and
         holders: [holder, { runId: 'run-2', workflowName: 'check' }],
         queued: [],
       },
-    } satisfies SetCapacityResponse);
+      undrainedHosts: [],
+    } satisfies CapacitySetResult);
   const { container, unmount } = await page();
   const reads = capacityReads;
   listed = {
@@ -208,11 +209,12 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
         { requestId: 's', hostId: 'server-host', workflowName: 'check' },
       ],
     },
+    undrainedHosts: ['other-host'],
   });
   expect(lines[0]).toBe('Saved: checks runs 4 at once.');
   expect(lines[1]).toContain('Draining host server-host failed: the queue did not read');
   expect(lines[1]).toContain('archon trigger drain --host server-host');
-  // The failed host's starts wait on its retry, not on "that host's own drain".
+  // The line names the operation's `undrainedHosts`; the failed host's retry line covers it.
   expect(lines[2]).toBe("Starts queued for host(s) other-host wait for that host's own drain.");
   expect(lines).toHaveLength(3);
 });

@@ -26,13 +26,13 @@ import {
   pruneScheduledBackups,
   takeBackup,
   type BackupHomeResult,
-  type HomeBackupDeps,
   type ListBackupsResult,
 } from './home-backup';
-import { invokeOperation } from './operation';
+import type { HomeBackupDeps } from './home-backup-install';
+import { invokeOperation, type PermissionDeps } from './operation';
 import type { RunActor } from './run-authorization';
 
-const { backup, listBackups } = homeBackupOperationEntries;
+const { backupCreate: backup, backupList: listBackups } = homeBackupOperationEntries;
 const track = trackTempRoots();
 const scratch = async (prefix: string): Promise<string> =>
   track(await mkdtemp(join(tmpdir(), `archon-home-backup-${prefix}-`)));
@@ -52,12 +52,15 @@ const saved = Object.fromEntries(SAVED_ENV.map(key => [key, process.env[key]]));
 let home: string;
 let tick = 0;
 
-function deps(storeKind: 'sqlite' | 'postgresql' | 'files' = 'sqlite'): HomeBackupDeps {
+// The operator, who every call here acts as, is let through with no role read.
+function deps(
+  storeKind: 'sqlite' | 'postgresql' | 'files' = 'sqlite'
+): HomeBackupDeps & PermissionDeps {
   return {
+    roleOf: async () => undefined,
     install: {
       engineVersion: '9.9.9',
       storeKind: async () => storeKind,
-      getUserRole: async userId => (userId === 'admin' ? 'admin' : 'member'),
       // One second apart, so two backups into one directory never share a name.
       now: () => new Date(Date.UTC(2026, 11, 11) + 1000 * tick++),
     },
@@ -386,7 +389,7 @@ describe('backup', () => {
         refusal: { code: 'destination_inside_home' },
       });
     expect(existsSync(join(home, 'backups'))).toBe(false);
-    expect(await run({ to: join(home, 'backups'), 'inside-home': true })).toMatchObject({
+    expect(await run({ to: join(home, 'backups'), insideHome: true })).toMatchObject({
       ok: true,
     });
   });
@@ -394,7 +397,7 @@ describe('backup', () => {
   test('refuses a destination inside an entry it copies, even inside the home on purpose', async () => {
     openStore().close();
     const to = join(home, 'bindings', 'backups');
-    expect(await run({ to, 'inside-home': true })).toMatchObject({
+    expect(await run({ to, insideHome: true })).toMatchObject({
       ok: false,
       refusal: { code: 'destination_inside_home' },
     });
@@ -544,29 +547,9 @@ describe('backup', () => {
     });
     expect(await readdir(failed)).toEqual([]);
   });
-
-  test('only the operator or an admin may back up or list', async () => {
-    openStore().close();
-    const to = await scratch('dest');
-    for (const actor of [
-      { kind: 'unidentified' },
-      { kind: 'user', userId: 'member' },
-    ] as RunActor[]) {
-      expect(await run({ to }, actor)).toMatchObject({
-        ok: false,
-        refusal: { code: 'not_permitted' },
-      });
-      expect(await list(to, actor)).toMatchObject({
-        ok: false,
-        refusal: { code: 'not_permitted' },
-      });
-    }
-    expect(await readdir(to)).toEqual([]);
-    expect(await run({ to }, { kind: 'user', userId: 'admin' })).toMatchObject({ ok: true });
-  });
 });
 
-describe('listBackups', () => {
+describe('backupList', () => {
   test('reports each backup from its manifest, each item present or missing, and names a manifest that does not read', async () => {
     openStore().close();
     const to = await scratch('dest');
@@ -729,7 +712,7 @@ describe('scheduled backups', () => {
     expect(backupTargetRefusal('sqlite', { to: join(home, 'backups') })).toMatchObject({
       refusal: { code: 'destination_inside_home' },
     });
-    expect(backupTargetRefusal('sqlite', { to: join(home, 'backups'), 'inside-home': true })).toBe(
+    expect(backupTargetRefusal('sqlite', { to: join(home, 'backups'), insideHome: true })).toBe(
       undefined
     );
     expect(backupTargetRefusal('sqlite', { to: outside })).toBe(undefined);

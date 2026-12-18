@@ -105,21 +105,21 @@ the commands to set one; walk the user through it only when they ask to change m
 
 ## Inputs
 
-Launch from the repository's checkout, detached. Every queue works on the repository
-the forge plugin resolves the checkout's remote to: its only remote, or `origin`. In a
+Launch in the repository's registered project, with `--no-follow`. Every queue works on the repository
+the forge plugin resolves the project checkout's remote to: its only remote, or `origin`. In a
 checkout whose `origin` is a fork, or that has several remotes and no `origin`, pass
 `--input repo_host=github.com --input repo_path=<owner>/<repo>`. A binding always
 passes both.
 
 ```bash
-archon workflow run archon-intake --input number=<issue> --detach
-archon workflow run archon-build-queue --input number=<issue> --item issue-<issue> --detach
-archon workflow run archon-merge-queue --item issue-<issue> --detach
-archon workflow run archon-discoveries --detach
+archon workflow run --workflow archon-intake --project <project> --input number=<issue> --no-follow
+archon workflow run --workflow archon-build-queue --project <project> --input number=<issue> --item issue-<issue> --no-follow
+archon workflow run --workflow archon-merge-queue --project <project> --item issue-<issue> --no-follow
+archon workflow run --workflow archon-discoveries --project <project> --no-follow
 ```
 
 `archon-build-pick` starts builds through the build-queue binding file, so it needs that
-file: `archon workflow run archon-build-pick --input build_queue_binding=<file> --detach`
+file: `archon workflow run --workflow archon-build-pick --project <project> --input build_queue_binding=<file> --no-follow`
 starts one build per waiting issue. Given a message, such as `"build the retry fix from
 #123"`, an agent resolves it to one issue to start, a choice between issues (an attention
 item labelled `kind: pick`), a work order for several issues, or new work it files and
@@ -157,8 +157,8 @@ triaged. To re-triage one, add the `archon-triage` label on the forge and launch
 label event, naming who added it:
 
 ```bash
-archon workflow run archon-intake --input number=<issue> \
-  --input action=added --input label=archon-triage --input label_actor=<maintainer-login> --detach
+archon workflow run --workflow archon-intake --project <project> --input number=<issue> \
+  --input action=added --input label=archon-triage --input label_actor=<maintainer-login> --no-follow
 ```
 
 `label_actor` must be on `maintainers.json`. The same event with a listed maintainer
@@ -293,11 +293,12 @@ run on the item yourself.
 To stop new queue runs without cancelling work in flight, hold the project:
 `archon hold set --project <name> --reason "<why>"`. Timers, webhooks and hand-offs
 still record their starts, but nothing is admitted until
-`archon hold lift --project <name>`, which starts what the hold kept. Running and paused
+`archon hold withdraw --project <name>`, which starts what the hold kept. Running and paused
 runs finish and take answers as usual. `--item issue-<issue>` holds one issue (and the
 items `part_of` it) instead, and `archon hold list` shows every hold. To move one issue
-ahead of ordinary queued starts, run `archon workflow priority --item issue-<issue>`
-(`--clear` removes it).
+ahead of ordinary queued starts, run
+`archon item priority-set --project <name> --item issue-<issue>`
+(`archon item priority-withdraw` with the same flags removes it).
 
 ## Merging by hand
 

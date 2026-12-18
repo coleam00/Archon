@@ -1,7 +1,7 @@
 /**
  * The receipt a detached resume owner sends its launcher: one JSON line on a pipe, saying the
  * run continues (`{ ok: true }`, once the engine admitted it) or why it was refused before
- * anything changed (`{ ok: false, refusal }`). The launcher answers the `run_resume`
+ * anything changed (`{ ok: false, refusal }`). The launcher answers the `runResume`
  * operation with it, so a refusal the child meets reads the same as one the launcher met.
  */
 import type { ChildProcess } from 'node:child_process';

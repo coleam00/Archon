@@ -206,6 +206,27 @@ describe('launchd', () => {
     }
   );
 
+  itOnPosixHost(
+    'names a changed PATH, and why the job records it, when that is what differs',
+    async () => {
+      const directory = await scratchDirectory();
+      const archonHome = await scratchDirectory();
+      const { runCommand } = recorder();
+      await installNativeSchedule(config({ archonHome }), darwin(directory, runCommand));
+
+      const refusal = await installNativeSchedule(
+        config({ archonHome, path: '/usr/bin:/bin' }),
+        darwin(directory, runCommand)
+      ).then(
+        () => '',
+        (error: unknown) => (error as Error).message
+      );
+      expect(refusal).toContain('It differs in PATH (installed: /Users/example/.bun/bin:');
+      expect(refusal).toContain("The job records the installing shell's PATH");
+      expect(refusal).not.toContain('interval (');
+    }
+  );
+
   itOnPosixHost('rolls back a newly written plist when launchd rejects installation', async () => {
     const directory = await scratchDirectory();
     const { runCommand } = recorder(() => true);
@@ -977,9 +998,16 @@ describe('workflow wake native schedule', () => {
         'print',
         `gui/501/com.archon.trigger.${originalId}`,
       ]);
-      await expect(installNativeSchedule(workflowWakeScheduleConfig(10), runtime)).rejects.toThrow(
-        /different configuration.*PATH.*archon workflow wake schedule remove.*install it again/
+      // Only the interval changed: the refusal names it, and blames neither PATH nor ARCHON_HOME.
+      const refusal = await installNativeSchedule(workflowWakeScheduleConfig(10), runtime).then(
+        () => '',
+        (error: unknown) => (error as Error).message
       );
+      expect(refusal).toMatch(
+        /different configuration.*It differs in interval \(installed: \d+s; this install: 10s\)\..*archon workflow wake schedule remove.*install it again/
+      );
+      expect(refusal).not.toContain('PATH');
+      expect(refusal).not.toContain('ARCHON_HOME');
       expect(await removeNativeSchedule(generated, runtime)).toBe(true);
       expect(commands.at(-1)).toEqual(['/bin/launchctl', 'bootout', 'gui/501', installed.path]);
       expect(await removeNativeSchedule(generated, runtime)).toBe(false);
@@ -1081,9 +1109,7 @@ describe('isolation cleanup native schedule', () => {
       () => '',
       (error: unknown) => (error as Error).message
     );
-    expect(refusal).toContain(
-      `It was installed with ARCHON_HOME ${alias}; this install would record ${archonHome}.`
-    );
+    expect(refusal).toContain(`ARCHON_HOME (installed: ${alias}; this install: ${archonHome})`);
     expect([...refusal.matchAll(/\(`([^`]+)`\)/g)].map(match => match[1])).toEqual([
       'archon isolation cleanup schedule remove',
       'archon isolation cleanup schedule install --interval 7200',

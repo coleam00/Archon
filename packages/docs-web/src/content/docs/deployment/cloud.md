@@ -66,8 +66,13 @@ At your DNS provider, create an A record: name `archon` (or `@` for the root dom
 
 Follow the Docker guide's [manual server setup](/deployment/docker/#manual-server-setup). It installs Docker, clones the repository, sets up `.env` and the `Caddyfile`, and starts the stack. Before you expose the Web UI, choose a login in [Protect the Web UI](/deployment/docker/#protect-the-web-ui).
 
+The deploy sets `ARCHON_PUBLIC_URL` to `https://<DOMAIN>`, so the `/mcp` address for hosted AI clients, web login's `Secure` cookie and console links name your domain without setting it twice.
+
 Check the deployment from your machine:
 
 ```bash
 curl https://archon.yourdomain.com/api/health
+ARCHON_PUBLIC_URL=https://archon.yourdomain.com archon doctor
 ```
+
+The doctor's **Public URL** line passes when `/mcp` answers with Archon's own challenge; see [Check it](/deployment/public-url/#check-it).

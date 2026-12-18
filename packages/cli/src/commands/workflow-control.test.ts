@@ -23,7 +23,7 @@ import {
 function discoveries(spy: ReturnType<typeof mock>): { cwd: unknown; admitted: boolean }[] {
   return spy.mock.calls.map(call => ({
     cwd: call[0],
-    admitted: (call[4] as { admittedRun?: boolean } | undefined)?.admittedRun === true,
+    admitted: (call[3] as { admittedRun?: boolean } | undefined)?.admittedRun === true,
   }));
 }
 
@@ -80,7 +80,7 @@ describe('continueResumedRun', () => {
     });
 
     await expect(continueResumedRun(createTestWorkflowHost(), 'run-no-path')).rejects.toThrow(
-      'Start it again with: archon workflow run --supersedes run-no-path'
+      'Start it again with runRestart (on the CLI: `archon workflow restart --run run-no-path`).'
     );
   });
 
@@ -96,7 +96,7 @@ describe('continueResumedRun', () => {
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(cancelled);
 
     await expect(continueResumedRun(createTestWorkflowHost(), 'run-gone')).rejects.toThrow(
-      'with: archon workflow run --supersedes run-gone'
+      'with runRestart (on the CLI: `archon workflow restart --run run-gone`).'
     );
   });
 
@@ -121,7 +121,7 @@ describe('continueResumedRun', () => {
         refusal: {
           code: 'not_resumable',
           final: true,
-          restartCommand: 'archon workflow run --supersedes run-gone',
+          restartCommand: 'archon workflow restart --run run-gone',
         },
       });
     } finally {
@@ -148,10 +148,10 @@ describe('continueResumedRun', () => {
       name: 'owner/repo',
       default_cwd: '/path/to/main-checkout',
     });
-    const runSpy = spyOn(runOwned, 'workflowRunCommand').mockResolvedValueOnce(undefined);
+    const runSpy = spyOn(runOwned, 'executeResumedRun').mockResolvedValueOnce(undefined);
     try {
       await continueResumedRun(createTestWorkflowHost(), 'run-1');
-      expect(runSpy.mock.calls[0]?.[4]).toMatchObject({ resume: true, codebaseId: 'cb-existing' });
+      expect(runSpy.mock.calls[0]?.[4]).toMatchObject({ codebaseId: 'cb-existing' });
     } finally {
       runSpy.mockRestore();
     }

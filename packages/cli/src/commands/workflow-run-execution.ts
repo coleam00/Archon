@@ -2,7 +2,6 @@ import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { foregroundCaller } from '../utils/calling-node';
 import type { OwnedRunLease } from '../utils/owned-run-lease';
 import { cliUserIdOf } from '../utils/cli-user';
-import { disposeWorkflowSource } from '@archon/workflows/run-source';
 import {
   WorkflowExecutionHandoffError,
   type IWorkflowEngine,
@@ -21,37 +20,28 @@ import {
 import { cliResumeRefusalError, getLog } from './workflow-shared';
 import { type OpenToolCalls, presentRunResult, workflowEventLine } from './workflow-run-output';
 import { maybePrintTierNotice } from './workflow-run-preflight';
-import { restoresReplayedRun } from './workflow-run-admission';
-import {
-  destroyRunContainer,
-  readUnresolvedWriteback,
-  warnPreservedContainer,
-} from './workflow-isolation';
+import { releaseRunContainer } from '@archon/workflows/container-gate';
 import type { PendingWaitContinuation } from './workflow-wait-continuation';
 import {
-  defersContainerResume,
   provisionWorkspace,
   recordConversationLaunch,
   type ForegroundLaunch,
   type RunWorkspace,
 } from './workflow-run-launch';
 
-type RunResult = Awaited<ReturnType<IWorkflowEngine['submit']>>;
+type RunResult = Awaited<WorkflowResumeAdmission['settled']>;
 type CommonRunOptions = Parameters<IWorkflowEngine['resume']>[0]['options'];
 type OnExecutionClaimed = NonNullable<CommonRunOptions>['onExecutionClaimed'];
 
-/** What the foreground wait observed; the signal teardown reads it while the run is live. */
+/** What the foreground wait observed; the signal handler reads it while the run is live. */
 interface RunExecution {
   result: RunResult | undefined;
   progress: WorkflowRunSubscription | undefined;
-  /**
-   * Set once container ownership passes on (a pause, handoff, or un-applied write-back),
-   * so a signal during the final progress drain does not destroy it.
-   */
-  containerPreserved: boolean;
+  /** Set when a handoff passed the run to another execution, which owns its cleanup. */
+  handedOff: boolean;
 }
 
-/** The container this process tears down: one the folder seam prepared an env for. */
+/** The container this process restarted for the run: one the folder seam prepared an env for. */
 function ownedContainer(
   workspace: RunWorkspace
 ): { backend: NonNullable<RunWorkspace['container']>['backend']; envId: string } | undefined {
@@ -60,13 +50,12 @@ function ownedContainer(
 }
 
 /**
- * Execute the provisioned run in this process, wait for it to settle, and report it.
+ * Resume the run in this process, wait for it to settle, and report it.
  *
  * Graceful-termination guard rails (#1123) settle only THE run this process is
- * driving. The run id is reserved by source capture before a fresh execution and
- * already exists on resume or a detached handoff — never from a conversation-wide
- * "active run" query, which can match a run driven by another process (children
- * share parent_conversation_id).
+ * driving: the resumed run's own id, never a conversation-wide "active run" query,
+ * which can match a run driven by another process (children share
+ * parent_conversation_id).
  */
 export async function executeOwnedRun(
   launch: ForegroundLaunch,
@@ -74,14 +63,8 @@ export async function executeOwnedRun(
 ): Promise<PendingWaitContinuation | undefined> {
   const { request, admission, workspace } = launch;
   const { host, options } = request;
-  const ownedRunId =
-    launch.resumable?.id ?? admission.preCreatedRun?.id ?? admission.preparedSource?.runId;
-  if (ownedRunId === undefined) throw new Error('Workflow execution has no resolved run ID');
-  const execution: RunExecution = {
-    result: undefined,
-    progress: undefined,
-    containerPreserved: false,
-  };
+  const ownedRunId = launch.resumable.id;
+  const execution: RunExecution = { result: undefined, progress: undefined, handedOff: false };
   let ownedExecutionClaim: string | null | undefined;
   const onExecutionClaimed: OnExecutionClaimed = claim => {
     ownedExecutionClaim = claim;
@@ -92,7 +75,6 @@ export async function executeOwnedRun(
       store: host.deps.store,
       runId: ownedRunId,
       getExecutionClaim: () => ownedExecutionClaim,
-      ownsPendingRun: launch.resumable === null,
       isExecutionSettled: () => execution.result !== undefined,
       logModule: 'cli.workflow',
       liveOwner: {
@@ -101,19 +83,13 @@ export async function executeOwnedRun(
         registerTerminationPreparation: prepare => lease.registerTerminationPreparation(prepare),
       },
       detachedProcessOwner: request.detachedProcessOwner,
-      teardown: signal =>
-        teardownOnSignal(
-          launch,
-          execution,
-          lease.isStopRequested() ? undefined : ownedRunId,
-          signal
-        ),
+      teardown: () => teardownOnSignal(launch, ownedRunId, lease.isStopRequested()),
     });
   };
 
   // A successful run must not hide leaked resources behind CLI exit 0.
   let resourceCleanupError: Error | undefined;
-  const preparationTermination = defersContainerResume(launch)
+  const preparationTermination = launch.resumesInContainer
     ? registerResumePreparationTermination()
     : undefined;
   if (!preparationTermination) registerTermination();
@@ -129,20 +105,20 @@ export async function executeOwnedRun(
     await announceDispatch(launch);
 
     // Progress lines render from the run's committed rows, its sub-runs' included.
-    // Subscribed before submit or resume so the run's first row cannot be missed.
+    // Subscribed before resume so the run's first row cannot be missed.
     if (!options.quiet) execution.progress = await subscribeProgress(launch, ownedRunId);
     // Leased before resume admission: an attempt racing a live owner stops here,
     // before the engine claims the run or the container restarts.
     await lease.start(ownedRunId).catch((error: unknown) => {
       // Another process owning a run being resumed is a refusal, reported as one.
-      const refusal = launch.resumable ? resumeRefusalOf(error) : undefined;
+      const refusal = resumeRefusalOf(error);
       throw refusal ? cliResumeRefusalError(refusal, error, launch.request.workflowName) : error;
     });
     preparationTermination?.signal.throwIfAborted();
     const prepareExecution = preparationTermination
       ? async (run: WorkflowRun) => {
           preparationTermination.signal.throwIfAborted();
-          await provisionWorkspace(launch, lease, run);
+          await provisionWorkspace(launch, run);
           preparationTermination.signal.throwIfAborted();
           await recordConversationLaunch(launch);
           preparationTermination.signal.throwIfAborted();
@@ -154,9 +130,9 @@ export async function executeOwnedRun(
           };
         }
       : undefined;
-    execution.result = await driveRun(launch, lease, onExecutionClaimed, prepareExecution);
+    execution.result = await resumeRun(launch, lease, onExecutionClaimed, prepareExecution);
   } catch (error) {
-    if (error instanceof WorkflowExecutionHandoffError) execution.containerPreserved = true;
+    if (error instanceof WorkflowExecutionHandoffError) execution.handedOff = true;
     throw error;
   } finally {
     try {
@@ -182,48 +158,30 @@ export async function executeOwnedRun(
     result,
     adapter: launch.adapter,
     conversationId: launch.conversationId,
-    destination: launch.destination,
     detachedProcessOwner: request.detachedProcessOwner,
   });
 }
 
+/**
+ * A graceful signal forces this process out past the executor's exit, so the container is
+ * released here. The handler calls this only after its own failed write won, when the
+ * run settled, or for an operator's stop, whose controller records `cancelled` once this
+ * process is gone: that run is ending, so its container goes now. The run row decides the
+ * rest in `releaseRunContainer`, which keeps a paused run's or an unresolved write-back's.
+ */
 async function teardownOnSignal(
   launch: ForegroundLaunch,
-  execution: RunExecution,
-  runId: string | undefined,
-  signal: string
+  runId: string,
+  stopRequested: boolean
 ): Promise<void> {
-  // Destroy the isolation container so Ctrl-C / SIGTERM doesn't orphan a
-  // PRIVILEGED container — the forced exit bypasses the teardown `finally`.
   const container = ownedContainer(launch.workspace);
-  if (container && !execution.containerPreserved) {
-    try {
-      await container.backend.destroy(container.envId);
-      if (runId) await releaseRunResources(launch, runId);
-    } catch (destroyErr) {
-      console.error(
-        `\nWARNING: could not remove the isolation container on ${signal}: ` +
-          `${(destroyErr as Error).message}. Remove it manually: ` +
-          'docker ps -a --filter label=diy.archon.managed=true'
-      );
-    }
-  }
-  if (runId && !container && !execution.containerPreserved)
-    await releaseRunResources(launch, runId);
-  // Reclaim the staged capture for the same reason: the ownership `finally` —
-  // whose whole premise is "whichever way we leave" — never runs. Ctrl-C during
-  // isolation resolution or worktree creation would otherwise strand a complete
-  // frozen tree.
-  //
-  // The rm targets the ORIGINAL staged path pinned at prepare time, not
-  // `preparedSource.anchor.root` (see `originalStagedRoot`'s note).
-  // For container runs that path was renamed away by `finalizeWorkflowSource`
-  // and `preparedSource.anchor.root` is now the LIVE source directory —
-  // rm-ing it mid-execution would destroy the run's source.
-  const { originalStagedRoot } = launch.admission;
-  if (originalStagedRoot) {
-    await disposeWorkflowSource({ captureRoot: originalStagedRoot });
-  }
+  if (!container) return;
+  await releaseRunContainer(
+    launch.request.host.deps,
+    runId,
+    container,
+    stopRequested ? 'ending' : 'if-ended'
+  );
 }
 
 /**
@@ -255,10 +213,9 @@ async function subscribeProgress(
   runId: string
 ): Promise<WorkflowRunSubscription | undefined> {
   const openToolCalls: OpenToolCalls = new Map();
-  const verbose = launch.request.options.verbose ?? false;
   try {
     return await launch.request.host.engine.subscribe(runId, ({ event }) => {
-      const line = workflowEventLine(event, verbose, openToolCalls);
+      const line = workflowEventLine(event, false, openToolCalls);
       if (line !== undefined) process.stderr.write(`${line}\n`);
     });
   } catch (subscribeErr) {
@@ -268,20 +225,6 @@ async function subscribeProgress(
     );
     return undefined;
   }
-}
-
-/** Resume the bound run, or submit a fresh one, and wait for it to settle. */
-async function driveRun(
-  launch: ForegroundLaunch,
-  lease: OwnedRunLease,
-  onExecutionClaimed: OnExecutionClaimed,
-  prepareExecution: Parameters<IWorkflowEngine['resume']>[0]['prepareExecution']
-): Promise<RunResult> {
-  const { resumable } = launch;
-  if (launch.request.options.resume && resumable) {
-    return resumeRun(launch, lease, resumable, onExecutionClaimed, prepareExecution);
-  }
-  return submitRun(launch, lease, commonRunOptions(launch, onExecutionClaimed));
 }
 
 function commonRunOptions(
@@ -302,41 +245,36 @@ function commonRunOptions(
         ...(overlayMode ? { overlayMode } : {}),
       }
     : undefined;
-  const resolveChildIsolation = codebase
-    ? createCodebaseChildResolver(
-        request.host.records.isolation,
-        codebase,
-        {
-          baseBranch: codebaseDefaultBranch,
-          createdByPlatform: 'cli',
-          createdByUserId: cliUserIdOf(admission.cliUser),
-        },
-        request.host.deps
-      )
-    : undefined;
   return {
-    codebaseId: codebase?.id,
+    codebaseId: codebase.id,
     source: admission.workflowEntry?.source,
     parseWarnings: admission.workflowEntry?.parseWarnings,
     baseBranch: codebaseDefaultBranch,
-    baseOverride: launch.base?.branch,
     execContext: workspace.execContext,
     container: containerRunCtx,
-    resolveChildIsolation,
+    resolveChildIsolation: createCodebaseChildResolver(
+      request.host.records.isolation,
+      codebase,
+      {
+        baseBranch: codebaseDefaultBranch,
+        createdByPlatform: 'cli',
+        createdByUserId: cliUserIdOf(admission.cliUser),
+      },
+      request.host.deps
+    ),
     onExecutionClaimed,
-    noWait: request.options.noWait,
     ...foregroundCaller(request.detachedProcessOwner),
   };
 }
 
+/** Resume the bound run and wait for it to settle. */
 async function resumeRun(
   launch: ForegroundLaunch,
   lease: OwnedRunLease,
-  resumable: WorkflowRun,
   onExecutionClaimed: OnExecutionClaimed,
   prepareExecution: Parameters<IWorkflowEngine['resume']>[0]['prepareExecution']
 ): Promise<RunResult> {
-  const { request, admission } = launch;
+  const { request, admission, resumable } = launch;
   const { workflowName } = request;
   // The engine calls preparation only after it admits the run, and fails the run
   // when preparation throws.
@@ -404,62 +342,14 @@ function preparationFailedError(workflowName: string, runId: string, err: Error)
   );
 }
 
-function submitRun(
-  launch: ForegroundLaunch,
-  lease: OwnedRunLease,
-  commonOptions: CommonRunOptions
-): Promise<RunResult> {
-  const { request, admission, workspace, continuation, conversation } = launch;
-  const { modelOverrides, runConfig, preCreatedRun } = admission;
-  const { declaration } = continuation;
-  const opts = {
-    ...commonOptions,
-    // A resume replays the inputs already on its row.
-    inputs: admission.resolvedInputs,
-    ...(modelOverrides
-      ? { modelOverrideLayer: { kind: 'raw' as const, overrides: modelOverrides } }
-      : {}),
-    ...(runConfig ? { runConfig } : {}),
-    ...(restoresReplayedRun(request, admission)
-      ? { aiConfigurationRunId: admission.aiConfigurationRun?.id }
-      : {}),
-    preparedAiConfiguration: launch.preparedAiConfiguration,
-    // The frozen source this run executes, captured before the workflow was even
-    // selected. A resume ignores it and loads the source recorded on its own row.
-    preparedSource: admission.preparedSource,
-    capturedSourceOwner: request.owner,
-    // Between-run continuation (#2747): written once onto the fresh row.
-    ...(declaration
-      ? { adoptedFromRunId: declaration.runId, continuationMode: declaration.stamp.mode }
-      : {}),
-    ...(preCreatedRun ? { preCreatedRun } : {}),
-    ...(request.options.item === undefined ? {} : { item: request.options.item }),
-    cutFromCommit: workspace.cut.cutFromCommit,
-    resolvedBaseBranch: workspace.cut.resolvedBaseBranch,
-    ownedWorktree: workspace.ownedWorktree,
-    // A container's env id names a container, not a worktree at `workingCwd`.
-    ...(workspace.container ? {} : { worktreeEnvId: workspace.isolationEnvId }),
-  };
-  lease.executionSubmitted = true;
-  return request.host.engine.submit({
-    platform: launch.adapter,
-    conversationId: launch.conversationId,
-    cwd: workspace.workingCwd,
-    workflow: admission.workflow,
-    userMessage: request.userMessage,
-    origin: {
-      ...(conversation ? { conversationId: conversation.id } : {}),
-      userId: cliUserIdOf(admission.cliUser),
-    },
-    options: opts,
-  });
-}
-
 /**
- * A published pause relinquishes cleanup authority even when execution rejects.
- * Resumes that throw before returning a result also retain their overlay for retry,
- * including prepared-context validation failures.
- * Earlier setup failures still need teardown to avoid orphaning a privileged container.
+ * A run that paused or was handed to another execution is no longer this process's to
+ * settle, so its signal handlers go before the final progress drain. Every other run keeps
+ * them through the drain, then drops them: a signal from then on gets default handling, so
+ * the destructive `failWorkflowRun` cleanup never fires against a settled run (#1123), and
+ * repeated attempts in one process do not stack handlers. The engine has already torn down
+ * the container of a run that ended; the verification images it recorded are released
+ * here too, so a failure to remove them fails the command.
  */
 async function settleRun(
   launch: ForegroundLaunch,
@@ -468,65 +358,20 @@ async function settleRun(
   deregisterTermination: (() => void) | undefined
 ): Promise<Error | undefined> {
   const { result } = execution;
-  const store = launch.request.host.deps.store;
-  const container = ownedContainer(launch.workspace);
-  const keepContainer =
-    execution.containerPreserved ||
+  const relinquished =
+    execution.handedOff ||
     Boolean(
       result && ('handedOff' in result || (result.success && 'paused' in result && result.paused))
     );
-  if (keepContainer) deregisterTermination?.();
-  // H2 — preserve the container+volume whenever the un-applied overlay is still the
-  // only copy of the run's changes: a PAUSED run (awaiting the decision) OR a
-  // TERMINAL run whose write-back never resolved (e.g. a partial applyChanges threw
-  // → run failed with pending_writeback still un-applied). Destroying then would
-  // silently discard the changes despite the "reconcile manually" message. A failed
-  // run stays resumable, so `archon workflow resume --run <id>` re-runs the apply.
-  let unresolvedWriteback = false;
-  // Kept until the lookup below proves it may go: a signal mid-lookup must not
-  // destroy an overlay that may be the only copy of the changes.
-  execution.containerPreserved = true;
-  if (container && !keepContainer && result?.workflowRunId) {
-    unresolvedWriteback = await readUnresolvedWriteback(
-      store,
-      result.workflowRunId,
-      container.envId
-    );
-  }
-  execution.containerPreserved =
-    (defersContainerResume(launch) && result === undefined) || keepContainer || unresolvedWriteback;
-
-  // Renders the rows the run committed since the last poll, up to its settled state.
-  // Retain signal teardown only while this process still owns execution cleanup.
+  if (relinquished) deregisterTermination?.();
   await execution.progress?.close().catch((drainErr: unknown) => {
     getLog().warn({ err: drainErr as Error, runId }, 'cli.workflow_progress_drain_failed');
     process.stderr.write(
       `[workflow] Progress output may be incomplete: ${(drainErr as Error).message}\n`
     );
   });
-
-  // Deregister the signal handlers now that the run's lifecycle is settled
-  // (paused / completed / failed, or the throw propagating out of this
-  // finally). A signal from here on gets default handling — the destructive
-  // failWorkflowRun cleanup must never fire against a settled run (#1123),
-  // and removal keeps repeated workflowRunCommand calls in one process from
-  // stacking handlers.
   deregisterTermination?.();
-
-  if (container && unresolvedWriteback) {
-    warnPreservedContainer(container.envId, result?.workflowRunId);
-  }
-  if (container && !execution.containerPreserved) {
-    const error = await destroyRunContainer(
-      store,
-      container.backend,
-      container.envId,
-      result?.workflowRunId
-    );
-    return error ?? (await releaseRunResources(launch, runId));
-  }
-  if (!execution.containerPreserved) return releaseRunResources(launch, runId);
-  return undefined;
+  return relinquished ? undefined : releaseRunResources(launch, runId);
 }
 
 async function releaseRunResources(

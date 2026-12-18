@@ -1,8 +1,8 @@
 /**
- * Per-user AI-provider credential delivery map (Phase 2, vendor-canonical
+ * AI-provider credential delivery map (Phase 2, vendor-canonical
  * since #1955).
  *
- * Pure functions that say how a user's decrypted credentials reach a provider.
+ * Pure functions that say how decrypted stored credentials reach a provider.
  * {@link deliverUserCredentials} is the one answer workflow nodes, chat turns and
  * title calls share. Claude and Codex read their credentials from env, which their
  * CLIs need ({@link deliverCredential}). Pi receives its credentials as request data
@@ -103,7 +103,7 @@ function deliverOpenAi(cred: ResolvedCredential): DeliveryResult {
   const accountId = cred.rawCreds.accountId;
   if (typeof accountId !== 'string' || accountId === '') {
     throw new Error(
-      'Stored OpenAI subscription has no ChatGPT account id; reconnect it with `archon ai login openai`.'
+      'Stored OpenAI subscription has no ChatGPT account id; store it again with `archon ai login openai --name <name>`.'
     );
   }
   return {
@@ -140,7 +140,7 @@ function deliverPiBackend(vendor: string, cred: ResolvedCredential): DeliveryRes
   );
 }
 
-/** What a user's credentials deliver to a set of destination providers. */
+/** What stored credentials deliver to a set of destination providers. */
 export interface CredentialDelivery {
   /**
    * Per destination provider id that receives anything: what its requests alone carry
@@ -168,7 +168,7 @@ function jsonGrant(
   >['grant'];
 }
 
-/** Reads the user's current credential for a vendor from its owner, the key store. */
+/** Reads a vendor's current stored credential again from its owner, the credential store. */
 export type ReadCurrentCredential = (vendor: string) => Promise<ResolvedCredential>;
 
 /** One stored credential under its vendor: the grant every destination is projected from. */
@@ -281,7 +281,7 @@ function refreshCurrent(
     const answer = carried(vendor);
     if (answer === undefined) {
       throw new Error(
-        `The connected '${vendor}' credential changed to a kind this provider does not take.`
+        `The stored '${vendor}' credential changed to a kind this provider does not take.`
       );
     }
     return answer;

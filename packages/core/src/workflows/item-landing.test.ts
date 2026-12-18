@@ -97,7 +97,7 @@ test('creating a landing branch refuses a name git does not accept as a branch',
 
 // The refusal's command must run as shown: a shell must not expand a valid branch name.
 test('the create command keeps its values literal in a shell', async () => {
-  const command = landingCreateCommand("WO 1's", 'feat/$USER', '/repos/my project').replace(
+  const command = landingCreateCommand('my project', "WO 1's", 'feat/$USER').replace(
     '<start-point>',
     'main'
   );
@@ -106,10 +106,10 @@ test('the create command keeps its values literal in a shell', async () => {
     `printf '%s\\n' ${command.slice('archon '.length)}`,
   ]);
   expect(stdout.split('\n')).toEqual([
-    'workflow',
     'landing',
-    '--cwd',
-    '/repos/my project',
+    'record',
+    '--project',
+    'my project',
     '--item',
     "WO 1's",
     '--branch',

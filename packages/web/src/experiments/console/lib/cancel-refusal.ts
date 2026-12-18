@@ -14,11 +14,9 @@ export function cancelRefusalOf(error: unknown): CancelRefusal | undefined {
 }
 
 /**
- * Whether a refused cancel leaves abandon as the operator's next step: no owner answered, or
- * the owner could not be stopped, so the run is unchanged and its process may be gone. Any
- * other refusal (it already finished, it is starting, the caller may not) is not one abandon
- * answers.
+ * Whether the engine names abandon as the operator's next step after this refused cancel. The
+ * engine decides it where it refuses; the console only reads it.
  */
-export function cancelRefusalOffersAbandon(refusal: CancelRefusal): boolean {
-  return refusal.code === 'no_owner_answered' || refusal.code === 'not_stopped';
+export function cancelRefusalNextIsAbandon(refusal: CancelRefusal): boolean {
+  return 'next' in refusal && refusal.next === 'abandon';
 }

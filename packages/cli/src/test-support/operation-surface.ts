@@ -4,8 +4,10 @@
  * argv check, to the operation over the deps given, and the outcome is read back from stdout
  * and the exit code, as a script would read them: 2 for a refusal, and for a result the code
  * the operation's text gives it (`OperationText.exitCode`), else 0. An input the
- * command's flags cannot spell (a key it does not take, a value no flag carries, or no flag
- * selecting the operation) goes in as `--data-file`, after the operation's mode flag.
+ * command's flags cannot spell (a key it does not take, a value no flag carries, such as a
+ * fraction for a whole-number flag, no flag selecting the operation, or an empty input the
+ * operation refuses, since the CLI answers no flags with its usage) goes in as `--data-file`,
+ * after the operation's mode flag.
  */
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,7 +17,7 @@ import type {
   OperationSurface,
   SurfaceOutcome,
 } from '@archon/core/operations/operation.conformance';
-import { inputFlag } from '../args';
+import { inputFlagName } from '../args';
 import {
   runOperationCommand,
   type OperationCommandDeps,
@@ -39,7 +41,7 @@ function flagsOf(key: string, value: unknown): string[] | undefined {
 
 /**
  * The argv that spells `input` for `cli`: its mode flag, then each key as its flags, spelled
- * in kebab case (`--include-closed=...`); or undefined when a flag cannot carry it, or no
+ * as the CLI spells them (`--include-closed=...`); or undefined when a flag cannot carry it, or no
  * flag would select the operation.
  */
 function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | undefined {
@@ -47,7 +49,12 @@ function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | un
   const argv: string[] = [...cli.command];
   if (cli.modeFlag !== undefined) argv.push(`--${cli.modeFlag.flag}`);
   for (const key of Object.keys(input)) {
-    const flags = key in cli.input ? flagsOf(inputFlag(key), input[key]) : undefined;
+    const flag = cli.input[key];
+    // An integer flag carries only a whole number; the CLI refuses any other text as a flag
+    // error before the operation runs, so the schema's refusal of it is reached by --data-file.
+    const carried = flag?.kind !== 'integer' || Number.isSafeInteger(input[key]);
+    const flags =
+      flag !== undefined && carried ? flagsOf(inputFlagName(key, flag), input[key]) : undefined;
     if (flags === undefined) return undefined;
     argv.push(...flags);
   }
@@ -71,46 +78,56 @@ export function cliSurface<T extends OperationTable>(
     run: (route, name) =>
       runOperationCommand(table, deps, name, route.values, route.json, process.env, texts),
   };
-  return {
-    call: async (name, input) => {
-      const { cli } = table[name];
-      let argv = spelled(cli, input);
-      if (argv === undefined) {
-        const file = join(
-          track(await mkdtemp(join(tmpdir(), 'archon-operation-cli-'))),
-          'input.json'
-        );
-        await writeFile(file, JSON.stringify(input));
-        const mode = cli.modeFlag === undefined ? [] : [`--${cli.modeFlag.flag}`];
-        argv = [...cli.command, ...mode, '--data-file', file];
-      }
-      const { status, stdout, stderr } = await captureCli(
-        [...argv, '--json', '--cwd', home],
-        { ARCHON_HOME: home },
-        {},
-        operations
+  /** `input` to operation `name`, as the operator, naming itself with `--as` when `as` is given. */
+  const call = async (
+    name: keyof T & string,
+    input: Record<string, unknown>,
+    as?: string
+  ): Promise<SurfaceOutcome> => {
+    const { cli, input: schema } = table[name];
+    let argv =
+      Object.keys(input).length === 0 && !schema.safeParse({}).success
+        ? undefined
+        : spelled(cli, input);
+    if (argv === undefined) {
+      const file = join(
+        track(await mkdtemp(join(tmpdir(), 'archon-operation-cli-'))),
+        'input.json'
       );
-      let printed: { ok: unknown } & Record<string, unknown>;
-      try {
-        printed = JSON.parse(stdout) as typeof printed;
-      } catch {
-        throw new Error(`${argv.join(' ')} exited ${String(status)}: ${stdout}${stderr}`);
-      }
-      if (printed.ok === true) {
-        const { ok: _ok, ...result } = printed;
-        // The printed result is the operation's own, read back from the wire.
-        const exit = texts[name]?.exitCode?.(result as ResultOf<T[typeof name]>) ?? 0;
-        if (status !== exit)
-          throw new Error(`ok with exit ${String(status)}, not ${String(exit)}: ${stderr}`);
-        return { ok: true, result };
-      }
-      if (printed.ok !== false || !('refusal' in printed))
-        throw new Error(`${argv.join(' ')} exited ${String(status)}: ${stdout}${stderr}`);
-      const outcome = printed as unknown as Extract<SurfaceOutcome, { ok: false }>;
-      // The CLI's contract for every refusal, stated here rather than read from the CLI.
-      if (status !== 2)
-        throw new Error(`refusal ${outcome.refusal.code} exited ${String(status)}: ${stderr}`);
-      return outcome;
-    },
+      await writeFile(file, JSON.stringify(input));
+      const mode = cli.modeFlag === undefined ? [] : [`--${cli.modeFlag.flag}`];
+      argv = [...cli.command, ...mode, '--data-file', file];
+    }
+    const { status, stdout, stderr } = await captureCli(
+      [...argv, ...(as === undefined ? [] : ['--as', as]), '--json', '--cwd', home],
+      { ARCHON_HOME: home },
+      {},
+      operations
+    );
+    let printed: { ok: unknown } & Record<string, unknown>;
+    try {
+      printed = JSON.parse(stdout) as typeof printed;
+    } catch {
+      throw new Error(`${argv.join(' ')} exited ${String(status)}: ${stdout}${stderr}`);
+    }
+    if (printed.ok === true) {
+      const { ok: _ok, ...result } = printed;
+      // The printed result is the operation's own, read back from the wire.
+      const exit = texts[name]?.exitCode?.(result as ResultOf<T[typeof name]>) ?? 0;
+      if (status !== exit)
+        throw new Error(`ok with exit ${String(status)}, not ${String(exit)}: ${stderr}`);
+      return { ok: true, result };
+    }
+    if (printed.ok !== false || !('refusal' in printed))
+      throw new Error(`${argv.join(' ')} exited ${String(status)}: ${stdout}${stderr}`);
+    const outcome = printed as unknown as Extract<SurfaceOutcome, { ok: false }>;
+    // The CLI's contract for every refusal, stated here rather than read from the CLI.
+    if (status !== 2)
+      throw new Error(`refusal ${outcome.refusal.code} exited ${String(status)}: ${stderr}`);
+    return outcome;
+  };
+  return {
+    call: (name, input) => call(name, input),
+    callNamed: (declared, name, input) => call(name, input, declared),
   };
 }

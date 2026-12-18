@@ -172,12 +172,7 @@ async function seed(first: string, second = ''): Promise<Fixture> {
     );
     const deps = createWorkflowDeps();
     const source = await prepareWorkflowSource(deps, { sourceRoot: project });
-    const discovery = await discoverWorkflowsWithConfig(
-      project,
-      loadConfig,
-      deps.providers,
-      source.roots
-    );
+    const discovery = await discoverWorkflowsWithConfig(project, loadConfig, source.roots);
     const workflow = discovery.workflows.find(entry => entry.workflow.name === 'cold')?.workflow;
     if (!workflow) throw new Error(JSON.stringify(discovery.errors));
     // The seed's owner closes before any continuation, as the seeding process exiting did.
@@ -427,7 +422,7 @@ describe('cold CLI continuation host', () => {
         command(f, host =>
           operatorOperationCommand(
             host,
-            'answer',
+            'attentionAnswer',
             { ref: `${id}:${pause}`, choose: chosen, ...(text === undefined ? {} : { text }) },
             true,
             process.env
@@ -494,13 +489,7 @@ describe('cold CLI continuation host', () => {
     expect(second).not.toBe(first);
     const signal = (ref: string) =>
       command(f, host =>
-        operatorOperationCommand(
-          host,
-          'wait-signal',
-          { 'data-file': input(ref) },
-          true,
-          process.env
-        )
+        operatorOperationCommand(host, 'waitSignal', { 'data-file': input(ref) }, true, process.env)
       );
     const stale = await signal(first);
     expect(stale.exitCode).toBe(2);
@@ -521,7 +510,7 @@ describe('cold CLI continuation host', () => {
     setMetadata(f, '$.isolation', 'container');
     const ref = `${row(f).id}:${metadata(f).wait.pauseId}`;
     const output = await command(f, host =>
-      operatorOperationCommand(host, 'wait-signal', { ref }, true, process.env)
+      operatorOperationCommand(host, 'waitSignal', { ref }, true, process.env)
     );
     expect(output.exitCode).toBe(0);
     expect(output.docs).toMatchObject([
@@ -566,9 +555,11 @@ describe('cold CLI continuation host', () => {
       const end = pending.indexOf('\n');
       const line = pending.slice(0, end);
       pending = pending.slice(end + 1);
-      const parsed = JSON.parse(line) as { accepted: number; action?: string };
-      // The watch's run-file retention loop reports beside the wake passes; skip it.
-      return parsed.action === 'retention' ? readPass() : parsed;
+      const parsed: Record<string, unknown> = JSON.parse(line);
+      // The watch writes other reports beside its passes (retention, engine unknown,
+      // observe); only a pass report carries a numeric `accepted`.
+      const { accepted } = parsed;
+      return typeof accepted === 'number' ? { accepted } : readPass();
     };
     expect(await readPass()).toMatchObject({ accepted: 0 });
     makeDue(f);

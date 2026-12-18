@@ -16,7 +16,12 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
 import { itemHolders, type ItemRunRow } from '@archon/workflows/item-hold';
-import { liveUsageLimits, type ProviderUsageLimits } from '@archon/workflows/provider-usage-limits';
+import {
+  liveUsageLimits,
+  type NodeFailureReader,
+  type UsageLimits,
+} from '@archon/workflows/provider-usage-limits';
+import { readCredentialChoices } from '../credentials/selection';
 import { runEventsSql } from './run-events-sql';
 import { PRIORITY_ITEMS_CTE, queueOrderSql, readPriorityItems } from './item-priorities';
 import { readHoldCover } from './holds';
@@ -445,21 +450,38 @@ export async function pendingRunSlotFull(input: {
 
 /**
  * The install's live usage limits (`liveUsageLimits`) among `runs`, live run rows as read in
- * `query`, with their waiting nodes' `node_failed` rows read in the same transaction. An event
- * whose data does not read names no provider, as the attention queue reads it.
+ * `query`, with their waiting nodes' `node_failed` rows and the credential choices read in the
+ * same transaction. An event whose data does not read names no provider, as the attention queue
+ * reads it.
  */
 async function readLiveUsageLimits(
   query: TransactionQuery,
-  runs: readonly { id: string; status: WorkflowRunStatus; metadata: unknown }[]
-): Promise<ProviderUsageLimits> {
+  runs: readonly {
+    id: string;
+    status: WorkflowRunStatus;
+    metadata: unknown;
+    codebase_id: string | null;
+  }[]
+): Promise<UsageLimits> {
   const paused = runs
     .filter(run => run.status === 'paused')
     .map(run => ({
       id: String(run.id),
       status: run.status,
+      codebase_id: run.codebase_id === null ? null : String(run.codebase_id),
       metadata: normalizeMetadata(run.metadata, { workflowRunId: String(run.id) }),
     }));
-  return liveUsageLimits(paused, Date.now(), async ids => {
+  return liveUsageLimits(
+    paused,
+    Date.now(),
+    nodeFailureReader(query),
+    await readCredentialChoices(query)
+  );
+}
+
+/** The `node_failed` rows of runs, read in `query` (`NodeFailureReader`). */
+export function nodeFailureReader(query: TransactionQuery): NodeFailureReader {
+  return async ids => {
     const params: unknown[] = [];
     const rows = await query<{ workflow_run_id: string; step_name: string | null; data: unknown }>(
       runEventsSql('workflow_run_id, step_name, data', params, ids, ['node_failed']),
@@ -473,7 +495,7 @@ async function readLiveUsageLimits(
       byRun.set(runId, failures);
     }
     return byRun;
-  });
+  };
 }
 
 const eventDataSchema = z.record(z.string(), z.unknown());
@@ -490,7 +512,7 @@ function eventData(runId: string, value: unknown): Record<string, unknown> {
 /**
  * What a run-start slot holds, read under its lock (`lockResourceSlot`) and `lockAdmission`:
  * live holders, capacity waiters, the checkouts live admitted runs hold, the items live runs
- * hold, the items with priority, the providers' live usage limits, and the queued start
+ * hold, the items with priority, the live usage limits, and the queued start
  * requests in queue order (`queueOrderSql`). The queued rows are locked too, so a concurrent
  * withdrawal cannot race their admission. The checkouts of `sharers` are left out: the start
  * works beside those runs.
@@ -507,12 +529,13 @@ export async function resourceStartOccupancy(
     id: string;
     status: WorkflowRunStatus;
     metadata: unknown;
+    codebase_id: string | null;
     working_path: string | null;
     launch: unknown;
     resource_key: string | null;
     foreign_membership: boolean | number;
   }>(
-    `SELECT w.id, w.status, w.metadata, w.working_path, q.launch, q.resource_key,
+    `SELECT w.id, w.status, w.metadata, w.codebase_id, w.working_path, q.launch, q.resource_key,
        EXISTS (
          SELECT 1 FROM remote_agent_resource_slot_holders h
           WHERE h.holder_kind = 'run' AND h.holder_id = CAST(w.id AS TEXT)

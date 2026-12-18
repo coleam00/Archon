@@ -67,7 +67,7 @@ layout below. Existing projects keep their names and storage.
 ├── update-check.json               # Update check cache (binary builds only, 1h release-data TTL; 24h CLI notice interval)
 ├── tier-notice.json                # One-time tier-default notice state (CLI, per version)
 ├── install.json                    # Last compiled CLI path and version (discovery hint)
-├── credential-key                  # Auto-provisioned per-user credential encryption key
+├── credential-key                  # The install's auto-provisioned encryption key: stored AI credentials, GitHub tokens, sealed run config (TOKEN_ENCRYPTION_KEY replaces it)
 ├── store-id                        # Opaque id of this home, returned by GET /api/health
 ├── schedules/                      # The OS-scheduled jobs' logs (<label>.log) and records, such as home-backup-<hash>.last-result.json
 ├── server.json                     # The server listening for this home (discovery record)
@@ -122,7 +122,7 @@ layout below. Existing projects keep their names and storage.
   there can be 0 for a cache that held data.
   A failed measurement is logged and reports a null estimate if removal succeeds; failed
   removals are logged without changing the run's outcome.
-  `archon workflow cleanup` deletes old runs together with these directories, their logs and
+  `archon workflow cleanup --yes` deletes old runs together with these directories, their logs and
   their frozen workflow sources, and [run-file retention](/reference/configuration/#run-file-retention)
   removes the three `retention.days` (default 14) after a run ends while keeping their
   rows (see [a run's files on disk](/reference/database/#a-runs-files-on-disk)).

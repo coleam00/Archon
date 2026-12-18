@@ -1,5 +1,6 @@
 // @archon-test-isolated
 /** Shared mocks for discovery and chat integration live in `../test/orchestrator-agent-harness`. */
+import { unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import {
@@ -9,7 +10,6 @@ import {
   makeConversation,
   makePlatform,
   mockDiscoverWorkflowsWithConfig,
-  mockLaunchRun,
   mockEnsureArchonWorkspacesPath,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
@@ -68,7 +68,10 @@ describe('discoverAllWorkflows — remote sync', () => {
     mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'What is the latest commit?', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'What is the latest commit?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     // Non-destructive default sync (#1864): no explicit reset mode, only the
     // resolved remote rides in the options.
@@ -91,7 +94,10 @@ describe('discoverAllWorkflows — remote sync', () => {
     mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'What is the latest commit?', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'What is the latest commit?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSyncWorkspace).toHaveBeenCalledWith(
       '/home/test/.archon/workspaces/owner/repo/source',
@@ -107,7 +113,10 @@ describe('discoverAllWorkflows — remote sync', () => {
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'What is the latest commit?', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'What is the latest commit?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSyncWorkspace).toHaveBeenCalledWith('/repos/test-repo', 'develop', {
       remote: 'origin',
@@ -123,7 +132,10 @@ describe('discoverAllWorkflows — remote sync', () => {
     mockLoadRepoConfig.mockResolvedValueOnce({ worktree: { remote: 'mar' } });
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'What is the latest commit?', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'What is the latest commit?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSyncWorkspace).toHaveBeenCalledWith(
       '/repos/test-repo',
@@ -143,7 +155,10 @@ describe('discoverAllWorkflows — remote sync', () => {
     mockGetDefaultRemote.mockResolvedValueOnce('upstream');
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'What is the latest commit?', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'What is the latest commit?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSyncWorkspace).toHaveBeenCalledWith(
       '/repos/test-repo',
@@ -161,7 +176,10 @@ describe('discoverAllWorkflows — remote sync', () => {
     mockSyncWorkspace.mockRejectedValueOnce(new Error('Network timeout'));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'What is the latest commit?', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'What is the latest commit?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockSyncWorkspace).toHaveBeenCalledWith('/repos/test-repo', undefined, {
       remote: 'origin',
     });
@@ -174,7 +192,10 @@ describe('discoverAllWorkflows — remote sync', () => {
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-2', 'Hello', { actor: operator });
+    await handleMessage(platform, 'conv-2', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSyncWorkspace).not.toHaveBeenCalled();
   });
@@ -187,7 +208,10 @@ describe('discoverAllWorkflows — remote sync', () => {
     mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'Summarize the folder structure.', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'Summarize the folder structure.', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSyncWorkspace).not.toHaveBeenCalled();
   });
@@ -207,7 +231,10 @@ describe('discoverAllWorkflows — remote sync', () => {
     );
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'What is the latest commit?', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'What is the latest commit?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSendQuery).toHaveBeenCalled();
     const requestOptions = mockSendQuery.mock.calls[0][3] as Record<string, unknown>;
@@ -221,7 +248,10 @@ describe('discoverAllWorkflows — remote sync', () => {
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeConversation()));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockGetCodebaseEnvVars).not.toHaveBeenCalled();
   });
@@ -241,7 +271,10 @@ describe('discoverAllWorkflows — remote sync', () => {
     );
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'What is the latest commit?', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'What is the latest commit?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockLogger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ codebaseId: 'codebase-1' }),
@@ -269,7 +302,10 @@ describe('discoverAllWorkflows — remote sync', () => {
       );
 
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'Hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockSendQuery).toHaveBeenCalled();
       const requestOptions = mockSendQuery.mock.calls[0][3] as Record<string, unknown>;
@@ -291,14 +327,18 @@ describe('discoverAllWorkflows — remote sync', () => {
 
     try {
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'Hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       const requestOptions = mockSendQuery.mock.calls[0][3] as Record<string, unknown>;
       expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
         expect.objectContaining({ codebase_id: 'codebase-1' }),
         [codebase],
         expect.any(Array),
-        'cli'
+        'cli',
+        { member: false, mayAdmin: true }
       );
       // Providers without native tools get NO in-process tool — bash CLI only.
       expect(requestOptions.nativeTools).toBeUndefined();
@@ -320,14 +360,18 @@ describe('discoverAllWorkflows — remote sync', () => {
 
     try {
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'Hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       const requestOptions = mockSendQuery.mock.calls[0][3] as Record<string, unknown>;
       expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
         expect.objectContaining({ codebase_id: 'codebase-1' }),
         [codebase],
         expect.any(Array),
-        'tools'
+        'tools',
+        { member: false, mayAdmin: true }
       );
       // Native-tool provider gets the typed chat tools instead.
       expect(Array.isArray(requestOptions.nativeTools)).toBe(true);
@@ -346,7 +390,6 @@ describe('discoverAllWorkflows — merge repo workflows over global', () => {
     mockGetCodebase.mockReset();
     mockListCodebases.mockReset();
     mockDiscoverWorkflowsWithConfig.mockReset();
-    mockLaunchRun.mockClear();
     mockLogger.warn.mockClear();
 
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
@@ -397,7 +440,10 @@ describe('discoverAllWorkflows — merge repo workflows over global', () => {
     mockSendQuery.mockClear();
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'What is the latest commit?', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'What is the latest commit?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSendQuery).not.toHaveBeenCalled();
     expect(platform.sendMessage).toHaveBeenCalledWith(
@@ -429,7 +475,10 @@ describe('handleMessage — workflow context injection', () => {
 
   test('calls getRecentWorkflowResultMessages for the conversation', async () => {
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'What happened?', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'What happened?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockGetRecentWorkflowResultMessages).toHaveBeenCalledWith('conv-1-db', 3);
   });
@@ -449,7 +498,10 @@ describe('handleMessage — workflow context injection', () => {
     mockLogger.warn.mockClear();
     const platform = makePlatform();
 
-    await handleMessage(platform, 'conv-1', 'What did the workflow do?', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'What did the workflow do?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockLogger.warn).toHaveBeenCalledWith({ messageId: 'msg-1' }, 'db.metadata_not_object');
     expect(
@@ -482,7 +534,10 @@ describe('handleMessage — workflow context injection', () => {
     mockGetRecentWorkflowResultMessages.mockResolvedValueOnce([rowNoWorkflowResult]);
     const platform = makePlatform();
 
-    await handleMessage(platform, 'conv-1', 'Follow-up', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'Follow-up', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(formatWorkflowContextSection).toHaveBeenCalledWith([
       expect.objectContaining({ summary: 'Summary.' }),
@@ -495,7 +550,10 @@ describe('handleMessage — workflow context injection', () => {
     const platform = makePlatform();
 
     // Non-critical path — must not block message handling
-    await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSendQuery).toHaveBeenCalled();
   });

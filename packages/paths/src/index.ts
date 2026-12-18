@@ -75,12 +75,6 @@ export {
 } from './markdown-discovery';
 
 // Detached workflow install identity
-export {
-  DETACHED_INSTALL_CONTEXT_KEYS,
-  captureDetachedInstallContext,
-  restoreDetachedInstallContext,
-} from './detached-install-context';
-export type { DetachedInstallContext, DetachedInstallContextKey } from './detached-install-context';
 
 // Env loader
 export { loadArchonEnv, isVerboseBoot, getPluginsPath, getArchonEnvNames } from './env-loader';

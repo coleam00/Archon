@@ -32,7 +32,12 @@ const reads: Record<string, () => unknown> = {
     ],
   }),
   '/api/auth/me/ai-prefs': () => prefs,
-  '/api/auth/providers': () => ({ connections: [], agents: [] }),
+  '/api/auth/providers': () => ({
+    manage: false,
+    available: [],
+    subscriptionAvailable: [],
+    agents: [],
+  }),
 };
 
 globalThis.fetch = Object.assign(
@@ -297,6 +302,18 @@ test('picking a model clears an effort it does not offer', async () => {
   await click(container, 'opus-yreasoning: low · high');
   const select = container.querySelector<HTMLSelectElement>('select[aria-label="large effort"]');
   expect(select?.value).toBe('');
+});
+
+test('picking a model keeps an effort it offers', async () => {
+  config.tiers = {
+    ...config.tiers,
+    large: { provider: 'claude', model: 'opus-x', effort: 'high' },
+  };
+  const container = await open(<ModelTiersPanel />);
+  await type(container, 'large model', 'opus');
+  await click(container, 'opus-yreasoning: low · high');
+  const select = container.querySelector<HTMLSelectElement>('select[aria-label="large effort"]');
+  expect(select?.value).toBe('high');
 });
 
 test('the editor is read-only while a save runs', async () => {

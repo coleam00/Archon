@@ -5,14 +5,19 @@
  * project gate, its flag check and its help read only declarations, which are plain data, so
  * routing loads no operation; an operation's implementation loads when it runs.
  */
-import type { CliAddress, OperationDeclaration } from '@archon/core/operations/operation';
+import type {
+  CliAddress,
+  CliInputFlag,
+  OperationDeclaration,
+} from '@archon/core/operations/operation';
 import {
   operatorDeclarations,
   type OperatorDeclarations,
 } from '@archon/core/operations/operator-declarations';
-import { type CliFlag, inputFlag } from '../args';
+import { kebab } from '@archon/core/operations/operation-names';
+import { type CliFlag, declaredFlags, inputFlagName } from '../args';
 import { fail } from './context';
-import type { WorkflowRoute } from './workflow';
+import type { WorkflowCommandRoute } from './workflow';
 
 type Flags = Record<string, unknown>;
 
@@ -27,32 +32,98 @@ export type Declarations = Readonly<Record<string, OperationDeclaration>>;
  */
 export interface CliOperations<T extends Declarations = Declarations> {
   declarations: T;
-  run(route: WorkflowRoute, name: keyof T & string): Promise<number>;
+  run(route: WorkflowCommandRoute, name: keyof T & string): Promise<number>;
 }
 
-/** The operator operations, run over the CLI's workflow host. */
+/** The operator operations, each run over a workflow host the operation builds. */
 export const operatorCliOperations: CliOperations<OperatorDeclarations> = {
   declarations: operatorDeclarations,
   run: (route, name) =>
-    route.commands.operatorOperationCommand(
-      route.host,
-      name,
-      route.values,
-      route.json,
-      route.forgeTrustedEnv,
-      route.effectiveCwd
-    ),
+    route.commands.cliOperatorOperation(name, route.values, route.json, {
+      forgeTrustedEnv: route.forgeTrustedEnv,
+      cwd: route.effectiveCwd,
+      subcommand: route.subcommand,
+      caller: route.caller,
+    }),
 };
 
-/** The flags every operation takes besides its input flags: its input as JSON, and the answerer. */
+/** The flags an operation takes besides its input flags: its input as JSON, and the answerer (`takesAs`). */
 export const OPERATION_FLAGS = ['data-file', 'as'] as const satisfies readonly CliFlag[];
+type OperationFlag = (typeof OPERATION_FLAGS)[number];
 
-function onCommand(
-  cli: CliAddress,
-  command: string | undefined,
-  subcommand: string | undefined
-): boolean {
-  return cli.command[0] === command && cli.command[1] === subcommand;
+/** The value placeholder of each of those flags. */
+export const OPERATION_FLAG_VALUES: Readonly<Record<OperationFlag, string>> = {
+  'data-file': '<path|->',
+  as: '<name>',
+};
+
+/** The operation flags `cli` takes: without `--as` unless it records the declared name (`takesAs`). */
+function takenOperationFlags(cli: CliAddress): readonly OperationFlag[] {
+  return cli.takesAs ? OPERATION_FLAGS : OPERATION_FLAGS.filter(flag => flag !== 'as');
+}
+
+/**
+ * The flags one operation reads besides the global flags: its input flags, in kebab case,
+ * its mode flag, and the operation flags it takes.
+ */
+export function operationFlags(cli: CliAddress): readonly string[] {
+  return [...declaredFlags({ cli }).map(([flag]) => flag), ...takenOperationFlags(cli)];
+}
+
+/** How the input flag of `key` is written with its value placeholder: `--ref <ref>`, or `--all`. */
+export function inputFlagSpec(key: string, input: CliInputFlag): string {
+  const flag = inputFlagName(key, input);
+  return 'value' in input ? `--${flag} ${input.value}` : `--${flag}`;
+}
+
+/** The input flags declared for `cli`, in declaration order. */
+function inputFlags(cli: CliAddress): { key: string; input: CliInputFlag }[] {
+  return Object.entries(cli.input).flatMap(([key, input]) =>
+    input === undefined ? [] : [{ key, input }]
+  );
+}
+
+/** The flags a call of `cli`'s operation must give unless it passes `--data-file`. */
+export function requiredFlagSpecs(cli: CliAddress): string[] {
+  return inputFlags(cli)
+    .filter(({ input }) => input.required)
+    .map(({ key, input }) => inputFlagSpec(key, input));
+}
+
+/**
+ * The command line of `cli`'s operation, as usage and help show it: its command, its mode
+ * flag, then its input flags in declaration order (a pairs flag's `files` flag after it), bare when the call must give it (marked
+ * `required`) or it selects the operation (`selectedBy`), else in brackets, a repeatable one
+ * marked `...`; then its switches, the operation flags and `--json`. The list is flat: inputs that go
+ * together (`--run`, or `--project` with `--item`) are named by the schema's `input_invalid`.
+ */
+export function operationSpec(cli: CliAddress): string {
+  const repeatable = (input: CliInputFlag): boolean =>
+    input.kind === 'strings' || input.kind === 'pairs';
+  return [
+    ...cli.command,
+    ...(cli.modeFlag === undefined ? [] : [`--${cli.modeFlag.flag}`]),
+    ...inputFlags(cli).flatMap(({ key, input }) => {
+      const spec = inputFlagSpec(key, input);
+      const shown = input.required || key === cli.selectedBy ? spec : `[${spec}]`;
+      const files =
+        input.files !== undefined ? [`[--${input.files.flag} ${input.files.value}]...`] : [];
+      return [repeatable(input) ? `${shown}...` : shown, ...files];
+    }),
+    ...Object.keys(cli.switches ?? {}).map(flag => `[--${flag}]`),
+    ...takenOperationFlags(cli).map(flag => `[--${flag} ${OPERATION_FLAG_VALUES[flag]}]`),
+    '[--json]',
+  ].join(' ');
+}
+
+/** The usage line of `cli`'s operation. */
+export function operationUsage(cli: CliAddress): string {
+  return `Usage: archon ${operationSpec(cli)}`;
+}
+
+/** Whether `positionals` begin with every word of `cli`'s command. */
+function onCommand(cli: CliAddress, positionals: readonly string[]): boolean {
+  return cli.command.every((word, index) => positionals[index] === word);
 }
 
 /**
@@ -63,25 +134,27 @@ function selects(cli: CliAddress, flags: Flags): boolean {
   if (cli.modeFlag !== undefined) return flags[cli.modeFlag.flag] === true;
   return (
     cli.selectedBy === undefined ||
-    flags[inputFlag(cli.selectedBy)] !== undefined ||
+    flags[kebab(cli.selectedBy)] !== undefined ||
     flags['data-file'] !== undefined
   );
 }
 
 /**
- * The declared operation that `<command> <subcommand>` with these flags runs, if any. An
- * operation whose mode flag is given wins over one `--data-file` would select, so
- * `isolation cleanup --merged --data-file <f>` runs the merged cleanup.
+ * The declared operation that `archon <positionals>` with these flags runs, if any: one on the
+ * longest command the positionals begin with. An operation whose mode flag is given wins over
+ * one `--data-file` would select, so `isolation cleanup --merged --data-file <f>` runs the
+ * merged cleanup.
  */
 export function operationOf<T extends Declarations>(
   declarations: T,
-  command: string | undefined,
-  subcommand: string | undefined,
+  positionals: readonly string[],
   flags: Flags
 ): (keyof T & string) | undefined {
-  const names = (Object.keys(declarations) as (keyof T & string)[]).filter(name =>
-    onCommand(declarations[name].cli, command, subcommand)
+  const matching = (Object.keys(declarations) as (keyof T & string)[]).filter(name =>
+    onCommand(declarations[name].cli, positionals)
   );
+  const longest = Math.max(0, ...matching.map(name => declarations[name].cli.command.length));
+  const names = matching.filter(name => declarations[name].cli.command.length === longest);
   const byMode = names.find(
     name => declarations[name].cli.modeFlag !== undefined && selects(declarations[name].cli, flags)
   );
@@ -89,16 +162,25 @@ export function operationOf<T extends Declarations>(
 }
 
 /**
- * The subcommands the declared operations serve under `command`, for the usage of a command
- * word only operations serve (`archon hold` with no or an unknown subcommand).
+ * The longest command prefix `positionals` begin with that declared operations extend, and the
+ * words they take next, for the usage of words only operations serve (`archon hold` or
+ * `archon operator token` with no or an unknown next word). Undefined when no operation's
+ * command begins with the first positional.
  */
 export function operationSubcommands(
   declarations: Declarations,
-  command: string | undefined
-): string[] {
-  return Object.values(declarations).flatMap(({ cli }) =>
-    cli.command[0] === command ? [cli.command[1]] : []
-  );
+  positionals: readonly string[]
+): { prefix: readonly string[]; next: string[] } | undefined {
+  const commands = Object.values(declarations).map(({ cli }) => cli.command);
+  for (let length = positionals.length; length >= 1; length -= 1) {
+    const prefix = positionals.slice(0, length);
+    const below = commands.filter(
+      command => command.length > length && prefix.every((word, index) => command[index] === word)
+    );
+    if (below.length > 0)
+      return { prefix, next: [...new Set(below.map(command => command[length] ?? ''))] };
+  }
+  return undefined;
 }
 
 /**
@@ -109,14 +191,15 @@ export function operationPositionalRefusal(
   cli: CliAddress,
   positionals: readonly string[]
 ): string | undefined {
-  if (positionals[2] !== undefined)
-    return `'${positionals[2]}' does not apply to this command.\n${cli.usage}`;
+  const stray = positionals[cli.command.length];
+  if (stray !== undefined)
+    return `'${stray}' does not apply to this command.\n${operationUsage(cli)}`;
   return undefined;
 }
 
 /** Run operation `name` of `operations` from its command, once its argv is checked. */
 export async function runOperation<T extends Declarations>(
-  route: WorkflowRoute,
+  route: WorkflowCommandRoute,
   operations: CliOperations<T>,
   name: keyof T & string
 ): Promise<number> {

@@ -2,7 +2,7 @@ import { expect } from 'bun:test';
 import { resolve } from 'node:path';
 import { toBranchName } from '@archon/git';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
-import { quoteCommandArg } from '../utils/command-args';
+import { moveProjectRemedy } from '../utils/codebase-path';
 import { setPlatformPolicies } from '../platforms/registry';
 import type { IDatabase } from '../db/adapters/types';
 
@@ -44,7 +44,7 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     env.id,
   ]);
   await expect(codebases.updateCodebase(project, { default_cwd: './repo' })).rejects.toThrow(
-    '/register-project ' + quoteCommandArg(project.name) + ' <absolute-path>'
+    moveProjectRemedy(project.name)
   );
   expect((await codebases.getCodebase(project.id))?.default_cwd).toBe(absolutePath);
   await db.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
@@ -57,7 +57,7 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     () => codebases.findCodebaseByDefaultCwd('projects/repo'),
     () => codebases.listCodebases(),
     () => environments.findStaleEnvironments(7),
-    () => environments.findActiveByBranchName('path-contract'),
+    () => environments.findActiveByBranchName(project.id, 'path-contract'),
     () => environments.listAllActiveWithCodebase(),
   ]) {
     await expect(read()).rejects.toBeInstanceOf(codebases.InvalidCodebaseDefaultCwdError);
@@ -89,9 +89,9 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     probe: { path: 'probe.md', description: 'Probe' },
   });
   expect((await environments.findStaleEnvironments(7))[0]?.codebase_name).toBe(project.name);
-  expect((await environments.findActiveByBranchName('path-contract'))?.metadata).toEqual(
-    env.metadata
-  );
+  expect(
+    (await environments.findActiveByBranchName(project.id, 'path-contract'))?.metadata
+  ).toEqual(env.metadata);
   expect((await environments.listAllActiveWithCodebase())[0]?.codebase_default_cwd).toBe(
     absolutePath
   );

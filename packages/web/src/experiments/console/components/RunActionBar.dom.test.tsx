@@ -72,7 +72,7 @@ test('a resume refused for a held checkout says so where it was clicked and link
 
 test('a final resume refusal shows the reason and offers Resume no more', async () => {
   const error = 'The worktree of run failed-run was removed.';
-  const restartCommand = 'archon workflow run --supersedes failed-run';
+  const restartCommand = 'archon workflow restart --run failed-run';
   answer = () =>
     Response.json(
       {
@@ -137,16 +137,31 @@ async function clickCancel(): Promise<HTMLElement> {
 const hasAbandon = (container: HTMLElement): boolean =>
   [...container.querySelectorAll('button')].some(b => b.textContent === 'Abandon');
 
-test('a cancel refused because no owner answered shows the reason and offers Abandon', async () => {
+test('a cancel refusal whose next step is abandon shows the reason and offers Abandon', async () => {
   const message = 'No live owner answered for run running-run.';
   answer = () =>
     Response.json(
-      { error: message, refusal: { code: 'no_owner_answered', message } },
+      {
+        error: message,
+        refusal: { code: 'no_owner_answered', message, runId: 'running-run', next: 'abandon' },
+      },
       { status: 409 }
     );
   const container = await clickCancel();
   expect(container.textContent).toContain(message);
   expect(hasAbandon(container)).toBe(true);
+});
+
+test('a cancel refusal with no next step offers no Abandon, whatever its code', async () => {
+  const message = 'Run running-run is executing in another live Archon process.';
+  answer = () =>
+    Response.json(
+      { error: message, refusal: { code: 'not_stopped', message, runId: 'running-run' } },
+      { status: 409 }
+    );
+  const container = await clickCancel();
+  expect(container.textContent).toContain(message);
+  expect(hasAbandon(container)).toBe(false);
 });
 
 test('a cancel refused because the run already finished shows the reason and offers no Abandon', async () => {
@@ -234,7 +249,7 @@ test('a running run offers Pause, which asks for the pause of that run and says 
       ],
     });
   const { container, requests } = await clickPause();
-  const posted = requests.find(r => r.url.endsWith('/api/workflows/runs/pause'));
+  const posted = requests.find(r => r.url.endsWith('/api/run/pause'));
   expect(posted?.init?.method?.toUpperCase()).toBe('POST');
   expect(JSON.parse(String(posted?.init?.body))).toEqual({ run: 'running-run' });
   expect(container.querySelector('[role="status"]')?.textContent).toBe(
@@ -263,7 +278,13 @@ test('a running run whose pause is already requested offers no Pause', async () 
     started_at: '2026-12-07T10:00:00.000Z',
     operator_pause: {
       state: 'requested',
-      requested: { at: '2026-12-07T10:05:00.000Z', by: null, via: 'web', fromRun: null },
+      requested: {
+        at: '2026-12-07T10:05:00.000Z',
+        by: null,
+        byProof: null,
+        via: 'web',
+        fromRun: null,
+      },
       pausedAt: null,
     },
   });

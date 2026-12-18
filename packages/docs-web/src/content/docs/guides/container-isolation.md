@@ -20,17 +20,18 @@ prepare → container (root mounted read-only, overlay upper on a per-run volume
    claude + bash/script nodes all run INSIDE via `docker exec`
    env = the Archon-managed bag + auth only (never the host process.env)
         │
-      … attention wait?  →  docker stop (0 RAM while stopped)  →  answer/resume → docker start
+      … operator pause or blocked on a sub-run?  →  docker stop (0 RAM while stopped)  →  resume → docker start
         │
    nodes done → WRITE-BACK WAIT: overlay diff summarized, run pauses at an attention wait
+                docker stop (0 RAM while stopped)
         │
    answer apply   → resume → diff applied to the live root → run completed
    answer discard → resume → diff discarded, live root untouched → run completed (noted)
         │
-   teardown → container + volume removed
+   run ends → container + volume removed, then the end is recorded
 ```
 
-The diagram shows a normal gate pause. Failed resume setup or suspension can leave the container running; see [Pause economics](#pause-economics).
+The diagram shows normal pauses. A container run refuses authored `wait:` nodes, so its mid-run pauses are an operator pause (`archon workflow pause`) and a parent blocked on a `workflow:` child. Failed resume setup or suspension can leave the container running; see [Pause economics](#pause-economics).
 
 The overlay's upper layer **is** the diff by overlayfs construction, so computing what changed is a directory walk, not a tree comparison. Claude nodes run via the SDK's `spawnClaudeCodeProcess` hook into `docker exec`; `bash:`/`script:` nodes exec in the same container rather than silently falling back to host execution.
 
@@ -50,9 +51,9 @@ The overlay's upper layer **is** the diff by overlayfs construction, so computin
 ## Running
 
 ```bash
-# Register the folder + run in a container in one go
-cd /path/to/ops-root
-bun run cli workflow run my-workflow --folder --container "reorganize the invoices"
+# Register the folder once, then run in a container
+bun run cli project add --path /path/to/ops-root --folder --name ops-root
+bun run cli workflow run --workflow my-workflow --project ops-root --container --message "reorganize the invoices"
 ```
 
 You'll see the container come up, nodes execute inside it, and — when the run finishes with changes — a **write-back wait**: an [attention wait](/reference/workflow-language/#attention-waits) that the engine raises itself, carrying the change summary and two choices, `apply` and `discard`:
@@ -74,13 +75,13 @@ bun run cli workflow answer --ref <run-id>:<occurrence> --choose apply    # or -
 bun run cli workflow resume --run <run-id>   # applies the diff to the live root, or discards the overlay, then completes
 ```
 
-The answer only records the decision, as it does for every wait on a container run, and says to continue with `workflow resume`. The apply is claimed once: a second answer is refused, and a resume never applies twice. The overlay volume is kept while the wait is open and removed only after the run completes. `archon workflow resume --run <run-id>` before an answer is refused and tells you to answer first, so nothing is applied without a decision.
+The answer only records the decision, as it does for every wait on a container run, and says to continue with `workflow resume`. The apply is claimed once: a second answer is refused, and a resume never applies twice. The overlay volume is kept while the wait is open and removed when the run completes, before its completed status is written. `archon workflow resume --run <run-id>` before an answer is refused and tells you to answer first, so nothing is applied without a decision.
 
 Directories the run creates are listed with a trailing `/`. Where the live folder has a file at a path the run made a directory, the file is kept and the directory and its contents are listed as skipped. The wait is skipped only when the overlay holds no changes and nothing apply would skip. Entries apply refuses, such as a file under a path that is a symlink in the live folder or a symlink pointing outside the project, are listed as skipped in the summary. Set `container.write_back: auto` on a workflow to apply without pausing (logged, for unattended jobs).
 
 ## Pause economics
 
-On a normal pause, including unreadable-source recovery before or inside the DAG, a pause mid-run, or the write-back wait at the end, Archon **`docker stop`s the container**. Once stopped, a multi-day wait costs ~0 CPU/RAM. Failed resume setup or suspension can leave the container running, as described below. An answer only records the decision; `archon workflow resume --run <run-id>` rediscovers the container by its `diy.archon.env-id` label and `docker start`s it (or recreates one over the persisted upper volume if the container is gone). If the volume itself is gone — the only place the un-applied work lived — resume **fails loudly** rather than silently restarting from an empty overlay.
+On a normal pause, including unreadable-source recovery before or inside the DAG, an operator pause or a parent blocked on a `workflow:` child mid-run, or the write-back wait at the end, Archon **`docker stop`s the container**. Once stopped, a multi-day wait costs ~0 CPU/RAM. Failed resume setup or suspension can leave the container running, as described below. An answer only records the decision; `archon workflow resume --run <run-id>` rediscovers the container by its `diy.archon.env-id` label and `docker start`s it (or recreates one over the persisted upper volume if the container is gone). If the volume itself is gone — the only place the un-applied work lived — resume **fails loudly** rather than silently restarting from an empty overlay.
 
 The CLI acquires the run's authoritative resume claim before restarting its container, including write-back-only continuations. A stale or competing attempt that loses admission cannot restart or suspend the container. If restart or container credential setup fails before execution, the engine marks the admitted run failed and surfaces the setup error. The overlay and write-back decision remain available for ordinary failed-run resume; the prior pause reason is cleared and failed nodes replay on retry. During setup, SIGINT and SIGTERM wait for the in-flight operation to settle, then fail the admitted run before exiting with an error. Setup can fail or be interrupted after restart succeeds; in that case the container may remain running, and its overlay is preserved.
 
@@ -94,7 +95,7 @@ A run that an older version paused at the earlier write-back approval gate, befo
 
 ## Selection and configuration
 
-Precedence: `--container` flag > workflow `container.enabled` > config `container.enabled` > off. See [configuration](/reference/configuration/#container-isolation-folder-projects) for the `container:` config block (image, network, memory, pids) and the `container.write_back` workflow policy.
+Precedence: the start's own choice (`--container` on the CLI, `container` on [`POST /api/run/start`](/reference/api/#start-a-run) and chat) > workflow `container.enabled` > config `container.enabled` > off. Every start of a folder project decides the same way: the console, HTTP, chat, triggers and `archon workflow restart` (which keeps a container run in a container). A start that needs a container on a host that cannot reach Docker, or that lacks the runner image, is refused before it takes a slot, with reason `container_unavailable` and the Docker error, and nothing runs; it never falls back to running on the host. Once the run ends its container and volume are removed, unless it paused or its write-back did not complete. The engine executing the run removes them before it writes the run's end, whichever process drained the run, so a run that `workflow wait` or `workflow get` reports as ended has no container left. A failed removal is retried a few times with backoff. If it still fails, the run keeps its own outcome and `workflow wait` still returns; the failure is recorded on the run as a `workflow_cleanup_warning` event, and [`workflow attention`](/reference/cli/#workflow-attention) lists the container as a `container_leaked` item until it is gone. [`archon workflow release-container --run <run-id>`](/reference/cli/#workflow-release-container) retries the removal. A trigger file cannot set the choice; its starts follow the workflow and the config. See [configuration](/reference/configuration/#container-isolation-folder-projects) for the `container:` config block (image, network, memory, pids) and the `container.write_back` workflow policy.
 
 `archon isolation list` shows active container environments with their age. `archon isolation cleanup --days <n>` reaps containers and volumes created `n` or more days ago only when no claimable run owns the environment and platform policy permits removal. It preserves containers for pending, running, paused, and resumable failed runs, including failed resume setup. The displayed run status or `no run (orphan)` label does not establish eligibility: cleanup checks run metadata, conversation links, and same-codebase checkout paths. If that ownership lookup fails, cleanup reports the error and skips removal. To discard a failed run and its retry overlay, use `archon workflow abandon --run <run-id>`.
 

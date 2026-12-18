@@ -68,37 +68,47 @@ and the next run against it inherits whatever you leave there.
 ## Invocation
 
 ```bash
-# Default: isolated worktree, detached, non-blocking
-archon workflow run <workflow> --branch <branch-name> "<message>" --detach
+# Default: isolated worktree, returns with the run id
+archon workflow run --workflow <workflow> --project <project> --branch <branch-name> --message "<message>" --no-follow
 
-# Start from a specific base instead of the current branch
-archon workflow run <workflow> --branch <name> --from <base> "<message>" --detach
+# Start from a specific base instead of the project's base branch
+archon workflow run --workflow <workflow> --project <project> --branch <name> --from <base> --message "<message>" --no-follow
 
-# Foreground (blocks the shell)
-archon workflow run <workflow> --branch <name> "<message>"
+# Follow the run's output to its end, and exit with its result
+archon workflow run --workflow <workflow> --project <project> --branch <name> --message "<message>"
 
 # No isolation: only when the user explicitly asks to work on the checkout directly
-archon workflow run <workflow> --no-worktree "<message>"
+archon workflow run --workflow <workflow> --project <project> --no-worktree --message "<message>"
 
-# First run for a registered non-git folder project (runs in place; no branch flags)
-archon workflow run <workflow> --folder "<message>"
+# A non-git folder: register it once, then run it in place (no branch flags)
+archon project add --path <dir> --folder
+archon workflow run --workflow <workflow> --project <project> --message "<message>" --no-follow
 
-# From another clone of a registered repo: the run belongs to that project
-archon workflow run <workflow> --project <owner/repo> --branch <name> "<message>" --detach
+# Try a workflow you are editing, read from a local checkout instead of the project's
+archon workflow try --workflow <workflow> --project <project> --source <dir> --message "<message>" --no-follow
 ```
 
-`--project <id|name>` takes a name or ID from `archon project list`. The run uses the
-project's identity, env, artifacts and logs, and never registers the clone you launch
-from. Workflow source and config come from the launch directory. A worktree is cut from
-the registered checkout, so a branch that exists only in your clone is not there; add
-`--no-worktree` to execute in the launch directory instead. It cannot be combined with
-`--folder`, `--base-branch` or `--dry-run`.
+`--project <project>` is required and takes an ID, name or key from `archon project
+list`. The run uses the project's identity, env, artifacts and logs, and reads its
+workflows from the project's checkout (on `--base`, when given), not from the
+directory you launch in. `workflow try` is the exception: it reads the workflow from
+`--source` (default: the current directory). A worktree is cut from the registered
+checkout, so a branch that exists only in another clone is not there.
+
+Every run executes in its own background process, never in your shell. Without
+`--no-follow`, `workflow run` follows the run's output to its end and exits 0 when it
+completed or waits for an operator, 1 when it failed or was cancelled. Ctrl-C stops
+following and leaves the run running; `archon workflow cancel` cancels it. A refused
+start exits 2. `--json` prints the start without following, as `--no-follow` does. A
+start needs a CLI identity: `ARCHON_USER_ID`, or `USER`.
 
 Rules:
 
-1. **Detached is the default posture.** Workflows are long-running; `--detach`
-   returns immediately and the run appears in `archon workflow runs`. In your
-   harness, even foreground invocations belong in a background task.
+1. **Launch with `--no-follow`.** Workflows are long-running; `--no-follow` returns
+   once the start is admitted or queued, and the run appears in `archon workflow
+   runs`. Then watch it with `archon workflow wait <run-id>`, `archon workflow logs
+   <run-id> --follow` or the attention stream. A followed run is safe to interrupt,
+   but in your harness it still belongs in a background task.
 2. **For git projects, pass `--branch`** unless the user chose otherwise. Derive the name
    from the domain of work. Code: `fix/<topic-or-issue-N>`, `feat/<name>`,
    `review/pr-N`; ops/process runs: e.g. `ops/<queue>-<item>`,
@@ -115,17 +125,17 @@ Rules:
    Folder projects run in place and reject `--branch`, `--from`, and `--base`.
 3. **A start can wait.** When another run holds the checkout, the workflow's
    `resource:` is full, another run of the workflow on the same `--item` is not done,
-   or a hold (`archon hold list`) covers the install, project or item, the run stays
-   `pending` and records what it waits for, which `workflow get` and `workflow runs`
-   show. It starts by itself once that clears. `--no-wait` refuses instead and names
-   the cause.
+   or a hold (`archon hold list`) covers the install, project or item, the start
+   waits: queued behind the holder, or, under a hold, not yet prepared (`pending`).
+   `archon workflow runs --item <key>` lists it. It starts by itself once that clears.
+   `--no-queue` refuses a start that would queue instead (exit 2).
 4. **One workflow per shell.** Multiple pieces of work = separate invocations with
    separate branches; they cannot conflict because each gets its own worktree.
 5. **The message is the work order.** Write it as you would brief a competent
    engineer: what outcome is wanted, where the context lives (issue number, plan
    path), and any constraint the user actually stated. See
    `../authoring/prompting-mistakes.md` before writing it.
-6. **A run that pauses is read, then answered.** Launch it detached like any other.
+6. **A run that pauses is read, then answered.** Launch it with `--no-follow` like any other.
    When it pauses, `archon workflow attention <run-id>` shows the item: its question,
    options and recommendation. Transcript rows are AI output, not the question.
    Answer it by its ref per `managing-runs.md`; a host continues the answered run, or
@@ -139,7 +149,7 @@ YAML lists each input with its default and meaning. An input without a default i
 required, and an undeclared name is refused.
 
 ```bash
-archon workflow run archon-intake --input number=42 --detach
+archon workflow run --workflow archon-intake --project <project> --input number=42 --no-follow
 ```
 
 Inputs and a message can be combined. The SDLC pack's queues take inputs, and the
@@ -201,10 +211,14 @@ files nothing; `archon-discoveries` decides and files them (see `queues.md`).
 
 ```bash
 archon workflow runs --item <key>                           # find prior runs, including on ended items
-archon workflow run docs --adopt <run-id> "Now also update the docs"  # new run on the adopted worktree/branch
-archon complete fix/issue-42                                # remove worktree + local branch; keeps the remote branch
+archon workflow run --workflow docs --project <project> --adopt <run-id> --message "Now also update the docs"  # new run on the adopted worktree/branch
+archon isolation complete --branch fix/issue-42             # remove worktree + local branch; keeps the remote branch
 archon isolation cleanup --days 7                           # prune worktrees inactive 7+ days
 archon isolation cleanup --merged                           # prune merged ones, and ended runs' fully pushed ones
+archon workflow cleanup --days 30                           # list ended runs older than 30 days; nothing is removed
+archon workflow cleanup --days 30 --yes                     # delete them with their files (admin only)
+archon workflow cleanup --orphans [--yes]                   # list, then remove, files of runs deleted earlier
+archon workflow cleanup --retention [--yes]                 # list, then remove, files of runs past retention.days
 ```
 
 ## Resuming after failure

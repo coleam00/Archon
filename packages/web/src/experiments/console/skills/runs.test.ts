@@ -112,7 +112,7 @@ test('attention list keeps asks no run holds apart from run items, with refusals
   const base = { project: null, revision: 1, labels: {}, pausedAt: null, message: 'Keep it?' };
   const ask = {
     ...base,
-    kind: 'attention',
+    kind: 'ask',
     ref: 'ask:a1',
     item: { id: 'item-1', projectKey: 'acme', key: 'issues/7' },
     form: 'select',
@@ -120,7 +120,7 @@ test('attention list keeps asks no run holds apart from run items, with refusals
   };
   const held = {
     ...base,
-    kind: 'attention',
+    kind: 'ask',
     ref: 'run-1:pause-1',
     item: { id: 'item-2', projectKey: 'acme', key: 'issues/8' },
     run: { id: 'run-1' },
@@ -196,8 +196,8 @@ describe('an entry no run holds that is not an ask', () => {
     pausedAt: '2026-12-01T10:00:00.000Z',
     stoppedIn: { runId: 'run-9', workflow: 'stage-build', outcome: null },
     summary: null,
-    checkout: null,
     failed: { error: 'provider stream ended before settled' },
+    restartable: true,
   };
   // A start no run caused, refused: an entry that is not a stop.
   const refusedStart: components['schemas']['RunsNeedingAttentionResponse']['items'][number] = {
@@ -219,10 +219,16 @@ describe('an entry no run holds that is not an ask', () => {
       retryable: false,
     },
   };
+  // A restart of run-7 its preparation refused: its entry offers that restart again.
+  const refusedRestart: typeof refusedStart = {
+    ...refusedStart,
+    ref: 'refused:receipt-3:restart',
+    start: { ...refusedStart.start, receiptId: 'receipt-3', restartOf: 'run-7' },
+  };
   const refusedLines = ['see the refusal: archon trigger inspect receipt-2'];
   const stoppedLines = [
     'stage-build failed: provider stream ended before settled',
-    'start it again from its record, which closes this: archon workflow run --supersedes run-9',
+    'start it again from its record, which closes this: archon workflow restart --run run-9',
   ];
 
   test('keeps its ref and item, and the text the server wrote for it', async () => {
@@ -241,6 +247,8 @@ describe('an entry no run holds that is not an ask', () => {
         pausedAt: '2026-12-01T10:00:00.000Z',
         lines: stoppedLines,
         stoppedIn: { runId: 'run-9', workflow: 'stage-build' },
+        // The server says its text offers the restart.
+        restartable: true,
       },
       {
         ref: 'refused:receipt-2:b-2',
@@ -249,8 +257,40 @@ describe('an entry no run holds that is not an ask', () => {
         item: undefined,
         pausedAt: null,
         lines: refusedLines,
+        // A start no restart made offers no restart.
+        restartOf: undefined,
       },
     ]);
+  });
+
+  test('a stop offers restart exactly when the server marks it restartable', async () => {
+    const { failed: _failed, restartable: _restartable, ...cancelled } = stopped;
+    const refusedRestartStop = { ...cancelled, ref: 'stopped:run-8', restartable: true as const };
+    respond({
+      runs: [],
+      items: [cancelled, refusedRestartStop],
+      answerRefusals: {},
+      lines: { [cancelled.ref]: stoppedLines, [refusedRestartStop.ref]: stoppedLines },
+    });
+    expect(
+      (await listRunsNeedingAttention()).entries.map(entry =>
+        entry.kind === 'stopped' ? entry.restartable : undefined
+      )
+    ).toEqual([false, true]);
+  });
+
+  test("a refused restart's entry names the run it restarts", async () => {
+    respond({
+      runs: [],
+      items: [refusedRestart],
+      answerRefusals: {},
+      lines: { [refusedRestart.ref]: refusedLines },
+    });
+    const [entry] = (await listRunsNeedingAttention()).entries;
+    expect(entry).toMatchObject({
+      kind: 'refused_start',
+      restartOf: { runId: 'run-7', workflow: 'attend' },
+    });
   });
 
   test('a failed run that stopped no item keeps its text and the run its card links to', async () => {

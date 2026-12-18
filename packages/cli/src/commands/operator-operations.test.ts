@@ -11,21 +11,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { echoOperations, tallyOperations } from '@archon/core/operations/operation.test-fixture';
-import { inputFlag } from '../args';
-import type { CliOperations } from '../routes/operator-operations';
+import { kebab } from '@archon/core/operations/operation-names';
+import { type CliOperations, operationSpec, operationUsage } from '../routes/operator-operations';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { captureCli, captureCommand } from '../test-support/command';
+import { createCliWorkflowHost } from '../utils/workflow-host';
 import { runOperationCommand, type OperationCommandDeps } from './operator-operations';
 
 const track = trackTempRoots();
 
-/** The fixture table, served over the CLI's workflow host as the operator table is. */
+/** The fixture table, served over a CLI workflow host as the operator table is. */
 const echoCli: CliOperations<typeof echoOperations> = {
   declarations: echoOperations,
-  run: (route, name) =>
+  run: async (route, name) =>
     runOperationCommand(
       echoOperations,
-      { store: route.host.deps.store },
+      { store: (await createCliWorkflowHost()).deps.store },
       name,
       route.values,
       route.json
@@ -61,30 +62,88 @@ test('a repeatable key=value flag fills a map, split at the first =', async () =
   expect(twice.status).toBe(1);
 });
 
-test('an integer flag carries a number, and text that is not one is refused by the schema', async () => {
+test('a pairs flag spelled its own way takes key=path pairs from files beside it', async () => {
+  const dir = track(await mkdtemp(join(tmpdir(), 'archon-echo-note-')));
+  await writeFile(join(dir, 'brief.md'), 'line one\n\nline two\n');
+  const { status, stdout } = await echo(
+    '--value',
+    'x',
+    '--note',
+    'a=1',
+    '--note-file',
+    `b=${join(dir, 'brief.md')}`,
+    '--json'
+  );
+  // The file's exact content, not trimmed; the CLI read it, so the operation gets text.
+  expect(JSON.parse(stdout)).toEqual({
+    ok: true,
+    value: 'x',
+    notes: { a: '1', b: 'line one\n\nline two\n' },
+  });
+  expect(status).toBe(0);
+  const both = await echo(
+    '--value',
+    'x',
+    '--note',
+    'b=1',
+    '--note-file',
+    `b=${join(dir, 'brief.md')}`,
+    '--json'
+  );
+  expect(JSON.parse(both.stdout).error).toBe(
+    "'b' is given by both --note and --note-file: give it once."
+  );
+  expect(both.status).toBe(1);
+  const missing = await echo('--value', 'x', '--note-file', `b=${join(dir, 'gone.md')}`, '--json');
+  expect(JSON.parse(missing.stdout).error).toContain('--note-file b cannot read');
+  expect(missing.status).toBe(1);
+});
+
+test('a document flag reads a YAML or JSON file into the value', async () => {
+  const dir = track(await mkdtemp(join(tmpdir(), 'archon-echo-doc-')));
+  await writeFile(join(dir, 'doc.yaml'), 'assistant: claude\ntiers:\n  small: haiku\n');
+  await writeFile(join(dir, 'doc.json'), '{"assistant": "codex"}');
+  await writeFile(join(dir, 'empty.yaml'), '');
+  await writeFile(join(dir, 'bad.yaml'), 'a: [unclosed\n');
+  const yaml = await echo('--value', 'x', '--doc', join(dir, 'doc.yaml'), '--json');
+  expect(JSON.parse(yaml.stdout).doc).toEqual({ assistant: 'claude', tiers: { small: 'haiku' } });
+  const json = await echo('--value', 'x', '--doc', join(dir, 'doc.json'), '--json');
+  expect(JSON.parse(json.stdout).doc).toEqual({ assistant: 'codex' });
+  const empty = await echo('--value', 'x', '--doc', join(dir, 'empty.yaml'), '--json');
+  expect(JSON.parse(empty.stdout).doc).toEqual({});
+  const bad = await echo('--value', 'x', '--doc', join(dir, 'bad.yaml'), '--json');
+  expect(JSON.parse(bad.stdout).error).toContain('--doc is not YAML or JSON');
+  expect(bad.status).toBe(1);
+});
+
+test('an integer flag carries a whole number; other text is a usage error naming the flag', async () => {
   const { status, stdout } = await echo('--value', 'x', '--times', '3', '--json');
   expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'xxx' });
   expect(status).toBe(0);
-  for (const times of ['three', '', '1.5']) {
+  // Only an optional sign and decimal digits: not a JavaScript numeral, not padded text.
+  for (const times of ['three', '', '1.5', '1s', '0x10', '1e1', ' 5', '5.0']) {
     const refused = await echo('--value', 'x', '--times', times, '--json');
-    expect(JSON.parse(refused.stdout)).toMatchObject({
+    expect(JSON.parse(refused.stdout)).toEqual({
       ok: false,
-      refusal: { code: 'input_invalid', message: expect.stringContaining('times') },
+      error: `--times <n> takes a whole number, not '${times}'.`,
     });
-    expect(refused.status).toBe(2);
+    expect(refused.status).toBe(1);
   }
+  const signed = await echo('--value', 'x', '--times', '+2', '--json');
+  expect(JSON.parse(signed.stdout)).toEqual({ ok: true, value: 'xx' });
+  // A negative number gets past the flag; its range is the input schema's to refuse.
+  const negative = await echo('--value', 'x', '--times=-1', '--json');
+  expect(JSON.parse(negative.stdout)).toMatchObject({ refusal: { code: 'input_invalid' } });
+  expect(negative.status).toBe(2);
 });
 
 test('an operation whose every input is optional runs with no input', async () => {
   const home = track(await mkdtemp(join(tmpdir(), 'archon-capacity-cli-')));
   const table = { capacityList: operatorOperations.capacityList };
   const deps: OperationCommandDeps<typeof table> = {
-    store: { getWorkflowRun: async () => null },
+    store: { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] },
     drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
-    capacity: {
-      store: { listResourceSlots: async () => [] },
-      roleOf: async () => undefined,
-    },
+    capacity: { store: { listResourceSlots: async () => [] } },
   };
   const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
     runOperationCommand(table, deps, 'capacityList', {}, true)
@@ -132,7 +191,7 @@ test('a flag it does not read, a positional, or no input at all is a usage error
   const none = await echo('--json');
   expect(JSON.parse(none.stdout)).toEqual({
     ok: false,
-    error: echoOperations.echo.cli.usage,
+    error: `Missing --value <value>.\n${operationUsage(echoOperations.testEcho.cli)}`,
   });
   expect(none.status).toBe(1);
 });
@@ -140,10 +199,10 @@ test('a flag it does not read, a positional, or no input at all is a usage error
 /** The two `tally` operations on one command, served as the operator table is. */
 const tallyCli: CliOperations<typeof tallyOperations> = {
   declarations: tallyOperations,
-  run: (route, name) =>
+  run: async (route, name) =>
     runOperationCommand(
       tallyOperations,
-      { store: route.host.deps.store },
+      { store: (await createCliWorkflowHost()).deps.store },
       name,
       route.values,
       route.json
@@ -166,12 +225,19 @@ async function tally(...args: string[]) {
   return { status: run.status, printed: JSON.parse(run.stdout) as Record<string, unknown> };
 }
 
-test('a number flag carries a number, and one that is not is input_invalid', async () => {
+test("an operation's usage is derived from its declaration as one flat flag list", () => {
+  expect(operationSpec(echoOperations.testEcho.cli)).toBe(
+    'test echo --value <value> [--times <n>] [--tag <k=v>]... [--note <k=text>]... [--note-file <k=path>]... [--doc <path>] [--data-file <path|->] [--as <name>] [--json]'
+  );
+  // A flag the call must give, or that selects the operation, is bare; the rest are bracketed.
+  // An operation that does not record a declared name (no `takesAs`) does not offer --as.
+  expect(operationSpec(tallyOperations.testTally.cli)).toBe(
+    'test tally --at-most <n> [--data-file <path|->] [--json]'
+  );
+});
+
+test('the flag an operation is selected by runs it', async () => {
   expect(await tally('--at-most', '3')).toEqual({ status: 0, printed: { ok: true, atMost: 3 } });
-  expect(await tally('--at-most', 'x')).toMatchObject({
-    status: 2,
-    printed: { ok: false, refusal: { code: 'input_invalid' } },
-  });
 });
 
 test('a mode flag selects its operation, which runs on no input when all of it is optional', async () => {
@@ -184,7 +250,7 @@ test('a mode flag selects its operation, which runs on no input when all of it i
     status: 0,
     printed: { ok: true, includeHidden: true },
   });
-  const flag: 'include-hidden' = inputFlag('includeHidden');
+  const flag: 'include-hidden' = kebab('includeHidden');
   expect(flag).toBe('include-hidden');
 });
 
@@ -197,6 +263,22 @@ test('a mode flag wins over --data-file, which alone selects the other operation
     status: 0,
     printed: { ok: true, atMost: 2 },
   });
+});
+
+test('--as is taken where the operation records the name, and refused where it would be dropped', async () => {
+  const taken = await echo('--value', 'x', '--as', 'bob', '--json');
+  expect(taken.status).toBe(0);
+  const refused = await tally('--at-most', '3', '--as', 'bob');
+  expect(refused.status).toBe(1);
+  expect(String(refused.printed.error)).toContain('--as does not apply');
+});
+
+test('a --data-file key in its flag spelling is refused naming the input key it means', async () => {
+  const { status, printed } = await tally('--data-file', '<file>', '{"at-most":2}');
+  expect(status).toBe(2);
+  const refusal = printed.refusal as { code: string; message: string };
+  expect(refusal.code).toBe('input_invalid');
+  expect(refusal.message).toContain('"atMost", not "at-most"');
 });
 
 test("a flag only the command's other operation reads is refused with the usage", async () => {

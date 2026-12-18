@@ -782,7 +782,12 @@ function newComments(fake: ReturnType<typeof fakeForge>): string[] {
     .map(([, comment]) => comment.body);
 }
 
-const act = { via: 'cli', by: { declared: 'Private Person' }, fromRun: null } as const;
+const act = {
+  via: 'cli',
+  by: { declared: 'Private Person' },
+  byProof: 'declared',
+  fromRun: null,
+} as const;
 
 async function leaveAsk(runId: string): Promise<void> {
   await getDatabase().withTransaction(query =>
@@ -916,7 +921,7 @@ test('a recorded ruling gets one new comment with its text; a withdrawn one gets
     text: 'Ship it behind the flag.',
     ...act,
   });
-  const withdrawn = await recordItemRuling({
+  const { ruling: withdrawn } = await recordItemRuling({
     projectKey: PROJECT,
     key: 'issue-7',
     text: 'Never mind.',

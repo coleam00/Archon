@@ -10,6 +10,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { OPERATOR_START_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import {
   answerTheAsk,
@@ -25,9 +26,13 @@ import { route } from '../test-support/cli-route';
 const track = trackTempRoots();
 
 // Commits and publishes, then leaves its worktree on a branch of its own with unfinished
-// work in it, as the incident's builder did (the work keeps the worktree), and one ask.
+// work in it, as the incident's builder did (the work keeps the worktree), and one ask. It
+// declares `mutates_checkout: false`, which nothing checks at its end: a workflow that does
+// not declare it fails there instead (`checkout_off_branch`), so for one that does, the
+// hand-off refusal is what stops the next stage.
 const ASK_ASTRAY = `name: ask-astray
 description: Ask, leaving the worktree on another branch.
+mutates_checkout: false
 returns: { node: commit, asks: asks }
 nodes:
   - id: commit
@@ -66,12 +71,14 @@ interface ReceiptRow {
   preparation_error: string | null;
 }
 
+// Without the receipts `workflow run` writes for its own starts.
 const receipts = (fixture: Fixture): ReceiptRow[] =>
   fixture.rows<ReceiptRow>(
     `SELECT r.id, r.outcome, r.reason, r.retries_receipt_id, b.preparation_status AS status, b.refusal,
             b.preparation_error
        FROM remote_agent_start_receipts r
        JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id
+      WHERE r.source_instance_id != '${OPERATOR_START_SOURCE_ACTOR}'
       ORDER BY r.rowid`
   );
 
@@ -110,9 +117,7 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
       limit: { name: 'carry-rounds', starts: 1 },
       grants: 'build-rounds',
     });
-    const started = await fixture.cli(route.run, [
-      ...['workflow', 'run', 'ask-astray', '--item', 'issue-1'],
-    ]);
+    const started = await fixture.run('ask-astray', '--item', 'issue-1');
     expect(started.exitCode, started.stderr).toBe(0);
     const [asking] = await settledRuns(fixture, 1);
     const worktree = asking?.working_path;
@@ -157,9 +162,7 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
 
     // A later decision on the item is no part of the refused hand-off: its inputs were
     // frozen when it was refused, and the retry keeps them.
-    const looked = await fixture.cli(route.run, [
-      ...['workflow', 'run', 'ask-look', '--item', 'issue-1'],
-    ]);
+    const looked = await fixture.run('ask-look', '--item', 'issue-1');
     expect(looked.exitCode, looked.stderr).toBe(0);
     await settledRuns(fixture, 2);
     await answerTheAsk(fixture);
@@ -270,7 +273,7 @@ describe('a linked start refused for a missing link, retried once the link exist
     // A second file whose list names nothing in the result: its whole selection is refused.
     fixture.bind('land-missing', 'split', 'split', 'land');
     writeTrigger(fixture, 'land-missing', linkedOn('/missing'));
-    const started = await fixture.cli(route.run, ['workflow', 'run', 'split', '--item', 'm1']);
+    const started = await fixture.run('split', '--item', 'm1');
     expect(started.exitCode, started.stderr).toBe(0);
     await settledRuns(fixture, 1);
     const unreadable = receipts(fixture).find(row => row.reason?.includes('land-missing'));
@@ -293,8 +296,12 @@ describe('a linked start refused for a missing link, retried once the link exist
     expect(second).toMatchObject({ retries_receipt_id: refused?.id, status: 'rejected' });
     expect(second?.refusal).toContain('link_refused');
 
+    const [{ id: project }] = fixture.rows<{ id: string }>(
+      'SELECT id FROM remote_agent_codebases LIMIT 1'
+    );
     const linked = await fixture.cli(route.link, [
-      ...['workflow', 'link', '--item', 'order-1', '--kind', 'part_of', '--to', 'm1'],
+      ...['link', 'record', '--project', project, '--item', 'order-1', '--kind', 'part_of'],
+      ...['--to', 'm1'],
     ]);
     expect(linked.exitCode, linked.stderr).toBe(0);
     const fixed = await retry(fixture, second?.id ?? '');
@@ -315,7 +322,7 @@ describe('a linked start refused for a missing link, retried once the link exist
     expect((stop?.refused ?? []).map(entry => entry.receiptId)).toEqual([listAgain?.id ?? '']);
 
     // A second split names order-1 again: its land is refused at the item's limit.
-    const again2 = await fixture.cli(route.run, ['workflow', 'run', 'split', '--item', 'm1']);
+    const again2 = await fixture.run('split', '--item', 'm1');
     expect(again2.exitCode, again2.stderr).toBe(0);
     await fixture.settle();
     const atLimit = receipts(fixture).find(
@@ -330,8 +337,9 @@ describe('a linked start refused for a missing link, retried once the link exist
     expect(limitAgain?.refusal).toContain('start_limit');
 
     // A run that resets the count lets the retry start it, under the same limit.
-    const reset = await fixture.cli(route.run, ['workflow', 'run', 'pinned', '--item', 'order-1']);
+    const reset = await fixture.run('pinned', '--item', 'order-1');
     expect(reset.exitCode, reset.stderr).toBe(0);
+    await fixture.settle();
     const afterReset = await retry(fixture, limitAgain?.id ?? '');
     expect(afterReset.exitCode, afterReset.stderr).toBe(0);
     await fixture.settle();

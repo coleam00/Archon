@@ -34,7 +34,7 @@ test('the server backs up its install and lists the backup', async () => {
     registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
     const to = join(root, 'backups');
 
-    const backedUp = await app.request('/api/home/backups', {
+    const backedUp = await app.request('/api/backup/create', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ to }),
@@ -43,7 +43,7 @@ test('the server backs up its install and lists the backup', async () => {
     expect(backedUp.status).toBe(200);
     expect(body).toMatchObject({ database: { quickCheck: 'ok' } });
 
-    const listed = await app.request(`/api/home/backups?${new URLSearchParams({ from: to })}`);
+    const listed = await app.request(`/api/backup/list?${new URLSearchParams({ from: to })}`);
     expect(listed.status).toBe(200);
     expect(await listed.json()).toMatchObject({ backups: [{ path: body.path }], unreadable: [] });
   } finally {

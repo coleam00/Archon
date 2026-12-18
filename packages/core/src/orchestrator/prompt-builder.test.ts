@@ -9,16 +9,22 @@ import {
   formatPausedGateSection,
   formatProjectSection,
   type LaunchChannel,
+  type PromptAudience,
 } from './prompt-builder';
 import { join, resolve } from 'node:path';
+import { operatorDeclarations } from '../operations/operator-declarations';
 import type { Codebase, Conversation } from '../types';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
+
+/** The operator's chat, and a member who is not an admin. */
+const OPERATOR: PromptAudience = { member: false, mayAdmin: true };
+const MEMBER: PromptAudience = { member: true, mayAdmin: false };
 
 const invoked = (p: string): string[] => [...p.matchAll(/workflow: "([^"]+)"/g)].map(m => m[1]);
 
 describe('buildRoutingRulesWithProject', () => {
   test.each(['tools', 'cli'] as const)('%s gives useful options when no workflow fits', channel => {
-    const rules = buildRoutingRulesWithProject(channel);
+    const rules = buildRoutingRulesWithProject(channel, OPERATOR);
     expect(rules).toContain('no listed workflow fits');
     if (channel === 'cli') expect(rules).toContain('archon telemetry no-match');
     expect(rules).toContain('Do not report no match for ordinary questions');
@@ -28,8 +34,8 @@ describe('buildRoutingRulesWithProject', () => {
   });
 
   test('CLI launches use complete tasks, inputs and headless semantics once scoped', () => {
-    const rules = buildRoutingRulesWithProject('cli', 'my-project');
-    expect(rules).toContain('archon workflow run <workflow> "<message>" --detach');
+    const rules = buildRoutingRulesWithProject('cli', OPERATOR, 'my-project');
+    expect(rules).toContain('archon workflow run --workflow <workflow> --project');
     expect(rules).toContain('--input name=value');
     expect(rules).toContain('self-contained task description');
     expect(rules).toContain('Quote every shell argument safely');
@@ -39,22 +45,23 @@ describe('buildRoutingRulesWithProject', () => {
   });
 
   test('projectless CLI chats request selection and explicit user registration', () => {
-    const rules = buildRoutingRulesWithProject('cli');
+    const rules = buildRoutingRulesWithProject('cli', OPERATOR);
     expect(rules).toContain('Before launching or managing runs, ask the user to select');
     expect(rules).toContain('Displaying a command does not execute it');
     expect(rules).toContain('Registration alone does not bind');
-    expect(rules).toContain('/register-project --folder');
+    expect(rules).toContain('archon project add --path');
+    expect(rules).toContain('--folder');
   });
 
   test('the tools channel teaches the typed tools and no command line the scan would read', () => {
     for (const rules of [
-      buildRoutingRulesWithProject('tools'),
-      buildRoutingRulesWithProject('tools', 'p'),
+      buildRoutingRulesWithProject('tools', OPERATOR),
+      buildRoutingRulesWithProject('tools', OPERATOR, 'p'),
     ]) {
       expect(rules).toContain('invoke_workflow');
-      expect(rules).toContain('register_project');
+      expect(rules).toContain('`projectAdd`');
       expect(rules).not.toContain('/invoke-workflow');
-      expect(rules).not.toContain('/register-project');
+      expect(rules).not.toContain('archon project add');
     }
   });
 
@@ -64,7 +71,7 @@ describe('buildRoutingRulesWithProject', () => {
   ] as const)(
     '%s examples (project %s) invoke only the placeholder and answer questions directly',
     (channel, project, noInvoke) => {
-      const rules = buildRoutingRulesWithProject(channel, project);
+      const rules = buildRoutingRulesWithProject(channel, OPERATOR, project);
       const routing = rules.split('## Project Setup')[0];
       expect(routing).not.toMatch(/\barchon-[\w-]+\b/);
       const [, action, question] = routing.split(/Example \((?:clear intent|ambiguous[^)]*)\):/);
@@ -176,12 +183,92 @@ describe('buildOrchestratorSystemAppend', () => {
     },
   ];
 
+  test("names the conversation's id as the scope of its saved sessions, on every channel", async () => {
+    for (const channel of ['cli', 'tools'] as const)
+      for (const codebaseId of [null, 'cb-1'])
+        expect(
+          await buildOrchestratorSystemAppend(
+            makeConversation(codebaseId),
+            codebases,
+            workflows,
+            channel,
+            OPERATOR
+          )
+        ).toContain("This conversation's id is `conv-1`. It is the `scope`");
+  });
+
+  test("teaches resetting every scope only to the operator, and tells a member's assistant it acts as the member", async () => {
+    for (const channel of ['cli', 'tools'] as const) {
+      const every = 'Reset every scope';
+      const operator = await buildOrchestratorSystemAppend(
+        makeConversation('cb-1'),
+        codebases,
+        workflows,
+        channel,
+        OPERATOR
+      );
+      const member = await buildOrchestratorSystemAppend(
+        makeConversation('cb-1'),
+        codebases,
+        workflows,
+        channel,
+        MEMBER
+      );
+      expect(operator).toContain(every);
+      expect(operator).not.toContain('## Acting for This User');
+      expect(member).not.toContain(every);
+      expect(member).toContain('acts as the user you are chatting with');
+      // The CLI refuses `telemetry` under a turn credential, and a member's launch runs as them.
+      expect(member).not.toContain('archon telemetry');
+      expect(member).not.toContain('CLI identity');
+      if (channel === 'cli') {
+        expect(operator).toContain('archon telemetry no-match');
+        expect(member).toContain('Detached launches are headless: they run as the user');
+      }
+    }
+  });
+
+  test('teaches a project operation only to whom its declared permission admits', async () => {
+    const adminOnly = Object.values(operatorDeclarations).filter(d => d.permission === 'admin');
+    // The project-remove operation is taught as the chat's own `/remove-project` command.
+    const taught = [operatorDeclarations.projectAdd, operatorDeclarations.projectMove];
+    const admin: PromptAudience = { member: true, mayAdmin: true };
+    for (const channel of ['cli', 'tools'] as const)
+      for (const codebaseId of [null, 'cb-1']) {
+        const prompt = (audience: PromptAudience, projects = codebases): Promise<string> =>
+          buildOrchestratorSystemAppend(
+            makeConversation(codebaseId),
+            projects,
+            workflows,
+            channel,
+            audience
+          );
+        const spelled = (d: (typeof taught)[number]): string =>
+          channel === 'cli' ? `archon ${d.cli.command.join(' ')}` : `\`${d.name}\``;
+        const member = await prompt(MEMBER);
+        for (const d of adminOnly) {
+          expect(member).not.toContain(`archon ${d.cli.command.join(' ')}`);
+          expect(member).not.toContain(`\`${d.name}\``);
+        }
+        expect(member).not.toContain('/remove-project');
+        expect(member).toContain('To register, move or remove a project, the user needs an admin.');
+        expect(await prompt(MEMBER, [])).toContain('Registering one needs an admin.');
+        for (const audience of [admin, OPERATOR]) {
+          const allowed = await prompt(audience);
+          for (const d of taught) expect(allowed).toContain(spelled(d));
+          expect(allowed).toContain('/remove-project');
+          expect(allowed).not.toContain('the user needs an admin.');
+        }
+      }
+  });
+
   test('returns orchestrator prompt when no codebase is scoped', async () => {
     const result = await buildOrchestratorSystemAppend(
       makeConversation(null),
       codebases,
       workflows,
-      'cli'
+      'cli',
+      OPERATOR
     );
     expect(result).toContain('# Archon Orchestrator');
     expect(result).toContain('## Registered Projects');
@@ -193,7 +280,8 @@ describe('buildOrchestratorSystemAppend', () => {
       makeConversation('cb-1'),
       codebases,
       workflows,
-      'cli'
+      'cli',
+      OPERATOR
     );
     expect(result).toContain('# Archon Orchestrator');
     expect(result).toContain('## Active Project');
@@ -205,7 +293,8 @@ describe('buildOrchestratorSystemAppend', () => {
       makeConversation('nonexistent'),
       codebases,
       workflows,
-      'cli'
+      'cli',
+      OPERATOR
     );
     expect(result).toContain('## Registered Projects');
   });
@@ -215,13 +304,15 @@ describe('buildOrchestratorSystemAppend', () => {
       makeConversation('cb-1'),
       codebases,
       workflows,
-      'cli'
+      'cli',
+      OPERATOR
     );
     const unscoped = await buildOrchestratorSystemAppend(
       makeConversation(null),
       codebases,
       workflows,
-      'cli'
+      'cli',
+      OPERATOR
     );
     expect(scoped.split('## Managing Workflow Runs')).toHaveLength(2);
     expect(scoped).toContain('--chat-project-id "cb-1"');
@@ -229,13 +320,15 @@ describe('buildOrchestratorSystemAppend', () => {
       makeConversation('cb-1'),
       codebases,
       workflows,
-      'tools'
+      'tools',
+      OPERATOR
     );
     const missing = await buildOrchestratorSystemAppend(
       makeConversation('missing'),
       codebases,
       workflows,
-      'cli'
+      'cli',
+      OPERATOR
     );
     expect(native).not.toContain('## Managing Workflow Runs');
     expect(missing).not.toContain('## Managing Workflow Runs');
@@ -302,8 +395,8 @@ describe('workspaces root in the prompt', () => {
   });
 
   const promptsFor = async (channel: LaunchChannel): Promise<string[]> => [
-    await buildOrchestratorSystemAppend(conversation(null), [codebase], [], channel),
-    await buildOrchestratorSystemAppend(conversation('cb-1'), [codebase], [], channel),
+    await buildOrchestratorSystemAppend(conversation(null), [codebase], [], channel, OPERATOR),
+    await buildOrchestratorSystemAppend(conversation('cb-1'), [codebase], [], channel, OPERATOR),
   ];
 
   test.each([
@@ -340,12 +433,13 @@ describe('workspaces root in the prompt', () => {
       );
     }
     for (const prompt of commandPrompts) {
-      expect(prompt).toContain(`/register-project my-new-app ${root}/user/my-new-app/source`);
-      expect(prompt).toContain('/register-project {project-name} {path-to-source}');
+      expect(prompt).toContain(
+        `archon project add --path "${root}/user/my-new-app/source" --name "my-new-app"`
+      );
     }
     for (const prompt of toolPrompts) {
       expect(prompt).toContain(
-        `register_project(name: "my-new-app", path: "${root}/user/my-new-app/source")`
+        `projectAdd(path: "${root}/user/my-new-app/source", name: "my-new-app")`
       );
     }
   });
@@ -369,7 +463,7 @@ describe('buildRunManagementSection', () => {
       expect(section).toContain(verb);
     }
     expect(section).toContain('--json');
-    expect(section).toContain('--detach');
+    expect(section).toContain('--no-follow');
     expect(section).toContain('has that process stopped first');
     expect(section).toContain('discard a run whose owner is gone');
   });
@@ -423,12 +517,12 @@ describe('formatPausedGateSection', () => {
   });
 
   test('names no tool, so the section stays usable by every provider', () => {
-    // Claude/Codex/Pi answer through the `attention` tool; OpenCode/Copilot through
+    // Claude/Codex/Pi answer through the `attentionAnswer` tool; OpenCode/Copilot through
     // the CLI section. Naming either here advertises the wrong route to half the
     // providers. The commands the user can type themselves are named.
     const section = formatPausedGateSection(pausedRun(attentionWait()));
 
-    expect(section).not.toContain('`attention`');
+    expect(section).not.toContain('attentionAnswer');
     expect(section).not.toContain('--chat-project-id');
   });
 
@@ -518,5 +612,38 @@ describe('formatPausedGateSection', () => {
     expect(section).toContain('archon workflow resume --run run-abc');
     expect(section).toContain('archon workflow abandon --run run-abc');
     expect(section).not.toContain('--choose');
+  });
+
+  const quotaWait = {
+    wait: {
+      owner: 'node',
+      nodeId: 'implement',
+      kind: 'quota',
+      pauseId: 'limit-1',
+      waitingSince: '2026-08-28T10:00:00.000Z',
+      resumeAt: '2026-08-28T12:00:00.000Z',
+    },
+  };
+
+  test("a usage limit on the provider's own login gives the store step, the switch, resume and abandon", () => {
+    const section = formatPausedGateSection({
+      ...pausedRun(quotaWait),
+      limit: { provider: 'claude', credential: { vendor: 'anthropic', source: 'native' } },
+    });
+
+    expect(section).toContain("on the provider's own anthropic login at 'implement'");
+    expect(section).toContain('archon ai key set anthropic --name <name>');
+    expect(section).toContain('archon credential use --vendor anthropic --name <name>');
+    expect(section).toContain('archon workflow resume --run run-abc');
+    expect(section).toContain('archon workflow abandon --run run-abc');
+  });
+
+  test('a usage limit whose failure recorded no credential offers no switch', () => {
+    const section = formatPausedGateSection(pausedRun(quotaWait));
+
+    expect(section).toContain('2026-08-28T12:00:00.000Z');
+    expect(section).not.toContain('archon credential use');
+    expect(section).toContain('archon workflow resume --run run-abc');
+    expect(section).toContain('archon workflow abandon --run run-abc');
   });
 });

@@ -484,7 +484,6 @@ nodes:
     );
     await writeFile(join(yamlDir, 'servers.json'), '{"homeServer":{"command":"example"}}');
     const catalog = await discoverWorkflows(tmpDir, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(catalog.errors).toEqual([]);
@@ -2299,7 +2298,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     for (const [file, lines] of Object.entries(files)) {
       await writeFile(join(dir, file), lines.join('\n'));
     }
-    const catalog = await discoverWorkflows(tmpDir, { providers: registry, loadDefaults: false });
+    const catalog = await discoverWorkflows(tmpDir, { loadDefaults: false });
     const found = catalog.workflows.find(entry => entry.workflow.name === name);
     if (!found) throw new Error(`${name} not discovered: ${JSON.stringify(catalog.errors)}`);
     return found.workflow;

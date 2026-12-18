@@ -1,5 +1,5 @@
 /**
- * Restore the install from a backup `listBackups` reports: an operator operation, the
+ * Restore the install from a backup `backupList` reports: an operator operation, the
  * implementation of its declaration in `./operator-declarations`, in the backup family's
  * refusals.
  *
@@ -39,17 +39,15 @@ import {
   DATABASE_FILE,
   exists,
   FILES_DIR,
-  notPermitted,
   OWNER_ONLY_DIR,
   OWNER_ONLY_FILE,
-  permitted,
   readBackupAt,
   refuse,
   storeRefusal,
-  homeBackupRefusals,
-  type HomeBackupDeps,
+  backupRefusals,
   type HomeBackupManifest,
 } from './home-backup';
+import type { HomeBackupDeps } from './home-backup-install';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import type { RunActor } from './run-authorization';
@@ -64,8 +62,9 @@ const RESTORES_DIR = 'restores';
 const DATABASE_FILES = [DATABASE_FILE, `${DATABASE_FILE}-wal`, `${DATABASE_FILE}-shm`] as const;
 
 export const restoreHomeInputSchema = z.strictObject({
-  /** The backup directory, as `archon home backups` lists it. */
-  backup: absolutePath,
+  backup: absolutePath.describe(
+    'The absolute path of a backup directory, as the backup list names it'
+  ),
 });
 
 export const restoreHomeResultSchema = z.object({
@@ -110,13 +109,13 @@ async function readRestorable(backup: string) {
   if (read.kind === 'missing')
     return refuse({
       code: 'backup_missing',
-      message: `There is no backup directory at ${backup}. Pick one \`archon home backups\` lists.`,
+      message: `There is no backup directory at ${backup}. Pick one backupList lists (on the CLI: \`archon home backups\`).`,
     });
   const unreadable = (reason: string) =>
     refuse({
       code: 'backup_unreadable',
       reason,
-      message: `${backup} is not a backup restore can read: ${reason}. Pick one \`archon home backups\` lists.`,
+      message: `${backup} is not a backup restore can read: ${reason}. Pick one backupList lists (on the CLI: \`archon home backups\`).`,
     });
   if (!basename(backup).startsWith(BACKUP_PREFIX))
     return unreadable(`its name does not start with ${BACKUP_PREFIX}`);
@@ -143,11 +142,11 @@ function wakerAdvice(verdict: Exclude<WakerVerdict, { absent: true }>): string {
     case 'store':
       return 'The store is PostgreSQL, which another home may wake.';
     case 'job':
-      return 'The installed wake job may run: remove it with `archon workflow wake schedule remove`, and install it again after the restore.';
+      return 'The installed wake job may run: remove the installed wake schedule (on the CLI: `archon workflow wake schedule remove`), and install it again after the restore.';
     case 'once':
-      return `A one-shot \`archon workflow wake --once\` has run and may run again. Once no cron or person runs it, delete ${verdict.path}.`;
+      return `A one-shot wake (on the CLI: \`archon workflow wake --once\`) has run and may run again. Once no cron or person runs it, delete ${verdict.path}.`;
     case 'watch':
-      return `A \`workflow wake --watch\` or \`archon serve\` passed at ${verdict.lastPass}. If one still runs, stop it. A stopped waker counts as gone ${GRACE_SECONDS} seconds after its last pass: run restore again from ${new Date(Date.parse(verdict.lastPass) + CO_WRITER_GRACE_MS).toISOString()} on.`;
+      return `A wake watcher or the Archon server passed at ${verdict.lastPass}. If one still runs, stop it. A stopped waker counts as gone ${GRACE_SECONDS} seconds after its last pass: run restore again from ${new Date(Date.parse(verdict.lastPass) + CO_WRITER_GRACE_MS).toISOString()} on.`;
     case 'unreadable':
       return `The waker record ${verdict.path} does not read: inspect it, and delete it once no waker runs.`;
   }
@@ -161,7 +160,7 @@ async function processRefusal(now: Date) {
       code: 'server_running',
       pid: server.pid,
       port: server.port,
-      message: `archon serve runs for this home (pid ${String(server.pid)}, port ${String(server.port)}) and holds its store. Stop it, wait ${GRACE_SECONDS} seconds for its waker to count as gone, then run restore again.`,
+      message: `The Archon server runs for this home (pid ${String(server.pid)}, port ${String(server.port)}) and holds its store. Stop it, wait ${GRACE_SECONDS} seconds for its waker to count as gone, then run restore again.`,
     });
   const verdict = await wakerAbsence(now);
   if (verdict.absent) return undefined;
@@ -187,7 +186,7 @@ async function runsRefusal(reader: HeldStartsReader) {
   return refuse({
     code: 'runs_live',
     runs,
-    message: `Runs go on in a process that holds the store: ${runs.map(run => `${run.runId} (${run.state})`).join(', ')}. Wait for them to end. If a run's process is gone, settle it with \`archon workflow abandon --run <id>\`; restore never marks a run.`,
+    message: `Runs go on in a process that holds the store: ${runs.map(run => `${run.runId} (${run.state})`).join(', ')}. Wait for them to end. If a run's process is gone, settle it with runAbandon (on the CLI: \`archon workflow abandon --run <id>\`); restore never marks a run.`,
   });
 }
 
@@ -202,7 +201,7 @@ function installHeld({ setBy, setAt }: { setBy: string; setAt: string }) {
     code: 'install_held',
     setBy,
     setAt,
-    message: `The install hold is set (by ${setBy} at ${setAt}): an \`archon update\`, a restore or an operator holds the install, and restore cannot tell whether that process still runs. If none does, lift it with \`archon hold lift\` and run restore again.`,
+    message: `The install hold is set (by ${setBy} at ${setAt}): an Archon update, a restore or an operator holds the install, and restore cannot tell whether that process still runs. If none does, withdraw it with holdWithdraw and install: true (on the CLI: \`archon hold withdraw --install\`) and run restore again.`,
   });
 }
 
@@ -212,7 +211,7 @@ function storeUnreadable(error: unknown) {
   return refuse({
     code: 'store_unreadable',
     reason,
-    message: `The store at ${getSqliteDbPath()} does not open, so restore cannot read its runs: ${reason}. Once you have confirmed no archon process uses this home, move archon.db, archon.db-wal and archon.db-shm aside yourself, then run restore again.`,
+    message: `The store at ${getSqliteDbPath()} does not open, so restore cannot read its runs: ${reason}. Once you have confirmed no Archon process uses this home, move archon.db, archon.db-wal and archon.db-shm aside yourself, then run restore again.`,
   });
 }
 
@@ -233,7 +232,7 @@ async function storeInUseRefusal() {
   if (!open) return undefined;
   return refuse({
     code: 'store_in_use',
-    message: `A process has the store at ${path} open, and no server, waker or run record names it. Stop every archon process that uses this home (\`archon serve\`, a wake watcher, a running workflow or command), then run restore again.`,
+    message: `A process has the store at ${path} open, and no server, waker or run record names it. Stop every Archon process that uses this home: the server (on the CLI: \`archon serve\`), a wake watcher, a running workflow or command. Then run restore again.`,
   });
 }
 
@@ -387,12 +386,11 @@ function holder(actor: RunActor): string {
 }
 
 /**
- * Every refusal decided before anything is written: who asks, the store kind, the backup, then
+ * Every refusal decided before anything is written: the store kind, the backup, then
  * whatever may use the store. Nothing opens the store for writes here, so a refused restore
  * leaves the home as it was. `hasStore` is false when the home has no store to hold.
  */
-async function preflight(deps: HomeBackupDeps, backup: string, actor: RunActor) {
-  if (!(await permitted(deps, actor))) return notPermitted();
+async function preflight(deps: HomeBackupDeps, backup: string) {
   const storeRefused = storeRefusal(await deps.install.storeKind());
   if (storeRefused) return storeRefused;
   const restorable = await readRestorable(backup);
@@ -422,7 +420,7 @@ async function stage(backup: string, work: string, staged: string, inHome: Manif
       // copyDatabase speaks for a backup, where the copy is of the home's database.
       return refuse({
         ...copyRefused.refusal,
-        message: `The backup's database at ${database} does not read or check (${copyRefused.refusal.message}). Nothing in the home changed. Pick another backup \`archon home backups\` lists.`,
+        message: `The backup's database at ${database} does not read or check (${copyRefused.refusal.message}). Nothing in the home changed. Pick another backup backupList lists (on the CLI: \`archon home backups\`).`,
       });
     }
     for (const file of inHome) await stageFile(backup, staged, file);
@@ -437,7 +435,7 @@ async function stage(backup: string, work: string, staged: string, inHome: Manif
  * Claim the store for the swap. With a store, set the install hold, the engine's word that this
  * process owns the install, and check again that nothing started while the backup was staged.
  * Then, with this process's connection closed, check that no connection has the store open. On a
- * refusal `work` is removed and the hold lifted, only when this restore set it: a hold someone
+ * refusal `work` is removed and the hold withdrawn, only when this restore set it: a hold someone
  * else set stays theirs. Otherwise the hold stays in the store the swap replaces, which nothing
  * opens again. The connection is closed either way.
  */
@@ -452,8 +450,8 @@ async function claimStore(deps: HomeBackupDeps, actor: RunActor, work: string, h
       setBy: holder(actor),
       reason: 'archon home restore',
     });
-    // An already set hold comes back with its own setter's set id, which is not ours to lift.
-    setId = set.alreadySet ? null : set.setId;
+    // An already set hold comes back with its own setter's set id, which is not ours to withdraw.
+    setId = set.alreadySet ? null : set.hold.setId;
     refused = set.alreadySet
       ? installHeld(set.hold)
       : ((await processRefusal(deps.install.now())) ?? (await runsRefusal(reader)));
@@ -461,7 +459,7 @@ async function claimStore(deps: HomeBackupDeps, actor: RunActor, work: string, h
   }
   refused ??= await storeInUseRefusal();
   if (refused && setId !== null) {
-    await storeReader().deps.store.liftHold(INSTALL, { setId });
+    await storeReader().deps.store.withdrawHold(INSTALL, { setId });
     await closeDatabase();
   }
   if (refused) await discard(work);
@@ -483,13 +481,12 @@ async function readRestoredStore(): Promise<RestoreHomeResult['restoredStore']> 
 }
 
 /** Restore the install's database and operator files from a backup. */
-const restore = operationOver<HomeBackupDeps>()(operatorDeclarations.restore, {
+const backupRestore = operationOver<HomeBackupDeps>()(operatorDeclarations.backupRestore, {
   input: restoreHomeInputSchema,
   result: restoreHomeResultSchema,
   refusals: {
-    set: homeBackupRefusals,
+    set: backupRefusals,
     codes: [
-      'not_permitted',
       'store_not_copyable',
       'backup_missing',
       'backup_unreadable',
@@ -504,7 +501,7 @@ const restore = operationOver<HomeBackupDeps>()(operatorDeclarations.restore, {
     ],
   },
   run: async (deps, input, actor) => {
-    const checked = await preflight(deps, input.backup, actor);
+    const checked = await preflight(deps, input.backup);
     if (!checked.ok) return checked;
     const { manifest } = checked;
 
@@ -559,4 +556,4 @@ const restore = operationOver<HomeBackupDeps>()(operatorDeclarations.restore, {
 });
 
 /** The restore operation, an entry on the operator table. */
-export const homeRestoreOperationEntries = { restore } as const;
+export const homeRestoreOperationEntries = { backupRestore } as const;

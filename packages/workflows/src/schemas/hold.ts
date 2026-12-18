@@ -1,5 +1,5 @@
 /**
- * Holds (`archon hold set|allow|lift`): what keeps a new run from starting.
+ * Holds (`archon hold set|allow|withdraw`): what keeps a new run from starting.
  *
  * A hold has a scope: the install, one project, or one item, which also covers every item
  * `part_of` it through active links, at any depth. An allow on a project or item is an
@@ -24,7 +24,7 @@ export type HoldScope = z.infer<typeof holdScopeSchema>;
 
 // No `meta({ id })` here: an id makes JSON Schema readers emit `$defs`, which the script API
 // type generator does not read. The hold operations' declarations name the results for OpenAPI.
-/** A hold on the install, a project or an item: no new run starts under it until it is lifted, unless an allow excepts it. */
+/** A hold on the install, a project or an item: no new run starts under it until it is withdrawn, unless an allow excepts it. */
 export const holdSchema = z.object({
   /** `install` for the install hold, else the hold's own id. */
   id: z.string(),
@@ -33,10 +33,16 @@ export const holdSchema = z.object({
   setBy: z.string(),
   setAt: z.string().datetime(),
   reason: z.string().nullable(),
+  /**
+   * This set of the hold: a withdrawal that names it removes the hold only while it is still
+   * this set, so a hold withdrawn and set again since is kept. The install hold's `id` is
+   * always `install`, so this tells its sets apart. Null for an install hold an older binary set.
+   */
+  setId: z.string().nullable(),
 });
 export type Hold = z.infer<typeof holdSchema>;
 
-/** An exception for a project or item (and the items part_of it) to one broader hold; it ends when that hold is lifted. */
+/** An exception for a project or item (and the items part_of it) to one broader hold; it ends when that hold is withdrawn. */
 export const holdAllowSchema = z.object({
   target: z.discriminatedUnion('scope', [
     z.object({ scope: z.literal('project'), projectKey: z.string() }),
@@ -45,7 +51,7 @@ export const holdAllowSchema = z.object({
   setBy: z.string(),
   setAt: z.string().datetime(),
   reason: z.string().nullable(),
-  /** The broader hold this allow excepts; the allow ends when that hold is lifted. */
+  /** The broader hold this allow excepts; the allow ends when that hold is withdrawn. */
   excepts: holdSchema,
 });
 export type HoldAllow = z.infer<typeof holdAllowSchema>;
@@ -57,7 +63,7 @@ export const holdsSchema = z.object({
 });
 export type Holds = z.infer<typeof holdsSchema>;
 
-/** A scope an operator names to set, allow or lift: an item by its key in its project. */
+/** A scope an operator names to set, allow or withdraw: an item by its key in its project. */
 export type HoldTarget =
   | { scope: 'install' }
   | { scope: 'project'; projectKey: string }
@@ -116,6 +122,17 @@ export function describeHoldTarget(target: HoldTarget): string {
   if (target.scope === 'install') return 'the install';
   if (target.scope === 'project') return `project ${target.projectKey}`;
   return `item ${target.key} in project ${target.projectKey}`;
+}
+
+/**
+ * The CLI flags that name a hold's scope or an operator's target again, for a command an
+ * operator runs next: `--install`, `--project <key>`, or `--project <key> --item <key>`.
+ */
+export function holdScopeFlags(target: HoldScope | HoldTarget): string {
+  if (target.scope === 'install') return '--install';
+  if (target.scope === 'project') return `--project ${target.projectKey}`;
+  const item = 'item' in target ? target.item : target;
+  return `--project ${item.projectKey} --item ${item.key}`;
 }
 
 /** `the hold on project sasha (set by x at t: reason)`. */

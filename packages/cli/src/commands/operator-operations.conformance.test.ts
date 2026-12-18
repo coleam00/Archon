@@ -8,6 +8,10 @@ import { OPERATOR_TEXT } from './operator-operations';
 
 const track = trackTempRoots();
 
-runOperatorConformance('the CLI', ({ home, deps, store }) =>
-  cliSurface(operatorOperations, { ...deps, store }, home, track, OPERATOR_TEXT)
+runOperatorConformance(
+  'the CLI',
+  ({ home, deps, store }) =>
+    cliSurface(operatorOperations, { ...deps, store }, home, track, OPERATOR_TEXT),
+  [],
+  { namesOperator: true }
 );

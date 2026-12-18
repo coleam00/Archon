@@ -1,40 +1,21 @@
 import { z } from 'zod';
 import { shellWord } from '../shell-word';
+import { withdrawCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
+import { type CheckoutHeld, checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
 import {
   stoppedLimitSchema,
+  storedRefusalReasonSchema,
   triggerFileReportSchema,
   type StartRefusalReason,
 } from './run-metadata';
-
-/**
- * What a checkout promised to another start waits for: that start's preparation, its turn for
- * capacity, or the open asks or waits that will cause it. The one list of these values:
- * `WaitingHandoff` in `@archon/isolation` takes its discriminant from it.
- */
-export const HANDOFF_WAITS = ['preparation', 'capacity', 'asks', 'waits'] as const;
-export type HandoffWait = (typeof HANDOFF_WAITS)[number];
-
-/**
- * Who held the checkout a `checkout_refused` start asked for: the run that holds it, or the run
- * that promised it to another start, with what that promise waited for. `requestId` goes with
- * `capacity`, `itemKey` with `asks` and `waits`. Facts only; `checkoutRelease` words the advice
- * when they are read.
- */
-export const checkoutHeldSchema = z.object({
-  runId: z.string(),
-  waitingFor: z.enum(HANDOFF_WAITS).optional(),
-  itemKey: z.string().optional(),
-  requestId: z.string().optional(),
-});
-export type CheckoutHeld = z.infer<typeof checkoutHeldSchema>;
 
 /** How an operator releases a promised checkout; undefined when nothing but time does. */
 export function checkoutRelease(held: CheckoutHeld): string | undefined {
   const list = `archon workflow runs --item ${held.itemKey === undefined ? '<key>' : shellWord(held.itemKey)} lists them`;
   switch (held.waitingFor) {
     case 'capacity':
-      return `archon trigger withdraw ${held.requestId ?? '<request-id>'} releases it`;
+      return `${withdrawCommand(held.requestId ?? '<request-id>')} releases it`;
     case 'asks':
       return `answer or withdraw them; ${list}`;
     case 'waits':
@@ -68,17 +49,24 @@ export type SourceRefusalRoute = z.infer<typeof sourceRefusalRouteSchema>;
  * start was promised it, a binding that cannot start with its file, why and the fix (`binding`), or `rejected_by_source` when the event was rejected before a start
  * was recorded, by the source plugin while mapping it or while its wake was resolved (its
  * reason stays in `preparation_error`, and `route` names how the event reaches the binding
- * again). An item's stop records the limit
- * and the setting on its refused entry too. `reason` reads as any text, so a code a newer binary writes still
- * reads here.
+ * again). A preparation refused at a bare stage (`launch_preparation_failed` and the like)
+ * records what failed as `problem`: the error's text with credentials masked, cut to its first
+ * `PROBLEM_MAX_LENGTH` (core's `preparation-refusal.ts`) characters with a note saying so. The
+ * reader takes any length, since an older binary wrote it whole. An older binary drops it and
+ * reads the stage alone. An item's stop records the limit
+ * and the setting on its refused entry too. `reason` reads through `storedRefusalReasonSchema`,
+ * so a code a newer binary writes still reads here.
  */
 export const bindingRefusalSchema = z.object({
-  reason: z.string().min(1),
+  reason: storedRefusalReasonSchema,
   limit: stoppedLimitSchema.optional(),
   fileSetting: fileSettingRefusalSchema.optional(),
   checkoutHeld: checkoutHeldSchema.optional(),
   binding: triggerFileReportSchema.optional(),
   route: sourceRefusalRouteSchema.optional(),
+  problem: z.string().optional(),
+  /** The required inputs an `inputs_missing` refusal had no value for. */
+  inputs: z.array(z.string()).optional(),
 });
 export type BindingRefusal = z.infer<typeof bindingRefusalSchema>;
 /**
@@ -86,9 +74,7 @@ export type BindingRefusal = z.infer<typeof bindingRefusalSchema>;
  * or a route this one does not know reads as absent, and the reason and the run still read.
  */
 export const storedBindingRefusalSchema = bindingRefusalSchema.extend({
-  checkoutHeld: checkoutHeldSchema
-    .extend({ waitingFor: checkoutHeldSchema.shape.waitingFor.catch(undefined) })
-    .optional(),
+  checkoutHeld: storedCheckoutHeldSchema.optional(),
   route: sourceRefusalRouteSchema.optional().catch(undefined),
 });
 /**
@@ -114,9 +100,11 @@ export function refusalRecordsStart(reason: string): boolean {
  * Whether `archon trigger retry` can start a refused binding again: it recorded the start it
  * would have made (`intent`), whatever its source, and was not refused while its inputs were
  * mapped (`refusalRecordsStart`). A source's refusal while mapping its event records no intent
- * at all, since nothing stores that event's content. The one rule: every surface offers the
- * retry by it, and the retry refuses by it; for a start a run caused, the retry also checks
- * its trigger file.
+ * at all, since nothing stores that event's content. A start a run caused that was refused
+ * while mapping keeps its template as `intent` only to name and place it, so `intent` alone
+ * does not mean a start was recorded: the reason check is part of the rule. The one rule:
+ * every surface offers the retry by it, and the retry refuses by it; for a start a run
+ * caused, the retry also checks its trigger file.
  */
 export function refusedStartRetryable<T>(
   intent: T | null | undefined,
@@ -168,14 +156,18 @@ export function rejectedPreparationRefusal(input: {
   fileSetting?: BindingRefusal['fileSetting'];
   checkoutHeld?: BindingRefusal['checkoutHeld'];
   binding?: BindingRefusal['binding'];
+  problem?: string;
+  inputs?: string[];
 }): BindingRefusal | undefined {
-  const { retryable, refusal, fileSetting, checkoutHeld, binding } = input;
+  const { retryable, refusal, fileSetting, checkoutHeld, binding, problem, inputs } = input;
   if (retryable || refusal === undefined) return undefined;
   return {
     reason: refusal,
     ...(fileSetting === undefined ? {} : { fileSetting }),
     ...(checkoutHeld === undefined ? {} : { checkoutHeld }),
     ...(binding === undefined ? {} : { binding }),
+    ...(problem === undefined ? {} : { problem }),
+    ...(inputs === undefined ? {} : { inputs }),
   };
 }
 

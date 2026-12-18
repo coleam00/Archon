@@ -18,7 +18,13 @@ skipFsyncInThisFile();
 
 const roots = trackTempRoots();
 const request: OperatorPauseRecord = {
-  requested: { at: new Date().toISOString(), via: 'cli', by: { declared: 'ops' }, fromRun: null },
+  requested: {
+    at: new Date().toISOString(),
+    via: 'cli',
+    by: { declared: 'ops' },
+    byProof: 'declared',
+    fromRun: null,
+  },
 };
 
 async function startRun(nodes: unknown[]) {

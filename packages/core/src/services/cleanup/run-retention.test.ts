@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, readdirSync } from 'node:fs';
 import {
   chmod,
@@ -23,8 +23,8 @@ import {
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { DeletedWorkflowRun, RunFilesRetention } from '@archon/workflows/store';
-import { getLog } from './log';
-import { type RetentionReport, runConfiguredRetention, runRetentionPass } from './run-retention';
+import type { RetentionReport } from './reports';
+import { runConfiguredRetention, runRetentionPass } from './run-retention';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
@@ -52,6 +52,9 @@ afterEach(() => {
   }
 });
 
+// The tests read what a pass did from the report it returns, never from the `cleanup`
+// logger: `getLog()` is one logger cached for the whole test process, and passes in other
+// tests log to it with these same run ids.
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
 const run = (n: number, root = projectRoot): DeletedWorkflowRun => ({
   id: id(n),
@@ -164,22 +167,13 @@ test('a run with a directory linked outside the workspace is kept whole and neve
   await rename(join(projectRoot, 'logs'), join(outside, 'logs'));
   await symlink(join(outside, 'logs'), join(projectRoot, 'logs'));
   const { store, claims } = storeOf({ eligible: [run(1)], kept: [] });
-  const info = spyOn(getLog(), 'info');
-  try {
-    const report = await runRetentionPass(store, { days: 14, apply: true });
-    expect(claims).toEqual([]);
-    for (const path of paths) expect(existsSync(path)).toBe(true);
-    expect(report.projects).toEqual([]);
-    expect(report.kept).toEqual([
-      { runId: id(1), reason: 'outside_workspace', detail: expect.stringContaining(outside) },
-    ]);
-    expect(info).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: id(1), reason: 'outside_workspace' }),
-      'run_files.retention_kept'
-    );
-  } finally {
-    info.mockRestore();
-  }
+  const report = await runRetentionPass(store, { days: 14, apply: true });
+  expect(claims).toEqual([]);
+  for (const path of paths) expect(existsSync(path)).toBe(true);
+  expect(report.projects).toEqual([]);
+  expect(report.kept).toEqual([
+    { runId: id(1), reason: 'outside_workspace', detail: expect.stringContaining(outside) },
+  ]);
 });
 
 test('a run holding a link whose target is missing, through a directory relocated outside the workspace, is never eligible and the link survives', async () => {
@@ -259,23 +253,13 @@ test('on PostgreSQL every run past the window, eligible or guarded, keeps its fi
     [...report.kept].sort((a, b) => a.runId.localeCompare(b.runId));
   const allShared = [1, 2, 3].map(n => ({ runId: id(n), reason: 'shared_database' as const }));
   expect(sortedKept(await runRetentionPass(store, { days: 14, apply: false }))).toEqual(allShared);
-  const info = spyOn(getLog(), 'info');
-  try {
-    const report = await runRetentionPass(store, { days: 14, apply: true });
-    expect(claims).toEqual([]);
-    for (const path of paths) expect(existsSync(path)).toBe(true);
-    expect(report.projects).toEqual([]);
-    expect(sortedKept(report)).toEqual(allShared);
-    // Event rows live in the database every home reads, so they go on PostgreSQL too.
-    expect(report.events).toEqual({ removed: 3 });
-    for (const n of [1, 2])
-      expect(info).toHaveBeenCalledWith(
-        expect.objectContaining({ runId: id(n), reason: 'shared_database' }),
-        'run_files.retention_kept'
-      );
-  } finally {
-    info.mockRestore();
-  }
+  const report = await runRetentionPass(store, { days: 14, apply: true });
+  expect(claims).toEqual([]);
+  for (const path of paths) expect(existsSync(path)).toBe(true);
+  expect(report.projects).toEqual([]);
+  expect(sortedKept(report)).toEqual(allShared);
+  // Event rows live in the database every home reads, so they go on PostgreSQL too.
+  expect(report.events).toEqual({ removed: 3 });
 });
 
 test('on SQLite a run whose files are already gone is claimed and counted at 0 bytes', async () => {
@@ -304,47 +288,31 @@ test('a run whose removal fails part way is reported, not counted as freed, and 
   const freed = [getRunLogPathForRoot(projectRoot, id(2))];
   await writeFile(freed[0] ?? '', 'c'.repeat(456));
   const { store } = storeOf({ eligible: [run(1), run(2)], kept: [] });
-  const info = spyOn(getLog(), 'info');
-  const error = spyOn(getLog(), 'error');
-  try {
-    const report = await runRetentionPass(store, {
-      days: 14,
-      apply: true,
-      remove: async path => {
-        if (path === artifacts) throw Object.assign(new Error('denied'), { code: 'EACCES' });
-        await rm(path, { recursive: true, force: true });
-      },
-    });
-    expect(report.failed).toEqual([
-      { runId: id(1), path: artifacts, error: expect.stringContaining('EACCES') },
-    ]);
-    for (const path of freed) expect(existsSync(path)).toBe(false);
-    expect(existsSync(artifacts)).toBe(true);
-    // Only the run whose files all went counts; the bytes are everything that went: the
-    // failing run's log and the other run's log, not the artifacts that stayed.
-    expect(report.projects).toEqual([
-      {
-        root: projectRoot,
-        runs: 1,
-        bytes: 123 + 456,
-        byKind: { artifacts: 0, logs: 123 + 456, source: 0 },
-        sourceEntries: [],
-      },
-    ]);
-    const retired = info.mock.calls.filter(([, event]) => event === 'run_files.retired');
-    expect(retired.map(([fields]) => (fields as { runId: string }).runId)).toEqual([id(2)]);
-    expect(error).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: id(1), path: artifacts }),
-      'run_files.retention_removal_failed'
-    );
-    expect(info).toHaveBeenCalledWith(
-      expect.objectContaining({ runs: 1, failed: 1 }),
-      'run_files.retention_completed'
-    );
-  } finally {
-    info.mockRestore();
-    error.mockRestore();
-  }
+  const report = await runRetentionPass(store, {
+    days: 14,
+    apply: true,
+    remove: async path => {
+      if (path === artifacts) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      await rm(path, { recursive: true, force: true });
+    },
+  });
+  expect(report.failed).toEqual([
+    { runId: id(1), path: artifacts, error: expect.stringContaining('EACCES') },
+  ]);
+  for (const path of freed) expect(existsSync(path)).toBe(false);
+  expect(existsSync(artifacts)).toBe(true);
+  // Only the run whose files all went counts, so the one run is id(2): id(1) is the one in
+  // `failed`. The bytes are everything that went: the failing run's log and the other
+  // run's log, not the artifacts that stayed.
+  expect(report.projects).toEqual([
+    {
+      root: projectRoot,
+      runs: 1,
+      bytes: 123 + 456,
+      byKind: { artifacts: 0, logs: 123 + 456, source: 0 },
+      sourceEntries: [],
+    },
+  ]);
 });
 
 // A path through a file fails with ENOTDIR on POSIX only; Windows reports ENOENT, the same as a
@@ -405,12 +373,12 @@ test('the unattended pass uses retention.days from the config, and builds no sto
   };
   await mkdir(process.env.ARCHON_HOME ?? '', { recursive: true });
   await writeFile(getArchonConfigPath(), 'retention:\n  days: false\n');
-  expect(await runConfiguredRetention(factory)).toBeUndefined();
+  expect(await runConfiguredRetention(factory, { apply: true })).toBeUndefined();
   expect(built).toBe(0);
   for (const path of paths) expect(existsSync(path)).toBe(true);
 
   await writeFile(getArchonConfigPath(), 'retention:\n  days: 30\n');
-  const report = await runConfiguredRetention(factory);
+  const report = await runConfiguredRetention(factory, { apply: true });
   expect(windows).toEqual([30]);
   expect(new Set(eventWindows)).toEqual(new Set([30]));
   expect(report?.applied).toBe(true);
@@ -430,9 +398,12 @@ test('a shared source entry is measured by a dry run without being touched, and 
   const store = getWorkflowSourceStoreDirForRoot(projectRoot);
   const shared = join(store, 'a'.repeat(64));
   const own = join(store, 'b'.repeat(64));
+  // Sealed read-only, as a current build publishes them.
   for (const entry of [shared, own]) {
     await mkdir(entry, { recursive: true });
     await writeFile(join(entry, 'workflow.yaml'), 'x'.repeat(1000));
+    await chmod(join(entry, 'workflow.yaml'), 0o444);
+    await chmod(entry, 0o555);
   }
   const runsDir = dirname(getRunWorkflowSourceDirForRoot(projectRoot, id(1)));
   await mkdir(runsDir, { recursive: true });
@@ -452,6 +423,8 @@ test('a shared source entry is measured by a dry run without being touched, and 
   expect(existsSync(own)).toBe(false);
   expect(existsSync(shared)).toBe(true);
   // The dry run counted the entry the pass then freed, and not the one run 3 still links.
+  expect(dry.failed).toEqual([]);
+  expect(applied.failed).toEqual([]);
   expect(dry.projects.map(project => project.sourceEntries)).toEqual([[own]]);
   expect(applied.projects).toEqual(
     dry.projects.map(project => ({ ...project, sourceEntries: [] }))

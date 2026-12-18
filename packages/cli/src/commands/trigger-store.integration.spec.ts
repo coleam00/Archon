@@ -17,6 +17,7 @@ import { mkdtemp, mkdir, writeFile, readFile, stat, unlink } from 'node:fs/promi
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
+import { getLogLevel, setLogLevel } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import * as connection from '@archon/core/db/connection';
 import { SqliteAdapter, sqliteDialect } from '@archon/core/db/adapters/sqlite';
@@ -47,6 +48,11 @@ import {
   triggerStoreFixtures,
 } from '../test-support/trigger-store-fixture';
 import { drainHost, triggerCommand } from './trigger';
+import { operatorOperationCommand } from './operator-operations';
+import { routeContext } from '../test-support/cli-route';
+import { operationOf } from '../routes/operator-operations';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { recoverPreparationCommand, withdrawCommand } from '@archon/workflows/trigger-commands';
 import { workflowGetCommand } from './workflow-query';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 
@@ -195,6 +201,27 @@ test('admission preserves FIFO, skips overlap, deduplicates receipts and fences 
   });
 });
 
+/**
+ * Run a repair command as attention and `trigger inspect` print it: parsed with the CLI's own
+ * options, routed to the operation its words and flags select, and run over `host`, so the
+ * printed spelling and the operation's CLI address cannot drift apart.
+ */
+async function runPrinted(
+  host: WorkflowHost,
+  command: string
+): Promise<{ exitCode: number; printed: Record<string, unknown> }> {
+  const ctx = routeContext(process.cwd(), command.split(' ').slice(1));
+  const name = operationOf(operatorDeclarations, ctx.positionals, ctx.values);
+  if (name === undefined) throw new Error(`No operation serves '${command}'`);
+  // Silent, as the CLI makes every --json command, so a log line cannot reach the payload.
+  const level = getLogLevel();
+  setLogLevel('silent');
+  const { value, stdout } = await captureStreams(() =>
+    operatorOperationCommand(host, name, { ...ctx.values, json: undefined }, true, process.env)
+  ).finally(() => setLogLevel(level));
+  return { exitCode: value, printed: JSON.parse(stdout) as Record<string, unknown> };
+}
+
 test('trigger withdraw removes queued recorded source and preserves admitted source', async () => {
   const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-withdraw-')));
   const host = await hostForTest();
@@ -232,13 +259,17 @@ test('trigger withdraw removes queued recorded source and preserves admitted sou
     requests.push(prepared);
   }
   const [admitted, queued] = requests;
-  await expect(triggerCommand(host, 'withdraw', [admitted.run.id], {})).rejects.toThrow(
-    'Only untouched queued requests can be withdrawn.'
-  );
+  expect(await runPrinted(host, withdrawCommand(admitted.run.id))).toEqual({
+    exitCode: 2,
+    printed: { ok: false, refusal: { code: 'not_queued', message: expect.any(String) } },
+  });
   expect((await store.getResourceStartRequest(admitted.run.id))?.status).toBe('admitted');
   expect(await readFile(join(root, 'admitted', 'workflow.yaml'), 'utf8')).toBe('frozen source');
 
-  await triggerCommand(host, 'withdraw', [queued.run.id], {});
+  expect(await runPrinted(host, withdrawCommand(queued.run.id))).toEqual({
+    exitCode: 0,
+    printed: { ok: true, requestId: queued.run.id, source: 'released' },
+  });
   expect((await store.getResourceStartRequest(queued.run.id))?.status).toBe('withdrawn');
   await expect(stat(join(root, 'queued'))).rejects.toMatchObject({ code: 'ENOENT' });
 });
@@ -278,7 +309,7 @@ test('trigger withdraw succeeds when the queued request has an unsupported block
       `Unsupported workflow run status for run ${owner.run.id}: "unexpected"`
     );
 
-    await triggerCommand(host, 'withdraw', [queued.run.id], {});
+    expect((await runPrinted(host, withdrawCommand(queued.run.id))).exitCode).toBe(0);
 
     expect(
       (
@@ -300,7 +331,53 @@ test('trigger withdraw succeeds when the queued request has an unsupported block
   }
 });
 
-test('trigger preparation recovery requires confirmation before releasing the recorded owner', async () => {
+test('trigger withdraw withdraws a queued request whose launch does not read, and says so', async () => {
+  const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-withdraw-unreadable-')));
+  const db = new SqliteAdapter(join(root, 'store.db'));
+  const spies = [
+    spyOn(connection, 'getDatabase').mockReturnValue(db),
+    spyOn(connection, 'getDialect').mockReturnValue(sqliteDialect),
+    spyOn(connection, 'getDatabaseType').mockReturnValue('sqlite'),
+  ];
+  try {
+    const store = createWorkflowStore();
+    const host = await hostForTest({ store });
+    const codebaseId = randomUUID();
+    await db.query(
+      "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'test', $2)",
+      [codebaseId, root]
+    );
+    const [admitted, queued] = [launch(codebaseId), launch(codebaseId)];
+    for (const prepared of [admitted, queued])
+      await store.admitResourceStart({
+        resource: 'one',
+        capacity: 1,
+        hostId: 'host',
+        overlap: 'queue',
+        launch: prepared,
+      });
+    await db.query("UPDATE remote_agent_resource_start_requests SET launch = '{' WHERE id = $1", [
+      queued.run.id,
+    ]);
+
+    expect(await runPrinted(host, withdrawCommand(queued.run.id))).toEqual({
+      exitCode: 0,
+      printed: { ok: true, requestId: queued.run.id, source: 'unreadable_launch' },
+    });
+    expect(
+      (
+        await db.query('SELECT status FROM remote_agent_resource_start_requests WHERE id = $1', [
+          queued.run.id,
+        ])
+      ).rows
+    ).toEqual([{ status: 'withdrawn' }]);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+    await db.close();
+  }
+});
+
+test('trigger preparation recovery requires confirmation and the recorded owner before releasing it', async () => {
   const host = await hostForTest();
   const store = host.deps.store;
   const binding: ResourceStartBindingIntent = {
@@ -323,15 +400,26 @@ test('trigger preparation recovery requires confirmation before releasing the re
   const owner = { receiptId: receipt.receipt.id, bindingId: binding.bindingId, ownerId: 'owner' };
   expect(await store.claimStartBindingPreparation(owner)).toBe(true);
   const claimed = await store.getStartReceipt(owner.receiptId);
-  const args = [owner.receiptId, owner.bindingId];
-  await expect(
-    triggerCommand(host, 'recover-preparation', args, { owner: owner.ownerId })
-  ).rejects.toThrow('--yes');
-  expect(await store.getStartReceipt(owner.receiptId)).toEqual(claimed);
+  const printed = recoverPreparationCommand({
+    receipt: owner.receiptId,
+    binding: owner.bindingId,
+    owner: owner.ownerId,
+  });
   const nextOwner = { ...owner, ownerId: 'next-owner' };
+
+  // Without --yes nothing is reset.
+  const unconfirmed = await runPrinted(host, printed.replace(' --yes', ''));
+  expect(unconfirmed.printed).toMatchObject({ ok: false, refusal: { code: 'input_invalid' } });
+  // A different owner than the one recorded resets nothing either.
+  const stale = await runPrinted(host, printed.replace('--owner owner', '--owner someone-else'));
+  expect(stale.printed).toMatchObject({ ok: false, refusal: { code: 'owner_changed' } });
+  expect(await store.getStartReceipt(owner.receiptId)).toEqual(claimed);
   expect(await store.claimStartBindingPreparation(nextOwner)).toBe(false);
 
-  await triggerCommand(host, 'recover-preparation', args, { owner: owner.ownerId, yes: true });
+  expect(await runPrinted(host, printed)).toEqual({
+    exitCode: 0,
+    printed: { ok: true, receiptId: owner.receiptId, bindingId: owner.bindingId },
+  });
   expect(await store.claimStartBindingPreparation(nextOwner)).toBe(true);
   expect((await store.getStartReceipt(owner.receiptId))?.bindings[0]).toMatchObject({
     status: 'preparing',
@@ -610,7 +698,9 @@ test('fire exits 0 naming the owner when another process holds preparation past 
       )
     );
     expect(printed.bindings[0]).toMatchObject({ status: 'preparing', ownerId: 'stuck' });
-    expect(stderr).toContain(`recover-preparation ${printed.id} fired --owner stuck`);
+    expect(stderr).toContain(
+      `recover-preparation --receipt ${printed.id} --binding fired --owner stuck --yes`
+    );
     expect((await store.getStartReceipt(printed.id))?.bindings[0]?.status).toBe('preparing');
   } finally {
     restore();
@@ -663,7 +753,7 @@ test('a replayed delivery whose preparation failed reports the stored receipt', 
   }
 });
 
-test('fire reports why preparation refused while the receipt keeps only the stage', async () => {
+test('fire reports why preparation refused, and the receipt keeps the stage with what failed', async () => {
   const { host, configPath, inputsPath, restore } = await fireFixture();
   await writeFile(inputsPath, JSON.stringify({ order_id: 'from-the-event' }));
   try {
@@ -685,8 +775,11 @@ test('fire reports why preparation refused while the receipt keeps only the stag
     expect(stored?.bindings[0]).toMatchObject({
       status: 'rejected',
       error: 'launch_preparation_failed',
+      refusal: {
+        reason: 'launch_preparation_failed',
+        problem: expect.stringContaining('declares no inputs'),
+      },
     });
-    expect(JSON.stringify(stored)).not.toContain('declares no inputs');
   } finally {
     restore();
   }
@@ -712,6 +805,10 @@ test('fire redacts credential values from the refusal it prints', async () => {
     expect(failure?.message).toContain('declares no inputs');
     expect(failure?.message).not.toContain(secret);
     expect(failure?.message).toContain('[REDACTED]');
+    // What the refusal stores is masked the same way.
+    const [receipt] = await host.deps.store.listStartReceipts(10);
+    const stored = await host.deps.store.getStartReceipt(receipt.id);
+    expect(stored?.bindings[0]?.refusal?.problem).toContain("input '[REDACTED]'");
   } finally {
     delete process.env.TRIGGER_TEST_API_TOKEN;
     restore();
@@ -832,7 +929,9 @@ test.each([true, false])(
       expect(stderr).toContain(request.id);
       await expect(
         triggerCommand(host, 'drain', [], { host: 'host' }, { dispatch: noDispatch })
-      ).rejects.toThrow('resource start operation');
+      ).rejects.toThrow(
+        `The drain of host host failed: Queued request '${request.id}' is invalid; withdraw it: archon trigger withdraw --request ${request.id}`
+      );
     } finally {
       restore();
     }
@@ -1293,7 +1392,7 @@ test('launch diagnostics retain all lines in both inspect forms and workflow get
         host,
         hostId: 'host',
         requestId: binding.disposition.requestId,
-        createPlatform: () => {
+        createDelivery: async () => {
           throw new Error(diagnostic);
         },
       })

@@ -83,13 +83,17 @@ const CHOSEN = 'c'.repeat(40);
 // The fake checkout's paths are absolute by the host's rules, as git reports them there.
 const CHECKOUT = resolve('/repo');
 const GIT_DIR = join(CHECKOUT, '.git');
+/** The set id the fake install's hold store gives the first hold an update sets. */
+const OWN_SET_ID = 'set-1';
+/** The withdrawal of the install hold this update set, and of that set only. */
+const WITHDRAW_OWN = ['hold', 'withdraw', '--install', '--set-id', OWN_SET_ID];
 /** A command of the fake source install's CLI, run in its checkout as the update runs it. */
 const inCheckout = (...args: string[]): Command => ({
   argv: ['bun', 'cli', ...args],
   cwd: CHECKOUT,
 });
 /** What a stop that left the code as it was tells the operator to run. */
-const liftAndRerun = showOperation([inCheckout('hold', 'lift'), inCheckout('update')]);
+const withdrawAndRerun = showOperation([inCheckout(...WITHDRAW_OWN), inCheckout('update')]);
 
 interface Install {
   dirty: string;
@@ -139,7 +143,11 @@ function withPass(job: WakeJob, recorded: WakePass): WakeJob {
 /** A keyed wake job of `INSTALLATION` whose own watch passed on the old code before the update. */
 function wakeJobOf(
   registered = true,
-  definition: { key?: string | undefined; installation?: string | undefined } = {}
+  definition: {
+    key?: string | undefined;
+    installation?: string | undefined;
+    executableMissing?: boolean;
+  } = {}
 ): WakeJob {
   return withPass(
     {
@@ -179,6 +187,7 @@ function fakeInstall(overrides: Partial<Install> = {}) {
   const envs: Record<string, Record<string, string> | undefined> = {};
   const calls: string[] = [];
   const setIds = new WeakMap<InstallHold, string>();
+  let sets = 0;
   let clock = Date.parse('2026-12-09T10:00:00.000Z');
   let runReads = 0;
   let head = FROM;
@@ -245,12 +254,14 @@ function fakeInstall(overrides: Partial<Install> = {}) {
           calls.push('setHold');
           if (install.hold !== null) return { hold: install.hold, alreadySet: true };
           install.hold = { setBy: 'updater', setAt: new Date(clock).toISOString() };
-          const setId = crypto.randomUUID();
+          // Numbered, so a hold set again has another id and the first is OWN_SET_ID.
+          sets += 1;
+          const setId = `set-${String(sets)}`;
           setIds.set(install.hold, setId);
           return { hold: install.hold, alreadySet: false, setId };
         },
-        liftIfSet: async setId => {
-          calls.push('liftIfSet');
+        withdrawIfSet: async setId => {
+          calls.push('withdrawIfSet');
           // Only the set this id names: a hold set again, even at the same time, has another.
           if (!install.hold || setIds.get(install.hold) !== setId) return false;
           install.hold = null;
@@ -379,7 +390,7 @@ async function commandLine(
 }
 
 describe('archon update on a source install', () => {
-  it('holds, drains, backs up, moves to the upstream, checks and lifts the hold it set', async () => {
+  it('holds, drains, backs up, moves to the upstream, checks and withdraws the hold it set', async () => {
     const { install, ran, cwds, envs, calls, deps } = fakeInstall({ live: [0, 2, 0] });
     const report = await update(deps);
     expect(report.ok).toBe(true);
@@ -395,7 +406,7 @@ describe('archon update on a source install', () => {
       ['validate', 'done'],
       ['validate', 'done'],
       ['wake-restart', 'done'],
-      ['lift', 'done'],
+      ['withdraw', 'done'],
       ['start-held', 'done'],
     ]);
     expect(report.targetRef).toBe('origin/dev');
@@ -429,8 +440,8 @@ describe('archon update on a source install', () => {
       { kind: 'serve', pid: 42, port: 3090 },
       { kind: 'hand-started' },
     ]);
-    expect(report.hold.liftedByThisUpdate).toBe(true);
-    expect(calls.indexOf('liftIfSet')).toBeLessThan(calls.indexOf('startHeld'));
+    expect(report.hold.withdrawnByThisUpdate).toBe(true);
+    expect(calls.indexOf('withdrawIfSet')).toBeLessThan(calls.indexOf('startHeld'));
     expect(install.hold).toBeNull();
   });
 
@@ -457,7 +468,7 @@ describe('archon update on a source install', () => {
     expect(calls).not.toContain('openForWrites');
   });
 
-  it('keeps a hold someone else set and never tries to lift it', async () => {
+  it('keeps a hold someone else set and never tries to withdraw it', async () => {
     const owner = { setBy: 'owner', setAt: '2026-12-08T19:13:51.000Z' };
     const { install, calls, deps } = fakeInstall({ hold: owner });
     const report = await update(deps);
@@ -465,17 +476,17 @@ describe('archon update on a source install', () => {
     expect(report.hold).toEqual({
       before: owner,
       setByThisUpdate: null,
-      liftedByThisUpdate: false,
+      withdrawnByThisUpdate: false,
     });
-    expect(calls).not.toContain('liftIfSet');
-    expect(stepOf(report, 'lift')?.status).toBe('skipped');
+    expect(calls).not.toContain('withdrawIfSet');
+    expect(stepOf(report, 'withdraw')?.status).toBe('skipped');
     expect(install.hold).toEqual(owner);
   });
 
   it('keeps the hold when it is no longer the one this update set', async () => {
     const { install, deps } = fakeInstall();
     let replaced: InstallHold | undefined;
-    // Someone lifts this update's hold and sets their own, recorded at the same time.
+    // Someone withdraws this update's hold and sets their own, recorded at the same time.
     const exec = deps.exec;
     deps.exec = async (argv, cwd) => {
       if (argv[1] === 'install' && install.hold)
@@ -483,11 +494,11 @@ describe('archon update on a source install', () => {
       return exec(argv, cwd);
     };
     const report = await update(deps);
-    expect(stepOf(report, 'lift')).toMatchObject({
+    expect(stepOf(report, 'withdraw')).toMatchObject({
       status: 'skipped',
       summary: expect.stringContaining('no longer the one this update set'),
     });
-    expect(report.hold.liftedByThisUpdate).toBe(false);
+    expect(report.hold.withdrawnByThisUpdate).toBe(false);
     expect(replaced).toBeDefined();
     expect(install.hold).toBe(replaced ?? null);
   });
@@ -505,7 +516,7 @@ describe('archon update on a source install', () => {
     const report = await update(deps, { waitMinutes: 2 });
     expect(report.ok).toBe(false);
     expect(report.steps.at(-1)).toMatchObject({ name: 'drain', status: 'failed' });
-    expect(report.message).toContain(`run the update again:\n\n${liftAndRerun}`);
+    expect(report.message).toContain(`run the update again:\n\n${withdrawAndRerun}`);
     expect(install.hold?.setBy).toBe('updater');
     expect(ran.some(command => /cancel|abandon|merge --ff-only/.test(command))).toBe(false);
   });
@@ -516,10 +527,10 @@ describe('archon update on a source install', () => {
     expect(report.ok).toBe(false);
     expect(ran).toContain('archon trigger check --json');
     expect(ran).toContain('archon validate workflows --workflow-source /packs/factory --json');
-    expect(calls).not.toContain('liftIfSet');
+    expect(calls).not.toContain('withdrawIfSet');
     expect(install.hold?.setBy).toBe('updater');
     expect(stepOf(report, 'doctor')?.status).toBe('failed');
-    // The checkout moved: what is left to run is named before the lift, not the lift alone.
+    // The checkout moved: what is left to run is named before the withdrawal, not the withdrawal alone.
     expect(report.recovery).toEqual({
       retry: [{ argv: ['bun', 'cli', 'doctor'], cwd: CHECKOUT }],
       back: null,
@@ -528,7 +539,7 @@ describe('archon update on a source install', () => {
       `Fix the failure, then run:\n\n${showOperation(report.recovery?.retry ?? [])}\n\n`
     );
     expect(report.message).toContain(
-      `lift the hold this update set:\n\n${showOperation([inCheckout('hold', 'lift')])}`
+      `withdraw the hold this update set:\n\n${showOperation([inCheckout(...WITHDRAW_OWN)])}`
     );
   });
 
@@ -540,7 +551,7 @@ describe('archon update on a source install', () => {
       'failed',
       'failed',
     ]);
-    expect(calls).not.toContain('liftIfSet');
+    expect(calls).not.toContain('withdrawIfSet');
     expect(install.hold?.setBy).toBe('updater');
   });
 
@@ -602,8 +613,8 @@ describe('archon update on a source install', () => {
       summary: 'quick_check on the database copy reported: *** in database main ***',
     });
     expect(ran.some(command => command.startsWith('git merge --ff-only'))).toBe(false);
-    // The checkout did not move: lift, then run the update again.
-    expect(report.message).toContain(`run the update again:\n\n${liftAndRerun}`);
+    // The checkout did not move: withdraw, then run the update again.
+    expect(report.message).toContain(`run the update again:\n\n${withdrawAndRerun}`);
     expect(install.hold?.setBy).toBe('updater');
   });
 
@@ -652,7 +663,7 @@ describe('archon update on a source install', () => {
     expect(stepOf(updated, 'backup')?.status).toBe('skipped');
   });
 
-  it('upgrades a wake job definition an earlier version installed on the new code, then lifts on its watch', async () => {
+  it('upgrades a wake job definition an earlier version installed on the new code, then withdraws on its watch', async () => {
     const { install, ran, deps } = fakeInstall({ wake: wakeJobOf(true, { key: undefined }) });
     const planned = await update(fakeInstall({ wake: wakeJobOf(true, { key: undefined }) }).deps, {
       dryRun: true,
@@ -682,24 +693,44 @@ describe('archon update on a source install', () => {
       cwd: CHECKOUT,
     });
     expect(report.message).toContain(
-      "Once each passes and the wake job's status in it says the job's own watch passed a wake on this archon, lift the hold this update set:"
+      "Once each passes and the wake job's status in it says the job's own watch passed a wake on this archon, withdraw the hold this update set:"
     );
   });
 
-  it('refuses a wake job the scheduler has not loaded before holding anything', async () => {
-    const { calls, deps } = fakeInstall({
-      wake: wakeJobOf(false),
-    });
-    const report = await update(deps);
-    expect(report.steps).toEqual([
-      expect.objectContaining({
-        name: 'preflight',
-        status: 'failed',
-        summary: expect.stringContaining('bun cli workflow wake schedule install'),
-      }),
-    ]);
-    expect(calls).not.toContain('openForWrites');
-  });
+  // The repair `wake schedule status` gives, as this checkout's CLI runs it.
+  const wakeRepair = showOperation([
+    { argv: ['bun', 'cli', 'workflow', 'wake', 'schedule', 'remove'], cwd: CHECKOUT },
+    {
+      argv: ['bun', 'cli', 'workflow', 'wake', 'schedule', 'install', '--interval', '60'],
+      cwd: CHECKOUT,
+    },
+  ]);
+
+  it.each([
+    ['not loaded', wakeJobOf(false), 'the scheduler has not loaded it'],
+    [
+      'running an executable that is gone',
+      wakeJobOf(true, { executableMissing: true }),
+      'runs /bin/archon, which no longer exists',
+    ],
+  ] as const)(
+    'refuses a wake job %s before holding anything, dry run or not',
+    async (_, wake, problem) => {
+      for (const dryRun of [false, true]) {
+        const { ran, calls, deps } = fakeInstall({ wake });
+        const report = await update(deps, { dryRun });
+        expect(report.ok).toBe(false);
+        expect(report.steps).toEqual([
+          expect.objectContaining({ name: 'preflight', status: 'failed' }),
+        ]);
+        const summary = report.steps[0]?.summary ?? '';
+        expect(summary).toContain(problem);
+        expect(summary).toContain(`Remove it, then install it again:\n\n${wakeRepair}\n\n`);
+        expect(writes(ran)).toEqual([]);
+        expect(calls).not.toContain('openForWrites');
+      }
+    }
+  );
 
   it('refuses when invoked from outside the checkout, before opening the install', async () => {
     let connected = false;
@@ -717,7 +748,7 @@ describe('archon update on a source install', () => {
     expect(result.message).toContain(`cd ${CHECKOUT}`);
   });
 
-  it('reports a lift whose drain failed as lifted, with what to run', async () => {
+  it('reports a withdrawal whose drain failed as withdrawn, with what to run', async () => {
     const { install, deps } = fakeInstall();
     const open = deps.openForWrites;
     deps.openForWrites = async () => ({
@@ -726,18 +757,18 @@ describe('archon update on a source install', () => {
     });
     const report = await update(deps);
     expect(report.ok).toBe(false);
-    expect(report.hold.liftedByThisUpdate).toBe(true);
+    expect(report.hold.withdrawnByThisUpdate).toBe(true);
     expect(install.hold).toBeNull();
-    expect(stepOf(report, 'lift')?.status).toBe('done');
+    expect(stepOf(report, 'withdraw')?.status).toBe('done');
     expect(stepOf(report, 'start-held')).toMatchObject({
       status: 'failed',
       output: expect.stringContaining('archon trigger drain --host factory'),
     });
-    expect(report.message).toContain('is lifted');
+    expect(report.message).toContain('is withdrawn');
     expect(report.message).not.toContain('still set');
   });
 
-  it('reports a lift as lifted when starting what it kept throws', async () => {
+  it('reports a withdrawal as withdrawn when starting what it kept throws', async () => {
     const { deps } = fakeInstall();
     const open = deps.openForWrites;
     deps.openForWrites = async () => ({
@@ -747,7 +778,7 @@ describe('archon update on a source install', () => {
       },
     });
     const report = await update(deps);
-    expect(report.hold.liftedByThisUpdate).toBe(true);
+    expect(report.hold.withdrawnByThisUpdate).toBe(true);
     expect(stepOf(report, 'start-held')?.output).toContain('archon trigger drain');
     expect(report.message).not.toContain('still set');
   });
@@ -768,7 +799,7 @@ describe('archon update on a source install', () => {
       ['validate', 'planned'],
       ['validate', 'planned'],
       ['wake-restart', 'planned'],
-      ['lift', 'planned'],
+      ['withdraw', 'planned'],
     ]);
     expect(report.target).toBe(UPSTREAM);
     expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
@@ -932,7 +963,7 @@ describe('archon update on a quick-installer install', () => {
     expect(readFileSync(executable, 'utf8')).toBe(OLD);
   };
 
-  it('downloads and verifies the latest release, holds, swaps, updates the plugins, checks on the new binary and lifts', async () => {
+  it('downloads and verifies the latest release, holds, swaps, updates the plugins, checks on the new binary and withdraws', async () => {
     const { install, dir, executable, fetched, probed, ran, cwds, deps } = fakeRelease({
       latest: 'v0.21.0',
     });
@@ -950,7 +981,7 @@ describe('archon update on a quick-installer install', () => {
       ['trigger-check', 'done'],
       ['validate', 'done'],
       ['wake-restart', 'done'],
-      ['lift', 'done'],
+      ['withdraw', 'done'],
       ['start-held', 'done'],
     ]);
     expect(report).toMatchObject({
@@ -1066,7 +1097,7 @@ describe('archon update on a quick-installer install', () => {
       recovery: null,
     });
     expect(calls).not.toContain('currentHold');
-    expect(calls).not.toContain('liftIfSet');
+    expect(calls).not.toContain('withdrawIfSet');
     expect(install.hold).toBe(theirs);
   });
 
@@ -1099,7 +1130,7 @@ describe('archon update on a quick-installer install', () => {
       ['trigger-check', 'planned'],
       ['validate', 'planned'],
       ['wake-restart', 'planned'],
-      ['lift', 'planned'],
+      ['withdraw', 'planned'],
     ]);
     expect(stepOf(report, 'plugins')?.summary).toBe(
       showOperation([
@@ -1200,7 +1231,7 @@ describe('archon update on a quick-installer install', () => {
     const site = realpathSync(tempDir());
     const report = await update(deps, executable, {}, site);
     expect(report.ok).toBe(false);
-    expect(calls).not.toContain('liftIfSet');
+    expect(calls).not.toContain('withdrawIfSet');
     expect(install.hold?.setBy).toBe('updater');
     expect(readFileSync(executable, 'utf8')).toBe(NEW);
     const previous = join(dir, 'archon.previous');
@@ -1233,7 +1264,7 @@ describe('archon update on a quick-installer install', () => {
       showOperation(report.recovery?.retry ?? [])
     );
     expect(report.message).toContain(
-      `lift the hold this update set:\n\n${showOperation([cli('hold', 'lift')])}`
+      `withdraw the hold this update set:\n\n${showOperation([cli(...WITHDRAW_OWN)])}`
     );
     const back = printedBlock(
       report.message,
@@ -1267,7 +1298,7 @@ describe('archon update on a quick-installer install', () => {
       status: 'failed',
       summary: `failed: ${showOperation([cli('provider', 'add', 'claude', 'codex')])}`,
     });
-    expect(calls).not.toContain('liftIfSet');
+    expect(calls).not.toContain('withdrawIfSet');
     expect(install.hold?.setBy).toBe('updater');
     expect(report.recovery?.retry.slice(0, 3)).toEqual([
       cli('provider', 'add', 'claude', 'codex'),
@@ -1559,7 +1590,7 @@ describe('archon update on a Homebrew install', () => {
   const cli = (...args: string[]): Command => ({ argv: [LINK, ...args], cwd: SITE });
   const upgradeCommand: Command = { argv: UPGRADE_ARGV, cwd: SITE };
 
-  it('refreshes the tap, holds, drains, backs up, upgrades only archon through brew, brings the plugins along, checks on the new binary and lifts', async () => {
+  it('refreshes the tap, holds, drains, backs up, upgrades only archon through brew, brings the plugins along, checks on the new binary and withdraws', async () => {
     const { install, calls, ran, deps } = fakeBrew();
     const report = await update(deps);
     expect(report.ok).toBe(true);
@@ -1574,7 +1605,7 @@ describe('archon update on a Homebrew install', () => {
       ['trigger-check', 'done'],
       ['validate', 'done'],
       ['wake-restart', 'done'],
-      ['lift', 'done'],
+      ['withdraw', 'done'],
       ['start-held', 'done'],
     ]);
     expect(report).toMatchObject({
@@ -1617,16 +1648,16 @@ describe('archon update on a Homebrew install', () => {
       summary: `brew upgrade ${FORMULA} exited 1`,
       output: 'Error: post-install failed',
     });
-    expect(report.hold.liftedByThisUpdate).toBe(false);
+    expect(report.hold.withdrawnByThisUpdate).toBe(false);
     expect(install.hold?.setBy).toBe('updater');
-    expect(calls).not.toContain('liftIfSet');
+    expect(calls).not.toContain('withdrawIfSet');
     expect(ran).toEqual([]);
     expect(report.message).toContain(
-      `the hold this update set is still set. Fix the failure, then lift the hold and run the update again:\n\n${showOperation([cli('hold', 'lift'), cli('update')])}`
+      `the hold this update set is still set. Fix the failure, then withdraw the hold and run the update again:\n\n${showOperation([cli(...WITHDRAW_OWN), cli('update')])}`
     );
   });
 
-  it('keeps its hold and finishes by hand, before any lift, when brew relinks archon and then fails', async () => {
+  it('keeps its hold and finishes by hand, before any withdrawal, when brew relinks archon and then fails', async () => {
     const { install, calls, ran, deps } = fakeBrew({ upgrade: 'links-then-fails' });
     const report = await update(deps);
     expect(report.ok).toBe(false);
@@ -1635,7 +1666,7 @@ describe('archon update on a Homebrew install', () => {
       output: 'Error: post-install failed',
     });
     expect(install.hold?.setBy).toBe('updater');
-    expect(calls).not.toContain('liftIfSet');
+    expect(calls).not.toContain('withdrawIfSet');
     expect(ran).toEqual([]);
     // The upgrade again, the plugins and every check on the new binary, then the wake job.
     expect(report.recovery).toEqual({
@@ -1659,11 +1690,11 @@ describe('archon update on a Homebrew install', () => {
       showOperation(report.recovery?.retry ?? [])
     );
     expect(report.message).toContain(
-      `lift the hold this update set:\n\n${showOperation([cli('hold', 'lift')])}`
+      `withdraw the hold this update set:\n\n${showOperation([cli(...WITHDRAW_OWN)])}`
     );
   });
 
-  it('reports a rerun after brew relinked and failed as held, with the same recovery, and lifts nothing', async () => {
+  it('reports a rerun after brew relinked and failed as held, with the same recovery, and withdraws nothing', async () => {
     const { install, calls, ran, deps } = fakeBrew({ upgrade: 'links-then-fails' });
     const first = await update(deps);
     const held = install.hold;
@@ -1679,9 +1710,9 @@ describe('archon update on a Homebrew install', () => {
     expect(printedBlock(second.message, 'To finish it, run:')).toBe(
       showOperation(second.recovery?.retry ?? [])
     );
-    expect(second.message).toContain(showOperation([cli('hold', 'lift')]));
+    expect(second.message).toContain(showOperation([cli('hold', 'withdraw', '--install')]));
     expect(install.hold).toBe(held);
-    expect(calls).not.toContain('liftIfSet');
+    expect(calls).not.toContain('withdrawIfSet');
     expect(calls.filter(call => call === UPGRADE)).toHaveLength(1);
     expect(ran).toEqual([]);
   });
@@ -1691,9 +1722,9 @@ describe('archon update on a Homebrew install', () => {
     const report = await update(deps);
     expect(report.steps.at(-1)).toMatchObject({ name: 'brew-upgrade', status: 'failed' });
     expect(install.hold?.setBy).toBe('updater');
-    expect(calls).not.toContain('liftIfSet');
+    expect(calls).not.toContain('withdrawIfSet');
     expect(ran).toEqual([]);
-    expect(report.message).toContain(showOperation([cli('hold', 'lift'), cli('update')]));
+    expect(report.message).toContain(showOperation([cli(...WITHDRAW_OWN), cli('update')]));
   });
 
   it('upgrades a formula revision of the release it runs', async () => {
@@ -1753,8 +1784,8 @@ describe('archon update on a Homebrew install', () => {
     const upgraded = fakeBrew({}, { hold: theirs });
     const report = await update(upgraded.deps);
     expect(report.ok).toBe(true);
-    expect(stepOf(report, 'lift')).toMatchObject({ status: 'skipped' });
-    expect(upgraded.calls).not.toContain('liftIfSet');
+    expect(stepOf(report, 'withdraw')).toMatchObject({ status: 'skipped' });
+    expect(upgraded.calls).not.toContain('withdrawIfSet');
     expect(upgraded.install.hold).toBe(theirs);
 
     const current = fakeBrew({ published: '0.19.0' }, { hold: theirs });
@@ -1783,7 +1814,7 @@ describe('archon update on a Homebrew install', () => {
       ['trigger-check', 'planned'],
       ['validate', 'planned'],
       ['wake-restart', 'planned'],
-      ['lift', 'planned'],
+      ['withdraw', 'planned'],
     ]);
     expect(report.target).toBe('0.20.0');
     expect(stepOf(report, 'brew-upgrade')?.summary).toBe(
@@ -1961,7 +1992,7 @@ describe('the wake job on the new code', () => {
   }
   const current = () => workflowWakeScheduleConfig();
 
-  it("lifts on a pass of the installed definition's own watch on the new code", () =>
+  it("withdraws on a pass of the installed definition's own watch on the new code", () =>
     on(current, async scratch => {
       const { report, install } = await updateWith(scratch, async () =>
         watch(scratch, (await scratch.key()) ?? '', 'new')
@@ -2018,7 +2049,7 @@ describe('the wake job on the new code', () => {
       }
     ));
 
-  it('upgrades a definition an earlier version installed, then lifts on its own watch', () =>
+  it('upgrades a definition an earlier version installed, then withdraws on its own watch', () =>
     on(
       () => ({ ...current(), keyed: false }),
       async scratch => {
@@ -2287,6 +2318,7 @@ describe('live runs', () => {
     setBy: 'owner',
     setAt: '2026-12-09T10:00:00.000Z',
     reason: null,
+    setId: 'set-1',
   };
   const queued: HeldStart = {
     kind: 'queued',

@@ -13,7 +13,7 @@ const log = createLogger('resource-start-host');
 /**
  * The holds a host pass reads once, or null when the install hold keeps every start: it is set
  * and no allow excepts it. The pass then prepares and drains nothing: its bindings stay pending
- * and its requests queued until the lift. Otherwise each binding and request is decided on its
+ * and its requests queued until the withdrawal. Otherwise each binding and request is decided on its
  * own (`skipHeldBinding`, `resourceStartOccupancy`).
  */
 export async function passHolds(host: ResourceStartHost): Promise<Holds | null> {

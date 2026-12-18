@@ -300,7 +300,7 @@ test("a card's Cancel asks first, and sends one cancel request only once confirm
     await press();
     expect(questions).toHaveLength(2);
     expect(requests).toEqual([
-      { path: '/api/workflows/runs/cancel', method: 'POST', body: { run: '0f3a9c1e-run' } },
+      { path: '/api/run/cancel', method: 'POST', body: { run: '0f3a9c1e-run' } },
     ]);
   } finally {
     globalThis.fetch = original.fetch;

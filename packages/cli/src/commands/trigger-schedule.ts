@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import type { TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   checkNativeSchedule,
@@ -42,10 +42,7 @@ export interface ScheduleRequest extends TimerRequest {
 }
 
 /** A start runs as its binding's user, so a binding naming an unknown one never starts. */
-export async function assertKnownRunAsUser(
-  host: WorkflowHost,
-  config: TriggerConfig
-): Promise<void> {
+export async function assertKnownRunAsUser(host: CliReaders, config: TriggerConfig): Promise<void> {
   if (!(await host.records.users.getUserById(config.binding.runAsUserId)))
     throw new Error('Trigger binding names an unknown run-as user.');
 }

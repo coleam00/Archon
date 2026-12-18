@@ -135,7 +135,9 @@ export function attentionFeedConformance(host: ConformanceHost): void {
     test('a label and a priority on an open item each deliver it again', async () => {
       const { ref } = await pausedWait();
       const after = await cursorNow();
-      expect(await host.call('label', { ref, set: { lane: 'feed' } })).toMatchObject({ ok: true });
+      expect(await host.call('attentionLabel', { ref, set: { lane: 'feed' } })).toMatchObject({
+        ok: true,
+      });
       const labeled = await changedSince(after);
       expect(labeled.items).toEqual([expect.objectContaining({ ref, labels: { lane: 'feed' } })]);
       const item = labeled.items[0]?.item;
@@ -167,17 +169,21 @@ export function attentionFeedConformance(host: ConformanceHost): void {
       });
     });
 
-    test('a project that names nothing is unknown_project', async () => {
-      expect(await host.call('attentionFeed', { project: 'no-such-project' })).toEqual({
-        ok: false,
-        refusal: { code: 'unknown_project', message: expect.any(String) },
-      });
-    });
+    // A project key no codebase has is refused too: a mistyped key must not read as empty.
+    test.each(['no-such-project', 'acme/no-such-project'])(
+      'a project that names nothing is unknown_project: %s',
+      async project => {
+        expect(await host.call('attentionFeed', { project })).toEqual({
+          ok: false,
+          refusal: { code: 'unknown_project', message: expect.any(String) },
+        });
+      }
+    );
 
     test('a withdrawn ask is absent from the open refs', async () => {
       const ref = await openAsk();
       const after = await cursorNow();
-      expect(await host.call('withdraw', { ref })).toMatchObject({ ok: true });
+      expect(await host.call('attentionWithdraw', { ref })).toMatchObject({ ok: true });
       const batch = await changedSince(after);
       // Its item stops, as an item does whose last ask closed unanswered.
       expect(batch.items).toEqual([expect.objectContaining({ kind: 'stopped' })]);
@@ -212,7 +218,12 @@ export function attentionFeedConformance(host: ConformanceHost): void {
     test('a cursor that does not parse, or another install signed, is cursor_invalid', async () => {
       const refused: SurfaceOutcome = {
         ok: false,
-        refusal: { code: 'cursor_invalid', message: expect.any(String) },
+        // How to get a new cursor differs by surface: the CLI and HTTP read the feed again
+        // without after, MCP calls attention_list (its own test pins that).
+        refusal: {
+          code: 'cursor_invalid',
+          message: expect.stringContaining('not one this install handed out'),
+        },
       };
       expect(await host.call('attentionFeed', { after: 'not-a-cursor' })).toEqual(refused);
       const foreign = encodeFeedCursor([{ ref: 'x', digest: 'y' }], randomBytes(32));

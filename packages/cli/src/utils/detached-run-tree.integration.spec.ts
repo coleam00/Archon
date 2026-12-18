@@ -562,11 +562,15 @@ describe('detached run tree stop', () => {
       `leaves a Windows ${mode} run running and owned when its launcher is cancelled`,
       async () => {
         // The launching run's job object holds every process the run starts, so a detached
-        // owner launched from a node would die with it. `--detach` goes through the job
-        // broker instead, so the child owner starts outside the job, and stopping it stays
-        // the operator's call.
+        // owner launched from a node would die with it. A detached owner starts through the
+        // job broker instead, so it runs outside the job, and stopping it stays the
+        // operator's call.
 
         const { runId, dir, marker, store } = await startWindowsRunOwner(mode);
+        // The child's owner is the executor its start was handed to (`trigger execute`), whose
+        // command line names no fixture path, or a resume's owner. It is tracked by PID until
+        // the test stops it, so the marker lookup and cleanup cannot miss it.
+        let childOwnerPid: number | undefined;
         await withFixtureCleanup(
           async () => {
             const childRunId = readFileSync(join(dir, 'child-run-id'), 'utf8');
@@ -576,7 +580,8 @@ describe('detached run tree stop', () => {
             // The lease only reads the child owner's PID; it is released before the parent's
             // cancel so that nothing this test holds keeps the child owner busy.
             const childLease = await requestDetachedRunStop(childRunId);
-            const childOwnerPid = childLease.pid;
+            const ownerPid = childLease.pid;
+            childOwnerPid = ownerPid;
             childLease.release();
 
             const operations = cancellationOperations(store, async () => {
@@ -588,23 +593,29 @@ describe('detached run tree stop', () => {
 
             const remaining = await windowsProcessesNaming(marker);
             expect(remaining).toContain(childPid);
-            expect(remaining).toContain(childOwnerPid);
+            expect(processExists(ownerPid)).toBe(true);
             expect(remaining).not.toContain(parent.pid);
             expect((await childStore.getWorkflowRun(childRunId))?.status).toBe('running');
             // The child is still owned: its owner hands out a fresh lease, and that lease stops it.
             const ownedChild = await requestDetachedRunStop(childRunId);
             try {
-              expect(ownedChild.pid).toBe(childOwnerPid);
+              expect(ownedChild.pid).toBe(ownerPid);
             } catch (error) {
               ownedChild.release();
               throw error;
             }
             await ownedChild.stop();
+            // Stopped: its PID may now name an unrelated process, so cleanup leaves it alone.
+            childOwnerPid = undefined;
 
             const survivors = await windowsProcessesNaming(marker);
             expect(survivors).toEqual([]);
           },
-          () => killWindowsProcessesNaming(marker)
+          async () => {
+            if (childOwnerPid !== undefined && processExists(childOwnerPid))
+              process.kill(childOwnerPid);
+            return killWindowsProcessesNaming(marker);
+          }
         );
       },
       RACING_STOP_TEST_TIMEOUT_MS

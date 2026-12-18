@@ -1,11 +1,12 @@
 // @archon-test-isolated
 /**
- * The run-owning CLI command and `workflow wait`, in this process against real SQLite.
+ * The resume executor and `workflow wait`, in this process against real SQLite.
  *
- * #3312: with no `archon serve`, the command that owns a run enforces its own durable
- * wait deadline, and an attention wait (no deadline) releases the run to the operator
- * instead of sleeping. A foreground `workflow run` is that owner here; what only a
- * detached owner and a waiter in another process can prove lives in
+ * #3312: with no `archon serve`, the resume executor that owns a run enforces its own
+ * durable wait deadline, and an attention wait (no deadline) releases the run to the
+ * operator instead of sleeping. Each run starts through `workflow run --no-follow`, run by
+ * the in-process executor, and pauses on an attention gate; `continueResumedRun` then owns
+ * it. What only a detached owner and a waiter in another process can prove lives in
  * workflow-wait.integration.spec.ts.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
@@ -15,11 +16,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { probeRunOwner } from '@archon/core/services/run-live-owner';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { captureWorkflowCommand } from '../test-support/command';
+import { route, runRoute } from '../test-support/cli-route';
+import { settle } from '../test-support/in-process-executor';
 import { spyOnJsonStdout } from '../test-support/workflow-harness-output';
 import { continueResumedRun } from './workflow-control';
 import { workflowWaitCommand } from './workflow-query';
-import { workflowRunCommand } from './workflow-run-owned';
 
 const cleanupPaths: string[] = [];
 afterEach(async () => {
@@ -49,13 +52,50 @@ async function inHost(
   if (result.status !== 0) throw new Error(result.output);
 }
 
-/** `workflow run <name> --folder`, owned by this process until it completes or the operator holds it. */
-async function runForeground(fixture: Fixture, name: string): Promise<string> {
-  await inHost(fixture, host =>
-    workflowRunCommand(host, fixture.projectRoot, name, 'wait in process', { folder: true })
-  );
+/**
+ * `workflow run --workflow <name> --no-follow` in the fixture's folder project, run to its
+ * first pause (or end) by the in-process executor.
+ */
+async function startRun(fixture: Fixture, name: string): Promise<string> {
+  // A suite run inside a workflow node inherits its run identity; no command here may act
+  // as that node. A runner may have no USER to name the operator by.
+  const env = {
+    WORKFLOW_ID: '',
+    ARCHON_NODE_EXECUTION: '',
+    ARCHON_TRIGGER_HOST: '',
+    ARCHON_HOME: fixture.archonHome,
+    ARCHON_USER_ID: 'wait-in-process',
+  };
+  await inHost(fixture, async host => {
+    const registered = await registerLocalProject(host.records.codebases, {
+      path: fixture.projectRoot,
+      folder: true,
+      name: 'project',
+    });
+    if (registered.status !== 'registered') throw new Error('project add refused');
+  });
+  const started = await runRoute(env, fixture.projectRoot, route.run, [
+    ...['workflow', 'run', '--workflow', name, '--project', 'project', '--no-follow'],
+    ...['--message', 'wait in process'],
+  ]);
+  if (started.exitCode !== 0) throw new Error(started.stderr);
+  for (const ran of await settle(env, fixture.projectRoot))
+    if (ran.exitCode !== 0) throw new Error(ran.stderr);
   return latestRun(fixture).id;
 }
+
+/** Start `name`, which pauses on its `gate` attention wait, then resume it in this process. */
+async function resumeOwned(fixture: Fixture, name: string): Promise<string> {
+  const runId = await startRun(fixture, name);
+  expect(latestRun(fixture).status).toBe('paused');
+  await inHost(fixture, async host => {
+    await continueResumedRun(host, runId);
+  });
+  return runId;
+}
+
+/** The attention gate each durable-wait fixture pauses on before its owner resumes it. */
+const GATE = '  - id: gate\n    wait:\n      attention: "Resume me."\n';
 
 function query<T>(fixture: Fixture, sql: string, ...params: string[]): T[] {
   const database = new Database(join(fixture.archonHome, 'archon.db'), { readonly: true });
@@ -105,11 +145,7 @@ describe('wait immediately after resume', () => {
             ? '  - id: new-pause\n    depends_on: [old-pause]\n    wait:\n      attention: "Second action"\n'
             : '  - id: finish\n    depends_on: [old-pause]\n    bash: "echo done"\n')
       );
-      const runId = await runForeground(fixture, name);
-      expect(latestRun(fixture).status).toBe('paused');
-      await inHost(fixture, async host => {
-        await continueResumedRun(host, runId);
-      });
+      const runId = await resumeOwned(fixture, name);
       let code = -1;
       let payload: unknown;
       await inHost(fixture, async host => {
@@ -132,7 +168,7 @@ describe('wait immediately after resume', () => {
   }
 });
 
-describe('a durable wait deadline is enforced by the owning command', () => {
+describe('a durable wait deadline is enforced by the resume executor that owns the run', () => {
   test('carries one owner through two sequential waits', async () => {
     // One owner has to carry the run through both, so a loop that resumes once and stops
     // leaves the run parked at `wait-two`.
@@ -140,10 +176,11 @@ describe('a durable wait deadline is enforced by the owning command', () => {
       'wait-twice',
       'name: wait-twice\ndescription: Two sequential durable waits.\n' +
         'nodes:\n' +
-        '  - id: wait-one\n    wait:\n      duration_ms: 200\n' +
+        GATE +
+        '  - id: wait-one\n    depends_on: [gate]\n    wait:\n      duration_ms: 200\n' +
         '  - id: wait-two\n    depends_on: [wait-one]\n    wait:\n      duration_ms: 200\n'
     );
-    const runId = await runForeground(fixture, 'wait-twice');
+    const runId = await resumeOwned(fixture, 'wait-twice');
     expect(latestRun(fixture).status).toBe('completed');
     // The deadline was genuinely waited, and only then did the owner resume the run,
     // in the run's own (headless) conversation rather than a fresh one.
@@ -165,10 +202,10 @@ describe('a durable wait deadline is enforced by the owning command', () => {
       'wait-event',
       'name: wait-event\ndescription: Durable event wait fixture.\n' +
         'nodes:\n' +
-        '  - id: warmup\n    bash: "echo ready"\n' +
-        '  - id: checks\n    depends_on: [warmup]\n    wait:\n      event: checks.complete\n      deadline_ms: 50\n'
+        GATE +
+        '  - id: checks\n    depends_on: [gate]\n    wait:\n      event: checks.complete\n      deadline_ms: 50\n'
     );
-    const runId = await runForeground(fixture, 'wait-event');
+    const runId = await resumeOwned(fixture, 'wait-event');
     expect(latestRun(fixture).status).toBe('completed');
     const output = nodeOutput(fixture, runId, 'checks');
     expect(output).toMatchObject({ status: 'expired', event: 'checks.complete' });
@@ -180,12 +217,13 @@ describe('a durable wait deadline is enforced by the owning command', () => {
       'wait-attention',
       'name: wait-attention\ndescription: Durable attention wait fixture.\n' +
         'nodes:\n' +
-        '  - id: await-operator\n    wait:\n      attention: "Do the outside action, then resume."\n'
+        GATE +
+        '  - id: await-operator\n    depends_on: [gate]\n    wait:\n      attention: "Do the outside action, then resume."\n'
     );
-    // An attention wait has no deadline, so the owning command returns rather than
+    // An attention wait has no deadline, so the resume executor returns rather than
     // sleeping, and nothing is left that could advance the run: that keeps a human
     // decision out of the continuation loop.
-    const runId = await runForeground(fixture, 'wait-attention');
+    const runId = await resumeOwned(fixture, 'wait-attention');
     expect(latestRun(fixture).status).toBe('paused');
     await inHost(fixture, async () => {
       expect(await probeRunOwner(runId)).toBe('absent');

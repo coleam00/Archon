@@ -157,7 +157,7 @@ async function resolveSavedKey(
 /** The key is somewhere setup does not write: say where, and continue only if the user agrees. */
 async function confirmExternalKeys(sources: string[]): Promise<void> {
   note(
-    `Archon will keep using the key set in:\n${sources.map(source => `  - ${source}`).join('\n')}\n\nIt does not change these, and it cannot see codebase env vars set in the Web UI or per-user keys, which also take precedence.`,
+    `Archon will keep using the key set in:\n${sources.map(source => `  - ${source}`).join('\n')}\n\nIt does not change these, and it cannot see project env vars set in the Web UI or stored named credentials, which also take precedence.`,
     "Pi's login will not be used yet"
   );
   const proceed = await confirm({

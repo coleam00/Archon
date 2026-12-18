@@ -1,7 +1,8 @@
 /**
- * One queue, one reader: for one install, `archon workflow attention`, its `--watch`, the
- * API list route and the chat attention tool report the same items, and the paused run
- * behind them is answered and finishes as before. Each surface runs for real, in its own
+ * One queue, one reader: for one install, `archon workflow attention`, its `--watch` and the
+ * API list route report the same items, and the paused run behind them is answered and
+ * finishes as before. The chat reads the queue through the operator table's `attentionFeed`,
+ * which the operator conformance suite runs through chat. Each surface runs for real, in its own
  * process, against one scratch home.
  */
 import { expect, test } from 'bun:test';
@@ -14,7 +15,6 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 const trackTempRoot = trackTempRoots();
 const CLI = join(import.meta.dir, '../packages/cli/src/cli.ts');
 const ROUTE = join(import.meta.dir, '../packages/server/src/test/attention-list-route.fixture.ts');
-const TOOL = join(import.meta.dir, '../packages/core/src/test/attention-tool-list.fixture.ts');
 
 interface Item {
   kind: string;
@@ -22,7 +22,7 @@ interface Item {
   run?: { id: string; occurrence?: string };
 }
 
-test('the CLI list, the watch, the API route and the chat tool list the same items, and the pause is answered and the run finishes', async () => {
+test('the CLI list, the watch and the API route list the same items, and the pause is answered and the run finishes', async () => {
   const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-attention-readers-')));
   const home = join(root, 'home');
   const project = join(root, 'project');
@@ -84,7 +84,11 @@ test('the CLI list, the watch, the API route and the chat tool list the same ite
     }
   };
 
-  const started = cli('run', 'ask', '--folder', '--no-worktree', '--quiet');
+  const added = run([CLI, 'project', 'add', '--path', project, '--folder', '--name', 'ask']);
+  expect(added.status, added.stderr).toBe(0);
+  // Followed, the start returns once the run pauses for its answer.
+  const started = cli('run', '--workflow', 'ask', '--project', 'ask', '--no-worktree', '--quiet');
+  expect(started.status, started.stderr).toBe(0);
   expect(started.stdout).not.toContain('shipped');
 
   const items = listed();
@@ -93,10 +97,9 @@ test('the CLI list, the watch, the API route and the chat tool list the same ite
   const held = item?.run;
   if (item === undefined || held?.occurrence === undefined)
     throw new Error(`expected one item a paused run holds: ${JSON.stringify(items)}`);
-  expect(item).toMatchObject({ kind: 'attention', ref: `${held.id}:${held.occurrence}` });
+  expect(item).toMatchObject({ kind: 'ask', ref: `${held.id}:${held.occurrence}` });
   expect(await watched()).toEqual(items);
   expect(lastJson(run([ROUTE]))).toEqual(items);
-  expect(lastJson(run([TOOL]))).toEqual(items);
 
   const answered = cli('answer', '--ref', item.ref, '--text', 'yes');
   expect(answered.status, answered.stderr).toBe(0);

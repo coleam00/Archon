@@ -37,8 +37,7 @@ const reads: Record<string, () => unknown> = {
   }),
   '/api/auth/me/ai-prefs': () => ({}),
   '/api/auth/providers': () => ({
-    enabled: false,
-    connections: [],
+    manage: false,
     available: [],
     subscriptionAvailable: [],
     agents: [codexNotChecked],
@@ -90,8 +89,8 @@ test("Check on a not-checked agent runs that agent's own check and shows the ans
   const container = await open(
     <AgentCredentialCard
       agent={codexNotChecked}
-      connections={[]}
-      connectEnabled={false}
+      stored={{ credentials: [], defaults: [] }}
+      manage={false}
       piModelCounts={new Map()}
     />
   );
@@ -109,8 +108,8 @@ test('a Check that fails does not leave the previous answer on screen', async ()
   const container = await open(
     <AgentCredentialCard
       agent={codexNotChecked}
-      connections={[]}
-      connectEnabled={false}
+      stored={{ credentials: [], defaults: [] }}
+      manage={false}
       piModelCounts={new Map()}
     />
   );

@@ -399,7 +399,7 @@ safe_parent() {
 #   name:   'a<TAB>b'                  -> ["L","a","b",target]
 #   target: 'ok.ts<TAB>../../etc/pw'   -> ["L",name,"ok.ts","../../etc/pw"]
 # In the second the consumer reads a benign target, so a symlink reaches the
-# approval gate rendered as something it is not — the name-only check missed it.
+# write-back review rendered as something it is not — the name-only check missed it.
 # Refuse rather than emit an undecodable record, and render the TAB as '?' so the
 # refusal itself decodes. Builtins only, no fork.
 has_tab() {

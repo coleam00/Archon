@@ -81,10 +81,10 @@ export interface WriteBackApplySummary {
 }
 
 /**
- * The container-backend methods the engine drives directly for the write-back
- * gate + pause economics. A STRUCTURAL port: the container backend from
- * `@archon/isolation` implements exactly these (plus prepare/resumeEnv/destroy the
- * CALLER drives across process boundaries), so the engine consumes them without
+ * The container-backend methods the engine drives directly: the write-back gate, pause
+ * economics and teardown when the run ends. A STRUCTURAL port: the container backend from
+ * `@archon/isolation` implements exactly these (plus prepare/resumeEnv, which the CALLER
+ * drives before handing the container to the engine), so the engine consumes them without
  * importing that package — mirroring the `ExecutionContext` contract split.
  */
 export interface ContainerWriteBackBackend {
@@ -106,6 +106,8 @@ export interface ContainerWriteBackBackend {
   applyChanges(envId: string): Promise<WriteBackApplySummary>;
   /** Discard the overlay diff (live root untouched). */
   discardChanges(envId: string): Promise<void>;
+  /** Remove the container and its overlay volume; a no-op when they are already gone. */
+  destroy(envId: string): Promise<void>;
 }
 
 /**
@@ -130,6 +132,22 @@ export interface ContainerRunContext {
    * run-start warning when this is `native` (H4; see SECURITY.md).
    */
   overlayMode?: OverlayMode;
+}
+
+/**
+ * A container environment whose removal failed and that is still recorded active: what its
+ * tracking row records (`readContainerTeardownFailure` in `@archon/isolation`), and what
+ * attention lists as a `container_leaked` item.
+ */
+export interface ContainerTeardownFailure {
+  envId: string;
+  codebaseId: string;
+  /** The run it was prepared for; null for an environment that recorded none. */
+  runId: string | null;
+  containerName: string | null;
+  /** The last removal failure, as the backend reported it. */
+  error: string;
+  failedAt: string;
 }
 
 /** Synthetic node id owning the engine-raised write-back wait (there is no DAG node). */

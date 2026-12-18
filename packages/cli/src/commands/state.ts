@@ -5,8 +5,7 @@ import {
   resolveRunStorageRoot,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { registerRepository } from '@archon/core/handlers/clone';
+import type { CliCommandHost } from '../utils/command-host';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
   stateDocumentNameSchema,
@@ -59,7 +58,12 @@ const commands = ['get', 'put', 'patch', 'log', 'delete', 'list', 'claim'] as co
 /** Commands that address the scope, not one document. */
 const unnamed: readonly StateCommand[] = ['list', 'claim'];
 
-type StateHost = Pick<WorkflowHost, 'deps' | 'records'>;
+type StateHost = Pick<CliCommandHost, 'deps' | 'records' | 'writers'>;
+/** The state documents as `archon state` uses them: the store's reads and the named writes. */
+type StateDocuments = Omit<
+  IStateDocumentStore,
+  'pruneStateRevisions' | 'countPrunableStateRevisions'
+>;
 type StateCommand = (typeof commands)[number];
 type StateInput = z.infer<typeof stateWriteScopeSchema>;
 type StateWriteInput = StateInput & { lease?: StateLeaseChange | undefined };
@@ -161,7 +165,7 @@ async function resolveOperatorProjectKey(
   const cwd = await canonicalPath(options.cwd);
   let { codebase, repoRoot } = await resolveCodebaseForPath(cwd, host.records.codebases);
   if (repoRoot && !codebase) {
-    const registered = await registerRepository(host.records.codebases, repoRoot);
+    const registered = await host.writers.registerRepository(repoRoot);
     codebase = await host.records.codebases.getCodebase(registered.codebaseId);
     if (!codebase)
       throw new StateProjectResolutionError('Registered project is missing from the store');
@@ -197,7 +201,20 @@ async function resolveStateContext(
   return { scope, writer };
 }
 
-async function getStateDocument(store: IStateDocumentStore, scope: StateScope, name: string) {
+function stateDocuments({ deps: { store }, writers }: StateHost): StateDocuments {
+  return {
+    getStateDocument: (scope, name) => store.getStateDocument(scope, name),
+    getStateDocuments: (scope, options) => store.getStateDocuments(scope, options),
+    listStateDocuments: (scope, options) => store.listStateDocuments(scope, options),
+    listStateRevisions: (scope, name, options) => store.listStateRevisions(scope, name, options),
+    putStateDocument: writers.putStateDocument,
+    patchStateDocument: writers.patchStateDocument,
+    deleteStateDocument: writers.deleteStateDocument,
+    claimStateDocument: writers.claimStateDocument,
+  };
+}
+
+async function getStateDocument(store: StateDocuments, scope: StateScope, name: string) {
   const row = await store.getStateDocument(scope, name);
   if (row) return { scope, name, revision: row.revision, value: row.value, lease: row.lease };
   // A deleted document's tombstone is the revision a recreating put must name.
@@ -208,7 +225,7 @@ async function getStateDocument(store: IStateDocumentStore, scope: StateScope, n
 }
 
 async function putStateDocument(
-  store: IStateDocumentStore,
+  store: StateDocuments,
   input: StateWriteInput,
   ifRevision: number | undefined,
   raw: boolean | undefined,
@@ -223,7 +240,7 @@ async function putStateDocument(
 }
 
 async function patchStateDocument(
-  store: IStateDocumentStore,
+  store: StateDocuments,
   input: StateWriteInput,
   ifRevision: number | undefined,
   readInput: () => Promise<string>
@@ -255,7 +272,7 @@ async function patchStateDocument(
 }
 
 async function claimStateDocuments(
-  store: IStateDocumentStore,
+  store: StateDocuments,
   { scope, writer }: StateInput,
   readInput: () => Promise<string>
 ) {
@@ -270,7 +287,7 @@ async function claimStateDocuments(
 }
 
 async function executeStateCommand(
-  store: IStateDocumentStore,
+  store: StateDocuments,
   input: StateInput,
   parsed: ReturnType<typeof parseStateArguments>,
   options: StateCommandOptions,
@@ -382,7 +399,7 @@ export async function stateCommand(
 ): Promise<number> {
   const env = dependencies.env ?? process.env;
   const write = dependencies.write ?? writeJsonLine;
-  const store = host.deps.store;
+  const store = stateDocuments(host);
   const readInput = dependencies.readInput ?? readStdin;
   const writeRaw =
     dependencies.writeRaw ??

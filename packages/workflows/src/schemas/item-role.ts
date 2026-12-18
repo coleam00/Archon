@@ -109,11 +109,15 @@ export function startMovesItem(start: { readonly role: QueuedItemRole | 'unprepa
  * retrying, under the install hold or not) has no record yet, so its role is `unprepared`;
  * nothing reads its target's definition to guess one. `cause` is null for a queued start no
  * receipt carries (a hand start) or whose receipt's source actor does not read.
+ * `receivedAt` is when its receipt was received, the moment its inputs were fixed; null for a
+ * queued start no receipt carries. `workflow` is null when its stored launch does not read.
  */
 export type ItemStart =
   | {
       phase: 'queued';
       requestId: string;
+      workflow: string | null;
+      receivedAt: string | null;
       cause: StartCause | null;
       role: QueuedItemRole;
     }
@@ -121,6 +125,8 @@ export type ItemStart =
       phase: 'unprepared';
       receiptId: string;
       bindingId: string;
+      workflow: string | null;
+      receivedAt: string;
       cause: StartCause | null;
       role: 'unprepared';
     };

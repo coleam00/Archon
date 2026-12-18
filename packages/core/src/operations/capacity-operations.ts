@@ -17,32 +17,34 @@ import {
   resourceSlotInspectionSchema,
   type ResourceSlotInspection,
 } from '@archon/workflows/schemas/resource-slot';
+import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { ConcurrencyConfigError } from '@archon/workflows/store';
 import { z } from 'zod';
 import { loadResourceCapacities } from '../config/concurrency-config';
 import { updateGlobalConfig } from '../config/config-loader';
 import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
-import type { UserRole } from '../schemas/user';
+import { loadStoreSelection } from '../config/store-selection';
+import { releaseProviderAttemptHolder } from '../db/provider-attempts';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { queuedStartDrainFailureSchema, type QueuedStartDrainDeps } from './queued-start-drain';
-import { authorizeRunAction } from './run-authorization';
+import {
+  queuedStartDrainFailureSchema,
+  undrainedHosts,
+  type QueuedStartDrainDeps,
+} from './queued-start-drain';
+import { notPermittedRefusalSchema } from './run-authorization';
 
 /**
- * What the capacity operations read: the store's slot read and a caller's role, beside the
- * drain of queued starts a set runs once the number is written.
+ * What the capacity operations read: the store's slot read, beside the drain of queued
+ * starts a set runs once the number is written.
  */
 export type CapacityDeps = QueuedStartDrainDeps & {
-  capacity: {
-    store: Pick<IResourceStartStore, 'listResourceSlots'>;
-    /** The role of a signed-in caller, for the operator-or-admin rule. */
-    roleOf(userId: string): Promise<UserRole | undefined>;
-  };
+  capacity: { store: Pick<IResourceStartStore, 'listResourceSlots'> };
 };
 
 export const capacityRefusalSchema = z.discriminatedUnion('code', [
   /** Only the operator or an admin may change how many runs a resource admits. */
-  z.object({ code: z.literal('not_permitted'), message: z.string() }),
+  notPermittedRefusalSchema,
   /** The install config does not read, or cannot take the change. Nothing was written. */
   z.object({ code: z.literal('config_refused'), message: z.string() }),
   inputInvalidRefusalSchema,
@@ -121,7 +123,8 @@ export const setCapacityInputSchema = z.strictObject({
  * none was set), the hosts the set drained and the drains that failed, and the slot read
  * after the drain. A failed host is in `failures`, never in `drainedHosts`. A start still in
  * `slot.queued` waits for room, for a retry of its host's failed drain, or, when its host is in
- * neither list, for that host's own drain. `slot` is null for a resource no start has used yet.
+ * neither list, for that host's own drain: `undrainedHosts` lists those hosts. `slot` is null
+ * for a resource no start has used yet, and `undrainedHosts` is then empty.
  */
 export const setCapacityResultSchema = z.object({
   resource: z.string(),
@@ -130,23 +133,15 @@ export const setCapacityResultSchema = z.object({
   drainedHosts: z.array(z.string()),
   failures: z.array(queuedStartDrainFailureSchema),
   slot: resourceSlotInspectionSchema.nullable(),
+  undrainedHosts: z.array(z.string()),
 });
 
 /** Set how many runs a resource admits at once, in the install config, then drain. */
 const capacitySet = operation(operatorDeclarations.capacitySet, {
   input: setCapacityInputSchema,
   result: setCapacityResultSchema,
-  refusals: { set: capacityRefusals, codes: ['not_permitted', 'config_refused'] },
-  run: async (deps, { resource, limit }, actor) => {
-    // An install-wide number reaches every user's runs, so no run's starter may set it: only
-    // the operator or an admin, as with a ruling.
-    const role = actor.kind === 'user' ? await deps.capacity.roleOf(actor.userId) : undefined;
-    if (!authorizeRunAction(actor, null, role))
-      return refuse({
-        code: 'not_permitted',
-        message:
-          'Only an admin can change how many runs a resource admits. An operator can grant admin with `archon user role <user-id> admin`.',
-      });
+  refusals: { set: capacityRefusals, codes: ['config_refused'] },
+  run: async (deps, { resource, limit }) => {
     let previous: number | null;
     try {
       previous = (await loadResourceCapacities()).get(resource) ?? null;
@@ -165,10 +160,69 @@ const capacitySet = operation(operatorDeclarations.capacitySet, {
         drainedHosts: drained.hostIds,
         failures: drained.failures,
         slot: slot ?? null,
+        undrainedHosts: undrainedHosts(slot?.queued.map(start => start.hostId) ?? [], drained),
       },
     };
   },
 });
 
+export const capacityReleaseRefusalSchema = z.discriminatedUnion('code', [
+  /** Only the operator or an admin may release a holder: it admits other users' attempts. */
+  notPermittedRefusalSchema,
+  /** No provider attempt by that id holds capacity. */
+  z.object({ code: z.literal('unknown_attempt'), message: z.string() }),
+  /** The attempt's process is still running on this host. Nothing was released. */
+  z.object({ code: z.literal('owner_running'), message: z.string() }),
+  inputInvalidRefusalSchema,
+]);
+export type CapacityReleaseRefusal = z.infer<typeof capacityReleaseRefusalSchema>;
+
+export const capacityReleaseRefusals = refusalSet({
+  name: 'CapacityReleaseRefusal',
+  schema: capacityReleaseRefusalSchema,
+  kinds: {
+    not_permitted: 'forbidden',
+    unknown_attempt: 'unknown',
+    owner_running: 'conflict',
+    input_invalid: 'invalid',
+  },
+  described: {
+    forbidden: 'Only the operator or an admin may release a provider attempt',
+    unknown: 'No provider attempt by that id holds capacity',
+    conflict: 'The attempt belongs to a process still running on this host; it was not released',
+    invalid: 'The input does not fit: an attempt id',
+  },
+});
+
+/**
+ * Free one provider attempt's capacity for a holder this host cannot prove gone, such as a
+ * process on another host. What it frees and refuses is `releaseProviderAttemptHolder`'s.
+ * Attempt holders live only in the SQL store.
+ */
+const capacityRelease = operation(operatorDeclarations.capacityRelease, {
+  input: z.strictObject({ attempt: z.string().min(1) }),
+  result: z.object({ attempt: z.string() }),
+  refusals: { set: capacityReleaseRefusals, codes: ['unknown_attempt', 'owner_running'] },
+  run: async (_deps, { attempt }) => {
+    if ((await loadStoreSelection()) === 'files')
+      throw new FileStoreUnsupportedError('Provider attempt release');
+    const { refuse } = capacityReleaseRefusals;
+    switch (await releaseProviderAttemptHolder(attempt)) {
+      case 'released':
+        return { ok: true, result: { attempt } };
+      case 'not_found':
+        return refuse({
+          code: 'unknown_attempt',
+          message: `No provider attempt ${attempt} holds capacity.`,
+        });
+      case 'owner_running':
+        return refuse({
+          code: 'owner_running',
+          message: `Provider attempt ${attempt} belongs to a process still running on this host; it was not released.`,
+        });
+    }
+  },
+});
+
 /** The capacity operations; each is an entry on the operator table. */
-export const capacityOperationEntries = { capacityList, capacitySet } as const;
+export const capacityOperationEntries = { capacityList, capacitySet, capacityRelease } as const;

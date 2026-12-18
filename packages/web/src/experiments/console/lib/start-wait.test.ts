@@ -61,7 +61,7 @@ test('a pending run says only what the item read knows', () => {
     },
   ];
   expect(runStartWait(read({ runs: [pending()], holds }), 'r1')?.text).toBe(
-    'Waits for the install hold (set by ops) and the hold on project acme/web (set by lead) to be lifted'
+    'Waits for the install hold (set by ops) and the hold on project acme/web (set by lead) to be withdrawn'
   );
   // A slot or a held checkout leaves nothing to read: the label alone says it waits.
   expect(runStartWait(read({ runs: [pending()] }), 'r1')).toBeNull();
@@ -90,7 +90,7 @@ test('a queued start says what keeps it, most specific first', () => {
     "Waits for a slot on resource 'build' or for its checkout"
   );
   expect(itemStartWait(read({ queued: [queued({ blockedBy: 'q0' })] }))?.text).toContain(
-    'archon trigger withdraw q0'
+    'archon trigger withdraw --request q0'
   );
 });
 
@@ -167,10 +167,10 @@ test('a recorded wait says what holds the start, and links the run when one does
   });
   // A row an older binary wrote before an upgrade reads as it did then.
   expect(recordedStartWait({ kind: 'install_hold', since }).text).toBe(
-    'Waits for the install hold to be lifted'
+    'Waits for the install hold to be withdrawn'
   );
   expect(recordedStartWait({ kind: 'hold', since }).text).toBe(
-    'Waits for a hold on its project or item to be lifted'
+    'Waits for a hold on its project or item to be withdrawn'
   );
   // A kind a newer binary records is one this console does not word.
   expect(knownStartWait('install_hold')).toBe(true);

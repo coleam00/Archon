@@ -26,7 +26,7 @@ export function keptGoneCheckouts(
 ): KeptGoneCheckouts {
   return {
     reason: `${mainRepoPath} does not exist; its environments were not checked`,
-    release: { operation: 'cleanupMerged', input: { releaseGone: true } },
+    release: { operation: 'isolationCleanupMerged', input: { releaseGone: true } },
     environments: environments.map(env => ({
       branchName: env.branch_name,
       workingPath: env.working_path,

@@ -22,13 +22,14 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { readItemState, type WorkOrderStore } from '@archon/workflows/work-order';
 import { z } from 'zod';
 import { loadWorkflowRunConfigFile, sealWorkflowRunConfig } from '../config/run-config';
-import type { UserRole } from '../schemas/user';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { authorizeRunAction } from './run-authorization';
+import { notPermittedRefusalSchema } from './run-authorization';
 import {
+  itemTargetRefusalKinds,
   projectAmbiguousRefusalSchema,
+  projectTargetRefusalKinds,
   resolveTargetProject,
   targetRun,
   targetRunSchema,
@@ -50,14 +51,12 @@ export type ItemConfigDeps = RunTargetDeps & {
         | 'listQueuedItemStarts'
         | 'listPreparingStarts'
       >;
-    /** The role of a signed-in caller, for the operator-or-admin rule. */
-    roleOf(userId: string): Promise<UserRole | undefined>;
   };
 };
 
 export const itemConfigRefusalSchema = z.discriminatedUnion('code', [
   /** Only the operator or an admin may change the config items run on. */
-  z.object({ code: z.literal('not_permitted'), message: z.string() }),
+  notPermittedRefusalSchema,
   /** The config file does not read or is not a run config. Nothing was written. */
   z.object({ code: z.literal('config_invalid'), message: z.string() }),
   unknownProjectRefusalSchema,
@@ -66,15 +65,14 @@ export const itemConfigRefusalSchema = z.discriminatedUnion('code', [
   inputInvalidRefusalSchema,
 ]);
 
-export const itemConfigRefusals = refusalSet({
-  name: 'ItemConfigRefusal',
+export const itemConfigSetRefusals = refusalSet({
+  name: 'ItemConfigSetRefusal',
   schema: itemConfigRefusalSchema,
   kinds: {
     not_permitted: 'forbidden',
     config_invalid: 'invalid',
-    unknown_project: 'unknown',
-    unknown_item: 'unknown',
-    project_ambiguous: 'invalid',
+    ...projectTargetRefusalKinds,
+    ...itemTargetRefusalKinds,
     input_invalid: 'invalid',
   },
   described: {
@@ -84,7 +82,7 @@ export const itemConfigRefusals = refusalSet({
       'The config file does not read as a run config, or the input is not a project, an optional item and an absolute path',
   },
 });
-const { refuse } = itemConfigRefusals;
+const { refuse } = itemConfigSetRefusals;
 
 export const setItemConfigInputSchema = z.strictObject({
   project: z.string().min(1),
@@ -99,7 +97,10 @@ export const setItemConfigInputSchema = z.strictObject({
 const keepsSchema = z.object({
   /** Pending, running or paused: each resumes on the config it started with. */
   runs: z.array(targetRunSchema),
-  /** Queued with a sealed launch; `archon trigger withdraw <requestId>` and a new start replace it. */
+  /**
+   * Queued with a sealed launch; `archon trigger withdraw --request <requestId>` and a new start
+   * replace it.
+   */
   queued: z.array(queuedItemStartSchema.pick({ requestId: true, workflow: true })),
   /** Being prepared now, so it may have read the config before the set. */
   preparing: z.array(
@@ -169,26 +170,11 @@ const itemConfigSet = operation(operatorDeclarations.itemConfigSet, {
   input: setItemConfigInputSchema,
   result: setItemConfigResultSchema,
   refusals: {
-    set: itemConfigRefusals,
-    codes: [
-      'not_permitted',
-      'config_invalid',
-      'unknown_project',
-      'project_ambiguous',
-      'unknown_item',
-    ],
+    set: itemConfigSetRefusals,
+    codes: ['config_invalid', 'unknown_project', 'project_ambiguous', 'unknown_item'],
   },
   run: async (deps, input, actor, via) => {
-    const { store, roleOf } = deps.itemConfig;
-    // The config decides which providers and accounts the items' runs spend, so no run's
-    // starter may set it: only the operator or an admin.
-    const role = actor.kind === 'user' ? await roleOf(actor.userId) : undefined;
-    if (!authorizeRunAction(actor, null, role))
-      return refuse({
-        code: 'not_permitted',
-        message:
-          'Only an admin can change the config items run on. An operator can grant admin with `archon user role <user-id> admin`.',
-      });
+    const { store } = deps.itemConfig;
     let sealed;
     try {
       const loaded = await loadWorkflowRunConfigFile(input.config);

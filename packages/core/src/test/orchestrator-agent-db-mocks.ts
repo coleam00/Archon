@@ -7,14 +7,10 @@ import type * as SessionDb from '../db/sessions';
 import type * as WorkflowDb from '../db/workflows';
 import type * as WorkflowEventDb from '../db/workflow-events';
 import type * as MessageDb from '../db/messages';
-import type * as UserProviderKeyStore from '../db/user-provider-key-store';
+import type { StoredCredential } from '../db/named-credentials';
+import type { CredentialSelection } from '../credentials/selection';
 import type { ResolvedCredential } from '../credentials/delivery';
-import {
-  makeConversation,
-  makeIsolationEnvironment,
-  makeMessage,
-  type AgentIsolationEnvironment,
-} from './orchestrator-agent-fixtures';
+import { makeMessage } from './orchestrator-agent-fixtures';
 
 export const mockGetOrCreateConversation = mock<typeof ConversationDb.getOrCreateConversation>(() =>
   Promise.resolve({
@@ -39,10 +35,6 @@ export const mockGetCodebaseEnvVars = mock(() => Promise.resolve({}));
 export const mockUpdateConversation = mock<typeof ConversationDb.updateConversation>(() =>
   Promise.resolve()
 );
-// The fixture conversation holds no checkout, so its binding for any project is none.
-export const mockGetConversationCheckoutFor = mock<
-  typeof ConversationDb.getConversationCheckoutFor
->(async id => makeConversation({ id }));
 export const mockBindConversationCheckout = mock<typeof ConversationDb.bindConversationCheckout>(
   () => Promise.resolve(true)
 );
@@ -69,9 +61,6 @@ export const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
     created_at: new Date(),
     updated_at: new Date(),
   })
-);
-export const mockRepairCodebaseRegistration = mock<typeof CodebaseDb.repairCodebaseRegistration>(
-  () => Promise.resolve()
 );
 export const mockUpdateCodebase = mock<typeof CodebaseDb.updateCodebase>(() => Promise.resolve());
 export const mockDeleteCodebase = mock<typeof CodebaseDb.deleteCodebase>(() => Promise.resolve());
@@ -178,34 +167,40 @@ export const mockAddMessage = mock<typeof MessageDb.addMessage>((conversationId,
 export const mockGetRecentWorkflowResultMessages = mock<
   typeof MessageDb.getRecentWorkflowResultMessages
 >(() => Promise.resolve([]));
-export const mockAdoptionMetadata = mock<
-  typeof import('../db/isolation-environments').updateMetadata
->(async () => {});
-export const mockResumedEnvironment = mock(
-  async (): Promise<ReturnType<typeof makeIsolationEnvironment> | null> => null
-);
-export const mockAdoptedEnvironment = mock(
-  async (): Promise<AgentIsolationEnvironment | null> =>
-    makeIsolationEnvironment({ working_path: '/wt/adopted' })
+// The credentials a turn's selection names, one per vendor: a usable credential, or the
+// status a broken one reports. A vendor without one selects `native`.
+type ChosenFixture =
+  | { provider: string; cred: ResolvedCredential }
+  | { provider: string; status: Exclude<StoredCredential, { state: 'usable' }> };
+export const mockChosenCredentials = mock<() => Promise<ChosenFixture[]>>(async () => []);
+
+/** The project key a codebase selects with: derived from its id, so a test can see which. */
+export const mockProjectKeyOfCodebase = mock(async (codebaseId: string | null | undefined) =>
+  codebaseId ? `project-of-${codebaseId}` : null
 );
 
-// The user's stored credentials: a usable credential, or the status a broken one reports.
-type StoredFixture =
-  | { provider: string; cred: ResolvedCredential }
-  | {
-      provider: string;
-      status: Exclude<UserProviderKeyStore.StoredCredential, { state: 'usable' }>;
+/** Names the fixture's credential `work` for its vendor (the vendor is its id), else native. */
+export const mockSelectCredential = mock(
+  async (vendor: string, projectKey: string | null): Promise<CredentialSelection> => {
+    const row = (await mockChosenCredentials()).find(r => r.provider === vendor);
+    if (!row) return { state: 'native', vendor };
+    return {
+      state: 'named',
+      vendor,
+      name: 'work',
+      scope: projectKey === null ? 'install' : 'project',
+      id: vendor,
+      kind: 'cred' in row ? row.cred.kind : 'api_key',
     };
-export const mockStoredProviderCredentials = mock<(userId: string) => Promise<StoredFixture[]>>(
-  async () => []
+  }
 );
-export const mockListUserProviderKeys = mock(async (userId: string) =>
-  (await mockStoredProviderCredentials(userId)).map(row => ({
-    provider: row.provider,
-    kind: 'cred' in row ? row.cred.kind : ('api_key' as const),
-    label: null,
-  }))
-);
+
+/** Reads the fixture's credential by id (its vendor), as the store reads a row. */
+export const mockReadCredential = mock(async (id: string): Promise<StoredCredential> => {
+  const row = (await mockChosenCredentials()).find(r => r.provider === id);
+  if (!row) return { state: 'not_connected', source: 'archon' };
+  return 'cred' in row ? { state: 'usable', source: 'archon', credential: row.cred } : row.status;
+});
 
 // Per-user AI prefs (Phase 3). Default: empty — config-only behavior.
 export const mockRequireUserAiPrefs = mock(
@@ -216,7 +211,6 @@ export const mockRequireUserAiPrefs = mock(
 export const conversationsModuleMock = {
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
-  getConversationCheckoutFor: mockGetConversationCheckoutFor,
   selectConversationProject: mockSelectConversationProject,
   detachConversationProject: mockDetachConversationProject,
   updateConversation: mockUpdateConversation,

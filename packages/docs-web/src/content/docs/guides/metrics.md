@@ -47,7 +47,7 @@ nodes:
 ```
 
 ```bash
-archon workflow run count-commits
+archon workflow run --workflow count-commits --project my-app
 archon metrics repo.commits --since 7d
 ```
 
@@ -307,7 +307,7 @@ extends still counts.
   that fails before its judge node, leaves it unchanged. A record without `instrument_node`
   has an empty `measured_by`.
 - **Records live with their runs.** Deleting a run, for example with
-  `archon workflow cleanup`, deletes its records.
+  `archon workflow cleanup --yes`, deletes its records.
 
 ## Intervals and spend
 
@@ -553,7 +553,7 @@ cards still show.
 A figure about a project's items, such as lead time, review rounds, answers per item or
 the share of items that merged, comes from the engine's own record: the [items with a run
 in the window](/reference/cli/#workflow-items), each with all its runs, its answers and its
-[recorded merge](/reference/cli/#workflow-merged). A pack declares what each figure means in
+[recorded merge](/reference/cli/#item-merge-record). A pack declares what each figure means in
 `<pack>/.shared/item-metrics.json`, and `archon metrics --project <project>` evaluates it over
 the same window as the records. No script computes it and the pack keeps no second record.
 

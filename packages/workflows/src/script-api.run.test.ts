@@ -6,7 +6,6 @@
  */
 import { makeDeps, makePlatform } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -77,7 +76,6 @@ nodes:
 `
   );
   const { workflows, errors } = await discoverWorkflows(cwd, {
-    providers: providerRegistry,
     loadDefaults: false,
   });
   const host = workflows.find(found => found.workflow.name === 'host')?.workflow;
@@ -120,7 +118,6 @@ nodes:
 /** Discover `name` from the scratch project, failing with discovery's errors. */
 async function discovered(name: string) {
   const { workflows, errors } = await discoverWorkflows(cwd, {
-    providers: providerRegistry,
     loadDefaults: false,
   });
   const found = workflows.find(entry => entry.workflow.name === name)?.workflow;

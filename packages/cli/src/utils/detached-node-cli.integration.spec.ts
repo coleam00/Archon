@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
- * Detached node ownership across real processes. Each run is launched by a CLI process
- * that detaches its owner into its own process group, so these cases prove what only
+ * Detached node ownership across real processes. Each run is started by a CLI process
+ * that hands it to a detached executor, its owner, so these cases prove what only
  * detaching shows: which process groups the owner and the cancelling controller signal,
  * and that the tree is gone afterwards. The controller (`workflow cancel`) runs in this
  * test process, which is already separate from the owner; the owner's own signals are
@@ -83,13 +83,19 @@ async function launch(kind: 'bash' | 'script', mode: FixtureMode) {
     DATABASE_URL: '',
     ARCHON_SPEC_SIGNAL_LOG: join(dir, 'signals'),
   };
-  const launched = await exec(
+  await exec(
     process.execPath,
-    [cli, 'workflow', 'run', 'test', '--folder', '--detach', '--json', '--cwd', project],
+    [cli, 'project', 'add', '--path', project, '--folder', '--name', 'project'],
     { env, timeout: 15000 }
   );
-  const receipt = JSON.parse(launched.stdout) as { ok: boolean; runId: string };
-  expect(receipt.ok).toBe(true);
+  // The start's executor is spawned with this CLI's argv, so it is the fixture entry too.
+  const launched = await exec(
+    process.execPath,
+    [cli, 'workflow', 'run', '--workflow', 'test', '--project', 'project', '--no-follow', '--json'],
+    { env, cwd: project, timeout: 15000 }
+  );
+  const receipt = JSON.parse(launched.stdout) as { ok: boolean; status: string; runId: string };
+  expect(receipt).toMatchObject({ ok: true, status: 'admitted' });
   const store = await createFileWorkflowStore({ root: join(home, 'store') });
   const runId = receipt.runId;
   const pid = (role: string) => Number(readFileSync(join(dir, role), 'utf8'));
@@ -103,7 +109,7 @@ async function launch(kind: 'bash' | 'script', mode: FixtureMode) {
       const kill = spyOn(process, 'kill');
       try {
         expect(
-          await operatorOperationCommand(host, 'run_cancel', { run: runId }, true, process.env)
+          await operatorOperationCommand(host, 'runCancel', { run: runId }, true, process.env)
         ).toBe(0);
         payload = firstJsonPayload(stdout);
         signals = kill.mock.calls.map(([target, signal]) => ({

@@ -6,7 +6,9 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { currentProcessOwner } from '@archon/paths/process-owner';
 import type { ResourceStartIntent } from '@archon/workflows/schemas/resource-start';
+import { listProviderAttemptHolders, tryAdmitProviderAttempt } from '../db/provider-attempts';
 import type { ConformanceHost } from './operation.conformance';
 
 /** The capacity operations' fixtures, over the install `host` opens. */
@@ -17,13 +19,13 @@ export function capacityConformance(host: ConformanceHost): void {
     const config = async (): Promise<string | null> =>
       readFile(configPath(), 'utf8').catch(() => null);
 
-    /** A start on `resource` from the host the install drains, declaring capacity 1. */
-    function intent(resource: string): ResourceStartIntent {
+    /** A start on `resource`, from the host the install drains unless named, declaring capacity 1. */
+    function intent(resource: string, hostId = host.hostId): ResourceStartIntent {
       const id = crypto.randomUUID();
       return {
         resource,
         capacity: 1,
-        hostId: host.hostId,
+        hostId,
         overlap: 'queue',
         launch: {
           version: 2,
@@ -48,9 +50,9 @@ export function capacityConformance(host: ConformanceHost): void {
     }
     const statusOf = async (runId: string) => (await host.store.getWorkflowRun(runId))?.status;
     const holder = (runId: string) => ({ runId, workflowName: 'build' });
-    const queued = (requestId: string) => ({
+    const queued = (requestId: string, hostId = host.hostId) => ({
       requestId,
-      hostId: host.hostId,
+      hostId,
       workflowName: 'build',
     });
 
@@ -157,6 +159,7 @@ export function capacityConformance(host: ConformanceHost): void {
             holders: expect.arrayContaining([held, first, second].map(holder)),
             queued: [],
           },
+          undrainedHosts: [],
         },
       });
       expect(await statusOf(held)).toBe('running');
@@ -173,6 +176,8 @@ export function capacityConformance(host: ConformanceHost): void {
       ];
       for (const runId of held) await host.store.claimPendingWorkflowRun(runId);
       const waiting = await admit(intent('lowered'), 'queued');
+      // Another machine's start: this install's drain does not cover its host.
+      const elsewhere = await admit(intent('lowered', 'elsewhere-host'), 'queued');
       const outcome = await call('capacitySet', { resource: 'lowered', limit: 1 });
       expect(outcome).toEqual({
         ok: true,
@@ -187,11 +192,42 @@ export function capacityConformance(host: ConformanceHost): void {
             limit: 1,
             source: 'install_config',
             holders: expect.arrayContaining(held.map(holder)),
-            queued: [queued(waiting)],
+            queued: [queued(waiting), queued(elsewhere, 'elsewhere-host')],
           },
+          undrainedHosts: ['elsewhere-host'],
         },
       });
       for (const runId of held) expect(await statusOf(runId)).toBe('running');
+    });
+
+    test('a release frees an attempt this host cannot prove gone, and refuses one still running here', async () => {
+      const attempted = async (attemptId: string, host = currentProcessOwner.host) =>
+        expect(
+          await tryAdmitProviderAttempt({
+            provider: 'conformance',
+            capacity: 2,
+            attemptId,
+            owner: { ...currentProcessOwner, host },
+          })
+        ).toMatchObject({ admitted: true });
+      const local = crypto.randomUUID();
+      const remote = crypto.randomUUID();
+      await attempted(local);
+      await attempted(remote, 'elsewhere');
+
+      expect(await call('capacityRelease', { attempt: local })).toMatchObject({
+        ok: false,
+        refusal: { code: 'owner_running', message: expect.stringContaining(local) },
+      });
+      expect(await call('capacityRelease', { attempt: remote })).toEqual({
+        ok: true,
+        result: { attempt: remote },
+      });
+      expect(await call('capacityRelease', { attempt: remote })).toMatchObject({
+        ok: false,
+        refusal: { code: 'unknown_attempt', message: expect.stringContaining(remote) },
+      });
+      expect((await listProviderAttemptHolders()).map(holder => holder.attemptId)).toContain(local);
     });
   });
 }

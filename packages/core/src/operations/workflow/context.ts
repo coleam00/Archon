@@ -33,7 +33,6 @@ export interface WorkflowOperationsDeps {
     | 'requestOperatorPause'
     | 'answerAttentionWait'
     | 'cancelResumableRunsForConversation'
-    | 'deleteWorkflowNodeSessions'
     | 'listWorkflowRuns'
     | 'findWorkflowRunsByIdPrefix'
     | 'getCodebase'

@@ -80,7 +80,7 @@ test('the Resume action on a provider-limit card dispatches one resume request',
   try {
     click?.();
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(requests).toEqual([{ path: '/api/workflows/runs/resume', method: 'POST' }]);
+    expect(requests).toEqual([{ path: '/api/run/resume', method: 'POST' }]);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -190,9 +190,7 @@ test.each([
     try {
       click?.();
       await new Promise(resolve => setTimeout(resolve, 0));
-      expect(requests).toEqual(
-        confirmed ? [{ path: '/api/workflows/runs/abandon', method: 'POST' }] : []
-      );
+      expect(requests).toEqual(confirmed ? [{ path: '/api/run/abandon', method: 'POST' }] : []);
     } finally {
       globalThis.fetch = originalFetch;
       globalThis.confirm = originalConfirm;

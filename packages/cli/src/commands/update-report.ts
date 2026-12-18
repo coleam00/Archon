@@ -61,11 +61,11 @@ interface ReportBase {
   /** `--ref`, the upstream of the checkout's branch, or the release tag. */
   targetRef: string | null;
   hold: {
-    /** The install hold set before this update; it is never lifted here. */
+    /** The install hold set before this update; it is never withdrawn here. */
     before: InstallHold | null;
-    /** The hold this update set; the lift recognises it by the set id `setHold` returned. */
+    /** The hold this update set; the withdrawal recognises it by the set id `setHold` returned. */
     setByThisUpdate: InstallHold | null;
-    liftedByThisUpdate: boolean;
+    withdrawnByThisUpdate: boolean;
   };
   steps: Step[];
   /**

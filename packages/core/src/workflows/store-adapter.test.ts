@@ -1,10 +1,8 @@
 // @archon-test-isolated
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, test, expect, mock } from 'bun:test';
 import type { DagResumeSnapshot, IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
-import type { CredentialStatus, ProviderRegistry } from '@archon/provider-contract';
-import type { StoredCredential } from '../db/user-provider-key-store';
-import type { ResolvedCredential } from '../credentials/delivery';
+import type { ProviderRegistry } from '@archon/provider-contract';
 
 // Mock DB modules before importing store-adapter
 const mockCreateWorkflowRun = mock(() => Promise.resolve({ id: 'run-1' }));
@@ -150,38 +148,13 @@ mock.module('../config/config-loader', () => ({
   loadGlobalConfig: mock(() => Promise.resolve({})),
 }));
 
-// Per-user provider credentials mocks
-const mockStoredProviderCredentials = mock<
-  (_userId: string) => Promise<{ provider: string; cred: ResolvedCredential }[]>
->(async () => []);
-const mockCredentialReader = mock(
-  (_userId: string, _delivered: readonly unknown[]) => async (): Promise<ResolvedCredential> => {
-    throw new Error('no test reads the stored credential again');
-  }
-);
-mock.module('../db/user-provider-key-store', () => ({
-  storedCredentialReader: mockCredentialReader,
-  saveUserProviderKey: mock(() => Promise.resolve()),
-  getUserProviderKeyRecord: mock(() => Promise.resolve(null)),
-  listUserProviderKeys: mock(async (userId: string) =>
-    (await mockStoredProviderCredentials(userId)).map(r => ({
-      provider: r.provider,
-      kind: r.cred.kind,
-      label: null,
-    }))
-  ),
-  deleteUserProviderKey: mock(() => Promise.resolve()),
-  getDecryptedProviderCredential: mock(
-    async (userId: string, provider: string): Promise<StoredCredential> => {
-      const row = (await mockStoredProviderCredentials(userId)).find(r => r.provider === provider);
-      return row
-        ? { state: 'usable', source: 'archon', credential: row.cred }
-        : { state: 'not_connected', source: 'archon' };
-    }
-  ),
-  getStoredCredentialStatus: mock(
-    async (): Promise<CredentialStatus> => ({ state: 'usable', source: 'archon' })
-  ),
+// The run credential ports are their own module (tested in run-credentials.test.ts); the
+// adapter only wires them, so sentinels prove which functions the SQL host hands the engine.
+const selectRunCredential = mock(async () => ({ state: 'native' as const }));
+const deliverRunCredentials = mock(async () => ({ providers: {}, protectedValues: [] }));
+mock.module('../credentials/run-credentials', () => ({
+  selectRunCredential,
+  deliverRunCredentials,
 }));
 
 // github-auth mocks (required by store-adapter imports)
@@ -285,209 +258,12 @@ describe('createWorkflowDeps', () => {
     });
   });
 
-  describe('provider credential fields', () => {
-    beforeEach(() => {
-      mockStoredProviderCredentials.mockReset();
-      mockStoredProviderCredentials.mockImplementation(async () => []);
-    });
-
-    test('getUserProviderCredentials refuses delivery when list query throws', async () => {
-      mockStoredProviderCredentials.mockRejectedValueOnce(new Error('db gone'));
-      const deps = createWorkflowDeps();
-      await expect(
-        deps.getUserProviderCredentials?.('u-1', ['pi'], ['openai'], [])
-      ).rejects.toThrow('db gone');
-    });
-
-    // Regression guard for #2035: enabling the credential vault (auto-key on by
-    // default) must be ADDITIVE. An unconnected user yields an empty env bag, so
-    // their ambient ANTHROPIC_API_KEY / OPENAI_API_KEY pass through untouched —
-    // there is no scrub on the AI-provider path (unlike the GitHub org-token path).
-    // A future change that scrubbed ambient provider keys would fail this.
-    test('getUserProviderCredentials is additive: an unconnected user gets an empty delivery (no ambient scrub)', async () => {
-      mockStoredProviderCredentials.mockResolvedValue([]);
-      const deps = createWorkflowDeps();
-      const result = await deps.getUserProviderCredentials?.(
-        'u-unconnected',
-        ['pi'],
-        ['openai'],
-        []
-      );
-      expect(result).toEqual({ providers: {}, protectedValues: [] });
-    });
-
-    test('getUserProviderCredentials hands a Pi run every connected credential as request data', async () => {
-      mockStoredProviderCredentials.mockResolvedValue([
-        { provider: 'openrouter', cred: { kind: 'api_key', apiKey: 'or-k' } },
-        { provider: 'google', cred: { kind: 'api_key', apiKey: 'g-k' } },
-      ]);
-      const deps = createWorkflowDeps();
-      const result = await deps.getUserProviderCredentials?.(
-        'u-1',
-        ['pi'],
-        ['openrouter', 'google', 'openai'],
-        []
-      );
-      expect(result?.providers).toEqual({
-        pi: {
-          env: {},
-          userCredentials: [
-            { vendor: 'openrouter', kind: 'api_key', key: 'or-k' },
-            { vendor: 'google', kind: 'api_key', key: 'g-k' },
-          ],
-          // Pi asks the key store for a grant's current value instead of refreshing it.
-          current: expect.any(Function),
-        },
-      });
-      expect(mockCredentialReader).toHaveBeenCalledWith('u-1', [
-        { provider: 'openrouter', cred: { kind: 'api_key', apiKey: 'or-k' } },
-        { provider: 'google', cred: { kind: 'api_key', apiKey: 'g-k' } },
-      ]);
-      expect(result?.protectedValues).toEqual(['or-k', 'g-k']);
-    });
-
-    test('getUserProviderCredentials protects OAuth secrets without hiding public metadata', async () => {
-      mockStoredProviderCredentials.mockResolvedValue([
-        {
-          provider: 'openai',
-          cred: {
-            kind: 'oauth',
-            oauthApiKey: 'derived-bearer',
-            rawCreds: {
-              type: 'oauth',
-              access: 'access-token',
-              refresh: 'refresh-token',
-              id_token: 'id-token',
-              accountId: 'account-id',
-              enterpriseUrl: 'company.ghe.com',
-              availableModelIds: ['claude-sonnet-4', 'gpt-5'],
-              expires: 123,
-            },
-          },
-        },
-      ]);
-      const deps = createWorkflowDeps();
-      const result = await deps.getUserProviderCredentials?.(
-        'u-1',
-        ['pi'],
-        ['openrouter', 'google', 'openai'],
-        []
-      );
-      expect(result?.protectedValues).toEqual([
-        'derived-bearer',
-        'access-token',
-        'refresh-token',
-        'id-token',
-      ]);
-      expect(result?.protectedValues).not.toContain('oauth');
-      expect(result?.protectedValues).not.toContain('account-id');
-      expect(result?.protectedValues).not.toContain('company.ghe.com');
-      expect(result?.protectedValues).not.toContain('claude-sonnet-4');
-      expect(result?.protectedValues).not.toContain('gpt-5');
-      // A Pi node reads the subscription as request data; nothing is env or a file.
-      expect(result?.providers.pi?.env).toEqual({});
-      expect(result?.providers.pi?.userCredentials).toMatchObject([
-        {
-          vendor: 'openai',
-          kind: 'oauth',
-          grant: { access: 'access-token', refresh: 'refresh-token' },
-        },
-      ]);
-    });
-  });
-});
-
-describe('required workflow credential delivery', () => {
-  test('decrypts only the required vendor and prefers its canonical row over a legacy row', async () => {
-    const db = await import('../db/user-provider-key-store');
-    const decrypt = db.getDecryptedProviderCredential as ReturnType<typeof mock>;
-    decrypt.mockClear();
-    mockStoredProviderCredentials.mockResolvedValue([
-      { provider: 'claude', cred: { kind: 'api_key', apiKey: 'legacy' } },
-      { provider: 'anthropic', cred: { kind: 'api_key', apiKey: 'canonical' } },
-      { provider: 'openai', cred: { kind: 'api_key', apiKey: 'unused-dead' } },
-    ]);
-    const result = await createWorkflowDeps().getUserProviderCredentials?.(
-      'u',
-      ['pi'],
-      ['anthropic'],
-      []
-    );
-    expect(decrypt.mock.calls).toEqual([['u', 'anthropic']]);
-    expect(result?.providers.pi?.userCredentials).toEqual([
-      { vendor: 'anthropic', kind: 'api_key', key: 'canonical' },
-    ]);
-    expect(result?.protectedValues).not.toContain('unused-dead');
-  });
-
-  test('checks a legacy connection when no canonical row exists', async () => {
-    const db = await import('../db/user-provider-key-store');
-    const status = db.getStoredCredentialStatus as ReturnType<typeof mock>;
-    status.mockClear();
-    mockStoredProviderCredentials.mockResolvedValue([
-      { provider: 'codex', cred: { kind: 'oauth', oauthApiKey: 'legacy', rawCreds: {} } },
-    ]);
-    const stored = await createWorkflowDeps().getUserProviderCredential?.('u', 'openai');
-    expect(stored?.kind).toBe('oauth');
-    expect(status).not.toHaveBeenCalled();
-    expect(await stored?.getStatus()).toEqual({ state: 'usable', source: 'archon' });
-    expect(status).toHaveBeenCalledWith('u', 'codex');
-  });
-
-  test('a connection deleted between preflight and delivery refuses ambient fallback', async () => {
-    mockStoredProviderCredentials.mockResolvedValue([
-      { provider: 'anthropic', cred: { kind: 'api_key', apiKey: 'selected-key' } },
-    ]);
+  test('only the SQL host wires the run credential ports; files hold no stored credentials', () => {
     const deps = createWorkflowDeps();
-    const stored = await deps.getUserProviderCredential?.('u', 'anthropic');
-    expect(stored?.kind).toBe('api_key');
-    expect(await stored?.getStatus()).toMatchObject({ state: 'usable' });
-    mockStoredProviderCredentials.mockResolvedValue([]);
-    await expect(
-      deps.getUserProviderCredentials?.('u', ['pi'], ['anthropic'], ['anthropic'])
-    ).rejects.toMatchObject({
-      vendor: 'anthropic',
-      status: { state: 'not_connected', source: 'archon' },
-    });
-  });
-
-  test('a connection deleted during its delivery read also refuses ambient fallback', async () => {
-    const db = await import('../db/user-provider-key-store');
-    mockStoredProviderCredentials.mockResolvedValue([
-      { provider: 'anthropic', cred: { kind: 'api_key', apiKey: 'selected-key' } },
-    ]);
-    (db.getDecryptedProviderCredential as ReturnType<typeof mock>).mockResolvedValueOnce({
-      state: 'not_connected',
-      source: 'archon',
-    });
-    await expect(
-      createWorkflowDeps().getUserProviderCredentials?.('u', ['pi'], ['anthropic'], ['anthropic'])
-    ).rejects.toMatchObject({
-      vendor: 'anthropic',
-      status: { state: 'not_connected', source: 'archon' },
-    });
-  });
-
-  test('a required stored failure throws a secret-free typed refusal', async () => {
-    const db = await import('../db/user-provider-key-store');
-    mockStoredProviderCredentials.mockResolvedValue([
-      { provider: 'anthropic', cred: { kind: 'api_key', apiKey: 'planted-secret' } },
-    ]);
-    (db.getDecryptedProviderCredential as ReturnType<typeof mock>).mockResolvedValueOnce({
-      state: 'unusable',
-      source: 'archon',
-      evidence: 'cannot read',
-    });
-    const attempt = createWorkflowDeps().getUserProviderCredentials?.(
-      'u',
-      ['pi'],
-      ['anthropic'],
-      []
-    );
-    await expect(attempt).rejects.toMatchObject({
-      vendor: 'anthropic',
-      status: { state: 'unusable', evidence: 'cannot read' },
-    });
-    await expect(attempt).rejects.not.toThrow('planted-secret');
+    expect(deps.selectRunCredential).toBe(selectRunCredential);
+    expect(deps.deliverRunCredentials).toBe(deliverRunCredentials);
+    const files = createWorkflowDeps(createWorkflowStore(), 'files');
+    expect(files.selectRunCredential).toBeUndefined();
+    expect(files.deliverRunCredentials).toBeUndefined();
   });
 });

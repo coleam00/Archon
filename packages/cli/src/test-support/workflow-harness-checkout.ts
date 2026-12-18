@@ -35,6 +35,7 @@ export const mockRefuseUnappliedStartPoint = mock(
 const {
   worktreeRegistrationMetadata,
   generatedTaskBranch,
+  IsolationFailure,
   validateWorktreeConfig,
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
@@ -42,7 +43,9 @@ const {
 } = await import('@archon/isolation');
 export { realReleaseRunVerificationImages };
 mock.module('@archon/isolation', () => ({
+  IsolationFailure,
   checkWorktreeStartable: mock(async () => undefined),
+  dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,
   validateWorktreeConfig,

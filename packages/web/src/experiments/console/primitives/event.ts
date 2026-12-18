@@ -436,6 +436,9 @@ const EVENT_MAPPERS = {
   // A credential check at run start could not decide and the run started anyway (#5185).
   // Rendered as `text`, NOT `system`: it explains a first-node `auth` failure.
   credential_check_inconclusive: toCredentialWarning,
+  // Which credential each provider of the run spends (#7822). Rendered as `text`: it
+  // answers which account a run billed without opening the System toggle.
+  run_credential_sources: toCredentialSources,
   // Shown as stored, behind the System toggle.
   run_attention_changed: toFallback,
   workflow_unpaused: toFallback,
@@ -509,6 +512,20 @@ function toSlotWait(raw: RawWorkflowEvent, base: EventBase): RunEvent {
     provider: readString(raw.data, 'provider'),
     capacity: readNumberOrNull(raw.data, 'capacity'),
   };
+}
+
+/** One provider's credential, as `run_credential_sources` records it. */
+function credentialSourceText(entry: Record<string, unknown>): string {
+  const vendor = readString(entry, 'vendor');
+  const who = `${readString(entry, 'provider')}${vendor ? ` (${vendor})` : ''}`;
+  if (readString(entry, 'source') === 'native') return `${who} uses this host's login`;
+  const scope = readString(entry, 'scope') === 'project' ? 'project default' : 'install default';
+  return `${who} spends '${readString(entry, 'name')}' (${scope})`;
+}
+
+function toCredentialSources(raw: RawWorkflowEvent, base: EventBase): RunEvent {
+  const entries = Array.isArray(raw.data.credentials) ? raw.data.credentials.filter(isRecord) : [];
+  return textEvent(base, `Credentials: ${entries.map(credentialSourceText).join('; ')}`);
 }
 
 function toCredentialWarning(raw: RawWorkflowEvent, base: EventBase): RunEvent {

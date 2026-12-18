@@ -5,7 +5,10 @@
  */
 import { basename, dirname, join, resolve } from 'node:path';
 import type { JsonValue } from '@archon/workflows/output-ref';
+import { resolveRunStartValues } from '@archon/workflows/pack-settings';
 import { resolveWorkflowName } from '@archon/workflows/router';
+import { unsuppliedItemInputs } from '@archon/workflows/run-result';
+import { itemlessStartRefusal } from '@archon/workflows/start-refusal';
 import { resolveInvocationInputs } from '@archon/workflows/utils/workflow-requirements';
 import { WorkflowInputContractError } from '@archon/workflows/workflow-inputs';
 import {
@@ -44,13 +47,13 @@ export function selectStartedWorkflow(
   const checkout = checkoutRootAbove(root);
   return {
     refused:
-      `workflow '${workflowName}' is not in the binding's workflow source ${root}: Archon looked in ` +
+      `workflow '${workflowName}' is not in the workflow source ${root}: Archon looked in ` +
       `${join(root, '.archon', 'workflows')}` +
       (scope ? ` and found it only in the ${scope} scope` : '') +
       (failedToLoad ? `; ${failedToLoad}` : '') +
       (checkout === undefined
         ? ''
-        : `; launch.discoveryCwd takes the checkout root, did you mean ${checkout}?`),
+        : `; a workflow source is a checkout root, did you mean ${checkout}?`),
   };
 }
 
@@ -68,6 +71,19 @@ function quotedList(names: readonly string[]): string {
   return names.map(name => `'${name}'`).join(', ');
 }
 
+/**
+ * The binding names a workflow it cannot start, such as one its project no longer has. When
+ * the file that made the start is known (`FollowedStart.source`), the refusal names it, this
+ * reason and its fix; the text holds only names and paths, as `trigger check` prints. A
+ * refusal stores `problem` bare (`preparationRefusal`): a restart has no binding to name.
+ */
+export class BindingStartsNothingError extends Error {
+  constructor(readonly problem: string) {
+    super(`The binding starts nothing: ${problem}.`);
+    this.name = 'BindingStartsNothingError';
+  }
+}
+
 /** The workflow requires inputs the binding does not supply. */
 export class BindingMissingInputsError extends Error {
   override name = 'BindingMissingInputsError';
@@ -79,6 +95,33 @@ export class BindingMissingInputsError extends Error {
       `Workflow '${workflowName}' requires input${missing.length === 1 ? '' : 's'} ${quotedList(missing)}.`
     );
   }
+}
+
+/**
+ * A start with no item of a workflow that runs on one; its text is the engine's own
+ * (`itemlessStartRefusal`), naming `--item <key>`.
+ */
+export class BindingNeedsItemError extends Error {
+  override name = 'BindingNeedsItemError';
+}
+
+/**
+ * A top-level start with no item, of a workflow that runs on one, is refused in preparation,
+ * before admission, so no run is created and none reads as cancelled. A `workflow:` child
+ * skips preparation; its claim decides it. Pack settings are read only when an item input is
+ * still unsupplied, so a missing `required` setting keeps failing where the run starts.
+ */
+export async function assertItemNotNeeded(
+  cwd: string,
+  workflow: ResolvedWorkflow,
+  supplied: Record<string, JsonValue> | undefined
+): Promise<void> {
+  const startInputs =
+    unsuppliedItemInputs(workflow, supplied).size === 0
+      ? supplied
+      : (await resolveRunStartValues(cwd, workflow, supplied)).inputs;
+  const refused = itemlessStartRefusal(workflow, { child: false, hasItem: false }, startInputs);
+  if (refused) throw new BindingNeedsItemError(refused.text);
 }
 
 /**

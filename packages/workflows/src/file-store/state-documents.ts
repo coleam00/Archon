@@ -110,6 +110,22 @@ export function createFileStateDocumentStore(root: string): IStateDocumentStore 
       return result.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     });
   }
+  /**
+   * The revision files a prune removes: older than `days`, and not their document's latest.
+   * Read under the store lock, as every read is.
+   */
+  async function prunable(days: number): Promise<string[]> {
+    z.number().int().nonnegative().parse(days);
+    const cutoff = new Date(Date.now() - days * 86400000).toISOString();
+    const deleted: string[] = [];
+    for (const { scope, name } of await documents()) {
+      for (const number of (await revisions(scope, name)).slice(1)) {
+        if ((await read(scope, name, number)).createdAt < cutoff)
+          deleted.push(`${directory(scope, name)}/${number}.json`);
+      }
+    }
+    return deleted;
+  }
   function query<T>(call: () => Promise<T>): Promise<T> {
     return commit(root, [], async () => ({ result: await call(), changes: {} }));
   }
@@ -191,24 +207,12 @@ export function createFileStateDocumentStore(root: string): IStateDocumentStore 
       })),
     getStateDocuments: async (scope, options = {}) =>
       (await latestRevisions(scope, options)).filter(row => row.value !== null),
-    pruneStateRevisions: async days => {
-      z.number().int().nonnegative().parse(days);
-      return commit(root, [], async () => {
-        const cutoff = new Date(Date.now() - days * 86400000).toISOString();
-        const deleted: string[] = [];
-        for (const { scope, name } of await documents()) {
-          for (const number of (await revisions(scope, name)).slice(1)) {
-            if ((await read(scope, name, number)).createdAt < cutoff)
-              deleted.push(`${directory(scope, name)}/${number}.json`);
-          }
-        }
-        return {
-          result: { count: deleted.length },
-          changes: {
-            deleteDocuments: deleted,
-          },
-        };
-      });
-    },
+    pruneStateRevisions: async days =>
+      commit(root, [], async () => {
+        const deleted = await prunable(days);
+        return { result: { count: deleted.length }, changes: { deleteDocuments: deleted } };
+      }),
+    countPrunableStateRevisions: async days =>
+      query(async () => ({ count: (await prunable(days)).length })),
   };
 }

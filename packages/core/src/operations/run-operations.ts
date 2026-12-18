@@ -3,10 +3,11 @@
  * (`./run-target`). Each is the implementation of its declaration in
  * `./operator-declarations`, and maps the outcome of the one engine operation that carries
  * its lifecycle rules; none restates them. Resume also continues the run it admitted through
- * the surface's `continueRun`. The operator table (`./operator-operations`) holds them, and
- * every surface reaches them through it.
+ * the surface's `continueRun`, restart (`./run-restart-operation`) and start
+ * (`./run-start-operation`) write a start the surface starts, and end-turn (`./end-turn`)
+ * records a request the run's owner reads. The operator table (`./operator-operations`) holds
+ * them, and every surface reaches them through it.
  */
-import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import {
   isResumableRunStatus,
@@ -15,6 +16,10 @@ import {
 import { isLiveRunStatus, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
+import { runEndTurnEntries } from './end-turn';
+import { runReleaseContainerEntries } from './run-release-container-operation';
+import { runRestartEntries } from './run-restart-operation';
+import { runStartEntries } from './run-start-operation';
 import { operatorDeclarations } from './operator-declarations';
 import {
   notPermittedRefusal,
@@ -47,6 +52,11 @@ import {
   type WorkflowOperations,
 } from './workflow-operations';
 
+/** What `runCancel` reads: the target, and the one engine operation that cancels. */
+export type RunCancelDeps = RunTargetDeps & {
+  operations: Pick<WorkflowOperations, 'cancelWorkflow'>;
+};
+
 export type RunOperationDeps = RunTargetDeps & {
   operations: Pick<
     WorkflowOperations,
@@ -60,7 +70,7 @@ export type RunOperationDeps = RunTargetDeps & {
    *
    * Each surface fills it with the executor it has: the CLI with a detached owner process, a
    * server with its own host and chat adapter. The operation owns admission and refusals; this
-   * only continues what it admitted. Restarting a stopped run is meant to reuse it.
+   * only continues what it admitted.
    */
   continueRun(run: WorkflowRun, actor: RunActor): Promise<RunContinuation>;
 };
@@ -105,15 +115,33 @@ function someRefusedMessage(
 }
 
 /**
+ * The engine's statement that abandon is the operator's next step, once the run's process is
+ * confirmed gone. Each surface offers abandon exactly when it is set, spelled its own way.
+ */
+const abandonNextSchema = z.literal('abandon').optional();
+
+/**
  * Why one run was not cancelled. `not_running`, `starting`, `no_owner_answered` and
- * `not_stopped` are `cancelWorkflow`'s own reasons (`CancelRefusal`), with its message.
+ * `not_stopped` are `cancelWorkflow`'s own reasons (`CancelRefusal`), with its message. The
+ * two a live owner decides name the run, which a surface needs to spell abandon when `next`
+ * says so.
  */
 const runCancelRunRefusalSchema = z.discriminatedUnion('code', [
   notPermittedRefusalSchema,
   z.object({ code: z.literal('not_running'), message: z.string() }),
   z.object({ code: z.literal('starting'), message: z.string() }),
-  z.object({ code: z.literal('no_owner_answered'), message: z.string() }),
-  z.object({ code: z.literal('not_stopped'), message: z.string() }),
+  z.object({
+    code: z.literal('no_owner_answered'),
+    message: z.string(),
+    runId: z.string(),
+    next: abandonNextSchema,
+  }),
+  z.object({
+    code: z.literal('not_stopped'),
+    message: z.string(),
+    runId: z.string(),
+    next: abandonNextSchema,
+  }),
 ]);
 type RunCancelRunRefusal = z.infer<typeof runCancelRunRefusalSchema>;
 
@@ -123,17 +151,24 @@ type RunCancelRunRefusal = z.infer<typeof runCancelRunRefusalSchema>;
  * check; `stopped`, its live owner process `pid` was stopped before the run was recorded
  * `cancelled`.
  */
-export const runCancelledSchema = z.object({
+const runCancelledFields = {
   runId: z.string(),
   workflowName: z.string(),
-  stop: z.enum(['pending', 'cooperative', 'stopped']),
-  pid: z.number().optional(),
   cleanupWarnings: z.array(z.string()),
-  /** Sub-runs the stop could not cancel; they may still be running. */
-  cascadeFailures: z.number().optional(),
-  /** The paused parent run that was blocked on this sub-run; it stays paused. */
-  blockedParentRunId: z.string().optional(),
-});
+};
+export const runCancelledSchema = z.discriminatedUnion('stop', [
+  z.object({ ...runCancelledFields, stop: z.literal('pending') }),
+  z.object({ ...runCancelledFields, stop: z.literal('cooperative') }),
+  z.object({
+    ...runCancelledFields,
+    stop: z.literal('stopped'),
+    pid: z.number(),
+    /** Sub-runs the stop could not cancel; they may still be running. */
+    cascadeFailures: z.number().optional(),
+    /** The paused parent run that was blocked on this sub-run; it stays paused. */
+    blockedParentRunId: z.string().optional(),
+  }),
+]);
 export type RunCancelled = z.infer<typeof runCancelledSchema>;
 
 export const runCancelRefusalSchema = z.discriminatedUnion('code', [
@@ -193,7 +228,7 @@ function cancelled(run: WorkflowRun, result: CancelWorkflowResult): RunCancelled
 
 /** Cancel one run through `cancelWorkflow`, which owns every lifecycle and permission rule. */
 async function cancelOne(
-  deps: RunOperationDeps,
+  deps: RunCancelDeps,
   run: WorkflowRun,
   actor: RunActor
 ): Promise<RunOutcome<RunCancelled, RunCancelRunRefusal>> {
@@ -212,13 +247,10 @@ async function cancelOne(
     if (error instanceof RunActionForbiddenError)
       return { ok: false, refusal: notPermittedRefusal(error) };
     if (!(error instanceof CancelRefusedError)) throw error;
-    // Cancel never records `cancelled` for a run it cannot prove stopped; abandon is the
-    // operator's explicit call that its process is gone.
-    const next =
-      error.reason === 'no_owner_answered'
-        ? `\nOnly once you have confirmed its process is gone, abandon it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`
-        : '';
-    return { ok: false, refusal: { code: error.reason, message: `${error.message}${next}` } };
+    const { reason: code, message, next } = error;
+    if (code === 'not_running' || code === 'starting')
+      return { ok: false, refusal: { code, message } };
+    return { ok: false, refusal: { code, message, runId: run.id, ...(next ? { next } : {}) } };
   }
 }
 
@@ -232,7 +264,7 @@ export const runCancelResultSchema = z.object({
  * `all` each of them, in start order. With `all`, every run is attempted, and any refusal
  * refuses the operation as `some_refused`, so a result always means everything asked was done.
  */
-const run_cancel = operation(operatorDeclarations.run_cancel, {
+const runCancel = operationOver<RunCancelDeps>()(operatorDeclarations.runCancel, {
   input: runTargetSchema,
   result: runCancelResultSchema,
   refusals: {
@@ -257,6 +289,7 @@ const run_cancel = operation(operatorDeclarations.run_cancel, {
     const target = await resolveRunTarget(deps, input, {
       applies: isCancellableRun,
       statePhrase: 'pending or running',
+      takesAll: true,
     });
     if (!target.ok) return refuse(target.refusal);
     const acted = await actOnEach(target.runs, run => cancelOne(deps, run, actor));
@@ -389,7 +422,7 @@ export const runAbandonResultSchema = z.object({
  * would make almost every item with history ambiguous. With `all`, every run is attempted,
  * and any refusal refuses the operation as `some_refused`.
  */
-const run_abandon = operation(operatorDeclarations.run_abandon, {
+const runAbandon = operation(operatorDeclarations.runAbandon, {
   input: runTargetSchema,
   result: runAbandonResultSchema,
   refusals: {
@@ -412,6 +445,7 @@ const run_abandon = operation(operatorDeclarations.run_abandon, {
     const target = await resolveRunTarget(deps, input, {
       applies: run => isLiveRunStatus(run.status),
       statePhrase: 'pending, running or paused',
+      takesAll: true,
     });
     if (!target.ok) return runAbandonRefusals.refuse(target.refusal);
     const acted = await actOnEach(target.runs, run => abandonOne(deps, run, actor));
@@ -524,7 +558,7 @@ export const runPauseResultSchema = z.object({
  * item's: its one running run, or with `all` each of them, in start order. Only the request
  * is recorded; the executor moves the run to `paused` itself.
  */
-const run_pause = operation(operatorDeclarations.run_pause, {
+const runPause = operation(operatorDeclarations.runPause, {
   input: runTargetSchema,
   result: runPauseResultSchema,
   refusals: {
@@ -549,6 +583,7 @@ const run_pause = operation(operatorDeclarations.run_pause, {
     const target = await resolveRunTarget(deps, input, {
       applies: run => run.status === 'running',
       statePhrase: 'running',
+      takesAll: true,
     });
     if (!target.ok) return runPauseRefusals.refuse(target.refusal);
     const acted = await actOnEach(target.runs, run => pauseOne(deps, run, actor, via));
@@ -664,7 +699,7 @@ export const runResumeResultSchema = z.object({
  * finished. With `all`, every run is attempted, and any refusal refuses the operation as
  * `some_refused`.
  */
-const run_resume = operation(operatorDeclarations.run_resume, {
+const runResume = operation(operatorDeclarations.runResume, {
   input: runTargetSchema,
   result: runResumeResultSchema,
   refusals: {
@@ -700,6 +735,7 @@ const run_resume = operation(operatorDeclarations.run_resume, {
     const target = await resolveRunTarget(deps, input, {
       applies: run => isResumableRunStatus(run.status),
       statePhrase: 'failed or paused',
+      takesAll: true,
     });
     if (!target.ok) return runResumeRefusals.refuse(target.refusal);
     const acted = await actOnEach(target.runs, run => resumeOne(deps, run, actor));
@@ -716,4 +752,13 @@ const run_resume = operation(operatorDeclarations.run_resume, {
 });
 
 /** The run operations; each is an entry on the operator table. */
-export const runOperationEntries = { run_cancel, run_abandon, run_pause, run_resume } as const;
+export const runOperationEntries = {
+  runCancel,
+  runAbandon,
+  runPause,
+  runResume,
+  ...runRestartEntries,
+  ...runStartEntries,
+  ...runEndTurnEntries,
+  ...runReleaseContainerEntries,
+} as const;

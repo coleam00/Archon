@@ -8,11 +8,12 @@
  * rule (`listStoppedItemRuns`: a recorded stop, asks or waits that all closed, a cancel or a
  * failure of a top-level step), is listed while it is the newest step on the item (a run that
  * observes it is no step), the item's end does not hold (`item-end.ts`) and no merge is
- * recorded on it (`getItemMerge`); a stop that is no failure is also left out while the item
- * depends on an open item (`item-depends-on.ts`), and a quiet one while it has parts. It takes
- * no answer. Asks and waits on an item whose end holds are left out too: an item at rest asks
- * nothing. A failed run no stop shows, one that observes its item, one on no item or one that
- * failed at launch, is listed apart from the stops (`runFailedItems`); one that failed at
+ * recorded on it (`getItemMerge`); a stop that is no failure is also left out while an item
+ * it depends on holds it, which the store decides (`listStoppedItemRuns`), and a quiet one
+ * while it has parts. It takes
+ * no answer. Asks, waits and starts refused before the end on an item whose end holds are
+ * left out too. A failed run no stop shows, one that observes its item, one on no item or one
+ * that failed at launch, is listed apart from the stops (`runFailedItems`); one that failed at
  * launch is listed whatever its item's state.
  */
 import { readRunStopReason } from './schemas/run-metadata';
@@ -33,6 +34,7 @@ import {
   waitItemRef,
 } from './attention-item-refs';
 import { refusalReasonText, stopCause } from './attention-text';
+import { limitFields } from './attention-queue-item';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
 import {
   queueItemOf,
@@ -51,13 +53,15 @@ import {
 } from './attention-queue';
 import { projectRef, projectRefForRun } from './project-ref';
 import type { AttentionQueueItemSources } from './run-queue-items';
-import { readDependsOn, waitsOn } from './item-depends-on';
 import { isPartLink } from './item-parts';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
+import type { ItemEnd } from './schemas/item-end';
 import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { restartFrom } from './schemas/start-checkout';
-import { recordedResumeRefusal } from './schemas/workflow-run';
+import { RESTART_BINDING_ID } from './schemas/resource-start';
+import type { FailedHostDrain } from './resource-start-store';
+import { recordedResumeRefusal, resumesAfterFix, type WorkflowRun } from './schemas/workflow-run';
 import { readOwnClose } from './work-order';
 import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -68,9 +72,8 @@ import {
   liveUnknownOutcomes,
   UNKNOWN_OUTCOME_EVENT_TYPES,
 } from './unknown-outcome';
-import type { WorkflowRun } from './schemas/workflow-run';
 import type { StoredItemAsk } from './schemas/item-ask';
-import type { StoredItemWait } from './schemas/item-wait';
+import { waitSetDeadline, waitSets, type StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
 import { stateProjectKeySchema } from './state-document-store';
 import { describeUnknownOutcomes, type LiveUnknownOutcome } from './store';
@@ -84,19 +87,17 @@ export type AskItemStore = Pick<
 >;
 
 /**
- * Whether the end on item `itemId` holds, read once per item for one listing. An item at
- * rest asks nothing: its open asks and waits stay recorded, and show again if a newer step
- * opens it.
+ * The end that holds on item `itemId`, or null when none or an unreadable one, read once per
+ * listing. What it hides (asks, waits, refused starts) shows again once a newer step opens it.
  */
-function endHoldsOn(store: ItemEndStore): (itemId: string) => Promise<boolean> {
-  const read = new Map<string, Promise<boolean>>();
+function holdingEndOn(store: ItemEndStore): (itemId: string) => Promise<ItemEnd | null> {
+  const read = new Map<string, Promise<ItemEnd | null>>();
   return itemId => {
-    let holds = read.get(itemId);
-    if (holds === undefined) {
-      holds = readHoldingItemEnd(store, itemId).then(end => end !== null && !('type' in end));
-      read.set(itemId, holds);
-    }
-    return holds;
+    const end =
+      read.get(itemId) ??
+      readHoldingItemEnd(store, itemId).then(held => (held && 'type' in held ? null : held));
+    read.set(itemId, end);
+    return end;
   };
 }
 
@@ -119,7 +120,7 @@ export async function askQueueItem(
         ? projectRef(item.projectKey, null)
         : null;
   return {
-    kind: 'attention',
+    kind: 'ask',
     ref: askItemRef(ask.id),
     project,
     ...(item === null ? {} : { item }),
@@ -163,7 +164,7 @@ export async function openAskItems(
   store: AskItemStore & ItemEndStore
 ): Promise<AttentionRead<AskQueueItem>[]> {
   const codebases: CodebaseCache = new Map();
-  const ended = endHoldsOn(store);
+  const ended = holdingEndOn(store);
   const items: AttentionRead<AskQueueItem>[] = [];
   for (const ask of await store.listOpenItemAsks()) {
     if (isAttentionDegraded(ask)) items.push(ask);
@@ -207,21 +208,8 @@ export async function waitQueueItem(
     pausedAt: first.openedAt,
     waitingIn: { runId: first.runId, workflow: first.workflowName },
     waits: set.map(({ event, about }) => ({ event, about })),
-    deadline: set.map(wait => wait.deadlineAt).sort()[0] ?? first.deadlineAt,
+    deadline: waitSetDeadline(set),
   };
-}
-
-/** The open waits as sets, one per run that left them, in the store's order. */
-export function waitSets(
-  waits: readonly StoredItemWait[]
-): [StoredItemWait, ...StoredItemWait[]][] {
-  const sets = new Map<string, [StoredItemWait, ...StoredItemWait[]]>();
-  for (const wait of waits) {
-    const set = sets.get(wait.runId);
-    if (set === undefined) sets.set(wait.runId, [wait]);
-    else set.push(wait);
-  }
-  return [...sets.values()];
 }
 
 /**
@@ -235,13 +223,10 @@ export async function overdueWaitItems(
   now: Date = new Date()
 ): Promise<AttentionQueueItemWithoutRun[]> {
   const codebases: CodebaseCache = new Map();
-  const ended = endHoldsOn(store);
+  const ended = holdingEndOn(store);
   const items: AttentionQueueItemWithoutRun[] = [];
   for (const set of waitSets(await store.listOpenItemWaits()))
-    if (
-      set.some(wait => Date.parse(wait.deadlineAt) <= now.getTime()) &&
-      !(await ended(set[0].itemId))
-    )
+    if (Date.parse(waitSetDeadline(set)) <= now.getTime() && !(await ended(set[0].itemId)))
       items.push(await waitQueueItem(store, set, codebases));
   return items;
 }
@@ -268,8 +253,11 @@ export type StoppedItemStore = Pick<
  * The queue item of an item `run` stopped, or null when the run has no item. Whether the run
  * is a stop is `listStoppedItemRuns`'s to decide; this only says what it holds. A failed run
  * stopped its item by failing, and a cancelled one by being cancelled or abandoned: nothing
- * moves it on by itself. A completed run's stop is what it recorded, or a bare stop when it
- * recorded none (its asks or waits closed and nothing followed). A run that failed with stop
+ * moves it on by itself. Any stop carries what its run recorded (a completed run's limit,
+ * refused starts and unread files, a cancelled or failed run's refused restart), or is a bare
+ * stop when it recorded none (its asks or waits closed and nothing followed). It offers a
+ * restart (`restartable`) when the run failed with a known outcome, or a restart of it was
+ * refused, which restarting it again answers. A run that failed with stop
  * reason `outcome_unknown` is listed with no item and as a child too. A run that settled asks
  * may have no outcome; a refused start's stop dates from its latest refusal. Nothing here
  * changes the item. Each surface spells the commands that read it and start a new run on it,
@@ -286,9 +274,11 @@ export async function stoppedQueueItem(
 ): Promise<StoppedQueueItem | null> {
   if (run.item_id === null && !isOutcomeUnknownRun(run)) return null;
   const failed = run.status === 'failed';
-  const stopped: ItemStopped = (failed ? undefined : readItemStopped(run.metadata)) ?? {
-    summary: null,
-  };
+  const stopped: ItemStopped = readItemStopped(run.metadata) ?? { summary: null };
+  const failure = failed ? failedStop(run, failedEvents, unknownOutcomes) : undefined;
+  const restartable =
+    (failure !== undefined && failure.outcomeUnknown === undefined) ||
+    (stopped.refused ?? []).some(entry => entry.bindingId === RESTART_BINDING_ID);
   const { item, priority } = await queueItemOf(store, run.item_id);
   const codebase = await runCodebase(store, run, codebases);
   const cause = stopCause(stopped);
@@ -305,9 +295,9 @@ export async function stoppedQueueItem(
     // Its summary, and the limit, refused starts and unread files it recorded, when set.
     ...stopped,
     ...(cause === undefined ? {} : { cause }),
-    ...(failed ? { failed: failedStop(run, failedEvents, unknownOutcomes) } : {}),
+    ...(failure === undefined ? {} : { failed: failure }),
     ...(run.status === 'cancelled' ? { cancelled: true as const } : {}),
-    checkout: codebase?.default_cwd ?? null,
+    ...(restartable ? { restartable: true as const } : {}),
   };
 }
 
@@ -333,6 +323,7 @@ async function runCodebase(
  * (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's stored
  * record cannot be read, that is the error, whatever failed first: the terminal record may
  * predate the row becoming unreadable, and only this says that a resume runs the node again.
+ * A run its error says to fix and resume (`resumesAfterFix`) carries `resumeAfterFix`.
  */
 function failedStop(
   run: WorkflowRun,
@@ -359,9 +350,9 @@ function failedStop(
       : typeof recorded === 'string' && recorded.trim() !== ''
         ? recorded
         : null;
-  return isOutcomeUnknownRun(run)
-    ? { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path) }
-    : { error };
+  if (isOutcomeUnknownRun(run))
+    return { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path) };
+  return resumesAfterFix(run) ? { error, resumeAfterFix: true } : { error };
 }
 
 /**
@@ -441,23 +432,20 @@ async function isItemDone(store: ItemDoneStore, itemId: string | null): Promise<
 }
 
 /**
- * Whether `run` stops an item whose work goes on elsewhere, so it is not listed. An item that
- * depends on an open item waits for it (`waitsOn`), whatever its stop names, as its standing
- * reads it: only a failure counts ahead of the wait. An item with parts goes on in them, and
- * standing rests it, for a quiet stop (completed or cancelled, naming no refused start, limit
- * or incomplete hand-off); one that names one is still listed there.
+ * Whether `run` stops an item whose work goes on in its parts, so it is not listed. Standing
+ * rests an item with parts for a quiet stop (completed or cancelled, naming no refused start,
+ * limit or incomplete hand-off); one that names one is still listed. An item it depends on is
+ * the store's to read (`listStoppedItemRuns`), by the rule a refused start is held by.
  */
 async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
   if (run.status === 'failed' || run.item_id === null) return false;
   const itemId = run.item_id;
-  const links = await store.listItemLinks(itemId, { active: true });
-  if (waitsOn(await readDependsOn(store, itemId, links)).length > 0) return true;
   const stopped = readItemStopped(run.metadata);
   return (
     stopped?.limit === undefined &&
     stopped?.refused === undefined &&
     stopped?.handOffIncomplete === undefined &&
-    links.some(link => isPartLink(link, itemId))
+    (await store.listItemLinks(itemId, { active: true })).some(link => isPartLink(link, itemId))
   );
 }
 
@@ -515,7 +503,6 @@ export async function runFailedItems(
       pausedAt: run.completed_at?.toISOString() ?? null,
       failedIn: { runId: run.id, workflow: run.workflow_name },
       failed: failedStop(run, events.get(run.id) ?? [], []),
-      checkout: codebase?.default_cwd ?? null,
       restart: restartFrom(run),
       resumable: recordedResumeRefusal(run) === undefined,
     });
@@ -577,14 +564,18 @@ export type UnreadableStartItemStore = Pick<
 /**
  * The queued requests whose stored launch does not read, as queue items, for
  * `AttentionQueueSource.itemsWithoutRun`: each holds the queue behind it, and only a
- * withdrawal moves it. On its item, and in that item's project, when its item reads.
+ * withdrawal moves it. On its item, and in that item's project, when its item reads. Such a
+ * request fails every drain of its host, so when its host is among `failed` the item carries
+ * that failure (`drainFailed`) and stands for the host's `drain_failed` (`drainFailedItems`).
  */
 export async function unreadableStartItems(
-  store: UnreadableStartItemStore
+  store: UnreadableStartItemStore,
+  failed: readonly FailedHostDrain[]
 ): Promise<UnreadableStartQueueItem[]> {
   const items: UnreadableStartQueueItem[] = [];
   for (const start of await store.listUnreadableQueuedStarts()) {
     const { item, priority } = await queueItemOf(store, start.itemId);
+    const drain = failed.find(host => host.hostId === start.hostId);
     items.push({
       kind: 'unreadable_start',
       ref: unreadableStartRef(start.requestId),
@@ -600,6 +591,9 @@ export async function unreadableStartItems(
         hostId: start.hostId,
         behind: start.behind,
       },
+      ...(drain === undefined
+        ? {}
+        : { drainFailed: { cause: drain.cause, failedAt: drain.failedAt } }),
     });
   }
   return items;
@@ -612,11 +606,10 @@ export type UsageLimitedStartItemStore = Pick<
 >;
 
 /**
- * The queued starts a provider's usage limit holds (`listUsageLimitedStarts`), as queue items,
- * for `AttentionQueueSource.itemsWithoutRun`: each names its request, the provider, the reset
- * and the paused run that waits for it. On its item, and in that item's project, when its item
- * reads; otherwise in the project of the codebase its launch runs in, as a project's own view
- * lists it.
+ * The queued starts a usage limit holds (`listUsageLimitedStarts`), as queue items for
+ * `AttentionQueueSource.itemsWithoutRun`: each names its request, the limit (`limitFields`),
+ * the reset and the paused run that waits for it. On its item and that item's project when its
+ * item reads; otherwise in the project of the codebase its launch runs in.
  */
 export async function usageLimitedStartItems(
   store: UsageLimitedStartItemStore
@@ -645,7 +638,7 @@ export async function usageLimitedStartItems(
         hostId: start.hostId,
         workflow: start.workflow,
       },
-      provider: start.usageLimit.provider,
+      ...limitFields(start.usageLimit),
       resetAt: start.usageLimit.resumeAt,
       heldBy: start.usageLimit.runId,
     });
@@ -653,13 +646,13 @@ export async function usageLimitedStartItems(
   return items;
 }
 
-/** The store read a refused start's queue item needs. */
+/** The store reads a refused start's queue item needs. */
 export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
 
 /**
- * The refused starts listed on their own item (`RefusedStart`) that no step on it has answered
- * since, as queue items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which
- * those are; nothing here changes them.
+ * The refused starts listed on their own item (`RefusedStart`) that still stop it, as queue
+ * items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are, an end
+ * that holds on the item included; nothing here changes them.
  */
 export async function refusedStartItems(
   store: RefusedStartItemStore
@@ -689,6 +682,7 @@ export async function refusedStartItems(
         ...refusal,
         reasonText: refusalReasonText(refusal),
         ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
+        ...(start.restartOf === null ? {} : { restartOf: start.restartOf }),
         retryable: start.retryable,
       },
     });
@@ -753,7 +747,7 @@ export interface NoWakerSource {
 }
 
 /** The install's due continuations no waker passes, as one queue item. */
-type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
+export type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
 
 /**
  * The due continuations no waker resumes, as the install's one queue item, for

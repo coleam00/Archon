@@ -283,13 +283,9 @@ async function resolveParentResumeWorkflow(
   const continuation = await resolveContinuationWorkflow(deps, parent, cwd);
   if (continuation) return continuation.workflow;
   // Only runs predating source capture may resolve from the live checkout.
-  const { workflows } = await discoverWorkflowsWithConfig(
-    cwd,
-    deps.loadConfig,
-    deps.providers,
-    undefined,
-    { admittedRun: true }
-  );
+  const { workflows } = await discoverWorkflowsWithConfig(cwd, deps.loadConfig, undefined, {
+    admittedRun: true,
+  });
   return resolveWorkflowName(
     parent.workflow_name,
     workflows.map(entry => entry.workflow)

@@ -52,7 +52,7 @@ describe('run action authorization precedes effects and state validation', () =>
           reclaimContainerEnv: mockReclaimContainerEnv,
         });
         const calls = {
-          respond: () =>
+          answer: () =>
             operations.answerWorkflow(
               run.id,
               { choose: ['approve'], text: 'secret comment' },
@@ -65,6 +65,11 @@ describe('run action authorization precedes effects and state validation', () =>
           abandon: () => operations.abandonWorkflow(run.id, actor),
           // Signal is an operator operation; it asks this rule before it writes.
           signal: () => operations.assertRunActionAllowed(run, actor, 'signal'),
+          // So is restart, before it writes the restart's start.
+          restart: () => operations.assertRunActionAllowed(run, actor, 'restart'),
+          // And end-turn, before it writes the request.
+          end_turn: () => operations.assertRunActionAllowed(run, actor, 'end_turn'),
+          release_container: () => operations.releaseRunContainer(run.id, actor),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await expect(calls[action]()).rejects.toBeInstanceOf(RunActionForbiddenError);
         expect(write).not.toHaveBeenCalled();
@@ -144,7 +149,7 @@ describe('starter, admin and operator can act through core', () => {
           status: action === 'cancel' || action === 'pause' ? 'running' : 'paused',
           // Answering needs an attention wait; every other action reads an event wait.
           metadata:
-            action === 'respond'
+            action === 'answer'
               ? makePausedRun().metadata
               : {
                   wait: {
@@ -187,16 +192,28 @@ describe('starter, admin and operator can act through core', () => {
           reclaimContainerEnv: mockReclaimContainerEnv,
         });
         const calls = {
-          respond: () =>
+          answer: () =>
             operations.answerWorkflow(run.id, { choose: ['approve'] }, actor, { via: 'cli' }),
           cancel: () => operations.cancelWorkflow(run.id, actor),
           pause: () => operations.pauseWorkflow(run.id, actor, 'cli'),
           abandon: () => operations.abandonWorkflow(run.id, actor),
           resume: () => operations.resumeWorkflow(run.id, actor),
           signal: () => operations.assertRunActionAllowed(run, actor, 'signal'),
+          restart: () => operations.assertRunActionAllowed(run, actor, 'restart'),
+          end_turn: () => operations.assertRunActionAllowed(run, actor, 'end_turn'),
+          // Its rules beyond who may act are `release-container.test.ts`'s.
+          release_container: () =>
+            operations.assertRunActionAllowed(run, actor, 'release_container'),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await calls[action]();
-        if (action === 'resume' || action === 'signal') expect(write).not.toHaveBeenCalled();
+        if (
+          action === 'resume' ||
+          action === 'signal' ||
+          action === 'restart' ||
+          action === 'end_turn' ||
+          action === 'release_container'
+        )
+          expect(write).not.toHaveBeenCalled();
         else expect(write).toHaveBeenCalledTimes(1);
       });
     }

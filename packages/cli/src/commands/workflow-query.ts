@@ -4,7 +4,7 @@ import {
   printModelThroughput,
   printListedRunThroughput,
 } from './workflow-throughput';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import {
   attentionQueueSource,
   projectRefForCodebase,
@@ -15,13 +15,13 @@ import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import { itemReadLines } from './workflow-item-text';
 import { attentionItemLines } from './workflow-attention-text';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
-import { servedHosts } from '../utils/install-hosts';
+import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import {
   activeNodeLabels,
   type DashboardWorkflowRun,
   type ListedWorkflowRun,
 } from '@archon/workflows/schemas/workflow-run-listing';
-import { describeHolds } from '@archon/workflows/schemas/hold';
+import { describeHolds, holdScopeFlags } from '@archon/workflows/schemas/hold';
 import { readHeldStarts } from '@archon/core/workflows/live-runs';
 import { heldStartLine } from './workflow-held-starts';
 import { waitForRunAttention } from '@archon/core/services/run-attention-watch';
@@ -60,7 +60,7 @@ import { findRunsCodebase, type RunsCodebase } from './workflow-item-runs';
 
 /** Show active workflow runs for the current project, or every project with `--all`. */
 export async function workflowStatusCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   opts: {
     json?: boolean;
@@ -107,7 +107,7 @@ export async function workflowStatusCommand(
 
   if (holds.holds.length > 0) {
     console.log(
-      `Holds: ${describeHolds(holds.holds)}. Running runs continue; see archon hold list, lift with archon hold lift.`
+      `Holds: ${describeHolds(holds.holds)}. Running runs continue; see archon hold list, withdraw with ${holds.holds.map(hold => `archon hold withdraw ${holdScopeFlags(hold.target)}`).join(' or ')}.`
     );
     console.log(`\nHeld starts (${String(heldStarts.length)}):`);
     if (heldStarts.length === 0) console.log('  none');
@@ -120,7 +120,7 @@ export async function workflowStatusCommand(
 /**
  * Block until a run needs attention, loses its owner, or reaches the caller's deadline.
  *
- * The point of the verb: a host that launched a run with `--detach` waits on one
+ * The point of the verb: a host that started a run with `--no-follow` waits on one
  * command instead of polling `workflow get`. Exit codes describe the COMMAND, not the
  * run — 0 the run said something, 3 the deadline passed with the run still live, 1 the
  * wait itself failed. A `failed` or `cancelled` run is still exit 0 with its status on
@@ -130,7 +130,7 @@ export async function workflowStatusCommand(
  * `runId` may be the short id printed by `workflow runs` (see resolveRunIdArg).
  */
 export async function workflowWaitCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   json?: boolean,
   cwd?: string,
@@ -141,7 +141,6 @@ export async function workflowWaitCommand(
   try {
     resolvedId = await resolveRunIdArg(host, runId, cwd, 'refuse-outside-project');
     result = await waitForRunAttention(host.deps.store, resolvedId, {
-      doorbell: host.doorbell,
       // No timeout by default: a wait that ends on its own clock would answer a
       // question only the run can answer.
       ...(timeoutSeconds === undefined ? {} : { deadlineMs: timeoutSeconds * 1000 }),
@@ -168,9 +167,42 @@ export async function workflowWaitCommand(
   return result.kind === 'deadline' ? WAIT_DEADLINE_EXIT : 0;
 }
 
+/**
+ * Print run `runId`'s transcript into `state` as it grows, polling, until `settles` says the run
+ * as last read ends the follow, or `signal` aborts; then print what is left and return the run
+ * as last read. It changes nothing about the run.
+ */
+export async function followRunTranscript(
+  host: Pick<CliReaders, 'deps'>,
+  runId: string,
+  transcriptPath: string,
+  state: TranscriptReadState,
+  settles: (run: WorkflowRun) => boolean | Promise<boolean>,
+  signal?: AbortSignal
+): Promise<WorkflowRun> {
+  for (;;) {
+    await drainTranscript(transcriptPath, state);
+    const run = await host.deps.store.getWorkflowRun(runId);
+    if (!run) throw new Error(`Workflow run disappeared while following it: ${runId}`);
+    if (signal?.aborted || (await settles(run))) {
+      await drainTranscript(transcriptPath, state);
+      return run;
+    }
+    await new Promise<void>(resolvePoll => {
+      const done = (): void => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', done);
+        resolvePoll();
+      };
+      const timer = setTimeout(done, TRANSCRIPT_POLL_INTERVAL_MS);
+      signal?.addEventListener('abort', done);
+    });
+  }
+}
+
 /** Print or follow one run's append-only JSONL transcript, verbatim or as text, without mutating the run. */
 export async function workflowLogsCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   follow: boolean,
   cwd?: string,
@@ -208,23 +240,15 @@ export async function workflowLogsCommand(
     }
 
     await writeStderr(`Following transcript: ${transcriptPath}\n`);
-    while (true) {
-      await drainTranscript(transcriptPath, state);
-      run = await host.deps.store.getWorkflowRun(resolvedId);
-      if (!run) throw new Error(`Workflow run disappeared while following it: ${resolvedId}`);
-
-      if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) {
-        await drainTranscript(transcriptPath, state);
-        if (state.offset === 0) {
-          await writeStderr(`${transcriptUnavailableMessage(run, transcriptPath, true)}\n`);
-          return 1;
-        }
-        await finishTranscriptDecode(state);
-        return 0;
-      }
-
-      await new Promise<void>(resolvePoll => setTimeout(resolvePoll, TRANSCRIPT_POLL_INTERVAL_MS));
+    run = await followRunTranscript(host, resolvedId, transcriptPath, state, ended =>
+      TERMINAL_WORKFLOW_STATUSES.includes(ended.status)
+    );
+    if (state.offset === 0) {
+      await writeStderr(`${transcriptUnavailableMessage(run, transcriptPath, true)}\n`);
+      return 1;
     }
+    await finishTranscriptDecode(state);
+    return 0;
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, runId: resolvedId }, 'cli.workflow_logs_failed');
@@ -245,7 +269,7 @@ export { workflowGetCommand } from './workflow-get';
  * `--json --verbose` adds each run's `nodes` and `attention` (see `withRunDetail`).
  */
 export async function workflowRunsCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   opts: RunsOptions = {}
 ): Promise<number> {
@@ -317,7 +341,7 @@ function parseRunsStatus(status: string | undefined): WorkflowRunStatus | undefi
 
 /** Read one item: its runs, open questions and answers (`readItem`), oldest first. */
 async function readItemCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   item: string,
   opts: RunsOptions,
   codebase: RunsCodebase
@@ -353,7 +377,7 @@ async function readItemCommand(
     await writeJsonLine(read);
     return 0;
   }
-  const served = await servedHosts();
+  const served = await drainedHosts(host.deps.store);
   console.log(`\n${itemReadLines(read, served).join('\n')}\n`);
   return 0;
 }
@@ -363,7 +387,7 @@ async function readItemCommand(
  * `archon:script` `item()` export. A run with no item is `not_found`, like an unknown run.
  */
 async function readItemOfRunCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   opts: RunsOptions
 ): Promise<number> {
@@ -383,13 +407,13 @@ async function readItemOfRunCommand(
     await writeJsonLine(read);
     return 0;
   }
-  const served = await servedHosts();
+  const served = await drainedHosts(host.deps.store);
   console.log(`\n${itemReadLines(read, served).join('\n')}\n`);
   return 0;
 }
 
 async function listOpenWorkRuns(
-  host: WorkflowHost,
+  host: CliReaders,
   opts: RunsOptions,
   codebase: RunsCodebase
 ): Promise<number> {
@@ -417,7 +441,7 @@ async function listOpenWorkRuns(
   for (const run of runs) {
     printListedRunThroughput(run.id, report?.runs);
     console.log(
-      `  ${run.id.slice(0, 8)}  ${items.cell(run.id)}${run.workflow_name}${authoredOutcome(run)}  (${formatAge(run.started_at)})  adopt: workflow run <name> --adopt ${run.id}`
+      `  ${run.id.slice(0, 8)}  ${items.cell(run.id)}${run.workflow_name}${authoredOutcome(run)}  (${formatAge(run.started_at)})  adopt: workflow run --workflow <name> --project <project> --adopt ${run.id}`
     );
   }
   printModelThroughput(report?.throughput);
@@ -426,7 +450,7 @@ async function listOpenWorkRuns(
 }
 
 async function listRecentRuns(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   opts: RunsOptions,
   codebase: RunsCodebase,

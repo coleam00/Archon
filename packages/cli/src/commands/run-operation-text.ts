@@ -1,6 +1,6 @@
 /**
- * How the run operations (`workflow cancel`, `workflow abandon`, `workflow pause`,
- * `workflow resume`) read as CLI text: each run they acted on, and a refusal that lists the runs
+ * How the run operations (`workflow run --workflow`, `workflow cancel`, `workflow abandon`,
+ * `workflow pause`, `workflow resume`, `workflow restart`, `workflow end-turn`) read as CLI text: each run they acted on, and a refusal that lists the runs
  * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
 import type {
@@ -14,6 +14,12 @@ import type {
   RunResumeRefusal,
   runOperationEntries,
 } from '@archon/core/operations/run-operations';
+import type { RunEndTurnRefusal, RunEndTurnRequested } from '@archon/core/operations/end-turn';
+import type {
+  RunRestarted,
+  RunRestartRefusal,
+} from '@archon/core/operations/run-restart-operation';
+import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import type { TargetRun } from '@archon/core/operations/run-target';
 import {
   describeAbandonOwner,
@@ -48,30 +54,33 @@ function runTreeCancellationWarnings(
   ];
 }
 
-const STOP_TEXT: Record<RunCancelled['stop'], (run: RunCancelled) => string[]> = {
-  pending: run => [
-    `Cancelled pending workflow run: ${run.runId}`,
-    `Workflow: ${run.workflowName}`,
-    'It was cancelled before its workflow started; no process was stopped.',
-  ],
-  cooperative: run => [
-    `Cancelled workflow run: ${run.runId}`,
-    `Workflow: ${run.workflowName}`,
-    'Its executor stops at its next status check.',
-  ],
-  stopped: run => [
-    `Cancelled detached workflow run: ${run.runId}`,
-    `Workflow: ${run.workflowName}`,
-    `Run owner (pid ${String(run.pid)}) stopped before run state was changed.`,
-  ],
-};
-
 function cancelledLines(run: RunCancelled): string[] {
-  return [
-    ...STOP_TEXT[run.stop](run),
-    ...run.cleanupWarnings.map(warning => `Warning: ${warning}`),
-    ...runTreeCancellationWarnings(run.cascadeFailures ?? 0, run.blockedParentRunId ?? null),
-  ];
+  const head = [`Workflow: ${run.workflowName}`];
+  const warnings = run.cleanupWarnings.map(warning => `Warning: ${warning}`);
+  switch (run.stop) {
+    case 'pending':
+      return [
+        `Cancelled pending workflow run: ${run.runId}`,
+        ...head,
+        'It was cancelled before its workflow started; no process was stopped.',
+        ...warnings,
+      ];
+    case 'cooperative':
+      return [
+        `Cancelled workflow run: ${run.runId}`,
+        ...head,
+        'Its executor stops at its next status check.',
+        ...warnings,
+      ];
+    case 'stopped':
+      return [
+        `Cancelled detached workflow run: ${run.runId}`,
+        ...head,
+        `Run owner (pid ${String(run.pid)}) stopped before run state was changed.`,
+        ...warnings,
+        ...runTreeCancellationWarnings(run.cascadeFailures ?? 0, run.blockedParentRunId ?? null),
+      ];
+  }
 }
 
 function abandonedLines(run: RunAbandoned): string[] {
@@ -103,17 +112,37 @@ function pauseRequestedLines(run: RunPauseRequested): string[] {
 
 /**
  * A refusal that lists runs says which; a partial `all` (`some_refused`) prints `acted`, the
- * lines of each run it did act on.
+ * lines of each run it did act on, then `after`.
  */
 function refusalText(
-  refusal: RunCancelRefusal | RunAbandonRefusal | RunPauseRefusal | RunResumeRefusal,
-  acted: string[][]
+  refusal:
+    | RunCancelRefusal
+    | RunAbandonRefusal
+    | RunPauseRefusal
+    | RunResumeRefusal
+    | RunRestartRefusal
+    | RunEndTurnRefusal,
+  acted: string[][],
+  after: string[] = []
 ): string {
   const lines = [`Error: ${refusal.message}`];
   if (refusal.code === 'no_run' || refusal.code === 'several_runs')
     lines.push(...refusal.runs.map(itemRunLine));
   for (const run of acted) lines.push('', ...run);
+  lines.push(...after);
   return lines.join('\n');
+}
+
+/** The abandon command for each refused cancel whose `next` is abandon, as the engine said. */
+function cancelAbandonLines(refusal: RunCancelRefusal): string[] {
+  const refused = refusal.code === 'some_refused' ? refusal.refused.map(r => r.refusal) : [refusal];
+  return refused.flatMap(one =>
+    'next' in one && one.next === 'abandon'
+      ? [
+          `Only once you have confirmed its process is gone, abandon run ${one.runId}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', one.runId)}`,
+        ]
+      : []
+  );
 }
 
 /** A resumed run continues in a detached owner; it says how to follow it. */
@@ -125,21 +154,64 @@ function resumedLines(run: RunResumed): string[] {
   ];
 }
 
+/** A restart starts a new run, detached; it says which, and how to follow it. */
+function restartedLines(run: RunRestarted): string[] {
+  if (run.newRunId === null)
+    return [
+      `Restart of workflow run ${run.runId} recorded; its start waits for its host to prepare it.`,
+      `Workflow: ${run.workflowName}`,
+      `Inspect it: archon trigger inspect ${run.receiptId}`,
+    ];
+  return [
+    `Restarted workflow run ${run.runId} as ${run.newRunId}`,
+    `Workflow: ${run.workflowName}`,
+    `Follow it: archon workflow logs ${run.newRunId} --follow`,
+  ];
+}
+
+/** A start says where it stands, and how to follow the run it admitted or queued. */
+function startedLines(start: RunStarted): string[] {
+  const head = `Workflow: ${start.workflowName}`;
+  if (start.runId === null)
+    return [
+      'Start recorded; it waits for its host to prepare it.',
+      head,
+      `Inspect it: archon trigger inspect ${start.receiptId}`,
+    ];
+  return [
+    start.status === 'queued'
+      ? `Queued workflow run ${start.runId} behind the runs holding its slot`
+      : `Started workflow run ${start.runId}`,
+    head,
+    `Follow it: archon workflow logs ${start.runId} --follow`,
+  ];
+}
+
+/** An end-turn request is ended by the run's owner, not here; it says how to watch for that. */
+function endTurnRequestedLines(run: RunEndTurnRequested): string[] {
+  return [
+    `Recorded an end-turn request for ${run.nodes.join(', ')} on run ${run.runId}. A live owner ends the observed stall if it is still active at its next status check.`,
+    `Workflow: ${run.workflowName}`,
+    `Check progress, or whether its owner is lost: archon workflow wait ${run.runId}`,
+  ];
+}
+
 type RunEntries = typeof runOperationEntries;
 
 /** What each run operation prints. */
 export const RUN_OPERATION_TEXT: {
   [Name in keyof RunEntries]: OperationText<RunEntries[Name]>;
 } = {
-  run_cancel: {
+  runCancel: {
     text: async result => result.runs.map(run => cancelledLines(run).join('\n')).join('\n\n'),
     refusal: refusal =>
       refusalText(
         refusal,
-        refusal.code === 'some_refused' ? refusal.cancelled.map(cancelledLines) : []
+        refusal.code === 'some_refused' ? refusal.cancelled.map(cancelledLines) : [],
+        cancelAbandonLines(refusal)
       ),
   },
-  run_abandon: {
+  runAbandon: {
     text: async result => result.runs.map(run => abandonedLines(run).join('\n')).join('\n\n'),
     refusal: refusal =>
       refusalText(
@@ -147,7 +219,7 @@ export const RUN_OPERATION_TEXT: {
         refusal.code === 'some_refused' ? refusal.abandoned.map(abandonedLines) : []
       ),
   },
-  run_pause: {
+  runPause: {
     text: async result => result.runs.map(run => pauseRequestedLines(run).join('\n')).join('\n\n'),
     refusal: refusal =>
       refusalText(
@@ -155,12 +227,33 @@ export const RUN_OPERATION_TEXT: {
         refusal.code === 'some_refused' ? refusal.requested.map(pauseRequestedLines) : []
       ),
   },
-  run_resume: {
+  runResume: {
     text: async result => result.runs.map(run => resumedLines(run).join('\n')).join('\n\n'),
     refusal: refusal =>
       refusalText(
         refusal,
         refusal.code === 'some_refused' ? refusal.resumed.map(resumedLines) : []
       ),
+  },
+  runRestart: {
+    text: async result => result.runs.map(run => restartedLines(run).join('\n')).join('\n\n'),
+    refusal: refusal => refusalText(refusal, []),
+  },
+  runStart: {
+    text: async result => startedLines(result).join('\n'),
+    refusal: refusal =>
+      refusal.code === 'missing_inputs'
+        ? `Error: ${refusal.message}\nPass each with --input ${refusal.inputs[0] ?? '<name>'}=<value>, or --input-file <name>=<path> for a file's content`
+        : `Error: ${refusal.message}`,
+  },
+  runEndTurn: {
+    text: async result =>
+      result.runs.map(run => endTurnRequestedLines(run).join('\n')).join('\n\n'),
+    refusal: refusal => refusalText(refusal, []),
+  },
+  runReleaseContainer: {
+    text: async result =>
+      `Removed the container of workflow run ${result.runId} (environment ${result.envId}).`,
+    refusal: refusal => `Error: ${refusal.message}`,
   },
 };

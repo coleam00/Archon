@@ -200,6 +200,12 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
        SELECT id, 'claude', 'api_key' FROM u`,
     ],
     [
+      'a per-user credential is waiting for its adoption',
+      `WITH u AS (INSERT INTO remote_agent_users (display_name) VALUES ('Ada') RETURNING id)
+       INSERT INTO remote_agent_user_provider_keys (user_id, provider, kind, api_key_encrypted)
+       SELECT id, 'openrouter', 'api_key', 'ciphertext' FROM u`,
+    ],
+    [
       'the event-sequence head is behind',
       'UPDATE remote_agent_workflow_event_sequence SET value = -1',
     ],
@@ -208,13 +214,26 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     const before = await notifyTriggerOid();
     await boot();
     expect(await notifyTriggerOid()).not.toBe(before);
-    const state = await scratch.query<{ app_version: string; legacy: number; behind: number }>(
+    const state = await scratch.query<{
+      app_version: string;
+      legacy: number;
+      unadopted: number;
+      behind: number;
+    }>(
       `SELECT
          (SELECT app_version FROM remote_agent_schema_version WHERE id = 1) AS app_version,
          (SELECT count(*)::int FROM remote_agent_user_provider_keys WHERE provider = 'claude') AS legacy,
+         (SELECT count(*)::int FROM remote_agent_user_provider_keys k WHERE NOT EXISTS (
+            SELECT 1 FROM remote_agent_credential_adoptions a WHERE a.source_id = k.id
+          )) AS unadopted,
          (SELECT count(*)::int FROM remote_agent_workflow_event_sequence WHERE value < 0) AS behind`
     );
-    expect(state.rows[0]).toEqual({ app_version: APP_VERSION, legacy: 0, behind: 0 });
+    expect(state.rows[0]).toEqual({
+      app_version: APP_VERSION,
+      legacy: 0,
+      unadopted: 0,
+      behind: 0,
+    });
   });
 
   test('an existing database without the dashboard run indexes gains both', async () => {

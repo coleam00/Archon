@@ -37,12 +37,30 @@ export type ChatMatchesRunActor = AssertNever<
   | Exclude<Extract<RunActor, { kind: 'user' } | { kind: 'unidentified' }>, ChatActor>
 >;
 
-test('an answer is recorded as coming from the declared name or the chat user, else nobody', () => {
+test('an answer is recorded as coming from the declared name, the chat user or the install operator', () => {
   expect(answererOf({ kind: 'operator', declared: 'triage-agent' })).toEqual({
-    declared: 'triage-agent',
+    by: { declared: 'triage-agent' },
+    byProof: 'declared',
   });
-  expect(answererOf({ kind: 'user', userId: 'u-1' })).toEqual({ userId: 'u-1' });
-  expect(answererOf({ kind: 'operator' })).toBeUndefined();
+  expect(answererOf({ kind: 'user', userId: 'u-1' })).toEqual({
+    by: { userId: 'u-1' },
+    byProof: null,
+  });
+  const priorUserId = process.env.ARCHON_USER_ID;
+  process.env.ARCHON_USER_ID = 'install-operator';
+  try {
+    expect(answererOf({ kind: 'operator' })).toEqual({
+      by: { declared: 'install-operator' },
+      byProof: 'declared',
+    });
+  } finally {
+    if (priorUserId === undefined) delete process.env.ARCHON_USER_ID;
+    else process.env.ARCHON_USER_ID = priorUserId;
+  }
+  expect(answererOf({ kind: 'operator', declared: 'factory-agent', proof: 'token' })).toEqual({
+    by: { declared: 'factory-agent' },
+    byProof: 'token',
+  });
   expect(answererOf({ kind: 'unidentified' })).toBeUndefined();
   // The claim never authorizes: an operator is allowed with or without it.
   expect(authorizeRunAction({ kind: 'operator', declared: 'anyone' }, 'starter', undefined)).toBe(

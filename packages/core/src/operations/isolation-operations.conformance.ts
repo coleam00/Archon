@@ -64,7 +64,7 @@ export function isolationConformance(host: ConformanceHost): void {
 
       const listed = resultOf<{
         projects: { codebaseId: string; environments: { id: string }[] }[];
-      }>(await call('environments', {}));
+      }>(await call('isolationList', {}));
       const entry = listed.projects.find(listedProject => listedProject.codebaseId === codebaseId);
       expect(entry?.environments.map(environment => environment.id)).toEqual([env.id]);
     });
@@ -76,7 +76,7 @@ export function isolationConformance(host: ConformanceHost): void {
       const gone = await project('merged-gone', 'gone');
       await worktree(gone, 'gone-branch', join(host.home, 'worktrees', 'merged-gone-missing'));
 
-      const unasked = resultOf<CleanupMergedResult>(await call('cleanupMerged', {}));
+      const unasked = resultOf<CleanupMergedResult>(await call('isolationCleanupMerged', {}));
       expect(unasked.projects.find(entry => entry.codebaseId === gone)).toMatchObject({
         kind: 'repository-gone',
         released: false,
@@ -84,7 +84,7 @@ export function isolationConformance(host: ConformanceHost): void {
       });
 
       const asked = resultOf<CleanupMergedResult>(
-        await call('cleanupMerged', { releaseGone: true })
+        await call('isolationCleanupMerged', { releaseGone: true })
       );
       expect(asked.projects.find(entry => entry.codebaseId === gone)).toMatchObject({
         kind: 'repository-gone',
@@ -96,7 +96,7 @@ export function isolationConformance(host: ConformanceHost): void {
     test.each([{ days: -1 }, { days: 1.5 }, {}, { days: 1, merged: true }])(
       'cleanupStale refuses %j as input_invalid',
       async input => {
-        const outcome = await call('cleanupStale', input);
+        const outcome = await call('isolationCleanupStale', input);
         expect(outcome.ok ? undefined : outcome.refusal.code).toBe('input_invalid');
       }
     );
@@ -105,7 +105,7 @@ export function isolationConformance(host: ConformanceHost): void {
       const codebaseId = await project('stale-fresh');
       // Created now, so nothing in the project is a day old.
       await liveWorktree(codebaseId, 'stale-fresh');
-      const result = resultOf<CleanupStaleResult>(await call('cleanupStale', { days: 1 }));
+      const result = resultOf<CleanupStaleResult>(await call('isolationCleanupStale', { days: 1 }));
       expect(result.days).toBe(1);
       expect(result.projects.find(entry => entry.codebaseId === codebaseId)).toEqual({
         codebaseId,
@@ -128,19 +128,19 @@ export function isolationConformance(host: ConformanceHost): void {
         join(host.home, 'worktrees', 'stale-gone-missing')
       );
 
-      const result = resultOf<CleanupStaleResult>(await call('cleanupStale', { days: 1 }));
+      const result = resultOf<CleanupStaleResult>(await call('isolationCleanupStale', { days: 1 }));
       const kept = result.projects.find(entry => entry.codebaseId === codebaseId);
       expect(kept).toMatchObject({
         repositoryGone: {
           reason: `${join(host.home, 'projects', 'stale-gone')} does not exist; its environments were not checked`,
-          release: { operation: 'cleanupMerged', input: { releaseGone: true } },
+          release: { operation: 'isolationCleanupMerged', input: { releaseGone: true } },
           environments: [{ branchName: 'stale-gone' }],
         },
         ghostsReconciled: 0,
       });
       const listed = resultOf<{
         projects: { codebaseId: string; environments: { id: string }[] }[];
-      }>(await call('environments', {}));
+      }>(await call('isolationList', {}));
       expect(
         listed.projects.find(entry => entry.codebaseId === codebaseId)?.environments
       ).toMatchObject([{ id: env.id }]);
@@ -154,5 +154,35 @@ export function isolationConformance(host: ConformanceHost): void {
         released: true,
       });
     });
+
+    // Forced, so no completion check reads git: each refusal comes before the removal.
+    test.each([
+      { name: 'a branch no environment has', branch: 'complete-absent', code: 'unknown_branch' },
+      { name: 'a branch two projects share', branch: 'complete-shared', code: 'branch_ambiguous' },
+    ])('complete refuses $name', async ({ branch, code }) => {
+      if (code === 'branch_ambiguous') {
+        for (const name of ['complete-first', 'complete-second'])
+          await worktree(await project(name), branch, join(host.home, 'worktrees', name));
+      }
+      const outcome = await call('isolationComplete', { branch, force: true });
+      expect(outcome.ok ? undefined : outcome.refusal.code).toBe(code);
+    });
+
+    // A present checkout with no creation proof is not Archon's to remove; force keeps it too.
+    test('complete refuses a worktree whose ownership cannot be proved, and keeps it', async () => {
+      const env = await liveWorktree(await project('complete-unproven'), 'complete-unproven');
+      const outcome = await call('isolationComplete', { branch: 'complete-unproven', force: true });
+      expect(outcome.ok ? undefined : outcome.refusal.code).toBe('not_removable');
+      const { getById } = await import('../db/isolation-environments');
+      expect((await getById(env.id))?.status).toBe('active');
+    });
+
+    test.each([{}, { branch: '' }, { branch: 'b', force: false }])(
+      'complete refuses %j as input_invalid',
+      async input => {
+        const outcome = await call('isolationComplete', input);
+        expect(outcome.ok ? undefined : outcome.refusal.code).toBe('input_invalid');
+      }
+    );
   });
 }

@@ -1,3 +1,4 @@
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -123,6 +124,7 @@ test(
       new ConversationLockManager(),
       new Map(),
       [],
+      unusedOperatorDeps,
       { routes, inlinePlatforms: new Set() }
     );
     const [route, missing] = host.attentionDestinations;
@@ -263,6 +265,7 @@ test('a route whose plugin lacks the capability is misconfigured and activation 
     new ConversationLockManager(),
     new Map(),
     [],
+    unusedOperatorDeps,
     { routes: routes.slice(0, 1), inlinePlatforms: new Set() }
   );
   const [route] = attentionDestinations;
@@ -289,6 +292,7 @@ test.each([
       new ConversationLockManager(),
       new Map(),
       [],
+      unusedOperatorDeps,
       { routes: routes.slice(0, 1), inlinePlatforms: new Set() }
     );
     const [route] = host.attentionDestinations;

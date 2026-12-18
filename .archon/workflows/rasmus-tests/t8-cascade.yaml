@@ -6,7 +6,7 @@ description: |
   Pass condition: abandoning the parent leaves every non-terminal child `cancelled`,
   not orphaned `running`. Nothing here spends a model call.
 
-  Usage: archon workflow run t8-cascade "" --detach   # then: archon workflow abandon --run <id>
+  Usage: archon workflow run --workflow t8-cascade --project <project> --message "" --no-follow   # then: archon workflow abandon --run <id>
 mutates_checkout: false
 
 nodes:

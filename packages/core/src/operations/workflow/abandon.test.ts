@@ -1326,6 +1326,7 @@ describe('abandon owned worktrees', () => {
         const run = runs.get(parent.id);
         if (!run) throw new Error('Missing run');
         run.started_at = new Date(Date.now() - 10 * 86_400_000);
+        run.completed_at = run.started_at;
         return { result: undefined, changes: { runs: [{ run }] } };
       });
       expect((await fileStore.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([

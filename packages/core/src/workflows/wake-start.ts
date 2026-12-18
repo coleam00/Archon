@@ -49,9 +49,7 @@ export const wakeStart: WakeStart = (wake, { runId, run, item }) => {
  * source): that run's declaration is what its inputs were resolved against, whatever
  * branch the project or the item's landing branch has moved to since.
  */
-export function createWakeMapping(
-  deps: Pick<BindingDefinitionsDeps, 'loadConfig' | 'providers'>
-): WakeMapping {
+export function createWakeMapping(deps: Pick<BindingDefinitionsDeps, 'loadConfig'>): WakeMapping {
   return {
     start: wakeStart,
     inputProblems: async ({ launch, wake }, waiting) => {
@@ -70,7 +68,6 @@ export function createWakeMapping(
       const discovered = await discoverWorkflowsWithConfig(
         launch.cwd,
         deps.loadConfig,
-        deps.providers,
         capturedSourceRoots(capture.anchor)
       );
       const waitingWorkflow = discovered.workflows.find(

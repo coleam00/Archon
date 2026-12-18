@@ -1,27 +1,12 @@
 // @archon-test-isolated
-import type * as WorkflowRunSource from '@archon/workflows/run-source';
-import { testRunOwnerLease } from '@archon/workflows/store-conformance';
+import { unusedOperatorDeps } from '../test/operator-deps';
+import { startOperatorDeps, type StartAnswer } from '../test/start-operator-deps';
 import type { RunActor } from '../operations/run-authorization';
 import type { ProviderRegistry } from '@archon/provider-contract';
-mock.module('../workflows/branch-launch-source', () => ({
-  withBranchLaunchSource: async (
-    _repo: string,
-    _branch: string,
-    prepare: (path: string) => Promise<unknown>
-  ) => prepare('/adopted/snapshot'),
-}));
-import * as git from '@archon/git';
-import { mock, describe, test, expect, beforeEach, spyOn } from 'bun:test';
-import { mkdtemp, realpath, writeFile } from 'fs/promises';
-import { removeTempTree } from '@archon/paths/test-utils';
-import { tmpdir } from 'os';
-import { join, resolve } from 'path';
+import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { MockPlatformAdapter } from '../test/mocks/platform';
 import { createMockLogger } from '../test/mocks/logger';
-import {
-  makeTestResolvedWorkflow,
-  withObservableCapturedSource,
-} from '@archon/workflows/test-utils';
+import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { Conversation, Codebase, Session } from '../types';
 import { ConversationNotFoundError } from '../types';
 import type { IAgentProvider, ProviderCapabilities } from '@archon/providers/types';
@@ -31,12 +16,8 @@ import type * as ConversationDb from '../db/conversations';
 import type * as SessionDb from '../db/sessions';
 import type * as ConfigLoader from '../config/config-loader';
 import type * as WorkflowDiscovery from '@archon/workflows/workflow-discovery';
-import type * as WorkflowExecutor from '@archon/workflows/executor';
 import type * as WorkflowRouter from '@archon/workflows/router';
-import { quoteCommandArg } from '../utils/command-args';
 import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
-import type * as IsolationResolver from './dispatch/isolation-resolver';
-import type * as RunLiveOwnerModule from '../services/run-live-owner';
 import type * as PromptBuilder from './prompt-builder';
 import type * as TitleGenerator from '../services/title-generator';
 import type * as WorkflowDb from '../db/workflows';
@@ -46,20 +27,7 @@ import type * as WorkflowDb from '../db/workflows';
 const operator: RunActor = { kind: 'operator' };
 
 const mockLogger = createMockLogger();
-// Stands in for the real shared canonicalizer. Tests build their expected
-// `default_cwd` by calling THIS function, so the expectation can never drift
-// from what the product resolved, on any platform.
-async function canonicalizeForTest(p: string): Promise<string> {
-  const absolute = resolve(p);
-  return await realpath(absolute).catch(() => absolute);
-}
 const { getProjectStoragePaths, resolveProjectStorageKey } = await import('@archon/paths');
-const mockCanonicalPath = mock(canonicalizeForTest);
-const realCanonicalPath = await import('@archon/paths/canonical-path');
-mock.module('@archon/paths/canonical-path', () => ({
-  ...realCanonicalPath,
-  canonicalPath: mockCanonicalPath,
-}));
 mock.module('@archon/paths', () => ({
   getProjectStoragePaths,
   resolveProjectStorageKey,
@@ -105,8 +73,6 @@ mock.module('../db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
-  // A thread start reads its binding again when it resolves the run's checkout.
-  getConversationCheckoutFor: () => mockGetOrCreateConversation('', ''),
   updateConversation: mockUpdateConversation,
   selectConversationProject: mock(() => Promise.resolve()),
   touchConversation: mockTouchConversation,
@@ -128,9 +94,6 @@ const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
     updated_at: new Date(),
   })
 );
-const mockRepairCodebaseRegistration = mock<typeof CodebaseDb.repairCodebaseRegistration>(() =>
-  Promise.resolve()
-);
 const mockUpdateCodebase = mock<typeof CodebaseDb.updateCodebase>(() => Promise.resolve());
 
 const mockFindCodebaseByDefaultCwd = mock(async (_cwd: string): Promise<Codebase | null> => null);
@@ -146,42 +109,7 @@ mock.module('../db/codebases', () => ({
     })),
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
-  repairCodebaseRegistration: mockRepairCodebaseRegistration,
   findCodebaseByDefaultCwd: (cwd: string) => mockFindCodebaseByDefaultCwd(cwd),
-}));
-
-// Registration itself is covered in ../handlers; these tests cover how chat routes to it.
-const registered = (path: string, name = 'my-app') => ({
-  codebaseId: 'new-id',
-  name,
-  repositoryUrl: null,
-  defaultCwd: path,
-  defaultBranch: null,
-  commandCount: 0,
-  alreadyExisted: false,
-});
-const mockRegisterFolder = mock(async (path: string, name?: string) => registered(path, name));
-const mockRegisterRepository = mock(async (path: string, options: { name?: string } = {}) =>
-  registered(path, options.name)
-);
-mock.module('../handlers/sql-registration', () => ({
-  registerFolder: mockRegisterFolder,
-  registerRepository: mockRegisterRepository,
-}));
-// Chat registers through the one local-path rule, which calls these two.
-const realClone = await import('../handlers/clone');
-mock.module('../handlers/clone', () => ({
-  ...realClone,
-  registerFolder: (_codebases: unknown, path: string, name?: string) =>
-    mockRegisterFolder(path, name),
-  registerRepository: (_codebases: unknown, path: string, options?: { name?: string }) =>
-    mockRegisterRepository(path, options),
-}));
-// No project holds these tests' checkouts through Git; ../db tests prove that lookup.
-const realResolver = await import('../services/codebase-checkout-resolver');
-mock.module('../services/codebase-checkout-resolver', () => ({
-  ...realResolver,
-  findRegisteredCheckout: async () => null,
 }));
 
 const mockGetActiveSession = mock<typeof SessionDb.getActiveSession>(() => Promise.resolve(null));
@@ -331,9 +259,6 @@ mock.module('@archon/providers', () => ({
 const mockDiscoverWorkflows = mock<typeof WorkflowDiscovery.discoverWorkflowsWithConfig>(() =>
   Promise.resolve({ workflows: [], errors: [] })
 );
-const mockExecuteWorkflow = mock<typeof WorkflowExecutor.executeWorkflow>(() =>
-  Promise.resolve({ success: true, workflowRunId: 'run-1' })
-);
 const mockResolveWorkflowName = mock<typeof WorkflowRouter.resolveWorkflowName>((name, workflows) =>
   workflows.find(w => w.name === name)
 );
@@ -419,51 +344,6 @@ mock.module('../utils/workflow-source-root', () => ({
   resolveWorkflowSourceRoot: mockResolveWorkflowSourceRoot,
 }));
 
-// Orchestrator (isolation & dispatch) mocks
-const mockValidateAndResolveIsolation = mock<typeof IsolationResolver.validateAndResolveIsolation>(
-  () =>
-    Promise.resolve({
-      status: 'existing',
-      cwd: '/workspace/project',
-      env: {
-        id: 'env-1',
-        codebase_id: 'codebase-789',
-        workflow_type: 'task',
-        workflow_id: 'task-1',
-        provider: 'worktree',
-        working_path: '/workspace/project',
-        branch_name: 'task-1',
-        status: 'active',
-        created_at: new Date(),
-        created_by_platform: 'test',
-        created_by_user_id: null,
-        metadata: {},
-      },
-    })
-);
-
-mock.module('./dispatch/isolation-resolver', () => ({
-  ensureIsolationConfigured: mock(() => undefined),
-  validateAndResolveIsolation: mockValidateAndResolveIsolation,
-}));
-
-// The real live owner opens a socket and a lock file keyed by the run id, and every dispatch
-// here shares 'prepared-run-id'. On Windows that socket is a machine-global named pipe.
-const mockRunLiveOwner = (runId: string): RunLiveOwnerModule.RunLiveOwner => ({
-  lease: testRunOwnerLease(runId),
-  close: () => Promise.resolve(),
-  isStopRequested: () => false,
-  registerTerminationPreparation: () => () => undefined,
-});
-const realRunLiveOwner = { ...(await import('../services/run-live-owner')) };
-mock.module('../services/run-live-owner', () => ({
-  ...realRunLiveOwner,
-  startRunLiveOwner: mock((runId: string) => Promise.resolve(mockRunLiveOwner(runId))),
-  withRunLiveOwner: mock<typeof RunLiveOwnerModule.withRunLiveOwner>(
-    async (runId, _options, body) => body(mockRunLiveOwner(runId))
-  ),
-}));
-
 // Prompt builder mock
 const mockBuildOrchestratorPrompt = mock<typeof PromptBuilder.buildOrchestratorPrompt>(
   () => 'You are the orchestrator agent.'
@@ -489,80 +369,6 @@ mock.module('../utils/error-formatter', () => ({
 mock.module('@archon/workflows/workflow-discovery', () => ({
   discoverWorkflowsWithConfig: mockDiscoverWorkflows,
 }));
-const capturedSourceOwnerCalls: string[] = [];
-
-mock.module('@archon/workflows/executor', () => ({
-  executeWorkflow: mockExecuteWorkflow,
-}));
-mock.module('@archon/workflows/run-resume', () => ({
-  hydrateResumableRun: mock(() => Promise.resolve(null)),
-}));
-mock.module('@archon/workflows/run-source', () => ({
-  finalizeWorkflowSource: mock(
-    async (_deps: unknown, source: WorkflowRunSource.PreparedWorkflowSource) => source
-  ),
-  preparedWorkflowSourceRecord: (source: WorkflowRunSource.PreparedWorkflowSource) => ({
-    version: 1,
-    root: source.anchor.root,
-    origin: source.origin,
-    captured_at: source.manifest.captured_at,
-    digest: source.manifest.digest,
-    source_config: source.anchor.config,
-    file_count: source.manifest.file_count,
-    byte_count: source.manifest.byte_count,
-  }),
-  // Bun merges module mocks: stub each capture export to avoid real I/O.
-  prepareWorkflowSource: mock(() =>
-    Promise.resolve({
-      runId: 'prepared-run-id',
-      origin: '/origin',
-      manifest: {
-        version: 1,
-        engine_version: 'test',
-        origin: '/origin',
-        captured_at: '2026-08-21T00:00:00.000Z',
-        digest: 'test-digest',
-        file_count: 0,
-        byte_count: 0,
-        scopes: [],
-        source_config: {
-          load_default_workflows: true,
-          load_default_commands: true,
-        },
-      },
-      anchor: {
-        root: '/capture',
-        digest: 'test-digest',
-        config: {
-          load_default_workflows: true,
-          load_default_commands: true,
-        },
-      },
-      roots: {
-        project: '/capture/project',
-        globalWorkflows: '/capture/global/workflows',
-        globalCommands: '/capture/global/commands',
-        globalScripts: '/capture/global/scripts',
-        bundledWorkflows: '/capture/bundled/workflows',
-        bundledCommands: '/capture/bundled/commands/defaults',
-        kind: 'captured',
-        anchor: {
-          root: '/capture',
-          digest: 'test-digest',
-          config: {
-            load_default_workflows: true,
-            load_default_commands: true,
-          },
-        },
-      },
-    })
-  ),
-  disposeWorkflowSource: mock(() => Promise.resolve()),
-  resolveContinuationWorkflow: mock(() => Promise.resolve(undefined)),
-  withCapturedSource: mock((body: Parameters<typeof withObservableCapturedSource>[1]) =>
-    withObservableCapturedSource(capturedSourceOwnerCalls, body)
-  ),
-}));
 mock.module('@archon/workflows/router', () => ({
   suggestWorkflowNames: mock<typeof WorkflowRouter.suggestWorkflowNames>(() => []),
   resolveWorkflowName: mockResolveWorkflowName,
@@ -577,7 +383,7 @@ mock.module('fs', () => ({
   existsSync: mockExistsSync,
   // token-crypto.ts imports these from node:fs for the auto-provisioned credential
   // key. readFileSync returns a valid 64-hex key so getEncryptionKey() resolves
-  // without any real disk write when the per-user credential path is exercised.
+  // without any real disk write when the stored-credential path is exercised.
   readFileSync: mock(() => 'a'.repeat(64)),
   writeFileSync: mock(() => undefined),
   mkdirSync: mock(() => undefined),
@@ -590,6 +396,14 @@ const mockGenerateAndSetTitle = mock<typeof TitleGenerator.generateAndSetTitle>(
 );
 mock.module('../services/title-generator', () => ({
   generateAndSetTitle: mockGenerateAndSetTitle,
+}));
+// No credential is stored: every chat turn and title runs on the provider's own login.
+// chat-request.test.ts covers delivery of a chosen credential.
+const credentialSelection = await import('../credentials/selection');
+mock.module('../credentials/selection', () => ({
+  ...credentialSelection,
+  projectKeyOfCodebase: mock(async () => null),
+  selectCredential: mock(async (vendor: string) => ({ state: 'native' as const, vendor })),
 }));
 
 // Workflow DB mock — dispatchOrchestratorWorkflow now consults listResumableRunsByParentConversation
@@ -693,8 +507,6 @@ function clearAllMocks(): void {
   mockGetCodebase.mockClear();
   mockListCodebases.mockClear();
   mockCreateCodebase.mockClear();
-  mockRegisterFolder.mockClear();
-  mockRegisterRepository.mockClear();
   mockGetActiveSession.mockClear();
   mockCreateSession.mockClear();
   mockUpdateSession.mockClear();
@@ -705,23 +517,18 @@ function clearAllMocks(): void {
   mockGetAgentProvider.mockClear();
   mockGetProviderCapabilities.mockClear();
   mockDiscoverWorkflows.mockClear();
-  mockExecuteWorkflow.mockClear();
   mockResolveWorkflowName.mockClear();
   mockResolveWorkflowSourceRoot.mockClear();
   mockResolveWorkflowSourceRoot.mockImplementation(() => Promise.resolve(undefined));
-  mockValidateAndResolveIsolation.mockClear();
   mockBuildOrchestratorPrompt.mockClear();
   mockBuildProjectScopedPrompt.mockClear();
   mockBuildOrchestratorSystemAppend.mockClear();
   mockLoadConfig.mockClear();
   mockExistsSync.mockClear();
   mockUpdateCodebase.mockClear();
-  mockRepairCodebaseRegistration.mockClear();
   // Reset, not clear: a `mockImplementationOnce` that its test never reached
   // (because the handler returned early) would otherwise be consumed by the
   // next test and report a second, misleading failure.
-  mockCanonicalPath.mockReset();
-  mockCanonicalPath.mockImplementation(canonicalizeForTest);
   mockGenerateAndSetTitle.mockClear();
   mockClient.sendQuery.mockClear();
   mockClient.getType.mockClear();
@@ -757,7 +564,10 @@ describe('orchestrator-agent handleMessage', () => {
         success: true,
       });
 
-      await handleMessage(platform, 'chat-456', '/status', { actor: operator });
+      await handleMessage(platform, 'chat-456', '/status', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockHandleCommand).toHaveBeenCalled();
       expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', 'Status info');
@@ -772,26 +582,63 @@ describe('orchestrator-agent handleMessage', () => {
       mockGetOrCreateConversation.mockResolvedValue(mockConversationWithProject);
       mockGetCodebase.mockResolvedValue(mockCodebase);
       mockHandleCommand.mockResolvedValue({
-        success: true,
-        message: 'Starting workflow: `test-workflow`',
         workflow: { kind: 'start', definition: workflowDefinition, args: 'payload' },
       });
 
-      const detached: Promise<void>[] = [];
+      const start = startOperatorDeps(mockCodebase, mockConversationWithProject);
       await handleMessage(platform, 'chat-456', '/workflow run test-workflow payload', {
+        operatorDeps: start.deps,
         actor: operator,
-        onRunDetached: ({ settled }) => {
-          detached.push(settled);
-        },
       });
-      await Promise.all(detached);
 
-      expect(platform.sendMessage).toHaveBeenCalledWith(
-        'chat-456',
-        'Starting workflow: `test-workflow`'
-      );
       expect(mockDiscoverWorkflows).not.toHaveBeenCalled();
-      expect(mockExecuteWorkflow).toHaveBeenCalled();
+      expect(start.written[0]?.bindings[0]?.launch.workflowName).toBe('test-workflow');
+    });
+
+    // #7908: the table's answer is the first and only status line a chat start gets.
+    describe('/workflow run says only what the table answered', () => {
+      async function runInChat(answer?: StartAnswer): Promise<{
+        onRunStarted: ReturnType<typeof mock>;
+        runId: string;
+      }> {
+        mockGetOrCreateConversation.mockResolvedValue(mockConversationWithProject);
+        mockGetCodebase.mockResolvedValue(mockCodebase);
+        mockHandleCommand.mockResolvedValue({
+          workflow: {
+            kind: 'start',
+            definition: makeTestResolvedWorkflow({ name: 'test-workflow' }),
+            args: '',
+          },
+        });
+        const start = startOperatorDeps(mockCodebase, mockConversationWithProject, answer);
+        const onRunStarted = mock(() => undefined);
+        await handleMessage(platform, 'chat-456', '/workflow run test-workflow', {
+          operatorDeps: start.deps,
+          actor: operator,
+          onRunStarted,
+        });
+        return { onRunStarted, runId: start.runId };
+      }
+
+      test('a refused start shows only the refusal', async () => {
+        const { onRunStarted } = await runInChat({
+          status: 'refused',
+          refusal: { reason: 'checkout_busy' },
+        });
+
+        expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+        const text = String(platform.sendMessage.mock.calls[0]?.[1]);
+        expect(text.startsWith('The start of **test-workflow** was refused')).toBe(true);
+        expect(onRunStarted).not.toHaveBeenCalled();
+      });
+
+      test('an admitted start sends nothing itself and hands the run to the host to announce', async () => {
+        const { onRunStarted, runId } = await runInChat();
+
+        expect(platform.sendMessage).not.toHaveBeenCalled();
+        expect(onRunStarted).toHaveBeenCalledTimes(1);
+        expect(onRunStarted.mock.calls[0]?.[0]).toMatchObject({ runId });
+      });
     });
 
     test('routes every in-conversation chat command to the command handler, not the agent', async () => {
@@ -801,7 +648,10 @@ describe('orchestrator-agent handleMessage', () => {
 
       for (const { name } of commands) {
         mockHandleCommand.mockClear();
-        await handleMessage(platform, 'chat-456', `/${name}`, { actor: operator });
+        await handleMessage(platform, 'chat-456', `/${name}`, {
+          operatorDeps: unusedOperatorDeps,
+          actor: operator,
+        });
         expect(mockHandleCommand).toHaveBeenCalledWith(
           expect.anything(),
           `/${name}`,
@@ -813,7 +663,10 @@ describe('orchestrator-agent handleMessage', () => {
     });
 
     test('runs /detach-project before any conversation row is created', async () => {
-      await handleMessage(platform, 'chat-456', '/detach-project "my-app"', { actor: operator });
+      await handleMessage(platform, 'chat-456', '/detach-project "my-app"', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
       expect(mockHandleCommand).not.toHaveBeenCalled();
@@ -828,7 +681,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', '/unknown-command', { actor: operator });
+      await handleMessage(platform, 'chat-456', '/unknown-command', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockHandleCommand).not.toHaveBeenCalled();
       // Should go through AI path
@@ -844,7 +700,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockTouchConversation).toHaveBeenCalledWith('conv-123');
     });
@@ -859,7 +718,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockTransitionSession).toHaveBeenCalledWith('conv-123', 'first-message', {
         ai_assistant_type: 'claude',
@@ -872,7 +734,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'new-ai-session' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockTransitionSession).not.toHaveBeenCalled();
       // Should pass existing assistant_session_id to AI provider
@@ -890,7 +755,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'new-ai-session-456' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockUpdateSession).toHaveBeenCalledWith('session-abc', 'new-ai-session-456');
     });
@@ -909,7 +777,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockClient.sendQuery).toHaveBeenCalledWith(
         expect.any(String),
@@ -945,7 +816,10 @@ describe('orchestrator-agent handleMessage', () => {
       } satisfies IAgentProvider;
       mockGetAgentProvider.mockReturnValueOnce(codexClient);
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       // Should pass codex assistantConfig, not claude's
       const callArgs = codexClient.sendQuery.mock.calls[0];
@@ -968,7 +842,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockGetAgentProvider).toHaveBeenCalledWith('codex');
       expect(mockClient.sendQuery).toHaveBeenCalledWith(
@@ -1007,7 +884,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'help', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'help', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', 'First chunk');
       expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', 'Second chunk');
@@ -1025,7 +905,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'list files', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'list files', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       // The formatter mock uppercases whatever it receives as the tool name: the title must
       // not reach that argument, or the command shows up uppercased in chat.
@@ -1052,7 +935,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'help', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'help', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       // Batch mode should send ONE combined message
       expect(platform.sendMessage).toHaveBeenCalledTimes(1);
@@ -1073,7 +959,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'run tests', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'run tests', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(platform.sendMessage).toHaveBeenCalledTimes(1);
       expect(platform.sendMessage.mock.calls[0][1]).toBe('🔍 Findings\n\nClean summary here');
@@ -1084,7 +973,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(platform.sendMessage).not.toHaveBeenCalled();
     });
@@ -1108,12 +1000,15 @@ describe('orchestrator-agent handleMessage', () => {
       );
 
       const seenRoots: (string | undefined)[] = [];
-      mockDiscoverWorkflows.mockImplementation(async (cwd, _loadConfig, _providers, roots) => {
+      mockDiscoverWorkflows.mockImplementation(async (cwd, _loadConfig, roots) => {
         if (cwd === '/workspace/project') seenRoots.push(roots?.project ?? undefined);
         return { workflows: [], errors: [] };
       });
 
-      await handleMessage(platform, 'chat-456', 'help', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'help', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockResolveWorkflowSourceRoot).toHaveBeenCalledWith('/workspace/project');
       // Discovery is pointed at the canonical repo's source, not the worktree's.
@@ -1128,7 +1023,10 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       // Should not throw
-      await handleMessage(platform, 'chat-456', 'help me', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'help me', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       // AI should still be called, just without workflows
       expect(mockClient.sendQuery).toHaveBeenCalled();
@@ -1141,7 +1039,10 @@ describe('orchestrator-agent handleMessage', () => {
     test('sends classified error message on failure', async () => {
       mockGetOrCreateConversation.mockRejectedValue(new Error('Database error'));
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', '⚠️ Error: Database error');
     });
@@ -1151,7 +1052,10 @@ describe('orchestrator-agent handleMessage', () => {
       platform.sendMessage.mockRejectedValueOnce(new Error('Send failed'));
 
       // Should not throw
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockLogger.error).toHaveBeenCalled();
     });
@@ -1205,6 +1109,7 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       await handleMessage(platform, 'thread-123', 'hello', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         parentConversationId: 'channel-456',
       });
@@ -1229,6 +1134,7 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       await handleMessage(platform, 'thread-123', 'hello', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         parentConversationId: 'channel-456',
       });
@@ -1244,6 +1150,7 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       await handleMessage(platform, 'thread-123', 'hello', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         parentConversationId: 'channel-456',
       });
@@ -1261,300 +1168,13 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       await handleMessage(platform, 'thread-123', 'hello', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         parentConversationId: 'channel-456',
       });
 
       expect(mockLogger.warn).toHaveBeenCalled();
       expect(mockClient.sendQuery).toHaveBeenCalled();
-    });
-  });
-
-  // ─── Project Registration ──────────────────────────────────────────────
-
-  describe('project registration', () => {
-    // A repair over a missing gitdir is also proven on SQLite in db/codebase-paths.integration.test.ts.
-    for (const [failure, repair] of [
-      ['invalid gitfile', true],
-      ['missing gitdir', false],
-      ['not a git repository-bad-config', false],
-    ] as const) {
-      test(`/register-project refuses ${failure} during ${repair ? 'repair' : 'creation'}`, async () => {
-        const projectPath = await mkdtemp(join(tmpdir(), `archon-${failure}-`));
-        try {
-          if (failure.endsWith('bad-config')) {
-            const init = Bun.spawn(['git', '-C', projectPath, 'init'], {
-              stdout: 'ignore',
-              stderr: 'pipe',
-            });
-            expect(await init.exited).toBe(0);
-            await writeFile(join(projectPath, '.git', 'config'), 'invalid config line\n');
-          } else {
-            await writeFile(
-              join(projectPath, '.git'),
-              failure === 'missing gitdir'
-                ? `gitdir: ${join(projectPath, 'missing')}\n`
-                : 'invalid gitfile\n'
-            );
-          }
-          mockExistsSync.mockReturnValue(true);
-          mockListCodebases.mockResolvedValue(
-            repair
-              ? [{ ...mockCodebase, name: 'my-app', default_cwd: 'legacy/path', kind: 'folder' }]
-              : []
-          );
-          await handleMessage(platform, 'chat-456', `/register-project my-app ${projectPath}`, {
-            actor: operator,
-          });
-          expect(platform.sendMessage).toHaveBeenCalledWith(
-            'chat-456',
-            expect.stringContaining('Nothing was registered')
-          );
-          expect(mockCreateCodebase).not.toHaveBeenCalled();
-          expect(mockUpdateCodebase).not.toHaveBeenCalled();
-          expect(mockRepairCodebaseRegistration).not.toHaveBeenCalled();
-        } finally {
-          await removeTempTree(projectPath);
-        }
-      });
-    }
-
-    test('/register-project refuses a path that disappears during detection', async () => {
-      const canonicalPath = await canonicalizeForTest('/vanished/path');
-      const repoSpy = spyOn(git, 'findRepoRoot').mockImplementation(async () => {
-        mockExistsSync.mockReturnValue(false);
-        throw new Error('git: cannot change directory');
-      });
-      try {
-        mockExistsSync.mockReturnValue(true);
-        mockListCodebases.mockResolvedValue([]);
-        await handleMessage(platform, 'chat-456', '/register-project my-app /vanished/path', {
-          actor: operator,
-        });
-        expect(platform.sendMessage).toHaveBeenCalledWith(
-          'chat-456',
-          `Could not register project: Path does not exist: ${canonicalPath}`
-        );
-        expect(mockCreateCodebase).not.toHaveBeenCalled();
-        expect(mockUpdateCodebase).not.toHaveBeenCalled();
-        expect(mockRepairCodebaseRegistration).not.toHaveBeenCalled();
-      } finally {
-        repoSpy.mockRestore();
-        mockExistsSync.mockReturnValue(true);
-      }
-    });
-
-    // Git tracing, from the environment or global config, must not turn a plain folder
-    // into a detection failure.
-    const traceCases: { label: string; env: Record<string, string>; trace2?: string }[] = [
-      { label: 'no tracing', env: {} },
-      { label: 'GIT_TRACE', env: { GIT_TRACE: '1' } },
-      { label: 'GIT_TRACE2_EVENT', env: { GIT_TRACE2_EVENT: '1' } },
-      { label: 'global trace2.normalTarget=1', env: {}, trace2: 'normalTarget = 1' },
-      { label: 'global trace2.eventTarget=2', env: {}, trace2: 'eventTarget = 2' },
-    ];
-    for (const { label, env, trace2 } of traceCases) {
-      test(`/register-project refuses a real non-git dir without --folder with ${label}`, async () => {
-        const projectPath = await mkdtemp(join(tmpdir(), 'archon-register-folder-'));
-        const canonicalPath = await mockCanonicalPath(projectPath);
-        const caseEnv = { ...env };
-        if (trace2) {
-          caseEnv.GIT_CONFIG_GLOBAL = join(projectPath, 'gitconfig');
-          await writeFile(caseEnv.GIT_CONFIG_GLOBAL, `[trace2]\n${trace2}\n`);
-        }
-        const previous = Object.keys(caseEnv).map(key => [key, process.env[key]] as const);
-        Object.assign(process.env, caseEnv);
-        try {
-          mockExistsSync.mockReturnValue(true);
-          mockListCodebases.mockResolvedValue([]);
-
-          await handleMessage(platform, 'chat-456', `/register-project my-app ${projectPath}`, {
-            actor: operator,
-          });
-
-          expect(mockRegisterFolder).not.toHaveBeenCalled();
-          expect(mockRegisterRepository).not.toHaveBeenCalled();
-          expect(platform.sendMessage).toHaveBeenCalledWith(
-            'chat-456',
-            `Not a git repository: ${canonicalPath}\nTo register it as a folder project, run /register-project --folder "my-app" ${quoteCommandArg(canonicalPath)}`
-          );
-        } finally {
-          for (const [key, value] of previous) {
-            if (value === undefined) delete process.env[key];
-            else process.env[key] = value;
-          }
-          await removeTempTree(projectPath);
-        }
-      });
-    }
-
-    test('/register-project persists the git root under the requested name', async () => {
-      const root = await canonicalizeForTest('/work/app');
-      const repoSpy = spyOn(git, 'findRepoRoot').mockResolvedValue(git.toRepoPath(root));
-      try {
-        mockExistsSync.mockReturnValue(true);
-        mockListCodebases.mockResolvedValue([]);
-        await handleMessage(platform, 'chat-456', '/register-project my-app /work/app/pkg', {
-          actor: operator,
-        });
-        expect(mockRegisterRepository).toHaveBeenCalledWith(root, { name: 'my-app' });
-        expect(mockRegisterFolder).not.toHaveBeenCalled();
-      } finally {
-        repoSpy.mockRestore();
-      }
-    });
-
-    test('/register-project repairs a legacy row from a subdirectory to the git root', async () => {
-      const root = await canonicalizeForTest('/work/app');
-      const repoSpy = spyOn(git, 'findRepoRoot').mockResolvedValue(git.toRepoPath(root));
-      try {
-        mockExistsSync.mockReturnValue(true);
-        mockListCodebases.mockResolvedValue([
-          { ...mockCodebase, name: 'my-app', default_cwd: 'legacy/path', kind: 'repo' },
-        ]);
-        await handleMessage(platform, 'chat-456', '/register-project my-app /work/app/pkg', {
-          actor: operator,
-        });
-        expect(mockRepairCodebaseRegistration).toHaveBeenCalledWith(mockCodebase.id, {
-          default_cwd: root,
-          kind: 'repo',
-        });
-        expect(mockCreateCodebase).not.toHaveBeenCalled();
-      } finally {
-        repoSpy.mockRestore();
-      }
-    });
-
-    test('/register-project answers a registered path whose directory is gone', async () => {
-      mockExistsSync.mockReturnValue(false);
-      mockListCodebases.mockResolvedValue([]);
-      const gone = await canonicalizeForTest('/gone/app');
-      mockFindCodebaseByDefaultCwd.mockResolvedValueOnce({
-        ...mockCodebase,
-        name: 'my-app',
-        default_cwd: gone,
-      });
-      try {
-        await handleMessage(platform, 'chat-456', '/register-project my-app /gone/app', {
-          actor: operator,
-        });
-        expect(platform.sendMessage).toHaveBeenCalledWith(
-          'chat-456',
-          expect.stringContaining('is already registered')
-        );
-        expect(mockRegisterRepository).not.toHaveBeenCalled();
-      } finally {
-        mockExistsSync.mockReturnValue(true);
-      }
-    });
-
-    test('/register-project rejects non-existent path', async () => {
-      mockExistsSync.mockReturnValue(false);
-
-      await handleMessage(platform, 'chat-456', '/register-project my-app /nonexistent/path', {
-        actor: operator,
-      });
-
-      expect(platform.sendMessage).toHaveBeenCalledWith(
-        'chat-456',
-        expect.stringContaining('Path does not exist')
-      );
-      expect(mockCreateCodebase).not.toHaveBeenCalled();
-    });
-
-    test('/register-project shows usage for missing args', async () => {
-      await handleMessage(platform, 'chat-456', '/register-project', { actor: operator });
-
-      expect(platform.sendMessage).toHaveBeenCalledWith(
-        'chat-456',
-        expect.stringContaining('Usage')
-      );
-    });
-
-    // ── default_cwd canonicalization seam (#2927) ────────────────────────
-    // Both chat writers must store the SHARED canonicalizer's output, not a
-    // path they resolved themselves. These make the canonicalizer answer a
-    // different real directory than the one passed in, which no second
-    // realpath call could ever produce — so a writer that goes its own way
-    // fails here on every platform, not only on the Windows short paths that
-    // exposed the split.
-    test('/register-project stores exactly the shared canonicalizer output', async () => {
-      const suppliedPath = await mkdtemp(join(tmpdir(), 'archon-register-supplied-'));
-      const canonicalPath = await realpath(
-        await mkdtemp(join(tmpdir(), 'archon-register-canonical-'))
-      );
-      mockCanonicalPath.mockImplementationOnce(() => Promise.resolve(canonicalPath));
-      try {
-        mockExistsSync.mockReturnValue(true);
-        mockListCodebases.mockResolvedValue([]);
-
-        await handleMessage(
-          platform,
-          'chat-456',
-          `/register-project --folder my-app ${suppliedPath}`,
-          { actor: operator }
-        );
-
-        expect(mockRegisterFolder).toHaveBeenCalledWith(canonicalPath, 'my-app');
-      } finally {
-        await removeTempTree(suppliedPath);
-        await removeTempTree(canonicalPath);
-      }
-    });
-
-    // Chat input gets no shell expansion, so `~/work` arrives literally and only
-    // the canonicalizer can resolve it. Canonicalizing after the existence check
-    // rejected a path that exists — and validated a different string than the one
-    // it would have stored.
-    test('/register-project validates the canonical path, not the raw argument', async () => {
-      const realPath = await realpath(await mkdtemp(join(tmpdir(), 'archon-register-tilde-')));
-      mockCanonicalPath.mockImplementationOnce(() => Promise.resolve(realPath));
-      // Only the canonical path exists; the literal argument does not.
-      mockExistsSync.mockImplementation(p => p.toString() === realPath);
-      try {
-        mockListCodebases.mockResolvedValue([]);
-
-        await handleMessage(
-          platform,
-          'chat-456',
-          '/register-project --folder my-app ~/some-project',
-          {
-            actor: operator,
-          }
-        );
-
-        expect(mockRegisterFolder).toHaveBeenCalledWith(realPath, 'my-app');
-      } finally {
-        mockExistsSync.mockReturnValue(true);
-        await removeTempTree(realPath);
-      }
-    });
-
-    test('/update-project stores exactly the shared canonicalizer output', async () => {
-      const suppliedPath = await mkdtemp(join(tmpdir(), 'archon-update-supplied-'));
-      const canonicalPath = await mkdtemp(join(tmpdir(), 'archon-update-canonical-'));
-      mockCanonicalPath.mockImplementationOnce(() => Promise.resolve(canonicalPath));
-      try {
-        mockExistsSync.mockReturnValue(true);
-        mockListCodebases.mockResolvedValue([mockCodebase]);
-
-        await handleMessage(
-          platform,
-          'chat-456',
-          `/update-project ${mockCodebase.name} ${suppliedPath}`,
-          { actor: operator }
-        );
-
-        expect(mockUpdateCodebase).toHaveBeenCalledWith(
-          expect.objectContaining({ id: mockCodebase.id, name: mockCodebase.name }),
-          {
-            default_cwd: canonicalPath,
-          }
-        );
-      } finally {
-        await removeTempTree(suppliedPath);
-        await removeTempTree(canonicalPath);
-      }
     });
   });
 
@@ -1568,6 +1188,7 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       await handleMessage(platform, 'chat-456', 'fix this', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         issueContext: 'Issue #42: "Login bug"\nLabels: bug',
       });
@@ -1584,6 +1205,7 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       await handleMessage(platform, 'chat-456', 'continue', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         threadContext: 'Previous: user said hello\nAssistant: Hi there!',
       });
@@ -1602,7 +1224,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'Hello world', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'Hello world', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockGenerateAndSetTitle).toHaveBeenCalledTimes(1);
       expect(mockGenerateAndSetTitle).toHaveBeenCalledWith(
@@ -1625,7 +1250,10 @@ describe('orchestrator-agent handleMessage', () => {
         success: true,
       });
 
-      await handleMessage(platform, 'chat-456', '/status', { actor: operator });
+      await handleMessage(platform, 'chat-456', '/status', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
     });
@@ -1640,7 +1268,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'Hello world', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'Hello world', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
     });

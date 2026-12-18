@@ -122,7 +122,6 @@ function source(world: World = {}): ItemWindowSource {
             },
             summary: null,
             ...(failed ? { failed: { error: null } } : {}),
-            checkout: null,
           };
         }),
     store: {
@@ -152,6 +151,7 @@ function source(world: World = {}): ItemWindowSource {
           );
         return { item, runs, descendantIds: [] };
       },
+      listAttentionClaims: async () => new Map(),
       listEventsForRuns: async () => new Map(),
       listUsageHistories: async () => new Map(),
       getWorkflowRunsByIds: async () => [],
@@ -347,7 +347,13 @@ describe('reading items over a window', () => {
       const items = keys.map(key => ({ id: `item-${key}`, projectKey: PROJECT, key }));
       const byKey = (key: string): WorkflowItem =>
         items.find(item => item.key === key) as WorkflowItem;
-      const act = { at: '2026-11-01T00:00:00.000Z', via: 'cli', by: null, fromRun: null };
+      const act = {
+        at: '2026-11-01T00:00:00.000Z',
+        via: 'cli',
+        by: null,
+        byProof: null,
+        fromRun: null,
+      };
       const read = source({
         items,
         // Each item's one run ended with an outcome, nothing followed, and the engine
@@ -560,7 +566,13 @@ describe('reading items over a window', () => {
     );
     // Items that are rows of the window and also placed as linked items: k1 is what k0
     // depends on, and k2 is a part of the work order k3.
-    const act = { at: '2026-11-01T00:00:00.000Z', via: 'cli', by: null, fromRun: null } as const;
+    const act = {
+      at: '2026-11-01T00:00:00.000Z',
+      via: 'cli',
+      by: null,
+      byProof: null,
+      fromRun: null,
+    } as const;
     const links: ItemLink[] = [
       { id: 'dep', kind: 'depends_on', from: items[0], to: items[1], ...act, ended: null },
       { id: 'part', kind: 'part_of', from: items[2], to: items[3], ...act, ended: null },

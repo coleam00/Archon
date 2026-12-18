@@ -115,7 +115,7 @@ test('an item with open asks shows its state label and one Needs you link in its
             ...NO_ITEM_ASKS,
             asks: [
               {
-                kind: 'attention',
+                kind: 'ask',
                 ref: 'ask:a1',
                 project: null,
                 item: { id: read.item.id, projectKey: read.item.projectKey, key: read.item.key },

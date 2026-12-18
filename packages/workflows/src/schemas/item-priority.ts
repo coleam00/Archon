@@ -9,7 +9,7 @@ import { workflowItemSchema } from './workflow-run';
 
 /** Where an item's priority comes from. A read is null when the item has none. */
 export const itemPrioritySchema = z.object({
-  /** The item records priority itself (`archon workflow priority`). */
+  /** The item records priority itself (`archon item priority-set`). */
   own: z.boolean(),
   /** The items it is `part_of` (directly or further up) that record priority, by key. */
   inheritedFrom: z.array(workflowItemSchema),

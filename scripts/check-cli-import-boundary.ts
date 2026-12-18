@@ -11,10 +11,21 @@ import { MAINTAINED_PROVIDER_IDS } from '../packages/provider-contract/src/regis
 const repoRoot = join(import.meta.dir, '..');
 /**
  * The operator operations' declarations: plain data the CLI parses, routes and helps from at
- * startup. The one core module CLI startup may load; the operations' implementations load
- * only when one is selected.
+ * startup, joined here from one file per resource under `OPERATOR_DECLARATION_FAMILIES`. With
+ * `OPERATION_NAMES`, the only core modules CLI startup may load; the operations'
+ * implementations load only when one is selected.
  */
 const OPERATOR_DECLARATIONS = 'packages/core/src/operations/operator-declarations.ts';
+const OPERATOR_DECLARATION_FAMILIES = 'packages/core/src/operations/operator-declarations/';
+/** How an operation is named: the declarations derive their names through it, at load. */
+const OPERATION_NAMES = 'packages/core/src/operations/operation-names.ts';
+function isDeclarationModule(input: string | undefined): boolean {
+  return (
+    input === OPERATOR_DECLARATIONS ||
+    input === OPERATION_NAMES ||
+    (input?.startsWith(OPERATOR_DECLARATION_FAMILIES) ?? false)
+  );
+}
 /** The operator table, which joins each declaration to its implementation. */
 const OPERATOR_TABLE = 'packages/core/src/operations/operator-operations.ts';
 const CLI_ENTRY = join(repoRoot, 'packages/cli/src/cli.ts');
@@ -250,7 +261,7 @@ async function assertNoOperationLoads(tableMetafile: BuildMetafile): Promise<voi
       .map(imported => repositoryInput(imported.path))
       .filter(
         (input): input is string =>
-          input !== undefined && input.startsWith('packages/') && input !== OPERATOR_DECLARATIONS
+          input !== undefined && input.startsWith('packages/') && !isDeclarationModule(input)
       ),
   ]);
   const scratch = mkdtempSync(join(tmpdir(), 'archon-cli-module-loads-'));
@@ -283,11 +294,6 @@ async function assertNoOperationLoads(tableMetafile: BuildMetafile): Promise<voi
 const buildDir = mkdtempSync(join(tmpdir(), 'archon-cli-import-graph-'));
 try {
   const metafile = buildImportGraph(CLI_ENTRY, join(buildDir, 'cli'));
-  // Isolate the handoff graph: shared CLI chunks can contain unrelated inputs.
-  const handoffMetafile = buildImportGraph(
-    join(repoRoot, 'packages/core/src/config/run-config-handoff.ts'),
-    join(buildDir, 'handoff')
-  );
   const entry = Object.entries(metafile.outputs).find(([, output]) =>
     output.entryPoint?.replaceAll('\\', '/').endsWith('packages/cli/src/cli.ts')
   )?.[0];
@@ -298,7 +304,7 @@ try {
     .filter(
       (input): input is string =>
         input !== undefined &&
-        input !== OPERATOR_DECLARATIONS &&
+        !isDeclarationModule(input) &&
         (input.startsWith('packages/cli/src/commands/') ||
           input.startsWith('packages/core/src/') ||
           input.startsWith('packages/git/src/') ||
@@ -312,42 +318,15 @@ try {
     join(buildDir, 'declarations')
   );
   assert.deepEqual(
-    Object.keys(declarationsMetafile.inputs).map(repositoryInput),
-    [OPERATOR_DECLARATIONS],
+    Object.keys(declarationsMetafile.inputs).filter(
+      input => !isDeclarationModule(repositoryInput(input))
+    ),
+    [],
     'The operator declarations import code; CLI startup would load it'
   );
   await assertNoOperationLoads(
     buildImportGraph(join(repoRoot, OPERATOR_TABLE), join(buildDir, 'table'))
   );
-  const internalInputs = Object.keys(handoffMetafile.inputs)
-    .map(repositoryInput)
-    .filter((input): input is string => input !== undefined)
-    .sort();
-  assert.deepEqual(internalInputs, [
-    'packages/core/src/config/run-config-handoff.ts',
-    'packages/core/src/utils/token-crypto.ts',
-    'packages/paths/src/archon-paths.ts',
-    'packages/paths/src/bundled-build.ts',
-    'packages/paths/src/canonical-path.ts',
-    'packages/paths/src/credential-redaction.ts',
-    'packages/paths/src/git-remote.ts',
-    'packages/paths/src/home-input-keys.ts',
-    'packages/paths/src/home-paths.ts',
-    'packages/paths/src/log-error-serializer.ts',
-    'packages/paths/src/logger.ts',
-    'packages/paths/src/markdown-discovery.ts',
-    'packages/paths/src/missing-path.ts',
-    'packages/paths/src/project-paths.ts',
-    'packages/paths/src/record.ts',
-    'packages/paths/src/regexp.ts',
-    'packages/paths/src/run-paths.ts',
-    'packages/paths/src/source-root.ts',
-    'packages/paths/src/source-tree-paths.ts',
-    'packages/provider-contract/src/effort.ts',
-    'packages/workflows/src/schemas/effort.ts',
-    'packages/workflows/src/schemas/model-binding.ts',
-    'packages/workflows/src/schemas/run-config.ts',
-  ]);
   const policyMetafile = buildImportGraph(
     join(repoRoot, 'packages/adapters/src/platform-policies.ts'),
     join(buildDir, 'platform-policies')
@@ -388,7 +367,7 @@ try {
       `A workflow command that reads no definition loads workflow discovery, the loader or Ajv: ${entryFile}`
     );
   }
-  console.log('CLI startup, detached handoff and definition-free command import boundaries pass.');
+  console.log('CLI startup and definition-free command import boundaries pass.');
   if (process.env.CI) {
     const cliForbidden = (input: string): boolean =>
       forbiddenBundleInput(input) || maintainedProviderInput(input);

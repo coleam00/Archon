@@ -1,9 +1,9 @@
 /**
- * Signal an event wait by its ref: the implementation of the `wait-signal` declaration in
+ * Signal an event wait by its ref: the implementation of the `waitSignal` declaration in
  * `./operator-declarations`. The ref is the one a run shows wherever it shows its wait
  * (`eventWaitRef`): its run and the wait's occurrence. Signalling records the event and its
- * data on the wait. Continuing the run is the host's work after the write: the CLI does it
- * at once, and otherwise the owner, a server or `workflow wake` does.
+ * data on the wait, and the surface's `continueSignaledWait` then continues the run, or says
+ * who will: the CLI continues it at once, and a server reports that its wake pass will.
  */
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { pausedEventWait, type WorkflowEventWaitContext } from '@archon/workflows/schemas/run-wait';
@@ -20,18 +20,40 @@ import {
 import { readAttentionItem, type AttentionItemDeps } from './attention-items';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';
+import { settledOutcomeSchema } from '../workflows/continuation-outcome';
 import { RunActionForbiddenError, UserLookupFailedError, type RunActor } from './run-authorization';
 import type { WorkflowOperations } from './workflow-operations';
+
+/**
+ * How a signalled run continues. A host that ran the continuation itself reports its settled
+ * outcome. A host that leaves it to a wake pass reports one of two kinds:
+ * - `scheduled`: this host's next wake pass takes the run up, since a signalled wait is due at
+ *   once. It says who continues the run, not that the continuation succeeds: the pass can
+ *   still refuse it, for capacity or a platform it cannot deliver to.
+ * - `not_scheduled`: this host wakes no runs, so the install's waker (`archon serve` without
+ *   `--no-wake`, or `archon workflow wake`) continues it.
+ */
+export const signalContinuationSchema = z.union([
+  ...settledOutcomeSchema.options,
+  z.object({ runId: z.string(), kind: z.literal('scheduled') }),
+  z.object({ runId: z.string(), kind: z.literal('not_scheduled') }),
+]);
+export type SignalContinuation = z.infer<typeof signalContinuationSchema>;
 
 export interface SignalDeps {
   queue: AttentionItemDeps['queue'] & { store: Pick<IWorkflowStore, 'signalWorkflowWait'> };
   operations: Pick<WorkflowOperations, 'assertRunActionAllowed'>;
+  /**
+   * Continue, or say who continues, run `runId` whose wait at `ref` the operation just
+   * signalled. It never throws: the signal stands whatever it reports, so a continuation that
+   * failed is result data, not a refusal.
+   */
+  continueSignaledWait(ref: string, runId: string): Promise<SignalContinuation>;
 }
 
 export const signalEventWaitInputSchema = z.strictObject({
-  ref: z.string().min(1),
-  /** What the wait's node reads as the event's payload. */
-  data: z.unknown().optional(),
+  ref: z.string().min(1).describe('The event wait to signal, by the ref the run shows for it'),
+  data: z.unknown().optional().describe("The event data the wait's node reads as its payload"),
 });
 
 export const signalEventWaitResultSchema = z.object({
@@ -39,6 +61,7 @@ export const signalEventWaitResultSchema = z.object({
   action: z.literal('signal'),
   runId: z.string(),
   event: z.string(),
+  continuation: signalContinuationSchema,
 });
 
 const { refuse } = attentionRefusals;
@@ -78,7 +101,13 @@ async function signalWait(
   if (signaled)
     return {
       ok: true as const,
-      result: { ref, action: 'signal' as const, runId: run.id, event: wait.event },
+      result: {
+        ref,
+        action: 'signal' as const,
+        runId: run.id,
+        event: wait.event,
+        continuation: await deps.continueSignaledWait(ref, run.id),
+      },
     };
   // The store pins the exact wait, so the run changed since the read: say how.
   if ((await deps.queue.store.getWorkflowRun(run.id)) === null)
@@ -114,7 +143,7 @@ function notThisWait(read: AttentionItemRead, current: string | undefined, ref: 
 }
 
 /** Signal the event wait a ref names, with optional data as its payload. */
-const signal = operationOver<SignalDeps>()(operatorDeclarations['wait-signal'], {
+const waitSignal = operationOver<SignalDeps>()(operatorDeclarations.waitSignal, {
   input: signalEventWaitInputSchema,
   result: signalEventWaitResultSchema,
   refusals: {
@@ -129,7 +158,7 @@ const signal = operationOver<SignalDeps>()(operatorDeclarations['wait-signal'], 
     ],
   },
   run: async (deps, input, actor) => {
-    // The read `get` makes, on the one resolver every ref-addressed operation reads through.
+    // The read `attentionGet` makes, on the one resolver every ref-addressed operation reads through.
     // A healthy event wait is not a queue item, so it is read from the run the resolver
     // returns with the ref.
     const read = await readAttentionItem(deps, input.ref);
@@ -143,4 +172,4 @@ const signal = operationOver<SignalDeps>()(operatorDeclarations['wait-signal'], 
 });
 
 /** The event-wait operations; each is an entry on the operator table. */
-export const eventWaitOperationEntries = { 'wait-signal': signal } as const;
+export const eventWaitOperationEntries = { waitSignal } as const;

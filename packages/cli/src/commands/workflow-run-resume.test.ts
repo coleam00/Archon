@@ -12,9 +12,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
-import { workflowRunCommand } from './workflow-run-owned';
+import { executeResumedRun } from './workflow-run-owned';
 
-describe('workflowRunCommand — resume of a prior run', () => {
+describe('executeResumedRun — resume of a prior run', () => {
   let tempRoot: string;
   let priorRun: WorkflowRun;
   let consoleSpy: ReturnType<typeof spyOn>;
@@ -91,8 +91,7 @@ describe('workflowRunCommand — resume of a prior run', () => {
     );
 
     await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'archon-ship', 'go', {
-        resume: true,
+      executeResumedRun(createTestWorkflowHost(), '/repo/root', 'archon-ship', 'go', {
         continuationRun: priorRun,
       })
     ).rejects.toThrow(
@@ -117,12 +116,12 @@ describe('workflowRunCommand — resume of a prior run', () => {
     const accepted = mock((_runId: string) => {});
     try {
       let finished = false;
-      const command = workflowRunCommand(
+      const command = executeResumedRun(
         createTestWorkflowHost(),
         '/repo/root',
         'archon-ship',
         'go',
-        { resume: true, continuationRun: priorRun },
+        { continuationRun: priorRun },
         accepted
       );
       void command.then(() => {
@@ -150,8 +149,7 @@ describe('workflowRunCommand — resume of a prior run', () => {
         workflowRunId: 'run-dead',
       });
 
-      await workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'archon-ship', 'go', {
-        resume: true,
+      await executeResumedRun(createTestWorkflowHost(), '/repo/root', 'archon-ship', 'go', {
         continuationRun: priorRun,
       });
 
@@ -185,8 +183,7 @@ describe('workflowRunCommand — resume of a prior run', () => {
     });
 
     const resume = () =>
-      workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'archon-ship', 'go', {
-        resume: true,
+      executeResumedRun(createTestWorkflowHost(), '/repo/root', 'archon-ship', 'go', {
         continuationRun: priorRun,
       });
 
