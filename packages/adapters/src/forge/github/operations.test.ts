@@ -831,6 +831,153 @@ describe('checks a pull request’s base requires', () => {
     expect(response.result.value.required?.units).toEqual([]);
   });
 
+  const FREE_PRIVATE_REPO = { private: true, owner: { login: 'archon', type: 'User' } };
+  const FREE_USER = { login: 'Archon', plan: { name: 'free' } };
+  const UPGRADE_MESSAGE =
+    'Upgrade to GitHub Pro or make this repository public to enable this feature.';
+  const refused = (message: string, headers?: Record<string, string>) =>
+    Response.json({ message }, { status: 403, headers });
+
+  type FreePlanPolicyOptions = {
+    branch?: unknown;
+    repository?: Response | Record<string, unknown>;
+    user?: Response | Record<string, unknown>;
+    calls?: string[];
+  };
+
+  const freePlanPolicy =
+    (rules: Response, options: FreePlanPolicyOptions = {}) =>
+    async (input: string | URL | Request) => {
+      const url = String(input);
+      const answer = (value: Response | unknown) =>
+        value instanceof Response ? value : json(value);
+      if (url.includes('/pulls/'))
+        return json({ head: { sha: 'head' }, base: { ref: 'release/1' } });
+      if (url.includes('/rules/branches/release%2F1')) {
+        options.calls?.push('rules');
+        return rules;
+      }
+      if (url.endsWith('/branches/release%2F1')) return answer(options.branch ?? {});
+      if (url.endsWith('/repos/archon/test')) {
+        options.calls?.push('repository');
+        return answer(options.repository ?? FREE_PRIVATE_REPO);
+      }
+      if (url.endsWith('/user')) {
+        options.calls?.push('user');
+        return answer(options.user ?? FREE_USER);
+      }
+      if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
+      if (url.includes('/check-runs'))
+        return json({
+          check_runs: [{ id: 7, name: 'build', status: 'completed', conclusion: 'success' }],
+        });
+      if (url.includes('/statuses')) return json([{ id: 9, context: 'Lint', state: 'success' }]);
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+  test('a GitHub Free personal private repository treats a rulesets 403 as no rulesets and keeps classic checks', async () => {
+    const calls: string[] = [];
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: freePlanPolicy(refused('the response message is not read'), {
+        branch: {
+          protection: {
+            required_status_checks: {
+              enforcement_level: 'non_admins',
+              contexts: ['lint', 'e2e'],
+            },
+          },
+        },
+        calls,
+      }),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.requiredUnknownReason).toBeNull();
+    expect(
+      response.result.value.required?.units.map(unit => [
+        unit.unit.kind,
+        unit.unit.name,
+        unit.nativeState,
+      ])
+    ).toEqual([
+      ['commit_status', 'Lint', 'success'],
+      ['check', 'e2e', 'expected'],
+    ]);
+    expect(calls).toEqual(['rules', 'repository', 'user']);
+  });
+
+  test('a GitHub Free personal private repository with no classic checks has a known empty required set', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: freePlanPolicy(refused(UPGRADE_MESSAGE)),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.requiredUnknownReason).toBeNull();
+    expect(response.result.value.required).toEqual({
+      units: [],
+      summary: {
+        state: 'none',
+        counts: { total: 0, green: 0, red: 0, pending: 0, gated: 0, unknown: 0 },
+      },
+    });
+  });
+
+  test.each([
+    [
+      'a public repository',
+      { repository: { private: false, owner: { login: 'archon', type: 'User' } } },
+    ],
+    [
+      'an organization repository',
+      { repository: { private: true, owner: { login: 'archon', type: 'Organization' } } },
+    ],
+    ['another signed-in user', { user: { login: 'someone-else', plan: { name: 'free' } } }],
+    ['a paid plan', { user: { login: 'archon', plan: { name: 'team' } } }],
+    ['a repository probe failure', { repository: json({ message: 'outage' }, 500) }],
+    ['a user probe failure', { user: json({ message: 'forbidden' }, 403) }],
+  ] as [string, FreePlanPolicyOptions][])(
+    'a rulesets 403 on %s stays unknown even with the upgrade message',
+    async (_name, options) => {
+      const response = await handleGithubOperation(checksRequest, {
+        token: 'token',
+        fetch: freePlanPolicy(refused(UPGRADE_MESSAGE), options),
+      });
+      if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+      expect(response.result.value.required).toBeNull();
+      expect(response.result.value.requiredUnknownReason).toContain('HTTP 403');
+    }
+  );
+
+  test.each([
+    ['exhausted quota', { 'x-ratelimit-remaining': '0' }],
+    ['retry-after', { 'retry-after': '60' }],
+  ] as [string, Record<string, string>][])(
+    'a rate-limited rulesets 403 (%s) stays unknown and is not probed for a plan',
+    async (_name, headers) => {
+      const calls: string[] = [];
+      const response = await handleGithubOperation(checksRequest, {
+        token: 'token',
+        fetch: freePlanPolicy(refused(UPGRADE_MESSAGE, headers), { calls }),
+      });
+      if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+      expect(response.result.value.required).toBeNull();
+      expect(response.result.value.requiredUnknownReason).toContain('HTTP 403');
+      expect(calls).toEqual(['rules']);
+    }
+  );
+
+  test('classic protection failure still leaves required unknown after a free-plan rulesets refusal', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: freePlanPolicy(refused(UPGRADE_MESSAGE), {
+        branch: json({ message: 'refused' }, 403),
+      }),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.required).toBeNull();
+    expect(response.result.value.requiredUnknownReason).toContain('HTTP 403');
+  });
+
   test.each([403, 429, 503])(
     'a rules read that fails (%p) keeps the check facts and leaves the required set unknown',
     async status => {

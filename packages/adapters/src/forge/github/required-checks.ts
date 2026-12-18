@@ -6,11 +6,19 @@
 import { z } from 'zod';
 import type { RepoRef } from '@archon/forge';
 import { type CheckObservation, summarizeChecks } from '@archon/forge/operations';
-import { githubPages, githubRequest, location, type Fetch } from './api';
+import { GitHubError, githubPages, githubRequest, location, type Fetch } from './api';
 
 const ruleSchema = z.object({ type: z.string(), parameters: z.unknown().optional() });
 const statusParametersSchema = z.object({
   required_status_checks: z.array(z.object({ context: z.string().min(1) })),
+});
+const repositoryPolicyProbeSchema = z.object({
+  private: z.boolean(),
+  owner: z.object({ login: z.string().min(1), type: z.string().min(1) }),
+});
+const userPlanProbeSchema = z.object({
+  login: z.string().min(1),
+  plan: z.object({ name: z.string().min(1) }),
 });
 const branchSchema = z.object({
   protection: z
@@ -37,10 +45,13 @@ const POLICY_READ_TIMEOUT_MS = 10_000;
 
 /**
  * The contexts the branch `branch` requires, or why they are unknown: either policy read
- * failed for any reason or took longer than `timeoutMs`. The required set comes from the
- * branch's rulesets and its classic protection; with either unread it is not known, and
- * reading it as empty would settle a commit before a required check has reported. Only
- * settlement reads `required`, so unknown never costs a caller of `checks.state` its checks.
+ * failed or took longer than `timeoutMs`. The required set comes from the branch's rulesets
+ * and its classic protection; with either unread it is not known, and reading it as empty
+ * would settle a commit before a required check has reported. The one exception is a
+ * rulesets read GitHub refuses for a private repository its authenticated GitHub Free personal
+ * owner owns, which proves the repository cannot have rulesets; classic protection still
+ * supplies any required contexts. Only settlement reads `required`, so unknown never costs
+ * a caller of `checks.state` its checks.
  */
 export type RequiredContextsRead =
   | { contexts: string[]; reason: null }
@@ -97,7 +108,10 @@ async function requiredContexts(
     // Active rules on the branch, inherited ones included.
     githubPages(fetchImpl, token, `${root}/repos/${path}/rules/branches/${ref}`, value =>
       z.array(ruleSchema).parse(value)
-    ).catch(abortSibling),
+    ).catch(async error => {
+      if (await rulesetsUnavailableOnFreePersonalRepo(fetchImpl, token, repo, error)) return [];
+      return abortSibling(error);
+    }),
     githubRequest(fetchImpl, token, `${root}/repos/${path}/branches/${ref}`)
       .then(value => branchSchema.parse(value))
       .catch(abortSibling),
@@ -114,6 +128,45 @@ async function requiredContexts(
       ...(protection.checks ?? []).map(check => check.context)
     );
   return [...new Set(contexts)];
+}
+
+/**
+ * Whether a rulesets refusal is the GitHub Free private-repository limitation. GitHub's
+ * response message is not inspected: only a structured HTTP 403 authorization refusal
+ * followed by a probe proving the repository is private and owned by the authenticated
+ * GitHub Free user counts. A rate limit, an organization repository, a GitHub App token,
+ * a public repository, a paid plan, or any failed probe proves nothing and keeps the
+ * required set unknown.
+ */
+async function rulesetsUnavailableOnFreePersonalRepo(
+  fetchImpl: Fetch,
+  token: string,
+  repo: RepoRef,
+  error: unknown
+): Promise<boolean> {
+  if (
+    !(
+      error instanceof GitHubError &&
+      error.detail.kind === 'authorization' &&
+      error.detail.status === 403
+    )
+  )
+    return false;
+  try {
+    const { root, path } = location(repo);
+    const repository = repositoryPolicyProbeSchema.parse(
+      await githubRequest(fetchImpl, token, `${root}/repos/${path}`)
+    );
+    if (!repository.private || repository.owner.type !== 'User') return false;
+    const user = userPlanProbeSchema.parse(await githubRequest(fetchImpl, token, `${root}/user`));
+    return (
+      user.plan.name.toLowerCase() === 'free' &&
+      user.login.toLowerCase() === repository.owner.login.toLowerCase()
+    );
+  } catch {
+    // A failed probe proves nothing; report the original rulesets refusal instead.
+    return false;
+  }
 }
 
 /**
