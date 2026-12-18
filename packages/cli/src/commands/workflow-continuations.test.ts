@@ -160,7 +160,7 @@ async function onPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): 
 }
 import { workflowContinuationCommand } from './workflow-continuations';
 import { wakeAdmission } from '@archon/core/workflows/continuation-resume';
-import { followedWakeJob, lastPassRecorder, wakeJobChange } from './wake-job';
+import { envChange, followedWakeJob, lastPassRecorder } from './wake-job';
 import { loadCliEnv } from '../load-cli-env';
 import { setLogSink } from '@archon/paths';
 import {
@@ -1674,20 +1674,68 @@ test('after the install env file rotates, the next run the wake job resumes gets
 test('a repo-scope env file created after the watch started is a change', async () => {
   const root = await mkdtemp(join(tmpdir(), 'archon-wake-repo-env-'));
   try {
-    const definition = join(root, 'job.xml');
-    await writeFile(definition, 'job');
-    startedByJob(definition);
-    const followed = await withHome(root, undefined, async () => followedWakeJob(true, undefined));
-    if (followed === undefined) throw new Error('the job was not followed');
     // The watch's cwd had no `.archon/.env` when it started.
     const repoEnv = join(root, '.archon', '.env');
-    const job = { ...followed, env: [{ path: repoEnv, identity: undefined }] };
-    expect(wakeJobChange(job)).toBeUndefined();
+    const env = [{ path: repoEnv, identity: undefined }];
+    expect(envChange(env)).toBeUndefined();
     await mkdir(join(root, '.archon'));
     await writeFile(repoEnv, 'CLAUDE_CODE_OAUTH_TOKEN=x\n');
-    expect(wakeJobChange(job)).toEqual({ reason: 'env changed', definition: repoEnv });
+    expect(envChange(env)).toMatchObject({ path: repoEnv });
   } finally {
     await removeTempTree(root);
+  }
+});
+
+test('a watch no job started warns once when an env file it loaded changes, and keeps running', async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'archon-wake-env-by-hand-')));
+  const saved = { ...process.env };
+  const savedCwd = process.cwd();
+  process.chdir(home);
+  const printed: string[] = [];
+  const log = spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+    printed.push(args.map(String).join(' '));
+  });
+  try {
+    const env = join(home, '.env');
+    await writeFile(env, 'CLAUDE_CODE_OAUTH_TOKEN=old-token-value\n');
+    await utimes(env, new Date(0), new Date(0));
+    // The first pass rotates the token, the second sees the warning's baseline, the third ends.
+    let passes = 0;
+    scan.mockImplementation(async () => {
+      passes++;
+      if (passes === 1) await writeFile(env, 'CLAUDE_CODE_OAUTH_TOKEN=new-token-value\n');
+      if (passes === 3) process.emit('SIGTERM');
+      return [];
+    });
+    const watch = (json: boolean): Promise<number> =>
+      withoutSleeps(async () => {
+        replaceEnv({ ...saved, ARCHON_HOME: home, [SCHEDULE_KEY_ENV]: '' });
+        await loadCliEnv(home);
+        return workflowContinuationCommand(host, [], { json, watch: true });
+      });
+
+    expect(await watch(true)).toBe(0);
+    // Nothing restarts a watch started by hand, so it does not stop.
+    expect(scan).toHaveBeenCalledTimes(3);
+    // Both loops check before each pass, and one change warns once.
+    expect(output.filter(line => (line as { warning?: string }).warning !== undefined)).toEqual([
+      { ok: true, action: 'wake', warning: 'env changed', definition: env },
+    ]);
+    expect(output.some(line => (line as { stop?: string }).stop !== undefined)).toBe(false);
+    expect(JSON.stringify(output)).not.toContain('token-value');
+
+    passes = 0;
+    scan.mockClear();
+    expect(await watch(false)).toBe(0);
+    expect(scan).toHaveBeenCalledTimes(3);
+    const lines = printed.filter(line => line.includes(`env changed (${env})`));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain('token-value');
+  } finally {
+    process.chdir(savedCwd);
+    replaceEnv(saved);
+    log.mockRestore();
+    await removeTempTree(home);
   }
 });
 

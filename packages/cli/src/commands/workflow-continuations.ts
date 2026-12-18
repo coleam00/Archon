@@ -35,6 +35,9 @@ import {
   lastPassRecorder,
   recordWakeStartFailure,
   wakeJobChange,
+  envChange,
+  watchedEnv,
+  type WatchedEnvFile,
   type FollowedWakeJob,
 } from './wake-job';
 
@@ -481,22 +484,25 @@ interface WakeControl {
   /** Whether `engineMoved` has seen a change, without checking again. */
   moved(): boolean;
   /**
-   * Whether the wake job this watch follows was removed or replaced, or the sources file it
-   * loaded changed; reported and stopped as above. The job starts a new watcher on its
-   * interval, which loads the sources file again.
+   * Whether the watch must stop for a file it follows: the wake job was removed or replaced,
+   * or the sources file or an env file it loaded changed; reported and stopped as above. The
+   * job starts a new watcher on its interval, which loads the files again. A watch that
+   * follows no job is not restarted by anything, so it does not stop on an env change: it
+   * warns once per change, naming the file, and keeps the env it loaded.
    */
-  jobRemoved(): Promise<boolean>;
+  watchedChanged(): Promise<boolean>;
 }
 
 /** A stop flag for both loops, sleeps that a stop ends at once, and the engine check. */
 function wakeControl(
   loaded: string | undefined,
   job: FollowedWakeJob | undefined,
+  env: WatchedEnvFile[],
   json: boolean
 ): { control: WakeControl; stop: () => void } {
   let stopped = false;
   let moved = false;
-  let removed = false;
+  let changed = false;
   const sleeps = new Set<() => void>();
   const stop = (): void => {
     stopped = true;
@@ -514,16 +520,36 @@ function wakeControl(
         return true;
       },
       moved: () => moved,
-      jobRemoved: async () => {
-        if (removed) return true;
-        const change = job && wakeJobChange(job);
-        if (change === undefined) return false;
-        removed = true;
-        stop();
-        const { reason, definition } = change;
-        if (json) await writeJsonLine({ ok: true, action: 'wake', stop: reason, definition });
-        else console.log(`wake: ${reason} (${definition}), stopping`);
-        return true;
+      watchedChanged: async () => {
+        if (changed) return true;
+        const file = envChange(env);
+        const change =
+          job && (wakeJobChange(job) ?? (file && { reason: 'env changed', definition: file.path }));
+        if (change) {
+          changed = true;
+          stop();
+          const { reason, definition } = change;
+          if (json) await writeJsonLine({ ok: true, action: 'wake', stop: reason, definition });
+          else console.log(`wake: ${reason} (${definition}), stopping`);
+          return true;
+        }
+        if (file === undefined) return false;
+        // No job follows this watch to restart it. The changed file becomes the baseline
+        // before any await, so the two loops, which both check, warn once for this change, and
+        // the next change to the file warns again.
+        env[env.findIndex(entry => entry.path === file.path)] = file;
+        if (json)
+          await writeJsonLine({
+            ok: true,
+            action: 'wake',
+            warning: 'env changed',
+            definition: file.path,
+          });
+        else
+          console.log(
+            `wake: env changed (${file.path}); runs this watch resumes keep the env it loaded at start, restart it to load the new one`
+          );
+        return false;
       },
       stopped: () => stopped,
       sleep: ms =>
@@ -560,7 +586,7 @@ async function observeLoop(
   const owed = new Set<string>();
   let ok = true;
   do {
-    if ((await control.engineMoved()) || (await control.jobRemoved())) break;
+    if ((await control.engineMoved()) || (await control.watchedChanged())) break;
     const errors: string[] = [];
     let passOk = false;
     try {
@@ -676,7 +702,7 @@ async function wake(
   const loaded = await loadedEngine(values.watch === true, json);
   const job = await followedWakeJob(values.watch === true, loaded);
   const record = lastPassRecorder(job);
-  const { control, stop } = wakeControl(loaded, job, json);
+  const { control, stop } = wakeControl(loaded, job, watchedEnv(values.watch === true), json);
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   let ok = true;
@@ -689,7 +715,7 @@ async function wake(
     do {
       // Checked before every pass, so an update during the sleep never gets
       // another pass on the old engine.
-      if ((await control.engineMoved()) || (await control.jobRemoved())) break;
+      if ((await control.engineMoved()) || (await control.watchedChanged())) break;
       const errors: string[] = [];
       const passOk = await wakePass(host, json, errors);
       await record('wake', passOk, errors);
@@ -717,7 +743,7 @@ async function wake(
 
 /**
  * 75 when the engine changed under the watch, so its supervisor restarts it. A watch ends
- * only when it is told to stop (its job removed or replaced, its sources file changed, a
+ * only when it is told to stop (its job removed or replaced, its sources or env file changed, a
  * signal), which is not a failure: its failed passes are in its record. A one-shot wake
  * exits 1 when its pass failed.
  */
