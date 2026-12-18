@@ -264,8 +264,8 @@ export type StoppedLimit = z.infer<typeof stoppedLimitSchema>;
  * the checkout could not be handed on (`checkout_refused`), a mapped input named nothing
  * (`inputs_unmapped`), or the items it links to could not be read or hold no such link
  * (`link_refused`). In preparation: the cause when the engine types it (`no_default_provider`,
- * `file_setting_missing`, `workflow_unknown`, `inputs_missing`, `item_missing`,
- * `container_unavailable`), else the stage that failed, as the binding's `error` stores it.
+ * `no_provider_installed`, `file_setting_missing`, `workflow_unknown`, `inputs_missing`,
+ * `item_missing`, `container_unavailable`), else the stage that failed, as the binding's `error` stores it.
  * Never the exception text, which can hold secret values.
  */
 export const startRefusalReasonSchema = z.enum([
@@ -273,6 +273,7 @@ export const startRefusalReasonSchema = z.enum([
   'inputs_unmapped',
   'link_refused',
   'no_default_provider',
+  'no_provider_installed',
   'file_setting_missing',
   'workflow_unknown',
   'inputs_missing',
