@@ -450,11 +450,7 @@ function showSetupSummary(
   config: SetupConfig,
   scope: NonNullable<SetupOptions['scope']>,
   targetPath: string,
-  {
-    skillInstalledPath,
-    projectPath,
-    projectConfigCreatedPath,
-  }: Awaited<ReturnType<typeof installProjectSkill>>
+  { skillDirs, projectConfigCreatedPath }: Awaited<ReturnType<typeof installProjectSkill>>
 ): void {
   const platforms = platformNames(config.platforms);
   const aiConfigured = configuredProviderNames(config.ai);
@@ -475,12 +471,10 @@ function showSetupSummary(
     );
   }
 
-  if (skillInstalledPath) {
-    const codexInstalledPath = join(projectPath, '.agents', 'skills', 'archon-cli');
+  if (skillDirs.length > 0) {
     summaryLines.push('');
     summaryLines.push('Archon skill installed:');
-    summaryLines.push(`  ${skillInstalledPath}  (Claude Code)`);
-    summaryLines.push(`  ${codexInstalledPath}  (Codex)`);
+    for (const dir of skillDirs) summaryLines.push(`  ${dir}`);
     if (projectConfigCreatedPath) {
       summaryLines.push('');
       summaryLines.push('Project config created:');
@@ -531,7 +525,7 @@ async function installProjectSkill(
   repoPath: string,
   s: ReturnType<typeof spinner>
 ): Promise<{
-  skillInstalledPath: string | null;
+  skillDirs: readonly string[];
   projectPath: string;
   projectConfigCreatedPath: string | null;
 }> {
@@ -542,7 +536,7 @@ async function installProjectSkill(
 
   if (isCancel(shouldCopySkill)) cancelSetup();
 
-  let skillInstalledPath: string | null = null;
+  let skillDirs: readonly string[] = [];
   let projectPath = repoPath;
   let projectConfigCreatedPath: string | null = null;
 
@@ -557,7 +551,7 @@ async function installProjectSkill(
 
     s.start('Installing Archon skill...');
     try {
-      await copyArchonSkill(skillTargetRaw);
+      skillDirs = await copyArchonSkill(skillTargetRaw);
     } catch (err) {
       s.stop('Archon skill installation failed');
       cancel(`Could not install skill: ${(err as NodeJS.ErrnoException).message}`);
@@ -565,7 +559,6 @@ async function installProjectSkill(
     }
     s.stop('Archon skill installed');
     projectPath = skillTargetRaw;
-    skillInstalledPath = join(skillTargetRaw, '.claude', 'skills', 'archon-cli');
 
     const bootstrapResult = bootstrapProjectConfig(skillTargetRaw);
     if (bootstrapResult.state === 'created') {
@@ -578,7 +571,7 @@ async function installProjectSkill(
     }
   }
 
-  return { skillInstalledPath, projectPath, projectConfigCreatedPath };
+  return { skillDirs, projectPath, projectConfigCreatedPath };
 }
 
 /**

@@ -1,5 +1,3 @@
-// @archon-test-isolated
-import { providerRegistry } from '@archon/providers';
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { handleCommand, startWorkflow } from '../command-handler';
@@ -120,11 +118,7 @@ describe('CommandHandler', () => {
 
         await handleCommand(conversationWithCodebase, '/workflow list', operator);
 
-        expect(spyDiscoverWorkflows).toHaveBeenCalledWith(
-          expect.any(String),
-          expect.any(Function),
-          providerRegistry
-        );
+        expect(spyDiscoverWorkflows).toHaveBeenCalledWith(expect.any(String), expect.any(Function));
       });
 
       // #2213 — chat is the surface most non-CLI authors use; a silently
@@ -542,8 +536,7 @@ describe('CommandHandler', () => {
 
         expect(spyDiscoverWorkflows).toHaveBeenCalledWith(
           '/workspace/canonical',
-          expect.any(Function),
-          providerRegistry
+          expect.any(Function)
         );
         expect(startRequest(result.workflow).definition.worktree?.enabled).toBe(false);
       });

@@ -261,6 +261,16 @@ export function runEndedOutcomes({ outcome }: PackRunEndedBinding['run_ended']):
   return typeof outcome === 'string' ? [outcome] : outcome;
 }
 
+/**
+ * The options an asks-settled binding starts on, in declared order: one trigger file and one
+ * graph arrow each; `[undefined]` when it names none.
+ */
+export function asksSettledOptions({
+  option,
+}: PackAsksSettledBinding['asks_settled']): (string | undefined)[] {
+  return option === undefined ? [undefined] : typeof option === 'string' ? [option] : option;
+}
+
 /** The one place a binding's kind is read off its shape. */
 export function kindedPackBinding(binding: PackBinding): KindedPackBinding {
   if ('schedule' in binding) return { kind: 'timer', binding };

@@ -7,7 +7,6 @@ import {
   realArchonPaths,
 } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { InProcessWorkflowEngine } from './in-process-engine';
 import * as nodeEventWrite from './node-event-write';
 import { ParentStatusReadError } from './parent-status-read';
@@ -39,7 +38,6 @@ describe('workflow: sub-run e2e (#2121 Phase 2)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);

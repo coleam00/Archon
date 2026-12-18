@@ -20,7 +20,6 @@
  * precedence: each pack resolves its includes within itself, and only its manifest
  * entrypoints are dispatchable, as `owner/plugin:<entrypoint>`.
  */
-import { type ProviderRegistry } from '@archon/provider-contract';
 import type { WorkflowLoadResult } from './schemas';
 import {
   WorkflowSourceUnavailableError,
@@ -66,7 +65,6 @@ export { isValidWorkflowFolderSegment } from './packaged-workflow';
 export async function discoverWorkflows(
   cwd: string | null,
   options: {
-    providers: ProviderRegistry;
     loadDefaults?: boolean;
     commandFolder?: string;
     loadDefaultCommands?: boolean;
@@ -92,7 +90,6 @@ export async function discoverWorkflows(
   const context: DiscoveryContext = {
     cwd,
     roots,
-    providers: options.providers,
     capture:
       roots.kind === 'captured'
         ? await loadWorkflowSource(
@@ -192,7 +189,6 @@ export async function discoverWorkflowsWithConfig(
     commands?: { folder?: string };
     envVars?: Record<string, string>;
   }>,
-  providers: ProviderRegistry,
   /**
    * Where source is read from, when that is not `cwd`, and the settings that govern it.
    *
@@ -223,7 +219,6 @@ export async function discoverWorkflowsWithConfig(
     envVarNames = configEnvVarNames(cfg);
   }
   return discoverWorkflows(cwd, {
-    providers,
     loadDefaults,
     commandFolder,
     loadDefaultCommands,

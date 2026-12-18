@@ -16,7 +16,7 @@ import { stageAskOptions, stageAskOptionsSchema } from './schemas/ask-option';
 import { z } from 'zod';
 import { declaredItemFate, declaredOutcome, outcomeValues } from './completed-outcome';
 import type { PackBinding } from './schemas/pack-bindings';
-import { kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
+import { asksSettledOptions, kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
 import { resolvedBodyNodes } from './graph-plan';
 import { fanOutBlocks, packGraphNodeSchema, stageNodes } from './pack-graph-nodes';
 import { isLoopGroupNode } from './schemas/node-guards';
@@ -583,10 +583,8 @@ function declaredArrows(input: GraphInput): DeclaredArrow[] {
     if (kinded.kind === 'asks_settled') {
       const stage = stageName(kinded.binding.asks_settled.workflow);
       const to = stageName(kinded.binding.workflow);
-      const { settled, option } = kinded.binding.asks_settled;
-      const options =
-        option === undefined ? [undefined] : typeof option === 'string' ? [option] : option;
-      return options.map(value => ({
+      const { settled } = kinded.binding.asks_settled;
+      return asksSettledOptions(kinded.binding.asks_settled).map(value => ({
         binding: { binding: id, problems: [...problems] },
         from: { stage, settled, ...(value === undefined ? {} : { option: value }) },
         to,

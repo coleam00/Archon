@@ -1,9 +1,3 @@
-// @archon-test-isolated
-/**
- * Source capture: what a run freezes, and what it must keep resolving after the
- * authoring checkout moves on.
- */
-import { providerRegistry } from '@archon/providers';
 import { readBundleIndex } from './defaults/bundle-inventory';
 import { describe, test, expect, afterAll, mock, spyOn } from 'bun:test';
 import * as fs from 'fs/promises';
@@ -739,7 +733,6 @@ describe('the capture is authoritative, not advisory', () => {
 
     await expect(
       discoverWorkflows(target, {
-        providers: providerRegistry,
         sourceRoots: capturedSourceRoots(capture.anchor),
       })
     ).rejects.toThrow(WorkflowSourceIntegrityError);

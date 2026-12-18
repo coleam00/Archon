@@ -1098,7 +1098,7 @@ describe('validateWorkflowsCommand', () => {
       });
       const args = [undefined, false, process.env, validationCwd, source] as const;
       expect(await validateWorkflowsCommand(validationCwd, ...args)).toBe(0);
-      expect(mockDiscoverWorkflowsWithConfig.mock.calls[0]?.[3]?.project).toBe(source);
+      expect(mockDiscoverWorkflowsWithConfig.mock.calls[0]?.[2]?.project).toBe(source);
       const output = mockConsoleLog.mock.calls.flat().join('\n');
       expect(output).toContain(source);
       expect(output).not.toContain('home-only');

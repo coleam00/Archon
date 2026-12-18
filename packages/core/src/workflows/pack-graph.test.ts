@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { readPackGraph } from './pack-graph';
 
@@ -85,7 +84,6 @@ async function fixture(packIn: 'project' | 'source') {
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
-    providers: providerRegistry,
     projectOf: async () => null,
     triggersDirectory: () => triggers,
     projectKeyOf: async (cwd: string) => (cwd === project ? 'acme/widgets' : 'acme/other'),
@@ -182,7 +180,7 @@ describe('readPackGraph', () => {
         ...deps,
         discover: root => {
           roots.push(root);
-          return discoverWorkflowsWithConfig(root, deps.loadConfig, deps.providers);
+          return discoverWorkflowsWithConfig(root, deps.loadConfig);
         },
       },
       { workflowSource: source }

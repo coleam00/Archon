@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { ConversationVisibility } from '../db/conversation-visibility';
 import { userRoleSchema, type UserRole } from '../schemas/user';
-import { installOperatorId } from './operator-identity';
+import { installOperatorName } from './operator-identity';
 
 /**
  * Who acts on a run. `declared` is the operator's name as `attentionAnswererSchema` describes
@@ -66,10 +66,9 @@ export function executionUserIdOf(actor: StartActor): string | undefined {
 /**
  * Who an answer, claim or item fact by `actor` is recorded as coming from, and how that name
  * was established. The operator with no declared name (the CLI without `--as`, HTTP without an
- * operator token on an install without web login) is the install operator, by the rule a run
- * start uses (`installOperatorId`: `ARCHON_USER_ID`, else `$USER`), else `operator`. An
- * operator's name is `token` when an operator token named it and `declared` otherwise; a user,
- * whom Archon resolved itself, has no proof. Undefined for a caller nobody identified.
+ * operator token on an install without web login) is `installOperatorName`, the name a server
+ * runs an operator's run start as. An operator's name is `token` when an operator token named it
+ * and `declared` otherwise; a user, whom Archon resolved itself, has no proof. Undefined for a caller nobody identified.
  */
 export function answererOf(
   actor: RunActor
@@ -79,7 +78,7 @@ export function answererOf(
       return 'proof' in actor
         ? { by: { declared: actor.declared }, byProof: actor.proof }
         : {
-            by: { declared: actor.declared ?? installOperatorId(process.env) ?? 'operator' },
+            by: { declared: actor.declared ?? installOperatorName(process.env) },
             byProof: 'declared',
           };
     case 'user':

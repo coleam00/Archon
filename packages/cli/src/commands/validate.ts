@@ -216,18 +216,13 @@ async function discoverForValidation(
   loadErrors: readonly WorkflowLoadError[];
 }> {
   if (workflowSource === undefined) {
-    const { workflows, errors } = await discoverWorkflowsWithConfig(
-      cwd,
-      loadConfig,
-      providerRegistry
-    );
+    const { workflows, errors } = await discoverWorkflowsWithConfig(cwd, loadConfig);
     return { workflowEntries: workflows, loadErrors: errors };
   }
   const sourceConfig = workflowSourceConfigFrom(await loadConfig(workflowSource));
   const { workflows, errors } = await discoverWorkflowsWithConfig(
     cwd,
     loadConfig,
-    providerRegistry,
     liveSourceRoots(workflowSource, sourceConfig)
   );
   return { workflowEntries: workflows.filter(e => e.source === 'project'), loadErrors: errors };

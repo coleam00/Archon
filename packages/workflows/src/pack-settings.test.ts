@@ -1,9 +1,3 @@
-// @archon-test-isolated
-/**
- * Pack settings at load: a pack's declaration, the project's settings file, and the pack
- * a discovered workflow carries. Every failure names the file and the key.
- */
-import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { chmod, mkdir, rm, symlink, writeFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -753,8 +747,7 @@ describe('discovery carries the pack', () => {
     await mkdir(join(cwd, '.archon', 'workflows', pack, '.pack'), { recursive: true });
     await writeFile(join(cwd, '.archon', 'workflows', pack, '.pack', 'pack.yaml'), yaml);
   }
-  const discover = () =>
-    discoverWorkflows(cwd, { providers: providerRegistry, loadDefaults: false });
+  const discover = () => discoverWorkflows(cwd, { loadDefaults: false });
 
   it('keys a scope pack by its folder and attaches its declaration; a flat workflow has none', async () => {
     await writeDeclaration(

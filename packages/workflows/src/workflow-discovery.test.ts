@@ -66,10 +66,7 @@ import { registerBuiltinProviders } from '@archon/providers/in-process';
 clearRegistry();
 registerBuiltinProviders();
 
-import {
-  discoverWorkflows as discoverWorkflowsWithProviders,
-  discoverWorkflowsWithConfig,
-} from './workflow-discovery';
+import { discoverWorkflows, discoverWorkflowsWithConfig } from './workflow-discovery';
 import { findWorkflowLoadError } from './schemas/workflow';
 import { isAgentNode, isIncludeDirective, isLoopGroupNode } from './schemas';
 import type { DagNode, IncludeDirective } from './schemas';
@@ -81,13 +78,6 @@ import { parsePackagedResourceReference } from './packaged-workflow';
 import { discoverScriptsForCwd } from './script-discovery';
 import { validateWorkflowResources } from './validator';
 import { mapNodeTemplateSlots, mapNodeTemplateValueSlots } from './template-walker';
-
-function discoverWorkflows(
-  cwd: string | null,
-  options: Omit<Parameters<typeof discoverWorkflowsWithProviders>[1], 'providers'> = {}
-) {
-  return discoverWorkflowsWithProviders(cwd, { ...options, providers: providerRegistry });
-}
 
 /** The inline prompt text of an agent node, or undefined for any other kind
  * (formerly the bare `'prompt' in node ? node.prompt : ...` idiom, #2486). */
@@ -1112,7 +1102,7 @@ nodes:
         envVars: { NAME: 'value' },
       }));
 
-      const result = await discoverWorkflowsWithConfig(testDir, mockLoadConfig, providerRegistry);
+      const result = await discoverWorkflowsWithConfig(testDir, mockLoadConfig);
 
       expect(result.errors).toEqual([]);
       const entry = result.workflows.find(w => w.workflow.name === 'uses-configured-env');
@@ -1155,7 +1145,6 @@ nodes:
       const result = await discoverWorkflowsWithConfig(
         testDir,
         loadConfigShouldNotRun,
-        providerRegistry,
         capturedSourceRoots(capture.anchor)
       );
 
@@ -1172,7 +1161,7 @@ nodes:
         defaults: { loadDefaultWorkflows: false },
       }));
 
-      const result = await discoverWorkflowsWithConfig(testDir, mockLoadConfig, providerRegistry);
+      const result = await discoverWorkflowsWithConfig(testDir, mockLoadConfig);
 
       expect(result.workflows.find(w => w.workflow.name === 'fake-review')).toBeUndefined();
       expect(mockLoadConfig).toHaveBeenCalledWith(testDir);
@@ -1185,9 +1174,7 @@ nodes:
         throw configError;
       });
 
-      await expect(
-        discoverWorkflowsWithConfig(testDir, mockLoadConfig, providerRegistry)
-      ).rejects.toBe(configError);
+      await expect(discoverWorkflowsWithConfig(testDir, mockLoadConfig)).rejects.toBe(configError);
     });
   });
 
@@ -1357,7 +1344,7 @@ nodes:
       // project context — running loadConfig with no cwd would silently apply
       // home-dir or working-dir defaults to a request that has neither.
       const mockLoadConfig = mock(async () => ({ defaults: { loadDefaultWorkflows: true } }));
-      await discoverWorkflowsWithConfig(null, mockLoadConfig, providerRegistry);
+      await discoverWorkflowsWithConfig(null, mockLoadConfig);
       expect(mockLoadConfig).not.toHaveBeenCalled();
     });
   });

@@ -227,7 +227,6 @@ nodes:
       },
     };
     const discovered = await discoverWorkflows(repo, {
-      providers: deps.providers,
       loadDefaults: false,
     });
     const workflow = discovered.workflows.find(w => w.workflow.name === 'mixed')?.workflow;
