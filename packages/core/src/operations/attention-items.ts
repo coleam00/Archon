@@ -144,7 +144,7 @@ export type AttentionItemAnswerResult =
       item: Answerable;
       /**
        * True when the run is eligible for a continuation host (`continuablePause`). Whether a
-       * host runs that continues it is the host's to say (`AnswerDeps.wakesRuns` in `./answer-continuation`).
+       * host runs that continues it is the host's to say (`HostWaking` in `./answer-continuation`).
        */
       continues: boolean;
     };

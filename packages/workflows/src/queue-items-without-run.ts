@@ -698,10 +698,15 @@ export const WAKE_SCHEDULE_INSTALL_COMMAND = 'archon workflow wake schedule inst
  * The commands that start a waker on a store of `kind`: the wake watcher job, or a server's
  * scheduler, which runs on the database store only (the server refuses `store: files`). The
  * one list every surface names a waker from: the `no_waker` item's `wakeWith`, and an
- * answer's or signal's `not_scheduled` continuation.
+ * answer's or signal's `not_scheduled` continuation. Asked by a server running with
+ * `--no-wake` (`noWakeServer`), it leaves `archon serve` out: that server is the install's
+ * server, and it is the one that wakes no runs.
  */
-export function wakerCommands(kind: WorkflowStoreKind): string[] {
-  return kind === 'files'
+export function wakerCommands(
+  kind: WorkflowStoreKind,
+  { noWakeServer = false }: { noWakeServer?: boolean } = {}
+): string[] {
+  return kind === 'files' || noWakeServer
     ? [WAKE_SCHEDULE_INSTALL_COMMAND]
     : [WAKE_SCHEDULE_INSTALL_COMMAND, 'archon serve'];
 }

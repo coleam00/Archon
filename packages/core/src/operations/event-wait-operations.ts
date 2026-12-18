@@ -18,7 +18,7 @@ import {
   unknownRef,
 } from './attention-operations';
 import { readAttentionItem, type AttentionItemDeps } from './attention-items';
-import { installWakerCommands } from './attention-queue';
+import { hostWakerCommands, type HostWakingDeps } from './answer-continuation';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { settledOutcomeSchema } from '../workflows/continuation-outcome';
@@ -53,7 +53,7 @@ type HostSignalContinuation =
   | Exclude<SignalContinuation, { kind: 'not_scheduled' }>
   | { runId: string; kind: 'not_scheduled' };
 
-export interface SignalDeps {
+export interface SignalDeps extends HostWakingDeps {
   queue: AttentionItemDeps['queue'] & { store: Pick<IWorkflowStore, 'signalWorkflowWait'> };
   operations: Pick<WorkflowOperations, 'assertRunActionAllowed'>;
   /**
@@ -106,7 +106,7 @@ async function signalContinuation(
 ): Promise<SignalContinuation> {
   const continuation = await deps.continueSignaledWait(ref, runId);
   return continuation.kind === 'not_scheduled'
-    ? { ...continuation, wakeWith: await installWakerCommands() }
+    ? { ...continuation, wakeWith: await hostWakerCommands(deps) }
     : continuation;
 }
 

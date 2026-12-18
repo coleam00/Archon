@@ -93,7 +93,7 @@ test.each([true, false])(
       wakes,
       appVersion: 'test',
     });
-    expect(deps.wakesRuns).toBe(wakes);
+    expect(deps.hostWaking).toBe(wakes ? 'wakes' : 'no_wake_server');
     expect((await deps.continueSignaledWait('wait:run-1', 'run-1')).kind).toBe(
       wakes ? 'scheduled' : 'not_scheduled'
     );

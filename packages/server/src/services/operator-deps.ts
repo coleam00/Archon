@@ -115,7 +115,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
       kind: wakes ? 'scheduled' : 'not_scheduled',
     }),
     // An answered pause is continued the same way: by this server's scheduler, when it wakes.
-    wakesRuns: wakes,
+    hostWaking: wakes ? 'wakes' : 'no_wake_server',
     drainQueuedStarts,
     capacity: { store },
     runCleanup: { store },

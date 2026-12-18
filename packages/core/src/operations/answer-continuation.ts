@@ -1,25 +1,41 @@
 /**
  * Who continues a run whose pause an operator answered: one host fact (does this host wake
  * runs) and one run fact (may a continuation host take it up), with the install's wakers.
+ * A signal names its wakers from the same host fact (`hostWakerCommands`).
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { z } from 'zod';
 import type { AttentionItemDeps } from './attention-items';
 import { installWakerCommands } from './attention-queue';
 
+/**
+ * Whether this host wakes due runs. Host-owned: core never reads host configuration for it.
+ * - `wakes`: this host's wake pass continues a due run (a server's continuation scheduler).
+ * - `no_wake_server`: a server running with `--no-wake`. It wakes no runs, and as the
+ *   install's server it is no waker to start either.
+ * - `wakes_none`: a process that wakes no runs and serves nothing, such as the CLI.
+ */
+export type HostWaking = 'wakes' | 'no_wake_server' | 'wakes_none';
+
+/** The host fact who-continues-a-run reads, for an answer and for a signal. */
+export interface HostWakingDeps {
+  hostWaking: HostWaking;
+}
+
 /** What answering reads beyond the attention deps: who continues an answered run. */
-export interface AnswerDeps extends AttentionItemDeps {
-  /**
-   * Whether this host's own wake pass continues a due run: a server's continuation scheduler
-   * unless it runs with `--no-wake`; never a CLI process. Host-owned: core never reads host
-   * configuration for it.
-   */
-  wakesRuns: boolean;
+export interface AnswerDeps extends AttentionItemDeps, HostWakingDeps {}
+
+/**
+ * The commands that start a waker, as this host names them. Read only on a host that wakes
+ * none: the list reads the install config, which no other answer or signal needs.
+ */
+export function hostWakerCommands(deps: HostWakingDeps): Promise<string[]> {
+  return installWakerCommands(deps.hostWaking === 'no_wake_server');
 }
 
 /**
  * Who continues a run whose pause was answered. The host says whether it wakes runs
- * (`AnswerDeps.wakesRuns`); the run says whether a continuation host may take it up.
+ * (`HostWaking`); the run says whether a continuation host may take it up.
  * - `scheduled`: this host's next wake pass takes the run up. It says who continues the run,
  *   not that the continuation succeeds.
  * - `not_scheduled`: this host wakes no runs. A waker running on the install continues the
@@ -46,9 +62,8 @@ export async function answerContinuation(
   runId: string,
   continues: boolean
 ): Promise<AnswerContinuation> {
-  if (continues && deps.wakesRuns) return { kind: 'scheduled' };
+  if (continues && deps.hostWaking === 'wakes') return { kind: 'scheduled' };
   const resumeCommand = spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId);
   if (!continues) return { kind: 'not_continuable', resumeCommand };
-  // Read only here: the waker list reads the install config, which no other answer needs.
-  return { kind: 'not_scheduled', wakeWith: await installWakerCommands(), resumeCommand };
+  return { kind: 'not_scheduled', wakeWith: await hostWakerCommands(deps), resumeCommand };
 }

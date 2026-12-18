@@ -252,9 +252,12 @@ async function installStoreKind() {
   return (await import('../config/store-selection')).loadStoreSelection();
 }
 
-/** The commands that start a waker on this install (`wakerCommands` for its store). */
-export async function installWakerCommands(): Promise<string[]> {
-  return wakerCommands(await installStoreKind());
+/**
+ * The commands that start a waker on this install (`wakerCommands` for its store), as a
+ * server running with `--no-wake` names them when `noWakeServer`.
+ */
+export async function installWakerCommands(noWakeServer: boolean): Promise<string[]> {
+  return wakerCommands(await installStoreKind(), { noWakeServer });
 }
 
 /** What the attention watch takes from a host's queue source: everything but the store. */

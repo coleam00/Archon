@@ -627,7 +627,7 @@ export async function cliOperatorDeps(
       (await import('./workflow-continuations')).continueSignaledWait(host, ref, runId),
     // A CLI process wakes no runs: an answered pause is continued by a server, a wake pass or
     // a resume by hand, never here.
-    wakesRuns: false,
+    hostWaking: 'wakes_none',
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
     runCleanup: { store: host.deps.store },

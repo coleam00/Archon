@@ -70,7 +70,7 @@ function noWakeServerAnswer(host: ConformanceHost): void {
     if (item === null || item === undefined) throw new Error('the wait is not in the queue');
     const tools = operationTools(
       operatorOperations,
-      { ...host.deps, wakesRuns: false },
+      { ...host.deps, hostWaking: 'no_wake_server' },
       { kind: 'operator' },
       'chat_tool'
     );
@@ -83,7 +83,8 @@ function noWakeServerAnswer(host: ConformanceHost): void {
         runId: run.id,
         continuation: {
           kind: 'not_scheduled',
-          wakeWith: ['archon workflow wake schedule install', 'archon serve'],
+          // The server the chat runs in is the install's server, so it names no `archon serve`.
+          wakeWith: ['archon workflow wake schedule install'],
           resumeCommand: `archon workflow resume --run ${run.id}`,
         },
       },
