@@ -86,7 +86,7 @@ async function bootAtScratchRoot(
  */
 async function bootFromTarget(
   targetEnv: string,
-  opts: { noEnvFile: boolean; exported: Record<string, string> }
+  opts: { noEnvFile: boolean; exported: Record<string, string>; targetIsHome?: boolean }
 ): Promise<{ exitCode: number; stdout: string; stderr: string; target: string }> {
   const { root, checkout } = scratchCheckout({});
   const home = join(root, 'home');
@@ -99,6 +99,7 @@ async function bootFromTarget(
     PATH: process.env.PATH,
     HOME: home,
     USERPROFILE: home,
+    ...(opts.targetIsHome ? { ARCHON_HOME: target } : {}),
     ...opts.exported,
   });
   // The child sees its cwd resolved (macOS tmp is a symlink), and names files from it.
@@ -169,4 +170,27 @@ test('a launch that autoloaded a target .env still strips its ordinary keys', as
   });
   expect(exitCode).toBe(0);
   expect(JSON.parse(stdout).dev).toBeNull();
+});
+
+test("a launch from the Archon home takes the home's .env as the install env, not a target repo's", async () => {
+  const { exitCode, stdout } = await bootFromTarget('GITHUB_APP_ID=2222\nTEST_DEV_SETTING=1\n', {
+    noEnvFile: false,
+    exported: {},
+    targetIsHome: true,
+  });
+  expect(exitCode).toBe(0);
+  expect(JSON.parse(stdout)).toMatchObject({ app: '2222', dev: '1' });
+});
+
+test('a launch from the Archon home whose .env names ARCHON_HOME still refuses', async () => {
+  const { exitCode, stderr } = await bootFromTarget(
+    'ARCHON_HOME=/elsewhere\nGITHUB_APP_ID=2222\n',
+    {
+      noEnvFile: false,
+      exported: {},
+      targetIsHome: true,
+    }
+  );
+  expect(exitCode).toBe(1);
+  expect(stderr).toContain('name ARCHON_HOME, GITHUB_APP_ID.');
 });

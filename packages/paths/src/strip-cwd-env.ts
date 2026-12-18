@@ -26,8 +26,10 @@
  *    CLAUDE_CODE_USE_VERTEX) are kept.
  */
 import { config } from 'dotenv';
+import { existsSync, realpathSync } from 'fs';
 import { resolve } from 'path';
-import { installOnlyKeysIn } from './install-only-keys';
+import { getArchonHome } from './archon-home';
+import { installOnlyKeysIn, namesHomeInput } from './install-only-keys';
 
 /** Project env filenames parsed for key-name isolation. */
 const BUN_AUTO_LOADED_ENV_FILES = ['.env', '.env.local', '.env.development', '.env.production'];
@@ -108,6 +110,10 @@ function stripDebuggerEnv(): void {
  * The env files in `cwd` that name keys, and the sorted key names split into install-only
  * keys and the rest; never values. The single source for what the guard strips:
  * stripCwdEnv() and loadArchonEnv's debug record read it.
+ *
+ * When `cwd` is the Archon home (the OS schedules start their jobs there), its `.env` is
+ * the install env, which loadArchonEnv loads as Archon's own, not a target repo's file, so
+ * it is left out (see {@link isInstallEnvFile}).
  */
 export function readCwdEnvKeys(cwd: string): CwdEnvKeys {
   const keys = new Set<string>();
@@ -130,11 +136,24 @@ export function readCwdEnvKeys(cwd: string): CwdEnvKeys {
       continue;
     }
     const parsedKeys = Object.keys(result.parsed ?? {});
-    if (parsedKeys.length === 0) continue;
+    if (parsedKeys.length === 0 || isInstallEnvFile(cwd, filename, parsedKeys)) continue;
     files.push(filename);
     for (const key of parsedKeys) keys.add(key);
   }
   const all = [...keys].sort();
   const installKeys = installOnlyKeysIn(all);
   return { files, keys: all.filter(key => !installKeys.includes(key)), installKeys };
+}
+
+/**
+ * Whether `cwd`'s `filename` is the install env file, `ARCHON_HOME/.env`. Never when it names
+ * a key that decides the home: Bun may have loaded that key from this very file, so the home
+ * it points at could be the file's own choice, and the file stays a target repo's for the
+ * boot refusal to report.
+ */
+function isInstallEnvFile(cwd: string, filename: string, parsedKeys: string[]): boolean {
+  if (filename !== '.env' || namesHomeInput(parsedKeys)) return false;
+  // Compared by realpath: the home (macOS /tmp, a linked ~/.archon) may name the cwd through a link.
+  const home = getArchonHome();
+  return existsSync(home) && realpathSync(home) === realpathSync(cwd);
 }

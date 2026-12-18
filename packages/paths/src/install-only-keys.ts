@@ -30,11 +30,18 @@ export const INSTALL_ONLY_KEYS: readonly string[] = [
   ...GITHUB_APP_KEYS,
 ];
 
-/** The install-only keys among `keys`. Windows env names ignore case, so `Path` there is PATH. */
+/** Windows env names ignore case, so `Path` there is PATH. */
+const envKeyName = (key: string): string =>
+  process.platform === 'win32' ? key.toUpperCase() : key;
+
+/** The install-only keys among `keys`. */
 export function installOnlyKeysIn(keys: readonly string[]): string[] {
-  return keys.filter(key =>
-    INSTALL_ONLY_KEYS.includes(process.platform === 'win32' ? key.toUpperCase() : key)
-  );
+  return keys.filter(key => INSTALL_ONLY_KEYS.includes(envKeyName(key)));
+}
+
+/** Whether `keys` names one of {@link ARCHON_HOME_INPUT_KEYS}. */
+export function namesHomeInput(keys: readonly string[]): boolean {
+  return keys.some(key => (ARCHON_HOME_INPUT_KEYS as readonly string[]).includes(envKeyName(key)));
 }
 
 /**
