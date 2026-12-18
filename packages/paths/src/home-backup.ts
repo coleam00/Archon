@@ -45,7 +45,6 @@ export const HOME_ENTRIES = {
   worktrees: { backup: 'skip', reason: 'worktrees, rebuilt by runs' },
   logs: { backup: 'skip', reason: 'logs' },
   temp: { backup: 'skip', reason: 'per-process scratch' },
-  'packs-live': { backup: 'skip', reason: 'installed pack copies, reinstalled from their source' },
   'staged-source': { backup: 'skip', reason: 'staged update sources, rebuilt by update' },
   cache: { backup: 'skip', reason: 'cache' },
   server: { backup: 'skip', reason: 'downloaded server builds' },

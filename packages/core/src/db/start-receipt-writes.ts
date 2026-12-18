@@ -1,4 +1,4 @@
-import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import { storedBindingRefusal, storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schemas/start-grant';
 import {
@@ -301,7 +301,9 @@ function recordedInputNames(intent: ResourceStartBindingIntent | undefined): str
  * refused while it mapped, with its `wake` route. Any other was made before a start was
  * recorded, by the source while mapping the event or by the wake's resolution here
  * (`rejected_by_source`): only the event coming back starts it, so it records the route its
- * source named for that (`refusalRedelivers`).
+ * source named for that (`refusalRedelivers`), and the reason as `problem`, masked and cut
+ * (`storedProblem`), so attention shows what to fix. `preparation_error` keeps it whole for
+ * `trigger inspect` and older binaries.
  */
 function evaluatedRefusal(
   evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number],
@@ -312,7 +314,10 @@ function evaluatedRefusal(
     const { workflow: _workflow, reason, ...detail } = evaluated.refused;
     return storedBindingRefusal(reason, detail);
   }
-  return storedBindingRefusal('rejected_by_source', route === undefined ? {} : { route });
+  return storedBindingRefusal('rejected_by_source', {
+    ...(route === undefined ? {} : { route }),
+    problem: storedProblem(evaluated.reason),
+  });
 }
 
 /**

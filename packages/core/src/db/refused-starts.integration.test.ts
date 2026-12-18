@@ -729,7 +729,10 @@ test('a start a run caused is shown on that run, and a source rejection with no 
     'SELECT refusal FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1',
     [receiptId]
   );
-  expect(JSON.parse(String(stored.rows[0]?.refusal))).toEqual({ reason: 'rejected_by_source' });
+  expect(JSON.parse(String(stored.rows[0]?.refusal))).toEqual({
+    reason: 'rejected_by_source',
+    problem: "Input 'issue': missing",
+  });
 });
 
 test('a source rejection that names its item is listed on it in its launch project, naming its workflow, with no retry', async () => {
@@ -772,6 +775,7 @@ test('a source rejection that names its item is listed on it in its launch proje
         workflow: 'triage',
         reason: 'rejected_by_source',
         route: { kind: 'readd_label', label: 'triage' },
+        problem: "Input 'labelId': missing",
         // Refused while mapping: its template is no recorded start for a retry to start again.
         retryable: false,
       }),
