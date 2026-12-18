@@ -57,6 +57,8 @@ export const cleanupOperationResultSchema = z.object({
   errors: z.array(z.object({ branchName: z.string(), error: z.string() })),
   removed: z.array(z.string()),
   warnings: z.array(z.object({ branchName: z.string(), message: z.string() })),
+  /** What a removal reports that needs no action, such as a remote branch it kept. */
+  notes: z.array(z.object({ branchName: z.string(), message: z.string() })),
   skipped: z.array(z.object({ branchName: z.string(), reason: z.string() })),
   /** Removed environments that a failed run no longer locked. */
   releasedFailedRuns: z.array(releasedFailedRunSchema.extend({ branchName: z.string() })),

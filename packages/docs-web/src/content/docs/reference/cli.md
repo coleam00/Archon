@@ -3822,8 +3822,9 @@ Ordinary age-based cleanup deletes an environment's local branch only when Archo
 created that branch. It keeps pre-existing local branches and branches on legacy
 records that lack branch-creation tracking. Merged cleanup (`--merged`) and
 `archon isolation complete` can delete those local branches after their checks. Completion with `--force` bypasses commit-safety checks, so it can
-delete a branch with unmerged commits. Merged cleanup and completion retain
-remote branches and warn after local removal. A remote commit ID cannot prove which
+delete a branch with unmerged commits. Merged cleanup and completion never delete
+remote branches; when the branch is still on the remote after local removal, they
+say so in a note. A remote commit ID cannot prove which
 registration owns a branch: a replacement may publish the same commit after the
 selected registration retires. This refusal also applies with `--force` and with
 separate fetch/push URLs. See [recovering remote branch cleanup](#recovering-remote-branch-cleanup).
@@ -3842,7 +3843,7 @@ When removal proceeds, it deletes uncommitted work there and keeps a branch that
 # Worktrees inactive 7+ days, containers created 7+ days ago
 archon isolation cleanup --days 7
 
-# Remove environments covered by a merged PR (retains remote refs for operator inspection)
+# Remove environments covered by a merged PR (never deletes remote refs)
 archon isolation cleanup --merged
 
 # Also release the records of a project whose checkout is gone
@@ -4058,8 +4059,9 @@ until merged or stale cleanup removes it under the rules above.
 
 #### Recovering remote branch cleanup
 
-Cleanup and completion retain remote refs because ownership cannot be proved after
-registration retirement. Retrying either command cannot delete a retired
+Cleanup and completion never delete remote refs because ownership cannot be proved after
+registration retirement. Completion and merged cleanup print a note naming the remote
+branch they kept, read live from the remote (`git ls-remote`), when it is still there. Retrying either command cannot delete a retired
 registration's remote branch. On GitHub, enable **Automatically delete head branches**
 in the repository settings if you want merged pull requests' branches removed automatically.
 
@@ -4167,8 +4169,9 @@ that branch. If ownership is uncertain, leave the remote branch in place.
 ### `isolation complete`
 
 Remove one branch's worktree and local branch, and mark its isolation environment as
-destroyed. Remote branches are retained with a warning because registration ownership cannot
-be proved after local removal. This also applies with `--force`; follow
+destroyed. Remote branches are never deleted because registration ownership cannot
+be proved after local removal. This also applies with `--force`. When the branch is still on
+the remote, the output says so in a note (the JSON `notes`); follow
 [recovering remote branch cleanup](#recovering-remote-branch-cleanup) for manual cleanup.
 
 ```bash
