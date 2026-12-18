@@ -62,6 +62,20 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
+/** SQL NULL means absent. A JSON null, scalar, array or malformed document loses its
+ * old value when a patch replaces it. Project only the flag, never the contents. */
+export function invalidStoredMetadata(column: string): string {
+  const kind =
+    getDatabaseType() === 'postgresql'
+      ? `jsonb_typeof(${column})`
+      : `CASE WHEN json_valid(${column}) THEN json_type(${column}) END`;
+  return `(${column} IS NOT NULL AND COALESCE(${kind}, '') <> 'object')`;
+}
+
+export function warnMetadataReplacement(id: string): void {
+  getLog().warn({ workflowRunId: id }, 'db.metadata_not_object');
+}
+
 /**
  * A stored metadata column (runs, isolation environments, messages) as the object its
  * readers index. Every value that is not a JSON object reads as {}: a reader that finds

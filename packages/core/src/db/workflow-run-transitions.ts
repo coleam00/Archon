@@ -9,7 +9,6 @@ import {
   EXECUTION_OWNER_METADATA_KEY,
   initialRunMetadata,
   mutableRunMetadata,
-  SUBRUN_METADATA_KEYS,
 } from '@archon/workflows/schemas/run-metadata';
 import { START_WAIT_METADATA_KEY } from '@archon/workflows/schemas/start-wait';
 import { type IWorkflowStore, cancelledByNodeMetadata } from '@archon/workflows/store';
@@ -31,7 +30,6 @@ import {
   type CheckoutClaimedRun,
   type CheckoutUse,
 } from '@archon/workflows/store';
-import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/schemas/run-ai-configuration';
 import { PAUSE_CAUSE_METADATA_KEY } from '@archon/workflows/schemas/pause-cause';
 import { CHANGE_SIZE_METADATA_KEY } from '@archon/workflows/schemas/change-size';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
@@ -68,6 +66,8 @@ import {
   lockRunCheckout,
   getLog,
   lockedRunRow,
+  serializeRunMetadata,
+  updateRunMetadata,
 } from './workflow-run-shared';
 import {
   insertTerminalWorkflowEvent,
@@ -135,39 +135,6 @@ export async function insertWorkflowRun(
     throw new Error(`Failed to create workflow run: ${(error as Error).message}`, {
       cause: error,
     });
-  }
-}
-
-/** Refuse serialization loss of launch policy or child provenance. */
-function serializeRunMetadata(metadata: WorkflowRunInsert['metadata']): string {
-  try {
-    return JSON.stringify(metadata ?? {});
-  } catch (serializeError) {
-    const err = serializeError as Error;
-
-    // Losing launch policy or child provenance changes execution or checkout release safety.
-    if (
-      metadata &&
-      ('github_context' in metadata ||
-        RUN_AI_CONFIGURATION_METADATA_KEY in metadata ||
-        SUBRUN_METADATA_KEYS.parentNodeId in metadata)
-    ) {
-      getLog().error(
-        { err, metadataKeys: Object.keys(metadata) },
-        'db.workflow_run_metadata_serialize_failed'
-      );
-      throw new Error(
-        `Failed to serialize workflow metadata: ${err.message}. ` +
-          'Metadata contains required workflow context, AI configuration or child provenance.'
-      );
-    }
-
-    // Non-critical metadata: fall back to empty object and log warning
-    getLog().warn(
-      { err, metadataKeys: metadata ? Object.keys(metadata) : [] },
-      'db.workflow_run_metadata_serialize_fallback'
-    );
-    return '{}';
   }
 }
 
@@ -437,7 +404,9 @@ export async function completeWorkflowRun(
     written = await getDatabase().withTransaction(async query => {
       const started: SourceReceiptAcceptance[] = [];
       const update = metadata
-        ? await query(
+        ? await updateRunMetadata(
+            query,
+            id,
             `UPDATE remote_agent_workflow_runs
              SET status = 'completed', completed_at = ${dialect.now()}, outcome = $2, completed_outcome = $3, metadata = ${dialect.jsonMerge('metadata', 4)}
              WHERE id = $1 AND status = 'running'`,
@@ -514,15 +483,9 @@ export async function failWorkflowRun(
   } = options;
   const claimed = claimedFailureStatuses(options).map(status => `'${status}'`);
   const dialect = getDialect();
-  // These keys belong to ONE failure: the stop reason is written wholesale below, and a
-  // quota schedule an older binary wrote with a previous failure is spent once the run
-  // ran again. A previous failure's copy is cleared by a top-level `null` in the merge patch,
-  // since a run can reach 'running' again carrying a stale stop reason (resume, or a
-  // fan-out cancel recovery) and a new failure need not write one. A failed run is not
-  // paused at anything, so its last pause cause goes too, and so does an earlier pass's
-  // change size. Clearing inside the patch, not with `jsonRemove` first, keeps scalar JSONB
-  // and malformed text from failing the write. The predicates below read the execution claim
-  // and launch token through `recordedText`, which reads text that does not parse as absent.
+  // Clear the previous failure and pause fields with top-level nulls in the patch.
+  // Removing them before the merge can throw on scalar JSONB or malformed SQLite text.
+  // recordedText treats unreadable claims and launch tokens as absent.
   const claimPredicate =
     expectedExecutionClaim === undefined
       ? ''
@@ -668,7 +631,9 @@ export async function cancelFanOutRun(
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
       const params: unknown[] = [id, JSON.stringify({ [CANCELLED_REASON_METADATA_KEY]: reason })];
-      const update = await query(
+      const update = await updateRunMetadata(
+        query,
+        id,
         `UPDATE remote_agent_workflow_runs
          SET status = 'cancelled',
              completed_at = ${dialect.now()},
@@ -712,7 +677,9 @@ export async function releaseRunForUnreadableSource(
   const dialect = getDialect();
   try {
     return await getDatabase().withTransaction(async query => {
-      const result = await query(
+      const result = await updateRunMetadata(
+        query,
+        id,
         `UPDATE remote_agent_workflow_runs
          SET status = 'paused', last_activity_at = ${dialect.now()},
              metadata = ${dialect.jsonMerge('metadata', 2)}

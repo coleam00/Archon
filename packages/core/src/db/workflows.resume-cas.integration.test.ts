@@ -386,6 +386,75 @@ describe('terminal workflow transitions — real SQLite', () => {
     expect(JSON.parse(event.rows[0]?.data ?? '{}')).toMatchObject({ error: 'node exploded' });
   });
 
+  test('a stale metadata patch leaves the legacy value alone and a matching patch warns', async () => {
+    const id = 'merge-legacy';
+    await seed(id, 'pending', "datetime('now')");
+    const stored = async (): Promise<unknown> => {
+      const { rows } = await db.query<{ metadata: string }>(
+        'SELECT metadata FROM remote_agent_workflow_runs WHERE id = $1',
+        [id]
+      );
+      return JSON.parse(rows[0].metadata) as unknown;
+    };
+    await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+      '[1]',
+      id,
+    ]);
+
+    expect(await workflowDb.updateWorkflowRunMetadataIfRunning(id, { stale: true })).toBe(false);
+    expect(workflowWarnings).not.toHaveBeenCalledWith(
+      { workflowRunId: id },
+      'db.metadata_not_object'
+    );
+    expect((await stored()) as unknown).toEqual([1]);
+    await workflowDb.updateWorkflowRun(id, { status: 'running' });
+
+    expect(await workflowDb.updateWorkflowRunMetadataIfRunning(id, { a: 1 })).toBe(true);
+    expect(workflowWarnings).toHaveBeenCalledWith({ workflowRunId: id }, 'db.metadata_not_object');
+    expect(await stored()).toEqual({ a: 1 });
+
+    const warnings = workflowWarnings.mock.calls.length;
+    await workflowDb.updateWorkflowRun(id, { metadata: { b: 2 } });
+    expect(workflowWarnings.mock.calls.length).toBe(warnings);
+    expect(await stored()).toEqual({ a: 1, b: 2 });
+  });
+
+  test('warns before replacing malformed metadata on a pending claim', async () => {
+    const id = 'claim-malformed';
+    await seed(id, 'pending', "datetime('now')");
+    await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+      'invalid-leakmarker',
+      id,
+    ]);
+
+    const run = await workflowDb.claimPendingWorkflowRun(id);
+
+    expect(run?.status).toBe('running');
+    expect(run?.metadata).toHaveProperty('execution_owner');
+    expect(workflowWarnings).toHaveBeenCalledWith({ workflowRunId: id }, 'db.metadata_not_object');
+    expect(loggedText(workflowWarnings, otherDiagnostics)).not.toContain('invalid-leakmarker');
+  });
+
+  test('refuses fan-out recovery without a readable cancellation reason', async () => {
+    const id = 'cancelled-malformed';
+    await seed(id, 'cancelled', "datetime('now')");
+    const raw = '{"cancelled_reason": leakmarker}';
+    await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [raw, id]);
+
+    await expect(workflowDb.recoverCancelledFanOutRun(id)).rejects.toThrow(
+      'not an engine-cancelled fan-out child'
+    );
+
+    const stored = await db.query<{ status: string; metadata: string }>(
+      'SELECT status, metadata FROM remote_agent_workflow_runs WHERE id = $1',
+      [id]
+    );
+    expect(stored.rows).toEqual([{ status: 'cancelled', metadata: raw }]);
+    expect(await countEvents(id, 'workflow_resumed')).toBe(0);
+    expect(workflowWarnings).toHaveBeenCalledWith({ workflowRunId: id }, 'db.metadata_not_object');
+    expect(loggedText(workflowWarnings, otherDiagnostics)).not.toContain('leakmarker');
+  });
+
   test('records the failure when stored metadata is malformed text', async () => {
     // A key removal before the merge would throw `malformed JSON` on this text and leave
     // the run unfailed. The merge treats it as {} and records the terminal status.
@@ -397,6 +466,10 @@ describe('terminal workflow transitions — real SQLite', () => {
 
     await failWorkflowRun('terminal-malformed', 'node exploded');
 
+    expect(workflowWarnings).toHaveBeenCalledWith(
+      { workflowRunId: 'terminal-malformed' },
+      'db.metadata_not_object'
+    );
     const run = await getWorkflowRun('terminal-malformed');
     expect(run?.status).toBe('failed');
     expect(run?.metadata).toEqual({ error: 'node exploded', run_failed: true });
