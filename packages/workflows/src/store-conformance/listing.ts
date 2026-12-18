@@ -395,7 +395,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       await store.updateWorkflowRun(failed.id, { output_root: outputRoot });
       await store.failWorkflowRun(failed.id, 'failed');
       const old = new Date(Date.now() - 4 * 86_400_000);
-      await harness.backdate(failed.id, { started_at: old });
+      await harness.backdate(failed.id, { started_at: old, completed_at: old });
       expect(
         (await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID })).map(run => run.id)
       ).toEqual([failed.id]);
@@ -424,8 +424,9 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       expect(await store.deleteOldWorkflowRuns(2)).toEqual({ runs: [] });
       expect(await store.getWorkflowRunStatus(failed.id)).toBe('failed');
       await store.cancelWorkflowRun(first.id);
+      await harness.backdate(first.id, { completed_at: old });
       await store.cancelWorkflowRun(second.id);
-      // The backdated adopter is now old and terminal too; the recent one stays.
+      // The backdated adopter has now ended long ago too; the recent one stays.
       const { runs: deleted } = await store.deleteOldWorkflowRuns(2);
       expect(deleted.find(run => run.id === failed.id)).toEqual({
         id: failed.id,
@@ -475,7 +476,11 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       const endedChild = await running(store, { parent_run_id: endedRoot.id });
       for (const run of [child, parent, endedChild, endedRoot]) await finish(run.id);
       for (const run of [parent, child, grandchild, endedRoot, endedChild])
-        await harness.backdate(run.id, { started_at: old, active_phase_started_at: old });
+        await harness.backdate(run.id, {
+          started_at: old,
+          active_phase_started_at: old,
+          ...(run === grandchild ? {} : { completed_at: old }),
+        });
       const kept = [parent, child];
       const before = await Promise.all(kept.map(run => store.listWorkflowEvents(run.id)));
       expect(before.every(events => events.length > 0)).toBe(true);
@@ -490,7 +495,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       expect((await store.getWorkflowRun(grandchild.id))?.parent_run_id).toBe(child.id);
 
       await finish(grandchild.id);
-      await harness.backdate(grandchild.id, { started_at: old, active_phase_started_at: old });
+      await harness.backdate(grandchild.id, { completed_at: old });
       expect(await listedThenDeleted(store, 7)).toEqual(
         [parent.id, child.id, grandchild.id].sort()
       );
@@ -498,7 +503,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         expect(await store.getWorkflowRun(run.id)).toBeNull();
     });
     test.each(['completed', 'failed', 'cancelled'] as const)(
-      'cleanup ages %s runs by their latest active phase, including older writers',
+      'cleanup ages %s runs by when they ended, and older writers by their latest start',
       async status => {
         const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
         const finish = async (id: string) => {
@@ -508,6 +513,23 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         };
         // Each run its own workflow: a deleted run closes an earlier failure of its workflow
         // (`listRunFailures`), which is not what this test is about.
+        // A long run: started ten days ago, ended just now.
+        const endedNow = await running(store, { workflow_name: 'endedNow' });
+        await finish(endedNow.id);
+        await harness.backdate(endedNow.id, {
+          started_at: daysAgo(10),
+          active_phase_started_at: daysAgo(10),
+        });
+
+        const endedLongAgo = await running(store, { workflow_name: 'endedLongAgo' });
+        await finish(endedLongAgo.id);
+        await harness.backdate(endedLongAgo.id, {
+          started_at: daysAgo(10),
+          active_phase_started_at: daysAgo(10),
+          completed_at: daysAgo(8),
+        });
+
+        // Resumed inside the window and ended just now.
         const resumed = await running(store, { workflow_name: 'resumed' });
         await harness.backdate(resumed.id, { started_at: daysAgo(10) });
         await store.failWorkflowRun(resumed.id, 'retry');
@@ -515,32 +537,23 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         await harness.backdate(resumed.id, { active_phase_started_at: daysAgo(1) });
         await finish(resumed.id);
 
-        const oldPhase = await running(store, { workflow_name: 'oldPhase' });
-        await store.failWorkflowRun(oldPhase.id, 'retry');
-        await store.resumeWorkflowRun(oldPhase.id);
-        await harness.backdate(oldPhase.id, {
-          started_at: daysAgo(10),
-          active_phase_started_at: daysAgo(8),
-        });
-        await finish(oldPhase.id);
-
-        const olderWriter = await running(store, { workflow_name: 'olderWriter' });
-        await store.failWorkflowRun(olderWriter.id, 'retry');
-        await store.resumeWorkflowRun(olderWriter.id);
-        await harness.backdate(olderWriter.id, {
-          started_at: daysAgo(1),
-          active_phase_started_at: daysAgo(8),
-        });
-        await finish(olderWriter.id);
-
+        // An older writer ended runs without recording `completed_at`.
         const oldLegacy = await running(store, { workflow_name: 'oldLegacy' });
-        await harness.backdate(oldLegacy.id, { started_at: daysAgo(10) });
         await finish(oldLegacy.id);
+        await harness.backdate(oldLegacy.id, {
+          started_at: daysAgo(10),
+          active_phase_started_at: daysAgo(10),
+          completed_at: null,
+        });
         const recentLegacy = await running(store, { workflow_name: 'recentLegacy' });
-        await harness.backdate(recentLegacy.id, { started_at: daysAgo(1) });
         await finish(recentLegacy.id);
+        await harness.backdate(recentLegacy.id, {
+          started_at: daysAgo(10),
+          active_phase_started_at: daysAgo(1),
+          completed_at: null,
+        });
 
-        const retained = [resumed, recentLegacy, olderWriter];
+        const retained = [endedNow, resumed, recentLegacy];
         const before = await Promise.all(
           retained.map(async run => ({
             run: await store.getWorkflowRun(run.id),
@@ -548,12 +561,12 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
           }))
         );
         expect(before.every(snapshot => snapshot.events.length > 0)).toBe(true);
-        expect(await listedThenDeleted(store, 7)).toEqual([oldPhase.id, oldLegacy.id].sort());
+        expect(await listedThenDeleted(store, 7)).toEqual([endedLongAgo.id, oldLegacy.id].sort());
         for (const [index, run] of retained.entries()) {
           expect(await store.getWorkflowRun(run.id)).toEqual(before[index]?.run);
           expect(await store.listWorkflowEvents(run.id)).toEqual(before[index]?.events);
         }
-        for (const run of [oldPhase, oldLegacy]) {
+        for (const run of [endedLongAgo, oldLegacy]) {
           expect(await store.getWorkflowRun(run.id)).toBeNull();
           expect(await store.listWorkflowEvents(run.id)).toEqual([]);
         }

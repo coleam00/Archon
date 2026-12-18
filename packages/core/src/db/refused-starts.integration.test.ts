@@ -458,7 +458,7 @@ test('a linked refusal outlives the causing stop, keeps no cause once that run i
 
   // Cleaning up the causing run, the only old one, drops only the cause.
   await getDatabase().query(
-    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-30 days'), active_phase_started_at = NULL WHERE id = $1",
+    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-30 days'), active_phase_started_at = NULL, completed_at = datetime(started_at, '-30 days') WHERE id = $1",
     [causing.id]
   );
   expect((await store().deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([causing.id]);

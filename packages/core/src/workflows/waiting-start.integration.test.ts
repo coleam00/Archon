@@ -551,7 +551,7 @@ test('a start refused after its causing run was deleted is listed, with the reas
   );
   const endedId = String(ended.rows[0]?.id);
   await getDatabase().query(
-    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-30 days'), active_phase_started_at = NULL WHERE id = $1",
+    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-30 days'), active_phase_started_at = NULL, completed_at = datetime(started_at, '-30 days') WHERE id = $1",
     [endedId]
   );
   expect((await setupped.store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([

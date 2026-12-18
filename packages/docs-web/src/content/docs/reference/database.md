@@ -646,12 +646,12 @@ initial runs and records written before this field existed have none. It does no
 holds a checkout: a run holds its own until it ends, whatever its timestamps. Both API run
 lists expose the nullable phase timestamp as ISO text.
 
-Workflow cleanup ages terminal runs by the later of `started_at` and
-`active_phase_started_at`, falling back to `started_at` when the phase is null, in
-PostgreSQL, SQLite and file stores. This also retains runs recently resumed by an
-older writer that advanced `started_at` without updating the phase timestamp. A run created
-10 days ago, resumed yesterday and finished today survives `archon workflow cleanup --days 7 --yes`.
-This preserves cleanup's active-phase age behavior.
+Workflow cleanup and run-file retention age terminal runs by `completed_at`, in PostgreSQL,
+SQLite and file stores. Every terminal write records it and every resume clears it, so it is
+never before the run's latest start. A run with none, one an older writer ended without
+recording it, is aged by its latest start (`active_phase_started_at`, else `started_at`). A run
+created 10 days ago that finished today survives `archon workflow cleanup --days 7 --yes`,
+whether it waited the whole time or was resumed yesterday.
 
 The upgrade adds a nullable column in SQLite and PostgreSQL; missing phase fields in file
 records read as null. Existing timestamps are retained without backfill. Creation times

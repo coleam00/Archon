@@ -3533,7 +3533,7 @@ operator or an admin. Each lists what it would remove and removes nothing until 
 (`POST /api/run/retire-files`), with the input `{ days?, yes? }` or `{ yes? }`.
 
 ```bash
-archon workflow cleanup                     # List ended runs started more than 7 days ago
+archon workflow cleanup                     # List runs that ended more than 7 days ago
 archon workflow cleanup --days 30 --yes     # Delete those older than 30 days, with their files
 archon workflow cleanup --orphans           # List files of runs deleted earlier
 archon workflow cleanup --orphans --yes
@@ -3543,7 +3543,8 @@ archon workflow cleanup --retention --yes
 
 Without a mode flag it deletes old terminal workflow run records and prunes state-document
 revisions from the selected store (files or database). `--days <n>` (default 7) is the
-window: a run started, and last resumed, more than `n` days ago. Without `--yes` it lists
+window: a run that ended more than `n` days ago, however long ago it started; a run that
+an older Archon ended without recording the time is counted from its latest start. Without `--yes` it lists
 the runs it would delete and counts the revisions it would prune, by the same rule the
 delete uses. Every latest revision survives, including tombstones:
 removing a tombstone would allow revision numbers to repeat and a stale replacement to overwrite recreated state.

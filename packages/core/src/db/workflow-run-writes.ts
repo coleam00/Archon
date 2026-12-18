@@ -378,19 +378,11 @@ async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise
 const DELETE_CHUNK = 500;
 
 /**
- * The old-run sweep's window (`runDeleteOld`): started, and last resumed, before `$1` days
- * ago, so a run resumed inside the window is not old however long ago it began.
- */
-function startedBefore(): string {
-  const cutoff = getDialect().nowMinusDays(1);
-  return `started_at < ${cutoff} AND COALESCE(active_phase_started_at, started_at) < ${cutoff}`;
-}
-
-/**
- * Run-file retention's window: ended before `$1` days ago, so a long run keeps its files for
- * the whole window after it ends. Every terminal write records `completed_at` and a resume
- * clears it; a row with none (one that has not ended, or an older writer's) is measured from
- * its latest start.
+ * How old a run is, for the old-run sweep (`runDeleteOld`) and run-file retention alike: ended
+ * before `$1` days ago, so a long run keeps its row and files for the whole window after it
+ * ends, however long ago it started. Every terminal write records `completed_at` and a resume
+ * clears it, so an ended run's `completed_at` is never before its latest start; a row with
+ * none (one that has not ended, or an older writer's) is measured from its latest start.
  */
 function endedBefore(): string {
   return `COALESCE(completed_at, active_phase_started_at, started_at) < ${getDialect().nowMinusDays(1)}`;
@@ -425,7 +417,7 @@ const FIRST_KEPT_REASON = `CASE ${retentionGuards
 /** The old runs: what `deleteOldWorkflowRuns` deletes and `listOldWorkflowRuns` lists. */
 function oldRuns(): string {
   return `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
-         WHERE ${startedBefore()}
+         WHERE ${endedBefore()}
            AND ${ENDED_AND_UNREFERENCED}`;
 }
 
