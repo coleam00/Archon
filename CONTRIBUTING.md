@@ -174,6 +174,12 @@ here and dispatch it. A break that only another platform shows otherwise appears
 run on `dev`, or, when no test in the Windows set reaches it, in the next scheduled run on `dev`,
 which opens or comments on the scheduled failure issue.
 
+A Windows schedule tick runs end to end in its own workflow, `windows-schedule-tick.yml`, on a
+pull request that changes the tick's path (the Task Scheduler backend, the schedule launcher or
+the job itself) and on dispatch. It builds `archon.exe`, installs a one-node bash workflow on a
+timer and starts the binding one hop further from the terminal each time, up to `schtasks /Run`;
+its step summary names the first hop whose run failed.
+
 A change touching only prose or files no check reads skips the test, service and binary jobs.
 `scripts/should-run-test-suite.ts` decides which files those are: Markdown and the docs site
 count as prose unless `BUILD_INPUTS` or `isPackPrompt` names them (pack `commands/` and

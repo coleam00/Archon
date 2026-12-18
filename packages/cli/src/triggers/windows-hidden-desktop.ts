@@ -21,8 +21,9 @@ import { SCHEDULE_LAUNCH_FLAG } from './schedule-launch-flag';
  * connected to its desktop holds none. The tick's run outlives the wrapper (`trigger fire`
  * hands it to a detached owner), so a desktop held only by this process was gone by the time
  * the run started Git Bash or git, and they died at startup with exit 66 and no output (#6735).
- * The desktop handle is therefore inheritable and the wrapper inherits it: every process of
- * the tick receives a copy at creation, so the desktop lives exactly as long as any of them.
+ * The desktop handle is therefore inheritable and the wrapper inherits it. cmd and Bun pass
+ * inheritable handles on to what they start, so each process of the tick holds a copy from
+ * its creation, and the desktop lives as long as any of them.
  */
 
 /** One desktop for every Archon schedule; CreateDesktopW opens it when it already exists. */
