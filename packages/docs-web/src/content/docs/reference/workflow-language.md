@@ -163,7 +163,9 @@ settles. While it lives, the group id cannot pass to another process, so Archon 
 the node's tree even after the node's own process exited, and it never signals a group id
 it no longer holds. For a detached POSIX node, a node's process still running one second
 after `SIGTERM` is killed with its whole tree, and the node fails with a cleanup error
-instead of taking `on_timeout: skip`.
+instead of taking `on_timeout: skip`. Once the node's own process has exited, any other
+process left in its group is killed with `SIGKILL` before the timeout is reported, and the
+node still times out.
 
 Foreground and serve timeouts do not confirm group disappearance or send a later group
 `SIGKILL`. A process that handles or ignores `SIGTERM` can outlive their reported timeout;
