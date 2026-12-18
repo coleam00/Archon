@@ -145,7 +145,7 @@ for target_pair in "${TARGETS[@]}"; do
       }
     }
   ')
-  entry_outputs=("packages/server/src/bin.ts:$server_outfile" "packages/cli/src/cli.ts:$outfile")
+  entry_outputs=("packages/server/src/bin.ts:$server_outfile" "packages/cli/src/entry.ts:$outfile")
   while read -r kind source asset; do
     if [ "$kind" = 'companion' ]; then
       echo "Copying $source → $(dirname "$outfile")/$asset"

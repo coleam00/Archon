@@ -1,3 +1,4 @@
+import { BUNDLED_IS_BINARY } from '@archon/paths/bundled-build';
 import { findableCommand } from '@archon/paths/owned-tree';
 
 export type ScriptRuntime = 'bun' | 'uv';
@@ -37,7 +38,11 @@ export interface ScriptRuntimeHost {
  * the env a host run gets (the project's `env:` over the process env, as `runSubprocess`
  * merges it) from the run's working directory, so doctor, `archon validate workflows`,
  * `archon validate commands` and the run cannot disagree.
+ *
+ * A compiled Archon runs bun scripts on its own Bun (`scriptInvocation`), so `bun` counts as
+ * found there without a lookup.
  */
 export function scriptRuntimeOnHostPath(runtime: ScriptRuntime, host: ScriptRuntimeHost): boolean {
+  if (runtime === 'bun' && BUNDLED_IS_BINARY) return true;
   return findableCommand(runtime, { cwd: host.cwd, env: { ...process.env, ...host.envVars } });
 }
