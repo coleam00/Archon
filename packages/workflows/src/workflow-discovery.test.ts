@@ -60,7 +60,7 @@ mock.module('@archon/paths', () => ({
   getBundledWorkflowsPath: () => bundleRoot,
 }));
 
-// Bootstrap provider registry (needed by isRegisteredProvider checks at load time)
+// Bootstrap provider registry: validateWorkflowResources reads it.
 import { clearRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 clearRegistry();
