@@ -22,6 +22,7 @@ import { WorkflowRunFailedError } from '../utils/workflow-exit-code';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { runAttentionLines, runStopRecordLines } from '@archon/workflows/attention-text';
+import { pauseAnswer } from '@archon/workflows/pause-answer';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { formatSkipCause } from './workflow-node-summaries';
@@ -243,8 +244,9 @@ function printPausedRun(run: WorkflowRun | null, runId: string): void {
   console.log('\nWorkflow paused.');
   for (const line of lines) console.log(`  ${line}`);
   // The queue entry holds the full question and the commands pinned to this occurrence.
-  if (runAttention(run)?.kind === 'attention')
-    console.log(`  Read the full question: archon workflow attention ${runId}`);
+  const attention = runAttention(run);
+  if (attention?.kind === 'attention')
+    console.log(`  Read the full question: ${pauseAnswer(CLI_WORKFLOW_SURFACE, attention).see}`);
 }
 
 /** Why the run failed, with this surface's way to name an item when that was refused. */
