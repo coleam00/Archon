@@ -1337,6 +1337,16 @@ test.each([
     flags: { watch: true },
     message: '--watch takes no run id',
   },
+  {
+    runId: undefined,
+    flags: { watch: true, protocol: true, after: '' },
+    message: '--after needs a cursor from an earlier line',
+  },
+  {
+    runId: undefined,
+    flags: { watch: true, labels: ['nokv'] },
+    message: "Expected a label as key=value, got 'nokv'",
+  },
 ])('attention option errors are quiet: $message', async ({ runId, flags, message }) => {
   const host = await createHost();
   const log = spyOn(getLog(), 'error');
@@ -1401,9 +1411,7 @@ for (const mode of [{ notices: true }, { countBy: 'project' }]) {
             json: { ok: false, error: expect.stringContaining('since must be a duration') },
           });
         } else {
-          await expect(invoke()).rejects.toThrow(
-            'Failed to read the attention queue: since must be a duration'
-          );
+          await expect(invoke()).rejects.toThrow(/^since must be a duration/);
         }
         expect(log).not.toHaveBeenCalled();
       } finally {

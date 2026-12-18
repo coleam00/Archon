@@ -42,12 +42,9 @@ export interface AttentionQueueQuery {
 
 const LABEL_PREFIX = 'label:';
 
-/** An invalid attention query option, not a queue read failure. */
-export class AttentionUsageError extends Error {}
-
 function parseLabelSelector(text: string, flag: string): string {
   const key = attentionLabelKeySchema.safeParse(text.slice(LABEL_PREFIX.length));
-  if (!key.success) throw new AttentionUsageError(`${flag} '${text}' names an invalid label key`);
+  if (!key.success) throw new Error(`${flag} '${text}' names an invalid label key`);
   return key.data;
 }
 
@@ -55,7 +52,7 @@ function parseLabelSelector(text: string, flag: string): string {
 export function parseAttentionQueueOrder(text: string): AttentionQueueOrder {
   if (text === 'age') return { by: 'age' };
   if (text.startsWith(LABEL_PREFIX)) return { by: 'label', key: parseLabelSelector(text, 'sort') };
-  throw new AttentionUsageError(`sort must be 'age' or 'label:<key>', got '${text}'`);
+  throw new Error(`sort must be 'age' or 'label:<key>', got '${text}'`);
 }
 
 /** Parse `--count-by`: `project`, `label:<key>` or `answerer`. */
@@ -64,9 +61,7 @@ export function parseAttentionQueueCountBy(text: string): AttentionQueueCountBy 
   if (text === 'answerer') return { by: 'answerer' };
   if (text.startsWith(LABEL_PREFIX))
     return { by: 'label', key: parseLabelSelector(text, 'count-by') };
-  throw new AttentionUsageError(
-    `count-by must be 'project', 'label:<key>' or 'answerer', got '${text}'`
-  );
+  throw new Error(`count-by must be 'project', 'label:<key>' or 'answerer', got '${text}'`);
 }
 
 /**
@@ -80,10 +75,9 @@ export function parseAttentionLabelPairs(pairs: readonly string[]): AttentionLab
     const key = attentionLabelKeySchema.safeParse(separator < 0 ? '' : pair.slice(0, separator));
     if (!key.success) {
       const reason = key.error.issues[0]?.message ?? 'invalid key';
-      throw new AttentionUsageError(`Expected a label as key=value, got '${pair}' (${reason})`);
+      throw new Error(`Expected a label as key=value, got '${pair}' (${reason})`);
     }
-    if (Object.hasOwn(labels, key.data))
-      throw new AttentionUsageError(`Label '${key.data}' is given twice`);
+    if (Object.hasOwn(labels, key.data)) throw new Error(`Label '${key.data}' is given twice`);
     labels[key.data] = pair.slice(separator + 1);
   }
   return labels;
@@ -110,14 +104,12 @@ export function parseAttentionQueueRequest(request: AttentionQueueRequestText): 
   countBy: AttentionQueueCountBy | undefined;
 } {
   if (request.project !== undefined && request.all === true)
-    throw new AttentionUsageError('Use project or all, not both');
+    throw new Error('Use project or all, not both');
   if (request.sort !== undefined && request.countBy !== undefined)
-    throw new AttentionUsageError('Use sort or count-by, not both');
+    throw new Error('Use sort or count-by, not both');
   // An open item has no answer yet, so only a count of started waits can group by it.
   if (request.countBy === 'answerer' && request.since === undefined)
-    throw new AttentionUsageError(
-      "count-by 'answerer' counts answered waits from events and needs since"
-    );
+    throw new Error("count-by 'answerer' counts answered waits from events and needs since");
   return {
     labels: parseAttentionLabelPairs(request.labels),
     order: parseAttentionQueueOrder(request.sort ?? 'age'),

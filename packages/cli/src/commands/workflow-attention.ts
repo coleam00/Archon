@@ -27,11 +27,10 @@ import {
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import {
-  AttentionUsageError,
   parseAttentionQueueRequest,
   type AttentionQueueScope,
 } from '@archon/workflows/attention-query';
-import { MetricsQueryError, resolveMetricsWindow } from '@archon/workflows/metrics';
+import { resolveMetricsWindow } from '@archon/workflows/metrics';
 import { countWorkflowNotices, listWorkflowNotices } from '@archon/workflows/workflow-notice';
 import { claimHolderText } from '@archon/workflows/schemas/attention-claim';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
@@ -80,6 +79,8 @@ export interface WorkflowAttentionOptions {
   /** With `watch` and `protocol`: replay readable feed events strictly after this cursor. */
   after?: string;
 }
+
+type AttentionQueueRequest = ReturnType<typeof parseAttentionQueueRequest>;
 
 /**
  * `workflow attention` skips the CLI's project gate, so `cwd` is the raw working
@@ -147,11 +148,10 @@ export async function attentionScope(
 export async function workflowAttentionWatch(
   host: CliReaders,
   cwd: string,
-  opts: WorkflowAttentionOptions
+  opts: WorkflowAttentionOptions,
+  labels: AttentionQueueRequest['labels']
 ): Promise<number> {
-  const { labels } = parseAttentionQueueRequest(opts);
   const scope = await attentionScope(host, cwd, opts);
-  if (opts.after === '') throw new Error('--after needs a cursor from an earlier line');
   let stop!: () => void;
   const stopped = new Promise<void>(resolve => {
     stop = resolve;
@@ -223,6 +223,36 @@ export async function workflowAttentionWatch(
   }
 }
 
+type AttentionPlan =
+  | { kind: 'watch'; labels: AttentionQueueRequest['labels'] }
+  | { kind: 'run'; runId: string }
+  | {
+      kind: 'queue';
+      labels: AttentionQueueRequest['labels'];
+      order: AttentionQueueRequest['order'];
+      countBy: AttentionQueueRequest['countBy'];
+      since: Date | undefined;
+    };
+
+/** Check every option that needs no store read, before the read's try block. */
+function planAttentionOptions(
+  runId: string | undefined,
+  opts: WorkflowAttentionOptions
+): AttentionPlan {
+  rejectConflictingAttentionOptions(runId, opts);
+  if (opts.watch) {
+    const { labels } = parseAttentionQueueRequest(opts);
+    return { kind: 'watch', labels };
+  }
+  if (runId !== undefined) return { kind: 'run', runId };
+  const { labels, order, countBy } = parseAttentionQueueRequest(opts);
+  const since =
+    opts.since === undefined ? undefined : resolveMetricsWindow({ since: opts.since }).since;
+  if (opts.notices && since !== undefined && countBy?.by === 'answerer')
+    throw new Error('A notice has no answerer to count by');
+  return { kind: 'queue', labels, order, countBy, since };
+}
+
 /**
  * The attention queue as typed JSON for answerers outside Archon: the items in scope,
  * how many fall under each project or label value, or the one item a run stands for.
@@ -234,22 +264,26 @@ export async function workflowAttentionCommand(
   runId: string | undefined,
   opts: WorkflowAttentionOptions
 ): Promise<number> {
+  let plan: AttentionPlan;
   try {
-    rejectConflictingAttentionOptions(runId, opts);
-    if (opts.watch) return await workflowAttentionWatch(host, cwd, opts);
+    plan = planAttentionOptions(runId, opts);
+  } catch (error) {
+    return attentionOptionFailure(error, runId, opts.json);
+  }
+  try {
+    if (plan.kind === 'watch') return await workflowAttentionWatch(host, cwd, opts, plan.labels);
     const source = operatorAttentionQueue(host.deps.store, host.records.isolation);
-    if (runId !== undefined) return await attentionRunCommand(host, cwd, source, runId, opts.json);
+    if (plan.kind === 'run')
+      return await attentionRunCommand(host, cwd, source, plan.runId, opts.json);
 
-    const { labels, order, countBy } = parseAttentionQueueRequest(opts);
     const scope = await attentionScope(host, cwd, opts);
-    if (opts.notices && opts.since !== undefined)
-      return await noticesCommand(host, scope, labels, countBy, opts.since, opts.json);
-    if (opts.since !== undefined && countBy !== undefined) {
-      const { since } = resolveMetricsWindow({ since: opts.since });
+    if (opts.notices && plan.since !== undefined)
+      return await noticesCommand(host, scope, plan.labels, plan.countBy, plan.since, opts.json);
+    if (plan.since !== undefined && plan.countBy !== undefined) {
       return await renderAttentionCounts(
         await countAttentionWaitStarts(
           { store: host.deps.store },
-          { scope, labels, countBy, since }
+          { scope, labels: plan.labels, countBy: plan.countBy, since: plan.since }
         ),
         scope,
         opts.json,
@@ -257,10 +291,14 @@ export async function workflowAttentionCommand(
         'No attention waits opened in that window.'
       );
     }
-    const { items, degraded } = await readAttentionList(source, { scope, labels, order });
-    if (countBy !== undefined)
+    const { items, degraded } = await readAttentionList(source, {
+      scope,
+      labels: plan.labels,
+      order: plan.order,
+    });
+    if (plan.countBy !== undefined)
       return await renderAttentionCounts(
-        countAttentionQueue(items, { scope, labels, countBy }),
+        countAttentionQueue(items, { scope, labels: plan.labels, countBy: plan.countBy }),
         scope,
         opts.json,
         degraded
@@ -280,16 +318,15 @@ export async function workflowAttentionCommand(
 /** A flag that only shapes another flag's mode is refused without it. */
 function rejectFlagsWithoutTheirMode(opts: WorkflowAttentionOptions): void {
   const needs = (flag: string, mode: string): never => {
-    throw new AttentionUsageError(`workflow attention ${flag} needs ${mode}`);
+    throw new Error(`workflow attention ${flag} needs ${mode}`);
   };
   if (opts.protocol && !opts.watch) needs('--protocol', '--watch');
   if (opts.notices && !opts.watch && opts.since === undefined)
     needs('--notices', '--watch, or --since to list the notices of a window');
   if (opts.notices && opts.protocol)
-    throw new AttentionUsageError(
-      'workflow attention --watch takes --notices or --protocol, not both'
-    );
+    throw new Error('workflow attention --watch takes --notices or --protocol, not both');
   if (opts.after !== undefined && !opts.protocol) needs('--after', '--wait, or --watch --protocol');
+  if (opts.after === '') throw new Error('--after needs a cursor from an earlier line');
   if (opts.since !== undefined && opts.countBy === undefined && !opts.notices)
     needs('--since', '--count-by or --notices');
 }
@@ -303,14 +340,11 @@ async function noticesCommand(
   scope: AttentionQueueScope,
   labels: AttentionQueueItem['labels'],
   countBy: ReturnType<typeof parseAttentionQueueRequest>['countBy'],
-  sinceText: string,
+  since: Date,
   json: boolean | undefined
 ): Promise<number> {
-  const { since } = resolveMetricsWindow({ since: sinceText });
   const source = { store: host.deps.store };
   if (countBy !== undefined) {
-    if (countBy.by === 'answerer')
-      throw new AttentionUsageError('A notice has no answerer to count by');
     return await renderAttentionCounts(
       await countWorkflowNotices(source, { scope, labels, since, countBy }),
       scope,
@@ -342,13 +376,13 @@ function rejectConflictingAttentionOptions(
   rejectFlagsWithoutTheirMode(opts);
   const shaped = opts.sort !== undefined || opts.countBy !== undefined;
   if (opts.notices && !opts.watch && (runId !== undefined || opts.sort !== undefined))
-    throw new AttentionUsageError('workflow attention --notices --since takes no run id or --sort');
+    throw new Error('workflow attention --notices --since takes no run id or --sort');
   // The flags `--watch` does not read are refused before dispatch (`modeOf`).
   if (opts.watch && runId !== undefined)
-    throw new AttentionUsageError('workflow attention --watch takes no run id');
+    throw new Error('workflow attention --watch takes no run id');
   const scoped = opts.project !== undefined || opts.all || opts.labels.length > 0;
   if (runId !== undefined && (scoped || shaped))
-    throw new AttentionUsageError(
+    throw new Error(
       'workflow attention <run-id> takes no --project, --all, --label, --sort or --count-by'
     );
 }
@@ -499,6 +533,22 @@ async function renderAttentionItems(
   return 0;
 }
 
+async function attentionOptionFailure(
+  error: unknown,
+  runId: string | undefined,
+  json: boolean | undefined
+): Promise<number> {
+  if (!json) throw error;
+  const err = error as Error;
+  await writeJsonLine({
+    ok: false,
+    ...(runId ? { runId } : {}),
+    action: 'attention',
+    error: err.message,
+  });
+  return 1;
+}
+
 async function attentionCommandFailure(
   error: unknown,
   runId: string | undefined,
@@ -512,13 +562,8 @@ async function attentionCommandFailure(
     return OPERATION_REFUSAL_EXIT;
   }
   const err = error as Error;
-  const usage = error instanceof AttentionUsageError;
-  if (!usage && !(error instanceof MetricsQueryError))
-    getLog().error({ err, runId }, 'cli.workflow_attention_failed');
-  if (!json) {
-    if (usage) throw error;
-    throw new Error(`Failed to read the attention queue: ${err.message}`, { cause: err });
-  }
+  getLog().error({ err, runId }, 'cli.workflow_attention_failed');
+  if (!json) throw new Error(`Failed to read the attention queue: ${err.message}`, { cause: err });
   await writeJsonLine({
     ok: false,
     ...(runId ? { runId } : {}),
