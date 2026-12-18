@@ -203,7 +203,9 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
  * (`outstandingStop`): one that no longer stops the item leaves the stop, a stop whose every
  * refusal did so is held back, and while one still stands nothing else holds the stop back.
  * Any other stop is held back by a start on the item, whoever caused it: the item waits for
- * that start, not for a decision, as its standing (`queued`) says. An unprepared start holds
+ * that start, not for a decision, as its standing (`queued`) says. One that is no failure is
+ * held back too while an item it depends on holds it (`dependencyHold`), the rule a refusal
+ * named on a stop is held by through its standing. An unprepared start holds
  * such a stop back: it names the item and waits for preparation, so the item is one thing to
  * read, under the `held` listing, not a held start beside a stale stop. A queued start holds
  * it back when it is not an observer (`ItemStart`). Once the start's run exists, the store's
@@ -235,7 +237,14 @@ async function listStoppedItemRuns(
     }
     const stop = await outstandingStop(run, run.item_id);
     shown.set(run.id, stop.run);
-    heldBack.set(run.id, stop.run === null || (!stop.refused && (await read).some(startMovesItem)));
+    heldBack.set(
+      run.id,
+      stop.run === null ||
+        (!stop.refused &&
+          ((await read).some(startMovesItem) ||
+            (run.status !== 'failed' &&
+              (await refusedStartsDb.dependencyHold(processDatabase.query, run.item_id)) !== null)))
+    );
   }
   const unheld = [...heldBack].flatMap(([id, held]) => (held ? [] : [id]));
   // A start whose run was written after the first read ends the stop by the step rule.
@@ -330,32 +339,57 @@ async function bindingProject(cwd: string | null): Promise<Codebase | null> {
  * binding's checkout's, or, when that gives none, its causing run's.
  */
 async function listRefusedStarts(): Promise<RefusedStart[]> {
-  const db = getDatabase();
-  const query = db.query.bind(db);
   const starts: RefusedStart[] = [];
-  for (const {
-    cwd,
-    causeCodebaseId,
-    ...start
-  } of await refusedStartsDb.listStoredRefusedStarts()) {
-    const codebase =
-      (await bindingProject(cwd)) ??
-      (causeCodebaseId === null ? null : await codebaseDb.getCodebase(causeCodebaseId));
-    const item =
-      codebase === null
-        ? null
-        : await itemsDb.findItem(
-            projectKeyForCodebase(codebase, codebase.default_cwd),
-            start.itemKey
-          );
+  for (const stored of await refusedStartsDb.listStoredRefusedStarts()) {
+    const { cwd: _cwd, causeCodebaseId: _cause, ...start } = stored;
+    const { codebase, item } = await placeRefusedStart(stored);
     const standing =
       item === null
         ? null
-        : await refusedStartsDb.refusalStanding(query, { ...start, itemId: item.id });
+        : await refusedStartsDb.refusalStanding(processDatabase.query, {
+            ...start,
+            itemId: item.id,
+          });
     if (standing !== null && standing.state !== 'outstanding') continue;
     starts.push({ ...start, codebase, item });
   }
   return starts;
+}
+
+/** See `IResourceStartStore.refusedStartStanding`: the one refusal, placed as the list places it. */
+async function refusedStartStanding(
+  receiptId: string,
+  bindingId: string
+): ReturnType<IWorkflowStore['refusedStartStanding']> {
+  const stored = await refusedStartsDb.readStoredRefusedStart(receiptId, bindingId);
+  if (stored === null) return null;
+  const { item } = await placeRefusedStart(stored);
+  if (item === null) return null;
+  const standing = await refusedStartsDb.refusalStanding(processDatabase.query, {
+    ...stored,
+    itemId: item.id,
+  });
+  return { item: { id: item.id, key: item.key }, standing };
+}
+
+/**
+ * The project and item a refused start is on: the project its binding's checkout is
+ * registered as, or, when that gives none, its causing run's; and its item there.
+ */
+async function placeRefusedStart(
+  start: Pick<refusedStartsDb.StoredRefusedStart, 'cwd' | 'causeCodebaseId' | 'itemKey'>
+): Promise<Pick<RefusedStart, 'codebase' | 'item'>> {
+  const codebase =
+    (await bindingProject(start.cwd)) ??
+    (start.causeCodebaseId === null ? null : await codebaseDb.getCodebase(start.causeCodebaseId));
+  const item =
+    codebase === null
+      ? null
+      : await itemsDb.findItem(
+          projectKeyForCodebase(codebase, codebase.default_cwd),
+          start.itemKey
+        );
+  return { codebase, item };
 }
 
 /** Where trigger files with `on` are read from and how a binding is placed in a project. */
@@ -426,6 +460,9 @@ export function createWorkflowStore(): IWorkflowStore {
     drainResourceStarts: resourceStarts.drainResourceStarts,
     hasStartReceiptForDelivery: resourceStarts.hasStartReceiptForDelivery,
     acceptStartReceipt: input => acceptStartReceipt(input, launchProjectKeyOf, wakes),
+    acceptGrantedRetry: (input, grant) =>
+      acceptStartReceipt(input, launchProjectKeyOf, wakes, grant),
+    refusedStartStanding,
     completeHandOff,
     getStartReceipt: resourceStarts.getStartReceipt,
     listStartReceipts: resourceStarts.listStartReceipts,

@@ -15,6 +15,22 @@ const ID = 'run-1';
 
 const operatorPause = { requested: { by: null, via: 'cli', at: '2026-12-01T10:00:00.000Z' } };
 
+/** A run paused at a usage-limit wait on node `build`. */
+const limitedRun: RunAttentionInput = {
+  id: ID,
+  status: 'paused',
+  metadata: {
+    wait: {
+      owner: 'node',
+      nodeId: 'build',
+      kind: 'quota',
+      pauseId: 'pause-1',
+      waitingSince: '2026-12-01T10:00:00.000Z',
+      resumeAt: '2026-12-01T11:00:00.000Z',
+    },
+  },
+};
+
 describe('runAttentionLines', () => {
   test('a stall lists each call and the CLI-only next steps on every surface', () => {
     const run: RunAttentionInput = {
@@ -75,22 +91,45 @@ describe('runAttentionLines', () => {
   });
 
   test('a usage-limit wait says when it retries, and how to retry sooner or stop', () => {
-    const run: RunAttentionInput = {
-      id: ID,
-      status: 'paused',
-      metadata: {
-        wait: {
-          owner: 'node',
-          nodeId: 'build',
-          kind: 'quota',
-          pauseId: 'pause-1',
-          waitingSince: '2026-12-01T10:00:00.000Z',
-          resumeAt: '2026-12-01T11:00:00.000Z',
-        },
-      },
-    };
+    const run = limitedRun;
     expect(runAttentionLines(CHAT, run)).toEqual([
       "Waiting out a provider usage or rate limit at 'build'; tries again by itself at 2026-12-01T11:00:00.000Z",
+      'Retry sooner: `archon workflow resume --run run-1`',
+      'Stop it: `archon workflow abandon --run run-1`',
+    ]);
+    // A failure that recorded a provider but no credential names the provider and offers no
+    // switch: a switch releases nothing it cannot name.
+    expect(runAttentionLines(CHAT, run, { provider: 'claude' })).toEqual([
+      "Waiting out the claude usage or rate limit at 'build'; tries again by itself at 2026-12-01T11:00:00.000Z",
+      'Retry sooner: `archon workflow resume --run run-1`',
+      'Stop it: `archon workflow abandon --run run-1`',
+    ]);
+  });
+
+  test('a usage-limit wait whose failure recorded a stored credential names it and the switch', () => {
+    const lines = runAttentionLines(CHAT, limitedRun, {
+      provider: 'claude',
+      credential: { vendor: 'anthropic', source: 'archon', name: 'work' },
+    });
+    expect(lines).toEqual([
+      "Waiting out the claude usage or rate limit on anthropic credential 'work' at 'build'; tries again by itself at 2026-12-01T11:00:00.000Z",
+      "credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name>`, or `archon credential use --vendor anthropic --name <name> --project <id|name|key>` for a project's default) sets another anthropic default; it goes again on the next wake pass",
+      'Retry sooner: `archon workflow resume --run run-1`',
+      'Stop it: `archon workflow abandon --run run-1`',
+    ]);
+  });
+
+  test("a usage-limit wait on the provider's own login says to store a credential before the switch", () => {
+    const lines = runAttentionLines(CHAT, limitedRun, {
+      provider: 'claude',
+      credential: { vendor: 'anthropic', source: 'native' },
+    });
+    expect(lines[0]).toContain("on the provider's own anthropic login at 'build'");
+    expect(lines[1]).toContain('archon ai key set anthropic --name <name>');
+    expect(lines[2]).toStartWith(
+      'credentialUse (on the CLI: `archon credential use --vendor anthropic'
+    );
+    expect(lines.slice(3)).toEqual([
       'Retry sooner: `archon workflow resume --run run-1`',
       'Stop it: `archon workflow abandon --run run-1`',
     ]);
@@ -322,10 +361,10 @@ test('a start a usage limit holds names the credential and the command that swit
     resetAt: '2026-12-16T18:00:00.000Z',
     heldBy: 'run-1',
   });
-  expect(lines[0]).toContain("claude's usage limit on anthropic credential 'work'");
+  expect(lines[0]).toContain("the claude usage or rate limit on anthropic credential 'work'");
   // The holding run can be in another project: the line itself gives the command to type.
   expect(lines[1]).toBe(
-    'credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name>`) sets another anthropic default; the next drain retries it'
+    "credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name>`, or `archon credential use --vendor anthropic --name <name> --project <id|name|key>` for a project's default) sets another anthropic default; the next drain retries it"
   );
 });
 
@@ -348,4 +387,57 @@ test("a start held by a limit on the provider's own login says to store a creden
   expect(lines[1]).toContain('archon ai key set anthropic --name <name>');
   expect(lines[1]).toContain('archon ai login anthropic --name <name>');
   expect(lines[2]).toContain('archon credential use --vendor anthropic --name <name>');
+});
+
+describe('a start refused at its used limit', () => {
+  const base = { project: null, priority: false, revision: 1, labels: {}, pausedAt: null };
+  const item = { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' };
+  const limit = {
+    name: 'rounds',
+    starts: 2,
+    granted: 0,
+    used: 2,
+    bindingId: 'b-1',
+    workflow: 'build',
+  };
+  const granted =
+    "one more start: an answer to an asks-settled binding that grants 'rounds', or an admin's archon trigger retry --receipt r-1 --binding b-1 --grant";
+  const plainRetry = (lines: string[]) =>
+    lines.filter(line => line.includes('archon trigger retry') && !line.includes('--grant'));
+
+  test('on its causing run, offers an answer or a granted retry, and no plain retry', () => {
+    const lines = attentionItemWithoutRunLines({
+      ...base,
+      kind: 'stopped',
+      ref: 'stopped:run-9',
+      item,
+      stoppedIn: { runId: 'run-9', workflow: 'plan', outcome: null },
+      summary: null,
+      limit: { ...limit, receiptId: 'r-1' },
+    });
+    expect(lines).toContain(granted);
+    expect(plainRetry(lines)).toEqual([]);
+  });
+
+  test('on its own item, offers the same', () => {
+    const lines = attentionItemWithoutRunLines({
+      ...base,
+      kind: 'refused_start',
+      ref: 'refused:r-1:b-1',
+      item,
+      start: {
+        receiptId: 'r-1',
+        bindingId: 'b-1',
+        hostId: null,
+        workflow: 'build',
+        itemKey: 'pr-7',
+        reason: 'start_limit',
+        limit,
+        reasonText: 'it reached its start limit',
+        retryable: true,
+      },
+    });
+    expect(lines).toContain(granted);
+    expect(plainRetry(lines)).toEqual([]);
+  });
 });

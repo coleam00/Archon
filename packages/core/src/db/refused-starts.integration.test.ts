@@ -317,6 +317,52 @@ test('refusalStanding, the stop list and the item read agree on a refusal before
   expect(await readers()).toEqual({ state: 'moved_on', listed: 0, onItem: 0 });
 });
 
+test('the refused-start list and the retry read one standing while a dependency that recorded its merge still runs', async () => {
+  const limit = { limit: { name: 'rounds', starts: 1 } };
+  const first = await claimed(intent(limit));
+  const admitted = await store().completeStartBindingPreparation({ ...first, launch: launch() });
+  if (admitted?.status !== 'admitted') throw new Error('the first round was not admitted');
+  await store().claimPendingWorkflowRun(admitted.runId);
+  await store().completeWorkflowRun(admitted.runId, { duration_ms: 1 });
+  const second = await claimed(intent(limit));
+  expect(
+    await store().completeStartBindingPreparation({ ...second, launch: launch() })
+  ).toMatchObject({ status: 'refused' });
+  const itemId = String((await store().getWorkflowRun(admitted.runId))?.item_id);
+  const projectKey = String((await store().getItem(itemId))?.projectKey);
+  // The landing run of the item issue-1 depends on records its merge while it runs.
+  const landing = await store().createWorkflowRun({
+    workflow_name: 'land',
+    user_message: '',
+    codebase_id: CODEBASE_ID,
+    item_key: 'landing',
+  });
+  await store().claimPendingWorkflowRun(landing.id);
+  const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
+  await store().recordItemLink({
+    projectKey,
+    fromKey: 'issue-1',
+    toKey: 'landing',
+    kind: 'depends_on',
+    ...act,
+  });
+  await store().recordItemMerge({
+    projectKey,
+    key: 'landing',
+    change: 'https://example.test/pull/1',
+    commit: null,
+    at: new Date().toISOString(),
+    ...act,
+  });
+  const readers = async () => ({
+    listed: (await store().listRefusedStarts()).map(start => start.receiptId),
+    retry: (await store().refusedStartStanding(second.receiptId, 'build'))?.standing.state,
+  });
+  expect(await readers()).toEqual({ listed: [], retry: 'held' });
+  await store().completeWorkflowRun(landing.id, { duration_ms: 1 });
+  expect(await readers()).toEqual({ listed: [second.receiptId], retry: 'outstanding' });
+});
+
 test('a start refused in preparation names its reason and detail, and leaves attention while a start of a step waits behind an observer', async () => {
   const failed = await claimed(intent());
   const fileSetting = { setting: 'policy', path: '/p/docs/policy.md', origin: 'project' } as const;
@@ -458,7 +504,7 @@ test('a linked refusal outlives the causing stop, keeps no cause once that run i
 
   // Cleaning up the causing run, the only old one, drops only the cause.
   await getDatabase().query(
-    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-30 days'), active_phase_started_at = NULL WHERE id = $1",
+    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-30 days'), active_phase_started_at = NULL, completed_at = datetime(started_at, '-30 days') WHERE id = $1",
     [causing.id]
   );
   expect((await store().deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([causing.id]);

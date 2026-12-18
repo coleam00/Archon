@@ -9,6 +9,7 @@ import {
   mockMarkDestroyed,
   mockGetById,
   mockLiveRunOwner,
+  mockLogger,
   selectedEnvironment,
   resetCleanupMocks,
 } from './test-harness';
@@ -70,7 +71,6 @@ describe('removeEnvironment', () => {
     mockDestroy.mockResolvedValueOnce({
       worktreeRemoved: true,
       branchDeleted: false,
-      remoteBranchDeleted: null,
       directoryClean: true,
       warnings: [warning],
     });
@@ -84,23 +84,30 @@ describe('removeEnvironment', () => {
       warnings: [warning],
     });
     expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-1' }));
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      { envId: 'env-1', warnings: [warning] },
+      'env_partial_cleanup'
+    );
   });
 
   test.each([false, true])(
-    'retains remote refs without ownership proof (force=%s)',
+    'deleteLocalBranch deletes an adopted local branch and a clean removal warns nothing (force=%s)',
     async force => {
-      mockGetById.mockResolvedValue(makeEnvironment());
+      mockGetById.mockResolvedValue(
+        makeEnvironment({ branch_name: 'adopted', metadata: { worktree_branch_created: false } })
+      );
       const result = await removeEnvironment(await selectedEnvironment(), {
         discardUncommittedWork: force,
         overrideHolders: force,
-        deleteRemoteBranch: true,
+        deleteLocalBranch: true,
       });
-      expect(result.worktreeRemoved).toBe(true);
-      expect(result.warnings.join(' ')).toContain('Remote branch retained');
-      expect(mockDestroy).not.toHaveBeenCalledWith(
+      expect(result.outcome).toEqual({ kind: 'removed' });
+      expect(result.warnings).toEqual([]);
+      expect(mockDestroy).toHaveBeenCalledWith(
         expect.any(String),
-        expect.objectContaining({ deleteRemoteBranch: true })
+        expect.objectContaining({ branchName: 'adopted' })
       );
+      expect(mockLogger.warn).not.toHaveBeenCalledWith(expect.anything(), 'env_partial_cleanup');
       expect(mockMarkDestroyed).toHaveBeenCalled();
     }
   );
@@ -188,7 +195,6 @@ describe('removeEnvironment', () => {
         worktreeRemoved: true,
         directoryClean: true,
         branchDeleted: null,
-        remoteBranchDeleted: null,
         warnings: [],
         [field]: false,
       });

@@ -507,7 +507,6 @@ for (const persistent of [false, true]) {
                   worktreeRemoved: true,
                   directoryClean: true,
                   branchDeleted: false,
-                  remoteBranchDeleted: false,
                   warnings: [],
                 };
               },

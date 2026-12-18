@@ -12,6 +12,7 @@
 import { cp, mkdir, mkdtemp, rm } from 'fs/promises';
 import { join, sep } from 'path';
 import * as archonPaths from '@archon/paths';
+import { restoreWrite } from '@archon/paths/writable-tree';
 import type { BaseRunDefinitions } from '../schemas/run-metadata';
 import {
   changedPaths,
@@ -107,8 +108,11 @@ export async function withChildDefinitions<T>(
   await mkdir(temp, { recursive: true });
   const root = await mkdtemp(join(temp, 'child-definitions-'));
   try {
-    if (await isDirectory(input.parentProject))
+    if (await isDirectory(input.parentProject)) {
       await cp(input.parentProject, root, { recursive: true, dereference: true });
+      // The copy keeps the parent's sealed, read-only modes; the child's layer writes into it.
+      await restoreWrite(root);
+    }
     for (const file of changed) await writeEntry(root, file.path, now.get(file.path));
     return await use({
       root,

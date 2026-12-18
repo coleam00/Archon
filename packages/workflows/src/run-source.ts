@@ -3,6 +3,7 @@ import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import { randomUUID } from 'crypto';
 import { readdir, rm, stat } from 'fs/promises';
+import { restoreWrite } from '@archon/paths/writable-tree';
 import { join } from 'path';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { releaseUnreadableRunSource } from './source-release';
@@ -115,9 +116,12 @@ async function sweepStaleStagedSources(): Promise<void> {
       const path = join(stagingRoot, entry.name);
       const info = await stat(path).catch(() => null);
       if (!info || info.mtimeMs >= cutoff) continue;
-      await rm(path, { recursive: true, force: true }).catch(() => {
-        /* another process may be reclaiming the same entry — losing that race is fine */
-      });
+      // A publication that crashed after sealing its staging left it read-only.
+      await restoreWrite(path)
+        .then(() => rm(path, { recursive: true, force: true }))
+        .catch(() => {
+          /* another process may be reclaiming the same entry — losing that race is fine */
+        });
       getLog().debug({ path }, 'workflow.source_staging_reclaimed');
     }
   } catch {

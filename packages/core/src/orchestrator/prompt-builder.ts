@@ -17,7 +17,12 @@ import { runAttention } from '@archon/workflows/schemas/workflow-run';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { spellRunCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { childBlockLines, unreadableRunLines } from '@archon/workflows/attention-text';
+import {
+  childBlockLines,
+  runAttentionLines,
+  unreadableRunLines,
+} from '@archon/workflows/attention-text';
+import type { LimitFailure } from '@archon/workflows/node-record-reader';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 
@@ -117,6 +122,11 @@ export interface PausedGateContext {
    * agent may tell the user to type. Omitted means the CLI's `archon workflow <command>`.
    */
   surface?: WorkflowCommandSurface;
+  /**
+   * What the run's usage-limit wait waits for (`readRunLimit`): it names the credential that
+   * ran out and how to switch it. Absent when unread or not recorded; nothing is then offered.
+   */
+  limit?: LimitFailure;
 }
 
 const PAUSED_RUN_HEADER = '## Paused run\n\n';
@@ -162,14 +172,16 @@ export function formatPausedGateSection(gate: PausedGateContext): string {
         childBlockLines(attention).join('\n')
       );
     case 'usage_limit':
+      // The lines are the run view's own, so chat names the credential and the switch as
+      // `workflow get` does; the prose around them says when to use which.
       return (
         PAUSED_RUN_HEADER +
         `Run \`${runId}\` (**${workflowName}**) is paused on a provider usage or rate limit and ` +
-        `tries again on its own at ${attention.resumeAt}; if the limit persists, it pauses ` +
-        `again. It has nothing you can answer. If the user wants it to go on another account, ` +
-        `set the credential default with credentialUse: it goes again on the next pass, on the new one. ` +
-        `Resume it only if the user wants to try sooner: \`${spellRunCommand(surface, 'resume', runId)}\`. ` +
-        `Abandon it only if the user wants it stopped: \`${spellRunCommand(surface, 'abandon', runId)}\`.`
+        'tries again on its own; if the limit persists, it pauses again. It has nothing you can ' +
+        'answer. Of the steps below, offer a credential switch, when one is listed, only if the ' +
+        'user wants it to go on another account; a resume only if they want to try sooner; and ' +
+        'abandon only if they want it stopped:\n' +
+        runAttentionLines(surface, gate.run, gate.limit).join('\n')
       );
     case 'attention':
       return (

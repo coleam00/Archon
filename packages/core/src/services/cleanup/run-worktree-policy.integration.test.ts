@@ -109,7 +109,6 @@ beforeEach(async () => {
       worktreeRemoved: true,
       directoryClean: true,
       branchDeleted: null,
-      remoteBranchDeleted: null,
       warnings: [],
     };
   });
@@ -182,7 +181,6 @@ describe('owned worktree release policy', () => {
             worktreeRemoved: true,
             directoryClean: true,
             branchDeleted: null,
-            remoteBranchDeleted: null,
             warnings: [],
             [field]: false,
           };

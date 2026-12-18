@@ -81,7 +81,7 @@ async function sweepMerged(
   if (outcome.kind !== 'swept') throw new Error(`Expected a swept outcome, got ${outcome.kind}`);
   return outcome.result;
 }
-const { removeEnvironment } = await import('./remove-environment');
+const { readRetainedRemoteBranch, removeEnvironment } = await import('./remove-environment');
 const { assessCompletedRunWorktree, reclaimRunWorktree, releaseCompletedRunWorktree } =
   await import('./run-worktree');
 const codebaseDb = await import('../../db/codebases');
@@ -273,7 +273,6 @@ test.each(['replacement', 'partial', 'dirty'] as const)(
             worktreeRemoved: true,
             directoryClean: false,
             branchDeleted: null,
-            remoteBranchDeleted: null,
             warnings: ['Retained directory'],
           })
         : undefined;
@@ -1141,12 +1140,11 @@ test.each(['worktreeRemoved', 'directoryClean'] as const)(
       worktreeRemoved: true,
       directoryClean: true,
       branchDeleted: null,
-      remoteBranchDeleted: null,
       warnings: ['Retained directory'],
       [field]: false,
     });
     try {
-      const result = await removeEnvironment(env, { deleteRemoteBranch: true });
+      const result = await removeEnvironment(env, { deleteLocalBranch: true });
       expect(result.outcome.kind).toBe('incomplete');
       expect(await status()).toBe('active');
       expect(await git(repo, 'ls-remote', 'origin', ref)).toBe(published);
@@ -1661,7 +1659,7 @@ describe('releasing the worktrees of a gone repository', () => {
   });
 });
 
-test('merged cleanup retires locally and reports the retained published branch', async () => {
+test('merged cleanup retires locally and notes the kept published branch', async () => {
   await git(repo, 'remote', 'rename', 'upstream', 'origin');
   await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
   await git(repo, 'push', '-q', 'origin', env.branch_name);
@@ -1675,10 +1673,11 @@ test('merged cleanup retires locally and reports the retained published branch',
   try {
     const result = await sweepMerged(codebaseId, repo);
     expect(result.removed).toEqual([env.branch_name]);
-    expect(result.warnings).toEqual([
+    expect(result.warnings).toEqual([]);
+    expect(result.notes).toEqual([
       {
         branchName: env.branch_name,
-        message: expect.stringContaining('Remote branch retained'),
+        message: expect.stringContaining(`'origin/${env.branch_name}' kept`),
       },
     ]);
     expect(await status()).toBe('destroyed');
@@ -1693,7 +1692,7 @@ test.each([
   { force: false, split: false },
   { force: true, split: true },
 ])(
-  'local cleanup retains an unchanged remote ref with a warning (force=$force, split=$split)',
+  'local cleanup never deletes a remote ref and warns nothing (force=$force, split=$split)',
   async ({ force, split }) => {
     const pushRemote = split ? join(root, 'push.git') : join(root, 'remote.git');
     await git(repo, 'remote', 'add', 'origin', join(root, 'remote.git'));
@@ -1708,11 +1707,11 @@ test.each([
     const result = await removeEnvironment(env, {
       discardUncommittedWork: force,
       overrideHolders: force,
-      deleteRemoteBranch: true,
+      deleteLocalBranch: true,
     });
     expect(result.worktreeRemoved).toBe(true);
     expect(result.branchDeleted).toBe(true);
-    expect(result.warnings.join(' ')).toContain('Remote branch retained');
+    expect(result.warnings).toEqual([]);
     expect(await status()).toBe('destroyed');
     expect(await git(repo, 'ls-remote', pushRemote, ref)).toBe(published);
   }
@@ -1766,7 +1765,7 @@ test.each([
       const result = await removeEnvironment(env, {
         discardUncommittedWork: force,
         overrideHolders: force,
-        deleteRemoteBranch: true,
+        deleteLocalBranch: true,
       });
       if (tip === 'advanced') expect(replacementOid).not.toBe(originalOid);
       else expect(replacementOid).toBe(originalOid);
@@ -1776,14 +1775,14 @@ test.each([
       expect((await isolationDb.getById(replacementId))?.status).toBe('active');
       expect(existsSync(env.working_path)).toBe(true);
       expect(result.worktreeRemoved).toBe(true);
-      expect(result.warnings.join(' ')).toContain('Remote branch retained');
+      expect(result.warnings).toEqual([]);
     } finally {
       claim.mockRestore();
     }
   }
 );
 
-test('remote cleanup refuses network work without registration ownership proof', async () => {
+test('removal does no network work: it cannot prove registration ownership of a remote ref', async () => {
   const originalExec = gitModule.execFileAsync;
   const network: string[] = [];
   const exec = spyOn(gitModule, 'execFileAsync').mockImplementation(async (file, args, options) => {
@@ -1791,15 +1790,48 @@ test('remote cleanup refuses network work without registration ownership proof',
     return originalExec(file, args, options);
   });
   try {
-    const result = await removeEnvironment(env, { deleteRemoteBranch: true });
+    const result = await removeEnvironment(env, { deleteLocalBranch: true });
     expect(network).toEqual([]);
     expect(result.worktreeRemoved).toBe(true);
     expect(result.branchDeleted).toBe(true);
-    expect(result.warnings.join(' ')).toContain('Remote branch retained');
+    expect(result.warnings).toEqual([]);
     expect(await status()).toBe('destroyed');
   } finally {
     exec.mockRestore();
   }
+});
+
+describe('readRetainedRemoteBranch', () => {
+  const read = () => readRetainedRemoteBranch(gitModule.toRepoPath(repo), env.branch_name);
+
+  test('says nothing for a repository with no remote', async () => {
+    await git(repo, 'remote', 'remove', 'upstream');
+    expect(await read()).toBeNull();
+  });
+
+  test('says nothing for a branch that was never pushed', async () => {
+    expect(await read()).toBeNull();
+  });
+
+  test('notes a branch that is on the remote', async () => {
+    await git(repo, 'push', '-q', 'upstream', env.branch_name);
+    expect(await read()).toContain(`'upstream/${env.branch_name}' kept`);
+  });
+
+  // The reason the read is live: GitHub deletes a merged head branch, and the sweep's
+  // `--no-prune` fetch leaves its tracking ref behind.
+  test('says nothing for a branch deleted on the remote whose tracking ref survives', async () => {
+    await git(repo, 'push', '-q', 'upstream', env.branch_name);
+    await git(repo, 'fetch', '-q', 'upstream');
+    await git(join(root, 'remote.git'), 'branch', '-D', env.branch_name);
+    expect(await git(repo, 'branch', '-r', '--list', `upstream/${env.branch_name}`)).not.toBe('');
+    expect(await read()).toBeNull();
+  });
+
+  test('notes a remote it could not read, instead of failing', async () => {
+    await git(repo, 'remote', 'set-url', 'upstream', join(root, 'missing.git'));
+    expect(await read()).toContain("Could not check remote 'upstream'");
+  });
 });
 
 test('ordinary cleanup accepts an unchanged legacy registration with joined codebase fields', async () => {
@@ -2056,7 +2088,6 @@ describe('cleanup retires only the registration it observed', () => {
         worktreeRemoved: false,
         directoryClean: false,
         branchDeleted: null,
-        remoteBranchDeleted: null,
         warnings: [],
       };
     });

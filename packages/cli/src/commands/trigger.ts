@@ -12,7 +12,7 @@ import { type BindingSource, firedSource } from '@archon/core/workflows/trigger-
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { hostDrainCause } from '@archon/core/workflows/host-drain-record';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
-import { retryCommand } from '@archon/workflows/trigger-commands';
+import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
@@ -154,7 +154,7 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
               // The command that starts it again, offered as attention offers it.
               retry:
                 status === 'rejected' && refusedStartRetryable(intent, refusal)
-                  ? retryCommand({ receipt: receipt.id, binding: bindingId })
+                  ? refusalRetryCommand({ receipt: receipt.id, binding: bindingId }, refusal)
                   : null,
             })),
           holds: receiptHolds(held, receipt.id, bindings),

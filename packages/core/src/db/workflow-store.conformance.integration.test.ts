@@ -207,8 +207,12 @@ test.each(['nested-workflow', null])(
       await store.completeWorkflowRun(child.id, { duration_ms: 1 });
       await store.cancelWorkflowRun(parent.id);
       const old = new Date(Date.now() - 10 * 86_400_000);
-      await harness.backdate(parent.id, { started_at: old, active_phase_started_at: old });
-      // The child started just now, so the sweep keeps it.
+      await harness.backdate(parent.id, {
+        started_at: old,
+        active_phase_started_at: old,
+        completed_at: old,
+      });
+      // The child ended just now, so the sweep keeps it.
       expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([parent.id]);
       const surviving = await store.getWorkflowRun(child.id);
       expect(surviving?.parent_run_id).toBeNull();
