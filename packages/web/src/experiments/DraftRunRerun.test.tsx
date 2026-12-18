@@ -194,7 +194,7 @@ async function settle(): Promise<void> {
   await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
 }
 
-/** A list row served by view=summary: its supplied inputs are intentionally absent. */
+/** A list row: a list response never carries a run's supplied inputs. */
 function warmSummaryList(): void {
   set(K.runs('p1'), {
     runs: [
@@ -320,7 +320,7 @@ test('a failed detail read for a summary re-run stays on the list and shows the 
   await settle();
 
   expect(detailRequests).toEqual(['/api/workflows/runs/run-1']);
-  expect(router?.state.location.search).toBe('');
+  expect(field('issue')).toBeNull();
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('detail unavailable');
 });
 

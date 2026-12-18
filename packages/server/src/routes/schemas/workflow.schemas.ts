@@ -95,11 +95,11 @@ export const workflowRunMetadataSchema = z
   .object({
     [SUBRUN_METADATA_KEYS.inputs]: z.record(z.string(), z.string()).optional().openapi({
       description:
-        "The run's resolved inputs, as canonical text by name. Omitted from summary list responses.",
+        "The run's resolved inputs, as canonical text by name. A list response omits them; the run detail returns them.",
     }),
     [SUBRUN_METADATA_KEYS.inputsValues]: z.record(z.string(), z.unknown()).optional().openapi({
       description:
-        "The run's logical input values, when any is non-string. Omitted from summary list responses.",
+        "The run's logical input values, when any is non-string. A list response omits them; the run detail returns them.",
     }),
     [TOOL_CALL_ATTENTION_METADATA_KEY]: toolCallAttentionArraySchema.optional(),
     wait: workflowWaitContextSchema.optional(),
@@ -111,7 +111,7 @@ export const workflowRunMetadataSchema = z
   .catchall(z.unknown())
   .openapi('WorkflowRunMetadata');
 
-/** Run metadata with the input payloads left out for list views. */
+/** Run metadata as a list serves it: the input payloads left out. */
 export const workflowRunMetadataSummarySchema = workflowRunMetadataSchema
   .omit({
     [SUBRUN_METADATA_KEYS.inputs]: true,
@@ -167,21 +167,16 @@ export const workflowRunSchema = engineWorkflowRunSchema
   })
   .openapi('WorkflowRun');
 
-/** A workflow run in a summary list: input payloads and supplied inputs are omitted. */
+/** A workflow run as a list serves it: input payloads and supplied inputs are omitted. */
 export const workflowRunSummarySchema = workflowRunSchema
   .omit({ supplied_inputs: true })
   .extend({ metadata: workflowRunMetadataSummarySchema })
   .openapi('WorkflowRunSummary');
 
-/** GET /api/workflows/runs response. */
+/** GET /api/workflows/runs response: each run without its input payloads. */
 export const workflowRunListResponseSchema = z
-  .object({ runs: z.array(workflowRunSchema) })
-  .openapi('WorkflowRunListResponse');
-
-/** GET /api/workflows/runs?view=summary response. */
-export const workflowRunSummaryListResponseSchema = z
   .object({ runs: z.array(workflowRunSummarySchema) })
-  .openapi('WorkflowRunSummaryListResponse');
+  .openapi('WorkflowRunListResponse');
 
 /**
  * Every event type this Archon writes: the engine's closed list. Registered beside the routes
@@ -361,7 +356,7 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
   })
   .openapi('DashboardWorkflowRun');
 
-/** A dashboard run in a summary list: input payloads and supplied inputs are omitted. */
+/** A dashboard run as a list serves it: input payloads and supplied inputs are omitted. */
 export const dashboardWorkflowRunSummarySchema = dashboardWorkflowRunSchema
   .omit({ supplied_inputs: true })
   .extend({ metadata: workflowRunMetadataSummarySchema })
@@ -490,13 +485,6 @@ export const listArtifactsResponseSchema = z
   })
   .openapi('ListArtifactsResponse');
 
-/** How a run list serves each run: full by default, or summary without input payloads. */
-export const runListViewSchema = z.enum(['full', 'summary']).default('full').openapi({
-  description:
-    'full (default) returns complete runs; summary omits metadata.inputs, metadata.inputs_values, and supplied_inputs. The detail route always returns the full run.',
-});
-export type RunListView = z.infer<typeof runListViewSchema>;
-
 /** GET /api/dashboard/runs query params. */
 export const dashboardRunsQuerySchema = z.object({
   status: workflowRunStatusSchema.optional(),
@@ -506,7 +494,6 @@ export const dashboardRunsQuerySchema = z.object({
   before: z.string().optional(),
   limit: pageLimitSchema({ fallback: 50, max: 200 }),
   offset: z.coerce.number().int().min(0).default(0),
-  view: runListViewSchema,
 });
 
 /** GET /api/workflows/runs query params. */
@@ -523,5 +510,4 @@ export const workflowRunsQuerySchema = z.object({
   // adopted or superseded, excluding items whose end holds. Mutually exclusive with
   // status/conversationId.
   open: z.enum(['true', 'false']).optional(),
-  view: runListViewSchema,
 });

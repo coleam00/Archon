@@ -2,14 +2,7 @@ import type { paths } from '@/lib/api.generated';
 import type { ListRunsOptions, RunsAttention } from '../primitives/run';
 export type { ListRunsOptions, RunsAttention } from '../primitives/run';
 import { requestJson, buildApiUrl, failedResponse } from '../lib/http';
-import {
-  isItemAsk,
-  toAttentionEntries,
-  toStuckRuns,
-  toRun,
-  type RawRun,
-  type Run,
-} from '../primitives/run';
+import { isItemAsk, toAttentionEntries, toStuckRuns, toRun, type Run } from '../primitives/run';
 import { toRunEvent, type RunEvent, type RunNodeState } from '../primitives/event';
 import type { KnownPath } from '../lib/run-paths';
 import type { components } from '@/lib/api.generated';
@@ -41,12 +34,10 @@ export async function listRuns(
       status: opts.status,
       limit: opts.limit,
       offset: opts.offset,
-      view: 'summary',
     },
   });
-  const rawRuns: readonly RawRun[] = res.runs;
   return {
-    runs: rawRuns.map(toRun),
+    runs: res.runs.map(toRun),
     counts: normalizeCounts(res.counts),
     total: res.total,
   };

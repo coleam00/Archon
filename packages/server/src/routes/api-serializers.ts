@@ -21,7 +21,6 @@ import { conversationSchema, messageSchema } from './schemas/conversation.schema
 import {
   dashboardWorkflowRunSchema,
   dashboardWorkflowRunSummarySchema,
-  type RunListView,
   workflowRunSchema,
   workflowRunSummarySchema,
 } from './schemas/workflow.schemas';
@@ -102,25 +101,27 @@ function toApiRunAttention(row: WorkflowRun): ApiWorkflowRun['attention'] {
     : attention;
 }
 
-function toApiRunMetadata(
-  metadata: WorkflowRun['metadata'],
-  view: RunListView
-): ApiWorkflowRun['metadata'] {
+function toApiRunMetadata(metadata: WorkflowRun['metadata']): ApiWorkflowRun['metadata'] {
   const projected = { ...metadata };
   for (const [key, schema] of Object.entries(runCostMetadataShape)) {
     if (!schema.safeParse(projected[key]).success) delete projected[key];
   }
-  if (view === 'summary') {
-    delete projected[SUBRUN_METADATA_KEYS.inputs];
-    delete projected[SUBRUN_METADATA_KEYS.inputsValues];
-  }
   return projected;
 }
 
-function toApiRunFields<T extends WorkflowRun>(row: T, view: RunListView) {
+/** The same projection for a list row, without the input payloads a list never serves. */
+function toApiRunMetadataSummary(
+  metadata: WorkflowRun['metadata']
+): ApiWorkflowRunSummary['metadata'] {
+  const projected = toApiRunMetadata(metadata);
+  delete projected[SUBRUN_METADATA_KEYS.inputs];
+  delete projected[SUBRUN_METADATA_KEYS.inputsValues];
+  return projected;
+}
+
+function toApiRunFields<T extends WorkflowRun>(row: T) {
   return {
     ...row,
-    metadata: toApiRunMetadata(row.metadata, view),
     attention: toApiRunAttention(row),
     operator_pause: operatorPause(row),
     event_wait_ref: eventWaitRef(row) ?? null,
@@ -131,52 +132,43 @@ function toApiRunFields<T extends WorkflowRun>(row: T, view: RunListView) {
   };
 }
 
-export function toApiWorkflowRun(row: WorkflowRun, view: 'summary'): ApiWorkflowRunSummary;
-export function toApiWorkflowRun(row: WorkflowRun, view?: 'full'): ApiWorkflowRun;
-export function toApiWorkflowRun(
-  row: WorkflowRun,
-  view?: RunListView
-): ApiWorkflowRun | ApiWorkflowRunSummary;
-export function toApiWorkflowRun(
-  row: WorkflowRun,
-  view: RunListView = 'full'
-): ApiWorkflowRun | ApiWorkflowRunSummary {
-  const common = toApiRunFields(row, view);
-  return view === 'summary'
-    ? common
-    : { ...common, supplied_inputs: readSuppliedRunInputs(row.metadata) };
+export function toApiWorkflowRun(row: WorkflowRun): ApiWorkflowRun {
+  return {
+    ...toApiRunFields(row),
+    metadata: toApiRunMetadata(row.metadata),
+    supplied_inputs: readSuppliedRunInputs(row.metadata),
+  };
+}
+
+/** A run as `GET /api/workflows/runs` lists it: no input payloads and no supplied inputs. */
+export function toApiWorkflowRunSummary(row: WorkflowRun): ApiWorkflowRunSummary {
+  return { ...toApiRunFields(row), metadata: toApiRunMetadataSummary(row.metadata) };
 }
 
 export function toApiDashboardWorkflowRun(
   row: DashboardWorkflowRun,
   ownerObservation: RunOwnerObservation | null,
-  progress: RunProgress | null,
-  view: 'summary'
-): ApiDashboardWorkflowRunSummary;
-export function toApiDashboardWorkflowRun(
-  row: DashboardWorkflowRun,
-  ownerObservation: RunOwnerObservation | null,
-  progress: RunProgress | null,
-  view?: 'full'
-): ApiDashboardWorkflowRun;
-export function toApiDashboardWorkflowRun(
-  row: DashboardWorkflowRun,
-  ownerObservation: RunOwnerObservation | null,
-  progress: RunProgress | null,
-  view?: RunListView
-): ApiDashboardWorkflowRun | ApiDashboardWorkflowRunSummary;
-export function toApiDashboardWorkflowRun(
-  row: DashboardWorkflowRun,
-  ownerObservation: RunOwnerObservation | null,
-  progress: RunProgress | null,
-  view: RunListView = 'full'
-): ApiDashboardWorkflowRun | ApiDashboardWorkflowRunSummary {
-  const common = {
-    ...toApiRunFields(row, view),
+  progress: RunProgress | null
+): ApiDashboardWorkflowRun {
+  return {
+    ...toApiRunFields(row),
+    metadata: toApiRunMetadata(row.metadata),
+    supplied_inputs: readSuppliedRunInputs(row.metadata),
     owner_observation: ownerObservation,
     progress,
   };
-  return view === 'summary'
-    ? common
-    : { ...common, supplied_inputs: readSuppliedRunInputs(row.metadata) };
+}
+
+/** A run as `GET /api/dashboard/runs` lists it: no input payloads and no supplied inputs. */
+export function toApiDashboardWorkflowRunSummary(
+  row: DashboardWorkflowRun,
+  ownerObservation: RunOwnerObservation | null,
+  progress: RunProgress | null
+): ApiDashboardWorkflowRunSummary {
+  return {
+    ...toApiRunFields(row),
+    metadata: toApiRunMetadataSummary(row.metadata),
+    owner_observation: ownerObservation,
+    progress,
+  };
 }

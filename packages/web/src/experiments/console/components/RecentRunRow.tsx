@@ -57,10 +57,6 @@ export function RecentRunRow({
     const { projectId } = run;
     if (!canRerun || projectId === null || preparingRerun) return;
     setRerunError(null);
-    if (run.suppliedInputs !== undefined) {
-      navigate(rerunPath({ ...run, projectId }));
-      return;
-    }
     setPreparingRerun(true);
     void getRun(run.id)
       .then(detail => {

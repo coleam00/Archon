@@ -30,7 +30,11 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
-import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
+import {
+  toApiDashboardWorkflowRunSummary,
+  toApiWorkflowRun,
+  toApiWorkflowRunSummary,
+} from './api-serializers';
 import { readDashboardRunProgress } from './dashboard-run-progress';
 import {
   dashboardRunsQuerySchema,
@@ -38,13 +42,9 @@ import {
   providerEventsResponseSchema,
   workflowRunDetailSchema,
   workflowRunListResponseSchema,
-  workflowRunSummaryListResponseSchema,
   workflowRunsQuerySchema,
 } from './schemas/workflow.schemas';
-import {
-  dashboardRunsResponseSchema,
-  dashboardRunsSummaryResponseSchema,
-} from './schemas/dashboard-runs.schemas';
+import { dashboardRunsResponseSchema } from './schemas/dashboard-runs.schemas';
 
 const getDashboardRunsRoute = createRoute({
   method: 'get',
@@ -54,11 +54,7 @@ const getDashboardRunsRoute = createRoute({
   request: { query: dashboardRunsQuerySchema },
   responses: {
     200: {
-      content: {
-        'application/json': {
-          schema: z.union([dashboardRunsResponseSchema, dashboardRunsSummaryResponseSchema]),
-        },
-      },
+      content: { 'application/json': { schema: dashboardRunsResponseSchema } },
       description: 'OK',
     },
     400: jsonError('Bad request'),
@@ -74,11 +70,7 @@ const listWorkflowRunsRoute = createRoute({
   request: { query: workflowRunsQuerySchema },
   responses: {
     200: {
-      content: {
-        'application/json': {
-          schema: z.union([workflowRunListResponseSchema, workflowRunSummaryListResponseSchema]),
-        },
-      },
+      content: { 'application/json': { schema: workflowRunListResponseSchema } },
       description: 'OK',
     },
     400: jsonError('Bad request'),
@@ -159,7 +151,7 @@ export function registerDashboardRunsRoute(
   // Supports server-side search, status/date filtering, and offset pagination.
   registerOpenApiRoute(getDashboardRunsRoute, async c => {
     try {
-      const { status, codebaseId, search, after, before, limit, offset, view } = getValidatedQuery(
+      const { status, codebaseId, search, after, before, limit, offset } = getValidatedQuery(
         c,
         dashboardRunsQuerySchema
       );
@@ -177,11 +169,10 @@ export function registerDashboardRunsRoute(
         ...result,
         runs: await Promise.all(
           result.runs.map(async run => ({
-            ...toApiDashboardWorkflowRun(
+            ...toApiDashboardWorkflowRunSummary(
               run,
               await observeRunOwner(store, run),
-              progress.get(run.id) ?? null,
-              view
+              progress.get(run.id) ?? null
             ),
             start_origin:
               run.start_origin === null
@@ -217,7 +208,7 @@ export function registerWorkflowRunReadRoutes(
   // GET /api/workflows/runs - List workflow runs
   registerOpenApiRoute(listWorkflowRunsRoute, async c => {
     try {
-      const { conversationId, status, codebaseId, limit, mine, open, view } = getValidatedQuery(
+      const { conversationId, status, codebaseId, limit, mine, open } = getValidatedQuery(
         c,
         workflowRunsQuerySchema
       );
@@ -229,7 +220,7 @@ export function registerWorkflowRunReadRoutes(
       // Mutually exclusive with the other filters by contract; the inbox wins when combined.
       if (open === 'true') {
         const openRuns = await readOpenWorkRuns(store, { codebaseId, limit });
-        return c.json({ runs: openRuns.map(run => toApiWorkflowRun(run, view)) });
+        return c.json({ runs: openRuns.map(toApiWorkflowRunSummary) });
       }
 
       const runs = await workflowDb.listWorkflowRuns({
@@ -239,7 +230,7 @@ export function registerWorkflowRunReadRoutes(
         codebaseId,
         userId,
       });
-      return c.json({ runs: runs.map(run => toApiWorkflowRun(run, view)) });
+      return c.json({ runs: runs.map(toApiWorkflowRunSummary) });
     } catch (error) {
       getLog().error({ err: error }, 'list_workflow_runs_failed');
       return apiError(c, 500, 'Failed to list workflow runs');

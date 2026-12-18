@@ -317,7 +317,7 @@ Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 | Method | Path | Description |
 |--------|------|-------------|
 | POST | `/api/run/start` | Start a workflow run in a project: `{ workflow, project, item?, message?, inputs?, config?, configFromRun?, model?, branch?, from?, base?, noWorktree?, container?, adopt?, supersedes?, conversation?, pullRequest? }`. The start is written as a start receipt that the server's trigger host admits, queues or refuses like any resource start, and the response waits for that drain. 200 with `{ receiptId, workflowName, status, runId, start }`, the result `archon workflow run --workflow --json` prints: `status` is `admitted`, `queued` (behind the runs holding its slot) or `pending` (not prepared yet), and `runId` the run once admitted or queued. Returns **503** and starts nothing when the caller's user [cannot be looked up](#failed-user-lookup). A refusal answers `{ error, refusal: { code, message, ... } }`: **404** for `unknown_project`, `unknown_workflow` (with `receiptId`) or `unknown_run` (`configFromRun` names no run of the project); **403** for `not_permitted`; **409** for `continuation_refused` (the run `adopt` or `supersedes` names cannot be continued) and `refused` (the start was written and preparation or admission refused it; with `receiptId`, `reason` and `refusal?`); **400** for `missing_inputs` (with `receiptId` and `inputs`, the required inputs with no value), `project_ambiguous` and `input_invalid`. See [Start a run](#start-a-run) |
-| GET | `/api/workflows/runs` | List workflow runs. `?view=summary` omits `metadata.inputs`, `metadata.inputs_values`, and `supplied_inputs` from each run; the default `full` keeps them for compatibility. The detail route always returns the full run |
+| GET | `/api/workflows/runs` | List workflow runs. Each run omits `metadata.inputs`, `metadata.inputs_values`, and `supplied_inputs`; `GET /api/workflows/runs/{runId}` returns the full run, inputs included |
 | GET | `/api/workflows/runs/{runId}` | Get run details with events (provider events are served by the route below). `run.nodes[]` is the engine's per-node state; a `workflow:` fan-out node also carries `fan_out_outcome`, its [per-slot record and tally](/reference/workflow-language/#a-completed-fan-out-node-is-not-completed-child-work). A loop body node in `nodes[]` holds its latest round; `run.loop_rounds[]` lists every round of each `loop_group` the run entered, with its body nodes' state, timing and output, and is absent for a run with no loop. `run.known_paths[]` names the directories the run's record holds (`worktree`, `run_artifacts`, `artifact_runs`, `workflow_source`), derived per request for display only; a kind is absent when the run does not record that directory. See [node execution records](/reference/node-execution/) for event fields, reporting availability, and cost scope |
 | GET | `/api/workflows/runs/records` | The records of up to 100 runs without their events: `?runId=` repeated once per run. Each record has the run's `status`, `completed_at`, its terminal record's `returns` (absent without one), `node_outcomes` (every node invocation with a completed node's structured output, as `$NODE_OUTCOMES_FILE` lists them), `loop_iterations` (each loop iteration started, its `group`, bound and whether it completed) and `running` (the steps running now, in start order). `?outputKey=` and `?resultKey=`, each repeatable, keep only those top-level fields of each output and of the result. An unknown id is listed under `missing`, a run whose events do not fold under `unreadable`. More than 100 ids returns **400** |
 | GET | `/api/workflows/runs/{runId}/provider-events` | The run's provider events as `{events: ProviderEventRecord[]}`: each is `{runId, stepName, attemptId, seq, observedAt, event}`, grouped by node and in emission order within one. `?step=` limits it to one node. `?attemptId=&afterSeq=` (both, and with `step`) returns only the events after that one: the attempt's later events and every later attempt's. Rows written before the engine recorded envelopes come back translated, with `attemptId: null`. Returns **400** for a partial cursor |
@@ -353,10 +353,10 @@ described above applies only to unsupported persisted statuses.
 `limit` is a whole number from 1 to 200, 50 when omitted, with or without `open=true`. Any
 other value, or a `status` that is not a run status, is **400**. `GET /api/dashboard/runs` reads
 `limit` and `status` the same way, and `offset` as a whole number of 0 or more, 0 when omitted.
-Both list routes accept `view=summary` to omit each run's input payloads (`metadata.inputs`,
-`metadata.inputs_values`) and `supplied_inputs`, while keeping the other metadata and run
-fields; `view=full` is the default. An unknown `view` is **400**. `GET /api/workflows/runs/{runId}`
-always returns the full run, including the input payloads and `supplied_inputs`.
+Both list routes omit each run's input payloads (`metadata.inputs`, `metadata.inputs_values`)
+and `supplied_inputs`, while keeping the other metadata and run fields.
+`GET /api/workflows/runs/{runId}` always returns the full run, including the input payloads and
+`supplied_inputs`.
 
 Run responses expose `status` and `outcome` as separate fields. `status` is the execution
 lifecycle. `outcome` is the workflow-authored verdict (`"succeeded"`, `"failed"`, or `null`) and
@@ -714,7 +714,7 @@ answer through `/api/attention/answer` by the item's `ref`. An answer whose ref 
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/dashboard/runs` | List enriched workflow runs for the dashboard. Accepts `view=full` (default) or `view=summary` as `/api/workflows/runs` does |
+| GET | `/api/dashboard/runs` | List enriched workflow runs for the dashboard. Each run omits the input payloads and `supplied_inputs`, as `/api/workflows/runs` does |
 | GET | `/api/dashboard/conversations` | Active and queued conversation processing in this server process, with acquisition and enqueue times |
 
 Query parameters include status filters, date ranges, and pagination: `limit` and `status` as for [`GET /api/workflows/runs`](#runs), and `offset`. Used by the Command Center UI.

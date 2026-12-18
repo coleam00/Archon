@@ -33,7 +33,7 @@ describe('run responses', () => {
     ]);
   });
 
-  test('listRuns requests summary runs and retains dashboard enrichment without a terminal record', async () => {
+  test('listRuns retains dashboard enrichment without a terminal record', async () => {
     const { terminal_record, supplied_inputs, ...dashboardRun } = detailFixture.run;
     void terminal_record;
     void supplied_inputs;
@@ -45,7 +45,7 @@ describe('run responses', () => {
       branch: 'archon/task-1',
       base_branch: 'dev',
     };
-    const response: components['schemas']['DashboardRunsSummaryResponse'] = {
+    const response: components['schemas']['DashboardRunsResponse'] = {
       runs: [
         {
           ...dashboardRun,
@@ -73,7 +73,7 @@ describe('run responses', () => {
       { preconnect: originalFetch.preconnect }
     );
     const result = await listRuns();
-    expect(requested).toEqual(['/api/dashboard/runs?view=summary']);
+    expect(requested).toEqual(['/api/dashboard/runs']);
     expect(result.runs[0]).toMatchObject({
       projectName: 'Archon',
       itemKey: 'crusader/crusader-engine#138',
@@ -84,7 +84,7 @@ describe('run responses', () => {
       workerPlatformId: null,
       terminalRecord: null,
     });
-    expect(result.runs[0]?.suppliedInputs).toBeUndefined();
+    expect(result.runs[0]?.suppliedInputs).toEqual({});
     expect(result.counts).toEqual(response.counts);
     expect(result.total).toBe(1);
   });

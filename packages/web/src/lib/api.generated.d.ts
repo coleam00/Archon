@@ -8023,8 +8023,6 @@ export interface paths {
           /** @description Page size, 1 to 200, default 50. */
           limit?: number;
           offset?: number | null;
-          /** @description full (default) returns complete runs; summary omits metadata.inputs, metadata.inputs_values, and supplied_inputs. The detail route always returns the full run. */
-          view?: 'full' | 'summary';
         };
         header?: never;
         path?: never;
@@ -8038,9 +8036,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json':
-              | components['schemas']['DashboardRunsResponse']
-              | components['schemas']['DashboardRunsSummaryResponse'];
+            'application/json': components['schemas']['DashboardRunsResponse'];
           };
         };
         /** @description Bad request */
@@ -8128,8 +8124,6 @@ export interface paths {
           limit?: number;
           mine?: 'true' | 'false';
           open?: 'true' | 'false';
-          /** @description full (default) returns complete runs; summary omits metadata.inputs, metadata.inputs_values, and supplied_inputs. The detail route always returns the full run. */
-          view?: 'full' | 'summary';
         };
         header?: never;
         path?: never;
@@ -8143,9 +8137,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json':
-              | components['schemas']['WorkflowRunListResponse']
-              | components['schemas']['WorkflowRunSummaryListResponse'];
+            'application/json': components['schemas']['WorkflowRunListResponse'];
           };
         };
         /** @description Bad request */
@@ -11048,11 +11040,11 @@ export interface components {
       progress: components['schemas']['RunProgress'];
     };
     WorkflowRunMetadata: {
-      /** @description The run's resolved inputs, as canonical text by name. Omitted from summary list responses. */
+      /** @description The run's resolved inputs, as canonical text by name. A list response omits them; the run detail returns them. */
       inputs?: {
         [key: string]: string;
       };
-      /** @description The run's logical input values, when any is non-string. Omitted from summary list responses. */
+      /** @description The run's logical input values, when any is non-string. A list response omits them; the run detail returns them. */
       inputs_values?: {
         [key: string]: unknown;
       };
@@ -19711,28 +19703,7 @@ export interface components {
         paused: number;
       };
     };
-    ListedWorkflowRun: components['schemas']['DashboardWorkflowRun'] & {
-      start_origin: components['schemas']['RunStartOrigin'];
-    };
-    RunStartOrigin: {
-      bindingId: string;
-      cause: components['schemas']['StartCause'] | (never | null);
-      text: string;
-    } | null;
-    DashboardRunsSummaryResponse: {
-      runs: components['schemas']['ListedWorkflowRunSummary'][];
-      total: number;
-      counts: {
-        all: number;
-        running: number;
-        completed: number;
-        failed: number;
-        cancelled: number;
-        pending: number;
-        paused: number;
-      };
-    };
-    ListedWorkflowRunSummary: components['schemas']['DashboardWorkflowRunSummary'] & {
+    ListedWorkflowRun: components['schemas']['DashboardWorkflowRunSummary'] & {
       start_origin: components['schemas']['RunStartOrigin'];
     };
     WorkflowRunMetadataSummary: {
@@ -19759,6 +19730,11 @@ export interface components {
     } & {
       [key: string]: unknown;
     };
+    RunStartOrigin: {
+      bindingId: string;
+      cause: components['schemas']['StartCause'] | (never | null);
+      text: string;
+    } | null;
     DashboardWorkflowRunSummary: {
       origin: {
         conversationId?: string;
@@ -19909,128 +19885,6 @@ export interface components {
       }[];
     };
     WorkflowRunListResponse: {
-      runs: components['schemas']['WorkflowRun'][];
-    };
-    WorkflowRun: {
-      origin: {
-        conversationId?: string;
-        parentConversationId?: string;
-        userId?: string;
-      } | null;
-      id: string;
-      workflow_name: string;
-      conversation_id: string | null;
-      parent_conversation_id: string | null;
-      codebase_id: string | null;
-      /** @enum {string} */
-      status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-      outcome: components['schemas']['WorkflowRunOutcome'];
-      completed_outcome: string | null;
-      user_message: string;
-      metadata: components['schemas']['WorkflowRunMetadata'];
-      started_at: string;
-      active_phase_started_at: string | null;
-      completed_at: string | null;
-      last_activity_at: string | null;
-      working_path: string | null;
-      user_id: string | null;
-      parent_run_id: string | null;
-      adopted_from_run_id: string | null;
-      output_root: string | null;
-      checkout_baseline:
-        | {
-            /** @enum {string} */
-            kind: 'git';
-            /** Format: date-time */
-            sampledAt: string;
-            commit: string | null;
-            tree: string | null;
-            worktree:
-              | {
-                  /** @enum {string} */
-                  status: 'clean';
-                }
-              | {
-                  /** @enum {string} */
-                  status: 'dirty';
-                  /** @enum {string} */
-                  content: 'complete' | 'incomplete';
-                  staged: number;
-                  unstaged: number;
-                  untracked: number;
-                  manifest: {
-                    pointer: {
-                      /** @enum {string} */
-                      type: 'archon_artifact';
-                      run_id: string;
-                      path: string;
-                    };
-                    sha256: string;
-                    entries: number;
-                  };
-                };
-            cutFromCommit?: string;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'not_git';
-            /** Format: date-time */
-            sampledAt: string;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'unavailable';
-            /** Format: date-time */
-            sampledAt: string;
-            /** @enum {string} */
-            reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
-          }
-        | unknown;
-      item_id: string | null;
-      /** Format: date-time */
-      files_retired_at: string | null;
-      /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
-      supplied_inputs: {
-        [key: string]: string;
-      };
-      attention: components['schemas']['RunAttention'] | (never | null);
-      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
-      operator_pause: {
-        /** @enum {string} */
-        state: 'requested' | 'paused';
-        requested: {
-          /** Format: date-time */
-          at: string;
-          via: string;
-          by:
-            | {
-                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
-                declared: string;
-              }
-            | {
-                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
-                userId: string;
-              }
-            | unknown;
-          /**
-           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
-           * @enum {string|null}
-           */
-          byProof: 'token' | 'declared' | null;
-          fromRun: {
-            runId: string;
-            nodePath: string;
-          } | null;
-        };
-        /** Format: date-time */
-        pausedAt: string | null;
-      } | null;
-      /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
-      event_wait_ref: string | null;
-    };
-    /** @enum {string|null} */
-    WorkflowRunOutcome: 'succeeded' | 'failed' | null;
-    WorkflowRunSummaryListResponse: {
       runs: components['schemas']['WorkflowRunSummary'][];
     };
     WorkflowRunSummary: {
@@ -20146,6 +20000,8 @@ export interface components {
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
     };
+    /** @enum {string|null} */
+    WorkflowRunOutcome: 'succeeded' | 'failed' | null;
     RunRecords: {
       records: components['schemas']['RunRecord'][];
       missing: string[];
@@ -20973,6 +20829,123 @@ export interface components {
         overdue: boolean;
       }[];
     } | null;
+    WorkflowRun: {
+      origin: {
+        conversationId?: string;
+        parentConversationId?: string;
+        userId?: string;
+      } | null;
+      id: string;
+      workflow_name: string;
+      conversation_id: string | null;
+      parent_conversation_id: string | null;
+      codebase_id: string | null;
+      /** @enum {string} */
+      status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      outcome: components['schemas']['WorkflowRunOutcome'];
+      completed_outcome: string | null;
+      user_message: string;
+      metadata: components['schemas']['WorkflowRunMetadata'];
+      started_at: string;
+      active_phase_started_at: string | null;
+      completed_at: string | null;
+      last_activity_at: string | null;
+      working_path: string | null;
+      user_id: string | null;
+      parent_run_id: string | null;
+      adopted_from_run_id: string | null;
+      output_root: string | null;
+      checkout_baseline:
+        | {
+            /** @enum {string} */
+            kind: 'git';
+            /** Format: date-time */
+            sampledAt: string;
+            commit: string | null;
+            tree: string | null;
+            worktree:
+              | {
+                  /** @enum {string} */
+                  status: 'clean';
+                }
+              | {
+                  /** @enum {string} */
+                  status: 'dirty';
+                  /** @enum {string} */
+                  content: 'complete' | 'incomplete';
+                  staged: number;
+                  unstaged: number;
+                  untracked: number;
+                  manifest: {
+                    pointer: {
+                      /** @enum {string} */
+                      type: 'archon_artifact';
+                      run_id: string;
+                      path: string;
+                    };
+                    sha256: string;
+                    entries: number;
+                  };
+                };
+            cutFromCommit?: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'not_git';
+            /** Format: date-time */
+            sampledAt: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'unavailable';
+            /** Format: date-time */
+            sampledAt: string;
+            /** @enum {string} */
+            reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
+          }
+        | unknown;
+      item_id: string | null;
+      /** Format: date-time */
+      files_retired_at: string | null;
+      /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
+      supplied_inputs: {
+        [key: string]: string;
+      };
+      attention: components['schemas']['RunAttention'] | (never | null);
+      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
+      operator_pause: {
+        /** @enum {string} */
+        state: 'requested' | 'paused';
+        requested: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                declared: string;
+              }
+            | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                userId: string;
+              }
+            | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
+        /** Format: date-time */
+        pausedAt: string | null;
+      } | null;
+      /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
+      event_wait_ref: string | null;
+    };
     WorkflowEvent: {
       id: string;
       workflow_run_id: string;
