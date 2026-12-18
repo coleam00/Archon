@@ -12,6 +12,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
 import { OPERATOR_START_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
+import { shellWord } from '@archon/workflows/shell-word';
 import { route } from '../test-support/cli-route';
 import { failNextHandOff, queuedStarts } from '../test-support/in-process-executor';
 import {
@@ -613,7 +614,7 @@ bindings:
     const report = (file: string) => ({
       file,
       reason: expect.stringContaining('missing-stage'),
-      fix: `fix ${file}, then fire it again: archon trigger fire --binding '${file}'`,
+      fix: `fix ${file}, then fire it again: archon trigger fire --binding ${shellWord(file)}`,
     });
     expect(refused).toMatchObject([
       { bindingId: 'one', binding: report(first) },
