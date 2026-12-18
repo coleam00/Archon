@@ -44,6 +44,7 @@ import {
 import { startOperatorDeps } from '../test/start-operator-deps';
 import type { RunStarted } from '../operations/run-start-operation';
 import { handleMessage } from './orchestrator-agent';
+import { buildOrchestratorSystemAppend } from './prompt-builder';
 import type { OperatorDeps } from '../operations/operator-operations';
 
 /** The install fact a chat turn reads to decide whether its shell acts as the member. */
@@ -944,6 +945,8 @@ describe("a member's turn credential", () => {
   const member = { kind: 'user', userId: 'member-1' } as const;
   const turnEnv = (): Record<string, string> | undefined =>
     (mockSendQuery.mock.calls.at(-1)?.[3] as { env?: Record<string, string> }).env;
+  const memberInstall = (role: 'admin' | 'member'): OperatorDeps =>
+    operatorDepsWith({ nodeSessions: installSessions(true), roleOf: async () => role });
 
   beforeEach(() => {
     mockGetOrCreateConversation.mockReset();
@@ -960,13 +963,29 @@ describe("a member's turn credential", () => {
   test("reaches the provider's env on an install with distinct users, and is revoked after the turn", async () => {
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'cancel that run', {
-      operatorDeps: operatorDepsWith({ nodeSessions: installSessions(true) }),
+      operatorDeps: memberInstall('member'),
       actor: member,
     });
     expect(platform.sendMessage.mock.calls.map(call => call[1]).join('')).toBe('turn reply');
     expect(mockMintTurnCredential).toHaveBeenCalledWith('member-1');
     expect(turnEnv()?.ARCHON_TURN_CREDENTIAL).toBe('archon_turn_test');
     expect(mockRevokeTurnCredential).toHaveBeenCalledWith('turn-credential-1');
+  });
+
+  test("teaches the prompt the member's admin standing, from the role the table reads", async () => {
+    for (const role of ['member', 'admin'] as const) {
+      await handleMessage(makePlatform(), 'conv-1', 'add my repo', {
+        operatorDeps: memberInstall(role),
+        actor: member,
+      });
+      expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+        { member: true, mayAdmin: role === 'admin' }
+      );
+    }
   });
 
   test('is revoked when the turn throws', async () => {
@@ -976,7 +995,7 @@ describe("a member's turn credential", () => {
     });
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'cancel that run', {
-      operatorDeps: operatorDepsWith({ nodeSessions: installSessions(true) }),
+      operatorDeps: memberInstall('member'),
       actor: member,
     });
     expect(platform.sendMessage.mock.calls.at(-1)?.[1]).toContain('provider failed mid-turn');

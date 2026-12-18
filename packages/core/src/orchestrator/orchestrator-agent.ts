@@ -21,6 +21,7 @@ import * as commandHandler from '../handlers/command-handler';
 import { classifyAndFormatError } from '../utils/error-formatter';
 import { toError } from '../utils/error';
 import { parseSlashCommand } from '../utils/command-args';
+import { adminMay } from '../operations/run-authorization';
 import { moveProjectRemedy } from '../utils/codebase-path';
 import { getAgentProvider } from '../services/provider-admission';
 import { operationTools } from './operation-tools';
@@ -238,6 +239,10 @@ export async function handleMessage(
         cwd,
         abortSignal: context.abortSignal,
         turnCredential,
+        // A turn without a credential acts as the operator, as its shell does.
+        mayAdmin:
+          turnCredential === undefined ||
+          (await adminMay(context.actor, context.operatorDeps.roleOf)),
       });
 
       // 5. Send to AI provider

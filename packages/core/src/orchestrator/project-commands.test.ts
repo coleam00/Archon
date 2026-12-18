@@ -636,7 +636,7 @@ describe('chat adapter project selection and capability transport', () => {
           [project],
           expect.any(Array),
           nativeTools ? 'tools' : 'cli',
-          false
+          { member: false, mayAdmin: true }
         );
         expect(start.written).toHaveLength(nativeTools ? 1 : 0);
       } finally {

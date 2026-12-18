@@ -12,6 +12,7 @@ import {
   invokeOperation,
   operationOver,
   refusalSet,
+  roleAdmits,
   surfaceUnsupportedRefusalSchema,
   type OperationPermission,
 } from './operation';
@@ -317,4 +318,16 @@ test('a refusal for missing input names each missing field once, and keeps every
   expect(refusalFor({ project: 1, change: 'c', yes: true }).message).toBe(
     'missing required input: item; project: Invalid input: expected string, received number'
   );
+});
+
+test('the role alone refuses only an admin entry to a caller who may not admin', () => {
+  const permissions = [
+    'anyone',
+    'runStarter',
+    'identified',
+    'conversationAccess',
+    'admin',
+  ] as const satisfies readonly OperationPermission[];
+  expect(permissions.filter(permission => !roleAdmits(permission, false))).toEqual(['admin']);
+  expect(permissions.every(permission => roleAdmits(permission, true))).toBe(true);
 });
