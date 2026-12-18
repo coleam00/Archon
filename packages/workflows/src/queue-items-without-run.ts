@@ -59,6 +59,7 @@ import type { ItemEnd } from './schemas/item-end';
 import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { restartFrom } from './schemas/start-checkout';
+import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { FailedHostDrain } from './resource-start-store';
 import { recordedResumeRefusal, resumesAfterFix, type WorkflowRun } from './schemas/workflow-run';
 import { readOwnClose } from './work-order';
@@ -252,8 +253,11 @@ export type StoppedItemStore = Pick<
  * The queue item of an item `run` stopped, or null when the run has no item. Whether the run
  * is a stop is `listStoppedItemRuns`'s to decide; this only says what it holds. A failed run
  * stopped its item by failing, and a cancelled one by being cancelled or abandoned: nothing
- * moves it on by itself. A completed run's stop is what it recorded, or a bare stop when it
- * recorded none (its asks or waits closed and nothing followed). A run that failed with stop
+ * moves it on by itself. Any stop carries what its run recorded (a completed run's limit,
+ * refused starts and unread files, a cancelled or failed run's refused restart), or is a bare
+ * stop when it recorded none (its asks or waits closed and nothing followed). It offers a
+ * restart (`restartable`) when the run failed with a known outcome, or a restart of it was
+ * refused, which restarting it again answers. A run that failed with stop
  * reason `outcome_unknown` is listed with no item and as a child too. A run that settled asks
  * may have no outcome; a refused start's stop dates from its latest refusal. Nothing here
  * changes the item. Each surface spells the commands that read it and start a new run on it,
@@ -270,9 +274,11 @@ export async function stoppedQueueItem(
 ): Promise<StoppedQueueItem | null> {
   if (run.item_id === null && !isOutcomeUnknownRun(run)) return null;
   const failed = run.status === 'failed';
-  const stopped: ItemStopped = (failed ? undefined : readItemStopped(run.metadata)) ?? {
-    summary: null,
-  };
+  const stopped: ItemStopped = readItemStopped(run.metadata) ?? { summary: null };
+  const failure = failed ? failedStop(run, failedEvents, unknownOutcomes) : undefined;
+  const restartable =
+    (failure !== undefined && failure.outcomeUnknown === undefined) ||
+    (stopped.refused ?? []).some(entry => entry.bindingId === RESTART_BINDING_ID);
   const { item, priority } = await queueItemOf(store, run.item_id);
   const codebase = await runCodebase(store, run, codebases);
   const cause = stopCause(stopped);
@@ -289,8 +295,9 @@ export async function stoppedQueueItem(
     // Its summary, and the limit, refused starts and unread files it recorded, when set.
     ...stopped,
     ...(cause === undefined ? {} : { cause }),
-    ...(failed ? { failed: failedStop(run, failedEvents, unknownOutcomes) } : {}),
+    ...(failure === undefined ? {} : { failed: failure }),
     ...(run.status === 'cancelled' ? { cancelled: true as const } : {}),
+    ...(restartable ? { restartable: true as const } : {}),
   };
 }
 

@@ -11866,6 +11866,14 @@ export interface components {
           /** @enum {string} */
           origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
         };
+        checkoutHeld?: {
+          runId: string;
+          /** @enum {string} */
+          waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+          itemKey?: string;
+          requestId?: string;
+        };
+        problem?: string;
         binding?: {
           file: string;
           reason: string;
@@ -11886,6 +11894,8 @@ export interface components {
       };
       /** @enum {boolean} */
       cancelled?: true;
+      /** @enum {boolean} */
+      restartable?: true;
     };
     /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. A later run of its workflow in the same place, its resume (`runResume`) or abandon (`runAbandon`), or the item's end or merge closes it. */
     AttentionQueueRunFailedItem: {

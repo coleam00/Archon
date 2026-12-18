@@ -1,16 +1,17 @@
 import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schemas/start-grant';
-import type {
-  ResourceStartBindingIntent,
-  SourceReceiptAcceptance,
+import {
+  type ResourceStartBindingIntent,
+  type SourceReceiptAcceptance,
+  startCause,
 } from '@archon/workflows/schemas/resource-start';
 import { getDatabase } from './connection';
 import { ACT_COLUMNS, actColumns } from './item-act';
 import { giveItemPriority } from './item-priorities';
 import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } from './item-waits';
 import { ensureItemInProject } from './items';
-import { dropRetriedRefusal, recordRefusedHandoffStops } from './item-stops';
+import { dropRestartRefusals, dropRetriedRefusal, recordRefusedHandoffStops } from './item-stops';
 import { recordRefusalRunsSeen } from './refused-starts';
 import type { TransactionQuery as Query } from './resource-slots';
 
@@ -79,6 +80,9 @@ export async function acceptStartReceipt(
       if (retries !== undefined)
         for (const { bindingId } of [...input.bindings, ...(input.evaluatedBindings ?? [])])
           await dropRetriedRefusal(query, { receiptId: retries, bindingId });
+      // A restart replaces its run's earlier refused restarts on that run's stop the same way.
+      const cause = startCause(input.receipt);
+      if (cause.kind === 'restart') await dropRestartRefusals(query, cause.runId);
       await recordRefusedHandoffStops(query, [input]);
     }
     return accepted;

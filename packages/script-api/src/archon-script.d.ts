@@ -3091,6 +3091,13 @@ declare module 'archon:script' {
           readonly path: string;
           readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
         };
+        readonly checkoutHeld?: {
+          readonly runId: string;
+          readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+          readonly itemKey?: string;
+          readonly requestId?: string;
+        };
+        readonly problem?: string;
         readonly binding?: {
           readonly file: string;
           readonly reason: string;
@@ -3109,6 +3116,7 @@ declare module 'archon:script' {
         readonly resumeAfterFix?: true;
       };
       readonly cancelled?: true;
+      readonly restartable?: true;
     } | {
       readonly kind: 'run_failed';
       readonly ref: string;
@@ -4310,6 +4318,13 @@ declare module 'archon:script' {
             readonly path: string;
             readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
           };
+          readonly checkoutHeld?: {
+            readonly runId: string;
+            readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+            readonly itemKey?: string;
+            readonly requestId?: string;
+          };
+          readonly problem?: string;
           readonly binding?: {
             readonly file: string;
             readonly reason: string;
@@ -4328,6 +4343,7 @@ declare module 'archon:script' {
           readonly resumeAfterFix?: true;
         };
         readonly cancelled?: true;
+        readonly restartable?: true;
       } | {
         readonly kind: 'run_failed';
         readonly ref: string;

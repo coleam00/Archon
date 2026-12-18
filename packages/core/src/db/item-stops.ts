@@ -8,6 +8,8 @@ import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded
 import type { StoppedItemRunsScope } from '@archon/workflows/store';
 import {
   ASKS_SETTLED_SOURCE_ACTOR,
+  RESTART_BINDING_ID,
+  RESTART_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
   RUN_FAILED_SOURCE_ACTOR,
   sourceReceiptInputSchema,
@@ -20,6 +22,7 @@ import {
   type ItemStopped,
   type StoppedLimit,
   type StoppedRefusal,
+  type StoredStoppedRefusal,
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { RUN_FAILED_METADATA_KEY, runFailureListed } from '@archon/workflows/schemas/item-role';
@@ -151,11 +154,7 @@ export function stoppedItemRunsSql(
                                WHERE run_id = CAST(r.id AS TEXT))
                    OR EXISTS (SELECT 1 FROM remote_agent_item_waits
                                WHERE run_id = CAST(r.id AS TEXT))))))
-         -- A cancel or abandon ends the run, not the item: nothing moves the item on.
-         OR (r.status = 'cancelled' AND r.parent_run_id IS NULL)
-         OR (r.status = 'failed' AND r.parent_run_id IS NULL
-             -- A failed run with a scheduled resume is due to move on by itself.
-             AND ${getDialect().jsonText('r.metadata', 'scheduled_resume.resumeAt')} IS NULL))
+         OR ${endedStepStop('r')})
        AND NOT EXISTS (
          SELECT 1 FROM remote_agent_workflow_runs n
          WHERE n.item_id = r.item_id AND n.id <> r.id AND ${stepRun('n')}
@@ -177,6 +176,19 @@ export function stoppedItemRunsSql(
                         WHERE item_id = r.item_id AND closed_as IS NULL)
        AND NOT ${liveStepOn('r.item_id')}))
      ORDER BY r.started_at, r.${tie}`;
+}
+
+/**
+ * SQL true when ended run `alias` is a stop by its status alone: a cancelled top-level run,
+ * since a cancel or abandon ends the run and decides nothing about its item, or a failed
+ * top-level run with no scheduled resume, which would move on by itself. The one statement of
+ * it, for the stops listed (`stoppedItemRunsSql`) and the stops a refusal shows on
+ * (`refusalStopRun`).
+ */
+export function endedStepStop(alias: string): string {
+  return `((${alias}.status = 'cancelled' AND ${alias}.parent_run_id IS NULL)
+         OR (${alias}.status = 'failed' AND ${alias}.parent_run_id IS NULL
+             AND ${getDialect().jsonText(`${alias}.metadata`, 'scheduled_resume.resumeAt')} IS NULL))`;
 }
 
 /**
@@ -288,15 +300,16 @@ export async function closeRunFailuresBefore(query: Query, ids: readonly string[
 /**
  * The run that caused a start, from the receipt's stored source actor: a run whose end (a
  * run-ended binding), failure (a run-failed binding) or settled asks (an asks-settled
- * binding) started it. Undefined for a
- * start anything else caused (a fire, a schedule, a webhook), whatever its delivery id.
+ * binding) started it, or the run a restart starts again (`archon workflow restart`). Undefined
+ * for a start anything else caused (a fire, a schedule, a webhook), whatever its delivery id.
  * Throws on an actor that does not parse; a writer lets that fail its transaction.
  */
 export function causingRun(stored: unknown): string | undefined {
   const source = storedActor(stored);
   return source?.source === RUN_ENDED_SOURCE_ACTOR ||
     source?.source === RUN_FAILED_SOURCE_ACTOR ||
-    source?.source === ASKS_SETTLED_SOURCE_ACTOR
+    source?.source === ASKS_SETTLED_SOURCE_ACTOR ||
+    source?.source === RESTART_SOURCE_ACTOR
     ? source.id
     : undefined;
 }
@@ -309,14 +322,14 @@ function storedActor(stored: unknown) {
 }
 
 /**
- * The run whose stop shows a refused binding start, or undefined when none does: the run,
- * still recorded, whose end or settled asks caused it (`causingRun`). A start limit counts on
- * one item, so a refusal at a limit (`atLimit: true`) belongs to that item: it shows on the
- * run that caused it only while that run is on the item. A linked start refused at its limit
- * has no such run, and is listed on its own item instead. Any other refusal is shown on the
- * run that caused it, whichever item the start was for. The one reader of where a refusal belongs, for the stop written here
- * and the refused starts listed without one. With the run come its workflow and the key of
- * the item it is on and its codebase (null for none).
+ * The run a refused binding start belongs to, or undefined when none does: the run, still
+ * recorded, that caused it (`causingRun`). A start limit counts on one item, so a refusal at
+ * a limit (`atLimit: true`) belongs to that item: it belongs to the run that caused it only
+ * while that run is on the item. A linked start refused at its limit has no such run, and is
+ * listed on its own item instead. Any other refusal belongs to the run that caused it,
+ * whichever item the start was for. Whether that run's stop shows it is `refusalStopRun`'s to
+ * say. With the run come its workflow and the key of the item it is on and its codebase (null
+ * for none).
  */
 export async function causingRunOf(
   query: Query,
@@ -355,9 +368,39 @@ export async function causingRunOf(
 }
 
 /**
- * Record that a refused start stopped its item, inside the refusing transaction, on the run
- * `causingRunOf` names; a start with none (a fire, a schedule, a node, or a linked start
- * refused at its limit) is listed by `listStoredRefusedStarts`. A start refused at its limit
+ * The stop of run `runId` when it is a stop that shows the refused starts it caused, or
+ * undefined when it is not: the one rule for where a refusal shows, read by every write of a
+ * refusal onto a stop and by `listStoredRefusedStarts`, which lists a refusal on its own unless
+ * that stop records it. Such a run is a step on an item (`stepRun`; a run that observes its
+ * item is never a stop) that completed, or that ended as a stop by status (`endedStepStop`),
+ * and is not a failure attention lists as a failed run (`runFailureListed`). `stop` is what
+ * the run recorded, if anything. With `lock`, the run's row stays locked until the transaction
+ * ends, so a sibling binding's refusal in another transaction adds to this stop rather than
+ * replacing it: a limit and the preparation refusals of one run's end are kept together.
+ */
+export async function refusalStopRun(
+  query: Query,
+  runId: string,
+  { lock = false }: { lock?: boolean } = {}
+): Promise<{ stop: ItemStopped | undefined } | undefined> {
+  const run = (
+    await query<{ status: WorkflowRun['status']; metadata: unknown }>(
+      `SELECT r.status, r.metadata FROM remote_agent_workflow_runs r
+        WHERE r.id = $1 AND r.item_id IS NOT NULL AND ${stepRun('r')}
+          AND (r.status = 'completed' OR ${endedStepStop('r')})${lock ? getDialect().rowLock() : ''}`,
+      [runId]
+    )
+  ).rows[0];
+  if (run === undefined) return undefined;
+  const metadata = normalizeMetadata(run.metadata, { workflowRunId: runId });
+  if (runFailureListed({ status: run.status, metadata })) return undefined;
+  return { stop: readItemStopped(metadata) };
+}
+
+/**
+ * Record that a refused start stopped its item, inside the refusing transaction, on the stop
+ * of the run that caused it (`causingRunOf`) when that stop shows refusals (`refusalStopRun`);
+ * any other is listed on its own by `listStoredRefusedStarts`. A start refused at its limit
  * (`limit`) or before launch (`refused`) is always recorded, so the causing run says what it
  * failed to start; whether the item needs someone is `listStoppedItemRuns`'s to decide.
  */
@@ -377,15 +420,16 @@ export async function recordRefusedStartStop(
 
 /**
  * The write behind `recordRefusedStartStop`, on a run already known to have caused the
- * start: `runId`'s end or settled asks, or the run whose met wait a wake binding was
- * refused for. Nothing is written when that run is not a completed run on an item.
+ * start: `runId`'s end, failure, settled asks or restart, or the run whose met wait a wake
+ * binding was refused for. Nothing is written when that run's stop shows no refusal
+ * (`refusalStopRun`). A stop keeps one limit, the latest.
  */
 export async function recordRunRefusedStart(
   query: Query,
   runId: string,
   refusal: { limit: StoppedLimit } | { refused: StoppedRefusal }
 ): Promise<void> {
-  await changeRunStop(query, runId, (stop = { summary: null }) => {
+  await changeRefusalStop(query, runId, (stop = { summary: null }) => {
     const { summary, ...prior } = stop;
     return itemStoppedMetadata(
       summary,
@@ -410,15 +454,44 @@ export async function dropRetriedRefusal(
     atLimit: false,
   });
   if (causedBy === undefined) return;
-  await changeRunStop(query, causedBy.runId, stop => {
+  await dropRefusals(
+    query,
+    causedBy.runId,
+    entry => entry.receiptId === retried.receiptId && entry.bindingId === retried.bindingId
+  );
+}
+
+/**
+ * Inside the write that accepts a restart of run `runId`, take the refusals of its earlier
+ * restarts off its stop: this restart either starts the run again or is refused, which records
+ * its own refusal there, so the stop names only the latest.
+ */
+export async function dropRestartRefusals(query: Query, runId: string): Promise<void> {
+  await dropRefusals(query, runId, entry => entry.bindingId === RESTART_BINDING_ID);
+}
+
+/** Take the refused starts `drops` matches off the stop of `runId`. */
+async function dropRefusals(
+  query: Query,
+  runId: string,
+  drops: (entry: StoredStoppedRefusal) => boolean
+): Promise<void> {
+  await changeRefusalStop(query, runId, stop => {
     // A run that recorded no stop shows no refusal; writing one would make it stop its item.
     if (stop === undefined) return undefined;
     const { summary, refused, ...rest } = stop;
-    const kept = (refused ?? []).filter(
-      entry => entry.receiptId !== retried.receiptId || entry.bindingId !== retried.bindingId
-    );
+    const kept = (refused ?? []).filter(entry => !drops(entry));
     return itemStoppedMetadata(summary, { ...rest, ...(kept.length > 0 ? { refused: kept } : {}) });
   });
+}
+
+/** Rewrite the refusals on the stop of `runId`, locked, when it shows them (`refusalStopRun`). */
+async function changeRefusalStop(
+  query: Query,
+  runId: string,
+  change: (stop: ItemStopped | undefined) => Record<string, unknown> | undefined
+): Promise<void> {
+  await writeRunStop(query, runId, await refusalStopRun(query, runId, { lock: true }), change);
 }
 
 /**
@@ -434,7 +507,7 @@ export async function changeHandOffIncomplete(
   unread: readonly TriggerFileReport[] = []
 ): Promise<void> {
   const joining = new Set(unread.map(entry => entry.file));
-  await changeRunStop(query, runId, stop => {
+  await writeRunStop(query, runId, await lockRunStop(query, runId), stop => {
     const { summary, handOffIncomplete = [], ...rest } = stop ?? { summary: null };
     const listed = [
       ...handOffIncomplete.filter(entry => !handedOn.has(entry.file) && !joining.has(entry.file)),
@@ -448,20 +521,15 @@ export async function changeHandOffIncomplete(
   });
 }
 
-/**
- * Rewrite the stop of `runId` with `change` (undefined writes nothing), when it is a
- * completed run on an item. Locked,
- * so a sibling binding's refusal in another transaction adds to this stop rather than
- * replacing it: a limit and the preparation refusals of one run's end are kept together.
- */
-export async function changeRunStop(
+/** Rewrite the stop `locked` read on `runId` with `change`; undefined writes nothing. */
+async function writeRunStop(
   query: Query,
   runId: string,
+  locked: { stop: ItemStopped | undefined } | undefined,
   change: (stop: ItemStopped | undefined) => Record<string, unknown> | undefined
 ): Promise<void> {
-  const run = await lockRunStop(query, runId);
-  if (run === undefined) return;
-  const changed = change(run.stop);
+  if (locked === undefined) return;
+  const changed = change(locked.stop);
   if (changed === undefined) return;
   await query(
     `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
@@ -471,7 +539,8 @@ export async function changeRunStop(
 
 /**
  * The stop of `runId`, with its row locked until the transaction ends, or undefined when it
- * is not a completed run on an item.
+ * is not a completed run on an item: the only runs whose end is handed on to trigger files,
+ * so the only ones whose stop records an incomplete hand-off.
  */
 export async function lockRunStop(
   query: Query,

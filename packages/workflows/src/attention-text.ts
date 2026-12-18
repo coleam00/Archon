@@ -28,7 +28,6 @@ import {
   checkoutRelease,
   type BindingRefusal,
   type BindingRefusalReason,
-  type CheckoutHeld,
   refusalRecordsStart,
   type RefusalRoute,
   refusalRoute,
@@ -42,6 +41,8 @@ import {
   type RunAttentionInput,
   type RunAttentionUnreadableReason,
 } from './schemas/run-attention';
+import { RESTART_BINDING_ID } from './schemas/resource-start';
+import type { CheckoutHeld } from './schemas/checkout-held';
 import type { StoppedLimit, StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from './shell-word';
@@ -176,15 +177,22 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
  */
 export function refusedStartLines(refused: readonly StoredStoppedRefusal[]): string[] {
   return refused.flatMap(start => [
-    `the start of ${start.workflow} (binding ${start.bindingId}) was refused before launch at ${start.refusedAt}: ${refusalReasonText(start)}`,
+    `${isRestart(start) ? `the restart of ${start.workflow}` : `the start of ${start.workflow} (binding ${start.bindingId})`} was refused before launch at ${start.refusedAt}: ${bindingRefusalText(start)}`,
     ...refusalFixLines(start),
-    // Only a refusal made while mapping inputs recorded no start; an unknown reason did.
-    ...(refusalRecordsStart(start.reason)
+    // Inputs refused while mapped recorded no start; a restart's stop offers the restart.
+    ...(refusalRecordsStart(start.reason) && !isRestart(start)
       ? [retryLine(start.receiptId, start.bindingId, start)]
       : []),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
 }
+
+/** The restart that answers a refused restart, on its stop or its own entry. */
+const restartAgainLine = (runId: string): string =>
+  `once that is fixed, restart it again: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
+
+/** Whether a refused start on a stop is a restart of its run (`archon workflow restart`). */
+const isRestart = (start: { bindingId: string }) => start.bindingId === RESTART_BINDING_ID;
 
 /**
  * What starts a refused start again when `archon trigger retry` cannot (`refusalRoute`): one
@@ -307,7 +315,8 @@ export function stopCause({
   const causes = [
     ...(limit === undefined ? [] : [limitText(limit)]),
     ...refused.map(
-      start => `the start of ${start.workflow} was refused: ${refusalReasonText(start)}`
+      start =>
+        `${isRestart(start) ? 'its restart' : `the start of ${start.workflow}`} was refused: ${bindingRefusalText(start)}`
     ),
     ...(handOffIncomplete.length === 0 ? [] : [handOffIncompleteText(handOffIncomplete)]),
   ];
@@ -328,16 +337,19 @@ function stopCauseLines(item: StoppedItem): string[] {
   // A limit and refusals before launch can come from one run's end; each keeps its lines.
   if (limit !== undefined)
     return [`${ended(workflow, outcome)}; ${limitText(limit)}`, oneMoreStartLine(limit)];
-  // A refused start says only what was refused: others the end caused may have started.
+  const how = item.cancelled === true ? `${workflow} was cancelled` : ended(workflow, outcome);
+  // A refused start says only what was refused: others the end caused may have started. A
+  // refused restart leads; the lines below name each refusal.
+  const what = (n: number) =>
+    n === 1 ? 'a start it caused was' : `${String(n)} starts it caused were`;
   if (refused !== undefined)
     return [
-      `${ended(workflow, outcome)}; ${refused.length === 1 ? 'a start it caused was' : `${String(refused.length)} starts it caused were`} refused`,
+      `${how}; ${refused.some(isRestart) ? 'its restart was' : what(refused.length)} refused`,
     ];
-  const observing = '(a stage that observes the item moves it on not at all)';
+  const open =
+    item.cancelled === true ? '' : ' and nothing it left (an ask or a wait) is still open';
   return [
-    item.cancelled === true
-      ? `${workflow} was cancelled; no step followed it ${observing}`
-      : `${ended(workflow, outcome)}; no step followed it and nothing it left (an ask or a wait) is still open ${observing}`,
+    `${how}; no step followed it${open} (a stage that observes the item moves it on not at all)`,
   ];
 }
 
@@ -362,6 +374,8 @@ function stoppedLines(item: StoppedItem): string[] {
   const lines = [
     ...stopCauseLines(item),
     ...refusedStartLines(item.refused ?? []),
+    // A refused restart is answered by restarting the run again; a failed run says so itself.
+    ...(item.restartable === true ? [restartAgainLine(runId)] : []),
     ...handOffIncompleteLines(runId, item.handOffIncomplete ?? []),
   ];
   if (item.summary !== null) lines.push(`summary: ${oneLine(item.summary)}`);
@@ -441,12 +455,16 @@ function failedLines(
   { error, outcomeUnknown, resumeAfterFix }: NonNullable<StoppedItem['failed']>
 ): string[] {
   const { runId, workflow } = item.stoppedIn;
-  const failed = `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`;
+  // Its refused starts follow its error; a refused restart's answer is the `again` line.
+  const failed = [
+    `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
+    ...refusedStartLines(item.refused ?? []),
+  ];
   const show = `show the run: ${command(`get ${runId}`)}`;
   const readItem = `read the item: ${command(`runs --item-of ${runId}`)}`;
   if (outcomeUnknown !== undefined)
     return [
-      failed,
+      ...failed,
       `${outcomeUnknown.length === 0 ? 'its outcome is' : `the outcome of ${outcomeUnknown.join(', ')} is`} unknown, so nothing continues it by itself`,
       `check what it did, then resume it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
       show,
@@ -454,7 +472,7 @@ function failedLines(
     ];
   const again = `start it again from its record, which closes this: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
   return [
-    failed,
+    ...failed,
     ...(resumeAfterFix ? [resumeAfterFixLine(runId), `or ${again}`] : [again]),
     `or with other inputs: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
     show,
@@ -704,7 +722,7 @@ function refusedRestartLines(
   return [
     `the restart of run ${runId} (${start.workflow ?? 'its workflow'}) on item ${start.itemKey} was refused: ${bindingRefusalText(start)}`,
     ...refusalFixLines(start),
-    `once that is fixed, restart it again: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`,
+    restartAgainLine(runId),
     `this clears when a step starts on item ${start.itemKey}`,
     ...endedLeavesLine(item),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
