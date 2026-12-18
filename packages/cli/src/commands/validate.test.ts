@@ -19,8 +19,7 @@ mock.module('@archon/workflows/workflow-discovery', () => ({
   discoverWorkflowsWithConfig: mockDiscoverWorkflowsWithConfig,
 }));
 
-const mockLoadRepoConfig = mock(() => Promise.resolve(null));
-const mockLoadConfig = mock(() =>
+const mockLoadConfig = mock((_cwd?: string, _options?: { readOnly?: boolean }) =>
   Promise.resolve({
     assistant: 'claude' as string | undefined,
     aliases: {},
@@ -32,7 +31,6 @@ const mockLoadConfig = mock(() =>
 
 mock.module('@archon/core', () => ({
   loadConfig: mockLoadConfig,
-  loadRepoConfig: mockLoadRepoConfig,
 }));
 
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -53,13 +51,11 @@ describe('validateWorkflowsCommand', () => {
   beforeEach(async () => {
     validationCwd = await mkdtemp(join(tmpdir(), 'archon-cli-validate-'));
     mockDiscoverWorkflowsWithConfig.mockClear();
-    mockLoadRepoConfig.mockClear();
     mockLoadConfig.mockClear();
     mockConsoleLog.mockClear();
     mockConsoleError.mockClear();
     console.log = mockConsoleLog;
     console.error = mockConsoleError;
-    mockLoadRepoConfig.mockResolvedValue(null);
     mockLoadConfig.mockResolvedValue({
       assistant: 'claude',
       aliases: {},
@@ -1079,6 +1075,36 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
+  test('reads each config once, read-only, and hands discovery the loaded value', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'archon-cli-validate-source-'));
+    const projectConfig = { assistant: 'claude', aliases: {}, tiers: {}, assistants: {} };
+    mockLoadConfig.mockResolvedValue({ ...projectConfig, envVars: undefined });
+    try {
+      await validateWorkflowsCommand(validationCwd);
+      expect(mockLoadConfig.mock.calls).toEqual([[validationCwd, { readOnly: true }]]);
+      // Discovery gets the loaded value, not another read.
+      const discoveryLoad = mockDiscoverWorkflowsWithConfig.mock.calls[0]?.[1];
+      expect(await discoveryLoad?.(validationCwd)).toMatchObject(projectConfig);
+      expect(mockLoadConfig).toHaveBeenCalledTimes(1);
+
+      mockLoadConfig.mockClear();
+      await validateWorkflowsCommand(
+        validationCwd,
+        undefined,
+        false,
+        process.env,
+        validationCwd,
+        source
+      );
+      expect(mockLoadConfig.mock.calls).toEqual([
+        [validationCwd, { readOnly: true }],
+        [source, { readOnly: true }],
+      ]);
+    } finally {
+      await removeTempTree(source);
+    }
+  });
+
   test('names --workflow-source and refuses a source whose only workflows are in other scopes', async () => {
     const source = await mkdtemp(join(tmpdir(), 'archon-cli-validate-source-'));
     const global = makeTestWorkflowWithSource(
@@ -1276,7 +1302,6 @@ describe('validateCommandsCommand script runtime lookup', () => {
     await mkdir(scratchHome);
     process.env.ARCHON_HOME = scratchHome;
     process.env.PATH = processBin;
-    mockLoadRepoConfig.mockResolvedValue(null);
     mockLoadConfig.mockResolvedValue({
       assistant: 'claude',
       aliases: {},
@@ -1340,21 +1365,9 @@ describe('validateCommandsCommand script runtime lookup', () => {
     }
   );
 
-  test.each([
-    ['repo', mockLoadRepoConfig],
-    ['merged', mockLoadConfig],
-  ] as const)(
-    'a malformed %s config falls back to defaults and still validates',
-    async (_, load) => {
-      load.mockRejectedValue(new Error('bad yaml'));
-      // The fallback drops the project env, so the runtime is looked up on the process PATH alone.
-      expect((await checkScriptIssues()).map(i => i.field)).toEqual(['runtime']);
-      expect(errorSpy).toHaveBeenCalledWith(
-        'Warning: failed to load .archon/config.yaml: bad yaml'
-      );
-      expect(errorSpy).toHaveBeenCalledWith(
-        'Validation will proceed with defaults (your config settings will not apply)'
-      );
-    }
-  );
+  test('a malformed config fails the command with the loader error', async () => {
+    mockLoadConfig.mockRejectedValue(new Error('bad yaml'));
+    await expect(validateCommandsCommand(cwd)).rejects.toThrow('bad yaml');
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
 });

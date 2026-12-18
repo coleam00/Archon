@@ -3711,6 +3711,8 @@ A binding in a pack's `.pack/pack.yaml` that names a workflow its `archon-plugin
 
 The same check refuses a run-ended binding that starts, on the same item, the workflow whose end fires it, once per outcome, with the refusal `pack bindings` gives, such as `Binding 'land-after-land-moved' (outcome 'moved'): binding starts 'land', the workflow whose end fires it: each run that completes with 'moved' starts another on the same item`. A `linked` binding starts the stage on other items, so it is not refused.
 
+The command reads the project's config (and, with `--workflow-source`, the source's) once and does not create a missing `~/.archon/config.yaml`. A `config.yaml` that cannot be parsed or validated fails it with the error a run would give, and it exits 1.
+
 Exit code: 0 = all valid, 1 = errors found.
 
 ### `validate commands [name]`
@@ -3725,6 +3727,8 @@ archon validate commands my-command       # Validate a single command
 Checks: file exists, non-empty, valid name.
 
 Without a name, it also validates the scripts in `.archon/scripts/` and warns when a script's `bun` or `uv` runtime is not found on the PATH a run gets (the project's `env:` over Archon's environment), as `validate workflows` and `doctor` check it.
+
+Like `validate workflows`, it does not create a missing `~/.archon/config.yaml`, and a `config.yaml` that cannot be parsed or validated fails it with the error a run would give.
 
 Exit code: 0 = all valid, 1 = errors found.
 

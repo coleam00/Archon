@@ -169,6 +169,9 @@
       "src/commands/validate.test.ts"
     ],
     [
+      "src/commands/validate-config.test.ts"
+    ],
+    [
       "src/commands/metrics.test.ts"
     ],
     [
