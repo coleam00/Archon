@@ -11,13 +11,11 @@
  */
 import { removedAdapterReason } from '@archon/adapters/retired-adapters';
 import type { IPlatformAdapter } from '@archon/core';
+import { acceptsResultCards } from '@archon/core/platforms/registry';
 import { toPersistedMessageMetadata } from '@archon/core/types';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
-import {
-  conversationGetsResultCard,
-  runConversationDestinations,
-} from '@archon/core/workflows/run-settled-delivery';
+import { runExecutionConversationId } from '@archon/core/workflows/run-settled-delivery';
 import { runStartAnnouncement } from '@archon/core/workflows/run-start-announcement';
 import { createWorkerConversation } from '@archon/core/workflows/worker-conversation';
 import { createLogger } from '@archon/paths';
@@ -61,7 +59,7 @@ type ConversationReader = Pick<WorkflowHost['records']['conversations'], 'getCon
 
 /** The conversation a run's messages are kept in: its own, else its parent's. */
 export function runHistoryConversationId(run: WorkflowRun): string | null {
-  return run.conversation_id ?? run.parent_conversation_id;
+  return runExecutionConversationId(run) ?? null;
 }
 
 /** A run's origin platform has no adapter; a removed bundled adapter says so. */
@@ -78,7 +76,7 @@ export function deliveryForConversation(
   executionConversationId?: string,
   resultConversationId?: string
 ): RunDeliveryTarget {
-  if (conversation.platform_type === 'cli' || conversation.platform_type === 'api') {
+  if (!acceptsResultCards(conversation.platform_type)) {
     return { kind: 'headless' };
   }
   if (!conversation.platform_conversation_id) {
@@ -93,11 +91,7 @@ export function deliveryForConversation(
       conversationId: executionConversationId ?? conversation.platform_conversation_id,
       // A run's result card goes where it was asked for: the parent of a worker, else the
       // conversation it streams in.
-      ...(resultConversationId !== undefined
-        ? { resultConversationId }
-        : conversationGetsResultCard(conversation.platform_type)
-          ? { resultConversationId: conversation.platform_conversation_id }
-          : {}),
+      resultConversationId: resultConversationId ?? conversation.platform_conversation_id,
     },
   };
 }
@@ -107,20 +101,14 @@ export async function runDeliveryTarget(
   run: WorkflowRun,
   platforms: RunDeliveryPlatforms
 ): Promise<RunDeliveryTarget> {
-  const { executionConversationId } = runConversationDestinations(run, undefined);
-  if (executionConversationId === undefined) return { kind: 'headless' };
-  const conversation = await conversations.getConversationById(executionConversationId);
+  const conversationId = runHistoryConversationId(run);
+  if (conversationId === null) return { kind: 'headless' };
+  const conversation = await conversations.getConversationById(conversationId);
   if (!conversation) {
     return { kind: 'unavailable', reason: 'origin conversation no longer exists' };
   }
   if (run.parent_conversation_id === null || run.conversation_id === null) {
-    const { resultConversationId } = runConversationDestinations(run, conversation.platform_type);
-    return deliveryForConversation(
-      conversation,
-      platforms,
-      undefined,
-      resultConversationId ? (conversation.platform_conversation_id ?? undefined) : undefined
-    );
+    return deliveryForConversation(conversation, platforms);
   }
 
   const parent = await conversations.getConversationById(run.parent_conversation_id);
@@ -130,12 +118,11 @@ export async function runDeliveryTarget(
   if (!conversation.platform_conversation_id) {
     return { kind: 'unavailable', reason: 'worker conversation has no platform id' };
   }
-  const { resultConversationId } = runConversationDestinations(run, parent.platform_type);
   return deliveryForConversation(
     parent,
     platforms,
     conversation.platform_conversation_id,
-    resultConversationId ? parent.platform_conversation_id : undefined
+    parent.platform_conversation_id
   );
 }
 
@@ -166,7 +153,7 @@ export async function runDelivery(
       await host.records.conversations.getConversationById(historyConversationId);
     if (!conversation)
       return { kind: 'unavailable', reason: 'origin conversation no longer exists' };
-    if (conversation.platform_type !== 'cli' && conversation.platform_type !== 'api') {
+    if (acceptsResultCards(conversation.platform_type)) {
       return unavailableAdapter(conversation.platform_type);
     }
   }

@@ -117,13 +117,13 @@ describe('recordConversationLaunch — project bind refusal', () => {
         request: { host, userMessage: 'resume' },
         conversation: { id: 'conv-1' },
         codebase: { id: 'cb-old' },
-        workspace: { workingCwd: '/repo/old', isolationEnvId: null },
+        workspace: { workingCwd: '/repo/old', isolationEnvId: undefined },
         admission: { cliUser: { kind: 'unidentified' } },
       } as unknown as ForegroundLaunch);
 
       expect(consoleWarn).toHaveBeenCalledTimes(1);
       expect(String(consoleWarn.mock.calls[0]?.[0])).toContain('conv-1');
-      expect(String(consoleWarn.mock.calls[0]?.[0])).toContain('another project');
+      expect(String(consoleWarn.mock.calls[0]?.[0])).toContain("not on this run's project");
       expect(logWarn).toHaveBeenCalledTimes(1);
       expect(addMessage).toHaveBeenCalledTimes(1);
     } finally {
