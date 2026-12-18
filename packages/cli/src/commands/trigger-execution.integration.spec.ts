@@ -707,7 +707,7 @@ test('a container-configured folder start on a host without Docker is refused an
   }
 });
 
-async function runCliDrainedConversationTest(workflowYaml: string) {
+async function runCliDrainedConversationTest(workflowYaml: string, platformType = 'web') {
   const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-conv-')));
   const project = join(await realpath(root), 'project');
   const previousHome = process.env.ARCHON_HOME;
@@ -736,7 +736,7 @@ async function runCliDrainedConversationTest(workflowYaml: string) {
           id === webConversationId
             ? {
                 id: webConversationId,
-                platform_type: 'web',
+                platform_type: platformType,
                 platform_conversation_id: 'web-chat-1',
                 codebase_id: null,
                 cwd: null,
@@ -901,6 +901,59 @@ test('a CLI-drained run with a hidden worker routes execution notices to the wor
       category: 'workflow_result',
       workflowResult: { workflowName: 'portable', runId: id },
     });
+  } finally {
+    logSpy.mockRestore();
+    restore();
+  }
+});
+
+test('a CLI-drained run naming a non-web hosted conversation posts its result card, matching server delivery', async () => {
+  const { host, id, webConversationId, recorded, restore } = await runCliDrainedConversationTest(
+    'name: portable\ndescription: Portable trigger\nworktree:\n  enabled: false\nnodes:\n  - id: result\n    bash: echo done\n',
+    'slack'
+  );
+  const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    await triggerCommand(host, 'execute', [id], { host: 'host' });
+
+    const forConv = recorded.filter(m => m.conversationId === webConversationId);
+    expect(
+      forConv.some(
+        m =>
+          m.metadata?.category === 'workflow_dispatch_status' ||
+          m.content.includes('Starting workflow')
+      )
+    ).toBe(true);
+    const resultCards = forConv.filter(m => m.metadata?.category === 'workflow_result');
+    expect(resultCards).toHaveLength(1);
+    expect(resultCards[0]?.metadata).toMatchObject({
+      category: 'workflow_result',
+      workflowResult: { workflowName: 'portable', runId: id },
+    });
+  } finally {
+    logSpy.mockRestore();
+    restore();
+  }
+});
+
+test('a CLI-drained run naming a headless cli conversation posts no result card, matching server delivery', async () => {
+  const { host, id, webConversationId, recorded, restore } = await runCliDrainedConversationTest(
+    'name: portable\ndescription: Portable trigger\nworktree:\n  enabled: false\nnodes:\n  - id: result\n    bash: echo done\n',
+    'cli'
+  );
+  const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    await triggerCommand(host, 'execute', [id], { host: 'host' });
+
+    const forConv = recorded.filter(m => m.conversationId === webConversationId);
+    expect(
+      forConv.some(
+        m =>
+          m.metadata?.category === 'workflow_dispatch_status' ||
+          m.content.includes('Starting workflow')
+      )
+    ).toBe(true);
+    expect(forConv.filter(m => m.metadata?.category === 'workflow_result')).toHaveLength(0);
   } finally {
     logSpy.mockRestore();
     restore();

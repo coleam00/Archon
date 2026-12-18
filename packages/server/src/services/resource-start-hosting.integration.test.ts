@@ -1526,6 +1526,13 @@ describe('where a drained start streams', () => {
       codebase_id: other.id,
       cwd: null,
     });
+    // Hosted non-web threads receive their terminal workflow_result card, matching CLI delivery.
+    const card = await until(() =>
+      slack.sent.find(
+        message => message.to === 'C1:111.0' && message.metadata?.category === 'workflow_result'
+      )
+    );
+    expect(card.metadata).toMatchObject({ workflowResult: { runId: id } });
   });
 
   test('a start naming a conversation on a platform this server does not host fails visibly, creating nothing', async () => {
