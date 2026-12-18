@@ -1030,6 +1030,10 @@ ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS item_key TEXT;
 -- The refused receipt this one retries (`archon trigger retry`): its refusal is replaced on
 -- the causing run's stop and leaves the refused-start listing. NULL for every other receipt.
 ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS retries_receipt_id UUID;
+-- The file `archon trigger fire --binding` fired and its fix, as JSON {file, fix}, so a
+-- refusal of the receipt's binding names that file whichever process drains it. Written once
+-- with the receipt, so a replayed delivery keeps its first file. NULL for every other receipt.
+ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS fired_source TEXT;
 ALTER TABLE remote_agent_resource_start_requests
   ADD COLUMN IF NOT EXISTS item_id UUID REFERENCES remote_agent_items(id);
 ALTER TABLE remote_agent_workflow_runs

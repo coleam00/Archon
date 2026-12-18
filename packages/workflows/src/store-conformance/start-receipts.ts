@@ -556,6 +556,24 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       expect((await store.getStartReceipt(retry.receipt.id))?.retries).toBe(refused.receipt.id);
       expect((await store.getStartReceipt(refused.receipt.id))?.retries).toBeNull();
     });
+    test("a fire's file is stored with its receipt, and a replay from another file keeps the first", async () => {
+      const source = (file: string) => ({ file, fix: `fix ${file}` });
+      const fired = acceptance();
+      fired.receipt.firedSource = source('/a.json');
+      await store.acceptStartReceipt(fired);
+      const replay = acceptance();
+      replay.receipt.firedSource = source('/b.json');
+      expect(await store.acceptStartReceipt(replay)).toEqual({
+        receiptId: fired.receipt.id,
+        replay: true,
+      });
+      const other = { ...acceptance(), receipt: { ...acceptance().receipt, deliveryId: null } };
+      await store.acceptStartReceipt(other);
+      expect((await store.getStartReceipt(fired.receipt.id))?.firedSource).toEqual(
+        source('/a.json')
+      );
+      expect((await store.getStartReceipt(other.receipt.id))?.firedSource).toBeNull();
+    });
     test('a forge refusal is stored with the failure and read back on the receipt', async () => {
       const store = harness.store,
         refused = acceptance(),

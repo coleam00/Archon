@@ -839,6 +839,7 @@ export class SqliteAdapter implements IDatabase {
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         item_key TEXT,
         retries_receipt_id TEXT,
+        fired_source TEXT,
         UNIQUE(source_instance_id, delivery_id)
       );
 

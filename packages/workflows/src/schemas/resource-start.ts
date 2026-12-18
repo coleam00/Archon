@@ -13,7 +13,7 @@ import { itemLinkKindSchema } from './item-link';
 import { queuedItemRoleSchema } from './item-role';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
 import { startOverridesField } from './start-overrides';
-import { handoffRefusalSchema } from './run-metadata';
+import { bindingSourceSchema, handoffRefusalSchema } from './run-metadata';
 import { sourceRefusalRouteSchema } from './binding-refusal';
 import { attentionOptionSchema } from './wait-node';
 import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
@@ -286,6 +286,11 @@ export const sourceReceiptInputSchema = z
     priority: z.literal(true).optional(),
     /** The refused receipt this one retries (`archon trigger retry`). */
     retries: z.string().uuid().optional(),
+    /**
+     * The file `archon trigger fire --binding` fired, and its fix. A fire's receipt has one
+     * binding, so a refusal of it names this file whichever process drains it.
+     */
+    firedSource: bindingSourceSchema.optional(),
   })
   .strict();
 export type SourceReceiptInput = z.infer<typeof sourceReceiptInputSchema>;
