@@ -78,7 +78,8 @@ async function startRun(scope: DispatchScope, workflow: ResolvedWorkflow): Promi
   }
   const started = outcome.result;
   const notice = startNotice(workflow.name, started);
-  // Its own bubble on the web: it must not read as the end of the "Starting workflow" line.
+  // Its own bubble on the web: it must not read as the end of the run's earlier streamed text,
+  // such as the parse warnings `sendRunStartNotices` sent.
   if (notice !== undefined) await platform.sendMessage(conversationId, notice, { segment: 'new' });
   options.onRunStarted?.(started);
 }

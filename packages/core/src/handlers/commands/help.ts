@@ -1,5 +1,5 @@
 import { spellWorkflowChatCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { CommandResult, Conversation } from '../../types';
+import type { CommandReply, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
 import { WORKFLOW_COMMAND, WORKFLOW_SUBCOMMANDS, spellingsOf } from './workflow';
 import { REMOVED_CHAT_COMMANDS, REMOVED_WORKFLOW_SUBCOMMANDS, insteadIn } from './removed';
@@ -24,7 +24,7 @@ export function helpCommand(
   surface: WorkflowCommandSurface,
   commands: readonly ChatCommandHelp[],
   conversationId: string
-): CommandResult {
+): CommandReply {
   const line = (spellings: readonly string[], summary: string): string =>
     `- ${spellings.map(spelling => `\`${spelling}\``).join(' or ')} — ${summary}`;
   const usage = ({ name, args }: ChatCommandHelp): string =>
@@ -75,7 +75,7 @@ ${runControlLines.join('\n')}
 }
 
 /** `/commands`: the commands registered for this conversation's project. */
-export async function listRegisteredCommands(conversation: Conversation): Promise<CommandResult> {
+export async function listRegisteredCommands(conversation: Conversation): Promise<CommandReply> {
   if (!conversation.codebase_id) {
     return { success: false, message: 'No codebase configured.' };
   }

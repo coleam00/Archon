@@ -20,7 +20,7 @@ import {
   WorktreeRemovalInProgressError,
 } from '@archon/isolation/types';
 import { createMockLogger } from '../../test/mocks/logger';
-import type { Codebase, Conversation, Session, WorkflowRequest } from '../../types';
+import type { Codebase, CommandResult, Conversation, Session, WorkflowRequest } from '../../types';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ListedWorkflowRun } from '../../schemas/workflow-run';
 import {
@@ -132,6 +132,12 @@ export function makeWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowR
 export function startRequest(request: WorkflowRequest | undefined): WorkflowRequest {
   expect(request?.kind).toBe('start');
   return request as WorkflowRequest;
+}
+
+/** The text of a command's reply; a workflow hand-off has none and fails the test. */
+export function replyText(result: CommandResult): string {
+  if (result.workflow !== undefined) throw new Error('expected a reply, got a workflow hand-off');
+  return result.message;
 }
 
 export const EMPTY_DASHBOARD_COUNTS = {
