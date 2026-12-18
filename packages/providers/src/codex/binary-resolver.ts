@@ -122,7 +122,7 @@ export async function resolveCodexBinaryWithSource(
   configCodexBinaryPath?: string
 ): Promise<CodexBinaryResolution | undefined> {
   // 1-2. CODEX_BIN_PATH, then config; honored by source installs too.
-  // 3-4. Compiled builds only: vendor, then autodetect. Source installs fall
+  // 3-4. Compiled builds only: vendor, then autodetect, then PATH. Source installs fall
   // back to the bundled package instead.
   const resolved =
     resolvePinnedBinary(CODEX_PIN, configCodexBinaryPath) ??
