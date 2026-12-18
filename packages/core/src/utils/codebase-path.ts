@@ -1,5 +1,6 @@
 import * as hostPath from 'node:path';
 import type { PlatformPath } from 'node:path';
+import { z } from 'zod';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { checkoutExists } from '../services/cleanup/checkout-presence';
 import { quoteCommandArg } from '../utils/command-args';
@@ -54,15 +55,15 @@ export function missingCheckoutMessage(project: string, path: string): string {
   return `Project ${quoteCommandArg(project)} checkout is missing at ${path}. Restore that checkout, or move the project: ${moveProjectRemedy(project)}.`;
 }
 
-/** `relative_path`: the stored path is not absolute; `missing_checkout`: nothing is at it. */
-export const STORED_CHECKOUT_PROBLEM_KINDS = ['relative_path', 'missing_checkout'] as const;
-
 /** Why a stored checkout cannot be used: `kind` for a reader that acts on it, `message` for one that reads it. */
-export type StoredCheckoutProblem = {
-  kind: (typeof STORED_CHECKOUT_PROBLEM_KINDS)[number];
+export const storedCheckoutProblemSchema = z.object({
+  /** `relative_path`: the stored path is not absolute; `missing_checkout`: nothing is at it. */
+  kind: z.enum(['relative_path', 'missing_checkout']),
   /** What is wrong, with the `projectMove` that repairs it. */
-  message: string;
-};
+  message: z.string(),
+});
+
+export type StoredCheckoutProblem = z.infer<typeof storedCheckoutProblemSchema>;
 
 /**
  * What is wrong with a stored checkout as it stands now, or null when it can be used: a path
