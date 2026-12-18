@@ -26,6 +26,7 @@ export const LINT_CHECKS = [
   { id: 'check-web-api-types', args: ['bun', 'run', 'scripts/check-web-api-types.ts'] },
   { id: 'check-console-tokens', args: ['bun', 'run', 'scripts/check-console-tokens.ts'] },
   { id: 'check-openapi-receivers', args: ['bun', 'run', 'scripts/check-openapi-receivers.ts'] },
+  { id: 'check-operator-surface', args: ['bun', 'run', 'scripts/check-operator-surface.ts'] },
   { id: 'biome', args: ['bun', 'x', 'biome', 'lint', '--error-on-warnings', '.'] },
 ] as const satisfies readonly LintCheck[];
 

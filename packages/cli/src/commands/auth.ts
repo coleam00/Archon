@@ -8,14 +8,9 @@
  * connected GitHub token attaches to the same user across CLI invocations.
  */
 import { createLogger } from '@archon/paths';
-import {
-  isPerUserGitHubEnabled,
-  connectGithubForUser,
-  DeviceFlowError,
-  GithubIdentityConflictError,
-} from '@archon/core';
-import * as userDb from '@archon/core/db/users';
-import { cliUserOrReport } from '../utils/cli-user';
+import { isPerUserGitHubEnabled, DeviceFlowError, GithubIdentityConflictError } from '@archon/core';
+import { requireCliUser } from '../utils/cli-user';
+import { cliWriters } from '../utils/cli-writers';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -33,13 +28,11 @@ export async function authGithubCommand(): Promise<number> {
     return 1;
   }
 
-  const resolved = await cliUserOrReport(userDb);
-  if (!resolved) return 1;
-  const { cliId, user } = resolved;
+  const { cliId, user } = await requireCliUser(cliWriters.findOrCreateCliUser);
   console.log(`Opening device flow for user_id: ${cliId}`);
 
   try {
-    const result = await connectGithubForUser(user.id, info => {
+    const result = await cliWriters.connectGithub(user.id, info => {
       console.log(`\n→ Visit ${info.verification_uri} and enter code: ${info.user_code}`);
       console.log('→ Waiting for authorization…');
     });

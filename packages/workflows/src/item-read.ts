@@ -221,7 +221,7 @@ export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
  * child is left to `workflow get` on its parent. `questions` and `answers` come from the whole run
  * tree, because a question is often asked inside a child; each names the run that holds it.
  * `queued` are the item's starts still waiting, which have no run yet; `archon trigger withdraw
- * <requestId>` withdraws one. `skipped` are its refused starts. `holds` are the holds that keep a
+ * --request <requestId>` withdraws one. `skipped` are its refused starts. `holds` are the holds that keep a
  * new start on the item now (`keepingHolds`): on the install, its project, the item or an item it
  * is `part_of`, that no allow excepts; empty when none does. `held` are the item's trigger starts
  * not yet prepared into `queued` or a run: kept by those holds, else waiting for their host's next

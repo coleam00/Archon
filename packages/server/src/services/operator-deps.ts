@@ -5,41 +5,55 @@
  * same way.
  */
 import * as codebaseDb from '@archon/core/db/codebases';
-import { getUserById } from '@archon/core/db/users';
+import * as namedCredentials from '@archon/core/db/named-credentials';
+import * as oauthGrants from '@archon/core/db/oauth-grants';
+import * as operatorTokens from '@archon/core/db/operator-tokens';
+import { findOrCreateUserByPlatformIdentity, getUserById } from '@archon/core/db/users';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
-import { homeBackupInstall } from '@archon/core/operations/home-backup';
+import { homeBackupInstall } from '@archon/core/operations/home-backup-install';
+import { installOperatorId } from '@archon/core/operations/operator-identity';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
-import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
+import { runStartDeps } from '@archon/core/operations/run-start-operation';
+import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
 import {
   createSqlWorkflowOperations,
   createWorkflowHostStore,
 } from '@archon/core/workflows/sql-host';
 import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import type { CloneOptions } from '@archon/core/handlers/clone';
 import type { WebAdapter } from '../adapters/web';
-import { serverContinueRun, type WorkflowResumePlatforms } from './workflow-resume-service';
+import { installHasDistinctUsers } from '../auth';
+import type { RunDeliveryPlatforms } from './run-delivery';
+import { serverContinueRun } from './workflow-resume-service';
 
 export interface ServerOperatorHost {
   /** The platforms this server hosts, read when a run continues: a resumed run continues in its own. */
-  platforms: WorkflowResumePlatforms;
+  platforms: RunDeliveryPlatforms;
   /** Told when a run started from Web chat resumes. */
   webAdapter: WebAdapter;
   /**
    * Drain this server's resource-start host, for an operation that opens room for queued
-   * starts or writes one (`capacity set`, `run restart`). A server that hosts no starts (the
+   * starts or writes one (`capacity set`, `run restart`, `run start`). A server that hosts no starts (the
    * API-types generator) drains nothing and says so.
    */
   drainQueuedStarts: () => Promise<QueuedStartDrain>;
+  /**
+   * The install's trigger host (`installTriggerHost`), which `drainQueuedStarts` drains:
+   * a restart or start from this server is recorded on it.
+   */
+  triggerHostId: string;
   /** Whether this server's continuation scheduler wakes due runs (false under `--no-wake`). */
   wakes: boolean;
   appVersion: string;
+  /** The GitHub App a project registration clones with; none when the install has no App. */
+  githubAppAuth?: CloneOptions['githubAppAuth'];
 }
 
 export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
-  const { drainQueuedStarts, wakes } = host;
+  const { drainQueuedStarts, triggerHostId, wakes } = host;
   const store = createWorkflowStore();
   const records = createWorkflowHostStore();
   return {
@@ -47,23 +61,52 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     operations: createSqlWorkflowOperations(),
     // The one role lookup the table reads to check an admin-only operation's caller.
     roleOf: async userId => (await getUserById(userId))?.role,
-    projects: { codebases: codebaseDb, deleteProject },
+    projects: {
+      codebases: codebaseDb,
+      renameProject: codebaseDb.renameCodebase,
+      moveProject: codebaseDb.moveCodebase,
+      deleteProject,
+      githubAppAuth: host.githubAppAuth,
+    },
     // A retry's start is prepared by its host's drain, as an answer's starts are: on this
     // server's trigger host at its next continuation tick, or by another host's drain.
     ...triggerRetryDeps({ deps: createWorkflowDeps(), records }),
-    // A restart is recorded for this server's trigger host (`createResourceStarts`, the
-    // install's default host), whose drain prepares and admits it before the operation reads
-    // it back, so the answer names the new run.
+    // A restart is recorded on the install's trigger host, whose drain prepares and admits
+    // it before the operation reads it back, so the answer names the new run.
     ...runRestartDeps(
       { deps: createWorkflowDeps(), records },
       {
-        hostId: defaultTriggerHost().hostId,
+        hostId: async () => triggerHostId,
         started: async () => {
           await drainQueuedStarts();
         },
       }
     ),
+    // A start is recorded for this server's trigger host and drained there, as a restart is.
+    // The operator's side names no user, so its start runs as the install operator user: the
+    // CLI's identity rule, on the CLI's platform, so a start from the console and one from the
+    // CLI on this machine record the same user.
+    ...runStartDeps(
+      { deps: createWorkflowDeps(), records },
+      {
+        hostId: async () => triggerHostId,
+        started: async () => {
+          await drainQueuedStarts();
+        },
+        runAs: async () => {
+          const id = installOperatorId(process.env) ?? 'operator';
+          return (await findOrCreateUserByPlatformIdentity('cli', id, id)).id;
+        },
+        distinctUsers: () => installHasDistinctUsers(),
+      }
+    ),
     runTargets: { store, codebases: records.codebases },
+    endTurns: { store },
+    nodeSessions: {
+      store,
+      getConversation: id => records.conversations.getConversationById(id),
+      distinctUsers: () => installHasDistinctUsers(),
+    },
     continueRun: serverContinueRun(host.platforms, host.webAdapter),
     // Reported, not run here: the scheduler admits a signalled wait as due on its next tick,
     // so the request does not wait for the run.
@@ -73,6 +116,8 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     }),
     drainQueuedStarts,
     capacity: { store },
+    runCleanup: { store },
+    triggerRepairs: { store },
     itemConfig: { store },
     items: { store },
     itemRecords: { store },
@@ -81,6 +126,9 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     itemEnds: { store },
     rulings: { store },
     holds: { store, codebases: records.codebases },
+    credentials: { store: namedCredentials, codebases: records.codebases },
     install: homeBackupInstall(host.appVersion),
+    operatorTokens,
+    oauthGrants,
   };
 }

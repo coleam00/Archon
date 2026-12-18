@@ -1,9 +1,14 @@
 import { expect, test } from 'bun:test';
-import { consoleReturnDestination } from './auth-navigation';
+import { loginReturnDestination } from './auth-navigation';
 
 test('preserves the console run bookmark, including its query and fragment', () => {
   const returnTo = '/console/r/run-123?view=logs#node-2';
-  expect(consoleReturnDestination({ returnTo })).toBe(returnTo);
+  expect(loginReturnDestination({ returnTo })).toBe(returnTo);
+});
+
+test('an MCP client sign-in returns to the consent page with its signed query', () => {
+  const returnTo = '/oauth/consent?client_id=c&scope=operator%3Aread&sig=s';
+  expect(loginReturnDestination({ returnTo })).toBe(returnTo);
 });
 
 test('direct login and invalid destinations return to the console overview', () => {
@@ -17,6 +22,6 @@ test('direct login and invalid destinations return to the console overview', () 
     { returnTo: '/login' },
     { returnTo: '/console/../login' },
   ]) {
-    expect(consoleReturnDestination(state)).toBe('/console');
+    expect(loginReturnDestination(state)).toBe('/console');
   }
 });

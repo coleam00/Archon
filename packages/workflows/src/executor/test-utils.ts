@@ -200,6 +200,9 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       updateWorkflowRunMetadataIfPending: mock<
         IWorkflowStore['updateWorkflowRunMetadataIfPending']
       >(async () => true),
+      recordPendingRunConversation: mock<IWorkflowStore['recordPendingRunConversation']>(
+        async () => true
+      ),
       updateWorkflowRun: mock(async () => undefined),
       failWorkflowRun: mock(async () => ({ failed: true })),
       getWorkflowRun: mock(async () => ({ ...makeRun(), status: 'completed' as const })),
@@ -294,10 +297,8 @@ export function makeDeps(store?: IWorkflowStore): WorkflowDeps {
   return {
     providers: providerRegistry,
     store: store ?? makeStore(),
-    getUserProviderCredential: mock(async () => ({
-      kind: 'api_key' as const,
-      getStatus: async () => ({ state: 'usable' as const, source: 'archon' as const }),
-    })),
+    // No vendor stores a credential: providers authenticate natively unless a test selects one.
+    selectRunCredential: mock(async () => ({ state: 'native' as const })),
     loadConfig: configWith(),
     getAgentProvider: mock(() => ({
       run: mock(async () => undefined),
@@ -367,6 +368,7 @@ export function containerBackend(): NonNullable<ExecuteWorkflowOptions['containe
     finalize: mock(async () => ({ requiresApproval: false })),
     applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
     discardChanges: mock(async () => undefined),
+    destroy: mock(async () => undefined),
   };
 }
 

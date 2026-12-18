@@ -8,7 +8,7 @@ import { markDatabaseRouteLoaded, usesDatabaseStore } from '../routes/route-load
 export async function readInstallUserAiPrefs(): Promise<UserAiPrefsLayer | UserAiPrefsError> {
   if (!(await usesDatabaseStore())) return {};
   markDatabaseRouteLoaded();
-  const { createCliWorkflowHost } = await import('./workflow-host');
+  const { createCliCommandHost } = await import('./command-host');
   const { readCliUserAiPrefs } = await import('./cli-user-ai-prefs');
-  return await readCliUserAiPrefs(await createCliWorkflowHost());
+  return await readCliUserAiPrefs(await createCliCommandHost());
 }

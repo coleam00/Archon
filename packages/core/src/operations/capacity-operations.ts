@@ -17,11 +17,14 @@ import {
   resourceSlotInspectionSchema,
   type ResourceSlotInspection,
 } from '@archon/workflows/schemas/resource-slot';
+import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { ConcurrencyConfigError } from '@archon/workflows/store';
 import { z } from 'zod';
 import { loadResourceCapacities } from '../config/concurrency-config';
 import { updateGlobalConfig } from '../config/config-loader';
 import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
+import { loadStoreSelection } from '../config/store-selection';
+import { releaseProviderAttemptHolder } from '../db/provider-attempts';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import {
@@ -163,5 +166,63 @@ const capacitySet = operation(operatorDeclarations.capacitySet, {
   },
 });
 
+export const capacityReleaseRefusalSchema = z.discriminatedUnion('code', [
+  /** Only the operator or an admin may release a holder: it admits other users' attempts. */
+  notPermittedRefusalSchema,
+  /** No provider attempt by that id holds capacity. */
+  z.object({ code: z.literal('unknown_attempt'), message: z.string() }),
+  /** The attempt's process is still running on this host. Nothing was released. */
+  z.object({ code: z.literal('owner_running'), message: z.string() }),
+  inputInvalidRefusalSchema,
+]);
+export type CapacityReleaseRefusal = z.infer<typeof capacityReleaseRefusalSchema>;
+
+export const capacityReleaseRefusals = refusalSet({
+  name: 'CapacityReleaseRefusal',
+  schema: capacityReleaseRefusalSchema,
+  kinds: {
+    not_permitted: 'forbidden',
+    unknown_attempt: 'unknown',
+    owner_running: 'conflict',
+    input_invalid: 'invalid',
+  },
+  described: {
+    forbidden: 'Only the operator or an admin may release a provider attempt',
+    unknown: 'No provider attempt by that id holds capacity',
+    conflict: 'The attempt belongs to a process still running on this host; it was not released',
+    invalid: 'The input does not fit: an attempt id',
+  },
+});
+
+/**
+ * Free one provider attempt's capacity for a holder this host cannot prove gone, such as a
+ * process on another host. What it frees and refuses is `releaseProviderAttemptHolder`'s.
+ * Attempt holders live only in the SQL store.
+ */
+const capacityRelease = operation(operatorDeclarations.capacityRelease, {
+  input: z.strictObject({ attempt: z.string().min(1) }),
+  result: z.object({ attempt: z.string() }),
+  refusals: { set: capacityReleaseRefusals, codes: ['unknown_attempt', 'owner_running'] },
+  run: async (_deps, { attempt }) => {
+    if ((await loadStoreSelection()) === 'files')
+      throw new FileStoreUnsupportedError('Provider attempt release');
+    const { refuse } = capacityReleaseRefusals;
+    switch (await releaseProviderAttemptHolder(attempt)) {
+      case 'released':
+        return { ok: true, result: { attempt } };
+      case 'not_found':
+        return refuse({
+          code: 'unknown_attempt',
+          message: `No provider attempt ${attempt} holds capacity.`,
+        });
+      case 'owner_running':
+        return refuse({
+          code: 'owner_running',
+          message: `Provider attempt ${attempt} belongs to a process still running on this host; it was not released.`,
+        });
+    }
+  },
+});
+
 /** The capacity operations; each is an entry on the operator table. */
-export const capacityOperationEntries = { capacityList, capacitySet } as const;
+export const capacityOperationEntries = { capacityList, capacitySet, capacityRelease } as const;

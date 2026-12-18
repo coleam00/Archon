@@ -2,11 +2,17 @@
  * The trigger operations' conformance fixtures: every surface (core called directly, the CLI,
  * HTTP) runs them through its own transport, from `runOperatorConformance`, and must return
  * the same result, or the same refusal, for the same input. The surfaces under test start
- * nothing they write, so a retried start stays `pending` for its host's drain.
+ * nothing they write, so a retried start stays `pending` for its host's drain. The repairs of
+ * a stuck start (`triggerWithdraw`, `triggerRecoverPreparation`) are checked against what the
+ * store then holds.
  */
 import { describe, expect, test } from 'bun:test';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import { existsSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
 import type { TriggerRetryRefusal } from './trigger-operations';
 
 /** The trigger operations' fixtures, over the install `host` opens. */
@@ -195,6 +201,112 @@ export function triggerConformance(host: ConformanceHost): void {
       expect(await call('triggerRetry', { receipt: refusedId, ref: 'stopped:x' })).toEqual(
         refused('input_invalid')
       );
+    });
+
+    /** A launch on the install's project whose captured source is a real directory. */
+    async function launchWithSource(): Promise<{ launch: PreparedWorkflowLaunch; root: string }> {
+      const id = crypto.randomUUID();
+      const root = join(host.home, 'sources', id);
+      await mkdir(root, { recursive: true });
+      await writeFile(join(root, 'workflow.yaml'), 'frozen');
+      const launch: PreparedWorkflowLaunch = {
+        version: 2,
+        run: {
+          id,
+          workflow_name: 'build',
+          codebase_id: host.codebaseId,
+          user_message: '',
+          metadata: {
+            workflow_source: {
+              version: 1,
+              root,
+              origin: host.home,
+              captured_at: new Date().toISOString(),
+              digest: 'frozen',
+              file_count: 1,
+              byte_count: 6,
+            },
+          },
+        },
+        execution: { cwd: host.home, conversationId: id, isolation: { kind: 'in-place' } },
+      };
+      return { launch, root };
+    }
+
+    test('withdraw takes an untouched queued start off its queue with its source, and refuses an admitted one', async () => {
+      const resource = `withdraw-${crypto.randomUUID()}`;
+      const [first, second] = [await launchWithSource(), await launchWithSource()];
+      for (const { launch } of [first, second])
+        await host.store.admitResourceStart({
+          resource,
+          capacity: 1,
+          hostId: 'withdraw-host',
+          overlap: 'queue',
+          launch,
+        });
+      const admitted = first.launch.run.id;
+      const queued = second.launch.run.id;
+      expect(await call('triggerWithdraw', { request: admitted })).toEqual({
+        ok: false,
+        refusal: { code: 'not_queued', message: expect.any(String) },
+      });
+      expect(existsSync(first.root)).toBe(true);
+      expect(await call('triggerWithdraw', { request: queued })).toEqual({
+        ok: true,
+        result: { requestId: queued, source: 'released' },
+      });
+      expect((await host.store.getResourceStartRequest(queued))?.status).toBe('withdrawn');
+      expect(existsSync(second.root)).toBe(false);
+      // Withdrawn, it is no longer queued.
+      expect(await call('triggerWithdraw', { request: queued })).toMatchObject({
+        ok: false,
+        refusal: { code: 'not_queued' },
+      });
+    });
+
+    test('recover-preparation resets only with yes and the recorded owner', async () => {
+      const fired = receipt();
+      await host.store.acceptStartReceipt({
+        receipt: fired,
+        outcome: 'matched',
+        bindings: [
+          {
+            bindingId: 'build',
+            bindingRevision: 'r1',
+            hostId: 'host',
+            runAsUserId: 'operator',
+            resource: 'pool',
+            capacity: 1,
+            overlap: 'queue',
+            launch: {
+              cwd: host.home,
+              workflowName: 'build',
+              inputs: {},
+              isolation: { kind: 'in-place' },
+            },
+          },
+        ],
+      });
+      const identity = { receiptId: fired.id, bindingId: 'build', ownerId: 'stopped-owner' };
+      expect(await host.store.claimStartBindingPreparation(identity)).toBe(true);
+      const claimed = await host.store.getStartReceipt(fired.id);
+      const input = { receipt: fired.id, binding: 'build', owner: 'stopped-owner' };
+      expect(await call('triggerRecoverPreparation', input)).toMatchObject({
+        ok: false,
+        refusal: { code: 'input_invalid' },
+      });
+      expect(
+        await call('triggerRecoverPreparation', { ...input, owner: 'other', yes: true })
+      ).toEqual({ ok: false, refusal: { code: 'owner_changed', message: expect.any(String) } });
+      expect(await host.store.getStartReceipt(fired.id)).toEqual(claimed);
+      expect(await call('triggerRecoverPreparation', { ...input, yes: true })).toEqual({
+        ok: true,
+        result: { receiptId: fired.id, bindingId: 'build' },
+      });
+      // Pending again, so the next preparer claims it.
+      expect(
+        await host.store.claimStartBindingPreparation({ ...identity, ownerId: 'next-owner' })
+      ).toBe(true);
     });
   });
 }

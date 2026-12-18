@@ -230,6 +230,9 @@ export function createMockStore(): MockWorkflowStore {
       updateWorkflowRunMetadataIfPending: mock<
         IWorkflowStore['updateWorkflowRunMetadataIfPending']
       >(async () => true),
+      recordPendingRunConversation: mock<IWorkflowStore['recordPendingRunConversation']>(
+        async () => true
+      ),
       updateWorkflowRun: mock<IWorkflowStore['updateWorkflowRun']>(
         async (_id, _updates) => undefined
       ),

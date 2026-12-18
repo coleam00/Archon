@@ -3,11 +3,6 @@ import { cors } from 'hono/cors';
 import { join } from 'node:path';
 import { loadConfig, type CloneOptions, type ConversationLockManager } from '@archon/core';
 import { webPushPayloadSchema } from '@archon/core/schemas/web-push';
-import {
-  createSqlWorkflowHost,
-  createSqlWorkflowOperations,
-} from '@archon/core/workflows/sql-host';
-import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
 import { getArchonHome } from '@archon/paths/archon-paths';
@@ -21,7 +16,6 @@ import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discover
 import { getTriggersPath, launchProjectKey } from '@archon/core/workflows/run-ended';
 import { providerRegistry } from '@archon/providers';
 import type { WebAdapter } from '../adapters/web';
-import { appVersion } from '../app-version';
 import { dagNodeSseEventSchema } from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
 import type { AttentionRouter } from '../services/attention-router';
@@ -32,10 +26,10 @@ import {
 } from '../services/project-forge';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
-import { serverOperatorDeps } from '../services/operator-deps';
-import type { OperatorDeps } from '@archon/core/operations/operator-operations';
-import { createOrchestratorDispatch } from './api-message-dispatch';
-import { identifyOptionalWebUser, requireWebUser, resolveAuthContext } from './api-request-auth';
+import { type OperatorRoutes, webOnlyOperatorRoutes } from '../services/operator-routes';
+import { routeStores } from '../services/route-stores';
+import { identifyOptionalWebUser, requireWebUser } from './api-request-auth';
+import { registerApiGate } from './api-gate';
 import { registerArtifactRoutes } from './api.artifacts';
 import { registerAuthRoutes } from './api.auth';
 import { registerCodebaseEnvironmentRoute, registerCodebaseRoutes } from './api.codebases';
@@ -55,11 +49,8 @@ import { registerProjectForgeRoute } from './api.project-forge';
 import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
-import { registerOperatorOperationRoutes } from './api.operator-operations';
-import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
-import { registerWorkflowRunLaunchRoute } from './api.workflow-run-launch';
 import { registerDashboardRunsRoute, registerWorkflowRunReadRoutes } from './api.workflow-runs';
 import { registerWorkflowListRoute } from './api.workflows';
 import type { AppCommit } from './schemas/system.schemas';
@@ -104,25 +95,17 @@ export function registerApiRoutes(
   host: {
     observing?: readonly ObservingSource[];
     /**
-     * What the operator operations read on this server (`serverOperatorDeps`), shared with its
-     * chat surfaces. Without them (the API-types generator, route tests) the routes run over
-     * deps for a server that hosts only Web chat, drains no queued starts and wakes no run.
+     * The operator table's routes over this server's operator deps, shared with its chat
+     * surfaces (`operatorRoutes`). Without them (the API-types generator, route tests) the
+     * routes run over deps for a server that hosts only Web chat (`webOnlyOperatorRoutes`).
      */
-    operatorDeps?: OperatorDeps;
+    operator?: OperatorRoutes;
   } = {}
 ): ApiRoutes {
   const { observing = [] } = host;
-  const operatorDeps =
-    host.operatorDeps ??
-    serverOperatorDeps({
-      platforms: new Map([['web', webAdapter]]),
-      webAdapter,
-      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
-      wakes: false,
-      appVersion,
-    });
-  const operations = createSqlWorkflowOperations();
-  const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager, operatorDeps);
+  const operator = host.operator ?? webOnlyOperatorRoutes(webAdapter, registration);
+  const stores = routeStores();
+  const dispatchToOrchestrator = operator.dispatch(webAdapter, lockManager);
 
   app.openAPIRegistry.register('DagNodeSseEvent', dagNodeSseEventSchema);
   app.openAPIRegistry.register('WorkflowEventType', workflowEventTypeSchema);
@@ -134,32 +117,7 @@ export function registerApiRoutes(
   // Override with WEB_UI_ORIGIN env var to restrict if exposing publicly.
   app.use('/api/*', cors({ origin: process.env.WEB_UI_ORIGIN || '*' }));
 
-  // Server-side access gate: when web auth is enabled (and not opted out via
-  // ARCHON_WEB_AUTH_REQUIRED=false), every /api/* request must resolve to an
-  // identity or get 401 — this is what makes Better Auth the real access
-  // boundary so a reverse-proxy auth sidecar can retire. Public exceptions:
-  //   - /api/auth/* — the login/status/device-flow surface (can't gate login)
-  //   - /api/health* — the Docker/uptime healthcheck MUST stay reachable
-  // /webhooks/* (HMAC-verified) is outside /api/* and untouched. No-op when web
-  // auth is disabled (solo/local unchanged).
-  //
-  // SECURITY: resolveAuthContext also accepts the trusted reverse-proxy header
-  // (`webAuthHeaderName()`) as an identity. That header
-  // is only safe to trust when the app is reachable solely through a proxy that
-  // STRIPS it from inbound requests (or the app binds 127.0.0.1). If you retire
-  // the proxy auth sidecar, the proxy MUST still strip that header — otherwise a
-  // client can forge it and walk straight through this gate.
-  const PUBLIC_API_GATE_PREFIXES = ['/api/auth/', '/api/health'];
-  app.use('/api/*', async (c, next) => {
-    if (!isApiGateEnabled()) return next();
-    const path = c.req.path;
-    if (PUBLIC_API_GATE_PREFIXES.some(p => path === p || path.startsWith(p))) return next();
-    if (await resolveAuthContext(c)) return next();
-    // Soft resolution reads an identity-backend outage as "signed out"; the strict
-    // path tells the two apart so an outage is a 503, not a 401.
-    const strict = await requireWebUser(c, 'Authentication required');
-    return 'error' in strict ? strict.error : next();
-  });
+  registerApiGate(app);
 
   registerAuthRoutes(app);
   registerProviderKeyRoutes(app);
@@ -174,20 +132,14 @@ export function registerApiRoutes(
   });
 
   registerWorkflowListRoute(app);
-  registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator });
-  registerRunAttentionRoutes(app, operatorDeps);
-  registerOperatorOperationRoutes(app, operatorDeps);
-  registerItemRoutes(app);
-  // A host per stream keeps registration free of I/O; the API-types generator registers too.
-  registerAttentionStreamRoute(app, (listener, options) =>
-    createSqlWorkflowHost().engine.watchAttention(listener, options)
-  );
-  registerDashboardRunsRoute(app);
+  registerRunAttentionRoutes(app, operator.attention);
+  operator.register(app);
+  registerItemRoutes(app, stores);
+  registerAttentionStreamRoute(app, stores.watchAttention);
+  registerDashboardRunsRoute(app, stores);
   registerConversationProcessingRoute(app, { lockManager });
-  registerRunControlRoutes(app, operations);
-  registerRunCleanupRoutes(app, operations);
-  registerWorkflowRunReadRoutes(app);
-  registerMetricsRoute(app, createWorkflowStore());
+  registerWorkflowRunReadRoutes(app, stores);
+  registerMetricsRoute(app, stores.store);
   registerMetricViewsRoute(app, {
     codebaseCwd: async id => (await codebaseDb.getCodebase(id))?.default_cwd ?? null,
     loadConfig,
@@ -205,7 +157,7 @@ export function registerApiRoutes(
       const codebase = await codebaseDb.getCodebase(id);
       return codebase === null ? undefined : codebase.repository_url;
     },
-    deliveredRun: deliveredRunFrom(createWorkflowStore(), run => operatorDeps.queue.branchOf(run)),
+    deliveredRun: deliveredRunFrom(stores.store, run => operator.attention.queue.branchOf(run)),
     changeMergeState: (lookup, branches) => changeMergeState(lookup, branches, forgeOptions),
     viewWorkItem: (number, remote) => viewWorkItem(number, remote, forgeOptions),
     answerFile: forgeAnswerFile(() => join(getArchonHome(), 'cache', 'forge-subjects.json')),
@@ -248,7 +200,7 @@ export function registerApiRoutes(
         : identifyOptionalWebUser(c),
     readProjectForge: createProjectForgeReader({
       ...hostForgeAccess(),
-      credentialEnv: projectCredentialEnv(() => createSqlWorkflowHost().deps),
+      credentialEnv: projectCredentialEnv(stores.githubDeps),
       now: () => new Date(),
     }),
   });

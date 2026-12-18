@@ -66,7 +66,7 @@ Each stage picks its model from a concern alias, falling back to the tier it has
 
 ```bash
 archon ai alias set @reviewer codex gpt-6.1-sol                                   # every run
-archon workflow run archon-build-queue --model @reviewer=codex/gpt-6.1-sol ...    # one run
+archon workflow run --workflow archon-build-queue --project my-app --model @reviewer=codex/gpt-6.1-sol ...    # one run
 ```
 
 The first alias your config defines wins; `aliases:` in `.archon/config.yaml` sets them too. A lens alias overrides only its lens: with `@reviewer` on Codex and `@review-seams` on Claude, seams runs on Claude and every other lens on Codex. An alias you do not define changes nothing: its node runs on the tier it falls back to.
@@ -125,9 +125,9 @@ Two bindings in the GitHub source plugin's configuration start intake: `intake-i
 ### What gets built
 
 - **Waiting items.** An item waits for the build queue when its work item's stage is a ready route (deliver, continue, plan or investigate) and the queue has not recorded it, or recorded it as waiting for its next round. A `split` item is the split queue's. A re-triage after the queue's last round began starts the item over, and the merge queue leaves such an item alone until that round ends. The queue writes no labels.
-- **One run, one issue.** A build run builds the issue `--input number=<n>` names and must be on that issue's item: `archon workflow run archon-build-queue --input number=42 --item issue-42`. The engine admits one build run per item, so a second start for the issue waits or is skipped. One launch per issue lets you choose what a run builds and, with the launch's config, which provider builds it. A run refuses before any agent, with why, when it is on another item or none, the issue has no work item, its work item belongs to another repository, or its stage and build status show it does not wait.
+- **One run, one issue.** A build run builds the issue `--input number=<n>` names and must be on that issue's item: `archon workflow run --workflow archon-build-queue --project my-app --input number=42 --item issue-42`. The engine admits one build run per item, so a second start for the issue waits or is skipped. One launch per issue lets you choose what a run builds and, with the launch's config, which provider builds it. A run refuses before any agent, with why, when it is on another item or none, the issue has no work item, its work item belongs to another repository, or its stage and build status show it does not wait.
 - **The pick.** `archon-build-pick` lists every waiting item in pickup order and fires your `build-queue` binding once for each, on the issue's item. The binding admits as many as its capacity has free slots and skips the rest, and the engine skips an issue a build run already holds, so a pick holds no build slot and an item still building, or one that found no slot, is fired again by the next pick. A pick runs on its schedule, and the engine starts one when a build run ends (`build-pick-after-build`), so a freed slot and an item's next round do not wait for the schedule. A build run that failed or was cancelled no longer holds its item, so the next scheduled pick starts the item again.
-- **A message.** A pick with a message, such as `archon workflow run archon-build-pick "build the retry fix"`, has an agent resolve the message through the forge's reads to one typed decision:
+- **A message.** A pick with a message, such as `archon workflow run --workflow archon-build-pick --project my-app --message "build the retry fix"`, has an agent resolve the message through the forge's reads to one typed decision:
   - build one issue, whose build run the pick starts, refusing with why when the issue does not wait;
   - choose between several, which pauses as an attention item labelled `kind: pick`, recommending the issue the message most likely means, and starts the build of the issue you pick;
   - write a [work order](#work-orders) for several issues to build, starting none of them;
@@ -188,7 +188,7 @@ A work order is the set of work items you approved for the factory, so the pick'
 An order is one state document, `work-order/<id>`, in the project's state scope, whose key is the repository's `owner/repo`. The easiest way to write one is to name its members in a pick's message:
 
 ```bash
-archon workflow run archon-build-pick "build #123, #130 and the Pi login fixes" --detach
+archon workflow run --workflow archon-build-pick --project my-app --message "build #123, #130 and the Pi login fixes" --no-follow
 ```
 
 The agent resolves the message to issues and declares the order's `id`, its members and the parts of the message it could not resolve, with why. An order written this way has at least two members. The run writes the document as `open`, approved by the run's Archon user (its id, which `archon user list` names) at the time of the write; a run with no recorded user refuses. The write is conditional on the document not existing, so an `id` already taken refuses the run and leaves that order as it was. A member intake has never seen gets an `archon-intake` run started detached. The run starts none of the members, and the `order` node's summary lists the order, the members sent to intake and the unresolved parts. Later picks, with `orders_only` on, start them.

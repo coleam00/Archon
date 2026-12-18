@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { loadConfig, clearConfigCache } from '@archon/core';
 import { closeDatabase } from '@archon/core/db/connection';
 import { setUserAliases } from '@archon/core/db/user-ai-prefs-store';
-import { saveUserProviderKey } from '@archon/core/db/user-provider-key-store';
+import { saveCredential, setDefault } from '@archon/core/db/named-credentials';
 import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { createWorkflowDeps } from '@archon/core/workflows/store-adapter';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
@@ -670,12 +670,13 @@ test('a Pi node with no model adds no check that run preflight would not make', 
   await closeDatabase();
   try {
     const user = await findOrCreateUserByPlatformIdentity('cli', 'doctor-user', 'doctor-user');
-    await saveUserProviderKey({
-      userId: user.id,
-      provider: 'google',
+    await saveCredential({
+      vendor: 'google',
+      name: 'work',
       kind: 'api_key',
       apiKey: 'not-a-real-key',
     });
+    await setDefault({ vendor: 'google', projectKey: null, name: 'work', setBy: 'operator' });
     readPrefs = readInstallUserAiPrefs;
     const { exit, selection, printed } = await focusedDoctor();
 
@@ -694,7 +695,7 @@ test('a Pi node with no model adds no check that run preflight would not make', 
     const runModels = prepared.requirements.map(requirement => requirement.model);
     expect(await assertRunCredentials(deps, prepared, { cwd: project })).toEqual([]);
 
-    // The run pins the native default and accepts the stored key, the only Google credential.
+    // The run pins the native default and accepts the stored key the install spends for Google.
     expect(runModels).toEqual(['google/native-default']);
     // Doctor checks the tier it can name and nothing for the node, so it passes too.
     expect([...(selection.models.get('fixture-pi') ?? [])]).toEqual(['x']);

@@ -235,7 +235,7 @@ describe('workflowStatusCommand', () => {
       const printed = consoleSpy.mock.calls.flat().join(' ');
       expect(printed).toContain('Tool calls need attention; work remains running.');
       expect(printed).toContain('bun test');
-      expect(printed).toContain('archon workflow end-turn live');
+      expect(printed).toContain('archon workflow end-turn --run live');
       expect(printed).toContain(
         'Engine: [implement] engine sent the stalled session a message (2 of 2)'
       );

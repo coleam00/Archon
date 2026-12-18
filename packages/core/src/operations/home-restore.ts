@@ -45,9 +45,9 @@ import {
   refuse,
   storeRefusal,
   backupRefusals,
-  type HomeBackupDeps,
   type HomeBackupManifest,
 } from './home-backup';
+import type { HomeBackupDeps } from './home-backup-install';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import type { RunActor } from './run-authorization';
@@ -201,7 +201,7 @@ function installHeld({ setBy, setAt }: { setBy: string; setAt: string }) {
     code: 'install_held',
     setBy,
     setAt,
-    message: `The install hold is set (by ${setBy} at ${setAt}): an Archon update, a restore or an operator holds the install, and restore cannot tell whether that process still runs. If none does, withdraw it with holdWithdraw (on the CLI: \`archon hold withdraw\`) and run restore again.`,
+    message: `The install hold is set (by ${setBy} at ${setAt}): an Archon update, a restore or an operator holds the install, and restore cannot tell whether that process still runs. If none does, withdraw it with holdWithdraw and install: true (on the CLI: \`archon hold withdraw --install\`) and run restore again.`,
   });
 }
 
@@ -451,7 +451,7 @@ async function claimStore(deps: HomeBackupDeps, actor: RunActor, work: string, h
       reason: 'archon home restore',
     });
     // An already set hold comes back with its own setter's set id, which is not ours to withdraw.
-    setId = set.alreadySet ? null : set.setId;
+    setId = set.alreadySet ? null : set.hold.setId;
     refused = set.alreadySet
       ? installHeld(set.hold)
       : ((await processRefusal(deps.install.now())) ?? (await runsRefusal(reader)));

@@ -36,6 +36,7 @@ function setup() {
     finalize: mock(async () => ({ requiresApproval: false })),
     applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
     discardChanges: mock(async () => undefined),
+    destroy: mock(async () => undefined),
   } satisfies ContainerWriteBackBackend;
   const container = { envId: 'env', writeBack: 'approve' as const, backend };
   const run = () =>

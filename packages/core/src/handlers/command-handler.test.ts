@@ -29,12 +29,10 @@ describe('CommandHandler', () => {
       'detach-project',
       'help',
       'init',
-      'register-project',
       'remove-project',
       'reset',
       'setproject',
       'status',
-      'update-project',
       'workflow',
     ]);
   });
@@ -58,17 +56,48 @@ describe('CommandHandler', () => {
       });
 
       // Every removed name, listed here and not read from `removed.ts`, so a dropped row or
-      // a name turned back into an alias fails.
-      for (const { command, cli } of [
-        { command: '/worktree list', cli: 'archon isolation list' },
-        { command: '/workflow status', cli: 'archon workflow status' },
-        { command: '/workflow get abc', cli: 'archon workflow get <run-id>' },
-        { command: '/workflow cancel abc', cli: 'archon workflow cancel --run <run-id>' },
-        { command: '/workflow resume abc', cli: 'archon workflow resume --run <run-id>' },
-        { command: '/workflow abandon --run abc', cli: 'archon workflow abandon --run <run-id>' },
-        { command: '/workflow approve abc ok', cli: 'archon workflow answer --ref <ref>' },
-        { command: '/workflow reject abc no', cli: 'archon workflow answer --ref <ref>' },
-        { command: '/workflow respond abc ship', cli: 'archon workflow answer --ref <ref>' },
+      // a name turned back into an alias fails. `webUi`: the run page has a control for it.
+      for (const { command, cli, webUi, assistant } of [
+        { command: '/worktree list', cli: 'archon isolation list', webUi: false },
+        { command: '/workflow status', cli: 'archon workflow status', webUi: false },
+        { command: '/workflow get abc', cli: 'archon workflow get <run-id>', webUi: false },
+        {
+          command: '/workflow cancel abc',
+          cli: 'archon workflow cancel --run <run-id>',
+          webUi: true,
+        },
+        {
+          command: '/workflow resume abc',
+          cli: 'archon workflow resume --run <run-id>',
+          webUi: true,
+        },
+        {
+          command: '/workflow abandon --run abc',
+          cli: 'archon workflow abandon --run <run-id>',
+          webUi: true,
+        },
+        {
+          command: '/workflow approve abc ok',
+          cli: 'archon workflow answer --ref <ref>',
+          webUi: true,
+        },
+        {
+          command: '/workflow reject abc no',
+          cli: 'archon workflow answer --ref <ref>',
+          webUi: true,
+        },
+        {
+          command: '/workflow respond abc ship',
+          cli: 'archon workflow answer --ref <ref>',
+          webUi: true,
+        },
+        {
+          command: '/workflow reset-sessions deploy',
+          // The reply names the conversation it was typed in, so the command runs as shown.
+          cli: 'archon workflow reset-sessions --workflow <name> --scope conv-123',
+          webUi: false,
+          assistant: 'Ask the assistant',
+        },
       ]) {
         test(`${command} is unknown and names ${cli}`, async () => {
           const result = await handleCommand(
@@ -80,6 +109,8 @@ describe('CommandHandler', () => {
           );
           expect(result.success).toBe(false);
           expect(result.message).toContain(cli);
+          expect(result.message.includes('Web UI')).toBe(webUi);
+          if (assistant !== undefined) expect(result.message).toContain(assistant);
           expect(result.workflow).toBeUndefined();
         });
       }

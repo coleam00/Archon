@@ -146,7 +146,11 @@ test("a binding start reads the base branch with the checkout's uncommitted conf
       host,
       hostId: 'host',
       requestId: id,
-      createPlatform: () => new HeadlessPlatform(),
+      createDelivery: async (run, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run,
+      }),
     });
     expect(result.success).toBe(true);
     const worktree = (await host.deps.store.getWorkflowRun(id))?.working_path;

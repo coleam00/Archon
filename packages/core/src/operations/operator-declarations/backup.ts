@@ -7,6 +7,7 @@ export const backupDeclarations = declareOperations({
     action: 'create',
     // A backup copies the install's secrets; a list reads any directory on the server's machine.
     permission: 'admin',
+    readOnly: false,
     cli: {
       command: ['home', 'backup'],
       input: {
@@ -32,6 +33,7 @@ export const backupDeclarations = declareOperations({
     resource: 'backup',
     action: 'list',
     permission: 'admin',
+    readOnly: true,
     cli: {
       command: ['home', 'backups'],
       input: {
@@ -53,6 +55,7 @@ export const backupDeclarations = declareOperations({
     resource: 'backup',
     action: 'restore',
     permission: 'admin',
+    readOnly: false,
     cli: {
       takesAs: true,
       command: ['home', 'restore'],

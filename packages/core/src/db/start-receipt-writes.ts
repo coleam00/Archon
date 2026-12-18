@@ -9,6 +9,7 @@ import { giveItemPriority } from './item-priorities';
 import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } from './item-waits';
 import { ensureItemInProject } from './items';
 import { dropRetriedRefusal, recordRefusedHandoffStops } from './item-stops';
+import { recordRefusalRunsSeen } from './refused-starts';
 import type { TransactionQuery as Query } from './resource-slots';
 
 /**
@@ -193,6 +194,7 @@ async function insertReceiptBindings(
     );
   }
   for (const evaluated of recorded.evaluatedBindings ?? []) {
+    const refusal = evaluatedRefusal(evaluated, recorded.route);
     await query(
       `INSERT INTO remote_agent_start_receipt_bindings
        (receipt_id,binding_id,binding_revision,host_id,intent,preparation_status,preparation_error,refusal,item_key,event_input_names,start_limit,grants_limit)
@@ -203,7 +205,7 @@ async function insertReceiptBindings(
         evaluated.bindingRevision,
         evaluated.status,
         evaluated.reason,
-        evaluatedRefusal(evaluated, recorded.route),
+        refusal,
         evaluated.itemKey ?? null,
         evaluated.intent === undefined ? null : storableIntent(evaluated.intent)[0],
         recordedInputNames(evaluated.intent),
@@ -212,6 +214,10 @@ async function insertReceiptBindings(
         evaluated.intent?.grants ?? null,
       ]
     );
+    await recordRefusalRunsSeen(query, {
+      receiptId: recorded.receipt.id,
+      bindingId: evaluated.bindingId,
+    });
   }
 }
 

@@ -1,10 +1,11 @@
 /**
  * What the cleanup sweeps report, as schemas: the one definition of each report shape, which
- * the sweeps produce (their types are inferred here) and the isolation operations return
- * over every surface, so the two cannot drift. Plain zod and nothing else, so a test that
+ * the sweeps produce (their types are inferred here) and the isolation and run cleanup
+ * operations return over every surface, so the two cannot drift. Plain zod and nothing else, so a test that
  * mocks a sweep's module still loads these.
  */
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/run-status';
+import { RUN_FILES_KEPT_REASONS } from '@archon/workflows/store';
 import { z } from 'zod';
 
 export const failedRunReleaseReasonSchema = z.enum(['merged', 'PR closed', 'stale']);
@@ -101,3 +102,130 @@ export const containerCleanupReportSchema = z.object({
   errors: z.array(z.object({ id: z.string(), error: z.string() })),
 });
 export type ContainerCleanupReport = z.infer<typeof containerCleanupReportSchema>;
+
+/** Which kind of file a run writes: its artifacts, its log, or its frozen workflow source. */
+export const runFileKindSchema = z.enum(['artifacts', 'logs', 'source']);
+export type RunFileKind = z.infer<typeof runFileKindSchema>;
+
+/** A path that is not where its name says: listed, never followed, measured or removed. */
+export const linkedPathSchema = z.object({ path: z.string(), linksTo: z.string() });
+export type LinkedPath = z.infer<typeof linkedPathSchema>;
+
+const orphanRunFile = {
+  path: z.string(),
+  bytes: z.number(),
+  /** The project root the path belongs to. */
+  project: z.string(),
+  /** Which kind of run file it is; a source store entry is `source`. */
+  file: runFileKindSchema,
+};
+
+export const orphanRunFileSchema = z.object({
+  ...orphanRunFile,
+  /** A run's own path, or a shared source store entry no kept run links to. */
+  kind: z.enum(['run', 'source-entry']),
+});
+export type OrphanRunFile = z.infer<typeof orphanRunFileSchema>;
+
+/** What the orphan scan (`findOrphanRunFiles`) found. */
+export const orphanRunFilesSchema = z.object({
+  orphans: z.array(orphanRunFileSchema),
+  /**
+   * Paths that are not where their names say (`containment`), never followed or removed:
+   * owner directories, project roots and run directories left unscanned, and run-id paths,
+   * with or without a row, that are or hold links out of the workspace (`removalCandidate`).
+   */
+  linked: z.array(linkedPathSchema),
+  /**
+   * Paths with no row that changed within `ORPHAN_MIN_AGE_MS`, left for now, and when (an
+   * ISO time) the last of them is old enough to list. A removal that failed part way changes
+   * its path, so its leftovers land here first.
+   */
+  deferred: z.object({
+    paths: z.array(z.object(orphanRunFile)),
+    readyAt: z.string().nullable(),
+  }),
+  /**
+   * Run-id paths that could not be classified (`removalCandidate` failed, such as a link
+   * cycle), with the error. Nothing is listed for them, so nothing removes them, and the
+   * scan goes on with the other runs, as retention does per run.
+   */
+  failed: z.array(z.object({ path: z.string(), file: runFileKindSchema, error: z.string() })),
+});
+export type OrphanRunFiles = z.infer<typeof orphanRunFilesSchema>;
+
+/**
+ * Why a retention pass left a run's files: a store guard, a path of it that is a link the
+ * pass does not follow (`containment`), or a database other Archon homes may share
+ * (`runRetentionPass` decides that once per pass, and on such a database it replaces a
+ * store guard's reason).
+ */
+export const retentionKeptReasonSchema = z.enum([
+  ...RUN_FILES_KEPT_REASONS,
+  'outside_workspace',
+  'shared_database',
+]);
+export type RetentionKeptReason = z.infer<typeof retentionKeptReasonSchema>;
+
+/**
+ * Why a pass could not find an eligible run's files: no storage root can be built for it
+ * (no trusted root, or an id that is not a run id).
+ */
+export const retentionUnlocatedReasonSchema = z.enum(['no_storage_root']);
+export type RetentionUnlocatedReason = z.infer<typeof retentionUnlocatedReasonSchema>;
+
+/** What one retention pass (`runRetentionPass`) did, or in a dry run would do. */
+export const retentionReportSchema = z.object({
+  days: z.number(),
+  /**
+   * False for a dry run: the bytes are what the pass would free, and nothing was removed. A
+   * dry run checks each path can be removed, so a path removal would refuse is in `failed`
+   * and its bytes are not counted.
+   */
+  applied: z.boolean(),
+  /**
+   * Per project storage root, the runs whose files were (or would be) all removed, and the
+   * bytes removed, counting those of a run whose removal failed part way. `byKind` splits
+   * `bytes` by the kind of run file; the shared source store entries a pass frees are
+   * `source`.
+   */
+  projects: z.array(
+    z.object({
+      root: z.string(),
+      runs: z.number(),
+      bytes: z.number(),
+      byKind: z.record(runFileKindSchema, z.number()),
+      /**
+       * In a dry run, the shared source store entries the sweep of this project would free.
+       * An applied pass lists none: its sweep renames each entry aside before removing it.
+       */
+      sourceEntries: z.array(z.string()),
+    })
+  ),
+  /** Runs past the window whose files stay, with why. */
+  kept: z.array(
+    z.object({
+      runId: z.string(),
+      reason: retentionKeptReasonSchema,
+      detail: z.string().optional(),
+    })
+  ),
+  /**
+   * Paths that could not be checked, removed or measured, with the run and the error. A run
+   * with a failed path is not counted in `projects`; the run id stands in for a path that
+   * could not be built. A failure of a project's shared source store belongs to no one run.
+   */
+  failed: z.array(z.object({ runId: z.string().optional(), path: z.string(), error: z.string() })),
+  /** Runs whose files this pass could not find, with why; none of them is marked retired. */
+  unlocated: z.array(z.object({ runId: z.string(), reason: retentionUnlocatedReasonSchema })),
+  /**
+   * Event rows of runs past the window that were (or would be) removed for good; a failure
+   * part way is in `failed` under the path `events`, with the rows removed before it here.
+   * The file store keeps every event: its logs are append-only.
+   */
+  events: z.union([
+    z.object({ removed: z.number() }),
+    z.object({ kept: z.literal('append_only_store') }),
+  ]),
+});
+export type RetentionReport = z.infer<typeof retentionReportSchema>;

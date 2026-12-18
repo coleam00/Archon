@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { shellWord } from '../shell-word';
+import { withdrawCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import {
   stoppedLimitSchema,
+  storedRefusalReasonSchema,
   triggerFileReportSchema,
   type StartRefusalReason,
 } from './run-metadata';
@@ -34,7 +36,7 @@ export function checkoutRelease(held: CheckoutHeld): string | undefined {
   const list = `archon workflow runs --item ${held.itemKey === undefined ? '<key>' : shellWord(held.itemKey)} lists them`;
   switch (held.waitingFor) {
     case 'capacity':
-      return `archon trigger withdraw ${held.requestId ?? '<request-id>'} releases it`;
+      return `${withdrawCommand(held.requestId ?? '<request-id>')} releases it`;
     case 'asks':
       return `answer or withdraw them; ${list}`;
     case 'waits':
@@ -73,17 +75,19 @@ export type SourceRefusalRoute = z.infer<typeof sourceRefusalRouteSchema>;
  * `PROBLEM_MAX_LENGTH` (core's `preparation-refusal.ts`) characters with a note saying so. The
  * reader takes any length, since an older binary wrote it whole. An older binary drops it and
  * reads the stage alone. An item's stop records the limit
- * and the setting on its refused entry too. `reason` reads as any text, so a code a newer binary writes still
- * reads here.
+ * and the setting on its refused entry too. `reason` reads through `storedRefusalReasonSchema`,
+ * so a code a newer binary writes still reads here.
  */
 export const bindingRefusalSchema = z.object({
-  reason: z.string().min(1),
+  reason: storedRefusalReasonSchema,
   limit: stoppedLimitSchema.optional(),
   fileSetting: fileSettingRefusalSchema.optional(),
   checkoutHeld: checkoutHeldSchema.optional(),
   binding: triggerFileReportSchema.optional(),
   route: sourceRefusalRouteSchema.optional(),
   problem: z.string().optional(),
+  /** The required inputs an `inputs_missing` refusal had no value for. */
+  inputs: z.array(z.string()).optional(),
 });
 export type BindingRefusal = z.infer<typeof bindingRefusalSchema>;
 /**
@@ -174,8 +178,9 @@ export function rejectedPreparationRefusal(input: {
   checkoutHeld?: BindingRefusal['checkoutHeld'];
   binding?: BindingRefusal['binding'];
   problem?: string;
+  inputs?: string[];
 }): BindingRefusal | undefined {
-  const { retryable, refusal, fileSetting, checkoutHeld, binding, problem } = input;
+  const { retryable, refusal, fileSetting, checkoutHeld, binding, problem, inputs } = input;
   if (retryable || refusal === undefined) return undefined;
   return {
     reason: refusal,
@@ -183,6 +188,7 @@ export function rejectedPreparationRefusal(input: {
     ...(checkoutHeld === undefined ? {} : { checkoutHeld }),
     ...(binding === undefined ? {} : { binding }),
     ...(problem === undefined ? {} : { problem }),
+    ...(inputs === undefined ? {} : { inputs }),
   };
 }
 

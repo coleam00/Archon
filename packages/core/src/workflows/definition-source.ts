@@ -305,7 +305,7 @@ async function readMergeBase(
     throw new DefinitionSourceError(
       `The checkout at ${checkout} (${short(head)}) shares no history with ${ref} (${short(commit)}), ` +
         "so its uncommitted changes cannot be laid on the base branch. Name it as the run's " +
-        'source with --workflow-source or launch.discoveryCwd to run it as it is.',
+        'source to run it as it is: archon workflow try --source <checkout>, or launch.discoveryCwd.',
       { cause: error }
     );
   }
@@ -362,7 +362,7 @@ function refuseConflicts(
       `Bring the checkout up to date with ${at.ref} and reapply the change, or discard it, then ` +
       'start again. Committing it does not help: only uncommitted files are laid on the base ' +
       "branch. To run the checkout as it is, name it as the run's source with " +
-      '--workflow-source or launch.discoveryCwd.'
+      'archon workflow try --source <checkout>, or launch.discoveryCwd.'
   );
 }
 

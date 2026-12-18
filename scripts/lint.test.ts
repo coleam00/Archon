@@ -17,6 +17,7 @@ describe('lintSteps', () => {
       'bun run scripts/check-web-api-types.ts',
       'bun run scripts/check-console-tokens.ts',
       'bun run scripts/check-openapi-receivers.ts',
+      'bun run scripts/check-operator-surface.ts',
       'bun x biome lint --error-on-warnings .',
     ]);
   });

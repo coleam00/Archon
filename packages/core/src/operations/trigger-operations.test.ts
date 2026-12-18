@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import type { TriggerRetryDeps } from './trigger-operations';
+import type { TriggerRetryDeps } from './trigger-retry';
 
 const SECRET = 'ghp_retrysecret0123456789abcdefABCDEF';
 // An untyped error, as a failed fetch throws it, whose text holds a credential.
@@ -30,7 +30,7 @@ beforeAll(async () => {
   // Loaded only now, so the database they open is the scratch home's.
   const { createWorkflowDeps, createWorkflowStore } = await import('../workflows/store-adapter');
   const { createWorkflowHostStore } = await import('../workflows/sql-host');
-  const { triggerRetryDeps } = await import('./trigger-operations');
+  const { triggerRetryDeps } = await import('./trigger-retry');
   store = createWorkflowStore();
   // Stands in for a surface whose preparation of the retried start failed, as the CLI's
   // `startWrittenStarts` records it: the binding is refused at the launch stage.

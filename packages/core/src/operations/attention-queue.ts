@@ -6,9 +6,11 @@ import { canonicalPath } from '@archon/paths/canonical-path';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
 import { type AttentionQueueSource } from '@archon/workflows/attention-queue';
+import type { OwnerObserver } from '@archon/workflows/owner-observation';
 import { projectRef, type ProjectRef } from '@archon/workflows/project-ref';
 import {
   noWakerItems,
+  type NoWakerQueueItem,
   overdueWaitItems,
   type WaitItemStore,
   openAskItems,
@@ -27,16 +29,25 @@ import {
   type UsageLimitedStartItemStore,
   unreadTriggerFilesItems,
 } from '@archon/workflows/queue-items-without-run';
+import {
+  undrainedStartItems,
+  type UndrainedStartItemStore,
+} from '@archon/workflows/undrained-start-items';
+import { drainFailedItems, type DrainFailedItemStore } from '@archon/workflows/drain-failed-items';
+import {
+  containerLeakedItems,
+  type ContainerLeakedItemStore,
+} from '@archon/workflows/container-leaked-item';
+import { readContainerTeardownFailure } from '@archon/isolation/container-metadata';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
-import { stateProjectKeySchema } from '@archon/workflows/state-document-store';
 import type { Codebase } from '../schemas/codebase';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
+import { resolveProjectReference } from '../services/project-reference';
 import {
-  ambiguousProjectNameMessage,
-  resolveProjectReference,
-  unknownProjectMessage,
-} from '../services/project-reference';
-import { observeRunOwner, observeStartExecutor } from '../services/run-attention-watch';
+  observeRunOwner,
+  observeStartExecutor,
+  type RunExecutorReadStore,
+} from '../services/run-attention-watch';
 import {
   awaitingExecution,
   type StartExecutorObserver,
@@ -44,6 +55,7 @@ import {
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { getTriggersPath, readOnBindings } from '../workflows/run-ended';
+import { drainedHosts } from '../workflows/trigger-host';
 import { wakerAbsence } from '../workflows/wake-last-pass';
 import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
 
@@ -56,10 +68,19 @@ type QueueStore = AttentionQueueSource['store'] &
   PreparingItemStore &
   RefusedStartItemStore &
   UnreadableStartItemStore &
+  UndrainedStartItemStore &
+  DrainFailedItemStore &
   UsageLimitedStartItemStore &
-  Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns'>;
+  ContainerLeakedItemStore &
+  Pick<
+    IWorkflowStore,
+    'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns' | 'listFailedHostDrains'
+  >;
 
-type QueueIsolation = Pick<IWorkflowHostStore['isolation'], 'findLatestByCodebaseAndWorkingPath'>;
+type QueueIsolation = Pick<
+  IWorkflowHostStore['isolation'],
+  'findLatestByCodebaseAndWorkingPath' | 'listActive'
+>;
 
 /** A host's queue source: the queue's, keeping the store's type, with what item reads add. */
 type HostQueueSource<Store> = AttentionQueueSource & {
@@ -84,17 +105,29 @@ export function attentionQueueSource<Store extends QueueStore>(
 ): HostQueueSource<Store> {
   return {
     store,
-    itemsWithoutRun: async (scope, reads) => [
-      ...(await openAskItems(store)),
-      ...(await overdueWaitItems(store)),
-      ...(await stoppedItems(store, scope)),
-      ...(await runFailedItems(store, scope)),
-      ...(await refusedStartItems(store)),
-      ...(await preparationLostItems(store, reads?.preparing)),
-      ...(await unreadableStartItems(store)),
-      ...(await usageLimitedStartItems(store)),
-      ...unreadTriggerFilesItems(await unreadTriggerFiles()),
-    ],
+    itemsWithoutRun: async (scope, reads) => {
+      // One read of the failed drains: an unreadable start carries its host's, and
+      // `drainFailedItems` lists only the hosts no such item carries.
+      const failedDrains = await store.listFailedHostDrains();
+      const unreadable = await unreadableStartItems(store, failedDrains);
+      return [
+        ...(await openAskItems(store)),
+        ...(await overdueWaitItems(store)),
+        ...(await stoppedItems(store, scope)),
+        ...(await runFailedItems(store, scope)),
+        ...(await refusedStartItems(store)),
+        ...(await preparationLostItems(store, reads?.preparing)),
+        ...unreadable,
+        ...(await undrainedStartItems(store, await drainedHosts(store))),
+        ...(await drainFailedItems(store, failedDrains, unreadable)),
+        ...(await usageLimitedStartItems(store)),
+        ...unreadTriggerFilesItems(await unreadTriggerFiles()),
+        ...(await containerLeakedItems(
+          store,
+          (await isolation.listActive()).flatMap(row => readContainerTeardownFailure(row) ?? [])
+        )),
+      ];
+    },
     branchOf: async run =>
       run.codebase_id === null || run.working_path === null
         ? null
@@ -105,14 +138,7 @@ export function attentionQueueSource<Store extends QueueStore>(
               new Date()
             )
           )?.branch_name ?? null),
-    ownerLost: {
-      runs: () => store.listUnfinishedRuns(),
-      observe: run => observeRunOwner(store, run),
-      awaitingExecution: async run =>
-        awaitingExecution(await store.getResourceStartRequest(run.id), run, {
-          observe: pending => observeStartExecutor(store, pending),
-        }),
-    },
+    ownerLost: hostOwnerObserver(store),
     startExecutor: { observe: run => observeStartExecutor(store, run) },
     // A trigger file that does not read names no limit; the unread_trigger_files item reports it.
     limitBindings: async () =>
@@ -135,11 +161,29 @@ export function attentionQueueSource<Store extends QueueStore>(
 }
 
 /**
+ * What this process observes about each unfinished run's owner, for the queue's `owner_lost`
+ * items and the host's attention observer (`services/attention-observer.ts`).
+ */
+export function hostOwnerObserver(
+  store: Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest'> &
+    RunExecutorReadStore
+): OwnerObserver {
+  return {
+    runs: () => store.listUnfinishedRuns(),
+    observe: run => observeRunOwner(store, run),
+    awaitingExecution: async run =>
+      awaitingExecution(await store.getResourceStartRequest(run.id), run, {
+        observe: pending => observeStartExecutor(store, pending),
+      }),
+  };
+}
+
+/**
  * The install's trigger files with `on` that do not read, for its `unread_trigger_files`
  * item. A triggers directory that cannot be listed is itself the one entry: every run end
  * fails on it, and the rest of the queue still reads.
  */
-async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
+export async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
   const directory = getTriggersPath();
   try {
     return (await readOnBindings(directory)).unread.map(({ file, reason, fix }) => ({
@@ -175,18 +219,28 @@ export function operatorAttentionQueue<
     ...source,
     itemsWithoutRun: async (scope, reads) => [
       ...((await itemsWithoutRun?.(scope, reads)) ?? []),
-      ...(await noWakerItems(store, {
-        absence: async now => {
-          const verdict = await wakerAbsence(now);
-          return verdict.absent ? { lastPass: verdict.lastPass } : undefined;
-        },
-        // Every due run, not one pass's batch, so each reader can find their own among them.
-        due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
-        // Loaded only once no waker passes, so an ordinary read pays nothing for it.
-        storeKind: async () => (await import('../config/store-selection')).loadStoreSelection(),
-      })),
+      ...(await installNoWakerItems(store)),
     ],
   };
+}
+
+/**
+ * The install's `no_waker` item, when it has one: the due continuations a wake pass would
+ * take, while the wakers' records prove none can pass (`wakerAbsence`).
+ */
+export function installNoWakerItems(
+  store: Pick<IWorkflowStore, 'getCodebase' | 'listDueWorkflowContinuations'>
+): Promise<NoWakerQueueItem[]> {
+  return noWakerItems(store, {
+    absence: async now => {
+      const verdict = await wakerAbsence(now);
+      return verdict.absent ? { lastPass: verdict.lastPass } : undefined;
+    },
+    // Every due run, not one pass's batch, so each reader can find their own among them.
+    due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
+    // Loaded only once no waker passes, so an ordinary read pays nothing for it.
+    storeKind: async () => (await import('../config/store-selection')).loadStoreSelection(),
+  });
 }
 
 /** What the attention watch takes from a host's queue source: everything but the store. */
@@ -199,23 +253,31 @@ export function watchSource(
   };
 }
 
+/** A project that has a codebase row: what a project spec resolves to. */
+export type RegisteredProjectRef = ProjectRef & { codebaseId: string };
+
 /** The project a codebase row names, keyed the way `archon state` keys it. */
-export function projectRefForCodebase(codebase: Codebase): ProjectRef {
-  return projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase);
+export function projectRefForCodebase(codebase: Codebase): RegisteredProjectRef {
+  return {
+    ...projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase),
+    codebaseId: codebase.id,
+  };
 }
 
 /** What a project spec names: a project, several codebases sharing the name, or nothing. */
 export type ProjectSpecLookup =
-  | { kind: 'found'; project: ProjectRef }
+  | { kind: 'found'; project: RegisteredProjectRef }
   | { kind: 'ambiguous'; candidates: readonly Codebase[] }
   | { kind: 'not_found' };
 
 /**
  * What `--project <id|name|key>` names: a registered codebase by id, then by name, then by its
  * own project key (which differs from its name for a folder or `_local` project, and is what
- * Archon prints back as `--project`), then a project key with no codebase row, which is how an
- * unregistered directory's project is named. A name or key two codebases share is ambiguous
- * rather than guessed.
+ * Archon prints back as `--project`). A name or key two codebases share is ambiguous rather
+ * than guessed. A key no codebase has is not found, even where it is an unregistered
+ * directory's project: a mistyped key would otherwise read as a project with nothing in it.
+ * Such a directory's runs are reached without a project, or from the directory itself
+ * ({@link attentionProjectForCwd}).
  */
 export async function projectRefOf(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
@@ -226,25 +288,10 @@ export async function projectRefOf(
   if (reference.kind === 'found')
     return { kind: 'found', project: projectRefForCodebase(reference.project) };
   if (reference.kind === 'ambiguous') return reference;
-  if (!stateProjectKeySchema.safeParse(spec).success) return { kind: 'not_found' };
   const byKey = registered.filter(codebase => projectRefForCodebase(codebase).key === spec);
   if (byKey.length > 1) return { kind: 'ambiguous', candidates: byKey };
   const [keyed] = byKey;
-  return { kind: 'found', project: keyed ? projectRefForCodebase(keyed) : projectRef(spec, null) };
-}
-
-/** {@link projectRefOf}, throwing when the spec names no one project. */
-export async function resolveAttentionProject(
-  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
-  spec: string
-): Promise<ProjectRef> {
-  const lookup = await projectRefOf(codebases, spec);
-  if (lookup.kind === 'found') return lookup.project;
-  throw new Error(
-    lookup.kind === 'ambiguous'
-      ? ambiguousProjectNameMessage(spec, lookup.candidates)
-      : unknownProjectMessage(spec, { byKey: true })
-  );
+  return keyed ? { kind: 'found', project: projectRefForCodebase(keyed) } : { kind: 'not_found' };
 }
 
 /**

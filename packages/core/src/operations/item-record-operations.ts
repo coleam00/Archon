@@ -4,11 +4,15 @@
  * declarations in `./operator-declarations`; the store owns what each write does to the item.
  *
  * A run's end on the item reads the forge through its change and records a merge the forge
- * reports (`observeItemMerge`). `recordChange` and `recordMerge` in `archon:script` reach these
- * entries with the project and key of the run's own item.
+ * reports (`observeItemMerge`). A run's `archon forge` call records the pull request it opened
+ * or merged through these entries, as does `recordChange` and `recordMerge` in `archon:script`,
+ * each with the project and key of the run's own item.
  */
+import { InvalidBaseBranchError, validateBranchName } from '@archon/git';
+import { recordForgeMerge } from '@archon/workflows/item-merge-record';
 import { itemChangeSchema } from '@archon/workflows/schemas/item-change';
 import {
+  forgeMergeRecordSchema,
   itemMergeAtSchema,
   itemMergeChangeSchema,
   itemMergeCommitSchema,
@@ -25,7 +29,7 @@ import {
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
-  resolveItemProject,
+  resolveTargetProject,
   unknownItemRefusal,
   unknownItemRefusalSchema,
   unknownProjectRefusalSchema,
@@ -34,7 +38,15 @@ import {
 
 export type ItemRecordDeps = RunTargetDeps & {
   itemRecords: {
-    store: Pick<IWorkflowStore, 'recordItemChange' | 'recordItemMerge' | 'getWorkflowRun'>;
+    store: Pick<
+      IWorkflowStore,
+      | 'recordItemChange'
+      | 'recordItemMerge'
+      | 'getWorkflowRun'
+      | 'getItemRuns'
+      | 'getItemLanding'
+      | 'recordItemLanding'
+    >;
   };
 };
 
@@ -75,7 +87,7 @@ export const itemMergeRecordRefusals = refusalSet({
     forbidden: "Only the operator or an admin may record an item's merge",
     unknown: 'No project matches the target, or the project has no item under the key',
     invalid:
-      'The project name is shared by several projects, or the input is not a project, an item, a change, an ISO time with an offset and a full lowercase commit hash',
+      'The project name is shared by several projects, or the input is not a project, an item, a change, an ISO time with an offset, a full lowercase commit hash and a valid branch name',
   },
 });
 
@@ -88,7 +100,7 @@ const itemChangeRecord = operation(operatorDeclarations.itemChangeRecord, {
   refusals: { set: itemChangeRecordRefusals, codes: ['unknown_project', 'project_ambiguous'] },
   run: async (deps, input, actor, via) => {
     const { store } = deps.itemRecords;
-    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return itemChangeRecordRefusals.refuse(project.refusal);
     const { fromRun } = await itemAct(store, actor, via);
     const result = await store.recordItemChange({
@@ -103,37 +115,69 @@ const itemChangeRecord = operation(operatorDeclarations.itemChangeRecord, {
 
 /**
  * Record that the item's change merged. Recorded once: a second report keeps the first and
- * returns it with `recorded: false`. It writes only the merge; a run's forge reads
- * (`recordForgeMerge`) are what also fill a missing landing branch.
+ * returns it with `recorded: false`. Given the branch it landed on, the landing is recorded
+ * too when the item has none, by the rule every forge-reported merge follows
+ * (`recordForgeMerge`), and `outcome` says what was written.
  */
 const itemMergeRecord = operation(operatorDeclarations.itemMergeRecord, {
   input: itemTargetSchema.extend({
     change: itemMergeChangeSchema,
     at: itemMergeAtSchema,
     commit: itemMergeCommitSchema.optional(),
+    branch: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The base branch the change landed on; recorded as the item's landing when it has none, never replacing one"
+      ),
   }),
-  result: itemMergeRecordedSchema,
+  result: itemMergeRecordedSchema.extend({
+    outcome: forgeMergeRecordSchema
+      .optional()
+      .describe(
+        'With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (nothing written)'
+      ),
+  }),
   refusals: {
     set: itemMergeRecordRefusals,
-    codes: ['unknown_project', 'project_ambiguous', 'unknown_item'],
+    codes: ['unknown_project', 'project_ambiguous', 'unknown_item', 'input_invalid'],
   },
   run: async (deps, input, actor, via) => {
     const { store } = deps.itemRecords;
-    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+    if (input.branch !== undefined) {
+      try {
+        await validateBranchName(input.branch);
+      } catch (error) {
+        if (!(error instanceof InvalidBaseBranchError)) throw error;
+        return itemMergeRecordRefusals.refuse({
+          code: 'input_invalid',
+          message: `'${input.branch}' is not a valid branch name.`,
+        });
+      }
+    }
+    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return itemMergeRecordRefusals.refuse(project.refusal);
-    const act = await itemAct(store, actor, via);
-    const result = await store.recordItemMerge({
-      projectKey: project.project.key,
-      key: input.item,
-      change: input.change,
-      commit: input.commit ?? null,
-      at: input.at,
-      via: act.via,
-      fromRun: act.fromRun,
-    });
-    if (result === null)
+    const { via: recordedVia, fromRun } = await itemAct(store, actor, via);
+    const source = { via: recordedVia, fromRun };
+    const target = { projectKey: project.project.key, key: input.item };
+    const facts = { change: input.change, commit: input.commit ?? null, at: input.at };
+    if (input.branch === undefined) {
+      const result = await store.recordItemMerge({ ...target, ...facts, ...source });
+      if (result === null)
+        return itemMergeRecordRefusals.refuse(unknownItemRefusal(project.project, input.item));
+      return { ok: true, result };
+    }
+    const found = await store.getItemRuns(target.projectKey, target.key);
+    if (found === null)
       return itemMergeRecordRefusals.refuse(unknownItemRefusal(project.project, input.item));
-    return { ok: true, result };
+    const { merged, outcome } = await recordForgeMerge(
+      store,
+      found.item,
+      { ...facts, branch: input.branch },
+      source
+    );
+    return { ok: true, result: { ...merged, outcome } };
   },
 });
 

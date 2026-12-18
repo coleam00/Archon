@@ -101,9 +101,9 @@ describe('workflow run writes', () => {
     });
 
     // working_path (#2872) is write-once for the same reason as output_root, and it
-    // exists for a row created before its checkout was decided: `run --detach` writes
-    // the row in the launching process so `Started` names a queryable run, then forks
-    // before any worktree exists.
+    // exists for a row created before its checkout was decided: admission writes the row
+    // so `Started` names a queryable run, and its executor starts before any worktree
+    // exists.
     test('writes working_path through COALESCE so the first value wins', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
 

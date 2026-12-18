@@ -1,9 +1,10 @@
 /**
  * The target of a run operation: one run by id, or an item with an explicit choice of its one
  * matching run or each of them. Every run entry on the operator table (cancel, abandon, pause,
- * resume and restart) takes this input and resolves it here, so the
+ * resume, restart and end-turn) takes this input and resolves it here, so the
  * target, its refusals, and which of an item's runs a verb applies to have one owner.
- * Restart takes the same target without `all` (`runTargetByRunSchema`, `runTargetByItemSchema`).
+ * Restart and end-turn take the same target without `all` (`runTargetByRunSchema`,
+ * `runTargetByItemSchema`).
  *
  * It also owns how an operation names one item, `itemTargetSchema`: every item operation takes
  * it, as a run target by item extends it.
@@ -24,7 +25,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { ambiguousProjectNameMessage, unknownProjectMessage } from '../services/project-reference';
-import { projectRefOf } from './attention-queue';
+import { projectRefOf, type RegisteredProjectRef } from './attention-queue';
 import type { RefusalKind } from './operation';
 
 /** A run named by its exact id. */
@@ -33,7 +34,7 @@ export const runTargetByRunSchema = z.strictObject({ run: z.string().min(1) });
 /**
  * One item, named by its project (codebase id, codebase name or project key) and its key: the
  * target every item operation takes, with its flags in `ITEM_TARGET` (`./operator-declarations/item-target`).
- * The project resolves with `resolveItemProject`, which refuses a project no codebase is
+ * The project resolves with `resolveTargetProject`, which refuses a project no codebase is
  * registered as. Whether a key that names no item is refused (`unknownItemRefusal`) or written
  * is each operation's own rule: a ruling writes it.
  */
@@ -171,6 +172,12 @@ export interface RunTargetDeps {
   };
 }
 
+/** Why a project spec names no one registered project. */
+export type ProjectTargetRefusal = Extract<
+  RunTargetRefusal,
+  { code: 'unknown_project' | 'project_ambiguous' }
+>;
+
 type Refused<C extends RunTargetRefusal['code']> = {
   ok: false;
   refusal: Extract<RunTargetRefusal, { code: C }>;
@@ -185,33 +192,27 @@ export function targetRun(run: WorkflowRun): TargetRun {
   };
 }
 
-/** The project a target names by codebase id, codebase name or project key. */
+/**
+ * The project a target names by codebase id, codebase name or project key: always a
+ * registered one ({@link projectRefOf}). Admission registers a project before it writes an
+ * item, so an item is only ever in a registered project, and a hold keeps starts in one; a key
+ * with no codebase is a mistake, and acting on it would read as "no item", list attention as
+ * empty, or write an item or hold nothing ever reads. Item operations, holds, attention and
+ * their routes resolve `project` here, so a project that names nothing is refused the same way
+ * everywhere.
+ */
 export async function resolveTargetProject(
   codebases: RunTargetDeps['runTargets']['codebases'],
   spec: string
-): Promise<{ ok: true; project: ProjectRef } | Refused<'unknown_project' | 'project_ambiguous'>> {
+): Promise<
+  { ok: true; project: RegisteredProjectRef } | Refused<'unknown_project' | 'project_ambiguous'>
+> {
   const project = await projectRefOf(codebases, spec);
   if (project.kind === 'not_found')
     return { ok: false, refusal: unknownProjectRefusal(spec, { byKey: true }) };
   if (project.kind === 'ambiguous')
     return { ok: false, refusal: projectAmbiguousRefusal(spec, project.candidates) };
   return { ok: true, project: project.project };
-}
-
-/**
- * The project an item target or a hold names: {@link resolveTargetProject}, refusing a
- * project key no registered codebase has. Admission registers a project before it writes an
- * item, so an item is only ever in a registered project, and a hold keeps starts in one; a
- * key with no codebase is a mistake, and acting on it would read as "no item" or write an
- * item or hold nothing ever reads.
- */
-export async function resolveItemProject(
-  codebases: RunTargetDeps['runTargets']['codebases'],
-  spec: string
-): ReturnType<typeof resolveTargetProject> {
-  const resolved = await resolveTargetProject(codebases, spec);
-  if (!resolved.ok || resolved.project.codebaseId !== null) return resolved;
-  return { ok: false, refusal: unknownProjectRefusal(spec, { byKey: true }) };
 }
 
 /** The refusal for a key that names no item in `project`. */
@@ -327,7 +328,7 @@ export async function resolveRunTarget(
         }
       : { ok: true, runs: [run] };
   }
-  const project = await resolveItemProject(runTargets.codebases, target.project);
+  const project = await resolveTargetProject(runTargets.codebases, target.project);
   if (!project.ok) return project;
   const item = await readTargetItem(runTargets.store, project.project, target.item);
   if (!item.ok) return item;

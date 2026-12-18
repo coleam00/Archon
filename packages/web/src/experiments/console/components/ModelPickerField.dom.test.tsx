@@ -32,7 +32,12 @@ const reads: Record<string, () => unknown> = {
     ],
   }),
   '/api/auth/me/ai-prefs': () => prefs,
-  '/api/auth/providers': () => ({ connections: [], agents: [] }),
+  '/api/auth/providers': () => ({
+    manage: false,
+    available: [],
+    subscriptionAvailable: [],
+    agents: [],
+  }),
 };
 
 globalThis.fetch = Object.assign(

@@ -117,6 +117,9 @@ export type TransactionView = Omit<
   | 'getItemAsk'
   | 'answerItemAsk'
   | 'withdrawItemAsk'
+  | 'listAttentionClaims'
+  | 'claimAttentionItem'
+  | 'releaseAttentionClaim'
   | 'listOpenItemWaits'
   | 'listRunFailures'
   | 'withdrawItemWaits'
@@ -154,7 +157,7 @@ function ancestorsOfLiveRuns(runs: ReadonlyMap<string, WorkflowRun>): Set<string
   return ancestors;
 }
 
-/** `workflow cleanup <days>`'s clock: the run's latest start, so a resumed run is young. */
+/** The old-run sweep's clock (`runDeleteOld`): the run's latest start, so a resumed run is young. */
 const lastStart = (run: WorkflowRun): number =>
   Math.max(run.started_at.getTime(), run.active_phase_started_at?.getTime() ?? -Infinity);
 
@@ -198,6 +201,12 @@ const runFilesOwner = ({ id, output_root, codebase_id }: WorkflowRun): DeletedWo
   output_root,
   codebase_id,
 });
+
+/** The old runs: what `deleteOldWorkflowRuns` deletes and `listOldWorkflowRuns` lists. */
+function oldRuns(runs: ReadonlyMap<string, WorkflowRun>, days: number): DeletedWorkflowRun[] {
+  const guard = oldRunGuard(runs, days, lastStart);
+  return [...runs.values()].filter(run => guard(run) === null).map(runFilesOwner);
+}
 
 /**
  * `artifacts` holds the manifests the caller walked before taking the store lock; a
@@ -412,6 +421,17 @@ export function createTransactionView(
       mergeMetadataIfStatus(id, 'running', metadata),
     updateWorkflowRunMetadataIfPending: async (id, metadata) =>
       mergeMetadataIfStatus(id, 'pending', metadata),
+    recordPendingRunConversation: async (
+      id,
+      { conversationId, parentConversationId }
+    ): ReturnType<IWorkflowStore['recordPendingRunConversation']> => {
+      const run = runs.get(id);
+      if (run?.status !== 'pending') return false;
+      run.origin = { ...run.origin, conversationId, parentConversationId };
+      run.conversation_id = conversationId;
+      run.parent_conversation_id = parentConversationId;
+      return true;
+    },
     updateWorkflowActivity: async (id): ReturnType<IWorkflowStore['updateWorkflowActivity']> => {
       const run = runs.get(id);
       if (run) run.last_activity_at = new Date();
@@ -516,8 +536,7 @@ export function createTransactionView(
       return { persisted: true };
     },
     deleteOldWorkflowRuns: async days => {
-      const guard = oldRunGuard(runs, days, lastStart);
-      const removed = [...runs.values()].filter(run => guard(run) === null).map(runFilesOwner);
+      const removed = oldRuns(runs, days);
       const deleted = new Set(removed.map(run => run.id));
       for (const id of deleted) runs.delete(id);
       const kept = events.filter(event => !deleted.has(event.workflow_run_id));
@@ -529,6 +548,7 @@ export function createTransactionView(
       }
       return { runs: removed };
     },
+    listOldWorkflowRuns: async days => ({ runs: oldRuns(runs, days) }),
     listRunFilesRetention: async days => {
       const guard = oldRunGuard(runs, days, endedAt);
       const retention: RunFilesRetention = { eligible: [], kept: [] };

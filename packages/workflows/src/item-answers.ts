@@ -9,9 +9,10 @@ import { chosenAskOption, type StoredItemAsk } from './schemas/item-ask';
 import { itemRulingSchema } from './schemas/item-ruling';
 import { recordSurfaceSchema } from './schemas/record-surface';
 import {
-  attentionAnswererSchema,
+  attentionAnswererProofSchema,
   attentionAnsweringRunSchema,
-  attentionAnswerSchema,
+  storedAttentionAnswererSchema,
+  storedAttentionAnswerSchema,
 } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 
@@ -44,8 +45,10 @@ export const itemAnswerSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('attention'),
     ...answerFields,
-    answer: attentionAnswerSchema.nullable(),
-    by: attentionAnswererSchema.nullable(),
+    answer: storedAttentionAnswerSchema.nullable(),
+    by: storedAttentionAnswererSchema.nullable(),
+    /** How `by`'s name was established; null when the record does not say. */
+    byProof: attentionAnswererProofSchema.nullable(),
     /** Reported from the answering run's environment and not verified. */
     fromRun: attentionAnsweringRunSchema.nullable(),
   }),
@@ -64,11 +67,13 @@ export const itemAnswerSchema = z.discriminatedUnion('kind', [
     /** What was asked. */
     question: z.string(),
     /** Null for a withdrawal. */
-    answer: attentionAnswerSchema.nullable(),
+    answer: storedAttentionAnswerSchema.nullable(),
     /** The option the answer chose and what it does; null when none is recorded. */
     chosen: z.object({ id: z.string(), does: z.string() }).nullable(),
     withdrawn: z.boolean(),
-    by: attentionAnswererSchema.nullable(),
+    by: storedAttentionAnswererSchema.nullable(),
+    /** How `by`'s name was established; null when the record does not say. */
+    byProof: attentionAnswererProofSchema.nullable(),
     /** Reported from the answering run's environment and not verified. */
     fromRun: attentionAnsweringRunSchema.nullable(),
   }),
@@ -109,8 +114,9 @@ export function itemAnswer(row: WorkflowEventRow): ItemAnswer {
     return {
       kind: 'attention',
       ...base,
-      answer: field(attentionAnswerSchema, data.answer),
-      by: field(attentionAnswererSchema, data.by),
+      answer: field(storedAttentionAnswerSchema, data.answer),
+      by: field(storedAttentionAnswererSchema, data.by),
+      byProof: field(attentionAnswererProofSchema, data.byProof),
       fromRun: field(attentionAnsweringRunSchema, data.fromRun),
     };
   return {
@@ -139,6 +145,7 @@ function askAnswer({ id, runId, ask, closed }: StoredItemAsk): ItemAnswer | null
     chosen: answer === null ? null : (chosenAskOption(ask, answer) ?? null),
     withdrawn: answer === null,
     by: closed.act.by,
+    byProof: closed.act.byProof,
     fromRun: closed.act.fromRun,
   };
 }

@@ -69,9 +69,6 @@ function getLog(): ReturnType<typeof createLogger> {
  * run's own source path so a container can bind it and cleanup can reclaim it, but it
  * has to exist before discovery — and therefore before the run row. Reserving the id up
  * front is cheaper than inventing a second staging lifecycle for the gap.
- *
- * When the row already exists (a `--detach` child executing the row its parent created),
- * the caller supplies that id instead and the same invariant holds from the other side.
  */
 export interface PreparedWorkflowSource {
   /** Reserved run id; the caller passes it back so the row and the capture agree. */
@@ -361,12 +358,6 @@ export async function prepareWorkflowSource(
   opts: {
     /** Directory to freeze. */
     sourceRoot: string;
-    /**
-     * File the capture under an id the caller already owns instead of reserving a new
-     * one. Set when the run row exists before its source is frozen — a `--detach` child
-     * whose parent created the row (#2872) — so the capture and the row still agree.
-     */
-    runId?: string;
     /** Installed packs to freeze instead of the live installs; see `captureWorkflowSource`. */
     installedFrom?: InstalledPacksRoot;
     /** The authoring directory to record, when `sourceRoot` is a temporary composition. */
@@ -394,7 +385,7 @@ export async function prepareWorkflowSource(
     );
   }
   await sweepStaleStagedSources();
-  const runId = opts.runId ?? randomUUID();
+  const runId = randomUUID();
   // Staged, not final. The run's source path depends on its registered project
   // identity, which the caller often has not resolved yet at capture time — and looking
   // it up early would duplicate a lookup the run does properly later. Staging under

@@ -30,6 +30,8 @@
 #   1. Set DOMAIN=archon.example.com in .env
 #   2. Point DNS A record to your server
 #   3. Add --profile cloud — Caddy handles TLS automatically via Let's Encrypt
+#   The app's ARCHON_PUBLIC_URL is derived as https://$DOMAIN, so set DOMAIN only
+#   with --profile cloud: a local http install must not get an https public URL.
 #
 
 services:
@@ -42,6 +44,10 @@ services:
     env_file: .env
     environment:
       ARCHON_DOCKER: "true"
+      # The cloud profile serves https://$DOMAIN through Caddy, so DOMAIN alone sets the
+      # public URL. An explicit ARCHON_PUBLIC_URL in .env (one with a base path, say) wins.
+      # Without DOMAIN the value is empty, which Archon reads as unset.
+      ARCHON_PUBLIC_URL: ${ARCHON_PUBLIC_URL:-${DOMAIN:+https://${DOMAIN}}}
     ports:
       - "${PORT:-3000}:${PORT:-3000}"
     volumes:

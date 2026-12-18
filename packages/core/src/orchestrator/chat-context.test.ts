@@ -10,7 +10,6 @@ import {
   makeConversation,
   makePlatform,
   mockDiscoverWorkflowsWithConfig,
-  mockLaunchRun,
   mockEnsureArchonWorkspacesPath,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
@@ -338,7 +337,8 @@ describe('discoverAllWorkflows — remote sync', () => {
         expect.objectContaining({ codebase_id: 'codebase-1' }),
         [codebase],
         expect.any(Array),
-        'cli'
+        'cli',
+        { member: false, mayAdmin: true }
       );
       // Providers without native tools get NO in-process tool — bash CLI only.
       expect(requestOptions.nativeTools).toBeUndefined();
@@ -370,7 +370,8 @@ describe('discoverAllWorkflows — remote sync', () => {
         expect.objectContaining({ codebase_id: 'codebase-1' }),
         [codebase],
         expect.any(Array),
-        'tools'
+        'tools',
+        { member: false, mayAdmin: true }
       );
       // Native-tool provider gets the typed chat tools instead.
       expect(Array.isArray(requestOptions.nativeTools)).toBe(true);
@@ -389,7 +390,6 @@ describe('discoverAllWorkflows — merge repo workflows over global', () => {
     mockGetCodebase.mockReset();
     mockListCodebases.mockReset();
     mockDiscoverWorkflowsWithConfig.mockReset();
-    mockLaunchRun.mockClear();
     mockLogger.warn.mockClear();
 
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));

@@ -234,6 +234,27 @@ export interface WakeObservation {
   dispatch: (requestId: string, hostId: string) => Promise<StartedExecutor | null>;
 }
 
+/**
+ * `workflow wake` from its route, on a workflow host of its own that executes workflows. Wake
+ * observation, loaded only when wake asks for it, runs over the same host.
+ */
+export async function cliWorkflowContinuationCommand(
+  args: string[],
+  values: Values,
+  forgeTrustedEnv: NodeJS.ProcessEnv,
+  onFailure?: (reason: string) => void
+): Promise<number> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const host = await createCliWorkflowHost({ forgeTrustedEnv });
+  return workflowContinuationCommand(
+    host,
+    args,
+    values,
+    async () => (await import('./wake-observation')).wakeObservation(host, forgeTrustedEnv),
+    onFailure
+  );
+}
+
 export async function workflowContinuationCommand(
   host: WorkflowHost,
   args: string[],

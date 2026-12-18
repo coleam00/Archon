@@ -57,7 +57,7 @@ mock.module('@archon/core', () => ({
   },
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   toSafeConfig: (config: unknown) => config,
-  generateTitleForUser: mock(async () => {}),
+  generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   createLogger: () => ({
     fatal: mock(() => undefined),
@@ -130,7 +130,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mock(async () => null),
   listConversations: mock(async () => []),
@@ -593,10 +592,9 @@ describe('GET /api/openapi.json', () => {
     expect(typeof doc.info.title).toBe('string');
     // A representative sample of registered routes must be present, including
     // ones whose schemas use the patterns touched by the zod v4 migration
-    // (z.record key types, z.string().datetime(), the node-sessions route).
+    // (z.record key types, z.string().datetime()).
     expect(Object.keys(doc.paths).length).toBeGreaterThan(0);
     expect(doc.paths['/api/health']).toBeDefined();
-    expect(doc.paths['/api/workflows/{name}/node-sessions']).toBeDefined();
     // The datetime-heavy, highest-traffic routes are the ones the zod-to-openapi
     // v7 -> v8 serialization change most threatens (z.string().datetime() fields
     // on conversation/codebase schemas). A route can register in `paths` while

@@ -8,7 +8,6 @@ import {
   type WorkflowLoadError,
 } from '@archon/workflows/schemas/workflow';
 import { spellWorkflowChatCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { WorkflowOperations } from '../../operations/workflow-operations';
 import { loadConfig } from '../../config/config-loader';
 import * as codebaseDb from '../../db/codebases';
 import type { CommandResult, Conversation } from '../../types';
@@ -18,7 +17,6 @@ import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
 
 /** One `/workflow <subcommand>` invocation: its arguments and who sent it from where. */
 interface WorkflowCommand {
-  operations: WorkflowOperations;
   conversation: Conversation;
   /** The words after `/workflow`; `args[0]` is the subcommand. */
   args: string[];
@@ -44,9 +42,9 @@ export interface WorkflowSubcommand {
 /**
  * The `/workflow` subcommands. Dispatch, the usage reply, each verb's own usage
  * reply and `/help` all read this table, so a verb added here is routed and
- * advertised at once. They read and start workflows and manage this
- * conversation's workflow sessions; a verb that operates a run belongs to the
- * CLI (see `./removed`).
+ * advertised at once. They read and start workflows; a verb that performs an
+ * operator operation belongs to the operator table, which chat reaches through
+ * its tools (see `./removed`).
  */
 export const WORKFLOW_SUBCOMMANDS: readonly WorkflowSubcommand[] = [
   {
@@ -59,12 +57,6 @@ export const WORKFLOW_SUBCOMMANDS: readonly WorkflowSubcommand[] = [
     name: 'reload',
     summary: 'Reload workflow definitions',
     handler: ({ conversation }) => reloadWorkflows(conversation),
-  },
-  {
-    name: 'reset-sessions',
-    args: '<workflow-name> [<node-id>]',
-    summary: 'Clear persisted AI session memory for this conversation',
-    handler: resetWorkflowSessions,
   },
   {
     name: 'run',
@@ -101,12 +93,11 @@ export function spellingsOf(
 }
 
 export async function handleWorkflowCommand(
-  operations: WorkflowOperations,
   conversation: Conversation,
   args: string[],
   surface: WorkflowCommandSurface
 ): Promise<CommandResult> {
-  const input: WorkflowCommand = { operations, conversation, args, surface };
+  const input: WorkflowCommand = { conversation, args, surface };
   const verb = args[0];
   const subcommand = WORKFLOW_SUBCOMMANDS.find(
     s => s.name === verb || (verb !== undefined && s.aliases?.includes(verb))
@@ -114,7 +105,7 @@ export async function handleWorkflowCommand(
   if (subcommand) return subcommand.handler(input, subcommand);
   const removed = findRemoved(REMOVED_WORKFLOW_SUBCOMMANDS, verb);
   return removed
-    ? removedCommandReply(spellWorkflowChatCommand(surface, removed.name), removed)
+    ? removedCommandReply(spellWorkflowChatCommand(surface, removed.name), removed, conversation.id)
     : workflowUsage(input);
 }
 
@@ -217,40 +208,6 @@ function runWorkflow(
   return startWorkflow(conversation, workflowName, workflowArgs, force, surface);
 }
 
-async function resetWorkflowSessions(
-  input: WorkflowCommand,
-  subcommand: WorkflowSubcommand
-): Promise<CommandResult> {
-  const { operations, conversation, args, surface } = input;
-  const workflowName = args[1];
-  const nodeId = args[2];
-  if (!workflowName) {
-    return {
-      success: false,
-      message: `${usageLine(surface, subcommand)}\n\nClears persisted AI session memory for this workflow in this conversation.`,
-    };
-  }
-  try {
-    const { deleted } = await operations.resetWorkflowNodeSessions({
-      workflow_name: workflowName,
-      scope_key: conversation.id,
-      node_id: nodeId,
-    });
-    const nodeSuffix = nodeId ? ` node \`${nodeId}\` of` : '';
-    return {
-      success: true,
-      message: `Cleared ${deleted} persisted session(s) for${nodeSuffix} workflow \`${workflowName}\` in this conversation.`,
-    };
-  } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workflowName, nodeId }, 'cmd.workflow_reset_sessions_failed');
-    return {
-      success: false,
-      message: `Failed to reset workflow sessions: ${err.message}`,
-    };
-  }
-}
-
 function workflowUsage(input: WorkflowCommand): CommandResult {
   return {
     success: false,
@@ -277,8 +234,7 @@ async function resolveWorkflowCwd(conversation: WorkflowScope): Promise<string> 
 
 /**
  * Resolve a workflow by name and return the request that starts it with `workflowArgs`
- * as its message. Chat reaches this through `/workflow run`; the run route calls it
- * directly so the message is never tokenized as a command.
+ * as its message. Chat reaches this through `/workflow run`.
  */
 export async function startWorkflow(
   conversation: WorkflowScope,

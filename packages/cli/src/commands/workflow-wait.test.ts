@@ -180,7 +180,6 @@ describe('workflowWaitCommand', () => {
       observedStatus: 'running',
     });
     expect(mockWaitForRunAttention).toHaveBeenCalledWith(expect.any(Object), FULL_ID, {
-      doorbell: expect.any(Function),
       deadlineMs: 5000,
       onAttached: expect.any(Function),
     });
@@ -325,7 +324,6 @@ describe('workflowWaitCommand', () => {
     await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo');
 
     expect(mockWaitForRunAttention).toHaveBeenCalledWith(expect.any(Object), FULL_ID, {
-      doorbell: expect.any(Function),
       onAttached: expect.any(Function),
     });
   });
@@ -388,7 +386,6 @@ describe('workflowWaitCommand', () => {
 
     expect(code).toBe(0);
     expect(mockWaitForRunAttention).toHaveBeenCalledWith(expect.any(Object), FULL_ID, {
-      doorbell: expect.any(Function),
       onAttached: expect.any(Function),
     });
   });

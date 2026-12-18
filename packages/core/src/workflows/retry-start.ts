@@ -15,7 +15,8 @@ import type {
   StartBindingInspection,
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
-import { refusalRouteLine, retryCommand } from '@archon/workflows/attention-text';
+import { refusalRouteLine } from '@archon/workflows/attention-text';
+import { retryCommand } from '@archon/workflows/trigger-commands';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowHost } from './host-store';
 import {
@@ -326,7 +327,7 @@ function refusedBinding(
     return {
       kind: 'binding_required',
       refused: refused.map(entry => entry.bindingId),
-      message: `Receipt ${receipt.id} refused ${String(refused.length)} starts (${refused.map(entry => entry.bindingId).join(', ')}); name the one to retry as binding (--binding) (on the CLI: \`${retryCommand({ receipt: receipt.id, binding: '<binding-id>' })}\`)`,
+      message: `Receipt ${receipt.id} refused ${String(refused.length)} starts (${refused.map(entry => entry.bindingId).join(', ')}); name the one to retry as binding (on the CLI: \`${retryCommand({ receipt: receipt.id, binding: '<binding-id>' })}\`)`,
     };
   return only;
 }

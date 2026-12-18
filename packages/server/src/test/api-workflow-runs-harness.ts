@@ -76,6 +76,8 @@ mock.module('../auth', () => ({
   getSignupMode: () => 'disabled',
   // Every /api/auth/* path stays with Archon's routes: Better Auth is not under test here.
   isArchonOwnedAuthPath: () => true,
+  getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
+  verifyMcpAccessToken: async () => null,
 }));
 export function makeUser(id: string): User {
   return {
@@ -104,9 +106,6 @@ export const mockFindWorkflowRunsByIdPrefix = mock<IWorkflowStore['findWorkflowR
 );
 export const mockGetWorkflowRun = mock(async (_id: string) => null as null | MockWorkflowRun);
 export const mockUpdateWorkflowRunMetadataIfRunning = mock(async () => true);
-export const mockListDueWorkflowContinuations = mock<
-  IWorkflowStore['listDueWorkflowContinuations']
->(async () => []);
 export const mockCancelWorkflowRun = mock(async (_id: string) => ({ cancelled: true }));
 type ListWorkflowRunsOptions = Parameters<
   typeof import('@archon/core/db/workflows')['listWorkflowRuns']
@@ -147,23 +146,9 @@ export const mockFindConversationByPlatformId = mock(
       codebase_id: string | null;
     }
 );
-/** What a dispatch that starts its run does: report the run to a launch that waits for it. */
-export const startsRun: typeof import('@archon/core')['handleMessage'] = async (
-  _platform,
-  _conversationId,
-  _message,
-  context
-) => {
-  context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
-};
-export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(startsRun);
-/** The engine's answer to a run start; `undefined` admits it. */
-export const mockWorkflowStartRefusal = mock<
-  typeof import('@archon/core/operations/workflow-start-admission')['workflowStartRefusal']
->(async () => undefined);
-mock.module('@archon/core/operations/workflow-start-admission', () => ({
-  workflowStartRefusal: mockWorkflowStartRefusal,
-}));
+export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(
+  async () => {}
+);
 export const mockAddMessage = mock(async () => ({
   id: 'msg-1',
   conversation_id: 'conv-1',
@@ -212,8 +197,6 @@ mock.module('@archon/core', () => ({
     defaultBranch: 'dev',
     reason: null,
   })),
-  cloneRepository: mock(async () => ({ codebaseId: 'x', alreadyExisted: false })),
-  registerRepository: mock(async () => ({ codebaseId: 'x', alreadyExisted: false })),
   ConversationNotFoundError: class ConversationNotFoundError extends Error {
     constructor(id: string) {
       super(`Conversation not found: ${id}`);
@@ -221,20 +204,8 @@ mock.module('@archon/core', () => ({
     }
   },
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
-  generateTitleForUser: mockGenerateAndSetTitle,
+  generateTitle: mockGenerateAndSetTitle,
   resolveTitleRequest: mockResolveTitleRequest,
-  createWorkflowDeps: mock(() => ({
-    store: {
-      getWorkflowRun: mockGetWorkflowRun,
-      readCheckoutRefusal: async () => undefined,
-      findWorkflowRunsByIdPrefix: mockFindWorkflowRunsByIdPrefix,
-      getWorkflowRunForAttention: mockGetWorkflowRun,
-      signalWorkflowWait: mockSignalWorkflowWait,
-      listDueWorkflowContinuations: mockListDueWorkflowContinuations,
-      deferWorkflowContinuation: mock(async () => {}),
-      listCheckoutPaths: async () => [],
-    },
-  })),
   createCodebaseChildResolver: mockCreateCodebaseChildResolver,
   createLogger: () => mockLogger,
 }));
@@ -335,7 +306,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mockFindConversationByPlatformId,
   getConversationByPlatformId: (_platform: string, id: string) =>
@@ -412,6 +382,7 @@ mock.module('@archon/core/db/workflows', () => ({
   listDashboardRuns: mockListDashboardRuns,
   listAttentionQueueRows: mockListAttentionQueueRows,
   getWorkflowRun: mockGetWorkflowRun,
+  findWorkflowRunsByIdPrefix: mockFindWorkflowRunsByIdPrefix,
   getWorkflowRunForAttention: mockGetWorkflowRun,
   updateWorkflowRunMetadataIfRunning: mockUpdateWorkflowRunMetadataIfRunning,
   findChildRuns: mockFindChildRuns,
@@ -635,10 +606,7 @@ import { NO_PLATFORM_ADAPTERS } from '../platform-adapters';
 import type { AttentionRouter } from '../services/attention-router';
 import { WebPushDestination } from '../services/web-push';
 import { serverOperatorDeps } from '../services/operator-deps';
-import type {
-  WorkflowResumePlatform,
-  WorkflowResumePlatforms,
-} from '../services/workflow-resume-service';
+import type { RunDeliveryPlatform, RunDeliveryPlatforms } from '../services/run-delivery';
 
 // ---------------------------------------------------------------------------
 // Test fixtures
@@ -651,7 +619,7 @@ export function makeApp(
   /** Whether the server's continuation scheduler wakes due runs, as `--no-wake` unsets it. */
   wakes = false,
   /** The chat platforms the server hosts besides Web chat. */
-  chatPlatforms: WorkflowResumePlatforms = new Map()
+  chatPlatforms: RunDeliveryPlatforms = new Map()
 ): {
   app: OpenAPIHono;
   mockWebAdapter: WebAdapter;
@@ -686,12 +654,10 @@ export function makeApp(
     webhookSources: undefined,
     drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
     operatorDeps: serverOperatorDeps({
-      platforms: new Map<string, WorkflowResumePlatform>([
-        ...chatPlatforms,
-        ['web', mockWebAdapter],
-      ]),
+      platforms: new Map<string, RunDeliveryPlatform>([...chatPlatforms, ['web', mockWebAdapter]]),
       webAdapter: mockWebAdapter,
       drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      triggerHostId: 'test-host',
       wakes,
       appVersion: 'test',
     }),

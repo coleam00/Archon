@@ -2,9 +2,9 @@
 import { declareOperations } from '../operation-names';
 
 /** Why `--chat-project-id` does not apply to a hold operation. */
-const HOLD_SCOPE = 'a hold: its scope is its --project and --item.';
+const HOLD_SCOPE = 'a hold: its scope is its --project and --item, or --install.';
 
-/** The flags that name a hold's scope; with neither, a set or withdraw names the install. */
+/** The flags that name a hold's scope. */
 const HOLD_TARGET = {
   project: {
     kind: 'string',
@@ -17,6 +17,19 @@ const HOLD_TARGET = {
     description: 'With --project: the item in it, and the items part_of it',
   },
 } as const;
+/**
+ * A set's or withdrawal's other scope. The whole install is named, never left as the default of
+ * a missing project: one forgotten flag would stop every new run.
+ */
+const HOLD_INSTALL = {
+  install: {
+    kind: 'boolean',
+    description: 'The whole install, every new run on it, instead of a --project',
+  },
+} as const;
+/** What an allow or withdrawal does once it lets starts through, as its summary says it. */
+const DRAINS =
+  'then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts)';
 const HOLD_REASON = {
   reason: { kind: 'string', value: '<text>', description: 'Why, shown wherever the hold is read' },
 } as const;
@@ -27,14 +40,16 @@ export const holdDeclarations = declareOperations({
     action: 'set',
     // A hold has no starter: it keeps every run in its scope.
     permission: 'admin',
+    readOnly: false,
     cli: {
       takesAs: true,
-      input: { ...HOLD_TARGET, ...HOLD_REASON },
+      input: { ...HOLD_TARGET, ...HOLD_INSTALL, ...HOLD_REASON },
       noProjectScope: HOLD_SCOPE,
     },
     http: {
       method: 'post',
-      summary: 'Hold new runs on the install, a project or an item',
+      summary:
+        'Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. Keep the setId it returns: holdWithdraw with the same scope and that setId removes only this hold. With alreadySet true the hold, and its setId, are whoever set it first: do not withdraw it',
       failure: 'Failed to set the hold',
     },
   },
@@ -42,9 +57,9 @@ export const holdDeclarations = declareOperations({
     resource: 'hold',
     action: 'allow',
     permission: 'admin',
+    readOnly: false,
     cli: {
       takesAs: true,
-      // An allow names the project it lets through; a set or withdraw with none names the install.
       input: {
         ...HOLD_TARGET,
         project: { ...HOLD_TARGET.project, required: true },
@@ -54,7 +69,7 @@ export const holdDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary: 'Allow a project or an item through every broader hold that keeps it',
+      summary: `Allow a project or an item through every broader hold that keeps it, ${DRAINS}`,
       failure: 'Failed to allow through the hold',
     },
   },
@@ -62,13 +77,23 @@ export const holdDeclarations = declareOperations({
     resource: 'hold',
     action: 'withdraw',
     permission: 'admin',
+    readOnly: false,
     cli: {
-      input: HOLD_TARGET,
+      input: {
+        ...HOLD_TARGET,
+        ...HOLD_INSTALL,
+        setId: {
+          kind: 'string',
+          value: '<id>',
+          description:
+            'Withdraw only the hold, and only while its setId, as `hold list` shows it, is this one',
+        },
+      },
       noProjectScope: HOLD_SCOPE,
     },
     http: {
       method: 'post',
-      summary: 'Withdraw the hold, or the allows, set on the install, a project or an item',
+      summary: `Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install (with setId, only that set of the hold; without it, whoever set it), ${DRAINS}`,
       failure: 'Failed to withdraw the hold',
     },
   },
@@ -76,6 +101,7 @@ export const holdDeclarations = declareOperations({
     resource: 'hold',
     action: 'list',
     permission: 'anyone',
+    readOnly: true,
     cli: {
       input: {},
       noProjectScope: HOLD_SCOPE,

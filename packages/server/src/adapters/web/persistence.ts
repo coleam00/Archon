@@ -195,7 +195,7 @@ export class MessagePersistence {
 
     try {
       const dbId = await this.databaseId(conversationId);
-      const { addMessage } = await import('@archon/core/db/messages');
+      const { routeWriters } = await import('../../services/route-writers');
       for (const seg of ready) {
         if (!seg.content && seg.toolCalls.length === 0) continue;
         const toolCalls = seg.toolCalls.map(tc => ({
@@ -210,7 +210,7 @@ export class MessagePersistence {
           ...toPersistedMessageMetadata(seg.metadata),
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
         };
-        await addMessage(dbId, 'assistant', seg.content, metadata);
+        await routeWriters.addMessage(dbId, 'assistant', seg.content, metadata);
       }
     } catch (e: unknown) {
       getLog().error({ conversationId, err: e }, 'message_persistence_failed');

@@ -1,7 +1,8 @@
 /**
  * How the isolation operations (`isolation list`, `isolation cleanup --days <n>`,
- * `isolation cleanup --merged`) read as CLI text. The commands themselves are the operator
- * table's (`./operator-operations`); a project's remote reaches here already masked.
+ * `isolation cleanup --merged`, `isolation complete`) read as CLI text. The commands
+ * themselves are the operator table's (`./operator-operations`); a project's remote reaches
+ * here already masked.
  */
 import type {
   CleanupMergedResult,
@@ -11,6 +12,7 @@ import type {
   StaleWorktreeCleanup,
   isolationOperationEntries,
 } from '@archon/core/operations/isolation-operations';
+import type { CompleteBranchResult } from '@archon/core/operations/isolation-complete';
 import type {
   ContainerCleanupReport,
   GoneCheckoutRelease,
@@ -203,6 +205,14 @@ function cleanupMergedText({ projects, totals }: CleanupMergedResult): string {
     .replace(/^\n/, '');
 }
 
+function completeText({ branch, warnings, notes }: CompleteBranchResult): string {
+  return [
+    ...notes.map(note => `Note: ${note}`),
+    ...warnings.map(warning => `Warning: ${warning}`),
+    `Completed: ${branch}`,
+  ].join('\n');
+}
+
 /** What each isolation operation prints. */
 export const ISOLATION_OPERATION_TEXT: {
   [Name in keyof IsolationEntries]: OperationText<IsolationEntries[Name]>;
@@ -210,4 +220,5 @@ export const ISOLATION_OPERATION_TEXT: {
   isolationList: { text: async result => environmentsText(result) },
   isolationCleanupStale: { text: async result => cleanupStaleText(result) },
   isolationCleanupMerged: { text: async result => cleanupMergedText(result) },
+  isolationComplete: { text: async result => completeText(result) },
 };

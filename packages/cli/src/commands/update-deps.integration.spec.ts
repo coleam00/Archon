@@ -90,8 +90,12 @@ test('the update reads the install through the engine and withdraws only the hol
   const mine = await writes.setHold();
   if (mine.alreadySet) throw new Error('the install was already held');
   expect(await deps.currentHold()).toEqual(mine.hold);
-  // Someone withdraws this update's hold and sets their own.
+  // The hold is set through the hold operation, recorded as `archon hold set` records it.
   const store = createWorkflowStore();
+  expect((await store.listHolds()).holds).toMatchObject([
+    { target: { scope: 'install' }, setBy: 'cli', reason: 'archon update' },
+  ]);
+  // Someone withdraws this update's hold and sets their own.
   await store.withdrawHold({ scope: 'install' });
   const { hold: theirs } = await store.setHold({
     target: { scope: 'install' },
@@ -100,6 +104,51 @@ test('the update reads the install through the engine and withdraws only the hol
   });
   expect(await writes.withdrawIfSet(mine.setId)).toBe(false);
   expect((await store.listHolds()).holds).toEqual([theirs]);
+});
+
+test("withdrawing the update's hold drains what it kept, and startHeld reports what the drain left", async () => {
+  await bindPack(join(root, 'pack'), join(root, 'project'));
+  const deps = await connectUpdateDeps(['archon'], {});
+  const writes = await deps.openForWrites();
+  const mine = await writes.setHold();
+  if (mine.alreadySet) throw new Error('the install was already held');
+
+  // A start on the trigger file's host, which the update's hold keeps. Its run-as user does
+  // not exist, so the drain's preparation of it fails, and that failure is what startHeld reads.
+  const store = createWorkflowStore();
+  const receiptId = crypto.randomUUID();
+  await store.acceptStartReceipt({
+    receipt: {
+      id: receiptId,
+      sourceInstanceId: 'stage',
+      deliveryId: null,
+      contentDigest: receiptId,
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: null,
+    },
+    outcome: 'matched',
+    bindings: [
+      {
+        bindingId: 'stage',
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId: 'operator',
+        resource: 'stage',
+        capacity: 1,
+        overlap: 'queue',
+        launch: { cwd: root, workflowName: 'stage', inputs: {}, isolation: { kind: 'in-place' } },
+      },
+    ],
+  });
+  expect((await store.listHeldStarts()).map(start => start.holds.length)).toEqual([1]);
+
+  expect(await writes.withdrawIfSet(mine.setId)).toBe(true);
+  // The withdrawal drained the host: the start is no longer waiting.
+  expect(await store.listHeldStarts()).toEqual([]);
+  expect(await writes.startHeld()).toEqual([
+    expect.stringContaining('The hold is withdrawn, but draining host host failed'),
+  ]);
 });
 
 test('a home with no database yet is read as empty and left without one', async () => {

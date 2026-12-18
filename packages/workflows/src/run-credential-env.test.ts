@@ -2,7 +2,11 @@
 import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { delimiter } from 'path';
-import { githubAppProject, resolveWorkflowGithubEnvironment } from './run-credential-env';
+import {
+  deliverRunProviderCredentials,
+  githubAppProject,
+  resolveWorkflowGithubEnvironment,
+} from './run-credential-env';
 const mockLogFn = mock(() => {});
 const actualPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
@@ -258,5 +262,40 @@ describe('githubAppProject', () => {
         repository_url: 'https://github.com/acme/api.git',
       })
     ).toEqual({ kind: 'repository', owner: 'acme', repo: 'api' });
+  });
+});
+
+describe('deliverRunProviderCredentials', () => {
+  const requirements = [{ provider: 'claude', vendor: 'anthropic' }];
+
+  it('delivers nothing when every provider uses its own login', async () => {
+    const delivery = await deliverRunProviderCredentials(
+      {},
+      {
+        requirements,
+        credentialSources: [{ provider: 'claude', vendor: 'anthropic', source: 'native' }],
+      }
+    );
+    expect(delivery).toEqual({ providers: {}, protectedValues: [] });
+  });
+
+  it('refuses a stored selection the host cannot deliver, rather than run on the host login', async () => {
+    await expect(
+      deliverRunProviderCredentials(
+        {},
+        {
+          requirements,
+          credentialSources: [
+            {
+              provider: 'claude',
+              vendor: 'anthropic',
+              source: 'archon',
+              name: 'work',
+              scope: 'install',
+            },
+          ],
+        }
+      )
+    ).rejects.toThrow('cannot deliver');
   });
 });

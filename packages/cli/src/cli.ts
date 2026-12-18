@@ -3,9 +3,9 @@
  * Archon CLI - Run AI workflows from the command line
  *
  * Usage:
- *   archon workflow list [name]       List available workflows
- *   archon workflow run <name> [msg]  Run a workflow
- *   archon version                    Show version info
+ *   archon workflow list [name]                          List available workflows
+ *   archon workflow run --workflow <name> --project <p>  Start a run and follow it
+ *   archon version                                       Show version info
  */
 // Must be the very first import — strips Bun-auto-loaded CWD .env keys before
 // any module reads process.env at init time (e.g. @archon/paths/logger reads LOG_LEVEL).
@@ -16,11 +16,7 @@ import './workflow-scope';
 // identity and prevents repository env from redirecting the user's stored gh login.
 import { loadCliEnv } from './load-cli-env';
 import { SCHEDULE_LAUNCH_FLAG } from './triggers/schedule-launch-flag';
-import {
-  captureDetachedInstallContext,
-  restoreDetachedInstallContext,
-  setLogDestination,
-} from '@archon/paths';
+import { setLogDestination } from '@archon/paths';
 // A command's stdout is its output (`archon … > file`, `| jq`, an agent reading
 // it); logs are diagnostics. Set before anything below can log.
 setLogDestination('stderr');
@@ -31,20 +27,8 @@ if (process.argv[2] === SCHEDULE_LAUNCH_FLAG) {
   const { runScheduleLaunch } = await import('./triggers/windows-hidden-desktop');
   await withDrainedExit(async () => runScheduleLaunch(process.argv[3]));
 }
-const hasDetachedRunConfigHandoff = process.argv
-  .slice(2)
-  .includes('--internal-detached-run-config');
-const inheritedInstallContext = hasDetachedRunConfigHandoff
-  ? captureDetachedInstallContext()
-  : undefined;
 const inheritedEnv = { ...process.env };
 const forgeTrustedEnv = await loadCliEnv(process.cwd());
-// The detached parent sealed this payload with its effective install key. Repo
-// env still loads normally, but it cannot replace any input that derives the
-// install home before the child consumes the accepted snapshot.
-if (inheritedInstallContext) {
-  restoreDetachedInstallContext(inheritedInstallContext);
-}
 
 // Install the pipe-safe `console.log` shim BEFORE any command module imports.
 // `console.log` can reach fd 1 as a non-blocking pipe, and short writes are

@@ -87,8 +87,8 @@ provider and chat contract schemas, API types, and the SDLC pack's generated
 workflow output types. Tests default to 20 seconds on every
 platform. Lint runs Biome (`biome.jsonc`) after TypeScript-API checks for test-cleanup
 drift, incomplete `mock.module()` factories (see "`mock.module()` merges over the real module"
-in the DX quirks guide), pack portability, the workflow persistence boundary, and SDK type
-restatements. Install the Biome
+in the DX quirks guide), pack portability, the workflow persistence boundary, SDK type
+restatements, and the operator surface check. Install the Biome
 extension for in-editor lint and formatting; disable Prettier for this repository.
 Formatting uses two spaces, single quotes, semicolons, a 100-column width, and LF line
 endings on every OS. On Windows, `bun run format` converts CRLF working files to LF;
@@ -268,7 +268,7 @@ drop; never run destructive verification against a configured live database.
 | CI job | Needs | Run it yourself |
 | --- | --- | --- |
 | `schema-upgrade` | a scratch PostgreSQL you start; the SQLite half also reads every release tag | `PGHOST=<scratch host or socket dir> PGUSER=<user> bun run check:schema-upgrades` (or a `DATABASE_URL` with a host); with no server named it refuses. Then `bun run check:sqlite-vintages` |
-| `postgres-parity` | a PostgreSQL service; conformance creates and drops scratch databases and requires `CREATE DATABASE` permission | `ARCHON_TEST_PG_URL=postgres://… bun test packages/core/src/db/isolation-environments.live-run.postgres.integration.test.ts`, then the same for `packages/core/src/db/resource-slots.postgres.integration.test.ts`, `packages/core/src/db/provider-attempts.postgres.integration.test.ts`, `packages/core/src/db/workflows.postgres.integration.test.ts`, `packages/core/src/db/workflow-events.provider-events.postgres.integration.test.ts`, `packages/core/src/db/workflow-store.conformance.postgres.integration.test.ts`, `packages/core/src/db/state-documents.postgres.integration.test.ts`, `packages/core/src/db/codebase-rename.postgres.integration.test.ts`, and `packages/core/src/db/schema-convergence.postgres.integration.test.ts`; then `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/users.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/codebase-delete.postgres.integration.test.ts`, and `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/user-provider-key-store.postgres.integration.test.ts` |
+| `postgres-parity` | a PostgreSQL service; conformance creates and drops scratch databases and requires `CREATE DATABASE` permission | `ARCHON_TEST_PG_URL=postgres://… bun test packages/core/src/db/isolation-environments.live-run.postgres.integration.test.ts`, then the same for `packages/core/src/db/resource-slots.postgres.integration.test.ts`, `packages/core/src/db/provider-attempts.postgres.integration.test.ts`, `packages/core/src/db/workflows.postgres.integration.test.ts`, `packages/core/src/db/workflow-events.provider-events.postgres.integration.test.ts`, `packages/core/src/db/workflow-store.conformance.postgres.integration.test.ts`, `packages/core/src/db/state-documents.postgres.integration.test.ts`, `packages/core/src/db/codebase-rename.postgres.integration.test.ts`, and `packages/core/src/db/schema-convergence.postgres.integration.test.ts`; then `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/users.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/codebase-delete.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/user-provider-key-store.postgres.integration.test.ts`, and `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/server test src/auth/mcp-oauth-grants.postgres.integration.test.ts` |
 | `docker-build` | a Docker daemon, and ~14GB of free disk for the image | `docker build .` |
 | Linux `test` Slack conformance and smoke | compiled Slack plugin with a stubbed client for conformance, and the unmodified release binary for initialization and missing-token smoke | CI only; source conformance runs in `cd packages/chat-slack && bun run test` |
 | `serve-binary` | compiled CLI and server artifacts; CI runs the build and smoke on Linux and Windows | CI only; no local compilation on macOS |
@@ -298,6 +298,82 @@ lists the flags.
 that change `.archon/workflows/sdlc/`. Open an issue instead and describe the
 problem or change you want the maintainers to consider. Maintainers change the
 pack through pull requests that deliver an accepted issue.
+
+#### Operator surface check
+
+Operator operations (what an operator does to runs, items, triggers, holds, projects and
+isolation) are reached only through the operator table, `operatorOperations` in
+`packages/core/src/operations/operator-operations.ts`. Two guards hold that.
+
+`scripts/check-operator-surface.ts`, in `bun run lint`, fails when:
+
+- a CLI command, server route, the chat host or a chat tool (`packages/cli/src`,
+  `packages/server/src`, `packages/core/src/orchestrator`) imports at runtime a module the
+  table takes its entries from. The protected modules are the table's own imports, so a new
+  entry module is protected the moment the table imports it. Type-only imports are allowed. A
+  helper a surface needs from such a module (deps it builds, text it shows) moves to a sibling
+  module the table does not import, as `trigger-retry.ts` and `home-backup-install.ts` did;
+- a reader module imports what builds its surface's full store, or reaches a function one of
+  its surface's named writers wraps other than through that writer. Each surface's reader
+  modules, engine host, writers and full-store builders are one table in the check,
+  `READER_SURFACES`:
+  - server: routes and Web hosting (`routes/`, `adapters/web`) may not import the SQL
+    composition (`SQL_COMPOSITION` in `scripts/check-workflow-persistence.ts`), directly or
+    through a barrel, nor the server's operator deps (`services/operator-deps.ts`); their writes
+    are `routeWriters` (`services/route-writers.ts`);
+  - CLI: every module under `packages/cli/src` but its engine host may not import the SQL
+    composition, the file store's host (`workflows/file-host.ts`) nor the CLI's host builder
+    (`utils/workflow-host.ts`); their writes are `cliWriters` (`utils/cli-writers.ts`) and
+    `cliHostWriters` (`utils/cli-host-writers.ts`);
+  - chat: the orchestrator (`packages/core/src/orchestrator`) may not import the SQL
+    composition or the file store's host; its writes are `chatWriters`
+    (`orchestrator/chat-writers.ts`);
+- the Web client calls a non-GET route, through `requestJson` or `buildApiUrl`, that no
+  operator declaration generates, or spells its route or method as anything but a literal.
+
+The reader types guard the store on the server and the CLI. Routes and Web hosting get the
+workflow store and host records from `services/route-stores.ts` as `WorkflowStoreReader` and
+`WorkflowHostRecordsReader`: picks of the read methods of `IWorkflowStore` and
+`IWorkflowHostStore`, declared beside them. Calling a write on them fails type-check. A write a
+route still makes is a named writer in `services/route-writers.ts`, called by its name. The
+table's handlers keep the full store through `services/operator-deps.ts`; routes hold the table
+as `OperatorRoutes` (`services/operator-routes.ts`): its HTTP routes, the Web chat dispatch and
+the attention list's reads, with no store in reach. A read a route needs joins
+`WorkflowStoreReadMethod` once its implementation is read and found to write nothing.
+`services/route-stores.type-test.ts` fails type-check if a write becomes reachable through
+either.
+
+A CLI command holds the same readers: `createCliCommandHost` (`utils/command-host.ts`) gives it
+a `CliCommandHost`, the CLI's workflow host as `CliReaders` (derived from `WorkflowHost`, with
+the reader store and records) and `writers`, the host-bound `cliHostWriters`. A write it makes
+without a host, such as `archon user role` or `archon ai tier set`, is one of `cliWriters`.
+`utils/command-host.type-test.ts` fails type-check if a write becomes reachable through the
+command host. The CLI also runs the engine in-process, and the engine needs the full store, so
+the modules that run it (run start and execution, run ownership, detached runs, continuations,
+waits, triggers, wake passes) and the table's own CLI path (`commands/operator-operations.ts`)
+are the CLI surface's engine host in `READER_SURFACES`. They keep the full `WorkflowHost`, are
+exempt from the store and writer rules, and never hand a `WorkflowHost`, a store or
+`WorkflowDeps` to a command module. A route whose command runs on the engine calls an
+engine-host function that builds its own host (`cliTriggerCommand`, `cliOperatorOperation`)
+rather than build one itself. A module joins the engine host only when it holds the full host
+because it runs the engine or is the table's path, or when it is an engine job the OS runs on a
+schedule the operator set up once: the scheduled home backup (`commands/home-backup-job.ts`), which
+holds no host and reaches the backup operation's code directly. That is a change to the check,
+read in review. An engine-host entry whose file is gone fails the check.
+
+The chat host holds no workflow host: it reads the database modules and writes through
+`chatWriters`.
+
+What stays around the table is on one closed list, `scripts/operator-surface-paths.ts`: each
+import, writer and Web route with its reason. A writer's entry names its surface and key
+(`writer cli putStateDocument`), so the same key on two surfaces is two entries. The reason is
+an `OutOfScopeRule`: the operator-operations lane rule (#7511) that keeps the path off the
+table, such as install configuration or chat transport. The type is the list of rules; an entry
+without one does not compile. A path that is an operator operation has no rule to list it under,
+so it goes onto the table: there is no temporary entry for a path still to move. To add an
+out-of-scope path, add its entry with the rule that is true of it. To remove one, delete the
+site and its entry in the same change: an entry whose site is gone fails the check, and so does
+a site with no entry.
 
 ### Publishing the container image
 

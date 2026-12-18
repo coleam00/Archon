@@ -64,11 +64,15 @@ beforeEach(() => {
         return Response.json({ runs: [], items: [], answerRefusals: [] });
       // A test that does not `offer` workflows sees their list still loading.
       if (url.startsWith('/api/workflows?')) return new Promise<Response>(() => {});
-      if (url === '/api/conversations') return Response.json({ conversationId: 'web-test' });
-      if (url.endsWith('/run')) {
+      if (url === '/api/run/start') {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         started.push({ ...body, url });
-        return Response.json({ accepted: true });
+        return Response.json({
+          receiptId: 'r1',
+          workflowName: body.workflow,
+          status: 'admitted',
+          runId: null,
+        });
       }
       throw new Error(`Unexpected request: ${url}`);
     },
@@ -252,7 +256,7 @@ test('when the feed fails to load, the re-run card stays with its inputs beside 
   expect(field('issue')?.value).toBe('42');
 });
 
-test('continue-with-note opens draft card in adopt mode, submits adopt_run_id + note + inputs, and clears on workflow switch', async () => {
+test('continue-with-note opens draft card in adopt mode, submits adopt + note + inputs, and clears on workflow switch', async () => {
   offer({ name: 'a-other', inputs: { work: {} } }, { name: 'archon-plan', inputs: { work: {} } });
   const prior = toRun({
     id: 'run-plan-abc12345',
@@ -285,11 +289,11 @@ test('continue-with-note opens draft card in adopt mode, submits adopt_run_id + 
     textarea.dispatchEvent(new dom.Event('input', { bubbles: true }) as unknown as Event);
   });
   const body = await start();
-  expect(body?.adopt_run_id).toBe('run-plan-abc12345');
+  expect(body?.adopt).toBe('run-plan-abc12345');
   expect(body?.message).toBe('Use option A for all three questions.');
   expect(body?.inputs).toEqual({ work: '5891' });
 
-  // Switching workflow clears adopt_run_id
+  // Switching workflow clears the adoption
   await act(async () => router?.navigate(link));
   expect(container.textContent).toContain('Continuing run runplana');
   await pick('a-other');
@@ -311,10 +315,10 @@ test('shows server refusal inline when continuing a run is rejected', async () =
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.endsWith('/run')) {
+      if (url === '/api/run/start') {
         return Response.json(
           { error: "Cannot adopt run 'run-live-1': it is still running." },
-          { status: 400 }
+          { status: 409 }
         );
       }
       return original(input, init);
@@ -369,7 +373,8 @@ test('a start-run link fills the message and keeps the workflow the card would p
   expect(field('target')).toBeNull();
   expect(router?.state.location.search).toBe('');
   const body = await start();
-  expect(body?.url).toBe('/api/workflows/a-other/run');
+  expect(body?.url).toBe('/api/run/start');
+  expect(body?.workflow).toBe('a-other');
   expect(body?.message).toBe(item);
   expect(body?.inputs).toBeUndefined();
 });

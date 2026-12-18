@@ -17,6 +17,7 @@ import * as workflowDb from '../db/workflows';
 import { formatPausedGateSection, formatWorkflowContextSection } from './prompt-builder';
 import type { WorkflowResultContext } from './prompt-builder';
 import { getLog } from './agent-log';
+import { chatWriters } from './chat-writers';
 
 /** Copy parent conversation's project context to child thread if missing */
 export async function inheritThreadContext(
@@ -34,11 +35,14 @@ export async function inheritThreadContext(
   if (!parentConversation?.codebase_id) return conversation;
 
   try {
-    await db.updateConversation(conversation.id, {
+    await chatWriters.updateConversation(conversation.id, {
       codebase_id: parentConversation.codebase_id,
       cwd: parentConversation.cwd,
     });
-    const refreshed = await db.getOrCreateConversation(platform.getPlatformType(), conversationId);
+    const refreshed = await chatWriters.getOrCreateConversation(
+      platform.getPlatformType(),
+      conversationId
+    );
     getLog().debug({ conversationId, parentConversationId }, 'thread_context_inherited');
     return refreshed;
   } catch (err) {

@@ -30,6 +30,8 @@
  *    neighbouring test, and one after the last `afterEach` of a file is dropped.
  */
 
+import { isLoopbackHost } from './loopback';
+
 export const NETWORK_GUARD_ENV = 'ARCHON_TEST_NETWORK';
 
 const OPT_IN =
@@ -61,17 +63,9 @@ function refusal(target: string): Error {
   return new Error(`Test network guard (${NETWORK_GUARD_ENV}) refused ${target}. ${OPT_IN}`);
 }
 
+/** An unset or empty host is Node's default host, localhost. */
 function isLoopback(host: string | undefined): boolean {
-  if (host === undefined || host === '') return true; // Node's default host is localhost.
-  const bare = host.replace(/^\[|\]$/g, '').toLowerCase();
-  if (bare === 'localhost') return true;
-  const { isIP } = require('node:net') as typeof import('node:net');
-  if (isIP(bare) === 4) return bare.startsWith('127.');
-  if (isIP(bare) !== 6) return false;
-  // The URL parser writes every spelling of an IPv6 address the same way: `::1`, and an
-  // IPv4-mapped loopback (`::ffff:127.x.y.z`) as `::ffff:7fxx:...`.
-  const canonical = new URL(`http://[${bare}]`).hostname;
-  return canonical === '[::1]' || canonical.startsWith('[::ffff:7f');
+  return host === undefined || host === '' || isLoopbackHost(host);
 }
 
 /** Throws for a remote destination while the guard is on; `undefined` host means local. */

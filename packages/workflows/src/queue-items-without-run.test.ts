@@ -7,15 +7,15 @@ import {
   refusedStartItems,
   runFailedItems,
   stoppedQueueItem,
+  unreadableStartItems,
   unreadTriggerFilesItems,
 } from './queue-items-without-run';
+import { containerLeakedItems, type ContainerLeakedItemStore } from './container-leaked-item';
 import { inQuery } from './attention-query';
 import { attentionItemWithoutRunLines } from './attention-text';
 import { projectRef } from './project-ref';
 import { itemStoppedMetadata } from './schemas/run-metadata';
 import type { StoredItemAsk } from './schemas/item-ask';
-import type { ItemEnd } from './schemas/item-end';
-import type { ItemStart } from './schemas/item-role';
 import type { RefusedStart } from './resource-start-store';
 import type { WorkflowRun } from './schemas/workflow-run';
 
@@ -133,6 +133,44 @@ describe('due continuations no waker resumes', () => {
   });
 });
 
+describe('an unreadable queued start', () => {
+  test("carries its host's failed drain, is listed in every project scope, and names the cause, the withdrawal and the drain after", async () => {
+    const start = (requestId: string, hostId: string) => ({
+      requestId,
+      resource: 'pool',
+      hostId,
+      itemId: null,
+      queuedAt: '2026-12-01T10:00:00.000Z',
+      behind: 0,
+    });
+    const store = {
+      listUnreadableQueuedStarts: async () => [start('q-1', 'h1'), start('q-2', 'h2')],
+      getItem: async () => null,
+      getItemPriority: async () => null,
+    };
+    const cause =
+      "Queued request 'q-1' is invalid; withdraw it: archon trigger withdraw --request q-1";
+    const failedAt = '2026-12-01T11:00:00.000Z';
+    const [carrying, plain] = await unreadableStartItems(store, [
+      { hostId: 'h1', cause, failedAt },
+    ]);
+    if (!carrying || !plain) throw new Error('missing items');
+    expect(carrying.drainFailed).toEqual({ cause, failedAt });
+    expect(plain.drainFailed).toBeUndefined();
+    const project = projectRef('acme/widgets', null);
+    expect(inQuery(carrying, { scope: { kind: 'project', project }, labels: {} })).toBe(true);
+    expect(attentionItemWithoutRunLines(carrying)).toEqual([
+      'a start queued on pool (host h1) cannot be read; nothing is queued behind it yet',
+      `the drain of host h1 has failed since ${failedAt}: ${cause}`,
+      'withdraw it: archon trigger withdraw --request q-1, then drain it again: archon trigger drain --host h1',
+    ]);
+    expect(attentionItemWithoutRunLines(plain)).toEqual([
+      'a start queued on pool (host h2) cannot be read; nothing is queued behind it yet',
+      'withdraw it: archon trigger withdraw --request q-2',
+    ]);
+  });
+});
+
 describe('trigger files that do not read', () => {
   const file = {
     file: '/home/triggers/b.json',
@@ -196,6 +234,83 @@ describe('trigger files that do not read', () => {
   });
 });
 
+describe('a managed container an ended run left behind', () => {
+  const failure = (runId: string | null) => ({
+    envId: `env-${runId ?? 'none'}`,
+    codebaseId: 'cb-1',
+    runId,
+    containerName: `archon-${runId ?? 'none'}`,
+    error: 'Failed to remove: container archon-x: Cannot connect to the Docker daemon',
+    failedAt: '2026-12-17T08:00:00.000Z',
+  });
+  const run = (id: string, status: WorkflowRun['status']): WorkflowRun => ({
+    origin: null,
+    id,
+    workflow_name: 'boxed',
+    conversation_id: null,
+    parent_conversation_id: null,
+    codebase_id: 'cb-1',
+    status,
+    outcome: null,
+    completed_outcome: null,
+    user_message: '',
+    metadata: {},
+    active_phase_started_at: null,
+    started_at: new Date('2026-12-17T07:00:00.000Z'),
+    completed_at: null,
+    last_activity_at: null,
+    working_path: null,
+    user_id: null,
+    parent_run_id: null,
+    adopted_from_run_id: null,
+    output_root: null,
+    checkout_baseline: null,
+    files_retired_at: null,
+    item_id: null,
+  });
+  const runs = new Map([
+    ['ended', run('ended', 'completed')],
+    ['live', run('live', 'running')],
+  ]);
+  const store: ContainerLeakedItemStore = {
+    getWorkflowRun: async id => runs.get(id) ?? null,
+    getCodebase: async () => ({
+      id: 'cb-1',
+      name: 'widgets',
+      repository_url: null,
+      default_cwd: join(getArchonWorkspacesPath(), 'widgets'),
+      kind: 'folder',
+    }),
+  };
+
+  test("is listed for an ended run, naming the run, the container and the retry, in its project's scope", async () => {
+    const items = await containerLeakedItems(store, [
+      failure('ended'),
+      failure('live'),
+      failure(null),
+    ]);
+    // A live run's owner still holds its container: it is not listed.
+    expect(items.map(item => item.container.envId)).toEqual(['env-ended', 'env-none']);
+    const [ended, recordless] = items;
+    expect(ended).toMatchObject({
+      kind: 'container_leaked',
+      ref: 'container-leaked:env-ended',
+      leakedBy: { runId: 'ended', workflow: 'boxed' },
+      container: { envId: 'env-ended', name: 'archon-ended' },
+      pausedAt: '2026-12-17T08:00:00.000Z',
+    });
+    if (!ended || !recordless) throw new Error('no item');
+    expect(ended.project?.name).toBe('widgets');
+    const lines = attentionItemWithoutRunLines(ended).join('\n');
+    expect(lines).toContain('Cannot connect to the Docker daemon');
+    expect(lines).toContain('archon workflow release-container --run ended');
+    expect(recordless.leakedBy).toBeNull();
+    expect(attentionItemWithoutRunLines(recordless).join('\n')).toContain(
+      'archon isolation cleanup --days 0'
+    );
+  });
+});
+
 describe('a refused restart', () => {
   test('is worded as the restart of its run, with what failed, and offers the restart, not a trigger', async () => {
     const problem = "The binding starts nothing: workflow 'flaky' is not in this project.";
@@ -217,8 +332,6 @@ describe('a refused restart', () => {
         },
       ],
       getItemPriority: async () => null,
-      getHoldingItemEnd: async () => null,
-      listItemStarts: async () => [],
     });
     if (item === undefined) throw new Error('The refused restart is not listed.');
     expect(item.start.reasonText).toBe(`preparing its launch failed: ${problem}`);
@@ -232,7 +345,7 @@ describe('a refused restart', () => {
   });
 });
 
-describe('a refused start on an ended item', () => {
+describe('a refused start on an item that may end', () => {
   const refused = (receiptId: string, item: RefusedStart['item']): RefusedStart => ({
     receiptId,
     bindingId: 'build',
@@ -248,51 +361,10 @@ describe('a refused start on an ended item', () => {
     item,
   });
   const ended = { id: 'item-1', projectKey: 'acme/web', key: 'ITEM-1' };
-  const end: ItemEnd = {
-    kind: 'ended',
-    id: 'end-1',
-    reason: 'Nothing more.',
-    at: '2026-12-14T11:00:00.000Z',
-    via: 'cli',
-    by: { declared: 'ops' },
-    fromRun: null,
-  };
-  const step: ItemStart = {
-    phase: 'queued',
-    requestId: 'request-1',
-    workflow: 'build',
-    receivedAt: null,
-    cause: null,
-    role: 'step',
-  };
-
-  test('leaves attention while the end that saw it holds, and shows again once a step opens the item', async () => {
-    let starts: ItemStart[] = [];
-    const store = {
-      listRefusedStarts: async () => [refused('on-ended', ended), refused('on-none', null)],
-      getItemPriority: async () => null,
-      getHoldingItemEnd: async (itemId: string) => (itemId === ended.id ? end : null),
-      listItemStarts: async () => starts,
-    };
-    const refs = async (): Promise<string[]> =>
-      (await refusedStartItems(store)).map(item => item.start.receiptId);
-    // A start on no item record has no end, so it stays.
-    expect(await refs()).toEqual(['on-none']);
-    // A start refused after the end is news the end did not see: it is listed.
-    const after = { ...refused('after-end', ended), refusedAt: '2026-12-15T09:00:00.000Z' };
-    store.listRefusedStarts = async () => [refused('on-ended', ended), after];
-    expect(await refs()).toEqual(['after-end']);
-    store.listRefusedStarts = async () => [refused('on-ended', ended), refused('on-none', null)];
-    starts = [step];
-    expect(await refs()).toEqual(['on-ended', 'on-none']);
-  });
-
   test("offers the end that hides it, naming the item's project and key", async () => {
     const [item] = await refusedStartItems({
       listRefusedStarts: async () => [refused('receipt-1', ended)],
       getItemPriority: async () => null,
-      getHoldingItemEnd: async () => null,
-      listItemStarts: async () => [],
     });
     if (item === undefined) throw new Error('The refused start is not listed.');
     expect(attentionItemWithoutRunLines(item).join('\n')).toContain(

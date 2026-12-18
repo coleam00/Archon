@@ -294,11 +294,6 @@ async function assertNoOperationLoads(tableMetafile: BuildMetafile): Promise<voi
 const buildDir = mkdtempSync(join(tmpdir(), 'archon-cli-import-graph-'));
 try {
   const metafile = buildImportGraph(CLI_ENTRY, join(buildDir, 'cli'));
-  // Isolate the handoff graph: shared CLI chunks can contain unrelated inputs.
-  const handoffMetafile = buildImportGraph(
-    join(repoRoot, 'packages/core/src/config/run-config-handoff.ts'),
-    join(buildDir, 'handoff')
-  );
   const entry = Object.entries(metafile.outputs).find(([, output]) =>
     output.entryPoint?.replaceAll('\\', '/').endsWith('packages/cli/src/cli.ts')
   )?.[0];
@@ -332,35 +327,6 @@ try {
   await assertNoOperationLoads(
     buildImportGraph(join(repoRoot, OPERATOR_TABLE), join(buildDir, 'table'))
   );
-  const internalInputs = Object.keys(handoffMetafile.inputs)
-    .map(repositoryInput)
-    .filter((input): input is string => input !== undefined)
-    .sort();
-  assert.deepEqual(internalInputs, [
-    'packages/core/src/config/run-config-handoff.ts',
-    'packages/core/src/utils/token-crypto.ts',
-    'packages/paths/src/archon-paths.ts',
-    'packages/paths/src/bundled-build.ts',
-    'packages/paths/src/canonical-path.ts',
-    'packages/paths/src/credential-redaction.ts',
-    'packages/paths/src/git-remote.ts',
-    'packages/paths/src/home-input-keys.ts',
-    'packages/paths/src/home-paths.ts',
-    'packages/paths/src/log-error-serializer.ts',
-    'packages/paths/src/logger.ts',
-    'packages/paths/src/markdown-discovery.ts',
-    'packages/paths/src/missing-path.ts',
-    'packages/paths/src/project-paths.ts',
-    'packages/paths/src/record.ts',
-    'packages/paths/src/regexp.ts',
-    'packages/paths/src/run-paths.ts',
-    'packages/paths/src/source-root.ts',
-    'packages/paths/src/source-tree-paths.ts',
-    'packages/provider-contract/src/effort.ts',
-    'packages/workflows/src/schemas/effort.ts',
-    'packages/workflows/src/schemas/model-binding.ts',
-    'packages/workflows/src/schemas/run-config.ts',
-  ]);
   const policyMetafile = buildImportGraph(
     join(repoRoot, 'packages/adapters/src/platform-policies.ts'),
     join(buildDir, 'platform-policies')
@@ -401,7 +367,7 @@ try {
       `A workflow command that reads no definition loads workflow discovery, the loader or Ajv: ${entryFile}`
     );
   }
-  console.log('CLI startup, detached handoff and definition-free command import boundaries pass.');
+  console.log('CLI startup and definition-free command import boundaries pass.');
   if (process.env.CI) {
     const cliForbidden = (input: string): boolean =>
       forbiddenBundleInput(input) || maintainedProviderInput(input);

@@ -1,15 +1,16 @@
 /**
- * How the trigger operations (`trigger retry`, by receipt or by a stopped item's ref) read as
- * CLI text. The command itself is the operator table's (`./operator-operations`); a refusal
- * prints its message.
+ * How the trigger operations (`trigger retry`, by receipt or by a stopped item's ref, and the
+ * repairs `trigger withdraw` and `trigger recover-preparation`) read as CLI text. The command
+ * itself is the operator table's (`./operator-operations`); a refusal prints its message.
  */
 import type { AttentionStart } from '@archon/core/operations/attention-operations';
-import {
-  snapshotNote,
-  type TriggerRetryResult,
-  type triggerOperationEntries,
+import type {
+  TriggerRetryResult,
+  TriggerWithdrawResult,
+  triggerOperationEntries,
 } from '@archon/core/operations/trigger-operations';
-import { retryCommand } from '@archon/workflows/attention-text';
+import { snapshotNote } from '@archon/core/operations/trigger-retry';
+import { retryCommand } from '@archon/workflows/trigger-commands';
 import type { OperationText } from './operator-operations';
 
 type TriggerEntries = typeof triggerOperationEntries;
@@ -21,7 +22,27 @@ export const TRIGGER_OPERATION_TEXT: {
   triggerRetry: {
     text: async result => ('ref' in result ? handOffText(result) : receiptText(result)).join('\n'),
   },
+  triggerWithdraw: {
+    text: async result => `Withdrew queued request ${result.requestId}; ${withdrawnSource(result)}`,
+    // A source left on disk needs the operator, so the command does not read as clean.
+    exitCode: result => (result.source === 'left' ? 1 : 0),
+  },
+  triggerRecoverPreparation: {
+    text: async result =>
+      `Binding ${result.bindingId} of receipt ${result.receiptId} is pending again; its host's next drain prepares it (archon trigger drain --host <host-id>).`,
+  },
 };
+
+function withdrawnSource(result: TriggerWithdrawResult): string {
+  switch (result.source) {
+    case 'released':
+      return 'its captured source was released.';
+    case 'unreadable_launch':
+      return 'its launch did not read, so no source was found to remove.';
+    case 'left':
+      return `its source was not removed: ${result.problem}`;
+  }
+}
 
 /** A refused start started again: its new receipt and where its start stands. */
 function receiptText(result: Extract<TriggerRetryResult, { receiptId: string }>): string[] {

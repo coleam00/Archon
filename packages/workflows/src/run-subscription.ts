@@ -124,7 +124,7 @@ export async function followWorkflowEventFeed(
     }, delayMs);
   }
 
-  let unsubscribeDoorbell: (() => void) | null | undefined;
+  let unsubscribeDoorbell: (() => void | Promise<void>) | null | undefined;
   try {
     unsubscribeDoorbell = await options.doorbell?.(() => {
       if (closing) return;
@@ -143,14 +143,18 @@ export async function followWorkflowEventFeed(
     );
   }
 
-  schedule(options.pollIntervalMs);
+  // A ring while the doorbell attached already started the tick chain: its tick is in
+  // flight, or it finished and scheduled the next. A second chain would run ticks
+  // concurrently, and their handlers interleave. The chain starts only after attach, so the
+  // first tick sees every write the doorbell could have missed.
+  if (inFlight === undefined && timer === undefined) schedule(options.pollIntervalMs);
 
   return {
     cursor: () => cursor,
     close(closeOptions = {}): Promise<void> {
       closing ??= (async (): Promise<void> => {
         clearTimeout(timer);
-        unsubscribeDoorbell?.();
+        await unsubscribeDoorbell?.();
         await inFlight;
         if (closeOptions.drain === true) await drainToHead();
       })();

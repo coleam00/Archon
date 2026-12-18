@@ -169,12 +169,16 @@ export function attentionFeedConformance(host: ConformanceHost): void {
       });
     });
 
-    test('a project that names nothing is unknown_project', async () => {
-      expect(await host.call('attentionFeed', { project: 'no-such-project' })).toEqual({
-        ok: false,
-        refusal: { code: 'unknown_project', message: expect.any(String) },
-      });
-    });
+    // A project key no codebase has is refused too: a mistyped key must not read as empty.
+    test.each(['no-such-project', 'acme/no-such-project'])(
+      'a project that names nothing is unknown_project: %s',
+      async project => {
+        expect(await host.call('attentionFeed', { project })).toEqual({
+          ok: false,
+          refusal: { code: 'unknown_project', message: expect.any(String) },
+        });
+      }
+    );
 
     test('a withdrawn ask is absent from the open refs', async () => {
       const ref = await openAsk();
@@ -211,10 +215,11 @@ export function attentionFeedConformance(host: ConformanceHost): void {
       ]);
     });
 
-    test('a cursor that does not parse, or another install signed, is cursor_invalid', async () => {
+    test('a cursor that does not parse, or another install signed, is cursor_invalid, naming after', async () => {
       const refused: SurfaceOutcome = {
         ok: false,
-        refusal: { code: 'cursor_invalid', message: expect.any(String) },
+        // The input key, which every surface's caller can pass: a tool argument, a flag.
+        refusal: { code: 'cursor_invalid', message: expect.stringContaining('without after') },
       };
       expect(await host.call('attentionFeed', { after: 'not-a-cursor' })).toEqual(refused);
       const foreign = encodeFeedCursor([{ ref: 'x', digest: 'y' }], randomBytes(32));

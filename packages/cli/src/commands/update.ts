@@ -95,7 +95,10 @@ export interface InstallWrites {
   >;
   /** Withdraw the install hold only while it is the set `setHold` named `setId`; true when withdrawn. */
   withdrawIfSet(setId: string): Promise<boolean>;
-  /** Start what the withdrawn hold kept; returns what to run for each drain that failed. */
+  /**
+   * What the withdrawal's drain of the starts the hold kept left: what to run for each drain
+   * that failed. `withdrawIfSet` runs that drain; this starts nothing itself.
+   */
   startHeld(): Promise<string[]>;
 }
 
@@ -258,7 +261,9 @@ class Update {
     const kept = hold.before ? ` The hold set by ${hold.before.setBy} stays set.` : '';
     // Every command below runs where the update ran: the CLI reads its project's settings,
     // `DATABASE_URL` included, from there, so a `hold withdraw` pasted elsewhere could withdraw another hold.
-    const withdraw = this.move.command(['hold', 'withdraw'], this.cwd);
+    // It is printed only when this update set the hold, so it names that set and removes nothing else.
+    const setId = this.setId === undefined ? [] : ['--set-id', this.setId];
+    const withdraw = this.move.command(['hold', 'withdraw', '--install', ...setId], this.cwd);
     let next = kept;
     if (this.codeChanged()) next = this.afterChange(mine, kept, withdraw);
     else if (mine)
@@ -286,7 +291,7 @@ class Update {
     report.recovery = { retry, back: null };
     report.message = [
       `Already at ${report.targetRef}, but the install is held (set by ${held.setBy} at ${held.setAt}). An earlier update may have stopped before it finished; nothing was changed and the hold stays. To finish it, run:\n\n${showOperation(retry)}\n\n`,
-      `Once each passes${this.wake.installed ? ", and the wake job's status in it says the job's own watch passed a wake on this archon" : ''}, withdraw the hold if it was set for the update:\n\n${showOperation([move.command(['hold', 'withdraw'], cwd)])}`,
+      `Once each passes${this.wake.installed ? ", and the wake job's status in it says the job's own watch passed a wake on this archon" : ''}, withdraw the hold if it was set for the update:\n\n${showOperation([move.command(['hold', 'withdraw', '--install'], cwd)])}`,
     ].join('');
     return report;
   }
@@ -639,8 +644,8 @@ class Update {
 
   /**
    * The withdrawal is the update's last write and its commit point: once the hold is gone the
-   * report says so, and a start the drain could not begin is reported after it, with what to
-   * run, without calling the update failed before the withdrawal.
+   * report says so, and a start the withdrawal's drain could not begin is reported after it,
+   * with what to run, without calling the update failed before the withdrawal.
    */
   private async withdraw(updated: string): Promise<UpdateReport> {
     const { hold } = this.report;

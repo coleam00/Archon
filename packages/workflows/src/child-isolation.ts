@@ -63,7 +63,7 @@ export interface ChildIsolationResult {
 /**
  * The single method the engine drives to obtain a per-child isolated checkout.
  * Implementations register an `isolation_environments` row so standard
- * `isolation list`/`cleanup`/`complete <branch>` hygiene applies to child
+ * `isolation list`/`cleanup`/`complete --branch` hygiene applies to child
  * worktrees. May reject (folder-project codebase, git failure) — the engine
  * surfaces the rejection as a failed node outcome, never a silent shared-checkout
  * fallback (a shared parallel write is the exact collision worktree isolation
