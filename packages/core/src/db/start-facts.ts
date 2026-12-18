@@ -23,6 +23,7 @@ import {
 } from './resource-slots';
 import { readHostDecision } from './run-room';
 import { readHoldCover } from './holds';
+import { invalidStoredMetadata, warnMetadataReplacement } from './workflow-run-normalization';
 
 /**
  * Who holds the item of `runId` for its workflow, as the refusal that names them. Only a
@@ -141,15 +142,19 @@ export async function decideClaim(
     await query<{
       item_id: string | null;
       codebase_id: string | null;
+      replaces_metadata: boolean | number;
       hand_start: boolean | number;
     }>(
-      `SELECT w.item_id, w.codebase_id, (w.parent_run_id IS NULL AND NOT EXISTS (
+      `SELECT w.item_id, w.codebase_id, ${invalidStoredMetadata('w.metadata')} AS replaces_metadata,
+              (w.parent_run_id IS NULL AND NOT EXISTS (
                 SELECT 1 FROM remote_agent_resource_start_requests q WHERE q.id = w.id)) AS hand_start
          FROM remote_agent_workflow_runs w WHERE w.id = $1 AND w.status = 'pending'`,
       [id]
     )
   ).rows[0];
   if (run === undefined) return {};
+  // The claim replaces unreadable metadata. Warn while the locked row still holds it.
+  if (run.replaces_metadata) warnMetadataReplacement(id);
   // Shared only for a hand start no rule but holds can keep out.
   const shared =
     Boolean(run.hand_start) &&

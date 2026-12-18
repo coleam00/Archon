@@ -3,12 +3,19 @@
  * directly; the `./workflows` entry does not re-export them.
  */
 import { createLogger } from '@archon/paths';
+import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/schemas/run-ai-configuration';
+import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 import { getDatabaseType, getDialect } from './connection';
 import type { TransactionQuery } from './resource-slots';
-import { normalizeMetadata } from './workflow-run-normalization';
+import {
+  invalidStoredMetadata,
+  normalizeMetadata,
+  warnMetadataReplacement,
+} from './workflow-run-normalization';
+import type { QueryResult } from './adapters/types';
 export { normalizeMetadata };
 import { readWorkflowRunStatus } from './workflow-run-status';
 
@@ -168,4 +175,60 @@ export function validJson(column: string, expr: string): string {
   return getDatabaseType() === 'postgresql'
     ? expr
     : `CASE WHEN json_valid(${column}) THEN ${expr} END`;
+}
+
+/**
+ * Run an UPDATE that merges a patch into the metadata of run `id`, inside the caller's
+ * transaction. The row is locked first so a legacy non-object value the merge replaces is
+ * warned about only when the UPDATE actually changed the row.
+ */
+export async function updateRunMetadata(
+  query: TransactionQuery,
+  id: string,
+  sql: string,
+  params: unknown[]
+): Promise<QueryResult<unknown>> {
+  const { rows } = await query<{ invalid: boolean | number }>(
+    `SELECT ${invalidStoredMetadata('metadata')} AS invalid FROM remote_agent_workflow_runs WHERE id = $1${getDialect().rowLock()}`,
+    [id]
+  );
+  const result = await query(sql, params);
+  if (result.rowCount && rows[0]?.invalid) warnMetadataReplacement(id);
+  return result;
+}
+
+/** Refuse serialization loss of launch policy or child provenance. */
+export function serializeRunMetadata(metadata: Record<string, unknown> | undefined): string {
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(metadata ?? {});
+  } catch (serializeError) {
+    const err = serializeError as Error;
+
+    // Losing launch policy or child provenance changes execution or checkout release safety.
+    if (
+      metadata &&
+      ('github_context' in metadata ||
+        RUN_AI_CONFIGURATION_METADATA_KEY in metadata ||
+        SUBRUN_METADATA_KEYS.parentNodeId in metadata)
+    ) {
+      getLog().error(
+        { err, metadataKeys: Object.keys(metadata) },
+        'db.workflow_run_metadata_serialize_failed'
+      );
+      throw new Error(
+        `Failed to serialize workflow metadata: ${err.message}. ` +
+          'Metadata contains required workflow context, AI configuration or child provenance.'
+      );
+    }
+
+    // Non-critical metadata: fall back to empty object and log warning
+    getLog().warn(
+      { err, metadataKeys: metadata ? Object.keys(metadata) : [] },
+      'db.workflow_run_metadata_serialize_fallback'
+    );
+    return '{}';
+  }
+  if (!json?.startsWith('{')) throw new Error('Workflow metadata must serialize to an object');
+  return json;
 }

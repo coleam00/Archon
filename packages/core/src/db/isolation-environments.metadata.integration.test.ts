@@ -231,6 +231,30 @@ describe('isolation-environments metadata — real SQLite round trip', () => {
     });
   });
 
+  test.each(['null', '[1]', '[]', '7', '"hello"', 'true', null])(
+    'updateMetadata into non-object stored metadata %p stores only the patch object',
+    async stored => {
+      const created = await create({
+        codebase_id: 'cb-1',
+        workflow_type: 'task',
+        workflow_id: `wf-merge-non-object-${String(stored)}`,
+        provider: 'container',
+        working_path: `/tmp/ops-client-merge-${String(stored)}`,
+        branch_name: '' as never,
+        metadata: {},
+      });
+      await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+        stored,
+        created.id,
+      ]);
+
+      await updateMetadata(created.id, { a: 1 });
+
+      expect(JSON.parse(String(await storedMetadata(created.id)))).toEqual({ a: 1 });
+      expect((await getById(created.id))?.metadata).toEqual({ a: 1 });
+    }
+  );
+
   test('SQLite stores created_at as zone-less TEXT, but the store returns a UTC-hydrated Date', async () => {
     // Insert EXACTLY as SQLite writes it: created_at as zone-less UTC TEXT via
     // the shape datetime('now') produces — under America/New_York a naive Date

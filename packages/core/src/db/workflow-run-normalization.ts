@@ -62,12 +62,25 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
+/** SQL NULL means absent. A JSON null, scalar, array or malformed document loses its
+ * old value when a patch replaces it. Project only the flag, never the contents. */
+export function invalidStoredMetadata(column: string): string {
+  const kind =
+    getDatabaseType() === 'postgresql'
+      ? `jsonb_typeof(${column})`
+      : `CASE WHEN json_valid(${column}) THEN json_type(${column}) END`;
+  return `(${column} IS NOT NULL AND COALESCE(${kind}, '') <> 'object')`;
+}
+
+export function warnMetadataReplacement(id: string): void {
+  getLog().warn({ workflowRunId: id }, 'db.metadata_not_object');
+}
+
 /**
  * A stored metadata column (runs, isolation environments, messages) as the object its
  * readers index. Every value that is not a JSON object reads as {}: a reader that finds
  * no key behaves as for a row that never stored one, and no caller indexes into null or
- * an array. Reading never rewrites what is stored; the one write that may replace a
- * non-object value is a worktree removal claim (`claimMetadataSql` in the isolation store).
+ * an array. Reading never rewrites what is stored.
  * SQLite stores the column as text, so a string there is the JSON document;
  * PostgreSQL decodes JSONB, so a string there is a JSON string value, never an object.
  * A null reads as {} quietly: it is SQL NULL, or on PostgreSQL also JSONB null, which the
