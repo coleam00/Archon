@@ -121,6 +121,9 @@ const backupCompact = operationOver<HomeBackupDeps>()(operatorDeclarations.backu
       if (verdict !== 'ok')
         throw new Error(`quick_check on the compacted store reported: ${verdict}`);
     } finally {
+      // VACUUM bumps SQLite's schema cookie, which the store's schema fingerprint includes. The
+      // withdrawal opens the store read-write, which records the fingerprint again, so a
+      // read-only command still opens the store afterwards.
       await releaseQuietHome(claimed.setId);
     }
 

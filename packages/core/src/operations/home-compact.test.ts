@@ -13,7 +13,7 @@ import { projectKeyForCodebase } from '@archon/paths';
 import { writeServerRecord } from '@archon/paths/server-discovery';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createCodebase } from '../db/codebases';
-import { closeDatabase, getSqliteDbPath, resetDatabase } from '../db/connection';
+import { closeDatabase, getDatabase, getSqliteDbPath, resetDatabase } from '../db/connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { recordWakePass } from '../workflows/wake-last-pass';
 import type { HomeBackupDeps } from './home-backup-install';
@@ -126,11 +126,13 @@ test('gives back the space of deleted events, and leaves a store that opens and 
   expect((await stat(getSqliteDbPath())).size).toBeLessThan(fileBefore / 4);
   expect(result.quickCheck).toBe('ok');
 
-  // The store passes a full integrity check, opens as any command opens it, keeps its rows,
-  // and holds no hold.
+  // The store passes a full integrity check, opens as a read-only command opens it (the
+  // rewrite changed the schema cookie its fingerprint holds), keeps its rows, and holds no hold.
   const checked = new Database(getSqliteDbPath(), { readonly: true });
   expect(checked.query('PRAGMA integrity_check').values()).toEqual([['ok']]);
   checked.close();
+  await getDatabase({ readOnly: true }).query('SELECT 1');
+  await closeDatabase();
   const store = createWorkflowStore();
   expect((await store.getWorkflowRun(run))?.status).toBe('completed');
   expect((await store.listHolds()).holds).toEqual([]);
