@@ -18,6 +18,14 @@ describe('findMissingTables on SQLite', () => {
   test('a converged store lacks nothing, and a dropped table is named', async () => {
     const dir = roots(await mkdtemp(join(tmpdir(), 'schema-tables-')));
     adapter = new SqliteAdapter(join(dir, 'archon.db'));
+    // Equal, not just covered: the expectation is the convergence itself, so a hand
+    // list that drifted from it fails here.
+    const catalog = await adapter.query<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+    );
+    expect(catalog.rows.map(row => row.name).sort()).toEqual(
+      (await expectedTables('sqlite')).sort()
+    );
     expect(await findMissingTables(adapter)).toEqual([]);
 
     // Dropped on the open adapter: reopening the file would re-converge it.

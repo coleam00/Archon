@@ -54,7 +54,8 @@ export async function checkDatabase(
 
     const reachable = `reachable (${dbType}); ${describeSchemaVersion(schemaInfo)}`;
 
-    // Startup converges the schema, so a missing table means convergence failed.
+    // A table still missing here is one startup will not recreate: PostgreSQL skips
+    // convergence while its fingerprint matches, and SQLite just re-ran it on this open.
     // Like the vintage, a failed catalog read degrades the message, not the status;
     // the note is fixed text so no error detail (or connection string) is echoed.
     let missing: string[];
@@ -70,7 +71,7 @@ export async function checkDatabase(
       status: 'fail',
       message:
         `${reachable}; missing ${missing.length} engine table(s): ${missing.join(', ')}. ` +
-        'The schema did not finish converging: check the server log from its last start.',
+        'Starting Archon again does not recreate them; restore this database from a backup.',
     };
   } catch (err) {
     doctorLog().error({ err }, 'doctor.db_query_failed');

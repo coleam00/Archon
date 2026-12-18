@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { PostgresAdapter } from './adapters/postgres';
 import { Pool } from 'pg';
-import { findMissingTables } from './schema-tables';
+import { expectedTables, findMissingTables } from './schema-tables';
 
 const baseUrl = process.env.ARCHON_TEST_PG_URL;
 
@@ -33,6 +33,14 @@ describe.skipIf(!baseUrl)('findMissingTables on PostgreSQL', () => {
     if (!adapter) throw new Error('adapter not booted');
     // The first query awaits convergence.
     await adapter.query('SELECT 1');
+    // Equal, not just covered: a table convergence creates that the DDL scan misses
+    // would otherwise never be expected.
+    const catalog = await adapter.query<{ tablename: string }>(
+      'SELECT tablename FROM pg_tables WHERE schemaname = current_schema()'
+    );
+    expect(catalog.rows.map(row => row.tablename).sort()).toEqual(
+      (await expectedTables('postgres')).sort()
+    );
     expect(await findMissingTables(adapter)).toEqual([]);
 
     await adapter.query('DROP TABLE remote_agent_web_push_subscriptions');
