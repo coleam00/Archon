@@ -22,6 +22,7 @@ on:
       - packages/cli/src/triggers/native-schedule.ts
       - packages/cli/src/triggers/native-schedule-task-scheduler.ts
       - packages/cli/src/triggers/windows-hidden-desktop.ts
+      - packages/cli/src/triggers/windows-hidden-desktop.test.ts
       - packages/cli/src/triggers/schedule-launch-flag.ts
 
 env:
@@ -49,12 +50,20 @@ jobs:
         env:
           BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-install-cache
 
+      # The launcher's own Windows test; a pull request's Windows suite waits for the push.
+      # The tick still runs when it fails, so one run shows both.
+      - name: Test the schedule launcher
+        working-directory: packages/cli
+        run: bun run test src/triggers/windows-hidden-desktop.test.ts
+
       # The release build, so the tick runs what a user installs: a compiled archon.exe
       # whose schedule runs the executable itself. A CI build needs the web tarball.
       - name: Build web UI
+        if: ${{ !cancelled() }}
         run: bun run build:web
 
       - name: Build archon.exe
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           TARGET: bun-windows-x64
@@ -68,6 +77,7 @@ jobs:
 
       # From pwsh with the runner's own PATH, as a user's terminal would run install.
       - name: Run a schedule tick hop by hop
+        if: ${{ !cancelled() }}
         shell: pwsh
         env:
           ARCHON_HOME: ${{ runner.temp }}\archon-home
