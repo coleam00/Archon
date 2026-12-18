@@ -1,0 +1,3 @@
+Judge an item against where this project is going before judging how to build it: `.archon/direction.md` first, then `AGENTS.md` (its product boundaries) and `.archon/engineering.md`.
+
+When the outcome an item asks for does not fit `.archon/direction.md`, or extends something direction says is being removed or replaced, judge it `decline` and say which line of the direction it conflicts with. Never build it on your own judgment and never close it silently: `decline` is a recommendation the operator answers. When it partly fits, judge `narrow` and say what to keep. When you cannot tell whether it fits, ask the open question in the item's shape rather than guessing.
