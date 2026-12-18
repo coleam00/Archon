@@ -189,15 +189,12 @@ function renderWriteBackSummary(summary: OverlayChangeSummary, reason?: ReopenRe
     `${totalCount} change(s): ${added.length} added, ${modified.length} modified, ${deleted.length} deleted, ${symlinks.length} symlink(s):`,
     ...preview.map(p => `  ${p}`),
   ];
-  if (reason === 'drift')
+  if (reason !== undefined)
     lines.push(
       '',
-      'The live folder changed after the previous review, so nothing was applied. Review this current summary and answer again.'
-    );
-  if (reason === 'legacy')
-    lines.push(
-      '',
-      'The previous answer cannot be tied to the state it approved, so nothing was applied. Review this current summary and answer again.'
+      reason === 'drift'
+        ? 'The live folder changed after the previous review, so nothing was applied. Review this current summary and answer again.'
+        : 'The previous answer cannot be tied to the state it approved, so nothing was applied. Review this current summary and answer again.'
     );
   if (truncated || totalCount > preview.length) {
     lines.push(`  … and ${totalCount - preview.length} more`);
@@ -248,12 +245,6 @@ function recordedWriteBackDecision(
   return WRITE_BACK_OPTIONS.find(option => option.id === answer.decision)?.id;
 }
 
-/** The pause the recorded write-back answer belongs to, when the wait names one. */
-function answeredWriteBackPauseId(metadata: Record<string, unknown>): string | undefined {
-  const wait = readWorkflowWaitContext(metadata.wait);
-  return wait?.kind === 'attention' ? wait.pauseId : undefined;
-}
-
 /**
  * The engine-level container write-back decision (Phase C). Runs after the last node
  * succeeds, and again on each resume (the DAG re-runs with every node skipped and lands
@@ -289,15 +280,8 @@ export async function runContainerWriteBackGate(
 
   const decision = recordedWriteBackDecision(meta);
   if (decision === 'apply') {
-    const pending = meta.pending_writeback as
-      | { reviewDigest?: unknown; pauseId?: unknown }
-      | undefined;
-    const reviewDigest =
-      typeof pending?.reviewDigest === 'string' ? pending.reviewDigest : undefined;
-    const reviewedPauseId = typeof pending?.pauseId === 'string' ? pending.pauseId : undefined;
-    // A wait raised before the digest existed, or an answer that belongs to another pause,
-    // approves state nobody reviewed: re-open the review rather than apply it.
-    if (reviewDigest === undefined || reviewedPauseId === undefined)
+    const approved = approvedWriteBack(meta);
+    if ('reason' in approved)
       return reopenWriteBackWait(
         deps,
         platform,
@@ -305,17 +289,7 @@ export async function runContainerWriteBackGate(
         runId,
         containerCtx,
         execContext,
-        'legacy'
-      );
-    if (answeredWriteBackPauseId(meta) !== reviewedPauseId)
-      return reopenWriteBackWait(
-        deps,
-        platform,
-        conversationId,
-        runId,
-        containerCtx,
-        execContext,
-        'drift'
+        approved.reason
       );
     return applyApprovedWriteBack(
       deps,
@@ -324,7 +298,7 @@ export async function runContainerWriteBackGate(
       runId,
       containerCtx,
       execContext,
-      reviewDigest
+      approved.reviewDigest
     );
   }
   if (decision === 'discard') {
@@ -333,6 +307,34 @@ export async function runContainerWriteBackGate(
 
   // No decision yet: inspect the overlay diff. A re-raised wait shows what this binary's
   // apply would do, never a summary an earlier pause or binary recorded.
+  return inspectAndRaiseWriteBack(deps, platform, conversationId, runId, containerCtx, execContext);
+}
+
+/** The digest an `apply` answer may carry out, or why it may not. */
+function approvedWriteBack(
+  meta: Record<string, unknown>
+): { reviewDigest: string } | { reason: ReopenReason } {
+  const pending = meta.pending_writeback as
+    | { reviewDigest?: unknown; pauseId?: unknown }
+    | undefined;
+  const reviewDigest = typeof pending?.reviewDigest === 'string' ? pending.reviewDigest : undefined;
+  const reviewedPauseId = typeof pending?.pauseId === 'string' ? pending.pauseId : undefined;
+  if (reviewDigest === undefined || reviewedPauseId === undefined) return { reason: 'legacy' };
+  const answered = readWorkflowWaitContext(meta.wait);
+  return answered?.kind === 'attention' && answered.pauseId === reviewedPauseId
+    ? { reviewDigest }
+    : { reason: 'drift' };
+}
+
+/** Inspect with no decision recorded: `auto` applies without pausing; `approve` raises the wait. */
+async function inspectAndRaiseWriteBack(
+  deps: WorkflowDeps,
+  platform: IWorkflowPlatform,
+  conversationId: string,
+  runId: string,
+  containerCtx: ContainerRunContext,
+  execContext: Extract<ExecutionContext, { kind: 'container' }>
+): Promise<ContainerPauseReceipt | 'applied' | 'skipped'> {
   // `auto` policy: apply without pausing (logged). For unattended workflows.
   if (containerCtx.writeBack === 'auto') {
     const finalize = await containerCtx.backend.finalize(containerCtx.envId);
@@ -525,7 +527,7 @@ async function autoApplyWriteBack(
  * leaves a running run whose teardown preserves the volume (`hasUnresolvedWriteback`)
  * and whose resume raises the wait again. A lost pause throws: it must never fall
  * through toward completion and teardown. The digest is recorded with the `pauseId` of the
- * wait that shows it, so an answer can only apply the state that pause reviewed.
+ * wait that shows it, so an answer applies only the state that pause reviewed.
  */
 async function raiseWriteBackWait(
   deps: WorkflowDeps,
