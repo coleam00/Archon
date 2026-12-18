@@ -45,7 +45,7 @@ async function callTool(
  * an answer must not say this host continues the run: it names the wakers and the resume.
  */
 function noWakeServerAnswer(host: ConformanceHost): void {
-  test('on a server that wakes no runs, an answer names the wakers and the resume command', async () => {
+  test('on a server that wakes no runs, an answer and the no_waker item name the same wakers, and the resume command', async () => {
     const run = await host.store.createWorkflowRun({
       workflow_name: 'ship',
       user_message: '',
@@ -68,15 +68,27 @@ function noWakeServerAnswer(host: ConformanceHost): void {
     );
     const item = await readAttentionQueueItem(host.deps.queue, run.id);
     if (item === null || item === undefined) throw new Error('the wait is not in the queue');
+    // Loaded only now, so the database they open is the scratch home's.
+    const { operatorAttentionQueue } = await import('../operations/attention-queue');
+    const { createWorkflowHostStore } = await import('../workflows/sql-host');
+    // As the server builds them: the queue and the answer from one host fact.
+    const hostWaking = 'no_wake_server';
+    const queue = operatorAttentionQueue(
+      host.store,
+      createWorkflowHostStore().isolation,
+      hostWaking
+    );
     const tools = operationTools(
       operatorOperations,
-      { ...host.deps, hostWaking: 'no_wake_server' },
+      { ...host.deps, queue, hostWaking },
       { kind: 'operator' },
       'chat_tool'
     );
-    expect(
-      await callTool(tools, 'attentionAnswer', { ref: item.ref, choose: ['approve'] })
-    ).toMatchObject({
+    const answer = await callTool(tools, 'attentionAnswer', {
+      ref: item.ref,
+      choose: ['approve'],
+    });
+    expect(answer).toMatchObject({
       ok: true,
       result: {
         answered: 'run',
@@ -88,6 +100,15 @@ function noWakeServerAnswer(host: ConformanceHost): void {
           resumeCommand: `archon workflow resume --run ${run.id}`,
         },
       },
+    });
+    // The answered run is now due, and the scratch home has no waker record, so the queue's
+    // no_waker item lists it (among other fixtures' runs), naming the wakers the answer named.
+    const noWaker = (await queue.itemsWithoutRun?.())?.find(
+      found => 'kind' in found && found.kind === 'no_waker'
+    );
+    expect(noWaker).toMatchObject({
+      continuations: expect.arrayContaining([expect.objectContaining({ runId: run.id })]),
+      wakeWith: ['archon workflow wake schedule install'],
     });
   });
 }

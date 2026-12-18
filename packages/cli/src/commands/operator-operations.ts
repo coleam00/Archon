@@ -607,8 +607,10 @@ export async function cliOperatorDeps(
   // Resolved only when a start is written: most operations never read it, and choosing it
   // can open the store.
   const triggerHostId = async () => (await installTriggerHost(host.deps.store)).hostId;
+  // A CLI wakes no runs: a server, a wake pass or a resume continues an answered pause.
+  const hostWaking = 'wakes_none';
   return {
-    queue: operatorAttentionQueue(host.deps.store, host.records.isolation),
+    queue: operatorAttentionQueue(host.deps.store, host.records.isolation, hostWaking),
     operations: host.operations,
     projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
@@ -625,9 +627,7 @@ export async function cliOperatorDeps(
     // needs no waker for it. Loaded only when a signal lands, like `continueRun`.
     continueSignaledWait: async (ref: string, runId: string) =>
       (await import('./workflow-continuations')).continueSignaledWait(host, ref, runId),
-    // A CLI process wakes no runs: an answered pause is continued by a server, a wake pass or
-    // a resume by hand, never here.
-    hostWaking: 'wakes_none',
+    hostWaking,
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
     runCleanup: { store: host.deps.store },

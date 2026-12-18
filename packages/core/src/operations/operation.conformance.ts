@@ -282,8 +282,10 @@ export function runOperatorConformance(
       const codebaseId = (await createCodebase({ name: 'conformance', default_cwd: home })).id;
       // One second apart, so two backups into one directory never share a name.
       let tick = 0;
+      // A wake pass of this host continues an answered pause; the queue names wakers as it does.
+      const hostWaking = 'wakes';
       const deps: OperatorDeps = {
-        queue: operatorAttentionQueue(store, records.isolation),
+        queue: operatorAttentionQueue(store, records.isolation, hostWaking),
         operations: createSqlWorkflowOperations(store, records),
         userOf: records.users.getUserById,
         projects: {
@@ -349,8 +351,7 @@ export function runOperatorConformance(
         },
         // Nothing continues the signalled run here; the result says a wake pass will.
         continueSignaledWait: async (_ref, runId) => ({ runId, kind: 'scheduled' }),
-        // The same claim for an answered pause: a wake pass of this host continues it.
-        hostWaking: 'wakes',
+        hostWaking,
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
           await drainResourceStartHost({

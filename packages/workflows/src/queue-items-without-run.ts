@@ -750,8 +750,11 @@ export interface NoWakerSource {
   absence(now: Date): Promise<WakerAbsence | undefined>;
   /** Every due continuation a wake pass would take, in its order: the pass's own rule. */
   due(now: Date): Promise<WorkflowRun[]>;
-  /** The store this install runs, which decides the commands that start a waker. */
-  storeKind(): Promise<WorkflowStoreKind>;
+  /**
+   * The commands that start a waker, as this host names them (`wakerCommands` for its store
+   * and host). Read only once no waker passes.
+   */
+  wakeWith(): Promise<string[]>;
 }
 
 /** The install's due continuations no waker passes, as one queue item. */
@@ -790,7 +793,7 @@ export async function noWakerItems(
       pausedAt: null,
       continuations,
       lastPass: absent.lastPass,
-      wakeWith: wakerCommands(await source.storeKind()),
+      wakeWith: await source.wakeWith(),
     },
   ];
 }
