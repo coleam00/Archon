@@ -877,6 +877,10 @@ test.each(['execContext', 'container', 'both'] as const)(
           suspend: f.suspend,
           prepareSuspend: async () => async () => undefined,
           finalize: async () => ({ requiresApproval: false }),
+          finalizeForApproval: async () => ({
+            requiresApproval: false,
+            reviewDigest: 'summary-digest',
+          }),
           applyChanges: f.apply,
           discardChanges: f.discard,
           destroy: f.destroy,
