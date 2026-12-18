@@ -143,7 +143,11 @@ function withPass(job: WakeJob, recorded: WakePass): WakeJob {
 /** A keyed wake job of `INSTALLATION` whose own watch passed on the old code before the update. */
 function wakeJobOf(
   registered = true,
-  definition: { key?: string | undefined; installation?: string | undefined } = {}
+  definition: {
+    key?: string | undefined;
+    installation?: string | undefined;
+    executableMissing?: boolean;
+  } = {}
 ): WakeJob {
   return withPass(
     {
@@ -693,20 +697,40 @@ describe('archon update on a source install', () => {
     );
   });
 
-  it('refuses a wake job the scheduler has not loaded before holding anything', async () => {
-    const { calls, deps } = fakeInstall({
-      wake: wakeJobOf(false),
-    });
-    const report = await update(deps);
-    expect(report.steps).toEqual([
-      expect.objectContaining({
-        name: 'preflight',
-        status: 'failed',
-        summary: expect.stringContaining('bun cli workflow wake schedule install'),
-      }),
-    ]);
-    expect(calls).not.toContain('openForWrites');
-  });
+  // The repair `wake schedule status` gives, as this checkout's CLI runs it.
+  const wakeRepair = showOperation([
+    { argv: ['bun', 'cli', 'workflow', 'wake', 'schedule', 'remove'], cwd: CHECKOUT },
+    {
+      argv: ['bun', 'cli', 'workflow', 'wake', 'schedule', 'install', '--interval', '60'],
+      cwd: CHECKOUT,
+    },
+  ]);
+
+  it.each([
+    ['not loaded', wakeJobOf(false), 'the scheduler has not loaded it'],
+    [
+      'running an executable that is gone',
+      wakeJobOf(true, { executableMissing: true }),
+      'runs /bin/archon, which no longer exists',
+    ],
+  ] as const)(
+    'refuses a wake job %s before holding anything, dry run or not',
+    async (_, wake, problem) => {
+      for (const dryRun of [false, true]) {
+        const { ran, calls, deps } = fakeInstall({ wake });
+        const report = await update(deps, { dryRun });
+        expect(report.ok).toBe(false);
+        expect(report.steps).toEqual([
+          expect.objectContaining({ name: 'preflight', status: 'failed' }),
+        ]);
+        const summary = report.steps[0]?.summary ?? '';
+        expect(summary).toContain(problem);
+        expect(summary).toContain(`Remove it, then install it again:\n\n${wakeRepair}\n\n`);
+        expect(writes(ran)).toEqual([]);
+        expect(calls).not.toContain('openForWrites');
+      }
+    }
+  );
 
   it('refuses when invoked from outside the checkout, before opening the install', async () => {
     let connected = false;
