@@ -22,7 +22,7 @@ import type { RunLimitState } from './schemas/run-limit';
 import type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
 export type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
 import type { CheckoutHeld } from './schemas/checkout-held';
-import type { StartRefusalReason, TriggerFileReport } from './schemas/run-metadata';
+import type { BindingSource, StartRefusalReason, TriggerFileReport } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import type { BindingRefusal, RefusalCause } from './schemas/binding-refusal';
 import type { z } from 'zod';
@@ -154,6 +154,8 @@ export interface StartReceiptInspection {
   itemKey: string | null;
   /** The refused receipt this one retries (`archon trigger retry`), or null. */
   retries: string | null;
+  /** The file `archon trigger fire --binding` fired for this receipt, or null. */
+  firedSource: BindingSource | null;
   outcome: SourceReceiptAcceptance['outcome'];
   reason: string | null;
   bindings: StartBindingInspection[];

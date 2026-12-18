@@ -23,6 +23,7 @@ import {
   sourceReceiptInputSchema,
   type ForgeRefusal,
 } from '@archon/workflows/schemas/resource-start';
+import { bindingSourceSchema } from '@archon/workflows/schemas/run-metadata';
 import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
 import { getDatabase } from './connection';
 import { sqlInList } from './sql-in-list';
@@ -206,6 +207,10 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
     ),
     itemKey: typeof row.item_key === 'string' ? row.item_key : null,
     retries: typeof row.retries_receipt_id === 'string' ? row.retries_receipt_id : null,
+    firedSource:
+      row.fired_source == null
+        ? null
+        : bindingSourceSchema.parse(parseStoredJson(row.fired_source)),
     outcome: row.outcome as StartReceiptInspection['outcome'],
     reason: typeof row.reason === 'string' ? row.reason : null,
     bindings: bindings.rows.map(inspectBinding),

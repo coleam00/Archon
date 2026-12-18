@@ -1,5 +1,6 @@
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import type { Holds } from '@archon/workflows/schemas/hold';
+import type { BindingSource } from '@archon/workflows/schemas/run-metadata';
 import { passHolds, skipHeldBinding } from './resource-start-holds';
 import type {
   HeldPreparation,
@@ -87,7 +88,7 @@ import { leaveForInstalledEngine } from './installed-engine-preparation';
 import { recordHostDrain } from './host-drain-record';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
-import { bindingSource, type BindingSource, type StartFiles } from './trigger-files';
+import { bindingSource, type StartFiles } from './trigger-files';
 import { getTriggersPath, readStartFiles, type RebuiltStart } from './run-ended';
 import { rebuildReads, type RebuildReads } from './rebuild-reads';
 import { rebuildStart, startFile, type WaitingStart } from './waiting-start';
@@ -377,11 +378,6 @@ export interface ResourceStartHost extends WorkflowHost {
   /** Start one admitted request: the CLI detaches it, the server runs it in-process unawaited. */
   startAdmitted: (requestId: string) => Promise<StartedExecutor | null>;
   /**
-   * The receipt a `trigger fire` in this process accepted, and the file it fired, so a refusal
-   * of that receipt's binding names that file (`firedSource`). Absent for every other drain.
-   */
-  fired?: { receiptId: string; source: BindingSource };
-  /**
    * Whether the installed engine changed since this process loaded its code. A failed
    * preparation is then left pending for a current process (`leaveForInstalledEngine`).
    * Omitted by a host that cannot tell, which rejects failures as before.
@@ -519,8 +515,8 @@ async function waitingStartOf(
 /**
  * A claimed start as it prepares: its intent, and the file that made it when that is known,
  * so a refusal of the binding names its own file and never another. That is the registered
- * file `startFile` matches by the receipt's source, host and revision, or the file this
- * process fired for this receipt (`ResourceStartHost.fired`). No file is looked up by id.
+ * file `startFile` matches by the receipt's source, host and revision, or the file the
+ * receipt's fire stored with it (`firedSource`). No file is looked up by id.
  */
 interface FollowedStart {
   intent: ResourceStartBindingIntent;
@@ -558,8 +554,8 @@ async function followFile(
   identity: BindingIdentity,
   binding: StartBindingInspection & { intent: ResourceStartBindingIntent }
 ): Promise<FollowedStart | RefusedByFile> {
-  const fired = host.fired?.receiptId === binding.receiptId ? host.fired.source : undefined;
   const start = await waitingStartOf(host, binding);
+  const fired = start?.receipt.firedSource ?? undefined;
   const found = start && startFile(start, await pass.files());
   if (!start || !found) return withSource(binding.intent, fired);
   if ('keep' in found)

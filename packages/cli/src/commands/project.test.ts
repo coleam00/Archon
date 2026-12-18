@@ -301,6 +301,60 @@ describe('archon project add, rename, set and remove through the CLI', () => {
     });
   }
 
+  it('refuses, with no remote, a base branch the repository lacks at add and set', async () => {
+    // A checkout with no remote and one branch, main: its local branches decide.
+    const repo = join(
+      trackTempRoot(realpathSync(mkdtempSync(join(tmpdir(), 'archon-local-')))),
+      'r'
+    );
+    mkdirSync(repo);
+    git(repo, ['init', '-qb', 'main']);
+    git(repo, [
+      '-c',
+      'user.name=F',
+      '-c',
+      'user.email=f@example.test',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'init',
+    ]);
+    const cli = cliIn(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-'))));
+    const refusal = (body: unknown) => (body as { refusal: { message: string } }).refusal.message;
+    const stored = async () =>
+      ((await cli('project', 'list')).body as { projects: { baseBranch: string | null }[] })
+        .projects[0]?.baseBranch;
+
+    const refusedAdd = await cli('project', 'add', '--path', repo, '--base-branch', 'nobranch');
+    expect(refusedAdd.status).toBe(2);
+    expect(refusedAdd.body).toMatchObject({
+      ok: false,
+      refusal: { code: 'base_branch_not_found' },
+    });
+    expect(refusal(refusedAdd.body)).toContain('does not exist locally');
+    expect(await stored()).toBeUndefined();
+
+    const added = await cli('project', 'add', '--path', repo, '--base-branch', 'main');
+    expect(added.status, JSON.stringify(added.body)).toBe(0);
+    const id = (added.body as { project: Codebase }).project.id;
+    expect(await stored()).toBe('main');
+
+    const refusedSet = await cli('project', 'set', '--project', id, '--base-branch', 'nobranch');
+    expect(refusedSet.status).toBe(2);
+    expect(refusedSet.body).toMatchObject({
+      ok: false,
+      refusal: { code: 'base_branch_not_found' },
+    });
+    // The fix names what a repository with no remote has, not a remote it lacks.
+    expect(refusal(refusedSet.body)).toContain('--clear-base-branch');
+    expect(refusal(refusedSet.body)).not.toContain('remote has');
+    expect(await stored()).toBe('main');
+
+    const set = await cli('project', 'set', '--project', id, '--base-branch', 'main');
+    expect(set.status, JSON.stringify(set.body)).toBe(0);
+  });
+
   it('removes a project on the database store, forcing only with --force', async () => {
     const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-remove-folder-')));
     const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-')));

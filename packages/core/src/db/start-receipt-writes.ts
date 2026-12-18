@@ -189,8 +189,8 @@ export async function insertStartReceipt(
 ): Promise<{ receiptId: string; replay: boolean }> {
   const inserted = await query(
     `INSERT INTO remote_agent_start_receipts
-     (id, source_instance_id, delivery_id, content_digest, received_at, occurred_at, source_actor, outcome, reason, item_key, retries_receipt_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+     (id, source_instance_id, delivery_id, content_digest, received_at, occurred_at, source_actor, outcome, reason, item_key, retries_receipt_id, fired_source)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
      ON CONFLICT DO NOTHING`,
     [
       input.receipt.id,
@@ -204,6 +204,7 @@ export async function insertStartReceipt(
       input.reason ?? null,
       input.receipt.itemKey ?? null,
       input.receipt.retries ?? null,
+      input.receipt.firedSource === undefined ? null : JSON.stringify(input.receipt.firedSource),
     ]
   );
   if (inserted.rowCount === 0) {

@@ -113,7 +113,10 @@ export const projectRefusalSchema = z.union([
   z.object({ code: z.literal('storage_would_move'), message: z.string() }),
   /** A folder project has no base branch, or the name is not a valid branch name. */
   z.object({ code: z.literal('base_branch_invalid'), message: z.string() }),
-  /** The project's reachable remote does not advertise the branch. */
+  /**
+   * The project's reachable remote does not advertise the branch, or, with no remote, the
+   * repository has no local branch of that name.
+   */
   z.object({ code: z.literal('base_branch_not_found'), message: z.string() }),
   /** Removal refused, or removal done in part; `deleteProject`'s refusals, by their kind. */
   z.object({ code: z.enum(REMOVAL_CODES), message: z.string() }),
@@ -251,9 +254,13 @@ const projectSet = operation(operatorDeclarations.projectSet, {
         return refuse({ code: 'base_branch_invalid', message: error.message });
       if (error instanceof ConfiguredBaseBranchNotFoundError) {
         const set = `archon ${operatorDeclarations.projectSet.cli.command.join(' ')} --project ${quoteCommandArg(input.project)}`;
+        const fix =
+          error.remote === null
+            ? "Set a branch the repository has with baseBranch, or use the branch checked out in the project's checkout with clearBaseBranch"
+            : "Set a branch the remote has with baseBranch, or follow the remote's default branch with clearBaseBranch";
         return refuse({
           code: 'base_branch_not_found',
-          message: `${error.message} Set a branch the remote has with baseBranch, or follow the remote's default branch with clearBaseBranch (on the CLI: \`${set} --base-branch <branch>\` or \`${set} --clear-base-branch\`).`,
+          message: `${error.message} ${fix} (on the CLI: \`${set} --base-branch <branch>\` or \`${set} --clear-base-branch\`).`,
         });
       }
       throw error;
@@ -428,11 +435,16 @@ const projectAdd = operation(operatorDeclarations.projectAdd, {
         registered = local.result;
       }
     } catch (error) {
-      if (error instanceof ConfiguredBaseBranchNotFoundError)
+      if (error instanceof ConfiguredBaseBranchNotFoundError) {
+        const fix =
+          error.remote === null
+            ? 'Give a branch the repository has as baseBranch, or leave it out to use the checked-out branch'
+            : "Give a branch the remote has as baseBranch, or leave it out to follow the remote's default branch";
         return refuse({
           code: 'base_branch_not_found',
-          message: `${error.message} Give a branch the remote has as baseBranch, or leave it out to follow the remote's default branch (on the CLI: the \`--base-branch\` flag of \`archon ${operatorDeclarations.projectAdd.cli.command.join(' ')}\`).`,
+          message: `${error.message} ${fix} (on the CLI: the \`--base-branch\` flag of \`archon ${operatorDeclarations.projectAdd.cli.command.join(' ')}\`).`,
         });
+      }
       const refused = registrationRefusal(error);
       if (refused) return refused;
       throw error;

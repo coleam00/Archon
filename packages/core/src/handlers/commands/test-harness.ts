@@ -490,6 +490,7 @@ mock.module('../../services/cleanup/run-lock', () => ({
 }));
 mock.module('../../services/cleanup/run-worktree', () => ({
   reclaimRunWorktree: async () => ({ warnings: [] }),
+  isOwnedWorktreeReleased: async () => false,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
 }));

@@ -174,7 +174,7 @@ test('a cancel refused because the run already finished shows the reason and off
 });
 
 test('a refused abandon shows the refusal where it was clicked', async () => {
-  const message = "Cannot abandon run with status 'completed'.";
+  const message = 'Cannot abandon run run-1: it is completed.';
   answer = () =>
     Response.json({ error: message, refusal: { code: 'not_running', message } }, { status: 409 });
   const confirm = globalThis.confirm;

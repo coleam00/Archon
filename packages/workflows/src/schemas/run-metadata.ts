@@ -304,6 +304,13 @@ export const triggerFileReportSchema = z.object({
 export type TriggerFileReport = z.infer<typeof triggerFileReportSchema>;
 
 /**
+ * The file that made a start and the command that fixes it: a refusal of that start reports
+ * this file and never another.
+ */
+export const bindingSourceSchema = triggerFileReportSchema.omit({ reason: true });
+export type BindingSource = z.infer<typeof bindingSourceSchema>;
+
+/**
  * A binding a run's end or settled asks refused at the hand-off: the workflow it would have
  * started and why, carried on the evaluated binding for the stop on that run. Not stored.
  */

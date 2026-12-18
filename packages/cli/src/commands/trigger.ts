@@ -8,7 +8,7 @@ import {
   findOrRegisterCodebase,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
-import { type BindingSource, firedSource } from '@archon/core/workflows/trigger-files';
+import { firedSource } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { hostDrainCause } from '@archon/core/workflows/host-drain-record';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
@@ -83,14 +83,12 @@ async function loadFireConfig(path: string): Promise<TriggerConfig> {
 export function drainHost(
   host: WorkflowHost,
   hostId: string,
-  dispatch: TriggerDispatch,
-  fired?: { receiptId: string; source: BindingSource }
+  dispatch: TriggerDispatch
 ): Promise<void> {
   return drainResourceStartHost({
     ...host,
     hostId,
     startAdmitted: requestId => dispatch(requestId, hostId),
-    fired,
   });
 }
 
@@ -383,6 +381,9 @@ async function triggerFire(
         sourceActor,
         ...(itemKey === undefined ? {} : { itemKey }),
         ...(priority ? { priority: true as const } : {}),
+        // Stored with the receipt, so a refusal names this file whichever process drains it.
+        // A replay writes nothing and keeps the file of its first acceptance.
+        firedSource: firedSource({ file: bindingFile, ...config }),
       },
       outcome: 'matched',
       bindings: [binding],
@@ -395,11 +396,7 @@ async function triggerFire(
         );
       throw error;
     });
-  // A replay keeps the binding of its first acceptance, which this file may not have made.
-  const source = receipt.replay ? undefined : firedSource({ file: bindingFile, ...config });
-  await drainReceipt(host, receipt.receiptId, hostId =>
-    drainHost(host, hostId, dispatch, source && { receiptId: receipt.receiptId, source })
-  );
+  await drainReceipt(host, receipt.receiptId, hostId => drainHost(host, hostId, dispatch));
   await awaitOthersPreparation(host, receipt, wait);
   await writeFiredReceipt(host, receipt.receiptId);
 }
