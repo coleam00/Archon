@@ -54,6 +54,7 @@
     "./attention-stream-line": "./src/attention-stream-line.ts",
     "./attention-needs": "./src/attention-needs.ts",
     "./item-read": "./src/item-read.ts",
+    "./item-answers": "./src/item-answers.ts",
     "./work-order": "./src/work-order.ts",
     "./item-depends-on": "./src/item-depends-on.ts",
     "./item-of-run": "./src/item-of-run.ts",
