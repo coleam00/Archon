@@ -345,6 +345,69 @@ describe('a refused restart', () => {
   });
 });
 
+describe("a refused restart on its run's stop", () => {
+  const refused = {
+    receiptId: 'receipt-1',
+    bindingId: 'restart',
+    workflow: 'flaky',
+    reason: 'workflow_unknown' as const,
+    refusedAt: '2026-12-14T10:00:00.000Z',
+    problem: "workflow 'flaky' is not in this project",
+  };
+  const store = {
+    getItem: async () => ({ id: 'item-1', projectKey: 'p', key: 'ITEM-1', title: null }),
+    getItemPriority: async () => null,
+    getCodebase: async () => null,
+  };
+  const stoppedRun = (status: 'cancelled' | 'failed'): WorkflowRun => ({
+    origin: null,
+    id: 'run-1',
+    workflow_name: 'flaky',
+    conversation_id: null,
+    parent_conversation_id: null,
+    codebase_id: null,
+    status,
+    outcome: null,
+    completed_outcome: null,
+    user_message: '',
+    metadata: itemStoppedMetadata(null, { refused: [refused] }),
+    active_phase_started_at: null,
+    started_at: new Date('2026-12-14T09:00:00.000Z'),
+    completed_at: new Date('2026-12-14T09:30:00.000Z'),
+    last_activity_at: null,
+    working_path: null,
+    user_id: null,
+    parent_run_id: null,
+    adopted_from_run_id: null,
+    output_root: null,
+    checkout_baseline: null,
+    files_retired_at: null,
+    item_id: 'item-1',
+  });
+  const restartCommand = 'archon workflow restart --run run-1';
+  const count = (lines: string, part: string) => lines.split(part).length - 1;
+
+  test.each(['cancelled', 'failed'] as const)(
+    'on a %s run says the restart was refused and why, and offers one restart',
+    async status => {
+      const item = await stoppedQueueItem(store, stoppedRun(status));
+      if (item === null) throw new Error('The stop is not listed.');
+      expect(item).toMatchObject({ refused: [refused], restartable: true });
+      // What failed stays on the card, as the refusal's own entry showed it.
+      const why = `its workflow is not in the project or does not load: ${refused.problem}`;
+      expect(item.cause).toBe(`its restart was refused: ${why}`);
+      const lines = attentionItemWithoutRunLines(item).join('\n');
+      expect(lines).toContain(
+        `the restart of flaky was refused before launch at 2026-12-14T10:00:00.000Z: ${why}`
+      );
+      if (status === 'cancelled')
+        expect(lines).toContain('flaky was cancelled; its restart was refused');
+      expect(count(lines, restartCommand)).toBe(1);
+      expect(lines).not.toContain('trigger retry');
+    }
+  );
+});
+
 describe('a refused start on an item that may end', () => {
   const refused = (receiptId: string, item: RefusedStart['item']): RefusedStart => ({
     receiptId,

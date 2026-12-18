@@ -1,7 +1,6 @@
 // @archon-test-isolated
 import { makeDeps, makePlatform, setForceRenameFailure } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdir, writeFile, readdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -37,7 +36,6 @@ describe('sub-run staged capture is reclaimed when the recursive rename fails (#
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -131,7 +129,6 @@ describe("a child's terminal status write fails during setup (#2910)", () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -267,7 +264,6 @@ describe('a sub-run whose pack declares forge needs this checkout cannot meet', 
 
   it('is refused before its run row exists, naming the typed reason', async () => {
     const { workflows } = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const parent = workflows.find(w => w.workflow.name === 'parent')?.workflow;
@@ -315,7 +311,6 @@ describe('a failed child whose checkout another run took', () => {
     await write('flaky', `bash: 'test -f marker || { touch marker; exit 3; }'`);
     await write('parent', 'workflow: flaky');
     const { workflows } = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const parent = workflows.find(({ workflow }) => workflow.name === 'parent')!.workflow;

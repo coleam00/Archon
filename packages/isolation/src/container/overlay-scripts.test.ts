@@ -30,12 +30,7 @@ import { join } from 'path';
 import { IsolationFailure } from '../errors';
 import { WriteBackDriftError } from '@archon/workflows/container-context';
 import type { DockerRunner } from './docker-exec';
-import {
-  applyOverlayChanges,
-  summarizeOverlayChanges,
-  buildWalkScript,
-  inspectOverlayChanges,
-} from './overlay';
+import { applyOverlayChanges, buildWalkScript, inspectOverlayChanges } from './overlay';
 
 // These scripts ONLY ever execute inside the Linux runner container in production.
 // Git-Bash on Windows can't create real symlinks (`ln -s` copies) and MSYS mangles
@@ -541,7 +536,7 @@ describe('the summary lists exactly what apply does', () => {
     const target = { volume: join(root, 'upper'), hostRoot: ws, image: 'fixture' };
 
     const docker = dockerAsBash();
-    const summary = await summarizeOverlayChanges(docker, target);
+    const { summary } = await inspectOverlayChanges(docker, target, false);
     const applied = await applyOverlayChanges(docker, target, undefined);
 
     const [summaryStdout, applyStdout] = docker.stdouts;
@@ -598,7 +593,7 @@ describe('the summary lists exactly what apply does', () => {
       writeFileSync(join(dest, 'notes.md'), 'v1');
       const target = { volume: join(root, 'upper'), hostRoot: ws, image: 'fixture' };
       const docker = dockerAsBash();
-      const reviewed = await inspectOverlayChanges(docker, target);
+      const reviewed = await inspectOverlayChanges(docker, target, true);
 
       writeFileSync(join(dest, 'notes.md'), 'user edit v2');
       await expect(
@@ -617,7 +612,7 @@ describe('the summary lists exactly what apply does', () => {
       writeFileSync(join(dest, 'notes.md'), 'v1');
       const target = { volume: join(root, 'upper'), hostRoot: ws, image: 'fixture' };
       const docker = dockerAsBash();
-      const reviewed = await inspectOverlayChanges(docker, target);
+      const reviewed = await inspectOverlayChanges(docker, target, true);
 
       writeFileSync(join(upper, 'notes.md'), 'changed after review');
       await expect(
@@ -634,7 +629,7 @@ describe('the summary lists exactly what apply does', () => {
     writeFileSync(join(dest, 'notes.md'), 'v1');
     const target = { volume: join(root, 'upper'), hostRoot: ws, image: 'fixture' };
     const docker = dockerAsBash();
-    const reviewed = await inspectOverlayChanges(docker, target);
+    const reviewed = await inspectOverlayChanges(docker, target, true);
 
     const applied = await applyOverlayChanges(docker, target, undefined, reviewed.reviewDigest);
     expect(applied.filesApplied).toBe(1);

@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@archon/chat-contract": "workspace:*",
-    "@slack/bolt": "^4.6.0"
+    "@slack/bolt": "^4.6.0",
+    "@slack/web-api": "^7.15.0"
   }
 }

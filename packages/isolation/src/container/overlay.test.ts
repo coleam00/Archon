@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getArchonTempPath } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { summarizeOverlayChanges, applyOverlayChanges, applyOwner } from './overlay';
+import { inspectOverlayChanges, applyOverlayChanges, daemonWriteOwner } from './overlay';
 import { extractDockerError, type DockerRunner, type DockerExecResult } from './docker-exec';
 import { IsolationFailure, isKnownIsolationError } from '../errors';
 
@@ -29,10 +29,10 @@ function records(...recs: [string, string][]): string {
   return recs.map(([tag, path]) => `${tag}\t${path}`).join('\0') + (recs.length ? '\0' : '');
 }
 
-describe('summarizeOverlayChanges', () => {
+describe('inspectOverlayChanges', () => {
   test('mounts the volume + host root read-only, runs bash, and is capability-hardened', async () => {
     const docker = fakeDocker({ stdout: '', stderr: '' });
-    await summarizeOverlayChanges(docker, TARGET);
+    await inspectOverlayChanges(docker, TARGET, false);
     const joined = docker.calls[0]?.join(' ') ?? '';
     expect(joined).toContain('run --rm');
     expect(joined).toContain('archon-x-upper:/upper:ro');
@@ -45,7 +45,7 @@ describe('summarizeOverlayChanges', () => {
     const recs: [string, string][] = [];
     for (let i = 0; i < 250; i++) recs.push(['A', `f${i}.txt`]);
     const docker = fakeDocker({ stdout: records(...recs), stderr: '' });
-    const summary = await summarizeOverlayChanges(docker, TARGET);
+    const { summary } = await inspectOverlayChanges(docker, TARGET, false);
     expect(summary.added.length).toBe(200);
     expect(summary.totalCount).toBe(250);
     expect(summary.truncated).toBe(true);
@@ -60,7 +60,9 @@ describe('summarizeOverlayChanges', () => {
     const docker = fakeDocker(() => {
       throw failure;
     });
-    const error = await summarizeOverlayChanges(docker, TARGET).catch((error: unknown) => error);
+    const error = await inspectOverlayChanges(docker, TARGET, false).catch(
+      (error: unknown) => error
+    );
     expect(error).toBeInstanceOf(Error);
     if (!(error instanceof Error)) throw new Error('expected inspection failure');
     expect(error.message).toContain(cause.stderr);
@@ -143,7 +145,7 @@ function hardening(argv: string[], image = TARGET.image): Record<string, string[
 test.each([
   [
     'summary',
-    (docker: DockerRunner) => summarizeOverlayChanges(docker, TARGET),
+    (docker: DockerRunner) => inspectOverlayChanges(docker, TARGET, false),
     ['DAC_READ_SEARCH'],
   ],
   [
@@ -165,7 +167,7 @@ test.each([
 });
 
 test.each([
-  ['summary', (docker: DockerRunner) => summarizeOverlayChanges(docker, TARGET)],
+  ['summary', (docker: DockerRunner) => inspectOverlayChanges(docker, TARGET, false)],
   ['apply', (docker: DockerRunner) => applyOverlayChanges(docker, TARGET, undefined)],
 ] as const)(
   'the %s helper propagates unexpected runner failures unchanged',
@@ -178,12 +180,12 @@ test.each([
   }
 );
 
-describe('applyOwner', () => {
+describe('daemonWriteOwner', () => {
   const trackTempRoot = trackTempRoots();
 
   /** The uid a file this process creates gets, whoever runs the suite. */
   function ownUid(): number {
-    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'apply-owner-uid-')));
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'write-owner-uid-')));
     writeFileSync(join(dir, 'f'), '');
     return statSync(join(dir, 'f')).uid;
   }
@@ -203,13 +205,13 @@ describe('applyOwner', () => {
 
   const probes = (): string[] =>
     existsSync(getArchonTempPath())
-      ? readdirSync(getArchonTempPath()).filter(n => n.startsWith('apply-owner-'))
+      ? readdirSync(getArchonTempPath()).filter(n => n.startsWith('write-owner-'))
       : [];
 
   test('hands nothing back when the daemon already writes as the host user', async () => {
     const docker = daemon();
     const uid = ownUid();
-    expect(await applyOwner(docker, 'img', { uid, gid: 7 })).toBeUndefined();
+    expect(await daemonWriteOwner(docker, 'img', { uid, gid: 7 })).toBeUndefined();
     // The probe runs with exactly the apply helper's privileges.
     const flags = hardening(docker.calls[0] ?? [], 'img');
     flags['--cap-add']?.sort();
@@ -225,13 +227,13 @@ describe('applyOwner', () => {
   // A rootful daemon: the helper's file is root's, not the host user's (#7602).
   test('hands everything to the host user when the daemon writes as someone else', async () => {
     const host = { uid: ownUid() + 1, gid: 7 };
-    expect(await applyOwner(daemon(), 'img', host)).toBe(host);
+    expect(await daemonWriteOwner(daemon(), 'img', host)).toBe(host);
     expect(probes()).toEqual([]);
   });
 
   test('asks nothing where the host has no uids', async () => {
     const docker = daemon();
-    expect(await applyOwner(docker, 'img', undefined)).toBeUndefined();
+    expect(await daemonWriteOwner(docker, 'img', undefined)).toBeUndefined();
     expect(docker.calls).toEqual([]);
   });
 
@@ -243,9 +245,9 @@ describe('applyOwner', () => {
       },
     ],
     ['the probe writes nothing', daemon(false)],
-  ] as const)('refuses when %s', async (_case, docker) => {
-    await expect(applyOwner(docker, 'img', { uid: ownUid(), gid: 7 })).rejects.toThrow(
-      'Write-back apply refused before writing'
+  ] as const)('throws when %s', async (_case, docker) => {
+    await expect(daemonWriteOwner(docker, 'img', { uid: ownUid(), gid: 7 })).rejects.toThrow(
+      'Could not learn which user the Docker daemon writes files as'
     );
     expect(probes()).toEqual([]);
   });

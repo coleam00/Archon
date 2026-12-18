@@ -148,7 +148,7 @@ async function requireCredentialAdmin(
     return { error: apiError(c, 401, 'Web authentication required to change stored credentials') };
   }
   try {
-    if (!(await adminMay(actor, async userId => (await getUserById(userId))?.role))) {
+    if (!(await adminMay(actor, getUserById))) {
       return {
         error: apiError(c, 403, 'Only the operator or an admin may change stored credentials'),
       };
@@ -168,9 +168,7 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
     const actor = await resolveRunActor(c);
     let manage = false;
     try {
-      manage =
-        actor.kind !== 'unidentified' &&
-        (await adminMay(actor, async userId => (await getUserById(userId))?.role));
+      manage = actor.kind !== 'unidentified' && (await adminMay(actor, getUserById));
     } catch (error) {
       if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
       throw error;

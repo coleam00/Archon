@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { installOperatorId } from './operator-identity';
 import { answererOf, authorizeRunAction, type RunActor } from './run-authorization';
 import type { ChatActor } from '@archon/chat-contract';
 import type { UserRole } from '../schemas/user';
@@ -47,10 +46,17 @@ test('an answer is recorded as coming from the declared name, the chat user or t
     by: { userId: 'u-1' },
     byProof: null,
   });
-  expect(answererOf({ kind: 'operator' })).toEqual({
-    by: { declared: installOperatorId(process.env) ?? 'operator' },
-    byProof: 'declared',
-  });
+  const priorUserId = process.env.ARCHON_USER_ID;
+  process.env.ARCHON_USER_ID = 'install-operator';
+  try {
+    expect(answererOf({ kind: 'operator' })).toEqual({
+      by: { declared: 'install-operator' },
+      byProof: 'declared',
+    });
+  } finally {
+    if (priorUserId === undefined) delete process.env.ARCHON_USER_ID;
+    else process.env.ARCHON_USER_ID = priorUserId;
+  }
   expect(answererOf({ kind: 'operator', declared: 'factory-agent', proof: 'token' })).toEqual({
     by: { declared: 'factory-agent' },
     byProof: 'token',

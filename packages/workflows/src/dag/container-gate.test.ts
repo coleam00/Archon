@@ -31,6 +31,7 @@ import {
   releaseRunContainer,
 } from './container-gate';
 import type { IWorkflowStore } from '../store';
+import type { ContainerWriteBackBackend } from '../container-context';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import { createFileWorkflowStore } from '../file-store/store';
 import * as sourceLoader from '../workflow-source/load';
@@ -83,11 +84,17 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     };
   }
 
-  function makeWritebackBackend(over?: Partial<Record<string, unknown>>) {
-    return {
+  function makeWritebackBackend(
+    over?: Partial<Record<string, unknown>>
+  ): ContainerWriteBackBackend {
+    const backend: ContainerWriteBackBackend = {
       suspend: mock(async () => undefined),
       prepareSuspend: mock(async () => mock(async () => undefined)),
       finalize: mock(async () => ({ requiresApproval: false as boolean })),
+      finalizeForApproval: mock(async () => ({
+        requiresApproval: false,
+        reviewDigest: 'summary-digest',
+      })),
       applyChanges: mock(async () => ({
         filesApplied: 0,
         filesDeleted: 0,
@@ -95,8 +102,15 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       })),
       discardChanges: mock(async () => undefined),
       destroy: mock(async () => undefined),
-      ...over,
     };
+    Object.assign(backend, over);
+    // The approval path asks for the digest. This reads `finalize` at call time, so a test
+    // that reassigns it answers both, and its own digest wins.
+    backend.finalizeForApproval = mock(async () => ({
+      reviewDigest: 'summary-digest',
+      ...(await backend.finalize('env-x')),
+    }));
+    return backend;
   }
 
   /** Run a single pre-completed bash node under a container context so the gate runs. */
@@ -781,7 +795,11 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     // write-back without it.
     expect(store.updateWorkflowRun).toHaveBeenCalledWith('wb-run', {
       metadata: {
-        pending_writeback: { envId: 'env-x', reviewDigest: 'summary-digest' },
+        pending_writeback: {
+          envId: 'env-x',
+          reviewDigest: 'summary-digest',
+          pauseId: expect.any(String),
+        },
       },
     });
     expect(store.updateWorkflowRun.mock.invocationCallOrder[0]).toBeLessThan(
@@ -945,7 +963,11 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       Promise.resolve(
         makeWorkflowRun('wb-run', {
           metadata: {
-            pending_writeback: { envId: 'env-x', reviewDigest: 'summary-digest' },
+            pending_writeback: {
+              envId: 'env-x',
+              reviewDigest: 'summary-digest',
+              pauseId: 'wb-pause',
+            },
             wait: wbWait('apply'),
           },
         })
@@ -1026,7 +1048,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   // and unresolved, so the teardown PRESERVES the volume (never destroy the only copy).
   it('apply-throw in approve mode leaves an unresolved write-back (teardown preserves)', async () => {
     const { store, metadata } = statefulGateStore({
-      pending_writeback: { envId: 'env-x', reviewDigest: 'summary-digest' },
+      pending_writeback: { envId: 'env-x', reviewDigest: 'summary-digest', pauseId: 'wb-pause' },
       wait: wbWait('apply'),
     });
     const backend = makeWritebackBackend({
@@ -1043,7 +1065,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   // overlay preserved for the operator to reconcile.
   it('resume after approve with a held claim and no resolution fails for reconciliation', async () => {
     const { store, metadata } = statefulGateStore({
-      pending_writeback: { envId: 'env-x', reviewDigest: 'summary-digest' },
+      pending_writeback: { envId: 'env-x', reviewDigest: 'summary-digest', pauseId: 'wb-pause' },
       wait: wbWait('apply'),
     });
     store.claimWriteback = mock(async () => ({ claimed: false }));
@@ -1107,7 +1129,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     'an answered write-back wait (%s) claims and applies, or discards, then completes',
     async (decision, applies, discards) => {
       const { store, metadata } = statefulGateStore({
-        pending_writeback: { envId: 'env-x', reviewDigest: 'summary-digest' },
+        pending_writeback: { envId: 'env-x', reviewDigest: 'summary-digest', pauseId: 'wb-pause' },
         wait: wbWait(decision),
       });
       const backend = makeWritebackBackend();
@@ -1157,7 +1179,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
 
   it('an approved write-back whose live state drifted writes nothing and opens a fresh review', async () => {
     const { store, metadata } = statefulGateStore({
-      pending_writeback: { envId: 'env-x', reviewDigest: 'reviewed-digest' },
+      pending_writeback: { envId: 'env-x', reviewDigest: 'reviewed-digest', pauseId: 'wb-pause' },
       wait: wbWait('apply'),
     });
     store.claimWriteback = mock(() => Promise.resolve({ claimed: true }));
@@ -1189,8 +1211,57 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     expect(metadata.pending_writeback).toEqual({
       envId: 'env-x',
       reviewDigest: 'current-digest',
+      pauseId: expect.any(String),
     });
     expect(hasUnresolvedWriteback(metadata)).toBe(true);
+  });
+
+  it('a reopen whose pause never lands leaves no answer that applies unreviewed state', async () => {
+    const summary = {
+      added: ['x'],
+      modified: [],
+      deleted: [],
+      symlinks: [],
+      skipped: [],
+      totalCount: 1,
+      truncated: false,
+    };
+    const { store, metadata } = statefulGateStore({
+      pending_writeback: { envId: 'env-x', reviewDigest: 'reviewed-digest', pauseId: 'wb-pause' },
+      wait: wbWait('apply'),
+    });
+    const backend = makeWritebackBackend({
+      applyChanges: mock(async () => {
+        throw new WriteBackDriftError();
+      }),
+      finalize: mock(async () => ({
+        requiresApproval: true,
+        reviewDigest: 'current-digest',
+        changeSummary: summary,
+      })),
+    });
+    // The pause that would show the new digest never lands.
+    store.pauseWorkflowRunForWait = mock(() => Promise.reject(new Error('did not pause')));
+    await expect(runGateWithStore(store, backend, 'approve')).rejects.toThrow(/did not pause/);
+    expect(metadata.pending_writeback).toEqual({
+      envId: 'env-x',
+      reviewDigest: 'current-digest',
+      pauseId: expect.any(String),
+    });
+
+    // The next entry still sees the answer that approved `reviewed-digest`, beside a digest
+    // it never reviewed: it must re-open review rather than apply that state.
+    const next = makeWritebackBackend({
+      finalize: mock(async () => ({
+        requiresApproval: true,
+        reviewDigest: 'current-digest',
+        changeSummary: summary,
+      })),
+    });
+    store.pauseWorkflowRunForWait = mock(() => Promise.resolve(undefined));
+    await runGateWithStore(store, next, 'approve');
+    expect(next.applyChanges).not.toHaveBeenCalled();
+    expect(store.pauseWorkflowRunForWait).toHaveBeenCalledTimes(1);
   });
 
   it('an applied decision from a wait without a review digest re-opens review without claiming', async () => {
@@ -1438,6 +1509,10 @@ describe('releaseRunContainer', () => {
       suspend: mock(async () => undefined),
       prepareSuspend: mock(async () => async () => undefined),
       finalize: mock(async () => ({ requiresApproval: false })),
+      finalizeForApproval: mock(async () => ({
+        requiresApproval: false,
+        reviewDigest: 'summary-digest',
+      })),
       applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
       discardChanges: mock(async () => undefined),
       destroy,

@@ -29,8 +29,6 @@ export function setupRoutingTests() {
     } = {}
   ) {
     return {
-      success: true,
-      message: 'ok',
       workflow: {
         kind: 'start' as const,
         definition: makeTestResolvedWorkflow({

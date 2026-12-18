@@ -5,7 +5,6 @@ import { dirname, join } from 'path';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { readPackGraph } from '@archon/core/workflows/pack-graph';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { providerRegistry } from '@archon/providers';
 import { registerPackGraphRoute } from './api.packs';
 import { packGraphResponseSchema } from './schemas/workflow.schemas';
 
@@ -38,7 +37,6 @@ async function graphApp(
       commands: {},
       assistants: { claude: {}, codex: {} },
     }),
-    providers: providerRegistry,
     triggersDirectory: () => triggersDirectory,
     projectKeyOf: async () => null,
     projectOf: async () => null,

@@ -616,13 +616,24 @@ integration(
     expect((await loadProviderPlugins(env.pluginsDir)).map(provider => provider.id)).toEqual([
       'test-provider',
     ]);
-    const doctor = await cli(env, ['doctor', '--json', '--cwd', env.projectDir]);
-    expect(doctor.output).toContain('✓ Installed providers:');
-    // Doctor reads the workflows of the directory the test runs in, so the row may carry
-    // the label naming workflows whose model did not resolve; this test checks the row.
-    expect(doctor.output).toMatch(
-      /test-provider(?: \(model not resolved: [^\n]*\))?: Configuration: Configuration inspected/
+    // The project selects test-provider and loads no bundled workflows, so doctor runs its
+    // diagnostics because of this config, not because of workflows it happens to find.
+    // Doctor reads the process directory (it takes no `--cwd`), so the call runs there.
+    await mkdir(join(env.projectDir, '.archon'), { recursive: true });
+    await writeFile(
+      join(env.projectDir, '.archon', 'config.yaml'),
+      'assistant: test-provider\ndefaults:\n  loadDefaultWorkflows: false\n'
     );
+    const previousCwd = process.cwd();
+    process.chdir(env.projectDir);
+    let doctor: { code: number; output: string };
+    try {
+      doctor = await cli(env, ['doctor', '--json']);
+    } finally {
+      process.chdir(previousCwd);
+    }
+    expect(doctor.output).toContain('✓ Installed providers:');
+    expect(doctor.output).toContain('test-provider: Configuration: Configuration inspected');
     expect(doctor.output).not.toContain('opencode:');
     expect(doctor.output).not.toContain('Plugin mutation locked');
     expect((await spawnMutation('update', `${ID}@v2`))[0]).toBe(0);

@@ -66,7 +66,7 @@ const { deriveBundledAncestry, describeWorkflowShape, promptCharsBucket } = awai
 
 /** Parse and resolve a workflow the way discovery does for an include-free file. */
 function resolve(yaml: string): ResolvedWorkflow {
-  const parsed = parseWorkflow(yaml, 'custom.yaml', providerRegistry);
+  const parsed = parseWorkflow(yaml, 'custom.yaml');
   if (!parsed.workflow) throw new Error(parsed.error.error);
   const { workflows, errors } = expandWorkflowIncludes(
     new Map([[parsed.workflow.name, parsed.workflow]])
@@ -92,11 +92,7 @@ function resolveProjectCopy(
   const rawByName = new Map<string, WorkflowDefinition>();
   for (const [key, content] of Object.entries(BUNDLED_WORKFLOWS)) {
     const path = BUNDLED_WORKFLOW_PATHS[key];
-    const { workflow } = parseWorkflow(
-      content,
-      path ? basename(path) : `${key}.yaml`,
-      providerRegistry
-    );
+    const { workflow } = parseWorkflow(content, path ? basename(path) : `${key}.yaml`);
     if (!workflow) continue;
     const owner = BUNDLED_WORKFLOW_OWNERS[key];
     if (owner) qualifyWorkflowResources(workflow, { source: 'bundled', ...owner });
@@ -106,8 +102,7 @@ function resolveProjectCopy(
   if (yaml === undefined) throw new Error(`${bundledKey} is not bundled`);
   const parsed = parseWorkflow(
     edit(yaml.replace(new RegExp(`^name: ${bundledKey}$`, 'm'), `name: ${name}`)),
-    `${name}.yaml`,
-    providerRegistry
+    `${name}.yaml`
   );
   if (!parsed.workflow) throw new Error(parsed.error.error);
   const owner = BUNDLED_WORKFLOW_OWNERS[bundledKey];

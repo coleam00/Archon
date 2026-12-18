@@ -70,19 +70,23 @@ export async function completeWithAsks(
 
 /**
  * Delete run `runId` the way runs are deleted, by age (`deleteOldWorkflowRuns`), and no other:
- * every run's start moves 30 days back, keeping the order the item reads read runs in, and
- * every other run counts as resumed just now, so the sweep keeps it.
+ * every run's start moves 30 days back, keeping the order the item reads read runs in; `runId`
+ * also ended 30 days earlier, and every other run counts as resumed, and if it ended, ended,
+ * just now, so the sweep keeps it.
  */
 export async function deleteByAge(harness: Harness, runId: string): Promise<void> {
   const { getDatabaseType, getDialect } = await import('./connection');
-  const shifted =
+  const shifted = (column: string): string =>
     getDatabaseType() === 'sqlite'
-      ? "strftime('%Y-%m-%d %H:%M:%f', started_at, '-30 days')"
-      : "started_at - INTERVAL '30 days'";
-  // Both read the row's values from before the update.
+      ? `strftime('%Y-%m-%d %H:%M:%f', ${column}, '-30 days')`
+      : `${column} - INTERVAL '30 days'`;
+  const now = getDialect().now();
+  // Each reads the row's values from before the update.
   await harness.db.query(
-    `UPDATE remote_agent_workflow_runs SET started_at = ${shifted},
-       active_phase_started_at = CASE WHEN id = $1 THEN ${shifted} ELSE ${getDialect().now()} END`,
+    `UPDATE remote_agent_workflow_runs SET started_at = ${shifted('started_at')},
+       active_phase_started_at = CASE WHEN id = $1 THEN ${shifted('started_at')} ELSE ${now} END,
+       completed_at = CASE WHEN id = $1 THEN ${shifted('completed_at')}
+         WHEN completed_at IS NOT NULL THEN ${now} END`,
     [runId]
   );
   expect((await harness.store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([runId]);
@@ -292,7 +296,10 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       ]);
 
       for (const id of [kept, swept]) {
-        await harness.backdate(id, { started_at: new Date('2020-01-01T00:00:00Z') });
+        await harness.backdate(id, {
+          started_at: new Date('2020-01-01T00:00:00Z'),
+          completed_at: new Date('2020-01-01T00:00:00Z'),
+        });
         await harness.db.query(
           'UPDATE remote_agent_workflow_runs SET active_phase_started_at = NULL WHERE id = $1',
           [id]

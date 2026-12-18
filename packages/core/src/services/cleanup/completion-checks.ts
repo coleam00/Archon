@@ -10,8 +10,9 @@ import {
   execFileAsync,
   getDefaultBranch,
   getUniqueCommitCount,
-  hasUncommittedChangesStrict,
   isPatchEquivalent,
+  readRemovalWork,
+  removalWorkReason,
   toBranchName,
   toRepoPath,
   toWorktreePath,
@@ -62,10 +63,11 @@ async function checkCompletionWorktree(
 ): Promise<void> {
   try {
     const workingPath = toWorktreePath(env.working_path);
-    if ((await worktreeExists(workingPath)) && (await hasUncommittedChangesStrict(workingPath))) {
+    const work = (await worktreeExists(workingPath)) ? await readRemovalWork(workingPath) : 'none';
+    if (work !== 'none') {
       check.blockers.push({
         reason: 'uncommitted_work',
-        message: 'uncommitted changes in worktree',
+        message: `worktree ${removalWorkReason(work)}`,
       });
     }
   } catch (error) {

@@ -19,11 +19,28 @@ export function projectConformance(host: ConformanceHost): void {
     const { call } = host;
 
     let projects = 0;
-    /** A registered project over a fresh directory: a Git checkout with no remote, or a folder. */
+    /**
+     * A registered project over a fresh directory: a folder, or a Git checkout with no remote
+     * whose one local branch is `main`.
+     */
     async function registered(kind: Codebase['kind']): Promise<Codebase> {
       projects += 1;
       const path = await mkdtemp(join(host.home, `project-${String(projects)}-`));
-      if (kind === 'repo') execFileSync('git', ['init', '-q', path]);
+      if (kind === 'repo') {
+        const git = (...args: string[]) => execFileSync('git', ['-C', path, ...args]);
+        git('init', '-qb', 'main');
+        git(
+          '-c',
+          'user.name=T',
+          '-c',
+          'user.email=t@example.test',
+          'commit',
+          '-q',
+          '--allow-empty',
+          '-m',
+          'init'
+        );
+      }
       const { createCodebase } = await import('../db/codebases');
       return createCodebase({ name: `project-${String(projects)}`, default_cwd: path, kind });
     }
@@ -34,12 +51,17 @@ export function projectConformance(host: ConformanceHost): void {
       refusal: { code, message: expect.any(String), ...fields } as ProjectRefusal,
     });
 
-    test('a base branch is pinned by name and cleared by ID, where no remote can refuse it', async () => {
+    test('with no remote, a local base branch is pinned by name and cleared by ID, and a missing one is refused', async () => {
       const project = await registered('repo');
       const named = { id: project.id, name: project.name };
-      expect(await call('projectSet', { project: project.name, baseBranch: 'release' })).toEqual({
+      expect(await call('projectSet', { project: project.name, baseBranch: 'release' })).toEqual(
+        refused('base_branch_not_found')
+      );
+      const { getCodebase } = await import('../db/codebases');
+      expect((await getCodebase(project.id))?.default_branch).toBe(project.default_branch);
+      expect(await call('projectSet', { project: project.name, baseBranch: 'main' })).toEqual({
         ok: true,
-        result: { project: named, baseBranch: 'release' },
+        result: { project: named, baseBranch: 'main' },
       });
       expect(await call('projectSet', { project: project.id, clearBaseBranch: true })).toEqual({
         ok: true,
@@ -81,6 +103,57 @@ export function projectConformance(host: ConformanceHost): void {
       expect(rows).toContainEqual(row);
       expect(row.key).toStartWith('_folder/');
     });
+
+    // A relative path is what older versions could write; an absolute one whose directory is
+    // gone is a checkout moved or deleted after registration.
+    for (const [kind, label, storedAs] of [
+      ['relative_path', 'a relative path', () => 'projects/repo'],
+      [
+        'missing_checkout',
+        'a checkout that no longer exists',
+        () => join(host.home, 'gone', 'checkout'),
+      ],
+    ] as const) {
+      test(`a row stored with ${label} is listed, marked with its repair, and not rewritten`, async () => {
+        const [bad, good] = [await registered('folder'), await registered('folder')];
+        const stored = storedAs();
+        const { getDatabase } = await import('../db/connection');
+        const storedPath = async (): Promise<string | undefined> =>
+          (
+            await getDatabase().query<{ default_cwd: string }>(
+              'SELECT default_cwd FROM remote_agent_codebases WHERE id = $1',
+              [bad.id]
+            )
+          ).rows[0]?.default_cwd;
+        type Row = { id: string; problem?: { kind: string; message: string } };
+        const list = async (): Promise<Row[]> => {
+          const listed = await call('projectList', {});
+          if (!listed.ok) throw new Error('the list was refused');
+          return (listed.result as { projects: Row[] }).projects;
+        };
+        await getDatabase().query(
+          'UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2',
+          [stored, bad.id]
+        );
+        try {
+          const rows = await list();
+          const problem = rows.find(row => row.id === bad.id)?.problem;
+          expect(problem?.kind).toBe(kind);
+          expect(problem?.message).toContain(bad.name);
+          expect(problem?.message).toContain(stored);
+          expect(problem?.message).toContain('archon project move');
+          expect(rows.find(row => row.id === good.id)).not.toHaveProperty('problem');
+          expect(await storedPath()).toBe(stored);
+        } finally {
+          // The move the problem names repairs the row, and later fixtures never meet it.
+          expect(
+            await call('projectMove', { project: bad.id, path: bad.default_cwd })
+          ).toMatchObject({ ok: true });
+        }
+        expect(await storedPath()).toBe(bad.default_cwd);
+        expect((await list()).find(row => row.id === bad.id)).not.toHaveProperty('problem');
+      });
+    }
 
     test('an unknown project is refused with the operation that lists the projects', async () => {
       const outcome = await call('projectRemove', { project: 'nowhere' });

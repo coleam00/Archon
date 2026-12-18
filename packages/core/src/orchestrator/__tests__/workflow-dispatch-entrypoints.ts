@@ -36,8 +36,6 @@ export function registerNoProjectTests() {
     test('asks for a project even when only one is registered', async () => {
       mockHandleCommand.mockReturnValueOnce(
         Promise.resolve({
-          success: true,
-          message: 'Running workflow assist...',
           workflow: { kind: 'start', definition: assistWorkflow, args: 'test prompt' },
         })
       );
@@ -51,6 +49,8 @@ export function registerNoProjectTests() {
 
       expect(mockSelectConversationProject).not.toHaveBeenCalled();
       expect(start.written).toHaveLength(0);
+      // The question is the only line: nothing says the workflow is starting before it.
+      expect(platform.sendMessage).toHaveBeenCalledTimes(1);
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'conv-1',
         'Which project should this workflow run on?\n\n- test-repo\n\n' +
@@ -95,8 +95,6 @@ export function registerStartNoticesTests() {
     function runsWorkflow(definition: ResolvedWorkflow, parseWarnings?: string[]): void {
       mockHandleCommand.mockReturnValueOnce(
         Promise.resolve({
-          success: true,
-          message: `Running workflow ${definition.name}...`,
           workflow: { kind: 'start', definition, args: 'test prompt', parseWarnings },
         })
       );

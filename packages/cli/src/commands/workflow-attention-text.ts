@@ -9,7 +9,7 @@
  */
 import {
   isHeldByRun,
-  limitCredentialLabel,
+  usageLimitName,
   type AttentionQueueItem,
   type AttentionQueueItemWithoutRun,
   type RunAttentionQueueItem,
@@ -20,7 +20,7 @@ import {
   stalledLines,
   unreadableRunLines,
 } from '@archon/workflows/attention-text';
-import { credentialUseCommand, storeCredentialLine } from '@archon/workflows/credential-switch';
+import { limitCredentialLines } from '@archon/workflows/credential-switch';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { formatAge } from '@archon/paths/duration';
 import {
@@ -200,21 +200,11 @@ type UsageLimitItem = Extract<AttentionQueueItem, { kind: 'usage_limit' }>;
 const limitName = (item: UsageLimitItem): string =>
   item.provider === undefined
     ? 'usage or rate limit (provider not recorded)'
-    : `${item.provider} usage or rate limit${item.credential === undefined ? '' : ` on ${limitCredentialLabel(item.credential)}`}`;
+    : usageLimitName({ ...item, provider: item.provider });
 
-/**
- * How to switch the limited credential's default, spelled for the CLI (`switchWith`), after
- * storing a credential first when the limit ran out on the provider's own login.
- */
+/** How to move off the credential that ran out, when the failure recorded one. */
 const limitSwitchLines = (item: UsageLimitItem): string[] =>
-  item.switchWith === undefined
-    ? []
-    : [
-        ...(item.credential?.source === 'native'
-          ? [storeCredentialLine(item.credential.vendor)]
-          : []),
-        `switch to a credential with usage left: ${credentialUseCommand(item.switchWith.vendor)} (a project's default: add --project); it goes again on the next wake pass`,
-      ];
+  limitCredentialLines(item.credential, 'it goes again on the next wake pass');
 
 /** The key of the one limit an item waits on: its provider and the credential that ran out. */
 const limitKey = (item: UsageLimitItem): string | undefined =>

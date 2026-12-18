@@ -167,8 +167,11 @@ function sanitizeGateText(value: string): string {
   return `\`${capped.replace(/`/g, "'")}\``;
 }
 
+/** Why a wait is raised again: the reviewed state changed, or the answer cannot be tied to one. */
+type ReopenReason = 'drift' | 'legacy';
+
 /** Render the write-back change summary and what each answer does, for the wait's message. */
-function renderWriteBackSummary(summary: OverlayChangeSummary, liveChanged = false): string {
+function renderWriteBackSummary(summary: OverlayChangeSummary, reason?: ReopenReason): string {
   const { added, modified, deleted, symlinks, skipped, totalCount, truncated } = summary;
   // Faithfully represent what apply will do (M1): files by kind, symlinks as
   // `path -> target`, and the entries apply will skip (escaping symlinks among them). The approver sees exactly what lands and what won't.
@@ -186,10 +189,15 @@ function renderWriteBackSummary(summary: OverlayChangeSummary, liveChanged = fal
     `${totalCount} change(s): ${added.length} added, ${modified.length} modified, ${deleted.length} deleted, ${symlinks.length} symlink(s):`,
     ...preview.map(p => `  ${p}`),
   ];
-  if (liveChanged)
+  if (reason === 'drift')
     lines.push(
       '',
       'The live folder changed after the previous review, so nothing was applied. Review this current summary and answer again.'
+    );
+  if (reason === 'legacy')
+    lines.push(
+      '',
+      'The previous answer cannot be tied to the state it approved, so nothing was applied. Review this current summary and answer again.'
     );
   if (truncated || totalCount > preview.length) {
     lines.push(`  … and ${totalCount - preview.length} more`);
@@ -240,6 +248,12 @@ function recordedWriteBackDecision(
   return WRITE_BACK_OPTIONS.find(option => option.id === answer.decision)?.id;
 }
 
+/** The pause the recorded write-back answer belongs to, when the wait names one. */
+function answeredWriteBackPauseId(metadata: Record<string, unknown>): string | undefined {
+  const wait = readWorkflowWaitContext(metadata.wait);
+  return wait?.kind === 'attention' ? wait.pauseId : undefined;
+}
+
 /**
  * The engine-level container write-back decision (Phase C). Runs after the last node
  * succeeds, and again on each resume (the DAG re-runs with every node skipped and lands
@@ -275,11 +289,34 @@ export async function runContainerWriteBackGate(
 
   const decision = recordedWriteBackDecision(meta);
   if (decision === 'apply') {
-    const pending = meta.pending_writeback as { reviewDigest?: unknown } | undefined;
+    const pending = meta.pending_writeback as
+      | { reviewDigest?: unknown; pauseId?: unknown }
+      | undefined;
     const reviewDigest =
       typeof pending?.reviewDigest === 'string' ? pending.reviewDigest : undefined;
-    if (reviewDigest === undefined)
-      return reopenWriteBackWait(deps, platform, conversationId, runId, containerCtx, execContext);
+    const reviewedPauseId = typeof pending?.pauseId === 'string' ? pending.pauseId : undefined;
+    // A wait raised before the digest existed, or an answer that belongs to another pause,
+    // approves state nobody reviewed: re-open the review rather than apply it.
+    if (reviewDigest === undefined || reviewedPauseId === undefined)
+      return reopenWriteBackWait(
+        deps,
+        platform,
+        conversationId,
+        runId,
+        containerCtx,
+        execContext,
+        'legacy'
+      );
+    if (answeredWriteBackPauseId(meta) !== reviewedPauseId)
+      return reopenWriteBackWait(
+        deps,
+        platform,
+        conversationId,
+        runId,
+        containerCtx,
+        execContext,
+        'drift'
+      );
     return applyApprovedWriteBack(
       deps,
       platform,
@@ -296,19 +333,22 @@ export async function runContainerWriteBackGate(
 
   // No decision yet: inspect the overlay diff. A re-raised wait shows what this binary's
   // apply would do, never a summary an earlier pause or binary recorded.
-  const finalize = await containerCtx.backend.finalize(containerCtx.envId);
-  const summary = finalize.changeSummary;
-  if (!finalize.requiresApproval || !summary) {
-    getLog().info({ runId }, 'dag.writeback_empty_diff_skipped');
-    return 'skipped';
-  }
-
   // `auto` policy: apply without pausing (logged). For unattended workflows.
   if (containerCtx.writeBack === 'auto') {
+    const finalize = await containerCtx.backend.finalize(containerCtx.envId);
+    if (!finalize.requiresApproval || !finalize.changeSummary) {
+      getLog().info({ runId }, 'dag.writeback_empty_diff_skipped');
+      return 'skipped';
+    }
     return autoApplyWriteBack(deps, platform, conversationId, runId, containerCtx);
   }
 
-  // `approve` policy (default): suspend, then raise the write-back wait.
+  // `approve` policy (default): suspend, then raise the write-back wait bound to a digest.
+  const reviewed = await containerCtx.backend.finalizeForApproval(containerCtx.envId);
+  if (!reviewed.requiresApproval || !reviewed.changeSummary) {
+    getLog().info({ runId }, 'dag.writeback_empty_diff_skipped');
+    return 'skipped';
+  }
   return raiseWriteBackWait(
     deps,
     platform,
@@ -316,8 +356,8 @@ export async function runContainerWriteBackGate(
     runId,
     containerCtx,
     execContext,
-    summary,
-    finalize.reviewDigest
+    reviewed.changeSummary,
+    reviewed.reviewDigest
   );
 }
 
@@ -363,7 +403,15 @@ async function applyApprovedWriteBack(
     });
     if (applyErr instanceof WriteBackDriftError) {
       getLog().warn({ runId, envId: containerCtx.envId }, 'dag.writeback_review_drifted');
-      return reopenWriteBackWait(deps, platform, conversationId, runId, containerCtx, execContext);
+      return reopenWriteBackWait(
+        deps,
+        platform,
+        conversationId,
+        runId,
+        containerCtx,
+        execContext,
+        'drift'
+      );
     }
     throw applyErr;
   }
@@ -391,11 +439,11 @@ async function reopenWriteBackWait(
   conversationId: string,
   runId: string,
   containerCtx: ContainerRunContext,
-  execContext: Extract<ExecutionContext, { kind: 'container' }>
+  execContext: Extract<ExecutionContext, { kind: 'container' }>,
+  reason: ReopenReason
 ): Promise<ContainerPauseReceipt | 'skipped'> {
-  const finalize = await containerCtx.backend.finalize(containerCtx.envId);
-  const summary = finalize.changeSummary;
-  if (!finalize.requiresApproval || !summary) return 'skipped';
+  const reviewed = await containerCtx.backend.finalizeForApproval(containerCtx.envId);
+  if (!reviewed.requiresApproval || !reviewed.changeSummary) return 'skipped';
   return raiseWriteBackWait(
     deps,
     platform,
@@ -403,9 +451,9 @@ async function reopenWriteBackWait(
     runId,
     containerCtx,
     execContext,
-    summary,
-    finalize.reviewDigest,
-    true
+    reviewed.changeSummary,
+    reviewed.reviewDigest,
+    reason
   );
 }
 
@@ -476,7 +524,8 @@ async function autoApplyWriteBack(
  * therefore never paused for write-back without it, and a crash between the two writes
  * leaves a running run whose teardown preserves the volume (`hasUnresolvedWriteback`)
  * and whose resume raises the wait again. A lost pause throws: it must never fall
- * through toward completion and teardown.
+ * through toward completion and teardown. The digest is recorded with the `pauseId` of the
+ * wait that shows it, so an answer can only apply the state that pause reviewed.
  */
 async function raiseWriteBackWait(
   deps: WorkflowDeps,
@@ -486,13 +535,12 @@ async function raiseWriteBackWait(
   containerCtx: ContainerRunContext,
   execContext: Extract<ExecutionContext, { kind: 'container' }>,
   summary: OverlayChangeSummary,
-  reviewDigest: string | undefined,
-  liveChanged = false
+  reviewDigest: string,
+  reason?: ReopenReason
 ): Promise<ContainerPauseReceipt> {
-  if (reviewDigest === undefined)
-    throw new Error('Write-back approval needs a digest of the reviewed live state.');
+  const pauseId = randomUUID();
   await deps.store.updateWorkflowRun(runId, {
-    metadata: { pending_writeback: { envId: containerCtx.envId, reviewDigest } },
+    metadata: { pending_writeback: { envId: containerCtx.envId, reviewDigest, pauseId } },
   });
   const wait: WorkflowAttentionWaitContext & { pauseId: string } = {
     owner: 'node',
@@ -500,9 +548,9 @@ async function raiseWriteBackWait(
     kind: 'attention',
     form: 'select',
     options: WRITE_BACK_OPTIONS.map(option => ({ ...option })),
-    pauseId: randomUUID(),
+    pauseId,
     waitingSince: new Date().toISOString(),
-    message: renderWriteBackSummary(summary, liveChanged),
+    message: renderWriteBackSummary(summary, reason),
   };
   const outcome = await suspendContainerForPause(containerCtx);
   const boundary: ContainerPauseBoundary = {};
@@ -526,7 +574,7 @@ async function raiseWriteBackWait(
         'writeback_requested',
         'writeback_requested',
         undefined,
-        { total_count: summary.totalCount, ...(liveChanged ? { reopened: true } : {}) }
+        { total_count: summary.totalCount, ...(reason ? { reopened: true } : {}) }
       );
       await sendPauseNotice(
         deps,

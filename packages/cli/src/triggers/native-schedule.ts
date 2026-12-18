@@ -11,6 +11,7 @@ import { link, mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs
 import { dirname, posix, win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
+import { shellWord } from '@archon/workflows/shell-word';
 import { launchdBackend } from './native-schedule-launchd';
 import { systemdBackend } from './native-schedule-systemd';
 import { taskSchedulerBackend } from './native-schedule-task-scheduler';
@@ -261,23 +262,18 @@ function requireBackend(target: NativeScheduleTarget, options: NativeScheduleOpt
   return backend;
 }
 
-/**
- * One argument of a command the operator is told to run, in the shell of `platform`. Windows
- * gets PowerShell single quotes, in which `$` and backticks are literal and `'` is doubled;
- * double quotes would expand a `$team` in the path. POSIX shells get single quotes.
- */
-export function shellQuote(value: string, platform: NodeJS.Platform = process.platform): string {
-  if (platform === 'win32') return `'${value.replaceAll("'", "''")}'`;
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
 /** Only POSIX hosts reach this: every Windows host has Task Scheduler. */
-function scheduleByHand(job: ScheduledJob, reason: string): NativeScheduleUnsupportedError {
+function scheduleByHand(
+  job: ScheduledJob,
+  platform: NodeJS.Platform,
+  reason: string
+): NativeScheduleUnsupportedError {
+  const word = (text: string) => shellWord(text, platform);
   const command = [
-    `cd ${shellQuote(job.workingDirectory)} &&`,
-    `ARCHON_HOME=${shellQuote(job.archonHome)}`,
-    `PATH=${shellQuote(job.path)}`,
-    ...job.programArguments.map(argument => shellQuote(argument)),
+    `cd ${word(job.workingDirectory)} &&`,
+    `ARCHON_HOME=${word(job.archonHome)}`,
+    `PATH=${word(job.path)}`,
+    ...job.programArguments.map(word),
   ].join(' ');
   return new NativeScheduleUnsupportedError(
     `This host has no scheduler Archon can install a timer with (${reason}). ` +
@@ -478,8 +474,8 @@ function renderNativeSchedule(config: NativeScheduleConfig, options: NativeSched
   const platform = options.platform ?? process.platform;
   const job = scheduledJob(config, platform);
   const backend = backendFor(platform, job.archonHome, options);
-  if (!backend) throw scheduleByHand(job, `platform ${platform}`);
-  return { job, backend, files: backend.render(job) };
+  if (!backend) throw scheduleByHand(job, platform, `platform ${platform}`);
+  return { platform, job, backend, files: backend.render(job) };
 }
 
 /** Throws why install would refuse `config` before it reaches the scheduler; changes nothing. */
@@ -498,12 +494,16 @@ export async function installNativeSchedule(
   config: NativeScheduleConfig,
   options: NativeScheduleOptions = {}
 ): Promise<{ path: string; log: string }> {
-  const { job, backend, files } = renderNativeSchedule(config, options);
+  const { platform, job, backend, files } = renderNativeSchedule(config, options);
   if (backend.probe) {
     try {
       await backend.probe();
     } catch (error) {
-      throw scheduleByHand(job, `${backend.scheduler} is not reachable: ${errorMessage(error)}`);
+      throw scheduleByHand(
+        job,
+        platform,
+        `${backend.scheduler} is not reachable: ${errorMessage(error)}`
+      );
     }
   }
 

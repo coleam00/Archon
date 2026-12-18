@@ -6,6 +6,7 @@
  */
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
+import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import {
   RESOURCE_START_METADATA_KEY,
@@ -165,6 +166,70 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
         state: 'held',
         blocker: { kind: 'same_workflow_queued', requestId: queued.requestId },
       });
+    }));
+
+  test('a dependency that recorded its merge holds the refusal and every quiet stop while its step is live, and a failure shows', () =>
+    withHarness(async harness => {
+      const { store } = harness;
+      const { admitted, start } = starts(harness);
+      const projectKey = projectKeyForCodebase(
+        { name: 'conformance', default_cwd: '/conformance' },
+        ''
+      );
+      const dependsOnLanding = (fromKey: string) =>
+        store.recordItemLink({
+          projectKey,
+          fromKey,
+          toKey: 'landing',
+          kind: 'depends_on',
+          via: 'cli',
+          by: null,
+          byProof: null,
+          fromRun: null,
+        });
+      const onItem = (key: string) =>
+        store.createWorkflowRun({
+          workflow_name: 'plan',
+          user_message: '',
+          codebase_id: CONFORMANCE_CODEBASE_ID,
+          item_key: key,
+        });
+      // The limit's round ran on dep-1, and its end's next start was refused at the limit.
+      const round = await admitted('dep-1', ONCE);
+      const caused = await start('dep-1', ONCE, { source: RUN_ENDED_SOURCE_ACTOR, id: round });
+      expect(caused.result?.status).toBe('refused');
+      const itemId = (await store.getWorkflowRun(round))?.item_id ?? '';
+      // A quiet stop on dep-2, and a failure on dep-3.
+      const quiet = await onItem('dep-2');
+      await store.cancelWorkflowRun(quiet.id);
+      const failed = await onItem('dep-3');
+      await store.claimPendingWorkflowRun(failed.id);
+      await store.failWorkflowRun(failed.id, 'failed');
+      // The landing run of the item all three depend on records its merge while it runs.
+      const landing = await onItem('landing');
+      await store.claimPendingWorkflowRun(landing.id);
+      for (const key of ['dep-1', 'dep-2', 'dep-3']) await dependsOnLanding(key);
+      await store.recordItemMerge({
+        projectKey,
+        key: 'landing',
+        change: 'https://example.test/pull/9',
+        commit: null,
+        at: new Date().toISOString(),
+        via: 'cli',
+        fromRun: null,
+      });
+      const stops = async () =>
+        (await store.listStoppedItemRuns()).flatMap(run => ('type' in run ? [] : [run.id])).sort();
+
+      expect(await standing(harness, caused.receiptId, itemId)).toMatchObject({
+        state: 'held',
+        blocker: { kind: 'depends_on', item: { key: 'landing' } },
+      });
+      expect(await stops()).toEqual([failed.id]);
+
+      await store.completeWorkflowRun(landing.id, { duration_ms: 1 });
+      expect(await standing(harness, caused.receiptId, itemId)).toEqual({ state: 'outstanding' });
+      expect(await stops()).toEqual([round, quiet.id, failed.id].sort());
     }));
 
   test('an open ask on the item holds it, and an end that holds ends it', () =>

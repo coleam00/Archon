@@ -68,9 +68,9 @@ export interface WriteBackFinalizeResult {
   changeSummary?: OverlayChangeSummary;
   /**
    * What the live paths this diff touches looked like when the summary was made, as a
-   * digest. An approved apply must present the same digest; a different one means the
-   * live folder changed while the wait was open, so nothing may be written until a new
-   * summary is approved.
+   * digest; only `finalizeForApproval` returns one. An approved apply must present the same
+   * digest; a different one means the live folder changed while the wait was open, so
+   * nothing may be written until a new summary is approved.
    */
   reviewDigest?: string;
 }
@@ -118,8 +118,16 @@ export interface ContainerWriteBackBackend {
     expectedContainerId: string,
     dockerTimeoutMs?: number
   ): Promise<() => Promise<void>>;
-  /** Inspect the overlay diff → whether a write-back gate is warranted + summary. */
+  /**
+   * Inspect the overlay diff → whether a write-back gate is warranted + summary. Costs one
+   * walk and no fingerprinting: what `write_back: auto` needs.
+   */
   finalize(envId: string): Promise<WriteBackFinalizeResult>;
+  /**
+   * As `finalize`, also digesting the reviewed state an approval is bound to. What an
+   * approval wait and a re-opened review need.
+   */
+  finalizeForApproval(envId: string): Promise<WriteBackFinalizeResult & { reviewDigest: string }>;
   /**
    * Apply the overlay diff to the live root (the ONE live-root write). With
    * `expectedReviewDigest`, the backend refuses with `WriteBackDriftError` before writing

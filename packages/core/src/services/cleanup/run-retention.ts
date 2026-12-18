@@ -9,6 +9,7 @@
  * `removeRunFiles`'s.
  */
 import type { DeletedWorkflowRun, IWorkflowStore } from '@archon/workflows/store';
+import { assertWithdrawable } from '@archon/workflows/workflow-source';
 import { loadRetentionDays } from '../../config/retention-config';
 import { getLog } from './log';
 import type { RetentionReport } from './reports';
@@ -294,7 +295,8 @@ async function storeBytes(
   }
   for (const { path, bytes } of found.entries) {
     try {
-      await checkRemovable(path);
+      // Entries are sealed read-only; a sweep withdraws one and gives write back first.
+      await assertWithdrawable(path);
     } catch (error) {
       // An entry gone since the listing frees nothing and fails nothing.
       if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
