@@ -54,6 +54,8 @@ import {
 import { reconcilePiCredential } from './setup-pi-credential';
 import {
   checkExistingConfig,
+  type ExistingConfig,
+  formatExistingConfigSummary,
   generateEnvContent,
   resolveScopedEnvPath,
   writeScopedEnv,
@@ -258,19 +260,13 @@ function refuseUnloadableProjectEnv(repoPath: string): void {
 }
 
 type SetupMode = 'fresh' | 'add' | 'update';
-type ExistingConfig = ReturnType<typeof checkExistingConfig>;
 
-async function selectSetupMode(existing: ExistingConfig, force: boolean): Promise<SetupMode> {
+async function selectSetupMode(
+  existing: ExistingConfig | null,
+  force: boolean
+): Promise<SetupMode> {
   if (!existing) return 'fresh';
-  const platforms = platformNames(existing.platforms);
-  const summary = [
-    `Claude: ${existing.hasClaude ? 'Configured' : 'Not configured'}`,
-    `Codex: ${existing.hasCodex ? 'Configured' : 'Not configured'}`,
-    `Pi: ${existing.hasPi ? 'Configured' : 'Not configured'}`,
-    `Platforms: ${platforms.length > 0 ? platforms.join(', ') : 'None'}`,
-  ].join('\n');
-
-  note(summary, 'Existing Configuration Found');
+  note(formatExistingConfigSummary(existing), 'Existing Configuration Found');
 
   const modeChoice = await select({
     message: 'What would you like to do?',
@@ -294,7 +290,7 @@ async function selectSetupMode(existing: ExistingConfig, force: boolean): Promis
 
 async function collectAdditionalConfig(
   ai: SetupConfig['ai'],
-  existing: ExistingConfig,
+  existing: ExistingConfig | null,
   scope: 'home' | 'project',
   force: boolean,
   s: ReturnType<typeof spinner>

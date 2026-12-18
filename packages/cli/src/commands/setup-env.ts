@@ -22,7 +22,7 @@ import {
   getRepoArchonEnvPath as pathsGetRepoArchonEnvPath,
 } from '@archon/paths';
 import type { SetupConfig } from './setup-shared';
-import { SETUP_PLATFORMS } from './setup-platform-selection';
+import { platformNames, SETUP_PLATFORMS } from './setup-platform-selection';
 import { PI_BACKENDS, piBackendEnvVar } from './setup-provider-auth';
 
 export function hasCompleteAppCredential(env: Record<string, string | undefined>): boolean {
@@ -32,10 +32,13 @@ export function hasCompleteAppCredential(env: Record<string, string | undefined>
   );
 }
 
-interface ExistingConfig {
-  hasClaude: boolean;
-  hasCodex: boolean;
-  hasPi: boolean;
+export interface ExistingConfig {
+  /**
+   * Whether the selected .env holds a credential env var for the provider. A
+   * native login (`claude /login`, `codex login`, `pi /login`) lives outside
+   * this file and is not read here; doctor's `checkCredential` checks it.
+   */
+  credentialInEnv: { claude: boolean; codex: boolean; pi: boolean };
   platforms: SetupConfig['platforms'];
 }
 
@@ -57,20 +60,48 @@ export function checkExistingConfig(envPath: string): ExistingConfig | null {
   ).kind;
 
   return {
-    hasClaude: hasInstallCredentialEnv(claudeDescriptor.credentials.specs[0], env),
-    hasCodex:
-      hasInstallCredentialEnv(codexDescriptor.credentials.specs[0], env) ||
-      Boolean(codex.idToken && codex.accessToken && codex.refreshToken && codex.accountId),
-    // Detection is intentionally API-key-only (no DEFAULT_AI_ASSISTANT=pi check)
-    // so that re-runs after partial configs still surface Pi. Doctor checks only
-    // the configured default assistant, so Claude users who share the same key
-    // env vars never get a Pi login check.
-    hasPi: PI_BACKENDS.some(b => Boolean(env[piBackendEnvVar(b.id)]?.trim())),
+    credentialInEnv: {
+      claude: hasInstallCredentialEnv(claudeDescriptor.credentials.specs[0], env),
+      codex:
+        hasInstallCredentialEnv(codexDescriptor.credentials.specs[0], env) ||
+        Boolean(codex.idToken && codex.accessToken && codex.refreshToken && codex.accountId),
+      // Detection is intentionally API-key-only (no DEFAULT_AI_ASSISTANT=pi check)
+      // so that re-runs after partial configs still surface Pi. Doctor checks only
+      // the configured default assistant, so Claude users who share the same key
+      // env vars never get a Pi login check.
+      pi: PI_BACKENDS.some(b => Boolean(env[piBackendEnvVar(b.id)]?.trim())),
+    },
     platforms: {
       github: (githubMode === 'app' || githubMode === 'pat') && githubMode === nonblankGitHubMode,
       slack: Boolean(env.SLACK_BOT_TOKEN?.trim()) && Boolean(env.SLACK_APP_TOKEN?.trim()),
     },
   };
+}
+
+const SUMMARY_PROVIDERS = [
+  ['Claude', 'claude'],
+  ['Codex', 'codex'],
+  ['Pi', 'pi'],
+] as const satisfies readonly (readonly [string, keyof ExistingConfig['credentialInEnv']])[];
+
+/**
+ * The "Existing Configuration Found" summary. It says only what setup read from
+ * the .env: a provider without a key there may still have a native login, which
+ * setup does not check, so it never reports that provider as not configured.
+ */
+export function formatExistingConfigSummary(existing: ExistingConfig): string {
+  const platforms = platformNames(existing.platforms);
+  return [
+    ...SUMMARY_PROVIDERS.map(
+      ([label, key]) =>
+        `${label}: ${
+          existing.credentialInEnv[key]
+            ? 'credential in .env'
+            : 'no credential in .env; native login not checked'
+        }`
+    ),
+    `Platforms: ${platforms.length > 0 ? platforms.join(', ') : 'None'}`,
+  ].join('\n');
 }
 
 /**
