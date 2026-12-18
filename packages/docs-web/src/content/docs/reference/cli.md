@@ -4417,7 +4417,7 @@ archon operator whoami --as reviewer   # by: reviewer, byProof: declared, role: 
 
 ### `project list`
 
-`archon project list` lists every registered project in the install without collapsing duplicate remotes, and needs no server. Every row is listed as stored, and listing writes nothing. A row whose stored checkout path is not absolute (older versions could write one) is still listed and carries `problem`: what is wrong, and the [`project move`](#project-move) command that repairs it. The text output prints it after the table. It is the operator operation `projectList`: `GET /api/project/list`, the chat tools and MCP's `operate_read` run the same one, and anyone may run it.
+`archon project list` lists every registered project in the install without collapsing duplicate remotes, and needs no server. Every row is listed as stored, and listing writes nothing. A row whose checkout cannot be used is still listed and carries `problem`: what is wrong, and the [`project move`](#project-move) command that repairs it. That is a stored path that is not absolute (older versions could write one), or a checkout directory that no longer exists. The text output prints it after the table. It is the operator operation `projectList`: `GET /api/project/list`, the chat tools and MCP's `operate_read` run the same one, and anyone may run it.
 
 ```bash
 archon project list          # ID, KIND, NAME, KEY and PATH per project

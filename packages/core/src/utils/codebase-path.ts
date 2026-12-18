@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import * as hostPath from 'node:path';
 import type { PlatformPath } from 'node:path';
 import { operatorDeclarations } from '../operations/operator-declarations';
@@ -46,6 +47,32 @@ export function defaultCwdProblem(
 export function assertAbsoluteDefaultCwd(defaultCwd: string, project: string): void {
   const problem = defaultCwdProblem(defaultCwd, project);
   if (problem) throw problem;
+}
+
+/** How an operator is told a registered project's checkout directory is gone, and how to repair it. */
+export function missingCheckoutMessage(project: string, path: string): string {
+  return `Project ${quoteCommandArg(project)} checkout is missing at ${path}. Restore that checkout, or move the project: ${moveProjectRemedy(project)}.`;
+}
+
+/**
+ * What is wrong with a stored checkout as it stands now, or null when it can be used: a path
+ * that is not absolute (`defaultCwdProblem`), or a directory that no longer exists. Only ENOENT
+ * counts as missing; any other failure to read the path is thrown, not reported as missing.
+ */
+export async function storedCheckoutProblem(
+  defaultCwd: string,
+  project: string
+): Promise<string | null> {
+  const invalid = defaultCwdProblem(defaultCwd, project);
+  if (invalid) return invalid.message;
+  try {
+    await stat(defaultCwd);
+    return null;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      return missingCheckoutMessage(project, defaultCwd);
+    throw error;
+  }
 }
 
 type DefaultCwdPathApi = Pick<PlatformPath, 'normalize' | 'parse' | 'sep'>;
