@@ -217,7 +217,8 @@
       "src/commands/item-operation-text.test.ts",
       "src/commands/item-record-operation-text.test.ts",
       "src/commands/item-end-operation-text.test.ts",
-      "src/commands/landing-operation-text.test.ts"
+      "src/commands/landing-operation-text.test.ts",
+      "src/commands/continuation-text.test.ts"
     ],
     [
       "src/commands/pause-answer-surfaces.test.ts"

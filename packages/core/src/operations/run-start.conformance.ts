@@ -248,6 +248,10 @@ export function runStartConformance(host: ConformanceHost): void {
       expect(await call('runStart', { workflow: ON_ITEM, project: PROJECT })).toEqual(
         refused('refused', {
           receiptId: expect.any(String),
+          // The next step is the start as given, never a partial command; the cause comes last.
+          message: expect.stringMatching(
+            /start it again with runStart and the same input \(on the CLI: `archon workflow run` with the same flags\)\. The cause: .*Workflow 'start-on-item' declares/
+          ),
           reason: expect.stringContaining(
             `Workflow '${ON_ITEM}' declares returns.asks 'asks', so it runs on an item: start it on an item (on the CLI: \`--item <key>\`)`
           ),

@@ -93,8 +93,6 @@ const failedRunSchema = z.object({
    */
   resumeAfterFix: z.literal(true).optional(),
 });
-/** The project's checkout a start on the item runs from (`--cwd`), or null with no project. */
-const startCheckoutSchema = z.string().nullable();
 
 const askItemSchema = z
   .object({
@@ -283,7 +281,6 @@ const stoppedItemSchema = z
     failed: failedRunSchema.optional(),
     /** Set when the run was cancelled or abandoned, which decides nothing about the item. */
     cancelled: z.literal(true).optional(),
-    checkout: startCheckoutSchema,
   })
   .meta({
     id: 'AttentionQueueStoppedItem',
@@ -298,7 +295,6 @@ const runFailedItemSchema = z
     /** The failed run; `pausedAt` is when it ended. */
     failedIn: z.object({ runId: z.string(), workflow: z.string() }),
     failed: failedRunSchema,
-    checkout: startCheckoutSchema,
     /**
      * Where the run is started again (`restartFrom`): from its record with
      * `workflow restart`, or, for a run on a pull request's head, from its binding.

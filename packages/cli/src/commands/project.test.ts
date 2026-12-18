@@ -256,7 +256,28 @@ describe('archon project add, rename, set and remove through the CLI', () => {
       const missing = await cli('project', 'set', '--project', id, '--base-branch', 'gone');
       expect(missing.status).toBe(2);
       expect(missing.body).toMatchObject({ ok: false, refusal: { code: 'base_branch_not_found' } });
+      // The fix is the setting the operator used, not a config file they never touched.
+      const setFix = (missing.body as { refusal: { message: string } }).refusal.message;
+      expect(setFix).toContain('--clear-base-branch');
+      expect(setFix).not.toContain('config.yaml');
       expect(await stored()).toBe('release');
+
+      const refusedAdd = await cli(
+        'project',
+        'add',
+        '--path',
+        repoWithRemote(),
+        '--base-branch',
+        'gone'
+      );
+      expect(refusedAdd.status).toBe(2);
+      expect(refusedAdd.body).toMatchObject({
+        ok: false,
+        refusal: { code: 'base_branch_not_found' },
+      });
+      const addFix = (refusedAdd.body as { refusal: { message: string } }).refusal.message;
+      expect(addFix).toContain('--base-branch');
+      expect(addFix).not.toContain('config.yaml');
 
       const cleared = await cli('project', 'set', '--project', id, '--clear-base-branch');
       expect(cleared.status, JSON.stringify(cleared.body)).toBe(0);

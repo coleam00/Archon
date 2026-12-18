@@ -122,7 +122,6 @@ function source(world: World = {}): ItemWindowSource {
             },
             summary: null,
             ...(failed ? { failed: { error: null } } : {}),
-            checkout: null,
           };
         }),
     store: {

@@ -125,7 +125,6 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
         item: { key: 'pr-7' },
         stoppedIn: { runId: ended, workflow: 'deliver', outcome: 'replan' },
         summary: 'The plan missed the schema change.',
-        checkout: '/conformance',
         pausedAt: expect.any(String),
       });
       if (item === undefined || !('ref' in item)) throw new Error('No stopped item');

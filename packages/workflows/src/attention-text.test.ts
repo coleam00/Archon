@@ -136,7 +136,7 @@ describe('runAttentionLines', () => {
     // Two lines however wide: the count, then the attention list, from its project or anywhere.
     expect(lines).toHaveLength(2);
     expect(lines[0]).toContain('500 sub-runs');
-    expect(lines[1]).toContain('`archon workflow attention --all`');
+    expect(lines[1]).toContain('`archon workflow attention --project <project>`');
     expect(lines.join('\n')).not.toMatch(/approve|reject|respond|run id/);
     // It names no stored field.
     expect(lines.join('\n')).not.toContain('metadata');
@@ -243,7 +243,6 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     item,
     stoppedIn: { runId: 'run-9', workflow: 'build', outcome: null },
     summary: null,
-    checkout: null,
     failed,
   });
   const runFailed = (
@@ -256,7 +255,6 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     item,
     failedIn: { runId: 'run-9', workflow: 'build' },
     failed,
-    checkout: null,
     restart,
     resumable: true,
   });

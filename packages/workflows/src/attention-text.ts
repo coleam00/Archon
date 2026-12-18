@@ -58,7 +58,9 @@ const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURF
  * at the attention list, where each sub-run is its own item, and not at `attention` on the
  * parent: that read walks the whole tree, which a 500-item fan-out exceeds. The list is scoped to
  * the project it is run from, and this text is read from anywhere (`get` takes a full run id
- * from any directory), so it names `--all` too. It names no stored field: a parent an older
+ * from any directory), so it names `--project` too: sub-runs are in their parent's project.
+ * Not `--all`, which a chat with a project selected refuses, while it accepts `--project`
+ * naming that project. It names no stored field: a parent an older
  * build paused keeps its children elsewhere. Spelled for the CLI
  * on every surface: `attention` is a CLI verb (and an HTTP route), with no chat command.
  */
@@ -75,7 +77,7 @@ export function childBlockLines(block: {
     : [
         `Waiting on ${String(block.childRunIds.length)} sub-runs at '${block.nodeId}'; this run continues by itself when they finish.`,
         `Each that needs someone, or whose process stopped, is its own attention item, listed as a sub-run of this run: ` +
-          `\`${command('attention')}\` in its project, or \`${command('attention --all')}\` from anywhere`,
+          `\`${command('attention')}\` in its project, or \`${command('attention --project <project>')}\` from anywhere`,
       ];
 }
 
@@ -340,14 +342,6 @@ function stopCauseLines(item: StoppedItem): string[] {
   ];
 }
 
-/** ` --cwd <checkout>` for a command on the item's project, or nothing when it has none. */
-const checkoutFlag = (item: StoppedItem): string =>
-  item.checkout === null ? '' : ` --cwd ${shellWord(item.checkout)}`;
-
-/** Where a command on the item runs from, when it names no checkout. */
-const fromProject = (item: StoppedItem): string =>
-  item.checkout === null ? ", from the item's project" : '';
-
 /**
  * The command that ends an item, naming its project and key, so it works from any directory
  * and ends no other project's item of the same key. Every surface that offers the end takes it
@@ -360,7 +354,7 @@ export function endItemCommand(item: { projectKey: string; key: string }): strin
 /**
  * What a stopped item says: the stage, the outcome it ended in and its summary, and the
  * commands that read the item and move it, each working from any directory: the item is
- * read through its run, and a start or an end names the project's checkout. A new step or
+ * read through its run, and a start or an end names the item's project. A new step or
  * the item's end closes it; a run of a workflow that observes the item does not, and its end
  * may have started one.
  */
@@ -381,10 +375,10 @@ function stoppedLines(item: StoppedItem): string[] {
   // would have passed.
   const next = item.limit?.workflow;
   const start = command(
-    `run --workflow ${next === undefined ? '<workflow>' : shellWord(next)} --project <project> --item ${shellWord(item.item.key)}${checkoutFlag(item)}`
+    `run --workflow ${next === undefined ? '<workflow>' : shellWord(next)} --project <project> --item ${shellWord(item.item.key)}`
   );
   lines.push(
-    `run a step on it, which closes this (a workflow that observes the item does not): ${start}${fromProject(item)}`,
+    `run a step on it, which closes this (a workflow that observes the item does not): ${start}`,
     `or end the item, which closes this: ${endItemCommand(item.item)}`
   );
   return lines;

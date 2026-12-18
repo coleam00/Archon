@@ -733,7 +733,7 @@ test('sees the wake watcher, and removes it, under another spelling of the home'
     () => '',
     (error: unknown) => (error as Error).message
   );
-  expect(refusal).toContain(`It was installed with ARCHON_HOME ${alias};`);
+  expect(refusal).toContain(`ARCHON_HOME (installed: ${alias};`);
   expect(commandsIn(refusal)).toEqual([
     'archon workflow wake schedule remove',
     'archon workflow wake schedule install --interval 120',
@@ -903,9 +903,7 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       () => '',
       (error: unknown) => (error as Error).message
     );
-    expect(refusal).toContain(
-      `It was installed with ARCHON_HOME ${archonHome}; this install would record ${alias}.`
-    );
+    expect(refusal).toContain(`ARCHON_HOME (installed: ${archonHome}; this install: ${alias})`);
     expect(commandsIn(refusal).map(argumentsOf)).toEqual([
       ['trigger', 'schedule', 'remove', '--config', path],
       ['trigger', 'schedule', 'install', '--config', path],
