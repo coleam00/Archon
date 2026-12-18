@@ -36,8 +36,10 @@ import {
   recordWakeStartFailure,
   wakeJobChange,
   envChange,
+  envChanged,
   watchedEnv,
   type WatchedEnvFile,
+  type WakeWatchStop,
   type FollowedWakeJob,
 } from './wake-job';
 
@@ -321,7 +323,7 @@ async function reportEngineChanged(
     await writeJsonLine({
       ok: true,
       action: 'wake',
-      restart: 'engine changed',
+      restart: 'engine_changed' satisfies WakeWatchStop,
       loaded,
       current: current ?? null,
     });
@@ -523,14 +525,12 @@ function wakeControl(
       watchedChanged: async () => {
         if (changed) return true;
         const file = envChange(env);
-        const change =
-          job && (wakeJobChange(job) ?? (file && { reason: 'env changed', definition: file.path }));
+        const change = job && wakeJobChange(job, file);
         if (change) {
           changed = true;
           stop();
-          const { reason, definition } = change;
-          if (json) await writeJsonLine({ ok: true, action: 'wake', stop: reason, definition });
-          else console.log(`wake: ${reason} (${definition}), stopping`);
+          if (json) await writeJsonLine({ ok: true, action: 'wake', ...change });
+          else console.log(`wake: ${change.stop} (${change.path}), stopping`);
           return true;
         }
         if (file === undefined) return false;
@@ -538,14 +538,10 @@ function wakeControl(
         // before any await, so the two loops, which both check, warn once for this change, and
         // the next change to the file warns again.
         env[env.findIndex(entry => entry.path === file.path)] = file;
-        if (json)
-          await writeJsonLine({
-            ok: true,
-            action: 'wake',
-            warning: 'env_changed',
-            path: file.path,
-          });
-        else
+        if (json) {
+          const { stop: warning, path } = envChanged(file);
+          await writeJsonLine({ ok: true, action: 'wake', warning, path });
+        } else
           console.log(
             `wake: env changed (${file.path}); runs this watch resumes keep the env it loaded at start, restart it to load the new one`
           );

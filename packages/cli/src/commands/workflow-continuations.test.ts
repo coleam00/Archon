@@ -465,8 +465,8 @@ test('schedule status reports the installed interval and executable, and repairs
   }));
 
 test.each([
-  ['removed', 'job removed'],
-  ['removed and installed again before the next pass', 'job replaced'],
+  ['removed', 'job_removed'],
+  ['removed and installed again before the next pass', 'job_replaced'],
 ])('a watch following the wake job stops once the job is %s', async (what, reason) => {
   const directory = await mkdtemp(join(tmpdir(), 'archon-wake-job-'));
   try {
@@ -478,7 +478,7 @@ test.each([
     scan.mockImplementationOnce(async () => {
       await unlink(definition);
       // The same contents at the same path: only the file's identity tells them apart.
-      if (reason === 'job replaced') await writeFile(definition, 'job');
+      if (reason === 'job_replaced') await writeFile(definition, 'job');
       return [];
     });
     // Ends the loop if the check misses the change, so the failure is an assertion, not a hang.
@@ -495,7 +495,7 @@ test.each([
       ).toBe(0);
     });
     expect(scan, what).toHaveBeenCalledTimes(1);
-    expect(output.at(-1)).toEqual({ ok: true, action: 'wake', stop: reason, definition });
+    expect(output.at(-1)).toEqual({ ok: true, action: 'wake', stop: reason, path: definition });
   } finally {
     await removeTempTree(directory);
   }
@@ -1032,8 +1032,8 @@ test('a watch following the wake job stops when its sources file changes, and ex
     expect(output.at(-1)).toEqual({
       ok: true,
       action: 'wake',
-      stop: 'sources changed',
-      definition: sources,
+      stop: 'sources_changed',
+      path: sources,
     });
     const record = (await readdir(join(home, 'schedules'))).find(name =>
       name.endsWith('.last-pass.json')
@@ -1079,7 +1079,7 @@ test('watch exits 75 before its next pass when the installed engine changed', as
     expect(output.at(-1)).toEqual({
       ok: true,
       action: 'wake',
-      restart: 'engine changed',
+      restart: 'engine_changed',
       loaded: 'a',
       current: 'b',
     });
@@ -1470,7 +1470,7 @@ test('an engine update stops observation too, while a resumed run is still runni
     // No observation pass started on the old engine after the update was seen.
     expect(passes).toBe(2);
     expect(
-      output.filter(line => (line as { restart?: string }).restart === 'engine changed')
+      output.filter(line => (line as { restart?: string }).restart === 'engine_changed')
     ).toHaveLength(1);
   } finally {
     timer.mockRestore();
@@ -1647,8 +1647,8 @@ test('after the install env file rotates, the next run the wake job resumes gets
     expect(output.at(-1)).toEqual({
       ok: true,
       action: 'wake',
-      stop: 'env changed',
-      definition: env,
+      stop: 'env_changed',
+      path: env,
     });
     // The job starts the next watcher, whose resume gets the rotated token.
     expect(await watcher()).toBe(0);
@@ -1772,7 +1772,7 @@ test('a resumed run executing when the env file changes runs to its end before t
     let runEnded = false;
     let ticksAfterStop = 0;
     const finishAfterStop = setInterval(() => {
-      if (!output.some(line => (line as { stop?: string }).stop === 'env changed')) return;
+      if (!output.some(line => (line as { stop?: string }).stop === 'env_changed')) return;
       stopSeenWhileRunning = true;
       if (++ticksAfterStop < 20) return;
       clearInterval(finishAfterStop);
@@ -1797,7 +1797,7 @@ test('a resumed run executing when the env file changes runs to its end before t
     expect(stopSeenWhileRunning).toBe(true);
     expect(passes).toBe(1);
     expect(scan).toHaveBeenCalledTimes(1);
-    const stopAt = output.findIndex(line => (line as { stop?: string }).stop === 'env changed');
+    const stopAt = output.findIndex(line => (line as { stop?: string }).stop === 'env_changed');
     const doneAt = output.findIndex(
       line => (line as { action?: string }).action === 'wake' && 'outcomes' in (line as object)
     );
