@@ -51,9 +51,10 @@ On a source, quick-installer or Homebrew install, `archon update`
 ([from source](#from-source), [quick installer](#quick-installer),
 [Homebrew](#homebrew)) holds, waits, backs up, updates, checks and withdraws for
 you; you restart the server, and resume what failed (step 10). Its wake watcher
-restarts on the new code by itself. On a Docker install, or a Homebrew install
-whose `archon update` still refuses Homebrew (an older release), follow these
-steps by hand:
+restarts on the new code by itself. On a Docker install, or on 0.19 or older,
+which has no `archon update`, follow these steps by hand. 0.19 also has no
+`archon home backup`; [Upgrading to 0.20](/upgrading/0-20/#update-steps) says
+what to run in its place.
 
 1. Hold new work. Nothing new starts; running and paused runs carry on.
 
@@ -472,8 +473,7 @@ archon version
 - It does not go back to an older release: Homebrew removes the old version
   when it upgrades.
 
-An `archon` from before Homebrew support refuses a Homebrew install and points
-here. Cross to a release that supports it once by hand: follow
+0.19 and older have no `archon update`. Cross to 0.20 once by hand: follow
 [update without breaking running work](#update-without-breaking-running-work),
 and in step 5 run:
 
