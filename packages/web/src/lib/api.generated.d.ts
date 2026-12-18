@@ -849,7 +849,7 @@ export interface paths {
             'application/json': components['schemas']['CreateConversationResponse'];
           };
         };
-        /** @description Bad request */
+        /** @description Bad request, or no default provider is configured */
         400: {
           headers: {
             [name: string]: unknown;

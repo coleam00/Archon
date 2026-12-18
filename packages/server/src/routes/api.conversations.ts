@@ -1,6 +1,7 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import { executionUserIdOf } from '@archon/core/operations/run-authorization';
 import { ConversationNotFoundError, resolveTitleRequest } from '@archon/core';
+import { NoDefaultProviderError } from '@archon/provider-contract';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import { getArchonWorkspacesPath } from '@archon/paths';
@@ -82,7 +83,7 @@ const createConversationRoute = createRoute({
       content: { 'application/json': { schema: createConversationResponseSchema } },
       description: 'Created conversation',
     },
-    400: jsonError('Bad request'),
+    400: jsonError('Bad request, or no default provider is configured'),
     401: jsonError('Authentication required'),
     500: jsonError('Server error'),
     503: jsonError('Identity backend unavailable'),
@@ -255,6 +256,7 @@ export function registerConversationRoutes(
 
       return c.json({ conversationId: conversation.platform_conversation_id, id: conversation.id });
     } catch (error) {
+      if (error instanceof NoDefaultProviderError) return apiError(c, 400, error.message);
       getLog().error({ err: error }, 'create_conversation_failed');
       return apiError(c, 500, 'Failed to create conversation');
     }
