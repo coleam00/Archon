@@ -11,8 +11,9 @@ import { oneLine } from './one-line';
 import { containerLeakedLines } from './container-leaked-item';
 import { formatAge } from '@archon/paths/duration';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
-import { limitCredentialLabel } from './attention-queue-item';
-import { credentialSwitchLine, storeCredentialLine } from './credential-switch';
+import { usageLimitName } from './attention-queue-item';
+import { limitCredentialLines } from './credential-switch';
+import type { LimitFailure } from './node-record-reader';
 import { stoppedItemRef } from './attention-item-refs';
 import {
   CLI_WORKFLOW_SURFACE,
@@ -540,7 +541,8 @@ const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text
  */
 export function runAttentionLines(
   surface: WorkflowCommandSurface,
-  run: RunAttentionInput
+  run: RunAttentionInput,
+  limit?: LimitFailure
 ): string[] {
   const resume = `\`${spellRunCommand(surface, 'resume', run.id)}\``;
   const pause = operatorPause(run);
@@ -570,7 +572,8 @@ export function runAttentionLines(
     case 'usage_limit':
       return [
         ...lines,
-        `Waiting out a provider usage or rate limit at '${attention.nodeId}'; tries again by itself at ${attention.resumeAt}`,
+        `Waiting out ${limit === undefined ? 'a provider usage or rate limit' : `the ${usageLimitName(limit)}`} at '${attention.nodeId}'; tries again by itself at ${attention.resumeAt}`,
+        ...limitCredentialLines(limit?.credential, 'it goes again on the next wake pass'),
         `Retry sooner: ${resume}`,
         `Stop it: \`${spellRunCommand(surface, 'abandon', run.id)}\``,
       ];
@@ -785,12 +788,9 @@ function drainFailedLines({ host, starts, drainWith }: ItemOf<'drain_failed'>): 
 /** A queued start a usage limit holds: the limit, its credential, its reset and the waiting run. */
 function usageLimitedStartLines(item: ItemOf<'usage_limited_start'>): string[] {
   const { requestId, resource, hostId, workflow } = item.start;
-  const { credential, switchWith: to } = item;
-  const on = credential === undefined ? '' : ` on ${limitCredentialLabel(credential)}`;
   return [
-    `${workflow} queued on ${resource} (host ${hostId}) waits for ${item.provider}'s usage limit${on}, which resets ${item.resetAt}; run ${item.heldBy} waits for it`,
-    ...(credential?.source === 'native' ? [storeCredentialLine(credential.vendor)] : []),
-    ...(to === undefined ? [] : [credentialSwitchLine(to.vendor, 'the next drain retries it')]),
+    `${workflow} queued on ${resource} (host ${hostId}) waits for the ${usageLimitName(item)}, which resets ${item.resetAt}; run ${item.heldBy} waits for it`,
+    ...limitCredentialLines(item.credential, 'the next drain retries it'),
     `the first drain after the reset decides it again in queue order; show it: archon trigger inspect ${requestId}`,
   ];
 }
