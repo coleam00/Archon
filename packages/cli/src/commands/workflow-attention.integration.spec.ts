@@ -1273,6 +1273,31 @@ test.each([
     flags: { all: true, notices: true, since: '1h', countBy: 'answerer' },
     message: 'A notice has no answerer to count by',
   },
+  {
+    runId: undefined,
+    flags: { sort: 'bogus' },
+    message: "sort must be 'age' or 'label:<key>', got 'bogus'",
+  },
+  {
+    runId: undefined,
+    flags: { countBy: 'bogus' },
+    message: "count-by must be 'project', 'label:<key>' or 'answerer', got 'bogus'",
+  },
+  {
+    runId: undefined,
+    flags: { labels: ['nokv'] },
+    message: "Expected a label as key=value, got 'nokv'",
+  },
+  {
+    runId: 'run-1',
+    flags: { notices: true, since: '1h' },
+    message: '--notices --since takes no run id or --sort',
+  },
+  {
+    runId: 'run-1',
+    flags: { watch: true },
+    message: '--watch takes no run id',
+  },
 ])('attention option errors are quiet: $message', async ({ runId, flags, message }) => {
   const host = await createHost();
   const log = spyOn(getLog(), 'error');
