@@ -15351,7 +15351,7 @@ export interface components {
           };
         };
     RunDeleteOldInput: {
-      /** @description Delete ended runs started more than this many days ago, and state revisions older than that (default: 7) */
+      /** @description Delete runs that ended more than this many days ago, and state revisions older than that (default: 7) */
       days?: number;
       /** @description Remove what is listed; without it, nothing is removed */
       yes?: boolean;

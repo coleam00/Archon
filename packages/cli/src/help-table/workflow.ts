@@ -217,7 +217,7 @@ export const workflowHelp: HelpGroup = {
     ),
     operationEntry(
       'runDeleteOld',
-      'List ended runs started more than n days ago (default: 7), and state revisions older than that;\nwith --yes, delete them with their artifacts, logs and frozen sources\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+      'List runs that ended more than n days ago (default: 7), and state revisions older than that;\nwith --yes, delete them with their artifacts, logs and frozen sources\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
     ),
     operationEntry(
       'runRemoveOrphanFiles',

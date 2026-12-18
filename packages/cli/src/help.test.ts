@@ -805,7 +805,7 @@ Commands:
                              as a container_leaked attention item names it
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow cleanup [--days <n>] [--yes] [--data-file <path|->] [--json]
-                             List ended runs started more than n days ago (default: 7), and state revisions older than that;
+                             List runs that ended more than n days ago (default: 7), and state revisions older than that;
                              with --yes, delete them with their artifacts, logs and frozen sources
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow cleanup --orphans [--yes] [--data-file <path|->] [--json]
