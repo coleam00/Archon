@@ -12,14 +12,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
-import { readItem } from '@archon/workflows/item-read';
+import { readItem, readItemOfRun } from '@archon/workflows/item-read';
 import type { ItemWait, ItemWaitAbout, ItemWaitSubject } from '@archon/workflows/schemas/item-wait';
 import {
   asksCheckoutMetadata,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
-import { readItemStopped, runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
+import { runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { answerAttentionItem, withdrawAttentionItem } from '../operations/attention-items';
 import { createItemWaitObserver, loadWebhookSourcePlugins } from '../workflows/source-plugins';
@@ -525,11 +525,11 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect(receipt?.bindings.map(item => item.refusal?.route)).toEqual([{ kind: 'wake' }]);
       expect(receipt?.reason).toContain(`the worktree at '${worktree}'`);
       expect((await harness.store.listOpenItemWaits()).map(wait => wait.runId)).toEqual([waiting]);
-      const run = await harness.store.getWorkflowRun(waiting);
-      expect(readItemStopped(run?.metadata ?? {})?.refused).toMatchObject([
+      expect(await standingAndStops(harness, waiting)).toEqual({ state: 'waiting', stops: [] });
+      const { runs = [] } = (await readItemOfRun(itemDeps(harness).queue, waiting)) ?? {};
+      expect(runs.find(run => run.id === waiting)?.stopRecord?.refused).toMatchObject([
         { reason: 'checkout_refused', route: { kind: 'wake' }, retryable: false, receiptId: id },
       ]);
-      expect(await standingAndStops(harness, waiting)).toEqual({ state: 'waiting', stops: [] });
       await harness.store.withdrawItemWaits(waiting);
       expect((await standingAndStops(harness, waiting)).stops).toMatchObject([{ runId: waiting }]);
     } finally {

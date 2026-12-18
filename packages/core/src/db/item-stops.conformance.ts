@@ -571,6 +571,9 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       };
       const run = await leaving(itemStoppedMetadata(null, { refused: [refused] }));
       expect(await standingAndStops(harness, run)).toEqual({ state: 'waiting', stops: [] });
+      const refusedOnRun = async () =>
+        (await readItemOfRun(deps.queue, run))?.runs.find(r => r.id === run)?.stopRecord?.refused;
+      expect(await refusedOnRun()).toEqual([refused]);
       await harness.store.withdrawItemWaits(run);
       expect(await stopped()).toEqual([
         expect.objectContaining({
@@ -578,6 +581,9 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
           refused: [refused],
         }),
       ]);
+      await completeOnItem(harness, 'land', 'landed');
+      expect(await stopped()).toEqual([]);
+      expect(await refusedOnRun()).toEqual([refused]);
     } finally {
       await harness.close();
     }
