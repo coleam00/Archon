@@ -89,7 +89,7 @@ Unreadable-source suspension uses a one-second Docker stop grace and a two-secon
 
 Stopping is best-effort: a backend failure is logged and reported to the operator, and the run stays paused for retry. No `container_stopped` event is emitted on failure; the container may keep consuming resources until resume or teardown.
 
-Container pauses are only resumable **from the CLI**, where the Docker backend is wired. An answer from any surface, the CLI included, records the decision and does not continue the container; its reply names the command that does (`resumeCommand` in the HTTP and `--json` result). The run stays paused until you run `archon workflow resume --run <run-id>` from the CLI in the same project, which applies or discards what was answered. Do not re-send the answer: it is already recorded.
+Container pauses are only resumable **from the CLI**, where the Docker backend is wired. An answer from any surface, the CLI included, records the decision and does not continue the container; its reply names the command that does (`continuation.resumeCommand`, with `continuation.kind: "not_continuable"`, in the HTTP and `--json` result). The run stays paused until you run `archon workflow resume --run <run-id>` from the CLI in the same project, which applies or discards what was answered. Do not re-send the answer: it is already recorded.
 
 A run that an older version paused at the earlier write-back approval gate, before write-back became an attention wait, is not continued: attention lists it as `unreadable` with reason `removed_approval_gate`, and only `archon workflow abandon --run <run-id>` ends it. Apply or discard its work on the older version before upgrading.
 

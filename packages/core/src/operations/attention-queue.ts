@@ -10,6 +10,7 @@ import type { OwnerObserver } from '@archon/workflows/owner-observation';
 import { projectRef, type ProjectRef } from '@archon/workflows/project-ref';
 import {
   noWakerItems,
+  wakerCommands,
   type NoWakerQueueItem,
   overdueWaitItems,
   type WaitItemStore,
@@ -239,8 +240,21 @@ export function installNoWakerItems(
     // Every due run, not one pass's batch, so each reader can find their own among them.
     due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
     // Loaded only once no waker passes, so an ordinary read pays nothing for it.
-    storeKind: async () => (await import('../config/store-selection')).loadStoreSelection(),
+    storeKind: installStoreKind,
   });
+}
+
+/**
+ * The install's store kind, loaded lazily: reading it reads the install config, which an
+ * ordinary queue read or answer never needs.
+ */
+async function installStoreKind() {
+  return (await import('../config/store-selection')).loadStoreSelection();
+}
+
+/** The commands that start a waker on this install (`wakerCommands` for its store). */
+export async function installWakerCommands(): Promise<string[]> {
+  return wakerCommands(await installStoreKind());
 }
 
 /** What the attention watch takes from a host's queue source: everything but the store. */

@@ -80,3 +80,22 @@ test('with no identity in the environment it runs as the one `operator` identity
   const operator = await findOrCreateUserByPlatformIdentity('cli', 'operator');
   expect(await runStart.runAs({ kind: 'operator' })).toBe(operator.id);
 });
+
+test.each([true, false])(
+  'with wakes %p, an answered pause and a signalled wait both report that host fact',
+  async wakes => {
+    const { serverOperatorDeps } = await import('./operator-deps');
+    const deps = serverOperatorDeps({
+      platforms: {} as never,
+      webAdapter: {} as never,
+      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      triggerHostId: 'install-host',
+      wakes,
+      appVersion: 'test',
+    });
+    expect(deps.wakesRuns).toBe(wakes);
+    expect((await deps.continueSignaledWait('wait:run-1', 'run-1')).kind).toBe(
+      wakes ? 'scheduled' : 'not_scheduled'
+    );
+  }
+);
