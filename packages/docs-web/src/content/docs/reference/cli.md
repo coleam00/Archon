@@ -288,10 +288,10 @@ the store open comes last, and it changes neither `archon.db` nor its write-ahea
 | `backup_unreadable` | The directory is not named `archon-backup-*`, or its manifest does not read; `reason` says which |
 | `backup_incomplete` | The database or a file the manifest lists is not in the backup, or is not the type or size the manifest records; `missing` names them |
 | `copy_failed` | The backup's database does not copy, or its copy's `quick_check` did not print `ok` (`verdict` holds what it found): pick another backup |
-| `server_running` | `archon serve` runs for this home (`pid`, `port`): stop it, wait 10 seconds for its waker to count as gone, then run restore again |
-| `waker_may_run` | A waker may still open the store; `record` says which record keeps it possible (`job`, `once`, `watch`, `unreadable`) and `path` where it is |
+| `server_running` | `archon serve` runs for this home (`pid`, `port`): stop it, wait two wake passes for its waker to count as gone, then run restore again |
+| `waker_may_run` | A waker may still open the store; `record` says which record keeps it possible (`job`, `once`, `watch`, `unreadable`) and `path` where it is. For `watch`, the message names when a stopped waker on this host counts as gone, or, for a record from another host or an older Archon, says it will not expire: delete `path` once no waker runs |
 | `install_held` | The install hold is set (`setBy`, `setAt`) and restore cannot tell whether its setter still runs; once it does not, run `archon hold withdraw --install` |
-| `runs_live` | Runs go on in a process that holds the store; `runs` names each, `live` or `waiting` on a hold. Wait for them, or settle a run whose process is gone with `archon workflow abandon` |
+| `runs_live` | The store records runs as live or waiting on a hold; `runs` names each with its state, `live` or `waiting`. Wait for them, or settle a run whose process is gone with `archon workflow abandon` |
 | `store_in_use` | A process has the store open that no server, waker or run record names, such as a server whose record did not write or a command still running: stop it |
 | `store_unreadable` | The home's database does not open, so restore cannot read its runs: move `archon.db`, `archon.db-wal` and `archon.db-shm` aside yourself, then run again |
 | `input_invalid` | `--backup` is missing, empty or relative |

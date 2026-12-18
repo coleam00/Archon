@@ -232,8 +232,9 @@ count or interval, remove it and install again.
 
 ## Restore the install
 
-`archon home restore` puts a backup back: the database and the files you own,
-each with the permissions it had, and secret files readable by you alone. Pick the backup from the list, then
+`archon home restore` puts a backup back: the database, readable by you alone
+(owner-only, `0600`), and the files you own, each with the permissions it had,
+and secret files readable by you alone. Pick the backup from the list, then
 restore it:
 
 ```bash
@@ -243,20 +244,23 @@ archon home restore --backup ~/archon-backups/archon-backup-<time>
 
 Restore replaces the store, so nothing may be using it. Stop `archon serve`
 and remove the wake job (`archon workflow wake schedule remove`) first, then
-wait 10 seconds: a stopped server or `--watch` waker counts as gone two waker
-passes after its last one. Restore refuses, and changes nothing in the home,
+wait until two wake passes have gone by: a stopped server or `--watch` waker
+on this host counts as gone two wake passes after its last one, and the
+refusal names that time. Restore refuses, and changes nothing in the home,
 while:
 
 - a server runs for the home;
 - a waker may still open the store: the installed wake job, a one-shot
   `archon workflow wake --once` that has run (delete its record, which the
   refusal names, once no cron or person runs it), or a `--watch` or server
-  that may still pass. Its refusal names the time from which a stopped one
-  counts as gone;
+  that may still pass. For one on this host, the refusal names the time from
+  which a stopped one counts as gone. A record from another host, or from an
+  older Archon that did not record its host, never expires: once no such
+  waker runs for the home, delete the record the refusal names;
 - the install hold is set: an `archon update`, another restore or you hold
   the install, and restore cannot tell whether that process still runs. If
   none does, run `archon hold withdraw --install`;
-- any run is live or waiting on a hold in its own process. Wait for it to end;
+- the store records any run as live or waiting on a hold. Wait for it to end;
   if its process is gone, settle it with `archon workflow abandon --run <id>`.
   Restore never marks a run;
 - any process has the database open that no record above names, such as a
