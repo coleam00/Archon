@@ -10,11 +10,11 @@
  * Authentication:
  * - Credentials reach the subprocess via process.env (host runs only, already
  *   cleaned by stripCwdEnv) PLUS any per-request `requestOptions.env`, merged LAST.
- *   A delivered per-user credential (`userCredentialEnvKeys`) replaces every
- *   install-wide Claude credential. `buildRequestSubprocessEnv` logs
- *   `claude.credential_input` from that final env: what Archon handed Claude Code,
- *   not which source Claude Code then picks (its settings or a cloud backend can
- *   still decide).
+ *   A delivered stored credential (`userCredentialEnvKeys`: the run's project
+ *   default, else the install's) replaces every Claude credential in the env.
+ *   `buildRequestSubprocessEnv` logs `claude.credential_input` from that final env:
+ *   what Archon handed Claude Code, not which source Claude Code then picks (its
+ *   settings or a cloud backend can still decide).
  *
  * Binary resolution:
  * - In compiled binaries, `pathToClaudeCodeExecutable` is resolved from

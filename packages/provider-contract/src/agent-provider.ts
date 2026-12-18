@@ -133,7 +133,7 @@ export function dockerExecPrefix(
 }
 
 /**
- * One of the requesting user's connected credentials, as request data: a pasted key, or
+ * A stored credential the run spends, as request data: a pasted key, or
  * a subscription's raw OAuth grant. `vendor` is the credential vendor id (`openai`,
  * `github-copilot`, ...), not a provider id.
  */
@@ -192,13 +192,13 @@ export interface AgentRequestOptions {
   env?: Record<string, string>;
   /**
    * Names in `env` protected from node overrides and custom-provider credential
-   * selection. Protection alone does not identify a per-user credential delivery.
+   * selection. Protection alone does not identify a stored-credential delivery.
    */
   protectedEnvKeys?: readonly string[];
-  /** Names in `env` delivered from the requesting user's stored provider credentials. */
+  /** Names in `env` delivered from the stored credential the run spends. */
   userCredentialEnvKeys?: readonly string[];
   /**
-   * The user's connected credentials this provider consumes, as data. A provider
+   * The stored credentials the run spends that this provider consumes, as data. A provider
    * authenticates from them in memory and never puts them in a process or tool env.
    * Core sends them only to a provider that reads them.
    */
@@ -230,7 +230,7 @@ export interface AgentRequestOptions {
 }
 
 /**
- * What one provider's requests carry of a user's credentials: env its CLI reads, or
+ * What one provider's requests carry of the stored credentials a run spends: env its CLI reads, or
  * request data it authenticates from in memory. Credentials delivered as data come with
  * `current`, the owner to ask for their current values, so a provider never has to
  * refresh a copy itself.
@@ -246,9 +246,10 @@ export type UserCredentialDelivery =
 
 /**
  * `options` for a request of the provider `delivery` was made for. Its env lies over the
- * request's, named as the user's credential env and protected from node overrides; its
- * credentials travel as request data. This is the only way a delivery joins a request:
- * it never enters an env that another provider or process inherits.
+ * request's, named as the delivered credential env (`userCredentialEnvKeys`) and protected
+ * from node overrides; its credentials travel as request data. This is the only way a
+ * delivery joins a request: it never enters an env that another provider or process
+ * inherits.
  */
 export function withUserCredentials<T extends AgentRequestOptions>(
   options: T,

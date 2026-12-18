@@ -95,9 +95,9 @@ The server refuses file storage because its routes read SQL. Provider concurrenc
 and fail at startup.
 Per-user GitHub identity (`GITHUB_APP_ID` with `TOKEN_ENCRYPTION_KEY`) fails at startup under
 file storage, because files hold no user tokens and a run would otherwise use the shared
-token. A GitHub App without `TOKEN_ENCRYPTION_KEY` works. Per-user provider credential
-mode does not prevent selecting file storage. File-store runs never read or deliver stored
-per-user provider credentials. Preflight checks environment credentials and the provider's
+token. A GitHub App without `TOKEN_ENCRYPTION_KEY` works. File-store runs never select or
+deliver a stored AI credential (`archon ai key set`, `archon ai login`): providers
+authenticate through their own login and environment credentials. Preflight checks environment credentials and the provider's
 own login, including when the CLI supplies a user identity. State documents (`archon state`)
 use the selected store. Files keep immutable JSON revisions under `state/<document-hash>/<revision>.json`, with a `name.json` record
 containing the scope and name. Writes publish through the store-wide lock and recovery

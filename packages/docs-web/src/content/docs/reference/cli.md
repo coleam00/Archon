@@ -1790,13 +1790,13 @@ archon workflow attention --wait --json --all                    # every open it
 archon workflow attention --wait --after <cursor> --json --all   # block until something changed since it
 ```
 
-The default scope is the current project, resolved from the working directory as [`state`](#state) resolves it. `--all` covers the install. `--project` takes a registered project's codebase id, name, or project key (`archon project list` shows them). A key no codebase has, including an unregistered directory's `@cwd/<basename>-<digest>`, is refused as a mistyped project is, not listed as empty; list such a directory's runs from the directory itself, or with `--all`. A refused `--project` exits 2, as an operation refusal does; with `--json` it prints `{ ok: false, action: "attention", error, refusal: { code, message, ... } }`, where `code` is `unknown_project`, or `project_ambiguous` with `candidates` for a name or key several projects share. A run is in scope when its codebase id matches, when both sides have one, and otherwise when its project key matches, so a run paused before its codebase was renamed is still listed under the new name. Under [`--chat-project-id`](#global-options), list, count and watch use the selected project whatever the working directory; `--all` and a `--project` naming another project are rejected.
+The default scope is the current project, resolved from the working directory as [`state`](#state) resolves it. `--all` covers the install. `--project` takes a registered project by its project id, project name or project key (`archon project list` shows them). A key no registered project has, including an unregistered directory's `@cwd/<basename>-<digest>`, is refused as a mistyped project is, not listed as empty; list such a directory's runs from the directory itself, or with `--all`. A refused `--project` exits 2, as an operation refusal does; with `--json` it prints `{ ok: false, action: "attention", error, refusal: { code, message, ... } }`, where `code` is `unknown_project`, or `project_ambiguous` with `candidates` for a name or key several projects share. A run is in scope when its project id matches, when both sides have one, and otherwise when its project key matches, so a run paused before its project was renamed is still listed under the new name. Under [`--chat-project-id`](#global-options), list, count and watch use the selected project whatever the working directory; `--all` and a `--project` naming another project are rejected.
 
 `--label k=v` filters must all match. `--sort label:<key>` compares the label's value as a plain string and puts items without it last. `--count-by` replaces the list with counts.
 
 `--count-by` counts the items open now. Add `--since` to count the attention waits opened in a window instead, whether each has been answered or is still open, so a class of question that recurs stays visible after its runs continue. `--since` takes a duration in minutes, hours, days or weeks back from now (`40m`, `24h`, `7d`, `2w`) or an ISO date or time. Scope and `--label` filters apply as they do to the open count. This count reads each wait's `wait_started` event, so it uses the labels the wait opened with and ignores later [`workflow label`](#workflow-label) writes. A wait opened by an Archon version that did not record labels on that event counts under no label (`value: null`, shown as `(no '<key>' label)`). Gates, usage-limit waits and waits of deleted runs are not counted. `--since` needs `--count-by`.
 
-Each group of a `--since` count also carries `recommendations: { asked, answered, followed }`: the waits that opened with a recommendation, those of them that were answered, and those answers that chose the recommended option. Text output prints them after the group when any wait carried one. `--count-by answerer`, which needs `--since`, groups the waits by who answered: each entry has `answeredBy`, which is `{ declared }` for a name given with [`--as`](#workflow-answer) or an operator token (an operator answer with neither records the install operator: `ARCHON_USER_ID`, else `$USER`, else `operator`), `{ userId }` for an answer through a chat platform, and null for waits still open and answers recorded before this rule (0.19 and earlier recorded none for an unnamed operator). The count groups on `answeredBy` alone: neither how the name was established (`byProof`) nor the run an answer was given from (`fromRun`) forms a group, so an answer from inside a run without `--as` counts under the install operator. These numbers come from the `wait_started` and `wait_answered` events alone. `wait_started` records the wait's `occurrence`, `form`, the `options` ids offered, `other` when the reserved option is offered, and the recommendation's `option` and `confidence`; it never records the message, an option's label or the recommendation's reason. A wait opened by an Archon version that did not record them counts as carrying no recommendation.
+Each group of a `--since` count also carries `recommendations: { asked, answered, followed }`: the waits that opened with a recommendation, those of them that were answered, and those answers that chose the recommended option. Text output prints them after the group when any wait carried one. `--count-by answerer`, which needs `--since`, groups the waits by who answered: each entry has `answeredBy`, which is `{ declared }` for a name given with [`--as`](#workflow-answer) or an operator token (an operator answer with neither records the install operator: `ARCHON_USER_ID`, else `$USER`, else `operator`), `{ userId }` for an answer through a chat platform or the signed-in web console, and null for waits still open and answers recorded before this rule (0.19 and earlier recorded none for an unnamed operator). The count groups on `answeredBy` alone: neither how the name was established (`byProof`) nor the run an answer was given from (`fromRun`) forms a group, so an answer from inside a run without `--as` counts under the install operator. These numbers come from the `wait_started` and `wait_answered` events alone. `wait_started` records the wait's `occurrence`, `form`, the `options` ids offered, `other` when the reserved option is offered, and the recommendation's `option` and `confidence`; it never records the message, an option's label or the recommendation's reason. A wait opened by an Archon version that did not record them counts as carrying no recommendation.
 
 `--json` prints `{ ok, action: "attention", scope, items }`, or `counts` in place of
 `items` with `--count-by`. With a run id it prints `{ ok, action, runId, item }`, where
@@ -1998,7 +1998,7 @@ later run on the item. Rulings need the database store.
 
 | Flag | Effect |
 | --- | --- |
-| `--project <id\|name\|key>` | Record: the project the item is in, by codebase id, codebase name or project key |
+| `--project <id\|name\|key>` | Record: the project the item is in, by project id, project name or project key |
 | `--item <key>` | Record: the item the ruling is on. A key nothing has named yet is written as a new item, as a start would write it |
 | `--text <text>` | Record: the decision, as the stages that read the item's answers will see it; not blank |
 | `--ruling <id>` | Withdraw: the ruling, by its id. The ruling stays in the item read with `withdrawn` set; a ruling is withdrawn once |
@@ -2070,7 +2070,7 @@ changes how every reader sees an item other users' runs are on. Ends need the da
 
 | Flag | Effect |
 | --- | --- |
-| `--project <id\|name\|key>` | The project the item is in, by codebase id, codebase name or project key |
+| `--project <id\|name\|key>` | The project the item is in, by project id, project name or project key |
 | `--item <key>` | The item to end. A key nothing has named is refused; an end never writes an item |
 | `--reason <text>` | Why nothing more will happen on the item; not blank |
 | `--as <name>` | Who ends the item, recorded as a claim nothing checks. Without it the end records the install operator: `ARCHON_USER_ID`, else `$USER`, else `operator`. Over HTTP an [operator token](/reference/api/#operator-tokens) names who ends it |
@@ -2162,7 +2162,7 @@ one of the three included). Links need the database store.
 
 | Flag | Effect |
 | --- | --- |
-| `--project <id\|name\|key>` | Record: the project both items are in, by codebase id, codebase name or project key. Withdraw: refuse with `outside_project` unless the link is from an item of this project |
+| `--project <id\|name\|key>` | Record: the project both items are in, by project id, project name or project key. Withdraw: refuse with `outside_project` unless the link is from an item of this project |
 | `--item <key>` | Record: the item the link is from. A key nothing has named yet is written as a new item, as a start would write it |
 | `--kind <kind>` | Record: `depends_on`, `part_of` or `duplicate_of` |
 | `--to <key>` | Record: the item the link points at, in the same project; written too when nothing has named it |
@@ -2256,7 +2256,7 @@ merge.
 
 | Flag | Effect |
 | --- | --- |
-| `--project <id\|name\|key>` | The project the item is in, by codebase id, codebase name or project key |
+| `--project <id\|name\|key>` | The project the item is in, by project id, project name or project key |
 | `--item <key>` | The item whose change merged |
 | `--change <ref>` | The merged change as the forge names it, such as its pull request URL; 1 to 2048 characters, never parsed |
 | `--at <ISO time>` | When the forge says it merged, with an offset |
@@ -2316,7 +2316,7 @@ as the operator. They need the database store.
 
 | Flag | Effect |
 | --- | --- |
-| `--project <id\|name\|key>` | The project the item is in, by codebase id, codebase name or project key |
+| `--project <id\|name\|key>` | The project the item is in, by project id, project name or project key |
 | `--item <key>` | The item. A title or a priority set on a key nothing has named yet writes the item, so a title can be set, or a work order given priority, before the item has a run |
 | `--title <title>` | `title-set`: the title, one to 300 characters after trimming |
 
@@ -2382,7 +2382,7 @@ branch, since it reaches every later run on the item. It needs the database stor
 
 | Flag | Effect |
 | --- | --- |
-| `--project <id\|name\|key>` | The project the item is in, by codebase id, codebase name or project key |
+| `--project <id\|name\|key>` | The project the item is in, by project id, project name or project key |
 | `--item <key>` | The item. A key nothing has named yet writes the item |
 | `--branch <name>` | The branch it lands on; must be a valid branch name |
 | `--from <start-point>` | Create the branch on the project's remote from this start point before recording it |
@@ -2463,7 +2463,7 @@ same input and give the same result and refusals. It takes no positional and no
 
 | Flag | Effect |
 | --- | --- |
-| `--project <project>` | The project, by codebase id, codebase name or project key |
+| `--project <project>` | The project, by project id, project name or project key |
 | `--item <key>` | The item to set. A key that names no item is refused, never written. Without it, every open item of the project: each one neither merged nor ended, by the rule [`depends_on`](#link) and the item read use |
 | `--config <absolute path>` | The run config file. The whole file is the item's config; it is read and sealed once, where the operation runs, so later edits of the file change nothing |
 | `--as <name>` | Record the name you declare as who set it; a claim, never checked |
@@ -2535,7 +2535,7 @@ own item's change with `recordChange` in [`archon:script`](/guides/script-nodes/
 
 | Flag | Effect |
 | --- | --- |
-| `--project <id\|name\|key>` | The project the item is in, by codebase id, codebase name or project key |
+| `--project <id\|name\|key>` | The project the item is in, by project id, project name or project key |
 | `--item <key>` | The item. A key nothing has named yet writes the item |
 | `--change <ref>` | The change as the forge names it, such as its pull request URL; 1 to 2048 characters, never parsed |
 | `--json` | Print `{ ok: true, change, recordedAt, fromRun }`, or `{ ok: false, refusal: { code, message } }` |
@@ -2593,7 +2593,7 @@ The answer records `answeredVia` and `answeredAt` on the run's `metadata.wait`, 
 `answeredBy` when the answerer is known: `{ declared }` is the operator's name, here the
 `--as` name or the install operator's, which nothing checks, and for a request that carries
 an operator token, the token's name; and
-`{ userId }` is the Archon user that Archon resolved a chat platform's sender to. Beside an
+`{ userId }` is the Archon user that Archon resolved the caller to: the signed-in web console user or a chat platform's sender. Beside an
 operator's name it records how that name was established as `answeredByProof`: `token` when an
 operator token named it, `declared` for an `--as` name or the install operator's; a user's
 answer records none. A `wait_answered` event carries the surface as `via`, the `occurrence`,
@@ -2895,8 +2895,8 @@ takes the same input as JSON: `{ "run" }` or `{ "project", "item", "all"? }`. Th
 the run, so resume works from any directory, inside a project or not.
 
 With `--project <project> --item <key>`, resume acts on the [item's](#items) run that is
-`failed` or `paused`, through the same path as `--run`. `--project` is a codebase id, a
-codebase name, or a project key. A `running` run whose owner is gone is resumed by `--run`
+`failed` or `paused`, through the same path as `--run`. `--project` is a project id, a
+project name or a project key. A `running` run whose owner is gone is resumed by `--run`
 only: on an item, a running run is most often one a live owner executes. Archon never
 chooses between runs: when several runs on the item are failed or paused, resume refuses
 and lists them; name one with `--run`, or pass `--all` to resume each in start order. With
@@ -2998,7 +2998,7 @@ By `--run`, restart takes any ended top-level run: `failed`, `cancelled` or `com
 `--project <project> --item <key>`, it acts on the [item's](#items) stopped run: the run
 [`workflow attention`](#workflow-attention) lists for the item as `stopped` or `run_failed`, so it
 finds none once attention closed that entry ([when each kind closes](/getting-started/operate/#find-the-runs-that-need-you)). `--project` is a
-codebase id, a codebase name, or a project key. Archon never chooses between runs: when the item
+project id, a project name or a project key. Archon never chooses between runs: when the item
 has no stopped run, or several, restart refuses and lists its runs; name one with `--run`.
 
 The new run starts from what the stopped run recorded:
@@ -3134,7 +3134,7 @@ names no run. `--data-file` takes the same input as JSON: `{ "run" }` or
 
 With `--project <project> --item <key>`, cancel acts on the [item's](#items) run that is
 `pending` or `running`, through the same path as `--run`, so a live owner is handled the
-same way. `--project` is a codebase id, a codebase name, or a project key. Archon never
+same way. `--project` is a project id, a project name or a project key. Archon never
 chooses between runs: when several runs on the item are pending or running, cancel refuses
 and lists them; name one with `--run`, or pass `--all` to cancel each in start order. With
 `--all`, one run's refusal does not stop the rest; every run is attempted, and when any is
@@ -3280,7 +3280,7 @@ By `--run`, abandon takes a `pending`, `running`, `paused` or `failed` run, or a
 `cancelled` run whose worktree removal you are retrying. With `--project <project> --item
 <key>`, it acts on the [item's](#items) run that is `pending`, `running` or `paused`,
 through the same path as `--run`, so a live owner is handled the same way. `--project` is a
-codebase id, a codebase name, or a project key. Archon never chooses between runs: when
+project id, a project name or a project key. Archon never chooses between runs: when
 several runs on the item are live, abandon refuses and lists them; name one with `--run`, or
 pass `--all` to abandon each in start order. With `--all`, every run is attempted, and when
 any is refused the command refuses as `some_refused`, naming the runs it abandoned and why
@@ -4859,7 +4859,7 @@ Each is an operator operation: the CLI, `POST /api/credential/use` and `GET /api
 | --- | --- |
 | `--vendor <vendor>` | The AI vendor, such as `anthropic` or `openai`; legacy ids normalize |
 | `--name <name>` | The stored credential the scope spends for the vendor |
-| `--project <id\|name\|key>` | The registered project whose default this is, by codebase id, name or project key. Without it, the install's |
+| `--project <id\|name\|key>` | The registered project whose default this is, by project id, project name or project key. Without it, the install's |
 | `--clear` | Clear the default instead of setting one |
 | `--data-file <path\|->` | Instead of the flags: the input as JSON, from a file or stdin |
 | `--json` | `use` gives `{ vendor, projectKey, default, previous }`; `list` gives `{ credentials, defaults }`, each default `{ vendor, projectKey, projectName, name, setBy, setAt, missing }` |
@@ -4885,7 +4885,7 @@ Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdr
 
 | Flag | Effect |
 | --- | --- |
-| `--project <id\|name\|key>` | The registered project to hold, allow or withdraw, by its codebase id, its name, or its project key (the key a hold names it by). `set` and `withdraw` take it or `--install`, one of the two; `allow` requires it, since nothing is broader than the install |
+| `--project <id\|name\|key>` | The registered project to hold, allow or withdraw, by its project id, its project name or its project key (the key a hold names it by). `set` and `withdraw` take it or `--install`, one of the two; `allow` requires it, since nothing is broader than the install |
 | `--install` | `set` and `withdraw` only: the whole install, every new run on it, instead of `--project`. The install is never the default of a missing `--project` |
 | `--item <key>` | With `--project`: the item in that project. Its hold covers every item `part_of` it through active links, at any depth, as [priority](#item) is inherited. An item nothing has named yet is written by `set` or `allow`, so a work order can be held before its members have runs |
 | `--reason <text>` | Why, recorded with a `set` or `allow` and shown wherever the hold is read |

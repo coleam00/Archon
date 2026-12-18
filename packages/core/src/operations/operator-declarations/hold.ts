@@ -9,7 +9,7 @@ const HOLD_TARGET = {
   project: {
     kind: 'string',
     value: '<id|name|key>',
-    description: 'The registered project, by codebase id, name or project key',
+    description: 'The registered project, by project id, project name or project key',
   },
   item: {
     kind: 'string',

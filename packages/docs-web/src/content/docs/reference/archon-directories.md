@@ -67,7 +67,7 @@ layout below. Existing projects keep their names and storage.
 ├── update-check.json               # Update check cache (binary builds only, 1h release-data TTL; 24h CLI notice interval)
 ├── tier-notice.json                # One-time tier-default notice state (CLI, per version)
 ├── install.json                    # Last compiled CLI path and version (discovery hint)
-├── credential-key                  # Auto-provisioned per-user credential encryption key
+├── credential-key                  # The install's auto-provisioned encryption key: stored AI credentials, GitHub tokens, sealed run config (TOKEN_ENCRYPTION_KEY replaces it)
 ├── store-id                        # Opaque id of this home, returned by GET /api/health
 ├── schedules/                      # The OS-scheduled jobs' logs (<label>.log) and records, such as home-backup-<hash>.last-result.json
 ├── server.json                     # The server listening for this home (discovery record)
