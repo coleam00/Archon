@@ -162,7 +162,7 @@ const telemetryEvents: { event: 'started' | 'active'; props: { multiUser?: boole
 
 mock.module('@archon/paths', () => ({
   BUNDLED_IS_BINARY: false,
-  getArchonEnvPath: (): string => '/tmp/.archon/.env',
+  getArchonEnvPath: (): string => join(pluginsDir, '.env'),
   getPluginsPath: (): string => pluginsDir,
   getArchonConfigPath: (): string => join(pluginsDir, 'config.yaml'),
   getArchonWorkspacesPath: (): string => join(pluginsDir, 'workspaces'),

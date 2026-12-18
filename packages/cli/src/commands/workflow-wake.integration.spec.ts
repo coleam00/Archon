@@ -560,9 +560,11 @@ describe('cold CLI continuation host', () => {
       const end = pending.indexOf('\n');
       const line = pending.slice(0, end);
       pending = pending.slice(end + 1);
-      const parsed = JSON.parse(line) as { accepted: number; action?: string };
-      // The watch's run-file retention loop reports beside the wake passes; skip it.
-      return parsed.action === 'retention' ? readPass() : parsed;
+      const parsed: Record<string, unknown> = JSON.parse(line);
+      // The watch writes other reports beside its passes (retention, engine unknown,
+      // observe); only a pass report carries a numeric `accepted`.
+      const { accepted } = parsed;
+      return typeof accepted === 'number' ? { accepted } : readPass();
     };
     expect(await readPass()).toMatchObject({ accepted: 0 });
     makeDue(f);
