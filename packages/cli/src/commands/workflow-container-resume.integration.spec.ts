@@ -109,10 +109,9 @@ async function prepare(root: string, home: string) {
     reviewDigest: 'reviewed-digest',
   });
   // The gate's approval path asks for the digest; answer with what `finalize` says.
-  watch(spyOn(ContainerBackend.prototype, 'finalizeForApproval')).mockImplementation(async () => ({
-    ...(await finalize()),
-    reviewDigest: 'reviewed-digest',
-  }));
+  watch(spyOn(ContainerBackend.prototype, 'finalizeForApproval')).mockImplementation(
+    async (id: string) => ({ ...(await finalize(id)), reviewDigest: 'reviewed-digest' })
+  );
   const apply = watch(spyOn(ContainerBackend.prototype, 'applyChanges')).mockImplementation(
     async (id, reviewDigest) => {
       expect(id).toBe(envId);
