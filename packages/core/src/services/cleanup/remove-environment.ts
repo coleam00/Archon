@@ -11,15 +11,16 @@ import {
 } from '@archon/isolation/types';
 import type { FailedRunRelease, IsolationEnvironmentRow } from '@archon/isolation';
 import {
-  hasUncommittedChangesStrict,
   inspectRemoteBranch,
+  readRemovalWork,
   readUncommittedWork,
+  removalWorkReason,
   toBranchName,
   toRepoPath,
   toWorktreePath,
   worktreeExists,
 } from '@archon/git';
-import type { RepoPath } from '@archon/git';
+import type { RemovalWork, RepoPath } from '@archon/git';
 import { unknownPlatformReason, type UnknownPlatformReason } from '../../platforms/registry';
 import * as isolationEnvDb from '../../db/isolation-environments';
 import * as codebaseDb from '../../db/codebases';
@@ -58,15 +59,13 @@ const INCOMPLETE_REMOVAL_REASON = 'filesystem removal incomplete; environment re
  */
 export type RemovalOutcome =
   | { kind: 'removed' }
-  /** Not this function's to remove, or kept for uncommitted work; nothing on disk changed. */
+  /** Not this function's to remove; nothing on disk changed. */
   | {
       kind: 'refused';
-      reason:
-        | 'already destroyed'
-        | typeof NON_WORKTREE_CLEANUP_REASON
-        | 'has uncommitted changes'
-        | UnknownPlatformReason;
+      reason: 'already destroyed' | typeof NON_WORKTREE_CLEANUP_REASON | UnknownPlatformReason;
     }
+  /** Kept for the work removal would discard, worded by `removalWorkReason`; nothing changed. */
+  | { kind: 'refused'; work: Exclude<RemovalWork, 'none'>; reason: string }
   /** Something held the checkout when the removal claim read it; nothing on disk changed. */
   | { kind: 'held'; reason: HeldCheckoutReason }
   /** The provider left part of the checkout behind; the registration stays active. */
@@ -104,13 +103,9 @@ export async function removeEnvironment(
   const pathExists = await worktreeExists(toWorktreePath(env.working_path));
 
   try {
-    if (
-      pathExists &&
-      !options?.discardUncommittedWork &&
-      (await hasUncommittedWork(env, options))
-    ) {
-      return untouched({ kind: 'refused', reason: 'has uncommitted changes' });
-    }
+    const work =
+      pathExists && !options?.discardUncommittedWork ? await readBlockingWork(env, options) : null;
+    if (work) return untouched({ kind: 'refused', work, reason: removalWorkReason(work) });
     const removal = await destroyRegisteredWorktree(env, canonicalRepoPath, options);
     if (removal.kind === 'held') {
       getLog().info({ envId: env.id, ...holderLogFields(removal.holder) }, 'env_removal_held');
@@ -127,7 +122,7 @@ export async function removeEnvironment(
 /** Why the environment is not this function's to remove, before anything touches disk. */
 function removalRefusal(
   env: IsolationEnvironmentRow
-): Extract<RemovalOutcome, { kind: 'refused' }>['reason'] | null {
+): Exclude<Extract<RemovalOutcome, { kind: 'refused' }>, { work: unknown }>['reason'] | null {
   if (env.status === 'destroyed') {
     getLog().debug({ envId: env.id }, 'env_already_destroyed');
     return 'already destroyed';
@@ -143,18 +138,21 @@ async function readCanonicalRepoPath(env: IsolationEnvironmentRow): Promise<Repo
   return codebase?.default_cwd ? toRepoPath(codebase.default_cwd) : undefined;
 }
 
-async function hasUncommittedWork(
+/** The work that keeps the checkout, or null when removal would discard nothing. */
+async function readBlockingWork(
   env: IsolationEnvironmentRow,
   options: RemoveEnvironmentOptions | undefined
-): Promise<boolean> {
+): Promise<Exclude<RemovalWork, 'none'> | null> {
   const path = toWorktreePath(env.working_path);
-  const hasChanges = options?.removeUntouchedCopies
-    ? (await readUncommittedWork(path)) === 'work'
-    : await hasUncommittedChangesStrict(path);
-  if (hasChanges) {
-    getLog().warn({ envId: env.id, workingPath: env.working_path }, 'env_has_uncommitted_changes');
-  }
-  return hasChanges;
+  const work = options?.removeUntouchedCopies
+    ? await readUncommittedWork(path)
+    : await readRemovalWork(path);
+  if (work === 'none' || work === 'untouched-copies') return null;
+  getLog().warn(
+    { envId: env.id, workingPath: env.working_path, work },
+    'env_has_uncommitted_changes'
+  );
+  return work;
 }
 
 async function destroyRegisteredWorktree(

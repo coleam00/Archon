@@ -82,6 +82,8 @@ async function sweepMerged(
   return outcome.result;
 }
 const { readRetainedRemoteBranch, removeEnvironment } = await import('./remove-environment');
+const { checkRemoval } = await import('./run-lock');
+const { completeBranch } = await import('../../operations/isolation-complete');
 const { assessCompletedRunWorktree, reclaimRunWorktree, releaseCompletedRunWorktree } =
   await import('./run-worktree');
 const codebaseDb = await import('../../db/codebases');
@@ -873,6 +875,7 @@ describe('completed run worktree release', () => {
     expect(await assess()).toEqual({
       disposition: 'retained',
       reason: 'uncommitted_changes',
+      detail: 'has uncommitted changes',
     });
   });
 
@@ -2489,9 +2492,11 @@ describe('a checkout someone holds is never removed', () => {
     await writeFile(join(env.working_path, 'file'), 'hidden edit');
     expect(await git(env.working_path, 'status', '--porcelain')).toBe('');
 
-    await expect(deleteProject({ id: codebaseId, default_cwd: repo })).rejects.toBeInstanceOf(
-      ProjectWorktreeCleanupError
+    const error = await deleteProject({ id: codebaseId, default_cwd: repo }).catch(
+      (e: unknown) => e
     );
+    expect(error).toBeInstanceOf(ProjectWorktreeCleanupError);
+    expect((error as Error).message).toContain('git ls-files -v');
     expect(await readFile(join(env.working_path, 'file'), 'utf8')).toBe('hidden edit');
     expect(await status()).toBe('active');
     expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
@@ -2769,6 +2774,66 @@ describe('merged cleanup of a worktree whose only change is an untracked copyFil
         getCodebase: codebaseDb.getCodebase,
         isConversationCheckout: envUsersDb.isConversationCheckout,
       })
-    ).toEqual({ disposition: 'retained', reason: 'uncommitted_changes' });
+    ).toEqual({
+      disposition: 'retained',
+      reason: 'uncommitted_changes',
+      detail: 'has uncommitted changes',
+    });
+  });
+});
+
+describe('a refusal for kept work names what keeps it', () => {
+  let prLookups: { mockRestore(): void }[] = [];
+  beforeEach(() => {
+    prLookups = [
+      spyOn(isolationModule, 'getPrState').mockResolvedValue({ state: 'NONE' }),
+      spyOn(isolationModule, 'getPrsForCommit').mockResolvedValue({ state: 'NONE' }),
+    ];
+  });
+  afterEach(() => {
+    for (const lookup of prLookups) lookup.mockRestore();
+  });
+
+  const uncommittedWork = async () => {
+    const outcome = await completeBranch({ branch: env.branch_name });
+    if (outcome.ok) throw new Error('Expected completion to be blocked');
+    expect(outcome.refusal.code).toBe('completion_blocked');
+    // Remote and PR checks may add blockers of their own.
+    const blockers = 'blockers' in outcome.refusal ? outcome.refusal.blockers : [];
+    return blockers.find(blocker => blocker.reason === 'uncommitted_work')?.message;
+  };
+
+  test.each(['--assume-unchanged', '--skip-worktree'])(
+    'cleanup and completion refuse an edit only a %s flag hides, and say forcing discards it',
+    async flag => {
+      await git(env.working_path, 'update-index', flag, 'file');
+      await writeFile(join(env.working_path, 'file'), 'hidden edit');
+      expect(await git(env.working_path, 'status', '--porcelain')).toBe('');
+      const flagged = ['skip-worktree or assume-unchanged', 'git ls-files -v', 'discards'];
+
+      const check = await checkRemoval(env, toRepoPath(repo), { kind: 'merged' });
+      for (const text of flagged) expect(check.blocker?.display).toContain(text);
+      const { outcome } = await removeEnvironment(env);
+      if (outcome.kind !== 'refused' || !('work' in outcome)) throw new Error('Expected kept work');
+      expect(outcome.work).toBe('flagged_file');
+      for (const text of flagged) expect(outcome.reason).toContain(text);
+      const blocker = await uncommittedWork();
+      for (const text of flagged) expect(blocker).toContain(text);
+
+      expect(await readFile(join(env.working_path, 'file'), 'utf8')).toBe('hidden edit');
+      expect(await status()).toBe('active');
+    }
+  );
+
+  test('an ordinary edit keeps its refusal', async () => {
+    await writeFile(join(env.working_path, 'file'), 'visible edit');
+
+    expect((await removeEnvironment(env)).outcome).toEqual({
+      kind: 'refused',
+      work: 'status',
+      reason: 'has uncommitted changes',
+    });
+    expect(await uncommittedWork()).toBe('worktree has uncommitted changes');
+    expect(await status()).toBe('active');
   });
 });

@@ -15,7 +15,7 @@ import {
   prAt,
   worktreeEnv,
   makeEnvironmentWithAge,
-  mockHasUncommittedChanges,
+  mockReadRemovalWork,
   mockWorktreeExists,
   mockGetDefaultBranch,
   mockGetDefaultRemote,
@@ -221,7 +221,7 @@ describe('cleanupMergedWorktrees', () => {
     mergedSweepFinds(worktreeEnv('dirty-branch'));
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
     mockWorktreeExists.mockResolvedValue(true);
-    mockHasUncommittedChanges.mockResolvedValue(true);
+    mockReadRemovalWork.mockResolvedValue('status');
 
     const result = await sweepMerged('codebase-1', '/workspace/repo');
 
