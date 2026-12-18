@@ -42,10 +42,15 @@ import {
   type RunAttentionInput,
   type RunAttentionUnreadableReason,
 } from './schemas/run-attention';
-import type { StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
+import type { StoppedLimit, StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from './shell-word';
-import { recoverPreparationCommand, retryCommand, withdrawCommand } from './trigger-commands';
+import {
+  recoverPreparationCommand,
+  retryCommand,
+  retryLine,
+  withdrawCommand,
+} from './trigger-commands';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
@@ -174,19 +179,11 @@ export function refusedStartLines(refused: readonly StoredStoppedRefusal[]): str
     `the start of ${start.workflow} (binding ${start.bindingId}) was refused before launch at ${start.refusedAt}: ${refusalReasonText(start)}`,
     ...refusalFixLines(start),
     // Only a refusal made while mapping inputs recorded no start; an unknown reason did.
-    ...(refusalRecordsStart(start.reason) ? [retryLine(start.receiptId, start.bindingId)] : []),
+    ...(refusalRecordsStart(start.reason)
+      ? [retryLine(start.receiptId, start.bindingId, start)]
+      : []),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
-}
-
-/**
- * The offer to retry a refused start, for one whose start was recorded
- * (`refusedStartRetryable`): every surface that offers it says this, and none claims more.
- * Whether a run-caused start's trigger file is unchanged is the retry's to check, so the
- * offer names that condition rather than asserting it.
- */
-export function retryLine(receiptId: string, bindingId: string | undefined): string {
-  return `once that is fixed, start it again from its recorded start: ${retryCommand({ receipt: receiptId, ...(bindingId === undefined ? {} : { binding: bindingId }) })} (a start a run caused starts again only while its trigger file is unchanged since the refusal)`;
 }
 
 /**
@@ -317,19 +314,20 @@ export function stopCause({
   return causes.length === 0 ? undefined : causes.join(' and ');
 }
 
+/** What allows one more start past a used limit; a stop from before it named its receipt has no retry. */
+function oneMoreStartLine(limit: StoppedLimit): string {
+  return limit.receiptId === undefined
+    ? `one more start: an answer to an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`
+    : retryLine(limit.receiptId, limit.bindingId, { reason: 'start_limit', limit });
+}
+
 /** Why the item stopped: a limit, refused starts, a cancel, or nothing following its run. */
 function stopCauseLines(item: StoppedItem): string[] {
   const { workflow, outcome } = item.stoppedIn;
   const { limit, refused } = item;
   // A limit and refusals before launch can come from one run's end; each keeps its lines.
   if (limit !== undefined)
-    return [
-      `${ended(workflow, outcome)}; ${limitText(limit)}`,
-      `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
-      // Only a start a run caused is refused onto its stop, so retry accepts every one; a
-      // stop recorded before the limit named its receipt has none to name.
-      ...(limit.receiptId === undefined ? [] : [retryLine(limit.receiptId, limit.bindingId)]),
-    ];
+    return [`${ended(workflow, outcome)}; ${limitText(limit)}`, oneMoreStartLine(limit)];
   // A refused start says only what was refused: others the end caused may have started.
   if (refused !== undefined)
     return [
@@ -658,20 +656,19 @@ function refusedStartItemLines(
     limit !== undefined
       ? [
           `${what} at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`,
-          `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
         ]
       : [`${what}: ${bindingRefusalText(item.start)}`];
   const { causedBy } = item.start;
   if (causedBy !== undefined)
     lines.push(`caused by the end of run ${causedBy.runId} (${causedBy.workflow})`);
-  lines.push(...refusalFixLines(item.start));
   lines.push(
+    ...refusalFixLines(item.start),
     item.start.retryable
-      ? retryLine(receiptId, bindingId)
+      ? retryLine(receiptId, bindingId, item.start)
       : `archon trigger retry does not apply: ${refusalRouteLine(refusalRoute(item.start))}`
   );
-  // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding
-  // starting one there. The causing run's own stop is that run's, and closing it clears nothing.
+  // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding starting
+  // one there. The causing run's own stop is that run's, and closing it clears nothing.
   if (limit === undefined)
     lines.push(
       `this clears when a step starts on item ${itemKey}: ${command(`run --workflow ${shellWord(workflow ?? '<workflow>')} --project <project> --item ${shellWord(itemKey)}`)}, with the inputs that workflow requires`,

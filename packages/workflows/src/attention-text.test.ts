@@ -388,3 +388,56 @@ test("a start held by a limit on the provider's own login says to store a creden
   expect(lines[1]).toContain('archon ai login anthropic --name <name>');
   expect(lines[2]).toContain('archon credential use --vendor anthropic --name <name>');
 });
+
+describe('a start refused at its used limit', () => {
+  const base = { project: null, priority: false, revision: 1, labels: {}, pausedAt: null };
+  const item = { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' };
+  const limit = {
+    name: 'rounds',
+    starts: 2,
+    granted: 0,
+    used: 2,
+    bindingId: 'b-1',
+    workflow: 'build',
+  };
+  const granted =
+    "one more start: an answer to an asks-settled binding that grants 'rounds', or an admin's archon trigger retry --receipt r-1 --binding b-1 --grant";
+  const plainRetry = (lines: string[]) =>
+    lines.filter(line => line.includes('archon trigger retry') && !line.includes('--grant'));
+
+  test('on its causing run, offers an answer or a granted retry, and no plain retry', () => {
+    const lines = attentionItemWithoutRunLines({
+      ...base,
+      kind: 'stopped',
+      ref: 'stopped:run-9',
+      item,
+      stoppedIn: { runId: 'run-9', workflow: 'plan', outcome: null },
+      summary: null,
+      limit: { ...limit, receiptId: 'r-1' },
+    });
+    expect(lines).toContain(granted);
+    expect(plainRetry(lines)).toEqual([]);
+  });
+
+  test('on its own item, offers the same', () => {
+    const lines = attentionItemWithoutRunLines({
+      ...base,
+      kind: 'refused_start',
+      ref: 'refused:r-1:b-1',
+      item,
+      start: {
+        receiptId: 'r-1',
+        bindingId: 'b-1',
+        hostId: null,
+        workflow: 'build',
+        itemKey: 'pr-7',
+        reason: 'start_limit',
+        limit,
+        reasonText: 'it reached its start limit',
+        retryable: true,
+      },
+    });
+    expect(lines).toContain(granted);
+    expect(plainRetry(lines)).toEqual([]);
+  });
+});

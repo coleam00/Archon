@@ -421,8 +421,9 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(limited).toContain("start limit 'rounds': 1 of 1 starts used");
   // Retry is named exactly when it accepts the receipt, at a limit too.
   expect(limited).not.toContain('archon trigger retry --receipt r-1');
+  // Past a used limit the retry is an admin's grant: a plain one is refused there again.
   expect(lines('start_limit', rounds, true)).toContain(
-    'start it again from its recorded start: archon trigger retry --receipt r-1 --binding build'
+    "one more start: an answer to an asks-settled binding that grants 'rounds', or an admin's archon trigger retry --receipt r-1 --binding build --grant"
   );
   // A code a newer binary wrote reads as it is.
   expect(lines('a_newer_code')).toContain('a_newer_code');

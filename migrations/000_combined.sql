@@ -1126,6 +1126,36 @@ CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
     REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
 );
 
+-- Start grants: an operator's grant of one more start past the start limit that refused a
+-- start (`archon trigger retry --grant`), written in the transaction that records the retry.
+-- The primary key makes one grant per refusal: refusal_receipt_id is the first receipt of
+-- the retry chain (retries_receipt_id), so a refusal retried and refused again is the same
+-- refusal. retry_receipt_id is the one start that may use it, under limit_name; admission
+-- sets request_id, in the transaction that writes that start's request, when the limit is
+-- used up and the grant lets the start through, and a request sent back to preparation
+-- clears it. An unused grant moves to the next granted retry of the same refusal. The act
+-- columns are a ruling's: who granted. from_run_id has no foreign key, so run cleanup keeps
+-- the grant.
+CREATE TABLE IF NOT EXISTS remote_agent_start_grants (
+  refusal_receipt_id UUID NOT NULL,
+  binding_id TEXT NOT NULL,
+  item_id UUID NOT NULL REFERENCES remote_agent_items(id),
+  retry_receipt_id UUID NOT NULL,
+  limit_name TEXT NOT NULL,
+  request_id UUID UNIQUE,
+  by_declared TEXT,
+  by_user_id TEXT,
+  by_proof TEXT,
+  via TEXT NOT NULL,
+  from_run_id TEXT,
+  from_node_path TEXT,
+  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (refusal_receipt_id, binding_id),
+  UNIQUE (retry_receipt_id, binding_id),
+  FOREIGN KEY (retry_receipt_id, binding_id)
+    REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
+);
+
 -- The merge of an item's change, as the forge reported it to the caller that recorded it.
 -- An append-only fact beside the item, like a ruling: the primary key on item_id makes it
 -- recorded once, so a second report keeps the first. change is the forge's identity of

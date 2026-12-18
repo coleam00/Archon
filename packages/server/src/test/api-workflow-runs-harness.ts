@@ -495,6 +495,8 @@ type ItemLinksDb = typeof import('@archon/core/db/item-links');
 mock.module('@archon/core/db/item-links', () => ({
   ...unusedItemLinks,
   listItemLinks: mock<ItemLinksDb['listItemLinks']>(async () => []),
+  // The stop list reads an item's dependencies through the transaction-scoped read.
+  readItemLinks: mock<ItemLinksDb['readItemLinks']>(async () => []),
 }));
 
 type ItemAsksDb = typeof import('@archon/core/db/item-asks');
