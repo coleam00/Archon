@@ -251,4 +251,9 @@ export const RUN_OPERATION_TEXT: {
       result.runs.map(run => endTurnRequestedLines(run).join('\n')).join('\n\n'),
     refusal: refusal => refusalText(refusal, []),
   },
+  runReleaseContainer: {
+    text: async result =>
+      `Removed the container of workflow run ${result.runId} (environment ${result.envId}).`,
+    refusal: refusal => `Error: ${refusal.message}`,
+  },
 };

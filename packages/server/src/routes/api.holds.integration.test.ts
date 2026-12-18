@@ -97,15 +97,15 @@ test('a body that is not JSON is refused before a scope is chosen, and writes no
   expect((await form('/api/hold/set')).status).toBe(415);
   expect(await holds()).toEqual({ holds: [], allows: [] });
 
-  expect((await post('/api/hold/set', {})).status).toBe(200);
+  expect((await post('/api/hold/set', { install: true })).status).toBe(200);
   const installHeld = await holds();
   expect((await form('/api/hold/withdraw')).status).toBe(415);
   expect(await holds()).toEqual(installHeld);
-  expect((await post('/api/hold/withdraw', {})).status).toBe(200);
+  expect((await post('/api/hold/withdraw', { install: true })).status).toBe(200);
 });
 
 test('a JSON body is read as JSON whatever its content type spells, and its scope holds', async () => {
-  expect((await post('/api/hold/set', {})).status).toBe(200);
+  expect((await post('/api/hold/set', { install: true })).status).toBe(200);
   const install = await holds();
   const as = (contentType: string, path: string) =>
     app.request(path, {
@@ -122,7 +122,7 @@ test('a JSON body is read as JSON whatever its content type spells, and its scop
   expect(await withdrawn.json()).toMatchObject({ hold: { target: { scope: 'project' } } });
   // The install hold was neither written over nor withdrawn.
   expect(await holds()).toEqual(install);
-  expect((await post('/api/hold/withdraw', {})).status).toBe(200);
+  expect((await post('/api/hold/withdraw', { install: true })).status).toBe(200);
 });
 
 test('a member reads the holds but may not set, allow or withdraw one', async () => {
@@ -133,7 +133,7 @@ test('a member reads the holds but may not set, allow or withdraw one', async ()
   const before = await holds();
 
   for (const [path, body] of [
-    ['/api/hold/set', {}],
+    ['/api/hold/set', { install: true }],
     ['/api/hold/allow', { project: PROJECT, item: 'a' }],
     ['/api/hold/withdraw', { project: PROJECT }],
   ] as const) {
@@ -150,13 +150,13 @@ test('an admin sets and allows a hold, and withdraws one the operator set', asyn
   await setUserRole(admin.id, 'admin');
   const asAdmin = { [DEFAULT_WEB_AUTH_HEADER]: 'admin-1' };
 
-  expect((await post('/api/hold/set', {}, asAdmin)).status).toBe(200);
+  expect((await post('/api/hold/set', { install: true }, asAdmin)).status).toBe(200);
   expect(await holds()).toMatchObject({ holds: [{ id: 'install', setBy: admin.id }] });
   expect((await post('/api/hold/allow', { project: PROJECT }, asAdmin)).status).toBe(200);
   expect(await holds()).toMatchObject({
     allows: [{ target: { scope: 'project' }, setBy: admin.id, excepts: { id: 'install' } }],
   });
-  expect((await post('/api/hold/withdraw', {})).status).toBe(200);
+  expect((await post('/api/hold/withdraw', { install: true })).status).toBe(200);
 
   // A hold has no starter: an admin withdraws the operator's as their own.
   expect((await post('/api/hold/set', { project: PROJECT })).status).toBe(200);

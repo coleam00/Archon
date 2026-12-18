@@ -8,12 +8,11 @@ import { requireTerminalStatusWrite } from './terminal-status-write';
 type StartRefusalDeps = Pick<WorkflowDeps, 'store'>;
 
 /**
- * The one place that decides the refusals readable from a pending row, its workflow and the
- * run's complete start `$INPUTS` (`resolveRunStartInputs`): a refused run is cancelled as
- * `precondition_failed` while it is still pending, and the reason is returned. Undefined when the start may proceed. A detached launcher calls this
- * on the row it created, before the fork, so its caller hears the refusal; admission calls
- * it again before the claim. A refusal that needs other state (branch reuse, the resource
- * hold) is decided where that state lives.
+ * Cancel a pending row as `precondition_failed` when {@link itemlessStartRefusal} refuses it,
+ * and return the reason; undefined when the start may proceed. Binding preparation refuses a
+ * top-level start before any run exists, so admission's call before the claim covers a
+ * `workflow:` child, whose start skips preparation. A refusal that needs other state (branch
+ * reuse, the resource hold) is decided where that state lives.
  */
 export async function refusePendingStart(
   deps: StartRefusalDeps,
@@ -21,10 +20,11 @@ export async function refusePendingStart(
   run: WorkflowRun,
   startInputs: Readonly<Record<string, JsonValue>> | undefined
 ): Promise<string | undefined> {
-  const reason =
-    itemResultWithoutItem(workflow, run, 'asks') ??
-    itemResultWithoutItem(workflow, run, 'waits') ??
-    resultInputWithoutItem(workflow, run, startInputs);
+  const reason = itemlessStartRefusal(
+    workflow,
+    { child: run.parent_run_id !== null, hasItem: run.item_id !== null },
+    startInputs
+  );
   if (reason === undefined) return undefined;
   await requireTerminalStatusWrite(
     // Before the claim another dispatcher may own this row: cancel it only while pending.
@@ -38,9 +38,34 @@ export async function refusePendingStart(
   return reason.text;
 }
 
-interface Refusal {
+/** Why a start is refused, and the log site that records it. */
+export interface StartRefusal {
   text: string;
   site: string;
+}
+
+/** The two facts about a start that decide whether it needs an item it does not have. */
+interface ItemStart {
+  /** A `workflow:` child, which carries no item of its own. */
+  child: boolean;
+  hasItem: boolean;
+}
+
+/**
+ * The one place that decides whether a start needs an item it does not have, from its
+ * workflow and its complete start `$INPUTS` (`resolveRunStartInputs`), and says why.
+ * Undefined when the start may proceed.
+ */
+export function itemlessStartRefusal(
+  workflow: ResolvedWorkflow,
+  start: ItemStart,
+  startInputs: Readonly<Record<string, JsonValue>> | undefined
+): StartRefusal | undefined {
+  return (
+    itemResultWithoutItem(workflow, start, 'asks') ??
+    itemResultWithoutItem(workflow, start, 'waits') ??
+    resultInputWithoutItem(workflow, start, startInputs)
+  );
 }
 
 /**
@@ -51,13 +76,13 @@ interface Refusal {
  */
 function itemResultWithoutItem(
   workflow: ResolvedWorkflow,
-  run: WorkflowRun,
+  start: ItemStart,
   key: 'asks' | 'waits'
-): Refusal | undefined {
+): StartRefusal | undefined {
   const field = workflow.result?.[key];
-  if (field === undefined || run.parent_run_id !== null || run.item_id !== null) return undefined;
+  if (field === undefined || start.child || start.hasItem) return undefined;
   return {
-    text: `Workflow '${workflow.name}' declares returns.${key} '${field}', so it runs on an item: start it with --item <key>`,
+    text: `Workflow '${workflow.name}' declares returns.${key} '${field}', so it runs on an item: start it on an item (on the CLI: \`--item <key>\`)`,
     site: `workflow.${key}_without_item_refused`,
   };
 }
@@ -70,15 +95,15 @@ function itemResultWithoutItem(
  */
 function resultInputWithoutItem(
   workflow: ResolvedWorkflow,
-  run: WorkflowRun,
+  start: ItemStart,
   startInputs: Readonly<Record<string, JsonValue>> | undefined
-): Refusal | undefined {
-  if (run.item_id !== null) return undefined;
+): StartRefusal | undefined {
+  if (start.hasItem) return undefined;
   const [first] = unsuppliedItemInputs(workflow, startInputs);
   if (first === undefined) return undefined;
   const [input, spec] = first;
   return {
-    text: `Workflow '${workflow.name}' reads input '${input}' from ${itemInputKey(spec)} '${spec.workflow}', which resolves from the run's item: start it with --item <key>, or supply '${input}'`,
+    text: `Workflow '${workflow.name}' reads input '${input}' from ${itemInputKey(spec)} '${spec.workflow}', which resolves from the run's item: start it on an item (on the CLI: \`--item <key>\`), or supply '${input}'`,
     site: 'workflow.result_inputs_without_item_refused',
   };
 }

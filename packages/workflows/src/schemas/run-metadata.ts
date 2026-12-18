@@ -232,7 +232,7 @@ export function readAsksResult(metadata: Record<string, unknown>): JsonValue | u
  * caused a start it refused at the start's limit (see `stoppedLimitSchema`): that start
  * was the item's next step, so nothing follows the run either. An older binary reads that
  * stop without its limit. Preparation sets it the same way, with `refused`, when it rejects
- * such a start before launch (see `stoppedRefusalSchema`). The completing write sets
+ * such a start before launch (see `storedStoppedRefusalSchema`). The completing write sets
  * `handOffIncomplete` when a trigger file that may bind the run's end did not read; it then
  * records the stop unless the run ended its item, so the item shows until its next step.
  */
@@ -263,9 +263,9 @@ export type StoppedLimit = z.infer<typeof stoppedLimitSchema>;
  * the checkout could not be handed on (`checkout_refused`), a mapped input named nothing
  * (`inputs_unmapped`), or the items it links to could not be read or hold no such link
  * (`link_refused`). In preparation: the cause when the engine types it (`no_default_provider`,
- * `file_setting_missing`, `workflow_unknown`, `inputs_missing`, `container_unavailable`), else
- * the stage that failed, as the binding's `error` stores it. Never the exception text, which
- * can hold secret values.
+ * `file_setting_missing`, `workflow_unknown`, `inputs_missing`, `item_missing`,
+ * `container_unavailable`), else the stage that failed, as the binding's `error` stores it.
+ * Never the exception text, which can hold secret values.
  */
 export const startRefusalReasonSchema = z.enum([
   'checkout_refused',
@@ -275,12 +275,19 @@ export const startRefusalReasonSchema = z.enum([
   'file_setting_missing',
   'workflow_unknown',
   'inputs_missing',
+  'item_missing',
   'container_unavailable',
   'run_as_user_failed',
   'run_configuration_failed',
   'launch_preparation_failed',
 ]);
 export type StartRefusalReason = z.infer<typeof startRefusalReasonSchema>;
+
+/**
+ * How every reader of a stored refusal reason reads it: a code a newer binary wrote reads as
+ * itself and is written back unchanged (`refusalText` words it as unknown).
+ */
+export const storedRefusalReasonSchema = z.string().min(1);
 
 /**
  * A trigger file that cannot do what it binds: the file, why, and the command that fixes it.
@@ -311,23 +318,25 @@ export const handoffRefusalSchema = z.object({
  * workflow it was for, why, and when. `fileSetting` is set with `file_setting_missing`;
  * `binding` when the binding itself cannot start, naming its file, why and the fix.
  */
-export const stoppedRefusalSchema = z.object({
+export const storedStoppedRefusalSchema = z.object({
   receiptId: z.string(),
   bindingId: z.string(),
   workflow: z.string(),
-  reason: startRefusalReasonSchema,
+  reason: storedRefusalReasonSchema,
   refusedAt: z.string(),
   fileSetting: fileSettingRefusalSchema.optional(),
   binding: triggerFileReportSchema.optional(),
 });
-export type StoppedRefusal = z.infer<typeof stoppedRefusalSchema>;
+export type StoredStoppedRefusal = z.infer<typeof storedStoppedRefusalSchema>;
+/** A refused start as a writer records it: only with a reason this binary knows. */
+export type StoppedRefusal = StoredStoppedRefusal & { reason: StartRefusalReason };
 
 /** A recorded stop: why the run stopped its item, and the starts its end caused that were refused. */
 export interface ItemStopped {
   summary: string | null;
   limit?: StoppedLimit;
   /** Every start refused before launch, one per binding, in the order they were refused. */
-  refused?: StoppedRefusal[];
+  refused?: StoredStoppedRefusal[];
   /**
    * Trigger files that did not read when the run completed and may bind its end, so a start
    * may be missing, until a hand-off retry (`completeHandOff`) hands the end on to each.
@@ -349,9 +358,9 @@ export function readItemStopped(metadata: Record<string, unknown>): ItemStopped 
   const value = metadata[ITEM_STOPPED_METADATA_KEY];
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const { summary, limit, refused, handOffIncomplete } = value as Record<string, unknown>;
-  // A newer binary may add keys or reasons; an entry that does not read is dropped, not refused.
+  // A key a newer binary adds, and an entry that does not read, is dropped; a new reason is kept.
   const readLimit = stoppedLimitSchema.safeParse(limit);
-  const readRefused = readEntries(refused, stoppedRefusalSchema);
+  const readRefused = readEntries(refused, storedStoppedRefusalSchema);
   const readUnread = readEntries(handOffIncomplete, triggerFileReportSchema);
   return {
     summary: typeof summary === 'string' ? summary : null,

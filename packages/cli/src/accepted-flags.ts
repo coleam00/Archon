@@ -66,7 +66,9 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   script: ['out', 'check'],
   serve: ['port', 'download-only', 'no-wake'],
   setup: ['scope', 'force', 'providers', 'spawn'],
-  skill: ['pack'],
+  skill: [],
+  'skill add': ['pack'],
+  'skill export': ['out'],
   state: [
     'if-revision',
     'limit',
@@ -182,6 +184,14 @@ function commandFlags(path: string, flags: Flags): readonly string[] {
     : [...flags, ...operationFlags(operatorDeclarations[operation].cli)];
 }
 
+/** The top-level commands a CLI serving these operations declares: any other word is unknown. */
+export function commandWords(declarations: Declarations = operatorDeclarations): Set<string> {
+  return new Set([
+    ...Object.keys(COMMAND_FLAGS).map(path => path.split(' ')[0]),
+    ...Object.values(declarations).map(({ cli }) => cli.command[0]),
+  ]);
+}
+
 /** The `workflow` subcommands a CLI serving these operations dispatches, sorted. */
 export function workflowSubcommands(declarations: Declarations = operatorDeclarations): string[] {
   const paths = [
@@ -225,7 +235,7 @@ export function modeOf(
 ): CommandMode | undefined {
   const command = positionals.slice(0, 2).join(' ');
   const flagMode = Object.hasOwn(FLAG_MODES, command) ? FLAG_MODES[command] : undefined;
-  const operation = operationOf(declarations, positionals[0], positionals[1], values);
+  const operation = operationOf(declarations, positionals, values);
   const cli = operation === undefined ? undefined : declarations[operation].cli;
   // A flag-selected operation outranks a flag mode; a flag mode outranks the path's default.
   if (

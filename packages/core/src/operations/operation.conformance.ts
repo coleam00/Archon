@@ -43,6 +43,7 @@ import {
 } from './operation';
 import { projectConformance } from './project-operations.conformance';
 import { operatorTokenConformance } from './operator-token-operations.conformance';
+import { oauthGrantConformance } from './oauth-grant-operations.conformance';
 import { permissionConformance } from './operator-permissions.conformance';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
 import { runOperationsConformance } from './run-operations.conformance';
@@ -52,6 +53,7 @@ import { runStartConformance } from './run-start.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
+import { whoamiConformance } from './whoami-operation.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -139,6 +141,8 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   holdConformance,
   credentialConformance,
   operatorTokenConformance,
+  oauthGrantConformance,
+  whoamiConformance,
   permissionConformance,
 ];
 
@@ -265,6 +269,7 @@ export function runOperatorConformance(
       const { runRestartDeps } = await import('./run-restart-operation');
       const { runStartDeps } = await import('./run-start-operation');
       const operatorTokens = await import('../db/operator-tokens');
+      const oauthGrants = await import('../db/oauth-grants');
       const store = createWorkflowStore();
       const records = createWorkflowHostStore();
       const workflowHost = createSqlWorkflowHost();
@@ -298,7 +303,7 @@ export function runOperatorConformance(
         ...runRestartDeps(
           { deps: { ...createWorkflowDeps(), store }, records },
           {
-            hostId: CONFORMANCE_HOST_ID,
+            hostId: async () => CONFORMANCE_HOST_ID,
             started: async written =>
               startReceiptBindings(
                 { ...workflowHost, hostId: CONFORMANCE_HOST_ID, startAdmitted: async () => null },
@@ -312,7 +317,7 @@ export function runOperatorConformance(
         ...runStartDeps(
           { deps: { ...createWorkflowDeps(), store }, records },
           {
-            hostId: CONFORMANCE_HOST_ID,
+            hostId: async () => CONFORMANCE_HOST_ID,
             started: async written =>
               startReceiptBindings(
                 { ...workflowHost, hostId: CONFORMANCE_HOST_ID, startAdmitted: async () => null },
@@ -365,6 +370,7 @@ export function runOperatorConformance(
           now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
         },
         operatorTokens,
+        oauthGrants,
       };
       const connected = await connect({ home, deps, store, users: records.users });
       // Through JSON, so every surface is compared as it would be read on the wire.

@@ -37,6 +37,8 @@ mock.module('../auth', () => ({
   getSignupMode: () => 'disabled',
   isApiGateEnabled: () => false,
   installHasDistinctUsers: () => distinctUsers,
+  getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
+  verifyMcpAccessToken: async () => null,
 }));
 
 // --- Identity resolution (X-Archon-User → user); alice is an admin, bob a member ---
@@ -212,7 +214,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   listConversations: mock(async () => []),
   findConversationByPlatformId: mock(async () => null),

@@ -120,6 +120,7 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
       updateMetadata: unsupported,
       countActiveByCodebase: unsupported,
       findActiveByWorkflow: unsupported,
+      findActiveByBranchName: unsupported,
       listByCodebase: async () => [],
       listActive: async () => [],
       findLatestByCodebaseAndWorkingPath: async () => null,

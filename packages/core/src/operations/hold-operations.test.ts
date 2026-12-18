@@ -88,7 +88,7 @@ describe('who a hold records as its setter', () => {
     const fake = deps();
     return {
       fake,
-      outcome: invokeOperation(set, fake, {}, actor, 'api'),
+      outcome: invokeOperation(set, fake, { install: true }, actor, 'api'),
     };
   };
 
@@ -146,11 +146,14 @@ describe('a withdrawal drains the queued starts after the write', () => {
 
   test('and reports the hosts it drained, the drains that failed and the hosts it did not cover; the withdrawal stands', async () => {
     const fake = deps(true);
-    expect(await invokeOperation(withdraw, fake, {}, { kind: 'operator' }, 'cli')).toEqual({
+    expect(
+      await invokeOperation(withdraw, fake, { install: true }, { kind: 'operator' }, 'cli')
+    ).toEqual({
       ok: true,
       result: {
         withdrawn: 'hold',
         hold: install,
+        setByOther: true,
         allows: [],
         stillHeld: [],
         waitingHosts: ['h1', 'h2', 'h3'],
@@ -164,10 +167,23 @@ describe('a withdrawal drains the queued starts after the write', () => {
 
   test('a refused withdrawal drains nothing', async () => {
     const fake = deps(false);
-    expect(await invokeOperation(withdraw, fake, {}, { kind: 'operator' }, 'cli')).toMatchObject({
+    expect(
+      await invokeOperation(withdraw, fake, { install: true }, { kind: 'operator' }, 'cli')
+    ).toMatchObject({
       ok: false,
       refusal: { code: 'nothing_to_withdraw' },
     });
     expect(fake.calls).toEqual(['withdraw']);
+  });
+
+  test('says when the hold it withdrew was set under another name than the caller records', async () => {
+    const by = async (actor: RunActor) => {
+      const outcome = await invokeOperation(withdraw, deps(true), { install: true }, actor, 'mcp');
+      if (!outcome.ok || outcome.result.withdrawn !== 'hold') throw new Error('not withdrawn');
+      return outcome.result.setByOther;
+    };
+    // The hold was set as `operator`.
+    expect(await by({ kind: 'operator', declared: 'operator' })).toBe(false);
+    expect(await by({ kind: 'operator', declared: 'another agent' })).toBe(true);
   });
 });

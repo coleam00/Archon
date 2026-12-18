@@ -77,7 +77,7 @@ function blocked(branch: string, blockers: CompletionBlocker[]): CompleteBranchO
     message: [
       `Completing ${branch} is blocked:`,
       ...blockers.map(blocker => `- ${blocker.message}`),
-      'Pass force (--force) to remove anyway.',
+      'Pass force to remove anyway.',
     ].join('\n'),
     blockers,
   });

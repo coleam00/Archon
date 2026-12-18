@@ -11,6 +11,10 @@ export const attachmentCommands = {
         },
       ],
     },
+    export: {
+      args: '--out <dir>',
+      description: 'Write the archon-attention skill /mcp serves into <dir>/archon-attention/',
+    },
   },
   provider: {
     add: {

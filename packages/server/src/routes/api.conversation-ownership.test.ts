@@ -44,6 +44,8 @@ mock.module('../auth', () => ({
   getSignupMode: () => 'disabled',
   isApiGateEnabled: () => apiGateEnabled,
   installHasDistinctUsers: () => ownershipEnforced,
+  getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
+  verifyMcpAccessToken: async () => null,
 }));
 
 // `X-Archon-User: alice` resolves to `user-alice`. `usersDown` simulates the
@@ -140,7 +142,6 @@ const mockUpdateConversationTitle = mock(async (_id: string, _title: string) => 
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mockFindConversationByPlatformId,
   getConversationByPlatformId: mockGetConversationByPlatformId,

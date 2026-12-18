@@ -45,6 +45,7 @@ async function endItem(store: Harness['store']): Promise<ItemEnd> {
     reason: end.reason,
     via: 'cli',
     by: { declared: 'maintainer' },
+    byProof: 'declared',
     fromRun: null,
   });
 }
@@ -287,6 +288,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
         kind: 'ended',
         reason: end.reason,
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         via: 'cli',
       });
       expect(Date.parse(recorded.at)).toBeGreaterThanOrEqual(before);
@@ -325,6 +327,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
         reason,
         via: 'engine',
         by: null,
+        byProof: null,
         fromRun: { runId: ending, nodePath: 'decide' },
       });
       expect(await stoppedRefs(harness)).toEqual([]);
@@ -714,6 +717,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
           reason: 'x',
           via: 'cli',
           by: { declared: 'maintainer' },
+          byProof: 'declared',
           fromRun: null,
         })
       ).rejects.toBeInstanceOf(ItemEndRefusedError);

@@ -31,6 +31,7 @@ import {
 } from './doctor-install';
 import { checkArchonSkill } from './doctor-skill';
 import { checkGitHubApp, checkSlack } from './doctor-platforms';
+import { checkPublicUrl } from './doctor-public-url';
 import { checkWorkflows, diagnosisFor } from './doctor-workflow-providers';
 
 type CheckOutcome = Promise<CheckResult | CheckResult[]>;
@@ -66,6 +67,7 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
     checkArchonSkill(),
     checkTelemetry(),
     checkSlack(env),
+    checkPublicUrl(env),
   ];
 }
 

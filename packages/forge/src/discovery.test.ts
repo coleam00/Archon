@@ -3,7 +3,7 @@ import { link, mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { removeTempTree, skipCompiledBinaryTests } from '@archon/paths/test-utils';
-import { discoverPlugins, executableName } from './discovery';
+import { discoverPlugins, executableName, type ScannedEntry } from './discovery';
 import { compileDiscoveryPlugin } from './fixtures/compile-discovery-plugin';
 import { dispatchForge } from './dispatch';
 import { runForgeReadConformance } from './outbound-conformance';
@@ -202,22 +202,32 @@ test('a configured plugin directory that cannot be read fails discovery and name
   }
 });
 
-bunTest('an executable name installs the plugin it names, or is skipped', () => {
+bunTest('an executable name installs the plugin it names, or is skipped and says why', () => {
   const kelvin = '\u212A'; // KELVIN SIGN: Unicode lowercasing turns it into ASCII `k`.
-  const cases: [string, NodeJS.Platform, string | undefined][] = [
-    ['archon-forge-github', 'linux', 'github'],
-    ['archon-forge-GitHub', 'linux', 'github'],
-    ['archon-forge-x.exe', 'linux', 'x'],
-    ['archon-forge-GitHub.EXE', 'win32', 'github'],
-    ['archon-forge-github', 'win32', undefined],
-    [`archon-forge-${kelvin}`, 'linux', undefined],
-    [`archon-forge-${kelvin}.exe`, 'win32', undefined],
-    ['archon-forge-bad_name', 'linux', undefined],
-    ['archon-forge-gl-', 'linux', undefined],
-    ['archon-forge-a--b.exe', 'win32', undefined],
-    ['archon-forge-.exe', 'linux', undefined],
-    ['forge-github', 'linux', undefined],
+  const plugin = (name: string): ScannedEntry => ({ kind: 'plugin', name });
+  // The name rule's own words, from `pluginNameSchema`.
+  const badName = (name: string): ScannedEntry => ({
+    kind: 'skipped',
+    reason: `'${name}' is not a plugin name: lowercase words joined by "-"`,
+  });
+  const noExe: ScannedEntry = {
+    kind: 'skipped',
+    reason: 'a plugin on Windows is an executable ending in .exe',
+  };
+  const cases: [string, NodeJS.Platform, ScannedEntry][] = [
+    ['archon-forge-github', 'linux', plugin('github')],
+    ['archon-forge-GitHub', 'linux', plugin('github')],
+    ['archon-forge-x.exe', 'linux', plugin('x')],
+    ['archon-forge-GitHub.EXE', 'win32', plugin('github')],
+    ['archon-forge-github', 'win32', noExe],
+    [`archon-forge-${kelvin}`, 'linux', badName(kelvin)],
+    [`archon-forge-${kelvin}.exe`, 'win32', badName(kelvin)],
+    ['archon-forge-bad_name', 'linux', badName('bad_name')],
+    ['archon-forge-gl-', 'linux', badName('gl-')],
+    ['archon-forge-a--b.exe', 'win32', badName('a--b')],
+    ['archon-forge-.exe', 'linux', badName('')],
+    ['forge-github', 'linux', { kind: 'other' }],
   ];
-  for (const [entry, platform, name] of cases)
-    expect([entry, platform, executableName(entry, platform)]).toEqual([entry, platform, name]);
+  for (const [entry, platform, scanned] of cases)
+    expect([entry, platform, executableName(entry, platform)]).toEqual([entry, platform, scanned]);
 });

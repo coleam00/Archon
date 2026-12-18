@@ -15,13 +15,13 @@ import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import { itemReadLines } from './workflow-item-text';
 import { attentionItemLines } from './workflow-attention-text';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
-import { servedHosts } from '../utils/install-hosts';
+import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import {
   activeNodeLabels,
   type DashboardWorkflowRun,
   type ListedWorkflowRun,
 } from '@archon/workflows/schemas/workflow-run-listing';
-import { describeHolds } from '@archon/workflows/schemas/hold';
+import { describeHolds, holdScopeFlags } from '@archon/workflows/schemas/hold';
 import { readHeldStarts } from '@archon/core/workflows/live-runs';
 import { heldStartLine } from './workflow-held-starts';
 import { waitForRunAttention } from '@archon/core/services/run-attention-watch';
@@ -107,7 +107,7 @@ export async function workflowStatusCommand(
 
   if (holds.holds.length > 0) {
     console.log(
-      `Holds: ${describeHolds(holds.holds)}. Running runs continue; see archon hold list, withdraw with archon hold withdraw.`
+      `Holds: ${describeHolds(holds.holds)}. Running runs continue; see archon hold list, withdraw with ${holds.holds.map(hold => `archon hold withdraw ${holdScopeFlags(hold.target)}`).join(' or ')}.`
     );
     console.log(`\nHeld starts (${String(heldStarts.length)}):`);
     if (heldStarts.length === 0) console.log('  none');
@@ -141,7 +141,6 @@ export async function workflowWaitCommand(
   try {
     resolvedId = await resolveRunIdArg(host, runId, cwd, 'refuse-outside-project');
     result = await waitForRunAttention(host.deps.store, resolvedId, {
-      doorbell: host.doorbell,
       // No timeout by default: a wait that ends on its own clock would answer a
       // question only the run can answer.
       ...(timeoutSeconds === undefined ? {} : { deadlineMs: timeoutSeconds * 1000 }),
@@ -378,7 +377,7 @@ async function readItemCommand(
     await writeJsonLine(read);
     return 0;
   }
-  const served = await servedHosts();
+  const served = await drainedHosts(host.deps.store);
   console.log(`\n${itemReadLines(read, served).join('\n')}\n`);
   return 0;
 }
@@ -408,7 +407,7 @@ async function readItemOfRunCommand(
     await writeJsonLine(read);
     return 0;
   }
-  const served = await servedHosts();
+  const served = await drainedHosts(host.deps.store);
   console.log(`\n${itemReadLines(read, served).join('\n')}\n`);
   return 0;
 }

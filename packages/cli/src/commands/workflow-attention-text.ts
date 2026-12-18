@@ -29,8 +29,11 @@ import {
   spellRunCommand,
 } from '@archon/workflows/deps';
 import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
-import type { AttentionAnswerer } from '@archon/workflows/schemas/workflow-run';
-import { claimText } from '@archon/workflows/schemas/attention-claim';
+import type {
+  AttentionAnswerer,
+  AttentionAnswererProof,
+} from '@archon/workflows/schemas/workflow-run';
+import { claimHolderText, claimText } from '@archon/workflows/schemas/attention-claim';
 import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
 
 /**
@@ -62,7 +65,7 @@ const question = (message: string, detail: AttentionItemDetail): string =>
  * the occurrence the reader saw.
  */
 function pauseLines(
-  item: Extract<RunAttentionQueueItem, { kind: 'attention' }>,
+  item: Extract<RunAttentionQueueItem, { kind: 'ask' }>,
   detail: AttentionItemDetail
 ): string[] {
   return [
@@ -76,7 +79,7 @@ function pauseLines(
 function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): string[] {
   const { run } = item;
   switch (item.kind) {
-    case 'attention':
+    case 'ask':
       return pauseLines(item, detail);
     case 'usage_limit':
       return [
@@ -146,18 +149,21 @@ function headingLine(item: AttentionQueueItem): string {
 
 /** What the heading of an item no run holds calls it, and the event its time is of. */
 const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, string]> = {
-  attention: ['open ask', 'opened'],
+  ask: ['open ask', 'opened'],
   overdue_wait: ['overdue wait', 'opened'],
   stopped: ['stopped', 'ended'],
   run_failed: ['run failed', 'ended'],
   refused_start: ['refused start', 'refused'],
   preparation_lost: ['preparer gone', 'claimed'],
   unreadable_start: ['unreadable start', 'queued'],
+  undrained_start: ['undrained start', 'queued'],
+  drain_failed: ['drain failed', 'queued'],
   usage_limited_start: ['start held for a usage limit', 'queued'],
   // Its time is the last wake pass, not when it opened.
   no_waker: ['no waker', 'opened'],
   // It records no time: nothing records when a file stopped reading.
   unread_trigger_files: ['unread trigger files', 'opened'],
+  container_leaked: ['container left behind', 'failed to remove'],
 };
 
 /** An item's heading line, then what its run is part of, its labels, and who holds it. */
@@ -171,8 +177,7 @@ function headLines(item: AttentionQueueItem): string[] {
   const labels = Object.entries(item.labels);
   if (labels.length > 0)
     lines.push(`    labels: ${labels.map(([key, value]) => `${key}=${value}`).join(', ')}`);
-  if (item.kind === 'attention' && item.claim !== undefined)
-    lines.push(`    ${claimText(item.claim)}`);
+  if (item.kind === 'ask' && item.claim !== undefined) lines.push(`    ${claimText(item.claim)}`);
   return lines;
 }
 
@@ -299,12 +304,12 @@ function terminalText(line: Extract<AttentionStreamLine, { type: 'terminal' }>):
   return `Run ${line.runId} ${line.status}${outcome}${cause}.${runContextText(line)}${more}`;
 }
 
-/** Who answered, as a trailing clause: a declared name is marked as the claim it is. */
-export function answererText(answeredBy: AttentionAnswerer | null): string {
-  if (answeredBy === null) return '';
-  return 'declared' in answeredBy
-    ? ` by ${answeredBy.declared} (self-declared)`
-    : ` by user ${answeredBy.userId}`;
+/** Who answered and how their name was established, as a trailing clause. */
+export function answererText(
+  answeredBy: AttentionAnswerer | null,
+  byProof: AttentionAnswererProof | null
+): string {
+  return answeredBy === null ? '' : ` by ${claimHolderText(answeredBy, byProof)}`;
 }
 
 /** A notice as one line short enough to read aloud: when, what it said, its labels. */
@@ -319,7 +324,7 @@ export function noticeText(notice: Pick<WorkflowNotice, 'at' | 'labels' | 'text'
 function closedText(line: Extract<AttentionStreamLine, { type: 'resolved' }>): string {
   switch (line.reason) {
     case 'answered':
-      return `was answered${line.answeredVia === null ? '' : ` via ${line.answeredVia}`}${answererText(line.answeredBy)}${line.answeredFromRun === null ? '' : ` from run ${line.answeredFromRun.runId} (node ${line.answeredFromRun.nodePath})`}.`;
+      return `was answered${line.answeredVia === null ? '' : ` via ${line.answeredVia}`}${answererText(line.answeredBy, line.answeredByProof)}${line.answeredFromRun === null ? '' : ` from run ${line.answeredFromRun.runId} (node ${line.answeredFromRun.nodePath})`}.`;
     case 'withdrawn':
       // A run can hold another item still: a second stall, or the owner that was lost.
       return line.runId === undefined

@@ -153,7 +153,13 @@ function askOf(runId: string, position: number, closed: StoredItemAsk['closed'])
   };
 }
 
-const act = { by: null, via: 'cli', at: '2026-11-01T11:00:00.000Z', fromRun: null } as const;
+const act = {
+  by: null,
+  byProof: null,
+  via: 'cli',
+  at: '2026-11-01T11:00:00.000Z',
+  fromRun: null,
+} as const;
 
 /**
  * A store holding `runs` (in start order), the results in `results` and the item's asks.

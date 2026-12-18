@@ -458,7 +458,9 @@ export class SqliteAdapter implements IDatabase {
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         token_hash TEXT NOT NULL UNIQUE,
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        user_id TEXT,
+        expires_at TEXT
       );
 
       -- User AI preferences (Phase 3): personal model tiers, @custom aliases,
@@ -644,6 +646,7 @@ export class SqliteAdapter implements IDatabase {
         text TEXT,
         by_declared TEXT,
         by_user_id TEXT,
+        by_proof TEXT,
         via TEXT NOT NULL,
         from_run_id TEXT,
         from_node_path TEXT,
@@ -661,6 +664,7 @@ export class SqliteAdapter implements IDatabase {
         reason TEXT NOT NULL,
         by_declared TEXT,
         by_user_id TEXT,
+        by_proof TEXT,
         via TEXT NOT NULL,
         from_run_id TEXT,
         from_node_path TEXT,
@@ -726,6 +730,7 @@ export class SqliteAdapter implements IDatabase {
         kind TEXT NOT NULL,
         by_declared TEXT,
         by_user_id TEXT,
+        by_proof TEXT,
         via TEXT NOT NULL,
         from_run_id TEXT,
         from_node_path TEXT,
@@ -733,6 +738,7 @@ export class SqliteAdapter implements IDatabase {
         ended_at TEXT,
         ended_by_declared TEXT,
         ended_by_user_id TEXT,
+        ended_by_proof TEXT,
         ended_via TEXT,
         ended_from_run_id TEXT,
         ended_from_node_path TEXT,
@@ -758,6 +764,7 @@ export class SqliteAdapter implements IDatabase {
         closed_via TEXT,
         closed_by_declared TEXT,
         closed_by_user_id TEXT,
+        closed_by_proof TEXT,
         closed_from_run_id TEXT,
         closed_from_node_path TEXT,
         replaced_by_run_id TEXT
@@ -765,7 +772,9 @@ export class SqliteAdapter implements IDatabase {
       CREATE INDEX IF NOT EXISTS idx_item_asks_open ON remote_agent_item_asks(item_id, workflow_name) WHERE closed_as IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_asks_run_id ON remote_agent_item_asks(run_id);
       -- Claims on attention items; lease_ends_at is an ISO string. See migrations/000_combined.sql.
-      CREATE TABLE IF NOT EXISTS remote_agent_attention_claims (ref TEXT PRIMARY KEY, by_declared TEXT, by_user_id TEXT, lease_ends_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS remote_agent_attention_claims (ref TEXT PRIMARY KEY, by_declared TEXT, by_user_id TEXT, by_proof TEXT, lease_ends_at TEXT NOT NULL);
+      -- Each host's attention observer lease; lease_ends_at is an ISO string. See migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_attention_observers (host_id TEXT PRIMARY KEY, holder TEXT NOT NULL, lease_ends_at TEXT NOT NULL, observed TEXT);
       -- Start-limit resets; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_start_limit_resets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -855,6 +864,17 @@ export class SqliteAdapter implements IDatabase {
         PRIMARY KEY (receipt_id, binding_id)
       );
 
+      -- The runs a refused start saw on its item; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
+        receipt_id TEXT NOT NULL,
+        binding_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        execution_claim TEXT,
+        PRIMARY KEY (receipt_id, binding_id, run_id),
+        FOREIGN KEY (receipt_id, binding_id)
+          REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS remote_agent_resource_slots (
         resource_key TEXT PRIMARY KEY,
         capacity INTEGER NOT NULL DEFAULT 1 CHECK (capacity >= 1),
@@ -900,6 +920,15 @@ export class SqliteAdapter implements IDatabase {
       );
 
       ${resourceSlotHoldersTable('remote_agent_resource_slot_holders')}
+
+      -- Host drain outcomes; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_host_drains (
+        host_id TEXT PRIMARY KEY,
+        outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'failed')),
+        cause TEXT,
+        outcome_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK ((outcome = 'failed') = (cause IS NOT NULL))
+      );
 
       CREATE TABLE IF NOT EXISTS remote_agent_resource_start_requests (
         queue_position INTEGER PRIMARY KEY AUTOINCREMENT,

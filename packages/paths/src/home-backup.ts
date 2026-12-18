@@ -35,6 +35,8 @@ export const HOME_ENTRIES = {
   'web-push-vapid.json': { backup: 'copy', kind: 'file', secret: true },
   // Kept for the home's life, so a restored home answers with the same id.
   'store-id': { backup: 'copy', kind: 'file', secret: false },
+  // Kept for the home's life, so a restored home records on and drains the same hosts.
+  'trigger-host.json': { backup: 'copy', kind: 'file', secret: false },
   'archon.db': { backup: 'database' },
   'archon.db-wal': { backup: 'skip', reason: DATABASE_SIDECAR },
   'archon.db-shm': { backup: 'skip', reason: DATABASE_SIDECAR },

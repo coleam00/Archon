@@ -359,7 +359,6 @@ export const mockGetConversationByPlatformId =
 export const mockUpdateConversation = mock<typeof ConversationDb.updateConversation>();
 mock.module('../../db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   getConversationByPlatformId: mockGetConversationByPlatformId,
   updateConversation: mockUpdateConversation,

@@ -19,12 +19,21 @@ export type RemoteDefaultBranch =
   | RemoteUnavailable;
 export type RemoteBranchPresence = { status: 'available'; exists: boolean } | RemoteUnavailable;
 
+/**
+ * The remote does not have the base branch. Git cannot know where the branch name came from,
+ * so the message states only the fact; a caller that knows the setting the name came from
+ * passes its `fix`, which is appended.
+ */
 export class ConfiguredBaseBranchNotFoundError extends Error {
-  constructor(branch: string, remote: string) {
+  constructor(
+    readonly branch: string,
+    readonly remote: string,
+    fix?: string,
+    options?: ErrorOptions
+  ) {
     super(
-      `Configured base branch '${branch}' not found on remote '${remote}'. ` +
-        'Either create the branch, update worktree.baseBranch in .archon/config.yaml, ' +
-        'or remove the setting to use the auto-detected default branch.'
+      `Base branch '${branch}' not found on remote '${remote}'.${fix === undefined ? '' : ` ${fix}`}`,
+      options
     );
     this.name = 'ConfiguredBaseBranchNotFoundError';
   }

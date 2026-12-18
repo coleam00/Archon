@@ -1,6 +1,6 @@
-import { describe, expect, mock, spyOn, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { installOperatorId } from '@archon/core/operations/operator-identity';
-import { cliUserOrReport, requireCliUserId } from './cli-user';
+import { requireCliUserId } from './cli-user';
 
 describe('installOperatorId', () => {
   test('prefers ARCHON_USER_ID, then USER, then USERNAME', () => {
@@ -24,29 +24,5 @@ describe('requireCliUserId', () => {
     expect(() => requireCliUserId({ ARCHON_USER_ID: ' ', USER: '', USERNAME: '\t' })).toThrow(
       message
     );
-  });
-});
-
-describe('cliUserOrReport', () => {
-  test('prints the ai/auth wording and finds no user when there is no identity', async () => {
-    const keys = ['ARCHON_USER_ID', 'USER', 'USERNAME'] as const;
-    const saved = keys.map(key => process.env[key]);
-    for (const key of keys) delete process.env[key];
-    const errors = spyOn(console, 'error').mockImplementation(() => undefined);
-    const findOrCreate = mock(async () => ({ id: 'never' }));
-    try {
-      expect(await cliUserOrReport(findOrCreate)).toBeNull();
-      expect(errors).toHaveBeenCalledWith(
-        'Could not determine your CLI identity. Set ARCHON_USER_ID (or $USER).'
-      );
-      expect(findOrCreate).not.toHaveBeenCalled();
-    } finally {
-      errors.mockRestore();
-      keys.forEach((key, i) => {
-        const value = saved[i];
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      });
-    }
   });
 });

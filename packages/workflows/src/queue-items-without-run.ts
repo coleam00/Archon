@@ -59,6 +59,7 @@ import type { ItemEnd } from './schemas/item-end';
 import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { restartFrom } from './schemas/start-checkout';
+import type { FailedHostDrain } from './resource-start-store';
 import { recordedResumeRefusal, resumesAfterFix, type WorkflowRun } from './schemas/workflow-run';
 import { readOwnClose } from './work-order';
 import { stoppedRunsScope, type AttentionScope } from './attention-scope';
@@ -71,7 +72,7 @@ import {
   UNKNOWN_OUTCOME_EVENT_TYPES,
 } from './unknown-outcome';
 import type { StoredItemAsk } from './schemas/item-ask';
-import type { StoredItemWait } from './schemas/item-wait';
+import { waitSetDeadline, waitSets, type StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
 import { stateProjectKeySchema } from './state-document-store';
 import { describeUnknownOutcomes, type LiveUnknownOutcome } from './store';
@@ -118,7 +119,7 @@ export async function askQueueItem(
         ? projectRef(item.projectKey, null)
         : null;
   return {
-    kind: 'attention',
+    kind: 'ask',
     ref: askItemRef(ask.id),
     project,
     ...(item === null ? {} : { item }),
@@ -206,21 +207,8 @@ export async function waitQueueItem(
     pausedAt: first.openedAt,
     waitingIn: { runId: first.runId, workflow: first.workflowName },
     waits: set.map(({ event, about }) => ({ event, about })),
-    deadline: set.map(wait => wait.deadlineAt).sort()[0] ?? first.deadlineAt,
+    deadline: waitSetDeadline(set),
   };
-}
-
-/** The open waits as sets, one per run that left them, in the store's order. */
-export function waitSets(
-  waits: readonly StoredItemWait[]
-): [StoredItemWait, ...StoredItemWait[]][] {
-  const sets = new Map<string, [StoredItemWait, ...StoredItemWait[]]>();
-  for (const wait of waits) {
-    const set = sets.get(wait.runId);
-    if (set === undefined) sets.set(wait.runId, [wait]);
-    else set.push(wait);
-  }
-  return [...sets.values()];
 }
 
 /**
@@ -237,10 +225,7 @@ export async function overdueWaitItems(
   const ended = holdingEndOn(store);
   const items: AttentionQueueItemWithoutRun[] = [];
   for (const set of waitSets(await store.listOpenItemWaits()))
-    if (
-      set.some(wait => Date.parse(wait.deadlineAt) <= now.getTime()) &&
-      !(await ended(set[0].itemId))
-    )
+    if (Date.parse(waitSetDeadline(set)) <= now.getTime() && !(await ended(set[0].itemId)))
       items.push(await waitQueueItem(store, set, codebases));
   return items;
 }
@@ -306,7 +291,6 @@ export async function stoppedQueueItem(
     ...(cause === undefined ? {} : { cause }),
     ...(failed ? { failed: failedStop(run, failedEvents, unknownOutcomes) } : {}),
     ...(run.status === 'cancelled' ? { cancelled: true as const } : {}),
-    checkout: codebase?.default_cwd ?? null,
   };
 }
 
@@ -443,7 +427,8 @@ async function isItemDone(store: ItemDoneStore, itemId: string | null): Promise<
 /**
  * Whether `run` stops an item whose work goes on elsewhere, so it is not listed. An item that
  * depends on an open item waits for it (`waitsOn`), whatever its stop names, as its standing
- * reads it: only a failure counts ahead of the wait. An item with parts goes on in them, and
+ * reads it: only a failure counts ahead of the wait. A refused start on the item is held by
+ * the same rule (`refusalStanding`), so a stop still naming one never waits here. An item with parts goes on in them, and
  * standing rests it, for a quiet stop (completed or cancelled, naming no refused start, limit
  * or incomplete hand-off); one that names one is still listed there.
  */
@@ -515,7 +500,6 @@ export async function runFailedItems(
       pausedAt: run.completed_at?.toISOString() ?? null,
       failedIn: { runId: run.id, workflow: run.workflow_name },
       failed: failedStop(run, events.get(run.id) ?? [], []),
-      checkout: codebase?.default_cwd ?? null,
       restart: restartFrom(run),
       resumable: recordedResumeRefusal(run) === undefined,
     });
@@ -577,14 +561,18 @@ export type UnreadableStartItemStore = Pick<
 /**
  * The queued requests whose stored launch does not read, as queue items, for
  * `AttentionQueueSource.itemsWithoutRun`: each holds the queue behind it, and only a
- * withdrawal moves it. On its item, and in that item's project, when its item reads.
+ * withdrawal moves it. On its item, and in that item's project, when its item reads. Such a
+ * request fails every drain of its host, so when its host is among `failed` the item carries
+ * that failure (`drainFailed`) and stands for the host's `drain_failed` (`drainFailedItems`).
  */
 export async function unreadableStartItems(
-  store: UnreadableStartItemStore
+  store: UnreadableStartItemStore,
+  failed: readonly FailedHostDrain[]
 ): Promise<UnreadableStartQueueItem[]> {
   const items: UnreadableStartQueueItem[] = [];
   for (const start of await store.listUnreadableQueuedStarts()) {
     const { item, priority } = await queueItemOf(store, start.itemId);
+    const drain = failed.find(host => host.hostId === start.hostId);
     items.push({
       kind: 'unreadable_start',
       ref: unreadableStartRef(start.requestId),
@@ -600,6 +588,9 @@ export async function unreadableStartItems(
         hostId: start.hostId,
         behind: start.behind,
       },
+      ...(drain === undefined
+        ? {}
+        : { drainFailed: { cause: drain.cause, failedAt: drain.failedAt } }),
     });
   }
   return items;
@@ -653,24 +644,18 @@ export async function usageLimitedStartItems(
 }
 
 /** The store reads a refused start's queue item needs. */
-export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'> &
-  ItemEndStore;
+export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
 
 /**
- * The refused starts listed on their own item (`RefusedStart`) that no step on it has answered
- * since, as queue items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which
- * those are; nothing here changes them. Those refused before the end that holds on their item,
- * which that end named (`itemEnd`'s `refusedStarts`), are left out until work opens the item;
- * one refused after it is news the end did not see.
+ * The refused starts listed on their own item (`RefusedStart`) that still stop it, as queue
+ * items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are, an end
+ * that holds on the item included; nothing here changes them.
  */
 export async function refusedStartItems(
   store: RefusedStartItemStore
 ): Promise<RefusedStartQueueItem[]> {
-  const holding = holdingEndOn(store);
   const items: RefusedStartQueueItem[] = [];
   for (const start of await store.listRefusedStarts()) {
-    const end = start.item === null ? null : await holding(start.item.id);
-    if (end !== null && Date.parse(start.refusedAt) <= Date.parse(end.at)) continue;
     const { receiptId, bindingId, hostId, workflow, itemKey, refusal, codebase } = start;
     items.push({
       kind: 'refused_start',
@@ -759,7 +744,7 @@ export interface NoWakerSource {
 }
 
 /** The install's due continuations no waker passes, as one queue item. */
-type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
+export type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
 
 /**
  * The due continuations no waker resumes, as the install's one queue item, for

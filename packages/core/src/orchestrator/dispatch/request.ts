@@ -27,23 +27,11 @@ export async function detectContinuation(
   workflow: ResolvedWorkflow
 ): Promise<Continuation | undefined> {
   const { platform } = scope;
-  // Resume detection, hoisted above the signature gate ON PURPOSE (#2554).
-  //
-  // A start continues an existing run implicitly: a plain `/workflow run <name>` on
-  // every platform looks up the conversation's resumable run of that workflow. An
-  // attention wait is excluded: it is answered, not continued by a new start. With two
-  // or more candidates the dispatch continues none: it lists them, the operator names
-  // one by id, and the dispatch stops. The signature gate (`runSignatureGates`) has to
-  // know about the continuation: gating as for a fresh run wrongly refused a
-  // required-input workflow that was merely being continued (the run row already holds
-  // its validated inputs, and the caller supplies nothing when they just say "run it"
-  // again).
-  //
-  // It has to be hoisted rather than the gate pushed down: `validateAndResolveIsolation`
-  // sits between here and the old lookup site and CREATES WORKTREES, so gating after it
-  // would forfeit the pre-cost refusal. This lookup is a single indexed DB read — no
-  // worktree, no clone, no AI — so it is safe to do before gating. Its inputs
-  // (`conversation.id`, `codebase.id`) are parameters and nothing in the dispatch mutates them.
+  // A start continues an existing run implicitly: a plain `/workflow run <name>` on every
+  // platform looks up the conversation's resumable run of that workflow. An attention wait is
+  // excluded: it is answered, not continued by a new start. With two or more candidates the
+  // dispatch continues none: it lists them, the operator names one by id, and the dispatch
+  // stops. The lookup is a single indexed DB read, so it runs before anything is started.
   const read = await readContinuation(scope, request, workflow);
   if (read.kind === 'ambiguous') {
     getLog().info(
@@ -76,13 +64,12 @@ async function readContinuation(
   const candidates = await findResumableRuns(scope, request, workflow);
   if (candidates.length > 1) return { kind: 'ambiguous', candidates };
   const resumableRun = candidates[0] ?? null;
-  // Whether this dispatch will CONTINUE existing work rather than create a fresh run
-  // row. Deliberately the exact negation of the resume/abandon/force menu's condition
+  // Whether this dispatch will CONTINUE existing work rather than start a fresh run.
+  // Deliberately the exact negation of the resume/abandon/force menu's condition
   // (`offerResumeChoice`): a candidate that does not `continuesImplicitly` does not
-  // continue — it shows that menu and returns. Only a genuine continuation may defer the
-  // signature gate, so an invocation that was never going to continue is still refused
-  // immediately, with the specific input error rather than a generic menu, and before
-  // isolation resolution can create a worktree.
+  // continue — it shows that menu and returns. Only a genuine continuation holds back the
+  // supplied inputs' contract violations (`inputsHeldBackByResume`); a fresh start's are
+  // refused by `runStart`.
   const willContinueExistingRun =
     resumableRun !== null &&
     Boolean(resumableRun.working_path) &&

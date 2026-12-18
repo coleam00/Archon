@@ -8,6 +8,7 @@ import { captureLogLines, trackTempRoots } from '@archon/paths/test-utils';
 import { OVERLAY_MODES } from '@archon/workflows/container-context';
 import * as containerModule from '../container';
 import { ContainerBackend } from '../container';
+import { readContainerTeardownFailure } from '../../container-metadata';
 import type { DockerRunner } from '../../container/docker-exec';
 import { IsolationFailure, isKnownIsolationError } from '../../errors';
 import { CONFIG, FOLDER, fakeDocker, fakeStore, seedContainerRow } from './container-fixtures';
@@ -163,13 +164,23 @@ export function registerDestroyTests() {
         return { stdout: '', stderr: '' };
       });
       const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
-      const prepared = await backend.prepare({ codebase: FOLDER });
+      const prepared = await backend.prepare({ codebase: FOLDER, runId: 'run-1' });
       // Real failure → surfaced (not swallowed), and the row is NOT marked destroyed
       // so a later cleanup/resume can retry.
       await expect(backend.destroy(prepared.envId as string)).rejects.toThrow(
         /Failed to remove the isolation container/
       );
-      expect(store.rows.get(prepared.envId as string)?.status).toBe('active');
+      const row = store.rows.get(prepared.envId as string);
+      expect(row?.status).toBe('active');
+      // The failure stays on the row, naming the run, until a later destroy succeeds.
+      expect(row && readContainerTeardownFailure(row)).toMatchObject({
+        envId: prepared.envId,
+        runId: 'run-1',
+        containerName: store.created?.metadata?.containerName,
+        error: expect.stringContaining('Cannot connect to the Docker daemon'),
+      });
+      if (row) row.status = 'destroyed';
+      expect(row && readContainerTeardownFailure(row)).toBeUndefined();
     });
 
     // The SQLite-vs-Postgres metadata-shape mismatch (SQLite returns a JSON STRING,

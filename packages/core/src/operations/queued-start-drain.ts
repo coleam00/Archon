@@ -10,6 +10,8 @@
  * This module also owns how a drain is reported, so every surface reports it the same:
  * how a raw drain becomes the report (`queuedStartDrainOf`), how a failure is explained
  * (`drainFailureReasons`), and which waiting hosts it did not cover (`undrainedHosts`).
+ * The same explanation is the cause a host's failed drain records for attention
+ * (`recordHostDrain`).
  */
 import { z } from 'zod';
 import { redactCredentialText } from '@archon/paths/credential-redaction';

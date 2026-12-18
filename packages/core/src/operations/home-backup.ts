@@ -354,7 +354,7 @@ function destinationRefusal(
   )
     return refuse({
       code: 'destination_inside_home',
-      message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass insideHome (--inside-home) to mean it.`,
+      message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass insideHome to mean it.`,
     });
   // Even where the home is meant, a backup cannot go inside an entry it copies.
   const copiedInto = sources.find(source =>
@@ -363,7 +363,7 @@ function destinationRefusal(
   if (copiedInto !== undefined)
     return refuse({
       code: 'destination_inside_home',
-      message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with insideHome (--inside-home).`,
+      message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with insideHome.`,
     });
   return undefined;
 }

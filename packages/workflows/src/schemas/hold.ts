@@ -124,6 +124,17 @@ export function describeHoldTarget(target: HoldTarget): string {
   return `item ${target.key} in project ${target.projectKey}`;
 }
 
+/**
+ * The CLI flags that name a hold's scope or an operator's target again, for a command an
+ * operator runs next: `--install`, `--project <key>`, or `--project <key> --item <key>`.
+ */
+export function holdScopeFlags(target: HoldScope | HoldTarget): string {
+  if (target.scope === 'install') return '--install';
+  if (target.scope === 'project') return `--project ${target.projectKey}`;
+  const item = 'item' in target ? target.item : target;
+  return `--project ${item.projectKey} --item ${item.key}`;
+}
+
 /** `the hold on project sasha (set by x at t: reason)`. */
 export function describeHold(hold: Hold): string {
   const reason = hold.reason === null ? '' : `: ${hold.reason}`;

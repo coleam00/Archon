@@ -46,7 +46,7 @@ function minute(at: string): string {
 /** The run config an item carries: its file, the keys it sets, and who set it when. */
 export function runConfigText(config: ItemRunConfigView): string {
   const keys = config.keys.length === 0 ? 'no keys' : config.keys.join(', ');
-  return `${config.source.label} (${keys}), set ${minute(config.at)} via ${config.via}${answererText(config.by)}`;
+  return `${config.source.label} (${keys}), set ${minute(config.at)} via ${config.via}${answererText(config.by, config.byProof)}`;
 }
 
 /** What an answer chose and said, with who said it. */
@@ -62,7 +62,7 @@ function answeredText(
         ? answer.answer.decision
         : undefined;
   const parts = [chosen, answer.answer.text === '' ? undefined : answer.answer.text];
-  return `${subject}answered ${parts.filter(part => part !== undefined).join(': ')}${answererText(answer.by)}`;
+  return `${subject}answered ${parts.filter(part => part !== undefined).join(': ')}${answererText(answer.by, answer.byProof)}`;
 }
 
 function answerText(answer: Exclude<ItemAnswer, { kind: 'ruling' }>): string {
@@ -77,7 +77,7 @@ function answerText(answer: Exclude<ItemAnswer, { kind: 'ruling' }>): string {
         : `asks settled: ${String(answer.answered)} answered, ${String(answer.withdrawn)} withdrawn`;
     case 'ask': {
       const asked = `ask "${answer.question}" `;
-      if (answer.withdrawn) return `${asked}withdrawn${answererText(answer.by)}`;
+      if (answer.withdrawn) return `${asked}withdrawn${answererText(answer.by, answer.byProof)}`;
       const means = answer.chosen === null ? '' : ` (${answer.chosen.does})`;
       return `${answeredText(answer, asked)}${means}`;
     }
@@ -189,7 +189,7 @@ function runStandingLines(run: ItemRun | WindowItemRun): string[] {
 
 /**
  * Which drain will try a start waiting on `hostId`. A CLI run end and each `workflow wake`
- * pass drain the hosts this install's trigger files name (`served`). Any other host is
+ * pass drain the hosts this install drains (`served`, from `installHosts`). Any other host is
  * another machine's, whose own drain tries it, except the host of a label start: a wake
  * watcher that observes the label drains it on each pass while the label is on the item.
  * A drain admits a start only once its slot, checkout and item are free, so the text never
@@ -198,7 +198,7 @@ function runStandingLines(run: ItemRun | WindowItemRun): string[] {
 export function admittedByText(hostId: string, served: ReadonlySet<string>): string {
   return served.has(hostId)
     ? `admitted once its slot, checkout and item are free, at the next run end on this install or the wake watcher's next pass (archon workflow wake --watch); archon trigger drain --host ${hostId} tries again now`
-    : `no trigger file on this install names host ${hostId}; for a start from an observed label, the wake watcher's next pass tries it while the label is on the item (archon workflow wake --watch), otherwise that host's own drain does (archon trigger drain --host ${hostId} where it runs)`;
+    : `this install does not drain host ${hostId}; for a start from an observed label, the wake watcher's next pass tries it while the label is on the item (archon workflow wake --watch), otherwise that host's own drain does (archon trigger drain --host ${hostId} where it runs)`;
 }
 
 /**
@@ -327,7 +327,7 @@ function linkLine(link: ItemReadLink, projectKey: string): string {
   const ended =
     link.ended === null
       ? ''
-      : ` (ended ${minute(link.ended.at)}${answererText(link.ended.by)}, via ${link.ended.via})`;
+      : ` (ended ${minute(link.ended.at)}${answererText(link.ended.by, link.ended.byProof)}, via ${link.ended.via})`;
   return `  ${link.id}  ${relation}${ended}`;
 }
 
@@ -337,7 +337,7 @@ function answerLine(answer: ItemAnswer): string {
   if (answer.kind === 'ruling') {
     const withdrawn =
       answer.withdrawn === null ? '' : ` (withdrawn ${minute(answer.withdrawn.at)})`;
-    return `  ${minute(answer.at)}  ruling ${answer.id}: ${answer.text}${answererText(answer.by)}${via}${withdrawn}`;
+    return `  ${minute(answer.at)}  ruling ${answer.id}: ${answer.text}${answererText(answer.by, answer.byProof)}${via}${withdrawn}`;
   }
   return `  ${minute(answer.at)}  ${answer.runId.slice(0, 8)}  ${answer.node ?? '(node not recorded)'}  ${answerText(answer)}${via}`;
 }
@@ -415,7 +415,7 @@ function itemFactLines(read: WindowItem): string[] {
   const lines: string[] = [];
   if (read.ended !== null)
     lines.push(
-      `Ended ${minute(read.ended.at)}${answererText(read.ended.by)} via ${read.ended.via}: ${read.ended.reason}`
+      `Ended ${minute(read.ended.at)}${answererText(read.ended.by, read.ended.byProof)} via ${read.ended.via}: ${read.ended.reason}`
     );
   if (read.degraded.some(report => report.reason === 'end_unreadable'))
     lines.push('The end recorded on this item could not be read.');

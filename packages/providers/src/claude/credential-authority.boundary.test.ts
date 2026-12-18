@@ -99,7 +99,7 @@ test('unrelated protection keeps native credential precedence', () => {
 });
 
 for (const protectedKey of ['ANTHROPIC_API_KEY', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']) {
-  test(`protected native ${protectedKey} does not imply per-user delivery`, () => {
+  test(`protected native ${protectedKey} does not imply a stored-credential delivery`, () => {
     const env = buildRequestSubprocessEnv({
       env: {
         ANTHROPIC_API_KEY: 'native-key',

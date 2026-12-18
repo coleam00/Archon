@@ -38,6 +38,7 @@ import type {
   PreparedEnv,
 } from '../types';
 import { CONTAINER_LABELS } from '../types';
+import type { ContainerEnvMetadata } from '../container-metadata';
 import type { IIsolationStore } from '../store';
 import {
   dockerCli,
@@ -86,38 +87,6 @@ export function currentHostIdentity(): HostIdentity | undefined {
   }
   return { uid: process.getuid(), gid: process.getgid() };
 }
-
-/**
- * Metadata persisted on the `isolation_environments` row for a container env.
- * `resourceId` is the stable handle used for container/volume names + the
- * `env-id` label; `destroy()` reads `containerId`/`volume` back off the row.
- */
-type ContainerEnvMetadata = {
-  containerId: string;
-  containerName: string;
-  volume: string;
-  image: string;
-  resourceId: string;
-  workspacePath: string;
-  /** Overlay mode that actually mounted (`fuse` = unprivileged; `native` = CAP_SYS_ADMIN). */
-  overlayMode: OverlayMode;
-  /**
-   * Host path of the run's frozen workflow source, bind-mounted read-only at the SAME
-   * absolute path inside the container.
-   *
-   * Persisted because `resumeEnv` may have to recreate a container over the surviving
-   * volume, and a recreated container without this mount would resolve nothing: every
-   * named script would be missing at a path the run's own metadata says is fine.
-   */
-  sourceMount?: string;
-  /**
-   * Host path of the run's artifacts directory, bind-mounted read-write at the SAME
-   * absolute path. Persisted for the same reason as `sourceMount`, and so the ownership
-   * hand-back on suspend and destroy knows which host tree the container wrote into, and
-   * destroy which run's scratch to remove.
-   */
-  artifactsMount?: string;
-};
 
 export class ContainerBackend implements IIsolationBackend {
   readonly id = 'container' as const;
@@ -210,6 +179,7 @@ export class ContainerBackend implements IIsolationBackend {
       workspacePath: hostRoot,
       ...(mounts.source !== undefined ? { sourceMount: mounts.source } : {}),
       ...(mounts.artifacts !== undefined ? { artifactsMount: mounts.artifacts } : {}),
+      ...(req.runId !== undefined ? { runId: req.runId } : {}),
     };
     let row;
     try {
@@ -295,11 +265,17 @@ export class ContainerBackend implements IIsolationBackend {
 
     if (failures.length > 0) {
       // Real docker failure — the resources may still exist, so leave the row
-      // `active` (a cleanup/resume can retry) and throw so the caller is loud.
+      // `active` (a cleanup/resume can retry), record the failure on it for attention,
+      // and throw so the caller is loud.
       log.error({ envId, failures }, 'isolation.container_destroy_failed');
-      throw new Error(
+      const error = new Error(
         `Failed to remove the isolation container/volume for env '${envId}': ` + failures.join('; ')
       );
+      const teardownFailure = { error: error.message, at: new Date().toISOString() };
+      await this.store.updateMetadata(envId, { teardownFailure }).catch((recordErr: unknown) => {
+        log.error({ err: recordErr, envId }, 'isolation.container_destroy_failure_record_failed');
+      });
+      throw error;
     }
 
     // Scratch and tagged caches wait until the container is gone: code in it can

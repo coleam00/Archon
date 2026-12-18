@@ -148,6 +148,7 @@ const REFUSAL_STATUS = {
   removal_incomplete: 500,
   surface_unsupported: 400,
   unknown_token: 404,
+  unknown_grant: 404,
 };
 
 let operatorDeps: OperatorDeps | undefined;
@@ -487,7 +488,7 @@ function operatorTokenRequests(host: ConformanceHost): void {
       body: JSON.stringify({ project: 'conformance', item, reason: 'Done.' }),
     });
 
-  test('an item ended with a token named factory-agent records factory-agent', async () => {
+  test('an item ended with a token named factory-agent records factory-agent, proved by the token', async () => {
     const { createOperatorToken } = await import('@archon/core/db/operator-tokens');
     const { token } = await createOperatorToken('factory-agent');
     const itemId = await failedStep('token-end');
@@ -495,6 +496,7 @@ function operatorTokenRequests(host: ConformanceHost): void {
     expect(response.status).toBe(200);
     expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
       by: { declared: 'factory-agent' },
+      byProof: 'token',
       via: 'api',
     });
   });
@@ -518,6 +520,20 @@ function operatorTokenRequests(host: ConformanceHost): void {
     expect(response.status).toBe(200);
     expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
       by: { declared: installOperatorId(process.env) ?? 'operator' },
+      byProof: 'declared',
+    });
+  });
+
+  test("a chat turn's credential is not an operator token over HTTP: it proves no name", async () => {
+    const { mintTurnCredential } = await import('@archon/core/db/operator-tokens');
+    const { installOperatorId } = await import('@archon/core/operations/operator-identity');
+    const { token } = await mintTurnCredential(null);
+    const itemId = await failedStep('token-turn');
+    const response = await endWith(`Bearer ${token}`, 'token-turn');
+    expect(response.status).toBe(200);
+    expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
+      by: { declared: installOperatorId(process.env) ?? 'operator' },
+      byProof: 'declared',
     });
   });
 }

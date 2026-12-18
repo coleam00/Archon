@@ -7,6 +7,7 @@ export const isolationDeclarations = declareOperations({
     resource: 'isolation',
     action: 'list',
     permission: 'anyone',
+    readOnly: true,
     cli: {
       input: {},
       noProjectScope: INSTALL_SCOPE,
@@ -22,6 +23,7 @@ export const isolationDeclarations = declareOperations({
     action: 'cleanupStale',
     // A cleanup reaches every project's worktrees.
     permission: 'admin',
+    readOnly: false,
     cli: {
       command: ['isolation', 'cleanup'],
       input: {
@@ -47,6 +49,7 @@ export const isolationDeclarations = declareOperations({
     resource: 'isolation',
     action: 'cleanupMerged',
     permission: 'admin',
+    readOnly: false,
     cli: {
       // The installed cleanup timer runs exactly `isolation cleanup --merged`.
       command: ['isolation', 'cleanup'],
@@ -80,6 +83,7 @@ export const isolationDeclarations = declareOperations({
     action: 'complete',
     // Worktree removal has no starter: only the operator or an admin removes a branch's work.
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         branch: {

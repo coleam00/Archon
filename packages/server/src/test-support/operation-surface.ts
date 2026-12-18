@@ -9,9 +9,10 @@ import type {
   OperationSurface,
   SurfaceOutcome,
 } from '@archon/core/operations/operation.conformance';
-import type {
-  OperatorDeps,
-  OperatorOperationName,
+import {
+  operatorOperations,
+  type OperatorDeps,
+  type OperatorOperationName,
 } from '@archon/core/operations/operator-operations';
 import { createOperatorToken } from '@archon/core/db/operator-tokens';
 import { offSurfaceCliText } from '@archon/core/orchestrator/operation-tools.test-fixture';
@@ -19,7 +20,7 @@ import { installOperatorId } from '@archon/core/operations/operator-identity';
 import { registerOperationRoutes } from '../routes/api.operator-operations';
 import { registerApiGate } from '../routes/api-gate';
 import { operatorRoutes } from '../services/operator-routes';
-import { MCP_ATTENTION_TOOLS } from '../mcp/mcp-tools';
+import { MCP_OPERATION_TOOLS } from '../mcp/mcp-tools';
 import { webAuthHeaderName } from '../auth/config';
 import { validationErrorHook } from '../routes/openapi-defaults';
 
@@ -159,20 +160,36 @@ function mcpToolCall(
   input: Record<string, unknown>
 ): { tool: string; args: Record<string, unknown> } {
   // The feed is two tools: a wait takes a cursor, a list does not.
-  const tools = Object.entries(MCP_ATTENTION_TOOLS).filter(([tool, { operation }]) =>
+  const tools = Object.entries(MCP_OPERATION_TOOLS).filter(([tool, { operation }]) =>
     operation !== name
       ? false
       : name !== 'attentionFeed' || (tool === 'attention_wait') === (input.after !== undefined)
   );
   const [entry] = tools;
-  return entry === undefined
-    ? { tool: 'operate', args: { name, input } }
-    : { tool: entry[0], args: input };
+  if (entry !== undefined) return { tool: entry[0], args: input };
+  return {
+    tool: operatorOperations[name].readOnly ? 'operate_read' : 'operate_write',
+    args: { name, input },
+  };
+}
+
+/** A tool's reply as the operation's result: what the MCP tool adds or leaves out, undone. */
+function operationResult(tool: string, result: Record<string, unknown>): Record<string, unknown> {
+  // attention_list leaves out the feed's outcome; a read without a cursor is always "changed".
+  if (tool === 'attention_list') return { outcome: 'changed', ...result };
+  // attention_wait adds how to wait again, on either outcome.
+  if (tool === 'attention_wait') {
+    const { next, ...waited } = result;
+    if (typeof next !== 'string') throw new Error('attention_wait did not say how to wait again.');
+    return waited;
+  }
+  return result;
 }
 
 /**
- * The operator operations through MCP: each attention operation through its `attention_*` tool
- * and every other one through `operate`, read back from the tool result's structured content,
+ * The operator operations through MCP: each operation with a tool of its own (the attention
+ * tools, `whoami`) through that tool and every other one through `operate_read` or
+ * `operate_write`, by its `readOnly`, read back from the tool result's structured content,
  * which must agree with its text and its `isError`. MCP has no unnamed operator, so `call`
  * acts as a token named as the install names its operator, and `callNamed` as a token created under the name given.
  */
@@ -206,7 +223,7 @@ export function mcpSurface(app: OpenAPIHono): OperationSurface<OperatorOperation
       refusal: Extract<SurfaceOutcome, { ok: false }>['refusal'];
     };
     if ((isError === true) === ok) throw new Error(`${tool}: isError disagrees with ok.`);
-    if (ok) return { ok: true, result };
+    if (ok) return { ok: true, result: operationResult(tool, result) };
     // A model reads this message and may have no shell: it names arguments and operations.
     if (offSurfaceCliText(refusal.message))
       throw new Error(`${tool} refused with CLI text: ${refusal.message}`);

@@ -162,7 +162,10 @@ async function preparationError(receiptId: string): Promise<string | undefined> 
 const refusedStarts = async () =>
   (
     await listAttentionQueue(
-      attentionQueueSource(store(), { findLatestByCodebaseAndWorkingPath: async () => null })
+      attentionQueueSource(store(), {
+        findLatestByCodebaseAndWorkingPath: async () => null,
+        listActive: async () => [],
+      })
     )
   ).filter(item => 'kind' in item && item.kind === 'refused_start');
 

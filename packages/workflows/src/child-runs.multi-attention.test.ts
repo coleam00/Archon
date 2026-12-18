@@ -126,7 +126,7 @@ test('all questions open together and apply independently, second first, across 
   };
   const items = (await queue())
     .filter(isHeldByRun)
-    .filter(item => item.kind === 'attention')
+    .filter(item => item.kind === 'ask')
     .sort((a, b) => a.run.fanOut!.index - b.run.fanOut!.index);
   expect(items).toHaveLength(2);
   const [first, second] = items;

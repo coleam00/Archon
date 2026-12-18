@@ -241,6 +241,14 @@ export function getArchonConfigPath(archonHome: string = getArchonHome()): strin
   return join(archonHome, 'config.yaml');
 }
 
+/**
+ * Path of the install's trigger host (`<ARCHON_HOME>/trigger-host.json`): the host id this
+ * install records its starts on and drains, chosen once (see `installTriggerHost` in core).
+ */
+export function getTriggerHostPath(archonHome: string = getArchonHome()): string {
+  return join(archonHome, 'trigger-host.json');
+}
+
 /** Path to the compiled CLI discovery manifest (`<ARCHON_HOME>/install.json`). */
 export function getInstallManifestPath(): string {
   return join(getArchonHome(), 'install.json');

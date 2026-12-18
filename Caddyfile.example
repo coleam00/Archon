@@ -15,6 +15,14 @@
 	handle /api/health {
 		reverse_proxy app:{$PORT:3000}
 	}
+	# Archon guards /mcp itself with operator tokens and OAuth access tokens, and serves the OAuth
+	# discovery documents and endpoints a hosted MCP client signs in through. A proxy login in
+	# front of any of them breaks MCP clients and `archon doctor`. The @protected exemption below lists the same
+	# paths (scripts/caddy-recipe.test.ts checks it). See https://archon.diy/deployment/public-url/
+	@mcp path /mcp /mcp/* /.well-known/oauth-protected-resource/mcp /.well-known/oauth-authorization-server/api/auth /api/auth/oauth2/*
+	handle @mcp {
+		reverse_proxy app:{$PORT:3000}
+	}
 
 	# ── Option A: Form-based auth (HTML login page) ────────────────────────────
 	# Requires: docker compose --profile cloud --profile auth up -d
@@ -47,7 +55,7 @@
 	# CADDY_BASIC_AUTH='basic_auth @protected {
 	#   admin REPLACE_WITH_COMPLETE_HASH_OUTPUT
 	# }'
-	@protected not path /webhooks/* /api/health
+	@protected not path /webhooks/* /api/health /mcp /mcp/* /.well-known/oauth-protected-resource/mcp /.well-known/oauth-authorization-server/api/auth /api/auth/oauth2/*
 	{$CADDY_BASIC_AUTH:}
 
 	# ── No auth (default) ─────────────────────────────────────────────────────

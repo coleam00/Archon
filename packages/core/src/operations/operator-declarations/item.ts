@@ -17,6 +17,7 @@ export const itemDeclarations = declareOperations({
     action: 'configSet',
     // The config decides which providers and accounts the items' runs spend.
     permission: 'admin',
+    readOnly: false,
     cli: {
       takesAs: true,
       command: ['workflow', 'config'],
@@ -54,6 +55,7 @@ export const itemDeclarations = declareOperations({
     // An end has no starter, and it changes how every reader sees an item other users' runs
     // are on.
     permission: 'admin',
+    readOnly: false,
     cli: {
       takesAs: true,
       input: {
@@ -80,6 +82,7 @@ export const itemDeclarations = declareOperations({
     // An item has no starter, so only the operator or an admin writes it, though a title is
     // only what readers see.
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         ...ITEM_TARGET,
@@ -103,6 +106,7 @@ export const itemDeclarations = declareOperations({
     action: 'prioritySet',
     // An item has no starter, and its priority reorders every user's queued starts.
     permission: 'admin',
+    readOnly: false,
     cli: { input: ITEM_TARGET, noProjectScope: ITEM_SCOPE },
     http: {
       method: 'post',
@@ -115,6 +119,7 @@ export const itemDeclarations = declareOperations({
     resource: 'item',
     action: 'priorityWithdraw',
     permission: 'admin',
+    readOnly: false,
     cli: { input: ITEM_TARGET, noProjectScope: ITEM_SCOPE },
     http: {
       method: 'post',
@@ -128,6 +133,7 @@ export const itemDeclarations = declareOperations({
     action: 'changeRecord',
     // No starter owns an item, so only the operator or an admin records its forge facts.
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: { ...ITEM_TARGET, change: CHANGE },
       noProjectScope: ITEM_SCOPE,
@@ -143,6 +149,7 @@ export const itemDeclarations = declareOperations({
     resource: 'item',
     action: 'mergeRecord',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         ...ITEM_TARGET,

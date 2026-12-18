@@ -76,7 +76,7 @@ import {
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
 import { startConfiguration, startLaunchFields } from './start-configuration';
 import { unsealWorkflowRunConfig } from '../config/run-config';
-import { settleRunContainer } from './run-container';
+import { releaseRunContainer } from '@archon/workflows/container-gate';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { registerRepository } from '../handlers/clone';
@@ -84,6 +84,8 @@ import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
 import { startRunLiveOwner, type RunLiveOwner } from '../services/run-live-owner';
 import { handOffAdmitted, type StartedExecutor } from './start-executor';
 import { leaveForInstalledEngine } from './installed-engine-preparation';
+import { recordHostDrain } from './host-drain-record';
+import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
 import { bindingSource, type BindingSource, type StartFiles } from './trigger-files';
 import { getTriggersPath, readStartFiles, type RebuiltStart } from './run-ended';
@@ -99,6 +101,7 @@ import {
   handoffIsolation,
 } from './resource-start-lanes';
 import {
+  assertItemNotNeeded,
   BindingStartsNothingError,
   resolveBindingInputs,
   selectStartedWorkflow,
@@ -106,6 +109,7 @@ import {
 import { landingLane, withRecordedLanding } from './resource-start-landing';
 import {
   bindingItem,
+  bindingItemKey,
   captureBindingDefinitions,
   definitionsStartCommit,
 } from './binding-definitions';
@@ -203,7 +207,7 @@ async function prepareBinding(
   host: WorkflowHost,
   intent: ResourceStartBindingIntent,
   identity: BindingIdentity,
-  item: WorkflowItem | null,
+  { itemKey, item }: { itemKey: string | undefined; item: WorkflowItem | null },
   { runConfig, models, replay }: Awaited<ReturnType<typeof startConfiguration>>
 ): Promise<PreparationResult> {
   const cwd = await canonicalPath(intent.launch.cwd);
@@ -216,6 +220,7 @@ async function prepareBinding(
     const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
     await assertBindingRequirements(host, intent, workflow);
     const bindingInputs = resolveBindingInputs(intent, workflow);
+    if (itemKey === undefined) await assertItemNotNeeded(cwd, workflow, bindingInputs);
     // Before it takes a slot, so the refusal lands on the item's stop. A start on another
     // run's checkout opens its files there, not here, so its run's own start checks them.
     if (!intent.checkoutFrom) await assertReadFileSettings(cwd, workflow, bindingInputs);
@@ -325,10 +330,12 @@ async function prepareClaimedBinding(
       throw new Error('The configured run-as user no longer exists.');
     }
     stage = 'run_configuration';
-    const place = await bindingItem(host, intent, identity.receiptId);
+    const itemKey = await bindingItemKey(host, intent, identity.receiptId);
+    const place = itemKey === undefined ? null : await bindingItem(host, intent, itemKey);
     const configuration = await startConfiguration(host.deps.store, intent, place);
     stage = 'launch_preparation';
-    return await prepareBinding(host, intent, identity, place?.item ?? null, configuration);
+    const on = { itemKey, item: place?.item ?? null };
+    return await prepareBinding(host, intent, identity, on, configuration);
   } catch (error) {
     if (host.engineChanged?.())
       return await leaveForInstalledEngine(
@@ -675,10 +682,31 @@ export async function startReceiptBindings(
  * would otherwise be dropped behind requests the hold left undrained. A damaged receipt is
  * reported after the pass. Safe to run concurrently with other hosts and processes: the
  * store claims preparation and admission atomically.
+ *
+ * Every drain of a host runs here, so here its outcome is recorded (`recordHostDrain`) for
+ * attention: a failed pass is listed while starts wait on the host, and the next pass that
+ * does not fail clears it, one the install hold keeps included: the hold then explains the
+ * wait. A pass that failed throws its own error; one that succeeded but could not record
+ * throws that, so its caller reports a drain whose failure attention cannot show.
  */
 export async function drainResourceStartHost(host: ResourceStartHost): Promise<void> {
-  const holds = await passHolds(host);
-  if (holds === null) return;
+  let failure: { error: unknown } | null = null;
+  try {
+    const holds = await passHolds(host);
+    if (holds !== null) await drainHostPass(host, holds);
+  } catch (error) {
+    failure = { error };
+  }
+  try {
+    await recordHostDrain(host.deps.store, host.hostId, failure);
+  } catch (error) {
+    log.error({ err: error as Error, hostId: host.hostId }, 'resource_start.drain_record_failed');
+    if (failure === null) throw error;
+  }
+  if (failure !== null) throw failure.error;
+}
+
+async function drainHostPass(host: ResourceStartHost, holds: Holds): Promise<void> {
   const failures: ResourceStartDrainFailure[] = [];
   const start = (requestId: string, receiptId?: string): Promise<void> =>
     startAdmittedRequest(host, failures, requestId, receiptId);
@@ -751,9 +779,11 @@ function queuedDrainResources(
     if (!('error' in request)) continue;
     failures.push({
       receiptId: request.receiptId,
-      error: new Error(`Queued request '${request.id}' is invalid`, {
-        cause: request.error,
-      }),
+      // It fails every drain of its host until it leaves the queue, so the text names how.
+      error: new Error(
+        `Queued request '${request.id}' is invalid; withdraw it: ${withdrawCommand(request.id)}`,
+        { cause: request.error }
+      ),
     });
   }
   return [...new Set(queued.flatMap(request => ('error' in request ? [] : [request.resource])))];
@@ -808,7 +838,6 @@ export async function startAdmittedResourceStart(
   });
   let ownedExecutionClaim: string | null | undefined;
   let releaseGuard: (() => void) | undefined;
-  let container: ExecutionLane['container'];
   try {
     const { launch, run } = await loadAdmittedResourceStart(input);
     releaseGuard = input.guardOwnedRun?.({
@@ -817,6 +846,8 @@ export async function startAdmittedResourceStart(
       getExecutionClaim: () => ownedExecutionClaim,
     });
     let submission: WorkflowEngineSubmitInput;
+    // Torn down here only if preparation fails; once submitted, the engine owns teardown.
+    let container: ExecutionLane['container'];
     try {
       submission = await prepareAdmittedResourceSubmission(
         input,
@@ -829,6 +860,7 @@ export async function startAdmittedResourceStart(
         }
       );
     } catch (error) {
+      if (container) await releaseRunContainer(host.deps, run.id, container, 'ending');
       if (error instanceof TerminalStatusWriteError || liveOwner.isStopRequested()) throw error;
       const message = error instanceof Error ? error.message : String(error);
       const { failed } = await requireTerminalStatusWrite(
@@ -844,8 +876,6 @@ export async function startAdmittedResourceStart(
     }
     return await host.engine.submit(submission);
   } finally {
-    // Once the run settled or preparation failed it; a paused run keeps it for `workflow resume`.
-    if (container) await settleRunContainer(host, runId, container);
     releaseGuard?.();
     await liveOwner.close().catch((error: unknown) => {
       log.error({ err: error as Error, runId }, 'resource_start.live_owner_close_failed');
@@ -896,11 +926,11 @@ async function prepareAdmittedResourceSubmission(
     setupExecutor: createRunWorktreeSetupExecutor(host.deps, run, preparedAiConfiguration.config),
   });
   if (execution.container) onContainer(execution.container);
-  if (run.conversation_id)
-    // Guarded by project, as chat's binding is: a thread on another project keeps its own.
+  // The conversation a start named keeps its worktree (`isConversationCheckout`); a web worker does not.
+  if (run.conversation_id && run.parent_conversation_id === null && execution.envId)
     await host.records.conversations.bindConversationCheckout(run.conversation_id, codebase.id, {
       cwd: execution.cwd,
-      isolation_env_id: execution.envId ?? null,
+      isolation_env_id: execution.envId,
     });
 
   const baseBranch = codebase.default_branch?.trim() || undefined;

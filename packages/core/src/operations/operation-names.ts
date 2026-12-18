@@ -42,6 +42,7 @@ export interface DeclaredOperation {
   action: string;
   permission: OperationPermission;
   answersWithSecret?: true;
+  readOnly: boolean;
   cli: Omit<CliAddress, 'command'> & { command?: CliAddress['command'] };
   http: Omit<OperationHttp, 'path' | 'names'>;
 }

@@ -57,7 +57,7 @@ describe('isolation-environments', () => {
 
   for (const [name, read] of [
     ['stale', () => findStaleEnvironments()],
-    ['branch', () => findActiveByBranchName('issue-42')],
+    ['branch', () => findActiveByBranchName('codebase-456', 'issue-42')],
     ['active', () => listAllActiveWithCodebase()],
   ] as const) {
     test(`${name} joined reader rejects a legacy relative path`, async () => {
@@ -83,7 +83,7 @@ describe('isolation-environments', () => {
   test('branch lookup preserves null and normalizes valid rows', async () => {
     databaseType = 'sqlite';
     mockQuery.mockResolvedValueOnce(createQueryResult([]));
-    expect(await findActiveByBranchName('missing')).toBeNull();
+    expect(await findActiveByBranchName('codebase-456', 'missing')).toBeNull();
     mockQuery.mockResolvedValueOnce(
       createQueryResult([
         {
@@ -94,7 +94,9 @@ describe('isolation-environments', () => {
         },
       ])
     );
-    expect((await findActiveByBranchName('issue-42'))?.metadata).toEqual({ key: 'value' });
+    expect((await findActiveByBranchName('codebase-456', 'issue-42'))?.metadata).toEqual({
+      key: 'value',
+    });
   });
 
   describe('getById', () => {

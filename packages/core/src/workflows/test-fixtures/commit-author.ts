@@ -14,10 +14,8 @@ import { saveUserGithubToken } from '../../db/user-github-token-store';
 import { admitResourceStart } from '../../db/resource-starts';
 import { getDatabase, closeDatabase } from '../../db/connection';
 import { loadConfig } from '../../config/config-loader';
-import { dispatchOrchestratorWorkflow } from '../../orchestrator/workflow-dispatch';
 import { setPlatformPolicies } from '../../platforms/registry';
 import type { IPlatformAdapter } from '../../types';
-import { unusedOperatorDeps } from '../../test/operator-deps';
 
 for (const key of [
   'GIT_AUTHOR_NAME',
@@ -144,59 +142,39 @@ await import(${JSON.stringify(resolve(import.meta.dir, '../../../../cli/src/cli.
     );
     const workflow = discovery.workflows.find(entry => entry.workflow.name === 'author')?.workflow;
     if (!workflow) throw new Error(JSON.stringify(discovery.errors));
-    if (mode === 'resource') {
-      const admitted = await admitResourceStart({
-        resource: 'author',
-        capacity: 1,
-        hostId: 'author-host',
-        overlap: 'queue',
-        launch: {
-          version: 2,
-          run: {
-            id: source.runId,
-            workflow_name: workflow.name,
-            origin: { conversationId: conversation.id, userId: user.id },
-            codebase_id: codebase.id,
-            user_message: '',
-            working_path: project,
-            metadata: { workflow_source: preparedWorkflowSourceRecord(source) },
-          },
-          execution: {
-            cwd: project,
-            conversationId: conversation.id,
-            isolation: { kind: 'in-place' },
-          },
+    // A drained start, as every start is: in place, or in a worktree of its own.
+    const worktree = mode === 'worktree';
+    const admitted = await admitResourceStart({
+      resource: 'author',
+      capacity: 1,
+      hostId: 'author-host',
+      overlap: 'queue',
+      launch: {
+        version: 2,
+        run: {
+          id: source.runId,
+          workflow_name: workflow.name,
+          origin: { conversationId: conversation.id, userId: user.id },
+          codebase_id: codebase.id,
+          user_message: '',
+          ...(worktree ? {} : { working_path: project }),
+          metadata: { workflow_source: preparedWorkflowSourceRecord(source) },
         },
-      });
-      if (admitted.status !== 'admitted') throw new Error('Not admitted');
-      const result = await startAdmittedResourceStart({
-        requestId: admitted.requestId,
-        hostId: 'author-host',
-        host: { ...createSqlWorkflowHost(deps), engine },
-        createDelivery: async (run, conversationId) => ({ platform, conversationId, run }),
-      });
-      if (!result.success) throw new Error(JSON.stringify(result));
-    } else {
-      // A platform that shows worker conversations, as the web does: the run gets a
-      // worktree of its own.
-      const detached: Promise<void>[] = [];
-      await dispatchOrchestratorWorkflow(
-        { ...platform, prepareBackgroundConversation: async () => async () => undefined },
-        conversation.platform_conversation_id,
-        conversation,
-        codebase,
-        { kind: 'start', definition: workflow, args: 'Commit proof' },
-        { kind: 'user', userId: user.id },
-        undefined,
-        undefined,
-        { operatorDeps: unusedOperatorDeps, onRunDetached: ({ settled }) => detached.push(settled) }
-      );
-      await Promise.all(detached);
-      const rows = await getDatabase().query<{ status: string }>(
-        'SELECT status FROM remote_agent_workflow_runs ORDER BY started_at DESC LIMIT 1'
-      );
-      if (rows.rows[0]?.status !== 'completed') throw new Error(JSON.stringify(rows.rows[0]));
-    }
+        execution: {
+          cwd: project,
+          conversationId: conversation.id,
+          isolation: worktree ? { kind: 'worktree' } : { kind: 'in-place' },
+        },
+      },
+    });
+    if (admitted.status !== 'admitted') throw new Error('Not admitted');
+    const result = await startAdmittedResourceStart({
+      requestId: admitted.requestId,
+      hostId: 'author-host',
+      host: { ...createSqlWorkflowHost(deps), engine },
+      createDelivery: async (run, conversationId) => ({ platform, conversationId, run }),
+    });
+    if (!result.success) throw new Error(JSON.stringify(result));
   }
   const rows = await getDatabase().query<{ working_path: string }>(
     'SELECT working_path FROM remote_agent_workflow_runs ORDER BY started_at DESC LIMIT 1'

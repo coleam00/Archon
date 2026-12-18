@@ -212,6 +212,10 @@ export const workflowHelp: HelpGroup = {
       "Mark a run cancelled, stopping a live owner first, and release its worktrees\nWith --item: the item's pending, running or paused run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
     operationEntry(
+      'runReleaseContainer',
+      "Remove again an ended container run's managed container that its own teardown left behind,\nas a container_leaked attention item names it\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
+    operationEntry(
       'runDeleteOld',
       'List ended runs started more than n days ago (default: 7), and state revisions older than that;\nwith --yes, delete them with their artifacts, logs and frozen sources\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
     ),
@@ -234,11 +238,11 @@ export const workflowHelp: HelpGroup = {
     ),
     operationEntry(
       'attentionClaim',
-      "Claim a pause or ask by its ref before working it: another operator's answer is refused\n(claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.\nClaiming again renews it; --as names who holds it"
+      "Claim an attention item by its ref before working it: another operator's answer is refused\n(claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.\nClaiming again renews it; --as names who holds it"
     ),
     operationEntry(
       'attentionRelease',
-      'Release your claim on a pause or ask by its ref, so another operator can claim it'
+      'Release your claim on an attention item by its ref, so another operator can claim it'
     ),
     operationEntry(
       'attentionLabel',

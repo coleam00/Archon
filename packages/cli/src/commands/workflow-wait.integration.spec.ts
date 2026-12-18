@@ -20,7 +20,11 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { probeRunOwner, requestRunLiveOwnerStop } from '@archon/core/services/run-live-owner';
+import {
+  probeRunOwner,
+  requestRunLiveOwnerStop,
+  startRunLiveOwner,
+} from '@archon/core/services/run-live-owner';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import { signalWorkflowWait } from '@archon/core/db/workflows';
 import { captureCommand, captureWorkflowCommand } from '../test-support/command';
@@ -504,6 +508,11 @@ const SIGNALED_EVENT_WAIT =
   'nodes:\n' +
   '  - id: checks\n    wait:\n      event: checks.complete\n      deadline_ms: 120000\n' +
   '  - id: finish\n    depends_on: [checks]\n    bash: "echo done"\n';
+const ATTENTION_GATE =
+  'name: wait-gate\ndescription: Detached run that pauses for the operator.\n' +
+  'nodes:\n' +
+  '  - id: gate\n    wait:\n      attention: "Resume me."\n' +
+  '  - id: finish\n    depends_on: [gate]\n    bash: "echo done"\n';
 
 describe('archon workflow wait against a detached run', () => {
   // A cancelled run stands for every terminal status: the wake path is the same, and that
@@ -691,4 +700,48 @@ describe('archon workflow wait against a detached run', () => {
       expect(countNodeCompletions(fixture.archonHome, runId, 'finish')).toBe(1);
     }
   }, 90_000);
+
+  /**
+   * #7638: `workflow wait` can report a detached run's pause before its owner has released
+   * the run's endpoint. A `workflow resume` in that window meets the held endpoint. Nothing
+   * tells an owner that is exiting after its pause from one executing the run, so the resume
+   * must say the run was not continued and exit non-zero, never exit 0 with the run paused.
+   * This process holds the endpoint the way the paused owner does in that window.
+   */
+  test('a resume that meets a held endpoint on a paused run exits non-zero, then continues once released', async () => {
+    const fixture = makeFixture('archon-wait-held-', { 'wait-gate': ATTENTION_GATE });
+    const { runId } = await launchDetached(fixture, 'wait-gate');
+    await waitForRunBoot('the detached run to pause', () =>
+      readRunStatus(fixture.archonHome, runId) === 'paused' ? true : undefined
+    );
+    await waitFor(
+      'the paused owner to release its endpoint',
+      async () => ((await probeRunOwner(runId)) === 'answers' ? undefined : true),
+      10_000
+    );
+
+    const resumeArgs = ['workflow', 'resume', '--run', runId, '--json'];
+    const holder = await startRunLiveOwner(runId);
+    let refused: Awaited<ReturnType<typeof runCli>>;
+    try {
+      refused = await runCli(fixture, resumeArgs);
+    } finally {
+      await holder.close();
+    }
+    expect(refused.exitCode, refused.stderr).not.toBe(0);
+    expect(JSON.parse(refused.stdout.trim())).toMatchObject({
+      ok: false,
+      refusal: { code: 'live_owner', message: expect.stringContaining('was not continued') },
+    });
+    expect(readRunStatus(fixture.archonHome, runId)).toBe('paused');
+
+    const resumed = await runCli(fixture, resumeArgs);
+    expect(resumed.exitCode, resumed.stderr || resumed.stdout).toBe(0);
+    await waitFor(
+      'the resumed run to complete',
+      () => (readRunStatus(fixture.archonHome, runId) === 'completed' ? true : undefined),
+      60_000
+    );
+    activeRunIds.delete(runId);
+  }, 120_000);
 });

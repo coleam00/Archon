@@ -187,12 +187,14 @@ async function followRun(
 /**
  * Follow the run a start admitted, or will admit once queued, to its end: 0 when it completed,
  * 1 when it failed or was cancelled, 0 when it waits for an operator, which the last line says,
- * and 130 when Ctrl-C stopped the follow, which leaves the run running.
+ * and 130 when Ctrl-C stopped the follow, which leaves the run running. `onAdmitted` hears the
+ * run id once the start is admitted, before its transcript.
  */
 export async function followStartedRun(
   host: Follow,
   start: RunStarted,
-  cwd: string
+  cwd: string,
+  onAdmitted?: (runId: string) => Promise<void>
 ): Promise<number> {
   const controller = new AbortController();
   const stop = (): void => controller.abort();
@@ -203,6 +205,7 @@ export async function followStartedRun(
       console.error(`Error: ${admitted.ended}`);
       return 1;
     }
+    if (admitted !== undefined) await onAdmitted?.(admitted.runId);
     const code =
       admitted === undefined
         ? INTERRUPTED_EXIT

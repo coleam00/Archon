@@ -42,6 +42,7 @@ import { settle } from '../test-support/in-process-executor';
 import { loadWorkflowCommands } from '../routes/workflow';
 import { operatorCliOperations, runOperation } from '../routes/operator-operations';
 import type { CliRouteContext } from '../routes/context';
+import { OPERATOR_CALLER } from '../utils/cli-caller';
 
 // The loader refuses an empty GITHUB_APP_INSTALLATION_ID, and captureCommand can only set
 // keys, so an inherited value is removed for this whole (isolated) test process.
@@ -350,6 +351,7 @@ function routeContext(f: Fixture, positionals: string[], values: Record<string, 
     json: values.json === true,
     inheritedEnv: process.env,
     forgeTrustedEnv: process.env,
+    caller: OPERATOR_CALLER,
   } satisfies CliRouteContext;
 }
 

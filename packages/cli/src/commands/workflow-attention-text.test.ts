@@ -27,9 +27,9 @@ const held = {
   fanOut: null,
   context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
 };
-const ask: Extract<AttentionQueueItem, { kind: 'attention' }> = {
+const ask: Extract<AttentionQueueItem, { kind: 'ask' }> = {
   ...base,
-  kind: 'attention',
+  kind: 'ask',
   ref: 'run-1:occ-7',
   run: { ...held, node: 'decide', occurrence: 'occ-7' },
   message: '\nMerge pull request 42?\n\nEvidence: three paragraphs nobody reads in a watch line.',
@@ -276,6 +276,7 @@ test('the close of an ask is one line that says who answered when that was recor
       reason: 'answered',
       answeredVia: 'cli',
       answeredBy: { declared: 'triage-agent' },
+      answeredByProof: 'declared',
       answeredFromRun: { runId: 'run-9', nodePath: 'triage.decide' },
       answeredAt: null,
     },
@@ -283,7 +284,7 @@ test('the close of an ask is one line that says who answered when that was recor
   );
   expect(closed).toHaveLength(1);
   expect(closed[0]).toContain('run-1');
-  expect(closed[0]).toContain('triage-agent');
+  expect(closed[0]).toContain('by operator triage-agent (declared)');
   expect(closed[0]).toContain('from run run-9 (node triage.decide)');
   expect(
     attentionStreamText(
@@ -503,7 +504,6 @@ test('a failed observing run names its reason and each way to clear it', () => {
       item: { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' },
       failedIn: { runId: 'run-9', workflow: 'inspect' },
       failed: { error: 'the provider refused the request' },
-      checkout: null,
       restart: 'record',
       resumable: true,
     },
@@ -525,7 +525,6 @@ test("a launch failure on a pull request's head offers only what the engine acce
       item: { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' },
       failedIn: { runId: 'run-11', workflow: 'review' },
       failed: { error: 'launch failed before the first node' },
-      checkout: null,
       restart: 'binding',
       resumable: false,
     },
@@ -546,7 +545,6 @@ test('a failed run on no item says so and names no item to read', () => {
       ref: 'run-failed:run-10',
       failedIn: { runId: 'run-10', workflow: 'nightly' },
       failed: { error: 'exit 1' },
-      checkout: null,
       restart: 'record',
       resumable: true,
     },
@@ -567,17 +565,18 @@ test('a stopped item names its stage and outcome, and its commands work from any
     item: { id: 'i-1', projectKey: 'acme/web', key: 'release 1' },
     stoppedIn: { runId: 'run-9', workflow: 'deliver', outcome: 'replan' },
     summary: 'The plan missed the schema change.',
-    checkout: '/srv/acme web',
   };
   const block = attentionItemLines(stopped, 'brief').join('\n');
   expect(block).toContain("deliver ended as 'replan'");
   expect(block).toContain('The plan missed the schema change.');
-  // Read through the run, and started in the project's checkout, whatever the reader's directory.
+  // Read through the run, and started by its project, whatever the reader's directory.
   expect(block).toContain('archon workflow runs --item-of run-9');
   // Each value one shell word, whatever it holds.
   expect(block).toContain(
-    "archon workflow run --workflow <workflow> --project <project> --item 'release 1' --cwd '/srv/acme web'"
+    "archon workflow run --workflow <workflow> --project <project> --item 'release 1'"
   );
+  // `workflow run` takes its project from `--project`; a `--cwd` would decide nothing.
+  expect(block).not.toContain('--cwd');
   // Or the operator ends it, which is the other decision that closes it, naming its project.
   expect(block).toContain(
     "archon item end --project acme/web --item 'release 1' --reason <why> --as <name>"
@@ -658,7 +657,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(limited).toContain('archon trigger retry --receipt r-limit');
   expect(limited).toContain('3 of 3');
   expect(limited).toContain(
-    "archon workflow run --workflow build --project <project> --item 'release 1' --cwd '/srv/acme web'"
+    "archon workflow run --workflow build --project <project> --item 'release 1'"
   );
 
   // A refused start says what was refused, never that nothing started: a sibling may have.

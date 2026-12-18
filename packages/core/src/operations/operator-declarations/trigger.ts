@@ -7,6 +7,7 @@ export const triggerDeclarations = declareOperations({
     action: 'retry',
     // A refused start has no starter.
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         receipt: {
@@ -39,6 +40,7 @@ export const triggerDeclarations = declareOperations({
     resource: 'trigger',
     action: 'withdraw',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         request: {
@@ -60,6 +62,7 @@ export const triggerDeclarations = declareOperations({
     resource: 'trigger',
     action: 'recoverPreparation',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         receipt: {

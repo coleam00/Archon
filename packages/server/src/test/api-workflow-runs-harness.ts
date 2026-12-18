@@ -76,6 +76,8 @@ mock.module('../auth', () => ({
   getSignupMode: () => 'disabled',
   // Every /api/auth/* path stays with Archon's routes: Better Auth is not under test here.
   isArchonOwnedAuthPath: () => true,
+  getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
+  verifyMcpAccessToken: async () => null,
 }));
 export function makeUser(id: string): User {
   return {
@@ -304,7 +306,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mockFindConversationByPlatformId,
   getConversationByPlatformId: (_platform: string, id: string) =>
@@ -656,6 +657,7 @@ export function makeApp(
       platforms: new Map<string, RunDeliveryPlatform>([...chatPlatforms, ['web', mockWebAdapter]]),
       webAdapter: mockWebAdapter,
       drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      triggerHostId: 'test-host',
       wakes,
       appVersion: 'test',
     }),

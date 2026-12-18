@@ -207,16 +207,17 @@ You can also DM the bot directly -- no @mention needed:
 
 ## In-Thread UX
 
-A workflow started in a Slack thread runs in that thread's checkout, and the thread
-stays free while it works or waits: messages and answers typed there are handled
-at once. The start posts a notice with the run's id, the CLI command that cancels it, and a link to
-the run when `ARCHON_PUBLIC_URL` is set, or a line saying it is not (see
+A workflow started in a Slack thread starts through `runStart`, as every start does, and
+runs in that thread's checkout: the worktree the thread's earlier run left bound to it,
+while it is still there, else a worktree of its own that the thread then keeps. The thread
+stays free while the run works or waits: messages and answers typed there are handled at
+once. The start posts a notice with the run's id, the CLI command that cancels it, and a
+link to the run when `ARCHON_PUBLIC_URL` is set, or a line saying it is not (see
 [configuration](/reference/configuration/#web-ui)). The run ends with a result card
 carrying its final output, or saying it finished, failed or was cancelled.
-A start on a checkout another run in the thread holds waits for that run, and says how to
-answer it when it is paused. A start typed while an earlier start is still setting up the
-thread's worktree waits for that setup first, and says so; either wait can be cancelled
-from the CLI or the Web UI.
+A start the host refuses shows the refusal in the thread. A start on a checkout another run
+holds is queued: the thread is told which run it waits behind, and the run starts, with its
+notice, once that run ends.
 
 When a workflow runs in a Slack thread, Archon also:
 

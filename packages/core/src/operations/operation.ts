@@ -193,8 +193,8 @@ type Requires<I, K extends string> = [
  * entry from this address, so neither is written beside it.
  */
 export interface CliAddress<Input = FlaggedInput> {
-  /** The words after `archon` that name the command. */
-  command: readonly [string, string];
+  /** The words after `archon` that name the command: a group, then one or two words under it. */
+  command: readonly [string, string] | readonly [string, string, string];
   /**
    * The flags that carry the input, each keyed by the input key it fills, with the kind its
    * value's type allows and its help. The CLI spells a key's flag in kebab case
@@ -217,8 +217,8 @@ export interface CliAddress<Input = FlaggedInput> {
    */
   switches?: Readonly<Record<string, string>>;
   /**
-   * Set when the operation records the declared name (`RunActor.declared`), so its command
-   * takes `--as`. Absent: the command refuses `--as` rather than take a name it would drop.
+   * Set when the operation records or answers the declared name (`RunActor.declared`), so its
+   * command takes `--as`. Absent: the command refuses `--as` rather than take a name it would drop.
    */
   takesAs?: true;
   /**
@@ -297,6 +297,12 @@ export interface OperationDeclaration {
    * A surface whose answer a model reads neither offers nor runs it (`modelMayCall`).
    */
   answersWithSecret?: true;
+  /**
+   * True when the operation changes nothing in the install. Model surfaces offer it as a read
+   * (MCP's `operate_read`, `readOnlyHint`). Required, so no operation is a write by omission.
+   * Independent of the HTTP method: a read may need POST for its body, as `attentionFeed` does.
+   */
+  readOnly: boolean;
   cli: CliAddress;
   http: OperationHttp;
 }
@@ -387,6 +393,24 @@ const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
   admin: async (deps, actor, declaration) =>
     (await adminMay(actor, deps.roleOf)) ? undefined : adminOnlyRefusal(declaration),
 };
+
+/**
+ * Whether a caller whose admin standing is `mayAdmin` ({@link adminMay}) may use an entry with
+ * `permission`, as far as the role alone decides. Only `admin` is decided by role before the
+ * input is read; the others depend on the run or conversation the input names. A surface that
+ * teaches operations before any input exists (the chat prompt) reads this.
+ */
+export function roleAdmits(permission: OperationPermission, mayAdmin: boolean): boolean {
+  switch (permission) {
+    case 'admin':
+      return mayAdmin;
+    case 'anyone':
+    case 'runStarter':
+    case 'identified':
+    case 'conversationAccess':
+      return true;
+  }
+}
 
 /** The permissions whose check is the entry's own `run`, which lists `not_permitted`. */
 type CheckedInRun = 'runStarter' | 'identified' | 'conversationAccess';
@@ -523,15 +547,49 @@ export function parseOperationInput<Schema extends z.ZodType>(
   const parsed = operation.input.safeParse(raw);
   return parsed.success
     ? { ok: true, input: parsed.data }
-    : { ok: false, refusal: inputInvalid(parsed.error) };
+    : { ok: false, refusal: inputInvalid(parsed.error, raw) };
 }
 
-/** The `input_invalid` refusal for what an operation's input schema found wrong. */
-export function inputInvalid(error: z.ZodError): InputInvalidRefusal {
-  const message = error.issues
-    .map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-    .join('; ');
-  return { code: 'input_invalid', message };
+/** The value at `path` in `raw`, or undefined where any step of it is absent. */
+function valueAt(raw: unknown, path: readonly PropertyKey[]): unknown {
+  let value = raw;
+  for (const key of path) {
+    if (typeof value !== 'object' || value === null) return undefined;
+    value = (value as Record<PropertyKey, unknown>)[key];
+  }
+  return value;
+}
+
+/**
+ * Whether `issue` is a field left out: a type or union mismatch on a key `raw` lacks. A literal
+ * (`yes: true`) reports `invalid_value` instead and keeps its own message, which says what to pass.
+ */
+function missingIssue(issue: z.core.$ZodIssue, raw: unknown): boolean {
+  return (
+    (issue.code === 'invalid_type' || issue.code === 'invalid_union') &&
+    issue.path.length > 0 &&
+    valueAt(raw, issue.path) === undefined
+  );
+}
+
+/**
+ * The `input_invalid` refusal for what an operation's input schema found wrong in `raw`. A
+ * field left out is named once, in one clause listing every missing field, rather than as zod's
+ * "expected string, received undefined" per field; every other issue keeps its own message.
+ * `raw` is read here because zod 4's issues carry no input unless parsed with `reportInput`.
+ */
+export function inputInvalid(error: z.ZodError, raw: unknown): InputInvalidRefusal {
+  const missing: string[] = [];
+  const other: string[] = [];
+  for (const issue of error.issues) {
+    const path = issue.path.join('.');
+    if (missingIssue(issue, raw)) {
+      if (!missing.includes(path)) missing.push(path);
+    } else other.push(`${path || 'input'}: ${issue.message}`);
+  }
+  const clauses =
+    missing.length === 0 ? other : [`missing required input: ${missing.join(', ')}`, ...other];
+  return { code: 'input_invalid', message: clauses.join('; ') };
 }
 
 /**

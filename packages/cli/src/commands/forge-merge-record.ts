@@ -12,6 +12,7 @@ import { closeDatabase } from '@archon/core/db/connection';
 import type { ForgeMergeRecord } from '@archon/workflows/item-merge-record';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { cliActor } from '../utils/calling-node';
+import { OPERATOR_CALLER } from '../utils/cli-caller';
 import { createCliCommandHost } from '../utils/command-host';
 import { NoRunItemError, resolveRunItem } from './item-target';
 import { invokeCliOperation } from './operator-operations';
@@ -54,7 +55,7 @@ export async function recordRunMerge(
     const recorded = await invokeCliOperation(
       'itemMergeRecord',
       commit === null ? input : { ...input, commit },
-      cliActor(undefined, env),
+      cliActor(undefined, OPERATOR_CALLER, env),
       'forge',
       env
     );
@@ -80,7 +81,7 @@ export async function recordRunChange(
     const recorded = await invokeCliOperation(
       'itemChangeRecord',
       { project: item.projectKey, item: item.key, change },
-      cliActor(undefined, env),
+      cliActor(undefined, OPERATOR_CALLER, env),
       'forge',
       env
     );

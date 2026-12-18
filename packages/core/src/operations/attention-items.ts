@@ -81,13 +81,13 @@ export interface AnswerPermissionDeps {
   operations: Pick<AttentionItemDeps['operations'], 'assertRunActionAllowed'>;
 }
 
-type Answerable = Extract<RunAttentionQueueItem, { kind: 'attention' }>;
+type Answerable = Extract<RunAttentionQueueItem, { kind: 'ask' }>;
 
 // The kind an answer moves; every other variant takes no answer.
-const { attention: _ask, ...takesNoAnswerVariants } = attentionQueueItemVariants;
+const { ask: _ask, ...takesNoAnswerVariants } = attentionQueueItemVariants;
 
 /**
- * An item that is open but takes no answer: every kind but a question. Each closes
+ * An item that is open but takes no answer: every kind but an ask. Each closes
  * by what its own kind names (its event, a new run, a waker, a drain, a resume or abandon),
  * never by an answer, and nothing withdraws it but an overdue wait's own `wait:` ref.
  */
@@ -96,9 +96,18 @@ export type TakesNoAnswerItem = z.infer<typeof takesNoAnswerItemSchema>;
 
 const TAKES_NO_ANSWER_KINDS: ReadonlySet<string> = new Set(Object.keys(takesNoAnswerVariants));
 
+/**
+ * Whether an item of `kind` takes an answer, and so can be claimed. The one rule: the answer,
+ * claim and withdraw paths read it through `takesNoAnswer`, and the MCP skill's guidance on
+ * each kind is generated from it.
+ */
+export function kindTakesAnswer(kind: AttentionQueueItem['kind']): boolean {
+  return !TAKES_NO_ANSWER_KINDS.has(kind);
+}
+
 /** Whether `item` is open but takes no answer. */
 export function takesNoAnswer(item: AttentionQueueItem): item is TakesNoAnswerItem {
-  return TAKES_NO_ANSWER_KINDS.has(item.kind);
+  return !kindTakesAnswer(item.kind);
 }
 
 /** What became of an answer to the item a ref names. */
@@ -205,8 +214,8 @@ export async function mayAnswer(
 ): Promise<AnswerVerdict> {
   if (takesNoAnswer(item)) return { kind: 'takes_no_answer', item };
   const permission = await answerPermission(deps, item, actor);
-  if (permission.kind !== 'allowed' || item.kind !== 'attention') return permission;
-  return claimBlocks(item.claim, answererOf(actor) ?? null)
+  if (permission.kind !== 'allowed' || item.kind !== 'ask') return permission;
+  return claimBlocks(item.claim, answererOf(actor)?.by ?? null)
     ? { kind: 'claim_held', claim: item.claim }
     : permission;
 }
@@ -280,7 +289,7 @@ export async function answerAttentionItem(
   if (verdict.kind === 'takes_no_answer') return verdict;
   // An ask is answered by its id above, and every other kind that takes an answer is a pause
   // its run holds.
-  if (!isHeldByRun(item) || item.kind !== 'attention')
+  if (!isHeldByRun(item) || item.kind !== 'ask')
     throw new Error(`Attention item ${item.ref} takes an answer but no run holds it`);
   if (verdict.kind === 'claim_held') return verdict;
   if (verdict.kind !== 'allowed') return refusedBy(verdict);
@@ -644,7 +653,7 @@ export async function claimAttentionItem(
 ): Promise<AttentionItemClaimResult> {
   const refused = await claimRefusal(deps, ref, actor);
   if (refused !== undefined) return refused;
-  const written = await deps.queue.store.claimAttentionItem({ ref, by: itemActor(actor), leaseMs });
+  const written = await deps.queue.store.claimAttentionItem({ ref, ...itemActor(actor), leaseMs });
   return written.kind === 'held' ? { kind: 'claim_held', claim: written.claim } : written;
 }
 
@@ -656,6 +665,6 @@ export async function releaseAttentionItem(
 ): Promise<AttentionItemReleaseResult> {
   const refused = await claimRefusal(deps, ref, actor);
   if (refused !== undefined) return refused;
-  const released = await deps.queue.store.releaseAttentionClaim({ ref, by: itemActor(actor) });
+  const released = await deps.queue.store.releaseAttentionClaim({ ref, by: itemActor(actor).by });
   return released.kind === 'held' ? { kind: 'claim_held', claim: released.claim } : released;
 }

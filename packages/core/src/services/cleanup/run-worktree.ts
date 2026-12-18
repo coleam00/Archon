@@ -31,6 +31,7 @@ import {
 import type { BranchName, RepoPath, WorktreePath } from '@archon/git';
 import { retainsWorkspace, unknownPlatformReason } from '../../platforms/registry';
 import * as codebaseDb from '../../db/codebases';
+import type * as envUsersDb from '../../db/isolation-env-users';
 import { countUnpushedCommits, listRemoteTips } from './run-lock';
 import { getLog } from './log';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
@@ -49,7 +50,12 @@ export interface RunWorktreeRelease {
 
 export interface WorktreeOwnershipReaders {
   getCodebase: typeof codebaseDb.getCodebase;
+  /** Completion only: a conversation's checkout is not its run's to release. */
+  isConversationCheckout: typeof envUsersDb.isConversationCheckout;
 }
+
+/** What removing a run's worktree reads; completion also reads whether a conversation keeps it. */
+type RemovalReaders = Pick<WorktreeOwnershipReaders, 'getCodebase'>;
 
 /** Runs before the registration claim; the check it returns runs under the worktree lock. */
 type PrepareCheck = (env: IsolationEnvironmentRow, repo: RepoPath) => Promise<() => Promise<void>>;
@@ -99,8 +105,9 @@ async function judgeLocalCompletedWorktree(
 
 /**
  * Decide what happens to the worktree a completed run created. Null when the run has
- * no creation proof or its launch named the worktree's branch: only a checkout on the
- * run's own generated branch is the run's to remove. A failed check is reported as a
+ * no creation proof, its launch named the worktree's branch, or a conversation works in it
+ * (a chat thread's checkout outlives its runs): only a checkout on the run's own generated
+ * branch that no conversation keeps is the run's to remove. A failed check is reported as a
  * retention, never thrown.
  */
 export async function assessCompletedRunWorktree(
@@ -112,7 +119,7 @@ export async function assessCompletedRunWorktree(
   if (!proof || isContainerRun(run)) return null;
   try {
     const { env, repo } = await resolveOwnedWorktree(run, proof, store, readers.getCodebase);
-    if (!isGeneratedTaskBranch(env)) return null;
+    if (!isGeneratedTaskBranch(env) || (await readers.isConversationCheckout(env.id))) return null;
     if (retainsWorkspace(env.created_by_platform)) {
       return { disposition: 'retained', reason: 'workspace_retained' };
     }
@@ -141,7 +148,7 @@ export async function assessCompletedRunWorktree(
 export async function releaseCompletedRunWorktree(
   run: WorkflowRun,
   store: IIsolationStore,
-  readers: WorktreeOwnershipReaders
+  readers: RemovalReaders
 ): Promise<void> {
   const result = await reclaimOwnedWorktree(run, store, readers, async (env, repo) => {
     const liveTips = await listRemoteTips(repo);
@@ -163,7 +170,7 @@ export async function releaseCompletedRunWorktree(
 async function reclaimOwnedWorktree(
   run: WorkflowRun,
   store: IIsolationStore,
-  readers: WorktreeOwnershipReaders,
+  readers: RemovalReaders,
   prepareCheck?: PrepareCheck
 ): Promise<RunWorktreeRelease> {
   const proof = readOwnedWorktree(run.metadata);
@@ -290,7 +297,7 @@ async function pathExists(path: WorktreePath): Promise<boolean> {
 /** A run without a creation proof: nothing is removed, and a checkout it may have used is reported. */
 async function unprovenCheckoutRelease(
   run: WorkflowRun,
-  readers: WorktreeOwnershipReaders
+  readers: RemovalReaders
 ): Promise<RunWorktreeRelease> {
   if (isContainerRun(run)) return { warnings: [] };
   const codebase = run.codebase_id ? await readers.getCodebase(run.codebase_id) : null;
@@ -328,7 +335,7 @@ async function settleAbsentCheckout(
 export async function reclaimRunWorktree(
   run: WorkflowRun,
   store: IIsolationStore,
-  readers: WorktreeOwnershipReaders = { getCodebase: codebaseDb.getCodebase }
+  readers: RemovalReaders = { getCodebase: codebaseDb.getCodebase }
 ): Promise<RunWorktreeRelease> {
   try {
     return await reclaimOwnedWorktree(run, store, readers);

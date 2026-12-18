@@ -33,6 +33,8 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'archon-hold-'));
   process.env.ARCHON_HOME = join(root, 'home');
   process.env.ARCHON_USER_ID = 'operator';
+  // The install's own host is the one its trigger files name, never this machine's name.
+  process.env.ARCHON_TRIGGER_HOST = 'host';
   delete process.env.DATABASE_URL;
   resetDatabase();
 });
@@ -89,7 +91,7 @@ async function jsonLines(call: () => Promise<unknown>): Promise<unknown[]> {
 async function holdOp(
   host: WorkflowHost,
   name: Extract<OperatorOperationName, `hold${string}`>,
-  flags: Record<string, string>
+  flags: Record<string, string | true>
 ): Promise<{ status: number; json: unknown }> {
   let status = -1;
   const docs = await captured(async () => {
@@ -144,8 +146,8 @@ async function firedProject() {
 
 test('a fire under the hold is listed as held and starts exactly once after the withdrawal', async () => {
   const { host, project, config, triggerFile } = await firedProject();
-  // The withdrawal drains the host a trigger file on this install names, and not one named only
-  // by a config kept elsewhere.
+  // The withdrawal drains the hosts this install covers, and not one named only by a config
+  // kept elsewhere.
   const elsewhere = join(root, 'elsewhere.json');
   await writeFile(elsewhere, triggerFile('elsewhere', 'fired-elsewhere', 'other-host'));
   const dispatched: string[] = [];
@@ -154,7 +156,7 @@ test('a fire under the hold is listed as held and starts exactly once after the 
     return null;
   };
 
-  const set = await holdOp(host, 'holdSet', { as: 'operator' });
+  const set = await holdOp(host, 'holdSet', { install: true, as: 'operator' });
   expect(set.status).toBe(0);
   const hold = (set.json as { hold: { setBy: string; setAt: string } }).hold;
   expect(hold.setBy).toBe('operator');
@@ -196,16 +198,16 @@ test('a fire under the hold is listed as held and starts exactly once after the 
   expect(heldDrain).toEqual({ hostId: 'host', drained: true, holds: [hold] });
   expect(dispatched).toEqual([]);
 
-  // A host named only by ARCHON_TRIGGER_HOST is not one this install drains.
-  process.env.ARCHON_TRIGGER_HOST = 'other-host';
-  const withdrawn = await holdOp(host, 'holdWithdraw', {});
+  const withdrawn = await holdOp(host, 'holdWithdraw', { install: true });
   expect(withdrawn.status).toBe(0);
-  // Both starts wait once the hold is gone; the withdrawal drains only the host a trigger file here
-  // names, so it admits the first, exactly once.
+  // Both starts wait once the hold is gone; the withdrawal drains only this install's host, so
+  // it admits the first, exactly once.
   expect(withdrawn.json).toEqual({
     ok: true,
     withdrawn: 'hold',
     hold,
+    // Set as `operator`; this withdrawal declares no name, so it records `cli`.
+    setByOther: true,
     allows: [],
     stillHeld: [],
     waitingHosts: ['host', 'other-host'],
@@ -272,10 +274,12 @@ test('a project hold outlives the install withdrawal, which names it as what sti
   await registerFolder(host.records.codebases, project, 'archon');
   const hold = async (
     name: Parameters<typeof holdOp>[1],
-    flags: { project?: string; item?: string; reason?: string } = {}
+    flags: { project?: string; item?: string; install?: true; reason?: string } = {}
   ) => (await holdOp(host, name, flags)).json;
 
-  const install = (await hold('holdSet', { reason: 'update' })) as { hold: { id: string } };
+  const install = (await hold('holdSet', { install: true, reason: 'update' })) as {
+    hold: { id: string };
+  };
   const onProject = (await hold('holdSet', { project: 'archon' })) as {
     hold: { id: string; target: { scope: string; projectKey: string } };
   };
@@ -312,7 +316,7 @@ test('a project hold outlives the install withdrawal, which names it as what sti
     ],
   });
 
-  const withdrawn = await hold('holdWithdraw');
+  const withdrawn = await hold('holdWithdraw', { install: true });
   expect(withdrawn).toMatchObject({
     withdrawn: 'hold',
     hold: { id: install.hold.id },
@@ -420,13 +424,13 @@ test('an item hold set while a start is prepared refuses it at admission, under 
 test('a withdrawal whose start fails still withdraws, exits 0, and reports a failure, not a drain', async () => {
   const { host, config } = await firedProject();
   const noDispatch = async (): Promise<null> => null;
-  expect((await holdOp(host, 'holdSet', {})).status).toBe(0);
+  expect((await holdOp(host, 'holdSet', { install: true })).status).toBe(0);
   await jsonLines(() =>
     triggerCommand(host, 'fire', [], { binding: config }, { dispatch: noDispatch })
   );
 
   failNextHandOff(new Error('the executor did not start'));
-  const withdrawn = await holdOp(host, 'holdWithdraw', {});
+  const withdrawn = await holdOp(host, 'holdWithdraw', { install: true });
   expect(withdrawn.status).toBe(0);
   expect(withdrawn.json).toMatchObject({
     ok: true,
@@ -449,7 +453,13 @@ test('archon hold runs each operation from its argv', async () => {
     return { status, json: JSON.parse(stdout) as unknown };
   };
 
+  // The whole install is named, never the default of a missing --project.
   expect(await archon('set')).toMatchObject({
+    status: 1,
+    json: { ok: false, error: expect.stringContaining('install') },
+  });
+  expect((await createSqlWorkflowHost().deps.store.listHolds()).holds).toEqual([]);
+  expect(await archon('set', '--install')).toMatchObject({
     status: 0,
     json: { ok: true, hold: { target: { scope: 'install' } } },
   });
@@ -462,11 +472,11 @@ test('archon hold runs each operation from its argv', async () => {
     status: 0,
     json: { ok: true, holds: [{ id: 'install' }], allows: [{ target: { scope: 'project' } }] },
   });
-  expect(await archon('withdraw')).toMatchObject({
+  expect(await archon('withdraw', '--install')).toMatchObject({
     status: 0,
     json: { ok: true, withdrawn: 'hold' },
   });
-  expect(await archon('withdraw')).toMatchObject({
+  expect(await archon('withdraw', '--install')).toMatchObject({
     status: 2,
     json: { ok: false, refusal: { code: 'nothing_to_withdraw' } },
   });

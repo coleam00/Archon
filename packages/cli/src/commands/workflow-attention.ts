@@ -32,6 +32,7 @@ import {
 } from '@archon/workflows/attention-query';
 import { MetricsQueryError, resolveMetricsWindow } from '@archon/workflows/metrics';
 import { countWorkflowNotices, listWorkflowNotices } from '@archon/workflows/workflow-notice';
+import { claimHolderText } from '@archon/workflows/schemas/attention-claim';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import {
   describeHold,
@@ -423,9 +424,8 @@ function attentionCountRows(counts: AttentionQueueCounts): [AttentionCountEntry,
         entry,
         entry.answeredBy === null
           ? '(open, or answerer not recorded)'
-          : 'declared' in entry.answeredBy
-            ? `${entry.answeredBy.declared} (self-declared)`
-            : `user ${entry.answeredBy.userId}`,
+          : // A count groups answers by name, not by how the name was established.
+            claimHolderText(entry.answeredBy, null),
       ]);
   }
 }

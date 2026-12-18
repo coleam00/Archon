@@ -772,7 +772,12 @@ export function describeSqlStatusReadConformance(
         { name: 'conformance', default_cwd: '/conformance' },
         ''
       );
-      const byCli = { via: 'cli', by: { declared: 'triage-agent' }, fromRun: null };
+      const byCli = {
+        via: 'cli',
+        by: { declared: 'triage-agent' },
+        byProof: 'declared' as const,
+        fromRun: null,
+      };
       // Nothing has named the key: the ruling writes the item, which has no run.
       const before = Date.now();
       const text = 'leave the chat readers for a follow-up';
@@ -786,6 +791,7 @@ export function describeSqlStatusReadConformance(
         text: 'leave the chat readers for a follow-up',
         via: 'cli',
         by: { declared: 'triage-agent' },
+        byProof: 'declared',
         fromRun: null,
         withdrawn: null,
       });
@@ -799,6 +805,7 @@ export function describeSqlStatusReadConformance(
         text: 'do not accept an empty outcome',
         via: 'api',
         by: { userId: 'user-1' },
+        byProof: null,
         fromRun: { runId: 'run-1', nodePath: 'review' },
       });
 
@@ -806,6 +813,7 @@ export function describeSqlStatusReadConformance(
         rulingId: first.id,
         via: 'api',
         by: null,
+        byProof: null,
         fromRun: null,
       });
       expect(withdrawnFrom).toEqual(written.item);
@@ -830,6 +838,7 @@ export function describeSqlStatusReadConformance(
       expect(listed[0]).toMatchObject({ at: first.at });
       expect(second).toMatchObject({
         by: { userId: 'user-1' },
+        byProof: null,
         fromRun: { runId: 'run-1', nodePath: 'review' },
       });
 
@@ -855,7 +864,7 @@ export function describeSqlStatusReadConformance(
         { name: 'conformance', default_cwd: '/conformance' },
         ''
       );
-      const act = { via: 'cli', by: null, fromRun: null } as const;
+      const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
       const rule = async (text: string) =>
         (await store.recordItemRuling({ projectKey, key: 'tie', text, ...act })).ruling;
       const first = await rule('one');

@@ -204,8 +204,8 @@ export async function admitRunExecution(
 
   // Capability gate: hard-fail before any container restart or AI cost if the workflow
   // declares `requires: [github]` and the acting CLI user hasn't connected. No-op on solo
-  // PAT installs. Mirrors the orchestrator gate (dispatchOrchestratorWorkflow) so CLI,
-  // REST (via orchestrator), and chat dispatch enforce `requires: [github]` identically.
+  // PAT installs. Mirrors the start drain's gate (`assertBindingRequirements`), so a resume
+  // and a start enforce `requires: [github]` identically.
   await assertCliWorkflowRequirementsMet(host, workflow, cliUser);
 
   return { ...selection, continuationRun, cliUser };

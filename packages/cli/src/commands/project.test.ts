@@ -20,7 +20,10 @@ import { registerBuiltinProviders } from '@archon/providers/in-process';
 import * as projectDelete from '@archon/core/operations/project-delete';
 import { PROJECT_REMOVAL_REFUSAL_CASES } from '@archon/core/test/project-removal-refusals';
 import { captureCli } from '../test-support/command';
-import { projectCommand, projectConfigCommand, projectListCommand } from './project';
+import { projectCommand, projectConfigCommand } from './project';
+import { PROJECT_OPERATION_TEXT } from './project-operation-text';
+
+const NO_STORE = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
 
 function codebase(overrides: Partial<Codebase> & Pick<Codebase, 'id' | 'name' | 'kind'>): Codebase {
   return {
@@ -40,17 +43,29 @@ const ROWS = [
   codebase({ id: 'cb-folder', name: 'notes', kind: 'folder' }),
 ];
 
-describe('projectListCommand', () => {
-  let logs: string[];
-  let stdout: string[];
-  let logSpy: ReturnType<typeof spyOn>;
-  let stdoutSpy: ReturnType<typeof spyOn>;
+describe('archon project list', () => {
+  it('prints one line per project, or says none are registered', async () => {
+    const rows = ROWS.map(row => ({
+      id: row.id,
+      name: row.name,
+      kind: row.kind,
+      key: projectKeyForCodebase(row, row.default_cwd),
+      path: row.default_cwd,
+      baseBranch: null,
+    }));
+    const text = await PROJECT_OPERATION_TEXT.projectList.text({ projects: rows }, NO_STORE);
+    const lines = text.split('\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toBe(`cb-repo\trepo\tacme/widget\t${rows[0]?.key}\t/repos/cb-repo`);
+    expect(lines[2]).toStartWith('cb-folder\tfolder\tnotes\t');
+    expect(await PROJECT_OPERATION_TEXT.projectList.text({ projects: [] }, NO_STORE)).toBe(
+      'No projects registered.'
+    );
+  });
 
-  beforeEach(() => {
-    logs = [];
-    stdout = [];
-    logSpy = spyOn(console, 'log').mockImplementation((line: string) => logs.push(line));
-    stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(((
+  it('refuses an unknown subcommand or a config without a project before opening the store', async () => {
+    const stdout: string[] = [];
+    const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(((
       chunk: string,
       callback?: () => void
     ) => {
@@ -58,52 +73,17 @@ describe('projectListCommand', () => {
       callback?.();
       return true;
     }) as typeof process.stdout.write);
-  });
-
-  afterEach(() => {
-    logSpy.mockRestore();
-    stdoutSpy.mockRestore();
-  });
-
-  it('emits each row with its project key', async () => {
-    expect(await projectListCommand({ listCodebases: async () => ROWS }, { json: true })).toBe(0);
-
-    const { projects } = JSON.parse(stdout.join('')) as { projects: Record<string, unknown>[] };
-    expect(projects).toEqual(
-      ROWS.map(row => ({
-        ...JSON.parse(JSON.stringify(row)),
-        key: projectKeyForCodebase(row, row.default_cwd),
-      }))
-    );
-  });
-
-  it('shows a project address without its credential', async () => {
-    const repository_url = 'https://user:synthetic-secret@git.example/acme/app';
-    const row = codebase({ id: 'cb', name: 'acme/app', kind: 'repo', repository_url });
-    await projectListCommand({ listCodebases: async () => [row] }, { json: true });
-    const { projects } = JSON.parse(stdout.join('')) as { projects: Codebase[] };
-    expect(projects[0]?.repository_url).toBe('https://***@git.example/acme/app');
-  });
-
-  it('prints one line per project, or says none are registered', async () => {
-    await projectListCommand({ listCodebases: async () => ROWS }, {});
-    expect(logs).toHaveLength(3);
-    expect(logs[1]).toContain('cb-repo\trepo\tacme/widget');
-    expect(logs[2]).toContain('cb-folder\tfolder\tnotes');
-
-    logs = [];
-    await projectListCommand({ listCodebases: async () => [] }, {});
-    expect(logs).toEqual(['No projects registered.']);
-  });
-
-  it('refuses an unknown subcommand or a config without a project before opening the store', async () => {
-    for (const args of [['show'], ['config'], ['config', 'a', 'b']]) {
-      stdout = [];
-      expect(await projectCommand(args, { json: true })).toBe(1);
-      expect(JSON.parse(stdout.join(''))).toEqual({
-        ok: false,
-        error: 'Usage: archon project list|config <id|name> [--json]',
-      });
+    try {
+      for (const args of [['show'], ['config'], ['config', 'a', 'b']]) {
+        stdout.length = 0;
+        expect(await projectCommand(args, { json: true })).toBe(1);
+        expect(JSON.parse(stdout.join(''))).toEqual({
+          ok: false,
+          error: 'Usage: archon project config <id|name> [--json]',
+        });
+      }
+    } finally {
+      stdoutSpy.mockRestore();
     }
   });
 });
@@ -263,8 +243,8 @@ describe('archon project add, rename, set and remove through the CLI', () => {
       expect(added.status, JSON.stringify(added.body)).toBe(0);
       const id = (added.body as { project: Codebase }).project.id;
       const stored = async () =>
-        ((await cli('project', 'list')).body as { projects: Codebase[] }).projects[0]
-          ?.default_branch;
+        ((await cli('project', 'list')).body as { projects: { baseBranch: string | null }[] })
+          .projects[0]?.baseBranch;
 
       const set = await cli('project', 'set', '--project', id, '--base-branch', 'release');
       expect(set).toEqual({
@@ -276,7 +256,28 @@ describe('archon project add, rename, set and remove through the CLI', () => {
       const missing = await cli('project', 'set', '--project', id, '--base-branch', 'gone');
       expect(missing.status).toBe(2);
       expect(missing.body).toMatchObject({ ok: false, refusal: { code: 'base_branch_not_found' } });
+      // The fix is the setting the operator used, not a config file they never touched.
+      const setFix = (missing.body as { refusal: { message: string } }).refusal.message;
+      expect(setFix).toContain('--clear-base-branch');
+      expect(setFix).not.toContain('config.yaml');
       expect(await stored()).toBe('release');
+
+      const refusedAdd = await cli(
+        'project',
+        'add',
+        '--path',
+        repoWithRemote(),
+        '--base-branch',
+        'gone'
+      );
+      expect(refusedAdd.status).toBe(2);
+      expect(refusedAdd.body).toMatchObject({
+        ok: false,
+        refusal: { code: 'base_branch_not_found' },
+      });
+      const addFix = (refusedAdd.body as { refusal: { message: string } }).refusal.message;
+      expect(addFix).toContain('--base-branch');
+      expect(addFix).not.toContain('config.yaml');
 
       const cleared = await cli('project', 'set', '--project', id, '--clear-base-branch');
       expect(cleared.status, JSON.stringify(cleared.body)).toBe(0);
@@ -291,6 +292,11 @@ describe('archon project add, rename, set and remove through the CLI', () => {
     const added = await cli('project', 'add', '--path', dir, '--folder');
     expect(added.status, JSON.stringify(added.body)).toBe(0);
     const id = (added.body as { project: Codebase }).project.id;
+    // The list shows the row the add returned: one shape, with the key holds and attention take.
+    expect((await cli('project', 'list')).body).toEqual({
+      ok: true,
+      projects: [(added.body as { project: unknown }).project],
+    });
 
     // The flag reaches deleteProject as `force`; a refusal exits 2 with its code.
     const remove = spyOn(projectDelete, 'deleteProject').mockRejectedValueOnce(
@@ -313,7 +319,7 @@ describe('archon project add, rename, set and remove through the CLI', () => {
     } finally {
       remove.mockRestore();
     }
-    expect((await cli('project', 'list')).body).toEqual({ projects: [] });
+    expect((await cli('project', 'list')).body).toEqual({ ok: true, projects: [] });
   });
 
   it('resolves a relative --path, including ., against the working directory', async () => {

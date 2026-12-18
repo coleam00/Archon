@@ -231,7 +231,7 @@ describe('a start refused before launch', () => {
       receipt?.receipt_id ?? 'a receipt'
     );
     const asked = await attention();
-    expect(asked.map(item => item.kind)).toEqual(['attention']);
+    expect(asked.map(item => item.kind)).toEqual(['ask']);
 
     await cli(route.answer, ['workflow', 'answer', '--ref', asked[0]?.ref ?? '', '--recommended']);
     expect(await attention()).toEqual([

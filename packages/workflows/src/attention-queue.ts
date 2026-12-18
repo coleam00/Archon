@@ -62,7 +62,7 @@ import type { AttentionQueueItem } from './attention-queue-item';
 /** An item a run holds. */
 export type RunAttentionQueueItem = Exclude<
   AttentionQueueItem,
-  { kind: Exclude<AttentionQueueItemWithoutRun['kind'], 'attention'> }
+  { kind: Exclude<AttentionQueueItemWithoutRun['kind'], 'ask'> }
 > & {
   run: object;
 };
@@ -83,14 +83,14 @@ export function itemOccurrence(item: AttentionQueueItem): string | null {
 export function leftByRun(
   item: AttentionQueueItem
 ): { runId: string; workflow: string } | undefined {
-  if (item.kind === 'attention') return item.askedIn;
+  if (item.kind === 'ask') return item.askedIn;
   if (item.kind === 'stopped')
     return { runId: item.stoppedIn.runId, workflow: item.stoppedIn.workflow };
   if (item.kind === 'run_failed') return item.failedIn;
   return item.kind === 'overdue_wait' ? item.waitingIn : undefined;
 }
 /** An ask a completed run left: a question no run holds. */
-export type AskQueueItem = Extract<AttentionQueueItem, { kind: 'attention' }> & {
+export type AskQueueItem = Extract<AttentionQueueItem, { kind: 'ask' }> & {
   run?: undefined;
 };
 /** An item no run holds. */
@@ -106,9 +106,12 @@ export type AttentionQueueItemWithoutRun =
           | 'refused_start'
           | 'preparation_lost'
           | 'unreadable_start'
+          | 'undrained_start'
+          | 'drain_failed'
           | 'usage_limited_start'
           | 'no_waker'
-          | 'unread_trigger_files';
+          | 'unread_trigger_files'
+          | 'container_leaked';
       }
     >;
 /** An overdue wait's queue item. */
@@ -121,8 +124,14 @@ export type RunFailedQueueItem = Extract<AttentionQueueItem, { kind: 'run_failed
 export type RefusedStartQueueItem = Extract<AttentionQueueItem, { kind: 'refused_start' }>;
 /** A lost binding preparation's queue item. */
 export type PreparationLostQueueItem = Extract<AttentionQueueItem, { kind: 'preparation_lost' }>;
+/** A leaked managed container's queue item. */
+export type ContainerLeakedQueueItem = Extract<AttentionQueueItem, { kind: 'container_leaked' }>;
 /** An unreadable queued request's queue item. */
 export type UnreadableStartQueueItem = Extract<AttentionQueueItem, { kind: 'unreadable_start' }>;
+/** The queue item of a queued request on a host this install does not drain. */
+export type UndrainedStartQueueItem = Extract<AttentionQueueItem, { kind: 'undrained_start' }>;
+/** The queue item of a host whose last drain failed while starts wait on it. */
+export type DrainFailedQueueItem = Extract<AttentionQueueItem, { kind: 'drain_failed' }>;
 
 /** What the queue reads: the store, and the host's record of each checkout's branch. */
 export interface AttentionQueueSource {
@@ -136,6 +145,7 @@ export interface AttentionQueueSource {
     | 'getItemPriority'
     | 'listEventsForRuns'
     | 'listAttentionClaims'
+    | 'subscribeAttention'
   >;
   /** The branch of a run's checkout; null when the host has no record of one. */
   branchOf(run: WorkflowRun): Promise<string | null>;
@@ -181,7 +191,7 @@ function withClaim<T extends AttentionRead<AttentionQueueItem>>(
   claims: ReadonlyMap<string, AttentionClaim>,
   item: T
 ): T {
-  if (isAttentionDegraded(item) || item.kind !== 'attention') return item;
+  if (isAttentionDegraded(item) || item.kind !== 'ask') return item;
   const claim = claims.get(item.ref);
   return claim === undefined ? item : { ...item, claim };
 }

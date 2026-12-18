@@ -7,6 +7,8 @@
  * helpers are spelled for the CLI: the CLI prints them under the item's heading, and the server
  * serves them so the Web UI shows the same text and the same next step.
  */
+import { oneLine } from './one-line';
+import { containerLeakedLines } from './container-leaked-item';
 import { formatAge } from '@archon/paths/duration';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
 import { limitCredentialLabel } from './attention-queue-item';
@@ -39,7 +41,7 @@ import {
   type RunAttentionInput,
   type RunAttentionUnreadableReason,
 } from './schemas/run-attention';
-import type { StoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
+import type { StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from './shell-word';
 import { recoverPreparationCommand, retryCommand, withdrawCommand } from './trigger-commands';
@@ -56,7 +58,9 @@ const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURF
  * at the attention list, where each sub-run is its own item, and not at `attention` on the
  * parent: that read walks the whole tree, which a 500-item fan-out exceeds. The list is scoped to
  * the project it is run from, and this text is read from anywhere (`get` takes a full run id
- * from any directory), so it names `--all` too. It names no stored field: a parent an older
+ * from any directory), so it names `--project` too: sub-runs are in their parent's project.
+ * Not `--all`, which a chat with a project selected refuses, while it accepts `--project`
+ * naming that project. It names no stored field: a parent an older
  * build paused keeps its children elsewhere. Spelled for the CLI
  * on every surface: `attention` is a CLI verb (and an HTTP route), with no chat command.
  */
@@ -73,14 +77,15 @@ export function childBlockLines(block: {
     : [
         `Waiting on ${String(block.childRunIds.length)} sub-runs at '${block.nodeId}'; this run continues by itself when they finish.`,
         `Each that needs someone, or whose process stopped, is its own attention item, listed as a sub-run of this run: ` +
-          `\`${command('attention')}\` in its project, or \`${command('attention --all')}\` from anywhere`,
+          `\`${command('attention')}\` in its project, or \`${command('attention --project <project>')}\` from anywhere`,
       ];
 }
 
 /** Text on one line, so one fact stays one line of the block. */
-const oneLine = (text: string): string => text.split(/\s+/u).join(' ').trim();
 
-type Ask = Extract<AttentionQueueItem, { kind: 'attention' }>;
+type Ask = Extract<AttentionQueueItem, { kind: 'ask' }>;
+/** The queue item of one kind. */
+type ItemOf<Kind extends AttentionQueueItem['kind']> = Extract<AttentionQueueItem, { kind: Kind }>;
 
 /** What an ask recommends and offers. */
 function offerLines(ask: Ask): string[] {
@@ -150,6 +155,7 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
   file_setting_missing: 'a pack file setting it reads names no file',
   workflow_unknown: 'its workflow is not in the project or does not load',
   inputs_missing: 'a required input has no value',
+  item_missing: 'it was started without an item',
   container_unavailable: 'it runs in a container, which this host cannot run',
   run_as_user_failed: "the binding's run-as user could not be found or read",
   run_configuration_failed: "the item's or the binding's run configuration could not be read",
@@ -162,11 +168,11 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
  * What starts refused before launch say, wherever they show: the causing stage's own output,
  * `workflow get`, the item read and attention. Each names its receipt for `trigger inspect`.
  */
-export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] {
+export function refusedStartLines(refused: readonly StoredStoppedRefusal[]): string[] {
   return refused.flatMap(start => [
     `the start of ${start.workflow} (binding ${start.bindingId}) was refused before launch at ${start.refusedAt}: ${refusalReasonText(start)}`,
     ...refusalFixLines(start),
-    // Every stopped refusal recorded its start unless it was made while mapping its inputs.
+    // Only a refusal made while mapping inputs recorded no start; an unknown reason did.
     ...(refusalRecordsStart(start.reason) ? [retryLine(start.receiptId, start.bindingId)] : []),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
@@ -336,14 +342,6 @@ function stopCauseLines(item: StoppedItem): string[] {
   ];
 }
 
-/** ` --cwd <checkout>` for a command on the item's project, or nothing when it has none. */
-const checkoutFlag = (item: StoppedItem): string =>
-  item.checkout === null ? '' : ` --cwd ${shellWord(item.checkout)}`;
-
-/** Where a command on the item runs from, when it names no checkout. */
-const fromProject = (item: StoppedItem): string =>
-  item.checkout === null ? ", from the item's project" : '';
-
 /**
  * The command that ends an item, naming its project and key, so it works from any directory
  * and ends no other project's item of the same key. Every surface that offers the end takes it
@@ -356,7 +354,7 @@ export function endItemCommand(item: { projectKey: string; key: string }): strin
 /**
  * What a stopped item says: the stage, the outcome it ended in and its summary, and the
  * commands that read the item and move it, each working from any directory: the item is
- * read through its run, and a start or an end names the project's checkout. A new step or
+ * read through its run, and a start or an end names the item's project. A new step or
  * the item's end closes it; a run of a workflow that observes the item does not, and its end
  * may have started one.
  */
@@ -377,10 +375,10 @@ function stoppedLines(item: StoppedItem): string[] {
   // would have passed.
   const next = item.limit?.workflow;
   const start = command(
-    `run --workflow ${next === undefined ? '<workflow>' : shellWord(next)} --project <project> --item ${shellWord(item.item.key)}${checkoutFlag(item)}`
+    `run --workflow ${next === undefined ? '<workflow>' : shellWord(next)} --project <project> --item ${shellWord(item.item.key)}`
   );
   lines.push(
-    `run a step on it, which closes this (a workflow that observes the item does not): ${start}${fromProject(item)}`,
+    `run a step on it, which closes this (a workflow that observes the item does not): ${start}`,
     `or end the item, which closes this: ${endItemCommand(item.item)}`
   );
   return lines;
@@ -624,13 +622,19 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return preparationLostLines(item);
     case 'unreadable_start':
       return unreadableStartLines(item);
+    case 'undrained_start':
+      return undrainedStartLines(item);
+    case 'drain_failed':
+      return drainFailedLines(item);
     case 'usage_limited_start':
       return usageLimitedStartLines(item);
     case 'no_waker':
       return noWakerLines(item);
     case 'unread_trigger_files':
       return unreadTriggerFilesLines(item);
-    case 'attention':
+    case 'container_leaked':
+      return containerLeakedLines(item);
+    case 'ask':
       return refItemLines(item);
   }
 }
@@ -719,20 +723,18 @@ export function bindingRefusalText(
     : checkoutHeldText(refusal.checkoutHeld);
 }
 
-/** A stored refusal code as text. A code a newer binary wrote is shown as it is. */
+/** A stored refusal code as text; a code this binary does not know says so and quotes it. */
 function refusalText(reason: string): string {
   return Object.hasOwn(REFUSAL_REASONS, reason)
     ? REFUSAL_REASONS[reason as BindingRefusalReason]
-    : reason;
+    : `a reason this version of Archon does not know ('${reason}')`;
 }
 
 /**
  * A binding start whose preparer is gone: what it was for, and the recovery that returns it
  * to pending so the next drain of its host prepares it again.
  */
-function preparationLostLines(
-  item: Extract<AttentionQueueItem, { kind: 'preparation_lost' }>
-): string[] {
+function preparationLostLines(item: ItemOf<'preparation_lost'>): string[] {
   const { receiptId, bindingId, hostId, workflow, itemKey, ownerId } = item.start;
   const on = itemKey === null ? '' : ` on item ${itemKey}`;
   return [
@@ -745,24 +747,43 @@ function preparationLostLines(
 
 /**
  * A queued request whose launch does not read: what it holds behind it, and the withdrawal
- * that frees them.
+ * that frees them. Carrying its host's failed drain, it names that cause and the drain after.
  */
-function unreadableStartLines(
-  item: Extract<AttentionQueueItem, { kind: 'unreadable_start' }>
-): string[] {
+function unreadableStartLines(item: ItemOf<'unreadable_start'>): string[] {
   const { requestId, resource, hostId, behind } = item.start;
+  const failed = item.drainFailed;
   return [
     behind === 0
       ? `a start queued on ${resource} (host ${hostId}) cannot be read; nothing is queued behind it yet`
       : `a start queued on ${resource} (host ${hostId}) cannot be read, so ${behind === 1 ? 'the start queued behind it waits' : `the ${String(behind)} starts queued behind it wait`}`,
-    `withdraw it: ${withdrawCommand(requestId)}`,
+    ...(failed
+      ? [`the drain of host ${hostId} has failed since ${failed.failedAt}: ${failed.cause}`]
+      : []),
+    `withdraw it: ${withdrawCommand(requestId)}${failed ? `, then drain it again: archon trigger drain --host ${hostId}` : ''}`,
+  ];
+}
+
+/** A queued start on a host this install does not drain: the drain that admits it, or its withdrawal. */
+function undrainedStartLines(item: ItemOf<'undrained_start'>): string[] {
+  const { requestId, resource, hostId, blockerRunId } = item.start;
+  const behind = blockerRunId === null ? '' : `; it was queued behind run ${blockerRunId}`;
+  return [
+    `a start queued on ${resource} waits on host ${hostId}, which this install does not drain${behind}`,
+    `admit it: archon trigger drain --host ${hostId}; or withdraw it: ${withdrawCommand(requestId)}`,
+  ];
+}
+
+/** A host whose last drain failed: since when, why (and what fixes it), what waits, and the drain to run after. */
+function drainFailedLines({ host, starts, drainWith }: ItemOf<'drain_failed'>): string[] {
+  const waits = starts.length === 1 ? '1 start waits' : `${String(starts.length)} starts wait`;
+  return [
+    `the drain of host ${host.hostId} has failed since ${host.failedAt}: ${host.cause}`,
+    `${waits} on it for the next drain or wake pass; once what the cause names is fixed, drain it again: ${drainWith}`,
   ];
 }
 
 /** A queued start a usage limit holds: the limit, its credential, its reset and the waiting run. */
-function usageLimitedStartLines(
-  item: Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>
-): string[] {
+function usageLimitedStartLines(item: ItemOf<'usage_limited_start'>): string[] {
   const { requestId, resource, hostId, workflow } = item.start;
   const { credential, switchWith: to } = item;
   const on = credential === undefined ? '' : ` on ${limitCredentialLabel(credential)}`;

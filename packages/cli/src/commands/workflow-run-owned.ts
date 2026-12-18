@@ -151,7 +151,10 @@ export async function executeResumedRun(
         notifyResumeAccepted,
       });
     } catch (error) {
-      const superseded = supersedingRefusal(error, resumingOwnWait);
+      // Only the loop's own continuation can lose its run quietly; a first attempt's refusal
+      // reaches the launcher's receipt through `continueResumedRun`.
+      const superseded =
+        resumingOwnWait === undefined ? undefined : supersedingRefusal(error, resumingOwnWait);
       if (superseded) {
         reportSupersededResume(attempt, superseded);
         return;
@@ -170,7 +173,7 @@ function reportSupersededResume(attempt: WaitResumeAttempt, refusal: ResumeRefus
     { runId: attempt.options.continuationRun?.id, workflowName: attempt.workflowName },
     'cli.wait_continuation_superseded'
   );
-  // Without this line an answer that lost the claim to `archon serve` reads as a
-  // resume that stopped mid-dispatch.
+  // Without this line a wait continuation that lost its run to another process (often
+  // `archon serve`) reads as a resume that stopped mid-dispatch.
   console.log(refusal.message);
 }

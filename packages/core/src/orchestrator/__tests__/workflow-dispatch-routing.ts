@@ -1,22 +1,16 @@
 import { unusedOperatorDeps } from '../../test/operator-deps';
-import { beforeEach, expect, test } from 'bun:test';
+import { beforeEach } from 'bun:test';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import {
   makeCodebase,
   makeDispatchConversation,
   makePlatform,
   makeResumableRun,
-  mockCloseRunLiveOwner,
-  mockLaunchRun,
-  mockExecuteWorkflow,
-  mockFailPreparedRun,
   mockListResumableRunsByParentConversation,
   mockDiscoverWorkflowsWithConfig,
   mockGetCodebase,
   mockGetOrCreateConversation,
   mockHandleCommand,
-  mockStartRunLiveOwner,
-  mockValidateAndResolveIsolation,
   operator,
   resetDispatchMocks,
 } from '../../test/orchestrator-agent-harness';
@@ -32,9 +26,6 @@ export function setupRoutingTests() {
       args?: string;
       /** Declared `inputs:` on the resolved workflow (#2554). */
       inputs?: Record<string, { required?: boolean; default?: string }>;
-      worktreeEnabled?: boolean;
-      /** The model of the workflow's one agent node. */
-      model?: string;
     } = {}
   ) {
     return {
@@ -45,10 +36,6 @@ export function setupRoutingTests() {
         definition: makeTestResolvedWorkflow({
           name: 'test-workflow',
           ...(options.inputs ? { inputs: options.inputs } : {}),
-          ...(options.worktreeEnabled === undefined
-            ? {}
-            : { worktree: { enabled: options.worktreeEnabled } }),
-          ...(options.model ? { nodes: [{ id: 'ask', prompt: 'hi', model: options.model }] } : {}),
         }),
         args: options.args ?? 'test message',
         force: options.force,
@@ -67,7 +54,7 @@ export function setupRoutingTests() {
 
   /**
    * A `test-workflow` start carrying `inputs`, as the chat agent's `invoke_workflow` launch
-   * supplies them (a typed command carries none), from the conversation a thread start reads.
+   * supplies them (a typed command carries none), in the dispatch conversation.
    */
   async function dispatchWithInputs(
     platform: ReturnType<typeof makePlatform>,
@@ -81,7 +68,6 @@ export function setupRoutingTests() {
       makeDispatchConversation(),
       result.workflow,
       operator,
-      undefined,
       { inputs, operatorDeps }
     );
   }
@@ -131,53 +117,4 @@ export function setupRoutingTests() {
     dispatchRefusedResume,
     dispatchWithInputs,
   };
-}
-
-export function registerFreshStartTests(fixture: ReturnType<typeof setupRoutingTests>) {
-  test('a terminal status write failure during worktree preparation is not retried', async () => {
-    const { IsolationBlockedError } = await import('@archon/isolation');
-    mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
-    mockGetCodebase.mockResolvedValueOnce(makeCodebase());
-    mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
-    mockValidateAndResolveIsolation.mockRejectedValueOnce(
-      new IsolationBlockedError('setup failed', 'creation_failed')
-    );
-    mockFailPreparedRun.mockRejectedValueOnce(new Error('database write unavailable'));
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-    });
-    expect(mockFailPreparedRun).toHaveBeenCalledTimes(1);
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockCloseRunLiveOwner).toHaveBeenCalledTimes(1);
-  });
-
-  test("a chat start runs in the thread's conversation, under its own live owner", async () => {
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
-    mockGetCodebase.mockReturnValueOnce(
-      Promise.resolve(makeCodebase({ default_branch: 'develop' }))
-    );
-    mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-    });
-
-    expect(mockExecuteWorkflow).toHaveBeenCalled();
-    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
-    expect(mockStartRunLiveOwner).toHaveBeenCalledWith('prepared-run-id');
-    const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
-    const opts = callArgs[callArgs.length - 1] as {
-      baseBranch?: string;
-    };
-    expect(callArgs[6]).toMatchObject({
-      conversationId: 'conv-1-db',
-      parentConversationId: 'conv-1-db',
-    });
-    // The codebase's stored default branch rides along as the $BASE_BRANCH fallback.
-    expect(opts.baseBranch).toBe('develop');
-  });
 }

@@ -43,9 +43,9 @@ export function calculatePortOffset(path: string): number {
  * Binds and immediately closes rather than scanning a port list, so the answer
  * reflects what `Bun.serve` will actually be allowed to do — a port held by
  * another user, or blocked by a local policy, reads as unavailable here for the
- * same reason it would fail at startup. `hostname` mirrors the server's own
- * `process.env.HOST || '0.0.0.0'`, because availability is per-interface: a
- * process bound to 127.0.0.1 does not block 0.0.0.0 on every platform.
+ * same reason it would fail at startup. `hostname` is the address the server will
+ * bind, because availability is per-interface: a process bound to 127.0.0.1 does
+ * not block 0.0.0.0 on every platform.
  *
  * Exported for testing.
  */
@@ -74,9 +74,12 @@ export function isPortAvailable(port: number, hostname: string): Promise<boolean
  *   next free port in the range when that one is taken
  * - Otherwise: use default 3090 (matches the Vite proxy fallback in packages/web/vite.config.ts)
  *
+ * `hostname` is the address the server will bind; the caller resolves it, and the
+ * worktree probe checks availability there.
+ *
  * Note: Exits process with code 1 if a configured port is invalid (not 1-65535)
  */
-export async function getPort(): Promise<number> {
+export async function getPort(hostname: string): Promise<number> {
   const envPort = process.env.PORT ?? process.env[DEV_SERVER_PORT_ENV];
 
   if (envPort) {
@@ -92,7 +95,6 @@ export async function getPort(): Promise<number> {
   }
 
   const cwd = process.cwd();
-  const hostname = process.env.HOST || '0.0.0.0';
 
   if (await isWorktreePath(cwd)) {
     return resolveWorktreePort(calculatePortOffset(cwd), hostname, cwd);

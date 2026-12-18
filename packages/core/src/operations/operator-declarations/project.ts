@@ -2,12 +2,26 @@
 import { declareOperations } from '../operation-names';
 
 export const projectDeclarations = declareOperations({
+  projectList: {
+    resource: 'project',
+    action: 'list',
+    permission: 'anyone',
+    readOnly: true,
+    cli: { input: {} },
+    http: {
+      method: 'get',
+      summary:
+        'Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch',
+      failure: 'Failed to read the projects',
+    },
+  },
   projectAdd: {
     resource: 'project',
     action: 'add',
     // A project has no starter: registering, renaming, moving, changing or removing one reaches
     // every run in it.
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         url: {
@@ -48,6 +62,7 @@ export const projectDeclarations = declareOperations({
     resource: 'project',
     action: 'rename',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         project: {
@@ -74,6 +89,7 @@ export const projectDeclarations = declareOperations({
     resource: 'project',
     action: 'move',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         project: {
@@ -101,6 +117,7 @@ export const projectDeclarations = declareOperations({
     resource: 'project',
     action: 'set',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         project: {
@@ -131,6 +148,7 @@ export const projectDeclarations = declareOperations({
     resource: 'project',
     action: 'remove',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         project: {

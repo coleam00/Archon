@@ -318,7 +318,7 @@ export function registerWorkflowRunReadRoutes(
               ? null
               : {
                   questions: currentItem.questions.flatMap(question =>
-                    question.kind === 'attention' ? [{ message: question.message }] : []
+                    question.kind === 'ask' ? [{ message: question.message }] : []
                   ),
                   waits: currentItem.waits.map(wait => ({
                     event: wait.event,

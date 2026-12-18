@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, writeFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { skipFsyncInThisFile } from '@archon/workflows/file-store/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { startAdmittedResourceStart } from '@archon/core/workflows/resource-start-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -19,6 +20,7 @@ import type { z } from '@hono/zod-openapi';
 // each admitted start runs as its detached `trigger execute` owner would.
 
 const tempRoots = trackTempRoots();
+skipFsyncInThisFile();
 
 type FireConfig = z.infer<typeof triggerConfigSchema>;
 

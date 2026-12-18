@@ -58,7 +58,7 @@ steps by hand:
 1. Hold new work. Nothing new starts; running and paused runs carry on.
 
    ```bash
-   archon hold set
+   archon hold set --install
    ```
 
 2. Wait until no run is live. A `pending` run is live too: it was dispatched
@@ -75,6 +75,8 @@ steps by hand:
 3. If a [wake watcher](/reference/cli/#wake-timers) is installed, remove it. It
    is a second process running the old code, and it keeps continuing runs. On
    macOS removal stops it at once; elsewhere it stops itself within one poll.
+   Note its interval first: `status` prints "restarted within Ns", and
+   `status --json` reports it as `intervalSeconds`.
 
    ```bash
    archon workflow wake schedule status   # installed: true means you have one
@@ -99,13 +101,16 @@ steps by hand:
    The server reads the GitHub source plugin's config only when it starts, so
    do this before starting it.
 
-7. Start the server. If you removed a wake watcher, install it again, and check
-   that its status shows a successful pass:
+7. Start the server. If you removed a wake watcher, install it again with the
+   interval you noted in step 3, and check that its status shows a successful
+   pass:
 
    ```bash
-   archon workflow wake schedule install
+   archon workflow wake schedule install --interval <seconds>
    archon workflow wake schedule status
    ```
+
+   Without `--interval` the job gets the default (5 seconds, 60 on Windows).
 
 8. Check the install. `archon doctor` names each check that failed. A failure
    for a provider nothing on this install uses does not mean the update went
@@ -120,7 +125,7 @@ steps by hand:
 9. Withdraw the hold. Every start that waited under it begins now.
 
    ```bash
-   archon hold withdraw
+   archon hold withdraw --install
    ```
 
 10. Resume what stopped. Paused runs continue when they are answered or when
@@ -250,7 +255,7 @@ while:
   counts as gone;
 - the install hold is set: an `archon update`, another restore or you hold
   the install, and restore cannot tell whether that process still runs. If
-  none does, run `archon hold withdraw`;
+  none does, run `archon hold withdraw --install`;
 - any run is live or waiting on a hold in its own process. Wait for it to end;
   if its process is gone, settle it with `archon workflow abandon --run <id>`.
   Restore never marks a run;
@@ -278,7 +283,7 @@ moves the home's database and every entry a backup copies into
 entry the backup does not hold, such as a `workflows/` directory added after
 it was taken, is moved aside too, so the home's files are the backup's. To go
 back, move the entries from `replaced/` into the home. The replaced database
-still records the install hold restore set: run `archon hold withdraw` if you put
+still records the install hold restore set: run `archon hold withdraw --install` if you put
 it back. Delete `restores/` once you no longer need it. If restore stops in the
 middle of the swap, run it again: what was already replaced is in the first
 `replaced/` directory.
@@ -289,7 +294,7 @@ After a restore:
   ran it is gone. Restore lists these runs; settle each with
   `archon workflow abandon --run <id>`.
 - A backup `archon update` took records the install hold the update set.
-  Restore reports it and leaves it set; run `archon hold withdraw` when you are
+  Restore reports it and leaves it set; run `archon hold withdraw --install` when you are
   ready for runs to start.
 - A file the backup holds from outside the home, such as a GitHub App key
   file, goes back to its original path only when nothing is there. An inline
@@ -307,7 +312,8 @@ way:
   since the backup was taken, run `archon pack bindings --apply` again.
 - **Worktrees, clones, workspaces and logs**: runs recreate them when they
   need them.
-- **The wake job**: install it again with `archon workflow wake schedule install`.
+- **The wake job**: install it again with `archon workflow wake schedule install`, adding
+  `--interval <seconds>` when the old job had another interval than the default.
 
 Then check the install with `archon doctor` and `archon trigger check`.
 
@@ -596,7 +602,7 @@ archon update
   `archon workflow wake schedule status` says whether it has.
 - A step that fails before the withdrawal leaves the hold set and names what to do
   next. If the checkout did not move, fix the failure, withdraw the hold with
-  `archon hold withdraw` and run `archon update` again. If it already moved, run
+  `archon hold withdraw --install` and run `archon update` again. If it already moved, run
   what the report lists as left (the dependency install and the checks that did
   not pass) and withdraw the hold only once each passes. Restart a running
   `archon serve`, and any archon process you started yourself, afterward; the

@@ -160,7 +160,7 @@ export function ownerObservationHint(run: Run): string | null {
 export function operatorPauseHint(run: Run): string | null {
   const pause = run.operatorPause;
   if (pause == null) return null;
-  const { by, via, at } = pause.requested;
+  const { by, byProof, via, at } = pause.requested;
   // The generated type loses the answerer union to `unknown`; it is `{ declared }`,
   // `{ userId }` or null.
   const name =
@@ -171,7 +171,9 @@ export function operatorPauseHint(run: Run): string | null {
           ? by.userId
           : null
       : null;
-  const who = typeof name === 'string' ? `${name} via ${via}` : via;
+  // How the name was established: an operator token, or declared and unchecked.
+  const proof = byProof == null ? '' : ` (${byProof})`;
+  const who = typeof name === 'string' ? `${name}${proof} via ${via}` : via;
   if (pause.state === 'requested')
     return `Pause requested by ${who} at ${formatDateTime(at)}; the run pauses when its running nodes finish.`;
   return `Paused by ${who} at ${formatDateTime(pause.pausedAt ?? at)}. Resume: archon workflow resume --run ${run.id}`;

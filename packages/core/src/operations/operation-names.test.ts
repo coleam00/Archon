@@ -15,6 +15,7 @@ test('the name, route, type names and default command follow from the resource a
       resource: 'run',
       action: 'cancel',
       permission: 'runStarter',
+      readOnly: false,
       cli: { command: ['workflow', 'cancel'], input: {} },
       http,
     },
@@ -22,6 +23,7 @@ test('the name, route, type names and default command follow from the resource a
       resource: 'isolation',
       action: 'cleanupStale',
       permission: 'admin',
+      readOnly: false,
       cli: { input: {} },
       http,
     },
@@ -49,6 +51,7 @@ test('a declaration states no derived name, and is keyed by its own', () => {
     resource: 'test',
     action: 'echo',
     permission: 'anyone',
+    readOnly: false,
     cli: { input: {} },
   } as const;
   // The same declaration, stating nothing derived, compiles.
@@ -87,7 +90,7 @@ test('a declaration states no derived name, and is keyed by its own', () => {
 });
 
 test('families join into one table in argument order, and no two declare the same name', () => {
-  const declared = { permission: 'anyone', cli: { input: {} }, http } as const;
+  const declared = { permission: 'anyone', readOnly: false, cli: { input: {} }, http } as const;
   const echo = declareOperations({ testEcho: { ...declared, resource: 'test', action: 'echo' } });
   const run = declareOperations({
     runEcho: { ...declared, resource: 'run', action: 'echo' },
@@ -112,4 +115,13 @@ test('a refusal set is named for the one operation that uses it, or for the reso
         : entries.map(entry => `${pascal(entry.resource)}Refusal`);
     expect(allowed).toContain(set);
   }
+});
+
+test('every operation served by GET is a read', () => {
+  // `readOnly` is declared, not derived from the method: a read may need POST for its body
+  // (`attentionFeed`), but nothing served by GET may change the install.
+  const writesByGet = Object.values(operatorOperations)
+    .filter(operation => operation.http.method === 'get' && !operation.readOnly)
+    .map(operation => operation.name);
+  expect(writesByGet).toEqual([]);
 });

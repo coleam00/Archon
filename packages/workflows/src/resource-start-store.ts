@@ -185,8 +185,10 @@ export type { HeldStart } from './schemas/hold';
 /**
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
  * caused it (a fire, a schedule, a webhook or a label made it), or a run did (`causedBy`): on
- * another item, or on this one when its stop no longer shows it or the binding cannot start. Its `codebase` is the project its checkout is registered as, and `item` the
- * item its key names there once that exists.
+ * another item, or on this one when its stop no longer shows it or the binding cannot start.
+ * Its `codebase` is the project its checkout is registered as or, when that no longer resolves
+ * or was never recorded, the project of the run that caused it; `item` is the item its key
+ * names there once that exists.
  */
 export interface RefusedStart {
   receiptId: string;
@@ -250,6 +252,25 @@ export interface UnreadableQueuedStart {
   queuedAt: string;
   /** How many requests are queued behind it on its resource and host. */
   behind: number;
+}
+
+/** A queued request on a host outside the set a reader drains (`listQueuedStartsOffHosts`). */
+export interface OffHostQueuedStart {
+  requestId: string;
+  resource: string;
+  hostId: string;
+  itemId: string | null;
+  /** Null in a store that records no time a request was queued. */
+  queuedAt: string | null;
+  /** The run it was queued behind, when a run held it; null when a request did. */
+  blockerRunId: string | null;
+}
+
+/** A host whose latest drain failed (`recordHostDrain`): why, and since when it fails. */
+export interface FailedHostDrain {
+  hostId: string;
+  cause: string;
+  failedAt: string;
 }
 
 /**
@@ -583,10 +604,10 @@ export interface IResourceStartStore extends IHandOffStore {
   /** Every binding a process is preparing now. A store that records no preparer returns none. */
   listPreparingStarts(): Promise<PreparingStart[]>;
   /**
-   * The refused starts listed on their own item (`RefusedStart`) that no step answered: neither
-   * the same binding nor a run other than a sibling start of the same end has started on the
-   * item since. One a run on its own item caused is that run's stop while the run is the item's
-   * newest step, unless the binding itself cannot start. A store without items has none.
+   * The refused starts listed on their own item (`RefusedStart`) that still stop it, as the SQL
+   * store's `refusalStanding` decides. One a run on its own item caused is that run's stop
+   * while the run is the item's newest step, unless the binding itself cannot start. A store
+   * without items has none.
    */
   listRefusedStarts(): Promise<RefusedStart[]>;
   /**
@@ -695,6 +716,18 @@ export interface IResourceStartStore extends IHandOffStore {
    * it is withdrawn. A store that parses every request when it reads it has none.
    */
   listUnreadableQueuedStarts(): Promise<UnreadableQueuedStart[]>;
+  /**
+   * The queued requests on a host not in `hostIds`, in queue order: only a drain of its own
+   * host admits each. A store with no queue has none.
+   */
+  listQueuedStartsOffHosts(hostIds: readonly string[]): Promise<OffHostQueuedStart[]>;
+  /**
+   * Record how host `hostId`'s latest drain ended: `failure`, or null for a success, which
+   * clears a recorded failure and otherwise writes nothing. A repeated failure keeps its time.
+   */
+  recordHostDrain(input: { hostId: string; failure: { cause: string } | null }): Promise<void>;
+  /** Every host whose latest recorded drain failed, in no particular order. */
+  listFailedHostDrains(): Promise<FailedHostDrain[]>;
   claimStartBindingPreparation(input: {
     receiptId: string;
     bindingId: string;

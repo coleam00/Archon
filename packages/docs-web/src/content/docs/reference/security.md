@@ -29,7 +29,7 @@ docker compose exec -u appuser app bun run cli user role <id> admin
 
 Upgrading preserves existing roles, which defaulted to `admin`. The database default remains `admin` so older binaries can still insert users without a role. To prepare an existing multi-user install, keep intended admins and deliberately demote other users with `archon user role <id> member`.
 
-Only a run's starter or an admin can act on it; see [Who can act on a run](#who-can-act-on-a-run). Existing multi-user installs remain unprotected until the operator demotes users who should not be admins. The CLI is the local operator with direct database access and can change roles even when no admins remain.
+Only a run's starter or an admin can act on it; see [Who can act on a run](#who-can-act-on-a-run). Existing multi-user installs remain unprotected until the operator demotes users who should not be admins. The CLI is the local operator with direct database access and can change roles even when no admins remain, except when a user's chat assistant runs it; see [The chat assistant's shell](#the-chat-assistants-shell).
 
 ## Permission Model
 
@@ -45,7 +45,7 @@ Archon runs the Claude Code SDK in `bypassPermissions` mode. This means the AI a
 - There is no per-action confirmation step.
 
 **Mitigations:**
-- Each conversation runs in a git worktree by default, a checkout separate from the repository's main checkout. Runs that reuse a worktree, such as two runs on the same named branch, share its files. A worktree is not a security or network boundary: commands still run on the host, with its network and environment.
+- A repository project's conversation runs in a git worktree by default, a checkout separate from the repository's main checkout. Runs that reuse a worktree, such as two runs on the same named branch, share its files. A folder project runs in place, in its own directory, with no worktree; its opt-in isolation is a [container run](/reference/configuration/#container-isolation-folder-projects). A worktree is not a security or network boundary: commands still run on the host, with its network and environment.
 - Workflows support per-node tool restrictions (see below) to constrain what the AI can do at each step.
 - The system is designed as a single-developer tool -- there is no multi-tenant isolation.
 
@@ -132,8 +132,8 @@ Each platform adapter supports an optional user whitelist via environment variab
 - Every incoming message or webhook is checked before processing.
 - Unauthorized users are silently rejected -- no error response is sent back.
 - Unauthorized attempts are logged with masked user identifiers for auditing.
-- SQLite/solo installs have no built-in user authentication -- use `CADDY_BASIC_AUTH` or form auth to protect the Web UI when exposing it publicly (see [Docker / Deployment](/reference/configuration/#docker--deployment) variables). PostgreSQL deployments can additionally enable optional per-user email/password login via Better Auth (`BETTER_AUTH_SECRET`).
-- When web auth is enabled it **gates the API server-side**: every `/api/*` request needs a session/identity or gets `401`, except `/api/auth/*` (login) and `/api/health*` (healthcheck). This makes Better Auth the real access boundary — so you can drop the Caddy `forward_auth` sidecar and stop the `auth-service`. **Before flipping, understand the header-trust caveat:** the gate also accepts the trusted `X-Archon-User` (`ARCHON_WEB_AUTH_HEADER`) header as an identity. If your proxy was setting or stripping that header, you MUST keep stripping it from inbound requests after retiring the sidecar (or bind the app to `127.0.0.1`) — otherwise any client can forge the header and bypass the gate. To flip the deployment: confirm `/api/health` and a webhook still work, then sign in and confirm an authenticated `/api/*` call succeeds — note `/api/stream/*` (SSE) is under `/api/*` and **is now gated**, so an unauthenticated client gets `401`; a browser carrying its session cookie reaches it. Then remove the `forward_auth` block from the Caddyfile and the `auth-service` from compose. Set `ARCHON_WEB_AUTH_REQUIRED=false` to keep login-UI-only (e.g. when a proxy still gates access).
+- SQLite/solo installs have no built-in user authentication, so the server listens on `127.0.0.1` unless `HOST` is set -- use `CADDY_BASIC_AUTH` or form auth to protect the Web UI when exposing it publicly (see [Docker / Deployment](/reference/configuration/#docker--deployment) variables). PostgreSQL deployments can additionally enable optional per-user email/password login via Better Auth (`BETTER_AUTH_SECRET`).
+- When web auth is enabled it **gates the API server-side**: every `/api/*` request needs a session/identity or gets `401`, except `/api/auth/*` (login) and `/api/health*` (healthcheck). This makes Better Auth the real access boundary — so you can drop the Caddy `forward_auth` sidecar and stop the `auth-service`. **Before flipping, understand the header-trust caveat:** the gate also accepts the trusted `X-Archon-User` (`ARCHON_WEB_AUTH_HEADER`) header as an identity. If your proxy was setting or stripping that header, you MUST keep stripping it from inbound requests after retiring the sidecar (or bind the app to `127.0.0.1`) — otherwise any client can forge the header and bypass the gate. To flip the deployment: confirm `/api/health` and a webhook still work, then sign in and confirm an authenticated `/api/*` call succeeds — note `/api/stream/*` (SSE) is under `/api/*` and **is now gated**, so an unauthenticated client gets `401`; a browser carrying its session cookie reaches it. Then remove the `forward_auth` block from the Caddyfile and the `auth-service` from compose. Set `ARCHON_WEB_AUTH_REQUIRED=false` to keep login-UI-only (e.g. when a proxy still gates access). With the API ungated and `HOST` unset, the server binds `127.0.0.1`; a proxy on another machine needs `HOST=0.0.0.0`.
 - **Operator conversations are private to their owner.** When web auth is enabled, or `ARCHON_WEB_AUTH_HEADER` is set for a proxy-authenticated install, a `web` or `cli` conversation belongs to the user who created it. The conversation list shows only the caller's own web and CLI conversations. Opening, reading history, streaming over `/api/stream/<id>`, renaming, deleting, sending, starting a workflow run in it, and resetting its workflow node sessions all return `404` to anyone else, the same response as a conversation that does not exist. A request without an identity gets `401`, and an identity-backend outage gets `503`; neither falls back to listing every conversation. Sending and starting a run act on the `web` conversation with that id, and streaming prefers it, so a Slack or other chat conversation sharing the id admits nobody to a web chat; streaming a run started from chat or a forge follows that platform's access model. Sending or starting a run with an unknown id is refused rather than creating it. Resetting node sessions across all scopes, or without an identity, is refused with `403` (`not_permitted`). Existing ownerless web and CLI conversations become inaccessible when enforcement is enabled; start a new chat for those. Conversations that already have an owner remain available to that owner. A run's own transcript (its hidden worker conversation, or a CLI run's conversation) stays readable to any signed-in user, like the run itself. Chat and forge platforms (Slack, GitHub) keep their own access model, and solo installs are unchanged. **Ownership inherits the header-trust caveat above:** the owner is whoever `X-Archon-User` names, so a proxy must strip client-supplied values or any client can read another user's chats. A proxy that sends the default `X-Archon-User` header without setting `ARCHON_WEB_AUTH_HEADER` does not turn ownership on; set the variable.
 - **Signup is closed by default.** With web auth on and no `ARCHON_AUTH_ALLOWED_EMAILS`, self-serve registration is **disabled** (login only) and the server logs `web_auth.signup_disabled_no_allowlist` at boot — it never silently opens public signup on a reachable URL. Set the allowlist to invite teammates, or `ARCHON_AUTH_OPEN_SIGNUP=true` for open signup.
 
@@ -201,7 +201,7 @@ Put install credentials such as `GH_TOKEN` in `~/.archon/.env`. Archon's own env
 
 ## Operator tokens
 
-An [operator token](/reference/api/#operator-tokens) (`archon operator-token create`) makes an
+An [operator token](/reference/api/#operator-tokens) (`archon operator token create`) makes an
 HTTP or MCP request the local operator under the token's name. It identifies the caller; it
 grants nothing beyond what the operator may already do. Treat it as a credential all the same:
 
@@ -211,14 +211,58 @@ grants nothing beyond what the operator may already do. Treat it as a credential
   other tokens. Conversation, message and credential routes still need a signed-in user.
 - Only the operator or an admin creates, lists or revokes tokens, and never through chat or MCP,
   whose tool results go to the model.
-- `/mcp` takes nothing but a token: every MCP call acts as the operator the token names.
+- `/mcp` takes nothing but a token: an MCP call with an operator token acts as the operator
+  the token names.
 - Archon stores only the SHA-256 hash of a token and never logs a token. The token is shown once,
   when it is created.
-- If a token leaks, revoke it with `archon operator-token revoke --id <id>`. Its next request is
+- If a token leaks, revoke it with `archon operator token revoke --id <id>`. Its next request is
   refused with 401.
 
 On an install without web login, anyone who reaches the server URL already acts as the operator;
 a token only adds a name to what they write.
+
+## MCP OAuth access tokens
+
+A hosted MCP client that signs in through
+[OAuth](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients) gets an access token
+(`archon_at_…`) that acts on `/mcp` as the person who signed in and allowed it, with that
+person's user id and role, never as the operator:
+
+- It is valid only for `<ARCHON_PUBLIC_URL>/mcp`; a token for another resource, or with neither
+  operator scope, is refused with 401.
+- Its scopes bound what it may call: `operator:read` only the operations that change nothing,
+  `operator:write` every operation. A call beyond the token's scopes never runs; it gets a 403
+  `insufficient_scope` step-up challenge, so a person can grant a client the power to watch
+  without the power to act.
+- It is no identity on `/api`: there the request is its session or proxy header, or nobody.
+- Archon stores access and refresh tokens only as hashes and never logs them. The client gets
+  them once, from the token endpoint.
+- Each refresh issues a new refresh token, and a used one is refused. Signing out of the web
+  console ends the access token at once.
+- A client registers without credentials, by metadata document or by DCR. A metadata-document
+  fetch follows no redirect, reaches only public addresses (checked after DNS resolution), and
+  is capped at 5 KB and 5 seconds. A DCR client unused for 30 days is removed with its grants.
+  Registration is a client id, not access: a person still signs in and consents. The consent
+  page shows a DCR client's name only as its unverified claim, beside the host the code goes to.
+- DCR is limited to 5 registrations a minute per client address; a refused one answers 429
+  `temporarily_unavailable` with `Retry-After`. At most 1000 DCR clients that nobody ever
+  signed in with are kept: once 1000 newer DCR clients exist, the oldest never-used one is
+  removed. The count is kept in memory, so a restart resets it. The client address is the
+  connection's, or, behind a proxy on a loopback or private address (the same host or Docker
+  network), the rightmost `X-Forwarded-For` entry that is not itself such an address. Web
+  sign-in and the other OAuth endpoints are not rate-limited.
+
+Each sign-in leaves a grant: the person, the client, and the consent and tokens between them.
+An admin lists the grants with `archon operator oauth-grant list` (who, which client, the scopes,
+when it was granted and when its last token was issued; never a token) and ends one with
+`archon operator oauth-grant revoke --client-id <id> --user-id <id>`. Revoking deletes the
+grant's consent and every access and refresh token from it, so each is refused on its next use,
+and the client has to ask the person again. Operator tokens are not grants and are not touched.
+
+A client gives its own token back at the RFC 7009 endpoint, `<public URL>/api/auth/oauth2/revoke`,
+advertised as `revocation_endpoint`. Revoking an access token ends that token; revoking a
+refresh token ends the whole grant. The endpoint answers 200 for a token it does not hold,
+including another client's, which it leaves untouched.
 
 ## Who can act on a run
 
@@ -231,17 +275,31 @@ Answers, resume, cancel, abandon, restart, ending a stalled turn, signal and del
 | Member or unknown user ID | Allowed only for the starter | Refused |
 | Unidentified | Refused | Refused |
 
-The CLI is always the local operator, and so is an HTTP or MCP request with a valid [operator token](#operator-tokens). On a single-user install (web auth off and `ARCHON_WEB_AUTH_HEADER` unset), the console with no resolved identity is also the operator, so the install cannot be locked out. Chat and forge identities never become the operator. Where web auth is on or `ARCHON_WEB_AUTH_HEADER` is set, a request without an identity is unidentified and refused, even when anonymous requests are admitted by the API configuration; this is the same rule that makes conversations private there.
+The CLI is the local operator, except when a user's chat assistant runs it (see [below](#the-chat-assistants-shell)), and so is an HTTP or MCP request with a valid [operator token](#operator-tokens). On a single-user install (web auth off and `ARCHON_WEB_AUTH_HEADER` unset), the console with no resolved identity is also the operator, so the install cannot be locked out. Chat and forge identities never become the operator. Where web auth is on or `ARCHON_WEB_AUTH_HEADER` is set, a request without an identity is unidentified and refused, even when anonymous requests are admitted by the API configuration; this is the same rule that makes conversations private there.
 
 Roles are read on each action. An operator can grant admin with `archon user role <user-id> admin`. Users are identified per platform: a member who starts a run on Slack cannot approve it from the web with a separate identity. Named gate approvers are not supported.
 
 Existing users keep their admin role on upgrade. Existing multi-user installs stay unprotected until the operator demotes users with `archon user role <user-id> member`.
 
+### The chat assistant's shell
+
+The chat assistant can run shell commands, including `archon`. On an install that distinct users reach (web auth on or `ARCHON_WEB_AUTH_HEADER` set), each chat turn of a member, an admin or an unidentified sender gives the assistant a credential in `ARCHON_TURN_CREDENTIAL` that names the chatting user. Every `archon` call that carries it acts as that user, not as the operator:
+
+- The operations in [the operator table](#who-can-use-each-operator-operation) run as that user and are allowed or refused exactly as over HTTP. A member's assistant cannot cancel or abandon another user's run, or reset the saved sessions of every conversation (`not_permitted`, exit 2).
+- The assistant's instructions teach only the operations the table lets that user use. A member's assistant is not taught to register, move or remove a project; it tells the user that needs an admin.
+- Of the commands off the table, only reads of runs (`archon workflow runs`, `get`, `status`, `logs`, `wait`, `attention`, `artifacts`, `list`), `archon version` and `archon help` run. Every other command, such as `archon user role`, `forge`, `script`, `setup` or `plugin`, is refused with exit 1, for an admin's assistant too.
+- The turn revokes its credential when it ends, so a later call with it is refused rather than run as the operator. A credential whose process died first expires after 24 hours.
+- A provider that cannot be given environment variables cannot carry the credential, so such a turn on it fails instead of running.
+
+The operator's own chat, `archon chat`, and every chat on a single-user install get no credential and keep acting as the operator.
+
+The credential governs the assistant's own `archon` calls; it is not a sandbox. The assistant has [full shell access](#permission-model) as the install's OS user, so a command that drops the variable or opens the database file directly still has the install's power. Do not give a chat assistant to users you would not trust with that shell.
+
 ## Who can use each operator operation
 
 Every operator operation declares who may use it, and the operator table enforces that one declaration on every surface. The rule is the one above: anyone who reaches the install may read; the local operator may do everything; a signed-in user may act on a run they started, or on anything as an admin, and reset the saved sessions of a conversation they may reach; what has no starter, such as a project, a hold, the install's capacity or its backups, needs an admin. Listing backups is admin only too, as it reads any directory on the server's machine. An admin-only operation is checked by the table before it reads its input; for an operation on a run, the run's own check decides whose run it is. Anyone identified may start a run; a start that adopts or supersedes another user's run needs that run's starter or an admin. `nodeSessionReset` follows the conversation rule under [Adapter Authorization](#adapter-authorization) instead: under distinct users, a signed-in user may reset a scope that is a conversation they may reach, a scope they may not reach is refused as `unknown_scope` (404), and resetting every scope at once is refused with `not_permitted` for everyone but the operator.
 
-A caller who may not is refused with `not_permitted` and nothing is written (for an admin-only operation, nothing is read either): HTTP answers 403, and chat replies with the refusal. A caller whose user record cannot be looked up gets 503 over HTTP. The CLI, and the cleanup timer that `archon isolation cleanup schedule install` installs, act as the operator. Chat's `/remove-project` follows `projectRemove`.
+A caller who may not is refused with `not_permitted` and nothing is written (for an admin-only operation, nothing is read either): HTTP answers 403, and chat replies with the refusal. A caller whose user record cannot be looked up gets 503 over HTTP. The CLI, except under a [chat turn credential](#the-chat-assistants-shell), and the cleanup timer that `archon isolation cleanup schedule install` installs, act as the operator. Chat's `/remove-project` follows `projectRemove`.
 
 | Operation | CLI | Route | Who may use it |
 | --- | --- | --- | --- |
@@ -253,6 +311,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `attentionRelease` | `archon workflow release` | `POST /api/attention/release` | The run's starter or an admin |
 | `attentionLabel` | `archon workflow label` | `POST /api/attention/label` | The run's starter or an admin |
 | `waitSignal` | `archon workflow signal` | `POST /api/wait/signal` | The run's starter or an admin |
+| `projectList` | `archon project list` | `GET /api/project/list` | Anyone who reaches the install |
 | `projectAdd` | `archon project add` | `POST /api/project/add` | Admin only |
 | `projectRename` | `archon project rename` | `POST /api/project/rename` | Admin only |
 | `projectMove` | `archon project move` | `POST /api/project/move` | Admin only |
@@ -272,6 +331,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `runResume` | `archon workflow resume` | `POST /api/run/resume` | The run's starter or an admin |
 | `runRestart` | `archon workflow restart` | `POST /api/run/restart` | The run's starter or an admin |
 | `runEndTurn` | `archon workflow end-turn` | `POST /api/run/end-turn` | The run's starter or an admin |
+| `runReleaseContainer` | `archon workflow release-container` | `POST /api/run/release-container` | The run's starter or an admin |
 | `nodeSessionReset` | `archon workflow reset-sessions` | `POST /api/node-session/reset` | Whoever may reach the conversation |
 | `runDeleteOld` | `archon workflow cleanup` | `POST /api/run/delete-old` | Admin only |
 | `runRemoveOrphanFiles` | `archon workflow cleanup` | `POST /api/run/remove-orphan-files` | Admin only |
@@ -301,6 +361,9 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `holdList` | `archon hold list` | `GET /api/hold/list` | Anyone who reaches the install |
 | `credentialUse` | `archon credential use` | `POST /api/credential/use` | Admin only |
 | `credentialList` | `archon credential list` | `GET /api/credential/list` | Anyone who reaches the install |
-| `operatorTokenCreate` | `archon operator-token create` | `POST /api/operator-token/create` | Admin only |
-| `operatorTokenList` | `archon operator-token list` | `GET /api/operator-token/list` | Admin only |
-| `operatorTokenRevoke` | `archon operator-token revoke` | `POST /api/operator-token/revoke` | Admin only |
+| `operatorWhoami` | `archon operator whoami` | `GET /api/operator/whoami` | Anyone who reaches the install |
+| `operatorTokenCreate` | `archon operator token create` | `POST /api/operator-token/create` | Admin only |
+| `operatorTokenList` | `archon operator token list` | `GET /api/operator-token/list` | Admin only |
+| `operatorTokenRevoke` | `archon operator token revoke` | `POST /api/operator-token/revoke` | Admin only |
+| `oauthGrantList` | `archon operator oauth-grant list` | `GET /api/oauth-grant/list` | Admin only |
+| `oauthGrantRevoke` | `archon operator oauth-grant revoke` | `POST /api/oauth-grant/revoke` | Admin only |

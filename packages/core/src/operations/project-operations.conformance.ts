@@ -69,6 +69,26 @@ export function projectConformance(host: ConformanceHost): void {
         expect(await call('projectSet', input)).toEqual(refused('input_invalid'));
     });
 
+    test('every registered project is listed with its key, by the row a registration returns', async () => {
+      projects += 1;
+      const path = await mkdtemp(join(host.home, `listed-${String(projects)}-`));
+      const added = await call('projectAdd', { path, folder: true });
+      if (!added.ok) throw new Error('the registration was refused');
+      const listed = await call('projectList', {});
+      if (!listed.ok) throw new Error('the list was refused');
+      const { projects: rows } = listed.result as { projects: { id: string; key: string }[] };
+      const row = (added.result as { project: { id: string; key: string } }).project;
+      expect(rows).toContainEqual(row);
+      expect(row.key).toStartWith('_folder/');
+    });
+
+    test('an unknown project is refused with the operation that lists the projects', async () => {
+      const outcome = await call('projectRemove', { project: 'nowhere' });
+      expect(outcome).toEqual(refused('unknown_project'));
+      if (outcome.ok) throw new Error('not refused');
+      expect(outcome.refusal.message).toContain('projectList');
+    });
+
     test('a project nothing is registered as is unknown to both operations', async () => {
       expect(await call('projectSet', { project: 'nowhere', baseBranch: 'main' })).toEqual(
         refused('unknown_project')
@@ -142,6 +162,7 @@ export function projectConformance(host: ConformanceHost): void {
         kind: 'folder',
         key: expect.any(String),
         path: expect.any(String),
+        baseBranch: null,
       };
       const first = await call('projectAdd', { path, folder: true });
       expect(first).toEqual({ ok: true, result: { project, registered: true } });
