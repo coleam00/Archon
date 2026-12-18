@@ -140,22 +140,43 @@ export async function followedWakeJob(
 }
 
 /**
- * Why the watch must stop for its job: the job was removed or replaced, or the sources file it
- * loaded changed. The job starts a new watch on its interval, which loads the
- * file again. Only the file's path is reported, never its contents.
+ * Why a watch stops (a watch its job follows) or must restart (the engine changed): the codes
+ * its `--json` lines carry. The hand-started watch's env warning carries `env_changed` too.
  */
-export function wakeJobChange(job: FollowedWakeJob):
-  | {
-      reason: 'job removed' | 'job replaced' | 'sources changed';
-      definition: string;
-    }
-  | undefined {
+export type WakeWatchStop =
+  | 'job_removed'
+  | 'job_replaced'
+  | 'sources_changed'
+  | 'env_changed'
+  | 'engine_changed';
+
+/** A watched file that changed and why. Only the file's path is reported, never its contents. */
+export interface WakeWatchChange {
+  stop: Exclude<WakeWatchStop, 'engine_changed'>;
+  path: string;
+}
+
+/** An env file the watch loaded changed: the one place the `env_changed` code is written. */
+export function envChanged(file: WatchedEnvFile): WakeWatchChange {
+  return { stop: 'env_changed', path: file.path };
+}
+
+/**
+ * Why the watch must stop for its job: the job was removed or replaced, or the sources file or
+ * an env file it loaded changed (`env`, from `envChange`). The job checks come first, so a
+ * removed job is reported ahead of an env change seen in the same check. The job starts a new
+ * watch on its interval, which loads the files again.
+ */
+export function wakeJobChange(
+  job: FollowedWakeJob,
+  env: WatchedEnvFile | undefined
+): WakeWatchChange | undefined {
   const now = fileIdentity(job.path);
-  if (now === undefined) return { reason: 'job removed', definition: job.path };
-  if (now !== job.identity) return { reason: 'job replaced', definition: job.path };
+  if (now === undefined) return { stop: 'job_removed', path: job.path };
+  if (now !== job.identity) return { stop: 'job_replaced', path: job.path };
   if (job.sources && fileIdentity(job.sources.path) !== job.sources.identity)
-    return { reason: 'sources changed', definition: job.sources.path };
-  return undefined;
+    return { stop: 'sources_changed', path: job.sources.path };
+  return env && envChanged(env);
 }
 
 /** What a failed write of the record is logged with: its path and the filesystem's error. */
