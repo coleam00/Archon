@@ -550,10 +550,8 @@ async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<Q
  * turn credential (`CliCaller`); the operator it lets through without asking.
  */
 export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps> {
-  return {
-    install: homeBackupInstall(await getArchonVersion()),
-    roleOf: async userId => (await getUserById(userId))?.role,
-  };
+  const roleOf = async (userId: string) => (await getUserById(userId))?.role;
+  return { install: homeBackupInstall(await getArchonVersion()), roleOf };
 }
 
 /**
@@ -748,10 +746,8 @@ export async function operatorOperationCommand(
   caller: CliCaller = OPERATOR_CALLER
 ): Promise<number> {
   // The store the command's text reads beside what the operations read.
-  const deps = {
-    ...(await cliOperatorDeps(host, cwd, forgeTrustedEnv, caller)),
-    store: host.deps.store,
-  };
+  const operator = await cliOperatorDeps(host, cwd, forgeTrustedEnv, caller);
+  const deps = { ...operator, store: host.deps.store };
   return runOperationCommand(
     operatorOperations,
     deps,
