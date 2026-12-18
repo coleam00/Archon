@@ -41,9 +41,17 @@ export const routeWriters = {
   deleteConversation: (...args: Parameters<typeof conversationDb.softDeleteConversation>) =>
     conversationDb.softDeleteConversation(...args),
   addMessage: (...args: Parameters<typeof messageDb.addMessage>) => messageDb.addMessage(...args),
-  /** The user a Web identity names, created on its first request. */
-  findOrCreateWebUser: (id: string, displayName?: string) =>
-    userDb.findOrCreateUserByPlatformIdentity('web', id, displayName),
+  /**
+   * The user a Web identity names, created on its first request. The person's name, else their
+   * email, is the display name; both only fill what the row lacks.
+   */
+  findOrCreateWebUser: (id: string, person: { name?: string; email?: string } = {}) =>
+    userDb.findOrCreateUserByPlatformIdentity(
+      'web',
+      id,
+      person.name || person.email || undefined,
+      person.email || undefined
+    ),
   setUserTiers: (...args: Parameters<typeof userAiPrefs.setUserTiers>) =>
     userAiPrefs.setUserTiers(...args),
   setUserAliases: (...args: Parameters<typeof userAiPrefs.setUserAliases>) =>

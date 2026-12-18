@@ -20,6 +20,7 @@ export {
   getAuth,
   getMcpOAuth,
   verifyMcpAccessToken,
+  webPersonOf,
   closeAuth,
   resetAuthForTest,
   type AuthInstance,

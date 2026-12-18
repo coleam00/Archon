@@ -94,7 +94,7 @@ beforeAll(async () => {
 
   // What whoami and the admin-only operatorTokenList read; anything else throws.
   const deps = operatorDepsWith({
-    roleOf: async userId => (await users.getUserById(userId))?.role,
+    userOf: users.getUserById,
     operatorTokens,
   });
   app = new OpenAPIHono();
@@ -386,10 +386,32 @@ describe('an OAuth access token on /mcp', () => {
     expect(by.userId).toBe(canonical.id);
   });
 
+  test('whoami names the person a token acts as by their name and email, beside their user id', async () => {
+    // Signed up and consenting inside the client's flow, as a hosted client's user does: no
+    // request maps them through a web session first.
+    const { access } = await flow.tokensFor('ana@example.test', 'Ana');
+    const whoami = await flow.callTool(access, 'whoami');
+    const person = tables.remote_agent_auth_user.find(u => u.email === 'ana@example.test');
+    const canonical = await users.findOrCreateUserByPlatformIdentity('web', String(person?.id));
+    expect(whoami.content).toEqual({
+      ok: true,
+      by: { userId: canonical.id },
+      byProof: null,
+      role: 'member',
+      person: { name: 'Ana', email: 'ana@example.test' },
+    });
+  });
+
   test('an operator token still acts as its named operator', async () => {
     const { token: opToken } = await operatorTokens.createOperatorToken('factory-agent');
     const whoami = await flow.callTool(opToken, 'whoami');
-    expect(whoami.content).toMatchObject({ ok: true, by: { declared: 'factory-agent' } });
+    // Exactly: an operator's answer names no person.
+    expect(whoami.content).toEqual({
+      ok: true,
+      by: { declared: 'factory-agent' },
+      byProof: 'token',
+      role: 'operator',
+    });
     // It holds every scope: a write is never stepped up.
     const { id } = await operatorTokens.createOperatorToken('revoked-by-operator');
     const revoked = await flow.callTool(opToken, 'operate_write', {

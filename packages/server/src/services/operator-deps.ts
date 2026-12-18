@@ -60,7 +60,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     queue: operatorAttentionQueue(store, records.isolation),
     operations: createSqlWorkflowOperations(),
     // The one role lookup the table reads to check an admin-only operation's caller.
-    roleOf: async userId => (await getUserById(userId))?.role,
+    userOf: getUserById,
     projects: {
       codebases: codebaseDb,
       renameProject: codebaseDb.renameCodebase,

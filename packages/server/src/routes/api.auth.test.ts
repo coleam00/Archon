@@ -428,7 +428,7 @@ describe('runs ?mine filter — non-enforcing', () => {
       headers: { 'X-Archon-User': 'alice' },
     });
     expect(res.status).toBe(200);
-    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'alice', 'alice');
+    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'alice', 'alice', undefined);
     expect(mockListWorkflowRuns.mock.calls[0]?.[0]?.userId).toBe('user-from-alice');
   });
 
@@ -445,7 +445,7 @@ describe('runs ?mine filter — non-enforcing', () => {
       headers: { 'X-Archon-User': 'header-user' },
     });
     expect(res.status).toBe(200);
-    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'sess-1', 'Sessioned');
+    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'sess-1', 'Sessioned', 's@x.io');
     expect(mockListWorkflowRuns.mock.calls[0]?.[0]?.userId).toBe('user-from-sess-1');
   });
 
@@ -499,7 +499,12 @@ describe('runs ?mine filter — non-enforcing', () => {
       headers: { 'X-Archon-User': 'fallback-user' },
     });
     expect(res.status).toBe(200);
-    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'fallback-user', 'fallback-user');
+    expect(mockFindOrCreateUser).toHaveBeenCalledWith(
+      'web',
+      'fallback-user',
+      'fallback-user',
+      undefined
+    );
     expect(mockListWorkflowRuns.mock.calls[0]?.[0]?.userId).toBe('user-from-fallback-user');
   });
 });
@@ -582,9 +587,9 @@ describe('per-request auth helpers', () => {
     expect(await requireWebUser(c)).toEqual(expected);
     expect(getSession).toHaveBeenCalledWith({ headers: c.req.raw.headers });
     expect(mockFindOrCreateUser.mock.calls).toEqual([
-      ['web', 'session-user', 'Session Name'],
-      ['web', 'session-user', 'Session Name'],
-      ['web', 'session-user', 'Session Name'],
+      ['web', 'session-user', 'Session Name', 'session@example.test'],
+      ['web', 'session-user', 'Session Name', 'session@example.test'],
+      ['web', 'session-user', 'Session Name', 'session@example.test'],
     ]);
   });
 
@@ -595,7 +600,7 @@ describe('per-request auth helpers', () => {
     expect(await resolveAuthContext(c)).toEqual(expected);
     expect(await resolveWebUserId(c)).toBe(expected.userId);
     expect(await requireWebUser(c)).toEqual(expected);
-    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'proxy-user', 'proxy-user');
+    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'proxy-user', 'proxy-user', undefined);
     expect(await resolveAuthContext(await request({ 'X-Trusted-User': '   ' }))).toBeUndefined();
   });
 
@@ -632,9 +637,9 @@ describe('per-request auth helpers', () => {
     expect(getSession).toHaveBeenCalledTimes(3);
     expect(getSession).toHaveBeenCalledWith({ headers: c.req.raw.headers });
     expect(mockFindOrCreateUser.mock.calls).toEqual([
-      ['web', 'proxy-user', 'proxy-user'],
-      ['web', 'proxy-user', 'proxy-user'],
-      ['web', 'proxy-user', 'proxy-user'],
+      ['web', 'proxy-user', 'proxy-user', undefined],
+      ['web', 'proxy-user', 'proxy-user', undefined],
+      ['web', 'proxy-user', 'proxy-user', undefined],
     ]);
   });
 

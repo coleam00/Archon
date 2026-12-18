@@ -65,12 +65,12 @@ export function mcpOAuthFlow(app: OpenAPIHono, { clientId = CLIENT_ID } = {}) {
     });
   }
 
-  /** A person signed up and in; answers their session cookie. */
-  async function signIn(email: string): Promise<string> {
+  /** A person signed up and in, by their name (their email unless given); answers their session cookie. */
+  async function signIn(email: string, name = email): Promise<string> {
     const res = await fetch_(`${ISSUER}/sign-up/email`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password: 'long-enough-password', name: email }),
+      body: JSON.stringify({ email, password: 'long-enough-password', name }),
     });
     expect(res.status).toBe(200);
     const cookie = res.headers.get('set-cookie')?.split(';')[0];
@@ -143,8 +143,11 @@ export function mcpOAuthFlow(app: OpenAPIHono, { clientId = CLIENT_ID } = {}) {
   }
 
   /** A signed-in person's access and refresh tokens for `/mcp`. */
-  async function tokensFor(email: string): Promise<{ access: string; refresh: string }> {
-    const { code, verifier } = await authorize(await signIn(email));
+  async function tokensFor(
+    email: string,
+    name = email
+  ): Promise<{ access: string; refresh: string }> {
+    const { code, verifier } = await authorize(await signIn(email, name));
     const { status, body } = await exchange(code, verifier);
     expect(status).toBe(200);
     return { access: String(body.access_token), refresh: String(body.refresh_token) };

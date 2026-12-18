@@ -4412,7 +4412,9 @@ one `--as` gives; over HTTP and MCP it is the token's name, or a signed-in user'
 says how the name was established, as the writes record it: `declared` here, `token` for an
 operator token, `null` for a user. The role is `operator` for the CLI and an operator token, a
 signed-in user's own `admin` or `member`, and `null` when the request identifies nobody; it
-decides which operations the caller may use. It is the operator operation `operatorWhoami`
+decides which operations the caller may use. For a signed-in user the answer also has
+`person`, their own name and email, so whoever acts for them can say who that is; the operator
+has none. It is the operator operation `operatorWhoami`
 (`GET /api/operator/whoami`, and MCP's `whoami`), and anyone may use it.
 
 ```bash

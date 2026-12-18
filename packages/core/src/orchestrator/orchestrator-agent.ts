@@ -242,7 +242,7 @@ export async function handleMessage(
         // A turn without a credential acts as the operator, as its shell does.
         mayAdmin:
           turnCredential === undefined ||
-          (await adminMay(context.actor, context.operatorDeps.roleOf)),
+          (await adminMay(context.actor, context.operatorDeps.userOf)),
       });
 
       // 5. Send to AI provider
