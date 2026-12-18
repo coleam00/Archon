@@ -9,6 +9,7 @@ import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { generateOutputTypes, type OutputTypesOptions } from './output-types';
+import { shellWord } from './shell-word';
 
 const trackTempRoot = trackTempRoots();
 const originalArchonHome = process.env.ARCHON_HOME;
@@ -223,7 +224,7 @@ export const OUTPUT_ENUMS = {
     const bare = await generate({ target: 'probe.yaml', targetCwd: local, out: 'probe.gen.ts' });
     expect(bare).toMatchObject({ path: join(local, 'probe.gen.ts'), workflows: 1, nodes: 1 });
     expect(await readFile(bare.path, 'utf-8')).toContain(
-      "`archon workflow types 'probe dir/probe.yaml' --out 'probe dir/probe.gen.ts'`"
+      `\`archon workflow types ${shellWord('probe dir/probe.yaml')} --out ${shellWord('probe dir/probe.gen.ts')}\``
     );
 
     const external = await generate({ target: join(outside, 'external.yaml'), out: 'ext.gen.ts' });

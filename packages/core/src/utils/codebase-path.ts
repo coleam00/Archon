@@ -1,5 +1,6 @@
 import * as hostPath from 'node:path';
 import type { PlatformPath } from 'node:path';
+import { shellWord } from '@archon/workflows/shell-word';
 import { z } from 'zod';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { checkoutExists } from '../services/cleanup/checkout-presence';
@@ -14,7 +15,7 @@ export function moveProjectRemedy(project = '<id|name>', path = '<absolute-path>
   const { name, cli } = operatorDeclarations.projectMove;
   return (
     `${name} with project ${quoteCommandArg(project)} and path ${quoteCommandArg(path)} ` +
-    `(on the CLI: \`archon ${cli.command.join(' ')} --project ${quoteCommandArg(project)} --path ${quoteCommandArg(path)}\`)`
+    `(on the CLI: \`archon ${cli.command.join(' ')} --project ${shellWord(project)} --path ${shellWord(path)}\`)`
   );
 }
 

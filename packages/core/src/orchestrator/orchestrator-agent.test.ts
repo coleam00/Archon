@@ -1,5 +1,6 @@
 // @archon-test-isolated
 /** Covers `handleMessage` in orchestrator-agent.ts; shared mocks live in `../test/orchestrator-agent-harness`. */
+import { shellWord } from '@archon/workflows/shell-word';
 import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
@@ -201,7 +202,9 @@ describe('provider cwd resolution', () => {
       });
 
       const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
-      expect(sent).toContain('archon project move --project "codebase-1" --path "<new-path>"');
+      expect(sent).toContain(
+        `archon project move --project codebase-1 --path ${shellWord('<new-path>')}`
+      );
     });
 
     test('writes no user row when it refuses, so none is left unpaired', async () => {

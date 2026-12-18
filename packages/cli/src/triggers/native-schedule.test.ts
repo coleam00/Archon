@@ -33,6 +33,7 @@ import {
   type NativeScheduleConfig,
   type NativeScheduleOptions,
 } from './native-schedule';
+import { shellWord } from '@archon/workflows/shell-word';
 import { readMacosLaunchAgent, renderMacosLaunchAgent } from './native-schedule-launchd';
 import { renderSystemdUnits } from './native-schedule-systemd';
 import { renderTaskDefinition, renderTaskWrapper } from './native-schedule-task-scheduler';
@@ -558,7 +559,7 @@ describe('systemd user timer', () => {
       expect(failure).toBeInstanceOf(NativeScheduleUnsupportedError);
       expect((failure as Error).message).toContain('systemctl --user is not reachable');
       expect((failure as Error).message).toContain(
-        `cd '/Users/example/Project <one>' && ARCHON_HOME='${units}' PATH='/Users/example/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin' '/opt/archon' 'it'\\''s'`
+        `cd '/Users/example/Project <one>' && ARCHON_HOME=${shellWord(units, 'linux')} PATH=/Users/example/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin /opt/archon 'it'\\''s'`
       );
       expect(commands).toHaveLength(1);
       expect(await readdir(units)).toEqual([]);
@@ -945,7 +946,7 @@ describe('a host with no supported scheduler', () => {
     expect(failure).toBeInstanceOf(NativeScheduleUnsupportedError);
     expect((failure as Error).message).toContain('every 37 seconds');
     expect((failure as Error).message).toContain(
-      "'/opt/archon/bin/archon' 'trigger' 'fire' '--config' '/tmp/a&b.json'"
+      "/opt/archon/bin/archon trigger fire --config '/tmp/a&b.json'"
     );
     await expect(inspectNativeSchedule(config(), { platform: 'freebsd' })).rejects.toBeInstanceOf(
       NativeScheduleUnsupportedError
