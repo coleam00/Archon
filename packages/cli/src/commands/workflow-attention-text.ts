@@ -28,7 +28,7 @@ import {
   spellWorkflowCommand,
   spellRunCommand,
 } from '@archon/workflows/deps';
-import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
+import { pauseAnswer, pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
 import type {
   AttentionAnswerer,
   AttentionAnswererProof,
@@ -68,10 +68,13 @@ function pauseLines(
   item: Extract<RunAttentionQueueItem, { kind: 'ask' }>,
   detail: AttentionItemDetail
 ): string[] {
+  const pause = queueItemPause(item);
   return [
     `${item.run.node}: ${question(item.message, detail)}`,
-    ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, queueItemPause(item)),
-    ...(detail === 'brief' ? [`full question: ${command(`attention ${item.run.id}`)}`] : []),
+    ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, pause),
+    ...(detail === 'brief'
+      ? [`full question: ${pauseAnswer(CLI_WORKFLOW_SURFACE, pause).see}`]
+      : []),
   ];
 }
 
