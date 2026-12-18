@@ -15,7 +15,7 @@ import {
   type ForgeResponse,
   type PluginMetadata,
 } from './operations';
-import { repoRefSchema, type RepoRef } from './identity';
+import { type RepoRef } from './identity';
 import {
   discoverPlugins,
   PluginDiscoveryError,
@@ -131,7 +131,7 @@ function dispatchHosts(
  * A resolved repository keeps the identity the plugin answered with. An alias host is not a
  * claim of its own, so its repository carries the canonical host's; an explicit-port authority
  * whose plugin came from its bare host's claim keeps that claim. Only `claimHost` is written;
- * the schema derives `hostClaim` from it for a reader that predates `claimHost`.
+ * a marker a plugin answers is not carried into the reference.
  */
 function retainHostClaim(response: ForgeResponse, hosts: DispatchHosts): ForgeResponse {
   if (!response.ok || response.result.op !== 'resolve' || response.result.value.kind !== 'resolved')
@@ -140,7 +140,7 @@ function retainHostClaim(response: ForgeResponse, hosts: DispatchHosts): ForgeRe
   const host =
     normalizeHost(value.repo.host) === hosts.repository ? value.repo.host : hosts.repository;
   const claimHost = hosts.selected === hosts.repository ? undefined : hosts.selected;
-  const repo = repoRefSchema.parse({ host, path: value.repo.path, claimHost });
+  const repo = { host, path: value.repo.path, claimHost };
   return { ...response, result: { op: 'resolve', value: { ...value, repo } } };
 }
 

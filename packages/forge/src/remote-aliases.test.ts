@@ -338,12 +338,17 @@ test('an audit row an older binary wrote keeps resolving through its bare host c
     { discovery, env }
   );
   expect(written.response.ok).toBe(true);
+  // What this binary persists for the same read: `claimHost` alone, with no marker.
+  const writtenTarget = written.audit.target;
+  if (writtenTarget === null || 'number' in writtenTarget)
+    throw new Error('Expected a repository target');
+  expect(writtenTarget.claimHost).toBe('forge.example');
+  expect(writtenTarget.hostClaim).toBeUndefined();
   // What an older binary persisted for the same read: the marker, and no `claimHost`.
-  const stored = forgeOperationAuditSchema.parse(
-    JSON.parse(JSON.stringify(written.audit), (key, value) =>
-      key === 'claimHost' ? undefined : value
-    )
-  );
+  const stored = forgeOperationAuditSchema.parse({
+    ...written.audit,
+    target: { host: writtenTarget.host, path: writtenTarget.path, hostClaim: true },
+  });
   const target = stored.target;
   if (target === null || 'number' in target) throw new Error('Expected a repository target');
   // The schema keeps a stored reference's shape: the row still carries the marker alone.

@@ -32,7 +32,7 @@ test.each(['github.com', 'ghes.example.test'])(
       const repo: RepoRef = {
         host: `${host}:443`,
         path: 'team/repo',
-        ...(claims.includes(`${host}:443`) ? {} : { hostClaim: true, claimHost: host }),
+        ...(claims.includes(`${host}:443`) ? {} : { claimHost: host }),
       };
       expect(result.response).toMatchObject({
         ok: true,
@@ -45,6 +45,8 @@ test.each(['github.com', 'ghes.example.test'])(
       )
         throw new Error('Expected repository');
       expect(result.response.result.value.repo).toEqual(repo);
+      // The reference carries the claim alone: the marker an older binary derived is not written.
+      expect(result.response.result.value.repo.hostClaim).toBeUndefined();
       const qualified = await dispatchForge(
         {
           operationId: 'qualified-compat',

@@ -4,7 +4,7 @@ const nonEmpty = z.string().trim().min(1);
 
 /**
  * Whether `claim` is the bare host of the HTTPS authority `host` on its default port, which
- * is what `hostClaim` marks: the one rule the schema checks and a writer derives it from.
+ * is what `hostClaim` marks: the one rule the schema checks.
  */
 export function isDefaultPortClaim(host: string, claim: string): boolean {
   const bare = claim.toLowerCase();
@@ -23,33 +23,21 @@ export const repoRefSchema = z
     /**
      * The marker a reference written before `claimHost` existed carries. The schema keeps a
      * reference's shape, so a marker-only reference stays marker-only; `referenceClaim` reads
-     * it as the claim it stands for.
+     * it as the claim it stands for. Archon reads it and never writes it.
      */
     hostClaim: z.literal(true).optional(),
     /**
      * The claim whose plugin and credential serve this repository when that is not the
      * repository's own host: an alias authority the plugin also claims, or the bare host of
      * an HTTPS remote on its default port. A `resolve` writes it, so the reads that follow
-     * use the credential that resolved the remote, and dispatch reads it alone. `hostClaim`
-     * is derived from it at write time for a reader that predates it.
+     * use the credential that resolved the remote, and dispatch reads it alone.
      */
     claimHost: nonEmpty.optional(),
   })
   .refine(
-    repo =>
-      repo.claimHost !== undefined ||
-      repo.hostClaim !== true ||
-      isDefaultPortClaim(repo.host, repo.host.slice(0, -4)),
+    repo => repo.hostClaim !== true || isDefaultPortClaim(repo.host, repo.host.slice(0, -4)),
     'A host claim marker requires a bare host with an explicit :443 port'
-  )
-  .overwrite(repo => {
-    if (repo.claimHost === undefined) return repo;
-    // Derived, never read: a reader that predates `claimHost` needs the marker to agree
-    // with it, and a marker that no longer does is dropped rather than left to mislead.
-    if (isDefaultPortClaim(repo.host, repo.claimHost)) repo.hostClaim = true;
-    else delete repo.hostClaim;
-    return repo;
-  });
+  );
 export type RepoRef = z.infer<typeof repoRefSchema>;
 
 /**
