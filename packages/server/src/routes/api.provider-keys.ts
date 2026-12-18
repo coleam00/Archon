@@ -154,7 +154,10 @@ async function requireCredentialAdmin(
       };
     }
   } catch (error) {
-    if (error instanceof UserLookupFailedError) return { error: apiError(c, 503, error.message) };
+    if (error instanceof UserLookupFailedError) {
+      getLog().error({ err: error.cause }, 'auth.provider_key_admin_check_failed');
+      return { error: apiError(c, 503, error.message) };
+    }
     throw error;
   }
   return { owner: actor.kind === 'user' ? actor.userId : 'operator' };
@@ -172,7 +175,10 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
         actor.kind !== 'unidentified' &&
         (await adminMay(actor, async userId => (await getUserById(userId))?.role));
     } catch (error) {
-      if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
+      if (error instanceof UserLookupFailedError) {
+        getLog().error({ err: error.cause }, 'auth.provider_key_list_admin_check_failed');
+        return apiError(c, 503, error.message);
+      }
       throw error;
     }
     try {
