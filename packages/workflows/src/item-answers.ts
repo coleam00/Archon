@@ -187,6 +187,34 @@ function askAnswers(asks: readonly StoredItemAsk[], unreadable: ReadonlySet<stri
 /** The run event types that record an answer: to a question, or to an approval gate. */
 export const ITEM_ANSWER_EVENT_TYPES = ['wait_answered', 'approval_received'] as const;
 
+/** Why an answer read from a run event cannot be read: its answer or decision is missing. */
+function unreadableAnswer(answer: ItemAnswer): string[] {
+  if (answer.kind !== 'attention' && answer.kind !== 'gate') return [];
+  const recorded = answer.kind === 'attention' ? answer.answer : answer.decision;
+  if (recorded !== null) return [];
+  const field = answer.kind === 'attention' ? 'answer' : 'decision';
+  return [
+    `the ${field} recorded at node '${answer.node ?? ''}' of run '${answer.runId}' cannot be read by this binary`,
+  ];
+}
+
+/**
+ * The ids of an item's run tree, from `readItemRuns` in `item-read`: its own runs, those
+ * that could not be read among them, and every run below them. The runs whose events hold
+ * the item's answers.
+ */
+export function itemRunTree(found: {
+  runs: readonly { id: string }[];
+  degraded: readonly { runId: string }[];
+  descendantIds: readonly string[];
+}): string[] {
+  return [
+    ...found.runs.map(run => run.id),
+    ...found.degraded.map(report => report.runId),
+    ...found.descendantIds,
+  ];
+}
+
 /** Code-unit order, so the tie between runs does not depend on the locale. */
 function byRunId(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -195,9 +223,8 @@ function byRunId(a: string, b: string): number {
 /** The rows an item's answers are built from. */
 export interface ItemAnswerRows {
   /**
-   * The `ITEM_ANSWER_EVENT_TYPES` rows of the item's run tree (`itemRunTree` in
-   * `item-read`): its own runs and every run below them. Each run's rows in durable order;
-   * the runs in any order.
+   * The `ITEM_ANSWER_EVENT_TYPES` rows of the item's run tree (`itemRunTree`). Each run's
+   * rows in durable order; the runs in any order.
    */
   events: readonly WorkflowEventRow[];
   /** Every ruling on the item, in recording order. */
@@ -221,27 +248,20 @@ export function itemAnswerTimeline(rows: ItemAnswerRows): {
   answers: ItemAnswer[];
   unreadable: string[];
 } {
-  const unreadable: string[] = [];
   const events = [...rows.events]
     .sort((a, b) => byRunId(a.workflow_run_id, b.workflow_run_id))
     .map(itemAnswer);
-  for (const event of events) {
-    if (event.kind !== 'attention' && event.kind !== 'gate') continue;
-    const missing = event.kind === 'attention' ? event.answer === null : event.decision === null;
-    if (missing)
-      unreadable.push(
-        `the ${event.kind === 'attention' ? 'answer' : 'decision'} recorded at node '${event.node ?? ''}' of run '${event.runId}' cannot be read by this binary`
-      );
-  }
-  const rulings: ItemAnswer[] = [];
-  for (const read of rows.rulings) {
-    if ('type' in read)
-      unreadable.push(`ruling '${read.rulingId}' on the item cannot be read by this binary`);
-    else rulings.push(read);
-  }
+  const rulings = rows.rulings.flatMap(read => ('type' in read ? [] : [read]));
   const asks = splitAttentionRead(rows.asks);
-  for (const report of asks.degraded)
-    unreadable.push(`an ask run '${report.runId}' left on the item cannot be read by this binary`);
+  const unreadable = [
+    ...events.flatMap(unreadableAnswer),
+    ...rows.rulings.flatMap(read =>
+      'type' in read ? [`ruling '${read.rulingId}' on the item cannot be read by this binary`] : []
+    ),
+    ...asks.degraded.map(
+      report => `an ask run '${report.runId}' left on the item cannot be read by this binary`
+    ),
+  ];
   const answers = [
     ...events,
     ...rulings,

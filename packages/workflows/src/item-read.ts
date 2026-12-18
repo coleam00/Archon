@@ -88,7 +88,12 @@ import { runFields, runFieldsSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
 import { readParts } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
-import { ITEM_ANSWER_EVENT_TYPES, itemAnswerSchema, itemAnswerTimeline } from './item-answers';
+import {
+  ITEM_ANSWER_EVENT_TYPES,
+  itemAnswerSchema,
+  itemAnswerTimeline,
+  itemRunTree,
+} from './item-answers';
 import { itemHeldBehindSchema, itemHolds, type ItemHeldBehind } from './item-held-behind';
 import { recordedSpendSchema } from './schemas/run-usage-report';
 import { readItemUsage } from './run-usage-read';
@@ -434,23 +439,6 @@ function readLink(itemId: string, link: ItemLink): ItemReadLink {
   // A link joins two different items, so exactly one side is this item.
   const outgoing = from.id === itemId;
   return { ...rest, direction: outgoing ? 'outgoing' : 'incoming', other: outgoing ? to : from };
-}
-
-/**
- * The ids of an item's run tree, from `readItemRuns`: its own runs, those that could not be
- * read among them, and every run below them. The runs whose events hold the item's answers.
- */
-export function itemRunTree(
-  found: Pick<
-    NonNullable<Awaited<ReturnType<typeof readItemRuns>>>,
-    'runs' | 'degraded' | 'descendantIds'
-  >
-): string[] {
-  return [
-    ...found.runs.map(run => run.id),
-    ...found.degraded.map(report => report.runId),
-    ...found.descendantIds,
-  ];
 }
 
 /**

@@ -11,9 +11,10 @@ import { askItemRef } from '@archon/workflows/attention-item-refs';
 import {
   ITEM_ANSWER_EVENT_TYPES,
   itemAnswerTimeline,
+  itemRunTree,
   type ItemAnswerRows,
 } from '@archon/workflows/item-answers';
-import { itemRunTree, readItemRuns } from '@archon/workflows/item-read';
+import { readItemRuns } from '@archon/workflows/item-read';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { chosenAskOption, type StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 

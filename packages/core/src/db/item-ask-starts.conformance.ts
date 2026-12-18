@@ -146,6 +146,12 @@ async function receiptsFor(harness: Harness, runId: string) {
   return listed.filter(receipt => receipt.deliveryId === runId);
 }
 
+/** The item read of `issue-1`, as `runs --item --json` reads it. */
+function readIssue(store: IWorkflowStore, projectKey: string) {
+  const runs = { findLatestByCodebaseAndWorkingPath: async () => null, listActive: async () => [] };
+  return readItem(attentionQueueSource(store, runs), projectKey, 'issue-1');
+}
+
 /** A run on the item, or below `parent_run_id`, paused at a question. */
 async function waitingRun(
   harness: Harness,
@@ -478,14 +484,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
 
       // The item read (`runs --item --json`) lists the same decisions in the same order. Each
       // kind says what a binding makes of it, so a new kind fails here until it is decided.
-      const read = await readItem(
-        attentionQueueSource(store, {
-          findLatestByCodebaseAndWorkingPath: async () => null,
-          listActive: async () => [],
-        }),
-        on.projectKey,
-        'issue-1'
-      );
+      const read = await readIssue(store, on.projectKey);
       const asBinding: {
         [Kind in ItemAnswer['kind']]: (answer: Extract<ItemAnswer, { kind: Kind }>) => unknown[];
       } = {
@@ -550,14 +549,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       const item = await harness.store.getItem(
         String((await harness.store.getWorkflowRun(run))?.item_id)
       );
-      const read = await readItem(
-        attentionQueueSource(store, {
-          findLatestByCodebaseAndWorkingPath: async () => null,
-          listActive: async () => [],
-        }),
-        String(item?.projectKey),
-        'issue-1'
-      );
+      const read = await readIssue(store, String(item?.projectKey));
       expect(read?.answers).toContainEqual(
         expect.objectContaining({ kind: 'attention', runId: host, answer: null })
       );
