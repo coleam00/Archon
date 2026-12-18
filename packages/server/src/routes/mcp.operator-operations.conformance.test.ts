@@ -246,6 +246,26 @@ function mcpCatalog(host: ConformanceHost): void {
     });
   });
 
+  test('attention_wait refuses a cursor it did not hand out and names attention_list as the way back', async () => {
+    const app = operatorApp(host.deps);
+    const answer = await mcpAnswer(
+      await mcpRequest(
+        app,
+        'tools/call',
+        { name: 'attention_wait', arguments: { after: 'not-a-cursor' } },
+        await bearer()
+      )
+    );
+    // Core says to read the feed without after, which attention_wait cannot do.
+    expect(answer.result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        ok: false,
+        refusal: { code: 'cursor_invalid', message: expect.stringContaining('attention_list') },
+      },
+    });
+  });
+
   test('initialize and server/discover carry the same instructions, whose first paragraph stands alone in 512 characters', async () => {
     const app = operatorApp(host.deps);
     const initialized = await legacy(app, initialize);

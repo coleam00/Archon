@@ -125,8 +125,6 @@ Isolation failures carry a typed kind set where they are thrown; message text ne
 
 `isKnownIsolationError(err)` decides: any kind other than `unclassified` → produce the user message and block. An `unclassified` Git or Docker failure, or a programming error, is re-thrown as a crash with its original operation, stderr and exit code.
 
-`IsolationBlockedError` signals ALL message handling must stop — the user was already notified.
-
 ---
 
 ## The Adoption Pattern

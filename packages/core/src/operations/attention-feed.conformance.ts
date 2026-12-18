@@ -215,11 +215,15 @@ export function attentionFeedConformance(host: ConformanceHost): void {
       ]);
     });
 
-    test('a cursor that does not parse, or another install signed, is cursor_invalid, naming after', async () => {
+    test('a cursor that does not parse, or another install signed, is cursor_invalid', async () => {
       const refused: SurfaceOutcome = {
         ok: false,
-        // The input key, which every surface's caller can pass: a tool argument, a flag.
-        refusal: { code: 'cursor_invalid', message: expect.stringContaining('without after') },
+        // How to get a new cursor differs by surface: the CLI and HTTP read the feed again
+        // without after, MCP calls attention_list (its own test pins that).
+        refusal: {
+          code: 'cursor_invalid',
+          message: expect.stringContaining('not one this install handed out'),
+        },
       };
       expect(await host.call('attentionFeed', { after: 'not-a-cursor' })).toEqual(refused);
       const foreign = encodeFeedCursor([{ ref: 'x', digest: 'y' }], randomBytes(32));

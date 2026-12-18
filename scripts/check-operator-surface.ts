@@ -568,7 +568,7 @@ function existingPaths(input: {
   for (const { surface, writers, name } of input.writers)
     found.set(
       `writer ${surface.surface} ${name}`,
-      `${writers.file}: ${writers.export}.${name} has no entry, with its reason, on operator-surface-paths.ts.`
+      `${writers.file}: ${writers.export}.${name} has no entry on operator-surface-paths.ts; make it an operation on the operator table, or add it, with its reason, to operator-surface-paths.ts.`
     );
   const unreadable: string[] = [];
   for (const call of input.webCalls) {

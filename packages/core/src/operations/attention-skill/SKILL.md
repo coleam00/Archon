@@ -29,7 +29,9 @@ build one yourself.
    changed `items`, every `open` ref and the next `cursor`, or `outcome: "timeout"` with only
    the next `cursor`. Work the changed items as in step 2, then wait again with the cursor it
    returned. The cursor is the whole resume; nothing is kept for your connection, so a new
-   session continues from the last cursor you kept.
+   session continues from the last cursor you kept. A wait that refuses its cursor with
+   `cursor_invalid` was given one this install did not hand out: call `attention_list` again
+   for the current items and a new cursor.
 
 ## Who you are
 
@@ -71,7 +73,9 @@ projects; never widen what you act on because a name did not match.
 
 ## Holds
 
-`holdSet` stops new runs from starting until the hold is withdrawn. Name the `project` (and
+`holdSet` stops new runs from starting until the hold is withdrawn. Runs already running or
+paused continue; to stop one, `runPause`, `runCancel` or `runAbandon` it through
+`operate_write`. Name the `project` (and
 `item` for one item in it). `install: true` holds the whole install, every new run on it: set
 it only when your task says to stop new runs everywhere. Keep the `setId` that `holdSet`
 returns, and withdraw with `holdWithdraw` and that `setId`, so you remove only your own hold.
