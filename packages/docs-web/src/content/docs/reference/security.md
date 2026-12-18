@@ -355,6 +355,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `backupCreate` | `archon home backup` | `POST /api/backup/create` | Admin only |
 | `backupList` | `archon home backups` | `GET /api/backup/list` | Admin only |
 | `backupRestore` | `archon home restore` | `POST /api/backup/restore` | Admin only |
+| `backupCompact` | `archon home compact` | `POST /api/backup/compact` | Admin only |
 | `holdSet` | `archon hold set` | `POST /api/hold/set` | Admin only |
 | `holdAllow` | `archon hold allow` | `POST /api/hold/allow` | Admin only |
 | `holdWithdraw` | `archon hold withdraw` | `POST /api/hold/withdraw` | Admin only |

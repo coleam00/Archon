@@ -296,6 +296,38 @@ the store open comes last, and it changes neither `archon.db` nor its write-ahea
 | `store_unreadable` | The home's database does not open, so restore cannot read its runs: move `archon.db`, `archon.db-wal` and `archon.db-shm` aside yourself, then run again |
 | `input_invalid` | `--backup` is missing, empty or relative |
 
+### `home compact`
+
+Shrink the SQLite database file. Run retention deletes rows, but SQLite keeps the file at its
+size until it is rewritten; compact rewrites it. Stop `archon serve` and remove the wake job
+first, and take a backup with `archon home backup` before you start.
+
+```bash
+archon home compact
+archon home compact --json
+```
+
+Compact checks that nothing uses the store, with the same checks and refusals as
+[`home restore`](#home-restore), and that the home's volume has free space of about the
+database's size, which the rewrite needs. It then sets the install hold, checks again, rewrites
+the file with SQLite's `VACUUM`, checks it with `PRAGMA quick_check`, and withdraws its hold.
+SQLite rolls back a rewrite that fails, so the store stays as it was. It never marks a run.
+`--json` prints `{ ok: true, database, before: { bytes }, after: { bytes }, quickCheck }`: the
+size of `archon.db` and its write-ahead log before and after.
+
+Over HTTP (`POST /api/backup/compact`) compact runs inside the server, which holds the store open,
+so it always refuses there, as restore does.
+
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`.
+Every refusal is decided before anything is written:
+
+| Code | When |
+|---|---|
+| `store_not_compactable` | The install uses PostgreSQL, which Archon does not compact (its `VACUUM` belongs to your database tools or provider), or the file store; `store` says which |
+| `store_absent` | The home has no database yet |
+| `disk_insufficient` | The home's volume has less free space (`freeBytes`) than the database and its write-ahead log take (`neededBytes`) |
+| `server_running`, `waker_may_run`, `install_held`, `runs_live`, `store_in_use`, `store_unreadable` | As for [`home restore`](#home-restore): something may still use the store, or it does not open |
+
 ### `home backup-schedule`
 
 Install, inspect and remove the OS timer that backs up the install on an interval and keeps
