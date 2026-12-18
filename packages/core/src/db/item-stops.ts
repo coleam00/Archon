@@ -14,7 +14,6 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import {
   ITEM_STOPPED_METADATA_KEY,
-  itemStoppedMetadata,
   readItemStopped,
   RUN_STOP_REASON_METADATA_KEY,
   type ItemStopped,
@@ -393,14 +392,14 @@ export async function recordRunRefusedStart(
   runId: string,
   refusal: { limit: StoppedLimit } | { refused: StoppedRefusal }
 ): Promise<void> {
-  await changeRunStop(query, runId, (stop = { summary: null }) => {
-    const { summary, ...prior } = stop;
-    return itemStoppedMetadata(
-      summary,
-      'limit' in refusal
-        ? { ...prior, limit: refusal.limit }
-        : { ...prior, refused: [...(prior.refused ?? []), refusal.refused] }
-    );
+  await changeRunStop(query, runId, stored => {
+    // Patch the stored object rather than rebuilding from `readItemStopped`: a part this
+    // binary cannot read is written back as stored, while the part this write changes comes
+    // from the typed values it was given.
+    const stop = stored ?? { summary: null };
+    if ('limit' in refusal) return { ...stop, limit: refusal.limit };
+    const refused = Array.isArray(stop.refused) ? stop.refused : [];
+    return { ...stop, refused: [...refused, refusal.refused] };
   });
 }
 
@@ -418,14 +417,17 @@ export async function dropRetriedRefusal(
     atLimit: false,
   });
   if (causedBy === undefined) return;
-  await changeRunStop(query, causedBy.runId, stop => {
+  await changeRunStop(query, causedBy.runId, stored => {
     // A run that recorded no stop shows no refusal; writing one would make it stop its item.
-    if (stop === undefined) return undefined;
-    const { summary, refused, ...rest } = stop;
-    const kept = (refused ?? []).filter(
-      entry => entry.receiptId !== retried.receiptId || entry.bindingId !== retried.bindingId
-    );
-    return itemStoppedMetadata(summary, { ...rest, ...(kept.length > 0 ? { refused: kept } : {}) });
+    if (stored === undefined || !Array.isArray(stored.refused)) return undefined;
+    const kept = stored.refused.filter(entry => {
+      const record = storedObject(entry);
+      return record?.receiptId !== retried.receiptId || record.bindingId !== retried.bindingId;
+    });
+    if (kept.length === stored.refused.length) return undefined;
+    if (kept.length > 0) return { ...stored, refused: kept };
+    const { refused: _refused, ...rest } = stored;
+    return rest;
   });
 }
 
@@ -442,17 +444,20 @@ export async function changeHandOffIncomplete(
   unread: readonly TriggerFileReport[] = []
 ): Promise<void> {
   const joining = new Set(unread.map(entry => entry.file));
-  await changeRunStop(query, runId, stop => {
-    const { summary, handOffIncomplete = [], ...rest } = stop ?? { summary: null };
-    const listed = [
-      ...handOffIncomplete.filter(entry => !handedOn.has(entry.file) && !joining.has(entry.file)),
-      ...unread,
-    ];
-    if (stop === undefined && listed.length === 0) return undefined;
-    return itemStoppedMetadata(summary, {
-      ...rest,
-      ...(listed.length > 0 ? { handOffIncomplete: listed } : {}),
+  await changeRunStop(query, runId, stored => {
+    if (stored === undefined) {
+      return unread.length > 0 ? { summary: null, handOffIncomplete: [...unread] } : undefined;
+    }
+    const existing = Array.isArray(stored.handOffIncomplete) ? stored.handOffIncomplete : [];
+    const kept = existing.filter(entry => {
+      const file = storedObject(entry)?.file;
+      return typeof file !== 'string' || (!handedOn.has(file) && !joining.has(file));
     });
+    if (kept.length === existing.length && unread.length === 0) return undefined;
+    const listed = [...kept, ...unread];
+    if (listed.length > 0) return { ...stored, handOffIncomplete: listed };
+    const { handOffIncomplete: _handOffIncomplete, ...rest } = stored;
+    return rest;
   });
 }
 
@@ -461,30 +466,36 @@ export async function changeHandOffIncomplete(
  * completed run on an item. Locked,
  * so a sibling binding's refusal in another transaction adds to this stop rather than
  * replacing it: a limit and the preparation refusals of one run's end are kept together.
+ * `change` receives the stored stop object, not the read projection, and returns the object
+ * to store. Each writer changes only the part it means to change and copies every other key,
+ * limit, entry and value from the stored object, so a newer binary's unread parts survive.
  */
 export async function changeRunStop(
   query: Query,
   runId: string,
-  change: (stop: ItemStopped | undefined) => Record<string, unknown> | undefined
+  change: (stored: Record<string, unknown> | undefined) => Record<string, unknown> | undefined
 ): Promise<void> {
   const run = await lockRunStop(query, runId);
   if (run === undefined) return;
-  const changed = change(run.stop);
+  const changed = change(run.raw);
   if (changed === undefined) return;
   await query(
     `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
-    [runId, JSON.stringify(changed)]
+    [runId, JSON.stringify({ [ITEM_STOPPED_METADATA_KEY]: changed })]
   );
 }
 
 /**
  * The stop of `runId`, with its row locked until the transaction ends, or undefined when it
- * is not a completed run on an item.
+ * is not a completed run on an item. `stop` is the read projection; `raw` is the stored stop
+ * object, which `changeRunStop` patches.
  */
 export async function lockRunStop(
   query: Query,
   runId: string
-): Promise<{ stop: ItemStopped | undefined } | undefined> {
+): Promise<
+  { stop: ItemStopped | undefined; raw: Record<string, unknown> | undefined } | undefined
+> {
   const run = (
     await query<{ metadata: unknown }>(
       `SELECT metadata FROM remote_agent_workflow_runs
@@ -492,9 +503,19 @@ export async function lockRunStop(
       [runId]
     )
   ).rows[0];
-  return run === undefined
-    ? undefined
-    : { stop: readItemStopped(normalizeMetadata(run.metadata, { workflowRunId: runId })) };
+  if (run === undefined) return undefined;
+  const metadata = normalizeMetadata(run.metadata, { workflowRunId: runId });
+  return {
+    stop: readItemStopped(metadata),
+    raw: storedObject(metadata[ITEM_STOPPED_METADATA_KEY]),
+  };
+}
+
+/** A stored JSON value when it is a plain object, or undefined. */
+function storedObject(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 }
 
 /**

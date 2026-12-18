@@ -358,7 +358,7 @@ export function readItemStopped(metadata: Record<string, unknown>): ItemStopped 
   const value = metadata[ITEM_STOPPED_METADATA_KEY];
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const { summary, limit, refused, handOffIncomplete } = value as Record<string, unknown>;
-  // A key a newer binary adds, and an entry that does not read, is dropped; a new reason is kept.
+  // Dropped from this view only: stop writers patch stored JSON, so unread parts stay on write-back.
   const readLimit = stoppedLimitSchema.safeParse(limit);
   const readRefused = readEntries(refused, storedStoppedRefusalSchema);
   const readUnread = readEntries(handOffIncomplete, triggerFileReportSchema);

@@ -568,7 +568,9 @@ The engine-written records read this way:
 - the refusal reason: the `reason` of each `refused` entry in `metadata.item_stopped` and
   of a binding row's `refusal`. A reason code the reader does not know reads as that code,
   shows as a reason this version does not know, quoting the code, and leaves the start
-  refused. The stop's entry is kept, with its code, when the stop is written back.
+  refused. A stop writer patches the stored `item_stopped` object: it changes only the part
+  it means to change (the limit, one refused entry, or the hand-off files) and writes every
+  other top-level key, limit field, entry and value back as stored.
 
 Only the records marked above are held to keeping an unknown key on write-back. For any
 other record, do not rely on a key the reader does not know surviving a write. Two places
