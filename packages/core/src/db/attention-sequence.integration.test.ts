@@ -5,8 +5,9 @@
  * `attentionQueueSource`), and a write through the other handle wakes it at once, after one
  * read when it starts and one when it is woken. A wait going overdue, with no write at all,
  * wakes it the same way at its deadline. What only a probe finds (an unread trigger file, an
- * owner gone) reaches a blocked feed within one cadence of the host's observer, which the
- * waiting process runs.
+ * owner gone) wakes a blocked feed on the pass of the host's observer that records it, which
+ * the waiting process runs. The observer's cadence is its own test's to prove
+ * (`services/attention-observer.integration.test.ts`).
  */
 import { afterAll, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
@@ -30,30 +31,35 @@ const { attentionQueueSource, operatorAttentionQueue } = await import(
 const { attentionOperationEntries } = await import('../operations/attention-operations');
 const { invokeOperation } = await import('../operations/operation');
 const { nextAttentionDeadline } = await import('./attention-deadlines');
-const { ATTENTION_OBSERVER_CADENCE_MS, observeHostAttention } = await import(
-  '../services/attention-observer'
-);
+const { observeHostAttention } = await import('../services/attention-observer');
 const { installTriggerHost } = await import('../workflows/trigger-host');
 const { startRunLiveOwner } = await import('../services/run-live-owner');
 
 /** Well inside a cadence: a woken wait reads at once. */
 const AT_ONCE_MS = 500;
 
+/** What this host's observer last recorded, or null before its first record. */
+async function recordedObservation(hostId: string): Promise<string | null> {
+  const { rows } = await getDatabase().query<{ observed: string | null }>(
+    'SELECT observed FROM remote_agent_attention_observers WHERE host_id = $1',
+    [hostId]
+  );
+  return rows[0]?.observed ?? null;
+}
+
 /**
  * Hold the signal until this host's observer has recorded what it sees now, so its first
- * record does not wake a wait a test counts the reads of.
+ * record does not wake a wait a test counts the reads of. Returns that record.
  */
-async function observed(store: ReturnType<typeof createWorkflowStore>): Promise<void> {
+async function observed(
+  store: ReturnType<typeof createWorkflowStore>
+): Promise<{ hostId: string; digest: string }> {
   const { hostId } = await installTriggerHost(store);
   const expected = await observeHostAttention(store);
   const unsubscribe = await store.subscribeAttention?.(() => undefined);
   try {
     for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(20)) {
-      const { rows } = await getDatabase().query<{ observed: string | null }>(
-        'SELECT observed FROM remote_agent_attention_observers WHERE host_id = $1',
-        [hostId]
-      );
-      if (rows[0]?.observed === expected) return;
+      if ((await recordedObservation(hostId)) === expected) return { hostId, digest: expected };
     }
     throw new Error('the observer did not record');
   } finally {
@@ -253,26 +259,31 @@ function operatorFeed(store: ReturnType<typeof createWorkflowStore>) {
     invokeOperation(attentionOperationEntries.attentionFeed, deps, input, operator, 'cli');
 }
 
-/** Block a feed wait on the current list, run `happen`, and time the wait's answer. */
+/**
+ * Block a feed wait on the current list, run `happen`, and return the wait's answer with the
+ * observer's record before and after. `happen` makes no write, so within the feed's 30 s only
+ * the observer recording a new state can wake it: `recordAttentionObservation` writes the
+ * record and advances the attention sequence in one transaction. Nothing changes after
+ * `happen`, so a later pass can only rewrite the same record.
+ */
 async function blockedThen(
   store: ReturnType<typeof createWorkflowStore>,
   happen: () => Promise<void>
 ) {
   const feed = operatorFeed(store);
-  await observed(store);
+  const before = await observed(store);
   const first = await feed({ all: true });
   if (!first.ok) throw new Error('the feed refused');
   const waiting = feed({ after: first.result.cursor, timeout: 30, all: true });
   await Bun.sleep(100);
   await happen();
-  const at = Date.now();
   const waited = await waiting;
-  return { waited, tookMs: Date.now() - at };
+  return { waited, before: before.digest, recorded: await recordedObservation(before.hostId) };
 }
 
-test('an unreadable trigger file reaches a blocked feed within one observer cadence', async () => {
+test("an unreadable trigger file wakes a blocked feed on the observer's pass, with no write", async () => {
   const store = createWorkflowStore();
-  const { waited, tookMs } = await blockedThen(store, async () => {
+  const { waited, before, recorded } = await blockedThen(store, async () => {
     await mkdir(join(home, 'triggers'), { recursive: true });
     await writeFile(join(home, 'triggers', 'broken.json'), '{ not json');
   });
@@ -280,17 +291,19 @@ test('an unreadable trigger file reaches a blocked feed within one observer cade
     ok: true,
     result: { outcome: 'changed', items: [{ kind: 'unread_trigger_files' }] },
   });
-  expect(tookMs).toBeLessThan(ATTENTION_OBSERVER_CADENCE_MS + AT_ONCE_MS);
+  expect(recorded).not.toBe(before);
+  expect(recorded).toBe(await observeHostAttention(store));
 });
 
-test('an owner gone reaches a blocked feed within one observer cadence, with no write', async () => {
+test("an owner gone wakes a blocked feed on the observer's pass, with no write", async () => {
   const store = createWorkflowStore();
   const run = await seedRun(store, 'issue-5');
   const owner = await startRunLiveOwner(run.id);
-  const { waited, tookMs } = await blockedThen(store, () => owner.close());
+  const { waited, before, recorded } = await blockedThen(store, () => owner.close());
   expect(waited).toMatchObject({
     ok: true,
     result: { outcome: 'changed', items: [{ kind: 'owner_lost', ref: run.id }] },
   });
-  expect(tookMs).toBeLessThan(ATTENTION_OBSERVER_CADENCE_MS + AT_ONCE_MS);
+  expect(recorded).not.toBe(before);
+  expect(recorded).toBe(await observeHostAttention(store));
 });
