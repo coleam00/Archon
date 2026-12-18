@@ -729,7 +729,10 @@ test('a start a run caused is shown on that run, and a source rejection with no 
     'SELECT refusal FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1',
     [receiptId]
   );
-  expect(JSON.parse(String(stored.rows[0]?.refusal))).toEqual({ reason: 'rejected_by_source' });
+  expect(JSON.parse(String(stored.rows[0]?.refusal))).toEqual({
+    reason: 'rejected_by_source',
+    problem: "Input 'issue': missing",
+  });
 });
 
 test('a source rejection that names its item is listed on it, with no project to read it in', async () => {
@@ -764,6 +767,7 @@ test('a source rejection that names its item is listed on it, with no project to
         itemKey: 'issue-8',
         workflow: null,
         reason: 'rejected_by_source',
+        problem: "Input 'labelId': missing",
         // Refused while mapping: no start was recorded for a retry to start again.
         retryable: false,
       }),
