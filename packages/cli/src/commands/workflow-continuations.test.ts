@@ -1719,7 +1719,7 @@ test('a watch no job started warns once when an env file it loaded changes, and 
     expect(scan).toHaveBeenCalledTimes(3);
     // Both loops check before each pass, and one change warns once.
     expect(output.filter(line => (line as { warning?: string }).warning !== undefined)).toEqual([
-      { ok: true, action: 'wake', warning: 'env changed', definition: env },
+      { ok: true, action: 'wake', warning: 'env_changed', path: env },
     ]);
     expect(output.some(line => (line as { stop?: string }).stop !== undefined)).toBe(false);
     expect(JSON.stringify(output)).not.toContain('token-value');

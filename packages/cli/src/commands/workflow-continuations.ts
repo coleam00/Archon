@@ -542,8 +542,8 @@ function wakeControl(
           await writeJsonLine({
             ok: true,
             action: 'wake',
-            warning: 'env changed',
-            definition: file.path,
+            warning: 'env_changed',
+            path: file.path,
           });
         else
           console.log(
@@ -743,8 +743,8 @@ async function wake(
 
 /**
  * 75 when the engine changed under the watch, so its supervisor restarts it. A watch ends
- * only when it is told to stop (its job removed or replaced, its sources or env file changed, a
- * signal), which is not a failure: its failed passes are in its record. A one-shot wake
+ * only when it is told to stop (a signal, or for the installed job's watch its job removed or
+ * replaced, or its sources or env file changed), which is not a failure: its failed passes are in its record. A one-shot wake
  * exits 1 when its pass failed.
  */
 function wakeExitCode(watch: boolean, engineMoved: boolean, passes: readonly boolean[]): number {
