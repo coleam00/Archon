@@ -419,7 +419,7 @@ export function bindingDefinitionsPlan(
   };
 }
 
-export interface BindingDefinitionsDeps extends Pick<WorkflowDeps, 'loadConfig' | 'providers'> {
+export interface BindingDefinitionsDeps extends Pick<WorkflowDeps, 'loadConfig'> {
   /** The registered project at a launch path, or null when none is registered there. */
   projectOf: (cwd: string) => Promise<DefinitionsProject | null>;
   /**
@@ -480,7 +480,7 @@ export async function discoverBindingWorkflows(
 ): Promise<{ discovered: WorkflowLoadResult } | { refused: string }> {
   const discover = async (root: string): Promise<WorkflowLoadResult> => {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    return discoverWorkflowsWithConfig(root, deps.loadConfig, deps.providers);
+    return discoverWorkflowsWithConfig(root, deps.loadConfig);
   };
   const discoverOnce = (root: string): Promise<WorkflowLoadResult> =>
     readOnce(deps, `directory:${root}`, () => discover(root));

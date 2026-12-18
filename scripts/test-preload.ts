@@ -18,6 +18,7 @@ import {
 } from '@archon/paths/github-token-env';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { installTestHomeGuard } from '@archon/paths/test-home-guard';
+import { NO_AUTO_MAINTENANCE } from './bun-test-command';
 
 // Tests never send telemetry. A test that covers telemetry re-enables it in its own
 // child env.
@@ -80,6 +81,13 @@ process.env.WORKSPACE_PATH = '';
 process.env.WORKFLOW_ID = '';
 process.env.ARCHON_RUN_GITHUB_IDENTITY = '';
 process.env.ARCHON_NODE_EXECUTION = '';
+// Inside an Archon node GIT_CONFIG_PARAMETERS resets every credential helper and names the
+// run's own, so a test's git child would ignore the test's config and reach the run's real
+// GitHub credential (#7631). The harness's entry replaces it rather than blanking it:
+// bunTestEnv says why automatic maintenance stays off. GIT_CONFIG_COUNT is git's other
+// channel for command-scoped config; '' for the reason given below.
+process.env.GIT_CONFIG_PARAMETERS = NO_AUTO_MAINTENANCE;
+process.env.GIT_CONFIG_COUNT = '';
 // An operator's shell, or the Archon node a suite runs in, can name a real sources file.
 // `workflow wake`, `trigger check`, the wake-schedule install and a server boot would then
 // observe the operator's tracker with the operator's credentials (#6124). A test that

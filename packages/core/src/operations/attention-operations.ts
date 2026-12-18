@@ -26,7 +26,10 @@ import {
   startBindingPreparationStatusSchema,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
-import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
+import {
+  bindingRefusalSchema,
+  refusedBindingRetryable,
+} from '@archon/workflows/schemas/binding-refusal';
 import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import {
   attentionClaimSchema,
@@ -297,10 +300,12 @@ export const attentionStartSchema = z.object({
       status: startBindingPreparationStatusSchema,
       error: z.string().nullable(),
       /**
-       * `archon trigger retry` can start it again: it was refused and recorded its start
-       * (`refusedStartRetryable`).
+       * `archon trigger retry` can start it again: it was refused, recorded its start and no
+       * retry has taken it on yet (`refusedBindingRetryable`).
        */
       retryable: z.boolean(),
+      /** The refusal as the binding recorded it, or null; it decides which retry moves it on. */
+      refusal: bindingRefusalSchema.nullable(),
       /**
        * What admission decided for a `complete` binding, as its start request reads now:
        * `admitted` with the run, `queued` or `skipped` with what it waits behind. Preparing a
@@ -322,8 +327,8 @@ export function startBindingsOf(inspected: StartReceiptInspection): AttentionSta
     workflow: binding.intent?.launch.workflowName ?? null,
     status: binding.status,
     error: binding.error,
-    retryable:
-      binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refusal),
+    retryable: refusedBindingRetryable(binding),
+    refusal: binding.refusal ?? null,
     disposition: binding.disposition,
   }));
 }

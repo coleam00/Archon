@@ -27,12 +27,26 @@ function ownersAccepting(flag: string): FlagOwner[] {
     });
 }
 
+/** The help rows of the flags every operator operation takes besides its input flags. */
+export const OPERATION_FLAG_ROWS: Readonly<Record<(typeof OPERATION_FLAGS)[number], FlagHelp>> = {
+  'data-file': {
+    spec: `--data-file ${OPERATION_FLAG_VALUES['data-file']}`,
+    description:
+      'In place of the input flags: the input as JSON, from a file or stdin, so its text\nneeds no shell quoting. Its keys are the camelCase input names; an input flag\nis its key in kebab case unless spelled otherwise (--input fills inputs)',
+  },
+  as: {
+    spec: `--as ${OPERATION_FLAG_VALUES.as}`,
+    description:
+      'The name the operator acting declares for itself, recorded as said (never checked)',
+  },
+};
+
 /** Every flag in global --help order; owners select a scoped help's slice. */
 export const orderedFlags: FlagHelp[] = [
   {
     spec: `--${CHAT_PROJECT_ID_ARG} <id>`,
     description:
-      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, label, signal, cancel, pause, resume), whose scope is their input',
+      'Confine chat workflow commands to a registered project ID; an operator operation refuses it,\nsince its scope is its input',
     owners: ownersAccepting(CHAT_PROJECT_ID_ARG),
   },
   {
@@ -43,7 +57,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--base-branch <name>',
     description:
-      "Initial repository registration, or 'project set' on a registered project; omit at registration\nto follow the remote default. Use --base for a run's override.",
+      "Initial repository registration, or 'project set' on a registered project; omit at registration\nto follow the remote default. It must exist on the selected remote, or as a local branch when the\nrepository has no remote. Use --base for a run's override.",
     owners: [
       { command: 'project', subcommand: 'add' },
       { command: 'project', subcommand: 'set' },
@@ -137,12 +151,8 @@ export const orderedFlags: FlagHelp[] = [
       { command: 'workflow', subcommand: 'get' },
     ],
   },
-  {
-    spec: '--as <name>',
-    description:
-      "For 'workflow answer': the name the answerer declares for itself,\nrecorded with an attention wait's answer as said (never checked)",
-    owners: [{ command: 'workflow', subcommand: 'answer' }],
-  },
+  // The same row every operator operation that takes --as shows in its own help.
+  { ...OPERATION_FLAG_ROWS.as, owners: [{ command: 'workflow', subcommand: 'answer' }] },
   {
     spec: '--lost',
     description:
@@ -277,19 +287,6 @@ export function operationEntry(name: OperatorOperationName, description: string)
   const [command, ...rest] = cli.command;
   return { command, subcommand: rest.join(' '), spec: operationSpec(cli), description };
 }
-
-/** The help rows of the flags every operator operation takes besides its input flags. */
-export const OPERATION_FLAG_ROWS: Readonly<Record<(typeof OPERATION_FLAGS)[number], FlagHelp>> = {
-  'data-file': {
-    spec: `--data-file ${OPERATION_FLAG_VALUES['data-file']}`,
-    description:
-      'In place of the input flags: the input as JSON, from a file or stdin, so its text\nneeds no shell quoting. Its keys are the camelCase input names; an input flag\nis its key in kebab case unless spelled otherwise (--input fills inputs)',
-  },
-  as: {
-    spec: `--as ${OPERATION_FLAG_VALUES.as}`,
-    description: 'The name the answerer declares for itself, recorded as said (never checked)',
-  },
-};
 
 /**
  * Every whole `--name` token a help spec shows, such as `from` and `from-branch` in

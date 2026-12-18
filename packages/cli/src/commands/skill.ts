@@ -46,9 +46,9 @@ function writeSkillFiles(skillRoot: string, files: Record<string, string>): void
 }
 
 /**
- * Copy the bundled Archon skill into <targetPath>/.claude/skills/ (Claude Code)
- * and <targetPath>/.agents/skills/ (Codex):
- *   - `archon-cli` — router + capability references (run/manage/setup/author)
+ * Copy the bundled Archon skill (`ARCHON_SKILL_NAME`: router + capability references) into
+ * each of the project's skill roots (`projectSkillSearchRoots`), and return the directories it
+ * wrote, in that order. A caller reports these rather than spelling the paths again.
  *
  * Pure file-system helper used by both the standalone `skill add` CLI
  * command and the interactive setup wizard.
@@ -62,16 +62,17 @@ function writeSkillFiles(skillRoot: string, files: Record<string, string>): void
  * `archon` invocation — including `archon --help` — fails at module load when
  * the source skill files are missing from disk.
  */
-export async function copyArchonSkill(targetPath: string): Promise<void> {
+export async function copyArchonSkill(targetPath: string): Promise<string[]> {
   const { BUNDLED_SKILL_FILES } = await import('../bundled-skill');
-  for (const skillsRoot of projectSkillSearchRoots(targetPath)) {
+  return projectSkillSearchRoots(targetPath).map(skillsRoot => {
     for (const retired of RETIRED_ARCHON_SKILL_NAMES) {
       rmSync(join(skillsRoot, retired), { recursive: true, force: true });
     }
     const currentRoot = join(skillsRoot, ARCHON_SKILL_NAME);
     rmSync(currentRoot, { recursive: true, force: true });
     writeSkillFiles(currentRoot, BUNDLED_SKILL_FILES);
-  }
+    return currentRoot;
+  });
 }
 
 /**
@@ -92,7 +93,7 @@ export async function skillInstallCommand(targetPath: string): Promise<number> {
     const fileCount = Object.keys(BUNDLED_SKILL_FILES).length;
     const installTargets = projectSkillSearchRoots(absoluteTarget);
     console.log(
-      `Adding Archon skill (archon-cli, ${fileCount} files per destination) into ${installTargets.join(' and ')}`
+      `Adding Archon skill (${ARCHON_SKILL_NAME}, ${fileCount} files per destination) into ${installTargets.join(' and ')}`
     );
 
     await copyArchonSkill(absoluteTarget);

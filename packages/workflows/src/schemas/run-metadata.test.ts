@@ -54,6 +54,21 @@ test('a stopped refusal with a reason a newer binary wrote reads, kept as its co
   });
 });
 
+test('a stopped refusal keeps who held its checkout, without a wait a newer binary named', () => {
+  const entry = {
+    receiptId: 'r-1',
+    bindingId: 'restart',
+    workflow: 'review',
+    refusedAt: '2026-12-01T10:00:00.000Z',
+    reason: 'checkout_refused',
+  };
+  const refused = [{ ...entry, checkoutHeld: { runId: 'run-1', waitingFor: 'a_newer_wait' } }];
+  expect(readItemStopped({ [ITEM_STOPPED_METADATA_KEY]: { summary: null, refused } })).toEqual({
+    summary: null,
+    refused: [{ ...entry, checkoutHeld: { runId: 'run-1' } }],
+  });
+});
+
 test('a stop with parts a newer binary wrote projects what it can read and leaves the rest out', () => {
   const entry = {
     receiptId: 'r-1',

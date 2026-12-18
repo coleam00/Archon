@@ -131,7 +131,7 @@ function getBundledSignatures(providers: ProviderRegistry): readonly BundledSign
     const path = BUNDLED_WORKFLOW_PATHS[key];
     const owner = BUNDLED_WORKFLOW_OWNERS[key];
     const { workflow } = parseBundledWorkflow(
-      { providers },
+      {},
       content,
       path ? basename(path) : `${key}.yaml`,
       owner

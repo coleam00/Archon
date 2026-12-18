@@ -563,35 +563,3 @@ export async function deleteBranchTracked(
     return false;
   }
 }
-
-/**
- * Delete a remote branch and track the result. Never throws - remote branch deletion is best-effort.
- * Returns true if branch was deleted or already gone, false if deletion failed.
- */
-export async function deleteRemoteBranchTracked(
-  repoPath: string,
-  branchName: string,
-  result: DestroyResult,
-  remote = 'origin'
-): Promise<boolean> {
-  try {
-    await execFileAsync('git', ['-C', repoPath, 'push', remote, '--delete', branchName], {
-      timeout: GIT_OPERATION_TIMEOUT_MS,
-    });
-    getLog().debug({ repoPath, branchName }, 'remote_branch_deleted');
-    return true;
-  } catch (error) {
-    const err = error as Error;
-    try {
-      if (!(await remoteBranchExists(repoPath, remote, branchName, undefined))) return true;
-    } catch (inspectionError) {
-      getLog().warn(
-        { err: inspectionError, repoPath, branchName },
-        'remote_branch_delete_inspection_failed'
-      );
-    }
-    result.warnings.push(`Failed to delete remote branch '${branchName}': ${err.message}`);
-    getLog().error({ err, repoPath, branchName }, 'remote_branch_delete_failed');
-    return false;
-  }
-}

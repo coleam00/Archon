@@ -923,7 +923,7 @@ describe('server resource-start host', () => {
         operatorOperations.credentialUse,
         {
           credentials: { store: namedCredentials, codebases: workflowHost.records.codebases },
-          roleOf: async () => undefined,
+          userOf: async () => null,
         },
         { vendor: 'anthropic', name: 'personal' },
         { kind: 'operator' },

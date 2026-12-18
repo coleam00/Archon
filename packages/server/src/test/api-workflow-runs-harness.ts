@@ -78,6 +78,7 @@ mock.module('../auth', () => ({
   isArchonOwnedAuthPath: () => true,
   getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
   verifyMcpAccessToken: async () => null,
+  webPersonOf: async () => null,
 }));
 export function makeUser(id: string): User {
   return {
@@ -203,7 +204,7 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath: () => wsRoot(),
   generateTitle: mockGenerateAndSetTitle,
   resolveTitleRequest: mockResolveTitleRequest,
   createCodebaseChildResolver: mockCreateCodebaseChildResolver,
@@ -223,12 +224,12 @@ function parseOwnerRepoFake(name: string): { owner: string; repo: string } | nul
 const resolveProjectStorageKeyFake = realStorage.resolveProjectStorageKey;
 
 /**
- * Mutable so the filesystem-touching artifact tests can point ARCHON_HOME at a
- * real temp dir. A hard-coded '/tmp/...' is fine for tests that only assert
- * status codes, but tests that mkdir/readdir need a path that is absolute on
- * Windows too.
+ * The Archon home the mocked path functions report. It starts as this process's scratch home,
+ * which the test preload creates and removes, so no test reads or writes a home it does not
+ * own. A test that needs a home of its own sets one with `setMockArchonHome` and removes it
+ * with `removeTempTree`, as `api.artifacts-separators.test.ts` does.
  */
-export let mockArchonHome = '/tmp/.archon';
+export let mockArchonHome = realStorage.getArchonHome();
 export function setMockArchonHome(home: string): void {
   mockArchonHome = home;
 }
@@ -495,6 +496,8 @@ type ItemLinksDb = typeof import('@archon/core/db/item-links');
 mock.module('@archon/core/db/item-links', () => ({
   ...unusedItemLinks,
   listItemLinks: mock<ItemLinksDb['listItemLinks']>(async () => []),
+  // The stop list reads an item's dependencies through the transaction-scoped read.
+  readItemLinks: mock<ItemLinksDb['readItemLinks']>(async () => []),
 }));
 
 type ItemAsksDb = typeof import('@archon/core/db/item-asks');
@@ -515,6 +518,7 @@ mock.module('@archon/core/db/item-asks', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listRunNodeActivity: mock(async () => new Map()),
   listWorkflowEvents: mockListWorkflowEvents,
   listEventsForRuns: mockListEventsForRuns,
@@ -547,6 +551,7 @@ export { RealDetachedRunOwnerUnavailableError };
 export const mockReclaimContainerEnv = mock(async () => {});
 mock.module('@archon/core/services/cleanup/run-worktree', () => ({
   reclaimRunWorktree: async () => ({ warnings: [] }),
+  isOwnedWorktreeReleased: async () => false,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
 }));

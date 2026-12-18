@@ -91,7 +91,7 @@ export function describeSqlItemStopPreservationConformance(
         outcome: 'unmatched',
         bindings: [],
       });
-      const known = { ...entry, receiptId, reason: 'item_missing' as const };
+      const known = { ...entry, receiptId, reason: 'item_missing' as const, retryable: false };
       const query = harness.db.query.bind(harness.db);
       const rawStop = async () =>
         (await harness.store.getWorkflowRun(runId))?.metadata[ITEM_STOPPED_METADATA_KEY];
@@ -144,6 +144,47 @@ export function describeSqlItemStopPreservationConformance(
         limit: replacement,
         handOffIncomplete: [keptUnread, futureUnread, freshReport],
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a writer on a run that recorded no stop writes none', async () => {
+    const harness = await makeHarness();
+    try {
+      const runId = await createOnItem(harness, 'plan');
+      await harness.store.claimPendingWorkflowRun(runId);
+      await harness.store.completeWorkflowRun(
+        runId,
+        { duration_ms: 1 },
+        {},
+        { outcome: { kind: 'enum', value: 'planned' } }
+      );
+      const query = harness.db.query.bind(harness.db);
+      const metadata = async () => (await harness.store.getWorkflowRun(runId))?.metadata ?? {};
+
+      // Settling asks calls this with nothing unread: writing a stop would stop the item.
+      await changeHandOffIncomplete(query, runId, new Set(['/triggers/x.json']));
+      expect(ITEM_STOPPED_METADATA_KEY in (await metadata())).toBe(false);
+
+      // A retry of a start this run never refused has nothing to drop.
+      const receiptId = crypto.randomUUID();
+      await harness.store.acceptStartReceipt({
+        receipt: {
+          id: receiptId,
+          sourceInstanceId: 'run-ended',
+          deliveryId: runId,
+          contentDigest: receiptId,
+          receivedAt: new Date().toISOString(),
+          occurredAt: null,
+          sourceActor: { source: RUN_ENDED_SOURCE_ACTOR, id: runId },
+          itemKey: 'pr-7',
+        },
+        outcome: 'unmatched',
+        bindings: [],
+      });
+      await dropRetriedRefusal(query, { receiptId, bindingId: 'b-1' });
+      expect(ITEM_STOPPED_METADATA_KEY in (await metadata())).toBe(false);
     } finally {
       await harness.close();
     }

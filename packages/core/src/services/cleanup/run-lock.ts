@@ -8,9 +8,10 @@ import {
   countCommitsNotReachedBy,
   execFileAsync,
   getDefaultRemote,
-  hasUncommittedChangesStrict,
   localBranchExists,
+  readRemovalWork,
   readUncommittedWork,
+  removalWorkReason,
   toBranchName,
   toWorktreePath,
   worktreeExists,
@@ -163,7 +164,7 @@ export type RemoteTipsReader = (repo: RepoPath) => Promise<string[]>;
  * does. Network: never call in a claim.
  */
 export async function listRemoteTips(repo: RepoPath): Promise<string[]> {
-  const remote = await readTipsRemote(repo);
+  const remote = await readCleanupRemote(repo);
   return remote ? listAdvertisedTips(repo, remote) : [];
 }
 
@@ -189,7 +190,7 @@ export function sweepRemoteTips(): RemoteTipsReader {
 }
 
 async function fetchAndListTips(repo: RepoPath): Promise<string[]> {
-  const remote = await readTipsRemote(repo);
+  const remote = await readCleanupRemote(repo);
   if (!remote) return [];
   // `--no-prune` overrides a configured fetch.prune or remote.<name>.prune: cleanup never deletes refs.
   await execFileAsync('git', ['-C', repo, 'fetch', '--quiet', '--no-prune', '--', remote], {
@@ -199,11 +200,12 @@ async function fetchAndListTips(repo: RepoPath): Promise<string[]> {
 }
 
 /**
- * `worktree.remote`, else `origin` or the only remote. A repository with no remote, or
- * several and none chosen, has no tips to read: its unpushed commits stay counted, so
- * the worktree is retained for them.
+ * The remote cleanup reads tips from and reports a kept branch against: `worktree.remote`,
+ * else `origin` or the only remote. A repository with no remote, or several and none
+ * chosen, has no tips to read: its unpushed commits stay counted, so the worktree is
+ * retained for them.
  */
-async function readTipsRemote(repo: RepoPath): Promise<string | null> {
+export async function readCleanupRemote(repo: RepoPath): Promise<string | null> {
   return (await loadRepoConfig(repo)).worktree?.remote ?? (await getDefaultRemote(repo));
 }
 
@@ -246,13 +248,13 @@ export async function checkRemoval(
   // A merged or closed verdict has ruled out an open PR, so only it may let untouched
   // copyFiles copies go; every other settlement keeps the strict read.
   const removeUntouchedCopies = settlement.kind === 'merged' || settlement.kind === 'pr-closed';
-  if (
-    (await worktreeExists(workingPath)) &&
-    (removeUntouchedCopies
-      ? (await readUncommittedWork(workingPath)) === 'work'
-      : await hasUncommittedChangesStrict(workingPath))
-  ) {
-    return { blocker: { reason: 'uncommitted_changes', display: 'has uncommitted changes' } };
+  const work = !(await worktreeExists(workingPath))
+    ? 'none'
+    : removeUntouchedCopies
+      ? await readUncommittedWork(workingPath)
+      : await readRemovalWork(workingPath);
+  if (work === 'status' || work === 'flagged_file') {
+    return { blocker: { reason: 'uncommitted_changes', display: removalWorkReason(work) } };
   }
   const lock = await getCleanupRunLock(env, repoPath, settlement);
   switch (lock.kind) {

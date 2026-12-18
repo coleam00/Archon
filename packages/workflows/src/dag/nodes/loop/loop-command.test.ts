@@ -1,5 +1,4 @@
 // @archon-test-isolated
-import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import * as fs from 'fs/promises';
@@ -174,7 +173,6 @@ describe('loop.command (command-file-backed loop nodes)', () => {
       ].join('\n')
     );
     const { workflows, errors } = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(errors).toEqual([]);
@@ -242,7 +240,6 @@ describe('loop.command (command-file-backed loop nodes)', () => {
           : undefined;
       try {
         const { workflows, errors } = await discoverWorkflows(testDir, {
-          providers: providerRegistry,
           loadDefaults: false,
         });
         expect(errors).toEqual([]);

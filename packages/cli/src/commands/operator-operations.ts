@@ -544,14 +544,13 @@ async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<Q
 }
 
 /**
- * The install the backup operations read, as the CLI sees it, and the role the table reads
- * for an admin-only operation: `archon update` takes its pre-upgrade backup through the same
- * deps. The table asks `roleOf` only of a user, which the CLI acts as only for a chat member's
+ * The install the backup operations read, as the CLI sees it, and the user row whose role the
+ * table reads for an admin-only operation: `archon update` takes its pre-upgrade backup through
+ * the same deps. The table asks `userOf` only of a user, which the CLI acts as only for a chat member's
  * turn credential (`CliCaller`); the operator it lets through without asking.
  */
 export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps> {
-  const roleOf = async (userId: string) => (await getUserById(userId))?.role;
-  return { install: homeBackupInstall(await getArchonVersion()), roleOf };
+  return { install: homeBackupInstall(await getArchonVersion()), userOf: getUserById };
 }
 
 /**

@@ -624,6 +624,8 @@ const listedStop = {
       stoppedIn: { runId: 'run-1', workflow: 'stage-build', outcome: null },
       summary: null,
       failed: { error: 'provider stream ended before settled' },
+      // The server marks a stop whose text offers the restart.
+      restartable: true,
     },
   ],
   answerRefusals: {},

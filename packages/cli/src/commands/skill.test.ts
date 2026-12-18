@@ -54,10 +54,12 @@ describe('copyArchonSkill', () => {
   it('creates missing parents and writes exact bundled content in both destinations', async () => {
     const target = join(tempDir, 'missing-parent', 'project');
     expect(existsSync(target)).toBe(false);
-    await copyArchonSkill(target);
+    const written = await copyArchonSkill(target);
 
-    for (const root of ['.claude', '.agents']) {
-      const skillRoot = join(target, root, 'skills', 'archon-cli');
+    expect(written).toEqual(
+      ['.agents', '.claude'].map(root => join(target, root, 'skills', 'archon-cli'))
+    );
+    for (const skillRoot of written) {
       for (const [relativePath, content] of Object.entries(BUNDLED_SKILL_FILES)) {
         expect(readFileSync(join(skillRoot, relativePath), 'utf-8')).toBe(content);
       }

@@ -36,13 +36,17 @@ mock.module('@archon/paths', () => ({
   ...realPaths,
   createLogger: () => logger,
 }));
-// The engine this process recorded loading: the fixture's, since this test runs from source.
+// The engine this process recorded loading. The test picks which engine changed, the
+// fixture's, since this test runs from source; it is handed over only once the host really
+// recorded one, so a host that stops recording hands off nothing. The real reader is kept
+// first: Bun can patch the imported namespace in place, and the mock would then call itself.
 const realEngineFingerprint = await import('./engine-fingerprint');
+const realLoadedEngine = realEngineFingerprint.loadedEngine;
 type LoadedEngine = import('./engine-fingerprint').LoadedEngine;
 let recorded: LoadedEngine | null = null;
 mock.module('./engine-fingerprint', () => ({
   ...realEngineFingerprint,
-  loadedEngine: () => recorded,
+  loadedEngine: () => (realLoadedEngine() === null ? null : recorded),
 }));
 const { loadEngine } = realEngineFingerprint;
 const { createCliWorkflowHost } = await import('./workflow-host');
@@ -83,6 +87,7 @@ async function stub(path: string): Promise<string> {
 async function endRun(engine: LoadedEngine): Promise<void> {
   recorded = engine;
   const { store } = (await createCliWorkflowHost(undefined, 'host')).deps;
+  expect(realLoadedEngine()).not.toBeNull();
   const run = await store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
   await store.claimPendingWorkflowRun(run.id);
   await store.completeWorkflowRun(run.id, { duration_ms: 1 });
