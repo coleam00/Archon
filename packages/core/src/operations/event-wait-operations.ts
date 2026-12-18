@@ -18,7 +18,8 @@ import {
   unknownRef,
 } from './attention-operations';
 import { readAttentionItem, type AttentionItemDeps } from './attention-items';
-import { hostWakerCommands, type HostWakingDeps } from './answer-continuation';
+import type { HostWakingDeps } from './answer-continuation';
+import { installWakerCommands } from './attention-queue';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { settledOutcomeSchema } from '../workflows/continuation-outcome';
@@ -106,7 +107,7 @@ async function signalContinuation(
 ): Promise<SignalContinuation> {
   const continuation = await deps.continueSignaledWait(ref, runId);
   return continuation.kind === 'not_scheduled'
-    ? { ...continuation, wakeWith: await hostWakerCommands(deps) }
+    ? { ...continuation, wakeWith: await installWakerCommands(deps.hostWaking) }
     : continuation;
 }
 

@@ -1,7 +1,8 @@
 /**
  * Who continues a run whose pause an operator answered: one host fact (does this host wake
  * runs) and one run fact (may a continuation host take it up), with the install's wakers.
- * A signal names its wakers from the same host fact (`hostWakerCommands`).
+ * A signal and the `no_waker` queue item name their wakers from the same host fact
+ * (`installWakerCommands`).
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { z } from 'zod';
@@ -24,14 +25,6 @@ export interface HostWakingDeps {
 
 /** What answering reads beyond the attention deps: who continues an answered run. */
 export interface AnswerDeps extends AttentionItemDeps, HostWakingDeps {}
-
-/**
- * The commands that start a waker, as this host names them. Read only on a host that wakes
- * none: the list reads the install config, which no other answer or signal needs.
- */
-export function hostWakerCommands(deps: HostWakingDeps): Promise<string[]> {
-  return installWakerCommands(deps.hostWaking === 'no_wake_server');
-}
 
 /**
  * Who continues a run whose pause was answered. The host says whether it wakes runs
@@ -65,5 +58,9 @@ export async function answerContinuation(
   if (continues && deps.hostWaking === 'wakes') return { kind: 'scheduled' };
   const resumeCommand = spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId);
   if (!continues) return { kind: 'not_continuable', resumeCommand };
-  return { kind: 'not_scheduled', wakeWith: await hostWakerCommands(deps), resumeCommand };
+  return {
+    kind: 'not_scheduled',
+    wakeWith: await installWakerCommands(deps.hostWaking),
+    resumeCommand,
+  };
 }
