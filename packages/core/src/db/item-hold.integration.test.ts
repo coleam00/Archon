@@ -156,7 +156,10 @@ const end = async (id: string): Promise<void> => {
 };
 
 const source = () =>
-  attentionQueueSource(store, { findLatestByCodebaseAndWorkingPath: async () => null });
+  attentionQueueSource(store, {
+    findLatestByCodebaseAndWorkingPath: async () => null,
+    listActive: async () => [],
+  });
 
 /** The item reads of a later start of `build` on issue-1 and the attention list. */
 async function readsOfHeldItem() {
@@ -258,7 +261,10 @@ describe('one run of a workflow per item', () => {
     // source, that its owner is gone: this process claimed it and serves no endpoint.
     const item = await store.getItem(String((await getWorkflowRun(holder))?.item_id));
     const read = await readItem(
-      attentionQueueSource(store, { findLatestByCodebaseAndWorkingPath: async () => null }),
+      attentionQueueSource(store, {
+        findLatestByCodebaseAndWorkingPath: async () => null,
+        listActive: async () => [],
+      }),
       String(item?.projectKey),
       'issue-1'
     );

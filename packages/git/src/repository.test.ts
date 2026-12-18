@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 
 import { mkdtemp, mkdir as realMkdir, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { output, branch, git, repo } from './test-fixtures/git-harness';
+import { output, branch, clearLogger, git, mockLogger, repo } from './test-fixtures/git-harness';
 
 const trackTempRoot = trackTempRoots();
 
@@ -262,10 +262,24 @@ describe('git utilities', () => {
       });
     }
 
-    test('throws for unexpected errors', async () => {
+    test('throws and logs an unexpected failure on an existing path', async () => {
+      clearLogger();
       execSpy.mockRejectedValue(new Error('fatal: permission denied'));
 
-      await expect(git.findRepoRoot('/workspace/repo')).rejects.toThrow('Failed to find repo root');
+      await expect(git.findRepoRoot(tmpdir())).rejects.toThrow('Failed to find repo root');
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ startPath: tmpdir() }),
+        'find_repo_root_failed'
+      );
+    });
+
+    test('refuses a missing path without an error-level log', async () => {
+      clearLogger();
+      const missing = join(tmpdir(), 'archon-find-repo-root-missing', 'nope');
+      execSpy.mockRejectedValue(new git.GitFailure('not_repository', 'arbitrary wording'));
+
+      await expect(git.findRepoRoot(missing)).rejects.toThrow('Failed to find repo root');
+      expect(mockLogger.error).not.toHaveBeenCalled();
     });
   });
 

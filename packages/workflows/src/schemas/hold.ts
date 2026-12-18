@@ -33,6 +33,12 @@ export const holdSchema = z.object({
   setBy: z.string(),
   setAt: z.string().datetime(),
   reason: z.string().nullable(),
+  /**
+   * This set of the hold: a withdrawal that names it removes the hold only while it is still
+   * this set, so a hold withdrawn and set again since is kept. The install hold's `id` is
+   * always `install`, so this tells its sets apart. Null for an install hold an older binary set.
+   */
+  setId: z.string().nullable(),
 });
 export type Hold = z.infer<typeof holdSchema>;
 
@@ -116,6 +122,17 @@ export function describeHoldTarget(target: HoldTarget): string {
   if (target.scope === 'install') return 'the install';
   if (target.scope === 'project') return `project ${target.projectKey}`;
   return `item ${target.key} in project ${target.projectKey}`;
+}
+
+/**
+ * The CLI flags that name a hold's scope or an operator's target again, for a command an
+ * operator runs next: `--install`, `--project <key>`, or `--project <key> --item <key>`.
+ */
+export function holdScopeFlags(target: HoldScope | HoldTarget): string {
+  if (target.scope === 'install') return '--install';
+  if (target.scope === 'project') return `--project ${target.projectKey}`;
+  const item = 'item' in target ? target.item : target;
+  return `--project ${item.projectKey} --item ${item.key}`;
 }
 
 /** `the hold on project sasha (set by x at t: reason)`. */

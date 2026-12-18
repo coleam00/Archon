@@ -7,6 +7,7 @@ export const attentionDeclarations = declareOperations({
     resource: 'attention',
     action: 'get',
     permission: 'anyone',
+    readOnly: true,
     cli: {
       command: ['workflow', 'attention'],
       input: {
@@ -31,6 +32,7 @@ export const attentionDeclarations = declareOperations({
     resource: 'attention',
     action: 'feed',
     permission: 'anyone',
+    readOnly: true,
     cli: {
       command: ['workflow', 'attention'],
       modeFlag: {
@@ -67,11 +69,11 @@ export const attentionDeclarations = declareOperations({
       noProjectScope:
         "this command: its scope is --project, --all, or the working directory's project.",
     },
-    // POST: a cursor over many items outgrows a query string.
+    // A read despite the POST: a cursor over many items outgrows a query string.
     http: {
       method: 'post',
       summary:
-        'Wait until the attention items differ from a cursor, then return what changed, every open ref and the next cursor',
+        'Wait until the attention items differ from a cursor or the timeout passes: on a change, return what changed, every open ref and the next cursor; on a timeout, only the next cursor',
       failure: 'Failed to read the attention feed',
     },
   },
@@ -79,6 +81,7 @@ export const attentionDeclarations = declareOperations({
     resource: 'attention',
     action: 'answer',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       takesAs: true,
       command: ['workflow', 'answer'],
@@ -87,17 +90,17 @@ export const attentionDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<ref>',
-          description: 'The pause or ask to answer, by the ref the attention queue lists',
+          description: 'The attention item to answer, by the ref the attention queue lists',
         },
         choose: {
           kind: 'strings',
           value: '<id>',
           description:
-            'A choice the pause accepts: a declared option; repeat for a multi_select (omit for a message form)',
+            'A choice the item accepts: a declared option; repeat for a multi_select (omit for a message form)',
         },
         recommended: {
           kind: 'boolean',
-          description: 'In place of --choose: the option the wait or ask recommends',
+          description: 'In place of --choose: the option the item recommends',
         },
         text: {
           kind: 'string',
@@ -117,6 +120,7 @@ export const attentionDeclarations = declareOperations({
     resource: 'attention',
     action: 'withdraw',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       takesAs: true,
       command: ['workflow', 'withdraw'],
@@ -136,10 +140,66 @@ export const attentionDeclarations = declareOperations({
       failure: 'Failed to withdraw the attention item',
     },
   },
+  attentionClaim: {
+    resource: 'attention',
+    action: 'claim',
+    permission: 'runStarter',
+    readOnly: false,
+    cli: {
+      takesAs: true,
+      command: ['workflow', 'claim'],
+      input: {
+        ref: {
+          kind: 'string',
+          required: true,
+          value: '<ref>',
+          description:
+            'The attention item to claim, by the ref the attention queue lists; claiming again as\nthe holder renews the lease from now',
+        },
+        minutes: {
+          kind: 'integer',
+          value: '<minutes>',
+          description: 'How long the claim holds, 1 to 120 (default 15)',
+        },
+      },
+      noProjectScope: REF_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary: 'Claim an attention item by its ref, or renew the claim the caller holds',
+      failure: 'Failed to claim the attention item',
+    },
+  },
+  attentionRelease: {
+    resource: 'attention',
+    action: 'release',
+    permission: 'runStarter',
+    readOnly: false,
+    cli: {
+      takesAs: true,
+      command: ['workflow', 'release'],
+      input: {
+        ref: {
+          kind: 'string',
+          required: true,
+          value: '<ref>',
+          description:
+            'The attention item whose claim to let go, by the ref the attention queue lists',
+        },
+      },
+      noProjectScope: REF_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary: 'Release the claim the caller holds on an attention item',
+      failure: 'Failed to release the attention item',
+    },
+  },
   attentionLabel: {
     resource: 'attention',
     action: 'label',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'label'],
       input: {

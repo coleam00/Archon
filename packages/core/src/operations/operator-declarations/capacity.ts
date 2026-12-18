@@ -6,6 +6,7 @@ export const capacityDeclarations = declareOperations({
     resource: 'capacity',
     action: 'list',
     permission: 'anyone',
+    readOnly: true,
     cli: {
       input: {
         resource: {
@@ -26,6 +27,7 @@ export const capacityDeclarations = declareOperations({
     action: 'set',
     // An install-wide number reaches every user's runs.
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         resource: {
@@ -46,6 +48,29 @@ export const capacityDeclarations = declareOperations({
       method: 'post',
       summary: 'Set how many runs a resource admits at once, and admit the starts that now fit',
       failure: 'Failed to set capacity',
+    },
+  },
+  capacityRelease: {
+    resource: 'capacity',
+    action: 'release',
+    // A holder has no starter, and freeing one admits other users' attempts.
+    permission: 'admin',
+    readOnly: false,
+    cli: {
+      input: {
+        attempt: {
+          kind: 'string',
+          required: true,
+          value: '<attempt-id>',
+          description: 'The provider attempt to release, by its id',
+        },
+      },
+    },
+    http: {
+      method: 'post',
+      summary:
+        "Release a provider attempt's capacity held by a process this host cannot prove gone",
+      failure: 'Failed to release the provider attempt',
     },
   },
 });

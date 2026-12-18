@@ -6,7 +6,12 @@ import { createMockPlatform } from './dag/test-utils';
 import { attentionNotification } from './dag/nodes/wait/wait';
 import { CLI_WORKFLOW_SURFACE } from './deps';
 import * as owner from './pause-answer';
-import { pauseAnswerChoices, type AnswerablePause } from './pause-answer';
+import {
+  pauseAnswer,
+  pauseAnswerChoices,
+  pauseAnswerCommands,
+  type AnswerablePause,
+} from './pause-answer';
 import {
   OWNER_SENTINEL,
   PAUSED_RUN_FIXTURES,
@@ -14,7 +19,7 @@ import {
   printedAnswers,
 } from './pause-answer-fixtures';
 import { isWorkflowWaitContext } from './schemas/run-wait';
-import type { WorkflowRun } from './schemas/workflow-run';
+import { runAttention, type WorkflowRun } from './schemas/workflow-run';
 
 /** What the engine sent through `platform` when the run's pause opened. */
 function pauseNotice(run: WorkflowRun): string {
@@ -56,6 +61,21 @@ describe.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as cons
     });
   }
 );
+
+describe('pauseAnswer', () => {
+  test.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
+    '%s: the answer command by its ref, where its choices are listed, and each choice',
+    (_name, fixture) => {
+      const pause = runAttention(fixture.run);
+      if (pause?.kind !== 'attention') throw new Error(`fixture ${fixture.name} is not paused`);
+      const answer = pauseAnswer(CLI_WORKFLOW_SURFACE, pause);
+      expect(answer.command).toBe(`archon workflow answer --ref ${fixture.ref}`);
+      // The run that holds the pause, named by the ref, lists its full question.
+      expect(answer.see).toBe(`archon workflow attention ${fixture.ref.split(':')[0]}`);
+      expect(answer.choices).toEqual(pauseAnswerCommands(CLI_WORKFLOW_SURFACE, pause));
+    }
+  );
+});
 
 describe('checkout in use at an event wait', () => {
   test('gives the command that signals the wait by the ref its run shows', () => {

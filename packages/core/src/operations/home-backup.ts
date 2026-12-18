@@ -35,28 +35,13 @@ import {
   type HomeFileSource,
 } from '@archon/paths/home-backup';
 import { z } from 'zod';
-import { loadOpenedStoreKind } from '../config/store-selection';
 import { getSqliteDbPath } from '../db/connection';
+import type { HomeBackupDeps } from './home-backup-install';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
 import { backupSqlite } from './sqlite-backup';
 import { readWakeLastPass, wakeLastPassPath } from '../workflows/wake-last-pass';
-
-/** What the backup operations read of the install they run in. */
-export interface HomeBackupDeps {
-  install: {
-    /** The engine version a backup records as having taken it. */
-    engineVersion: string;
-    storeKind(): Promise<ArchonStoreKind>;
-    now(): Date;
-  };
-}
-
-/** The install as the server and the CLI hand it to the backup operations. */
-export function homeBackupInstall(engineVersion: string): HomeBackupDeps['install'] {
-  return { engineVersion, storeKind: loadOpenedStoreKind, now: () => new Date() };
-}
 
 export const BACKUP_PREFIX = 'archon-backup-';
 export const DATABASE_FILE = 'archon.db';
@@ -121,7 +106,7 @@ export const homeBackupRefusalSchema = z.discriminatedUnion('code', [
     setBy: z.string(),
     setAt: z.string(),
   }),
-  /** Restore: runs go on in a process that holds the store: `live`, or `waiting` on a hold. */
+  /** Restore: the store records runs as `live`, or `waiting` on a hold. */
   z.object({
     code: z.literal('runs_live'),
     message: z.string(),
@@ -369,7 +354,7 @@ function destinationRefusal(
   )
     return refuse({
       code: 'destination_inside_home',
-      message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass insideHome (--inside-home) to mean it.`,
+      message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass insideHome to mean it.`,
     });
   // Even where the home is meant, a backup cannot go inside an entry it copies.
   const copiedInto = sources.find(source =>
@@ -378,7 +363,7 @@ function destinationRefusal(
   if (copiedInto !== undefined)
     return refuse({
       code: 'destination_inside_home',
-      message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with insideHome (--inside-home).`,
+      message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with insideHome.`,
     });
   return undefined;
 }

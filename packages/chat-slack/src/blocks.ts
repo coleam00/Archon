@@ -115,24 +115,62 @@ function decisionButton(decision: Decision): Omit<types.Button, 'action_id' | 'v
 /** Slack rejects section text over 3000 characters. */
 const SECTION_TEXT_MAX = 3000;
 
-/** Slack rejects a message with more than 50 blocks. */
+/**
+ * Slack rejects a message with more than 50 blocks: an attention notice spends them on its
+ * intro, its controls and how to answer from the CLI, in that order.
+ */
 const MESSAGE_BLOCKS_MAX = 50;
 
+type CliAnswer = NonNullable<OpenNotice['cliAnswer']>;
+
+function contextBlock(text: string): KnownBlock {
+  return { type: 'context', elements: [{ type: 'mrkdwn', text }] };
+}
+
 /**
- * The host's lines saying how to answer a pause from the CLI, as context blocks. Lines are
- * split between blocks, never inside one, so every command a block shows is whole.
+ * One choice as shown: what it is and does, then its command on a line of its own. Only the
+ * label and description are cut; a choice whose command alone leaves no room is not shown.
  */
-function answerLineBlocks(lines: readonly string[]): KnownBlock[] {
-  const chunks: string[] = [];
-  let chunk = 'Answer from the CLI:';
-  for (const line of lines) {
-    if (chunk.length + 1 + line.length > SECTION_TEXT_MAX) {
-      chunks.push(chunk);
-      chunk = truncate(line, SECTION_TEXT_MAX);
-    } else chunk = `${chunk}\n${line}`;
+function choiceEntry({ label, does, command }: CliAnswer['choices'][number]): string | undefined {
+  const commandLine = `  \`${command}\``;
+  const room = SECTION_TEXT_MAX - commandLine.length - 1;
+  if (room < 1) return undefined;
+  return `${truncate(does === undefined ? label : `${label}: ${does}`, room)}\n${commandLine}`;
+}
+
+/**
+ * How to answer a pause from the CLI, in at most `budget` blocks. The answer command and the
+ * command listing every choice always lead; whole choices follow while blocks remain, and a
+ * last block counts the choices not shown and says where to see them. No command is cut.
+ */
+function cliAnswerBlocks(answer: CliAnswer, budget: number): KnownBlock[] {
+  const texts: string[] = [];
+  let shown = 0;
+  for (const choice of answer.choices) {
+    const entry = choiceEntry(choice);
+    if (entry === undefined) continue;
+    const last = texts.at(-1);
+    if (last !== undefined && last.length + 1 + entry.length <= SECTION_TEXT_MAX)
+      texts[texts.length - 1] = `${last}\n${entry}`;
+    // Keep one block for the head and one for the summary.
+    else if (texts.length < budget - 2) texts.push(entry);
+    else break;
+    shown += 1;
   }
-  if (lines.length > 0) chunks.push(chunk);
-  return chunks.map(text => ({ type: 'context', elements: [{ type: 'mrkdwn', text }] }));
+  const hidden = answer.choices.length - shown;
+  return [
+    contextBlock(
+      `Answer from the CLI: \`${answer.command}\` with a choice below; \`${answer.see}\` lists every choice.`
+    ),
+    ...texts.map(contextBlock),
+    ...(hidden === 0
+      ? []
+      : [
+          contextBlock(
+            `${String(hidden)} more ${hidden === 1 ? 'choice' : 'choices'} not shown here: \`${answer.see}\``
+          ),
+        ]),
+  ];
 }
 
 export function buildStatusBlocks(
@@ -415,30 +453,22 @@ export function buildAttentionNoticeBlocks(notice: OpenNotice): {
   fallbackText: string;
 } {
   const intro = noticeIntro(notice, `:bell: Needs attention — ${noticeHeader(notice)}`);
-  // How to answer from the CLI, including what no control offers (an answer in words).
-  const answers = answerLineBlocks(notice.answerLines ?? []);
   const controls = noticeControls(notice);
-  const fits = controls !== undefined && 1 + controls.length + answers.length <= MESSAGE_BLOCKS_MAX;
+  // The controls fit when the CLI answer's head and summary blocks still do.
+  const shownControls =
+    controls !== undefined && 1 + controls.length + 2 <= MESSAGE_BLOCKS_MAX
+      ? controls
+      : [contextBlock('Too many choices to answer in Slack; answer in Archon.')];
+  // How to answer from the CLI, including what no control offers (an answer in words).
+  const answers =
+    notice.cliAnswer === undefined
+      ? []
+      : cliAnswerBlocks(notice.cliAnswer, MESSAGE_BLOCKS_MAX - 1 - shownControls.length);
   return {
-    blocks: [
-      intro,
-      ...(fits
-        ? controls
-        : [
-            {
-              type: 'context' as const,
-              elements: [
-                {
-                  type: 'mrkdwn' as const,
-                  text: 'Too many choices to answer in Slack; answer in Archon.',
-                },
-              ],
-            },
-          ]),
-      ...answers,
-    ],
+    blocks: [intro, ...shownControls, ...answers],
+    // The ref leads the message, so the cut falls on a long message.
     fallbackText: truncate(
-      `${notice.workflowName} needs attention (run ${shortRunId(notice.runId)}): ${notice.message}`,
+      `${notice.workflowName} needs attention (ref ${notice.ref}): ${notice.message}`,
       300
     ),
   };
@@ -468,7 +498,7 @@ export function buildStallNoticeBlocks(notice: StalledNotice): {
         elements: [
           {
             type: 'mrkdwn',
-            text: `The run is still running. To end the stalled turn and discard its unfinished work: \`archon workflow end-turn ${notice.runId}\``,
+            text: `The run is still running. To end the stalled turn and discard its unfinished work: \`archon workflow end-turn --run ${notice.runId}\``,
           },
         ],
       },

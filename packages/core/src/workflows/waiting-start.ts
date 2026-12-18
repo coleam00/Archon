@@ -16,7 +16,10 @@ import { startFileKey, type StartFiles } from './trigger-files';
 
 /** A waiting start's receipt, and its binding as recorded. */
 export interface WaitingStart {
-  receipt: Pick<StartReceiptInspection, 'sourceActor' | 'sourceInstanceId' | 'itemKey' | 'retries'>;
+  receipt: Pick<
+    StartReceiptInspection,
+    'sourceActor' | 'sourceInstanceId' | 'itemKey' | 'retries' | 'firedSource'
+  >;
   bindingRevision: string | null;
   intent: ResourceStartBindingIntent;
 }

@@ -13,7 +13,7 @@ export const ITEM_TARGET = {
     kind: 'string',
     required: true,
     value: '<id|name|key>',
-    description: 'The project the item is in, by codebase id, name or project key',
+    description: 'The project the item is in, by project id, project name or project key',
   },
   item: { kind: 'string', required: true, value: '<key>', description: "The item's key" },
 } as const;

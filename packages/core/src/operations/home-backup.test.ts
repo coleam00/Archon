@@ -26,9 +26,9 @@ import {
   pruneScheduledBackups,
   takeBackup,
   type BackupHomeResult,
-  type HomeBackupDeps,
   type ListBackupsResult,
 } from './home-backup';
+import type { HomeBackupDeps } from './home-backup-install';
 import { invokeOperation, type PermissionDeps } from './operation';
 import type { RunActor } from './run-authorization';
 
@@ -57,7 +57,7 @@ function deps(
   storeKind: 'sqlite' | 'postgresql' | 'files' = 'sqlite'
 ): HomeBackupDeps & PermissionDeps {
   return {
-    roleOf: async () => undefined,
+    userOf: async () => null,
     install: {
       engineVersion: '9.9.9',
       storeKind: async () => storeKind,

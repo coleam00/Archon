@@ -33,6 +33,7 @@ const declared = declareOperations({
     resource: 'test',
     action: 'echo',
     permission: 'anyone',
+    readOnly: false,
     cli: {
       takesAs: true,
       input: {
@@ -44,6 +45,18 @@ const declared = declareOperations({
         },
         times: { kind: 'integer', value: '<n>', description: 'How many times to echo it' },
         tag: { kind: 'pairs', value: '<k=v>', description: 'A tag to echo; repeatable' },
+        notes: {
+          kind: 'pairs',
+          flag: 'note',
+          value: '<k=text>',
+          description: 'A note to echo; repeatable',
+          files: {
+            flag: 'note-file',
+            value: '<k=path>',
+            description: "A note from a file's content",
+          },
+        },
+        doc: { kind: 'document', value: '<path>', description: 'A YAML or JSON document to echo' },
       },
     },
     http: { method: 'post', summary: 'Echo a value', failure: 'Failed to echo' },
@@ -52,6 +65,7 @@ const declared = declareOperations({
     resource: 'test',
     action: 'tally',
     permission: 'anyone',
+    readOnly: false,
     cli: {
       command: ['test', 'tally'],
       input: {
@@ -65,6 +79,7 @@ const declared = declareOperations({
     resource: 'test',
     action: 'tallyEvery',
     permission: 'anyone',
+    readOnly: false,
     cli: {
       command: ['test', 'tally'],
       modeFlag: { flag: 'every', description: 'Tally every item' },
@@ -79,16 +94,20 @@ const testEcho = operationOver<object>()(declared.testEcho, {
     value: z.string().min(1),
     times: z.number().int().min(1).optional(),
     tag: z.record(z.string(), z.string()).optional(),
+    notes: z.record(z.string(), z.string()).optional(),
+    doc: z.record(z.string(), z.unknown()).optional(),
   }),
-  result: z.object({ value: z.string(), tag: z.record(z.string(), z.string()).optional() }),
+  result: z.object({
+    value: z.string(),
+    tag: z.record(z.string(), z.string()).optional(),
+    notes: z.record(z.string(), z.string()).optional(),
+    doc: z.record(z.string(), z.unknown()).optional(),
+  }),
   refusals: { set: echoRefusals, codes: ['echo_refused'] },
-  run: async (_deps, { value, times = 1, tag }) =>
+  run: async (_deps, { value, times = 1, ...echoed }) =>
     value === 'no'
       ? echoRefusals.refuse({ code: 'echo_refused', message: `The echo refuses '${value}'.` })
-      : {
-          ok: true,
-          result: { value: value.repeat(times), ...(tag === undefined ? {} : { tag }) },
-        },
+      : { ok: true, result: { value: value.repeat(times), ...echoed } },
 });
 
 export const echoOperations = operationTable({ testEcho });

@@ -10,8 +10,8 @@ import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   execFileAsync,
   getGitCheckoutIdentity,
-  hasUncommittedChangesStrict,
   isWorktreeRegistered,
+  readRemovalWork,
   readUncommittedWork,
   removeSafeDirectory,
   toRepoPath,
@@ -26,7 +26,7 @@ import {
   WorktreeUncommittedChangesError,
 } from '../../errors';
 import type { DestroyResult, WorktreeDestroyOptions } from '../../types';
-import { deleteBranchTracked, deleteRemoteBranchTracked } from './branches';
+import { deleteBranchTracked } from './branches';
 import {
   CREATION_MARKER,
   GIT_OPERATION_TIMEOUT_MS,
@@ -60,7 +60,6 @@ export async function destroyWorktree(
   const result: DestroyResult = {
     worktreeRemoved: false,
     branchDeleted: null,
-    remoteBranchDeleted: null,
     directoryClean: false,
     warnings: [],
   };
@@ -98,16 +97,6 @@ export async function destroyWorktree(
   // Delete associated branch if provided (best-effort cleanup)
   if (options.branchName) {
     result.branchDeleted = await deleteBranchTracked(repoPath, options.branchName, result);
-
-    // Delete remote branch if requested (e.g., after PR merge)
-    if (options.deleteRemoteBranch) {
-      result.remoteBranchDeleted = await deleteRemoteBranchTracked(
-        repoPath,
-        options.branchName,
-        result,
-        options.remote
-      );
-    }
   }
 
   return result;
@@ -119,7 +108,7 @@ async function releaseGuarded(
   options: WorktreeDestroyOptions,
   guardedRemoval: GuardedRemoval
 ): Promise<DestroyResult> {
-  if (!options.canonicalRepoPath || options.branchName || options.deleteRemoteBranch) {
+  if (!options.canonicalRepoPath || options.branchName) {
     throw new Error(
       'Guarded worktree release requires the canonical repository and checkout-only removal'
     );
@@ -165,7 +154,6 @@ async function releaseGuarded(
     worktreeRemoved: true,
     directoryClean,
     branchDeleted: null,
-    remoteBranchDeleted: null,
     warnings,
   };
 }
@@ -191,7 +179,8 @@ async function dropSafeDirectory(worktreePath: string, warnings: string[]): Prom
 }
 
 /**
- * A present checkout is removed only with its repository and creation proof.
+ * A present checkout is removed only with its repository and creation proof; every way the
+ * proof fails is an `ownership_unverified` failure, which a caller can refuse by type.
  * Returns whether Archon added the checkout's global safe.directory entry.
  */
 async function verifyOwnedCheckout(
@@ -199,7 +188,8 @@ async function verifyOwnedCheckout(
   options: WorktreeDestroyOptions | undefined
 ): Promise<boolean> {
   if (!options?.canonicalRepoPath || !options.creationId) {
-    throw new Error(
+    throw new IsolationFailure(
+      'ownership_unverified',
       `Cannot verify worktree ownership at ${worktreePath}: canonical repository and creation proof are required; retained for operator inspection`
     );
   }
@@ -209,7 +199,8 @@ async function verifyOwnedCheckout(
     options.creationId
   );
   if (!(await isWorktreeRegistered(options.canonicalRepoPath, worktreePath))) {
-    throw new Error(
+    throw new IsolationFailure(
+      'ownership_unverified',
       `Cannot verify worktree ownership at ${worktreePath}: not registered with the expected repository`
     );
   }
@@ -253,14 +244,17 @@ async function removeCheckout(
     gitArgs.push('--force');
   } else if (options.removeUntouchedCopies) {
     const work = await readUncommittedWork(toWorktreePath(worktreePath));
-    if (work === 'work') throw new WorktreeUncommittedChangesError(worktreePath);
+    if (work === 'status' || work === 'flagged_file') {
+      throw new WorktreeUncommittedChangesError(worktreePath, work);
+    }
     // Git counts every untracked file as a change; this read has just proven they are
     // untouched copies and that the index hides nothing. One `--force` still leaves a
     // lock to refuse the removal, and nothing in the checkout moves before Git decides.
     if (work === 'untouched-copies') gitArgs.push('--force');
-  } else if (await hasUncommittedChangesStrict(toWorktreePath(worktreePath))) {
+  } else {
     // A caller that did not opt in never opens a copy: any untracked file is work.
-    throw new WorktreeUncommittedChangesError(worktreePath);
+    const work = await readRemovalWork(toWorktreePath(worktreePath));
+    if (work !== 'none') throw new WorktreeUncommittedChangesError(worktreePath, work);
   }
   gitArgs.push(worktreePath);
 

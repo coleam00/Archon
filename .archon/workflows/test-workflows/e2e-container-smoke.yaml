@@ -1,6 +1,6 @@
 # E2E smoke test — container isolation for folder projects (Phase B, #2153)
 # Bash-node-only, NO AI credential. Runs against a folder project with --container:
-#   bun run cli workflow run e2e-container-smoke --folder --container --cwd <dir> "smoke"
+#   bun run cli workflow run --workflow e2e-container-smoke --project <folder-project> --container --message "smoke"
 # Proves the deterministic nodes exec INSIDE the managed runner container over an
 # overlay of the folder root, and that an overlay write is visible in the merged
 # view across separate exec calls within the run.

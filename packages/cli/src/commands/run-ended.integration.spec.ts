@@ -15,6 +15,7 @@ import {
   awaitCompletedRuns,
   completedRuns,
   makeFixture,
+  PROJECT,
   RUN_ENDED,
   type RunRow,
   runOn,
@@ -85,7 +86,7 @@ describe('a run-ended binding', () => {
     fixture.bind('build-after-plan', RUN_ENDED);
     const started = await fixture.spawnCli(runOn('stage-a', 'issue-1'));
     expect(started.exitCode, started.stderr).toBe(0);
-    // The CLI exited after A; B runs in the executor A's end spawned.
+    // The CLI followed A to its end and exited; B runs in the executor A's end spawned.
     const runs = await awaitCompletedRuns(fixture, 2);
     expect(runs.map(run => run.workflow_name)).toEqual(['stage-a', 'stage-b']);
     expect(inputsOf(runs[1])).toEqual({ plan: 'planned: p1', issue: 'i1' });
@@ -101,18 +102,13 @@ describe('a run-ended binding', () => {
         inputs: { plan: { result: '/plan' }, issue: { item: 'key' } },
       },
     });
-    // A link names items of a registered project, and the first run registers it.
-    await fixture.cli(route.run, [
-      ...['workflow', 'run', 'stage-b', '--no-worktree'],
-      ...['--input', 'plan=p', '--input', 'issue=i'],
-    ]);
     for (const member of ['m1', 'm2'])
       await fixture.cli(route.link, [
         ...[
           'link',
           'record',
           '--project',
-          'project',
+          PROJECT,
           '--item',
           member,
           '--kind',
@@ -126,10 +122,9 @@ describe('a run-ended binding', () => {
       await fixture.settle();
       return completedRuns(fixture, count);
     };
-    await plan('m1', 3);
-    const runs = await plan('m2', 5);
+    await plan('m1', 2);
+    const runs = await plan('m2', 4);
     expect(runs.map(run => run.workflow_name)).toEqual([
-      'stage-b',
       'stage-a',
       'stage-b',
       'stage-a',
@@ -140,10 +135,10 @@ describe('a run-ended binding', () => {
       JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'order-1', '--json']))
     );
     expect(order.runs.map(run => [run.id, run.cause])).toEqual([
-      [runs[2]?.id, { kind: 'run_ended', runId: runs[1]?.id, sourceInstanceId: 'build-order' }],
-      [runs[4]?.id, { kind: 'run_ended', runId: runs[3]?.id, sourceInstanceId: 'build-order' }],
+      [runs[1]?.id, { kind: 'run_ended', runId: runs[0]?.id, sourceInstanceId: 'build-order' }],
+      [runs[3]?.id, { kind: 'run_ended', runId: runs[2]?.id, sourceInstanceId: 'build-order' }],
     ]);
-    expect(inputsOf(runs[2])).toEqual({ plan: 'planned: m1', issue: 'm1' });
-    expect(inputsOf(runs[4])).toEqual({ plan: 'planned: m2', issue: 'm2' });
+    expect(inputsOf(runs[1])).toEqual({ plan: 'planned: m1', issue: 'm1' });
+    expect(inputsOf(runs[3])).toEqual({ plan: 'planned: m2', issue: 'm2' });
   });
 });

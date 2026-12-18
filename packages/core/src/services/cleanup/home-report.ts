@@ -34,11 +34,9 @@ import {
   linksOutOfWorkspace,
   runStorageRoot,
   workspaceProjects,
-  type LinkedPath,
-  type OrphanRunFiles,
-  type RunFileKind,
 } from './run-files';
-import { runRetentionPass, type RetentionReport } from './run-retention';
+import type { LinkedPath, OrphanRunFiles, RetentionReport, RunFileKind } from './reports';
+import { runRetentionPass } from './run-retention';
 import type { StoreInspection, StoreStorage } from './store-inspection';
 
 /** The kinds of file a project holds: the three kinds of run file, worktrees, and the rest. */

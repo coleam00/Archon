@@ -204,10 +204,12 @@ describe("a start a run's failure caused, refused before launch, retried", () =>
       },
       { workflowName: 'stage-ai' }
     );
-    await attempt(route.run, runOn('breaks', 'issue-5', 'p5', 'i5'));
+    await cli(route.run, runOn('breaks', 'issue-5', 'p5', 'i5'));
+    expect((await fixture.settleOutputs()).map(ran => ran.exitCode)).toEqual([1]);
     const [refused] = fixture.rows<{ id: string; refusal: string | null }>(
       `SELECT r.id, b.refusal FROM remote_agent_start_receipts r
-         JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id`
+         JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id
+         WHERE b.binding_id = 'judge-after-failure'`
     );
     expect(refused?.refusal).toContain('no_default_provider');
 

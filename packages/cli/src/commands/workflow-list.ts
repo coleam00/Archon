@@ -1,7 +1,6 @@
 import { getPluginsPath } from '@archon/paths';
 import { scanReceipts } from '@archon/plugin-manifest/store';
 import { loadConfig } from '@archon/core/config/config-loader';
-import { providerRegistry } from '@archon/providers';
 import { formatFixtureReport, runFixtures } from '@archon/workflows/fixture-runner';
 import { resolveWorkflowName, suggestWorkflowNames } from '@archon/workflows/router';
 import { workflowSourceConfigFrom } from '@archon/workflows/run-source';
@@ -11,7 +10,7 @@ import type {
   WorkflowLoadResult,
   WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
-import { createCliWorkflowHost } from '../utils/workflow-host';
+import { createCliCommandHost } from '../utils/command-host';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { resolveDryRunEnvironment } from './workflow-dry-run';
 
@@ -31,7 +30,7 @@ export async function loadWorkflows(
   try {
     // Home-scoped workflows at ~/.archon/workflows/ are discovered automatically —
     // no option needed since the discovery helper reads them unconditionally.
-    return await discoverWorkflowsWithConfig(cwd, config, providerRegistry);
+    return await discoverWorkflowsWithConfig(cwd, config);
   } catch (error) {
     const err = error as Error;
     throw new Error(
@@ -161,7 +160,7 @@ export async function workflowTestCommand(
       sourceConfig: workflowSourceConfigFrom(config),
       config,
       resolveExecConfig: async () =>
-        resolveDryRunEnvironment(await createCliWorkflowHost(), invokingCwd, config),
+        resolveDryRunEnvironment(await createCliCommandHost(), invokingCwd, config),
       ...(target !== undefined ? { target } : {}),
     });
   } catch (error) {

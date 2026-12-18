@@ -5,22 +5,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import {
-  clearRegistry,
-  codexDescriptor,
-  getRegisteredProviders,
-  registerProvider,
-  providerRegistry,
-} from '@archon/providers';
+import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { isWorkflowWaitContext, runAttention } from '@archon/workflows/schemas/workflow-run';
 import { createWorkflowOperations } from '@archon/core/operations/workflow-operations';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
-import { processProviderRegistration } from '@archon/core/providers/process-registration';
-import { getSourceProviderEntry, setLogSink } from '@archon/paths';
-import { readdirSync } from 'node:fs';
-import { loadConfig, clearConfigCache } from '@archon/core/config/config-loader';
+import { loadConfig } from '@archon/core/config/config-loader';
 import * as connection from '@archon/core/db/connection';
 import { SqliteAdapter } from '@archon/core/db/adapters/sqlite';
 import { PostgresAdapter } from '@archon/core/db/adapters/postgres';
@@ -29,7 +20,9 @@ import {
   createInMemoryWorkflowHostStore,
 } from '../test-support/workflow-store';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { spyOnJsonStdout } from '../test-support/workflow-harness-output';
+import { queuedStarts } from '../test-support/in-process-executor';
 
 const tempRoots = trackTempRoots();
 const priorEnv = { ...process.env };
@@ -72,15 +65,41 @@ async function createTestHost(): Promise<WorkflowHost> {
   return host;
 }
 
+/**
+ * Register `project` as a folder project on `host`, start `workflow` there through the
+ * runStart operation, and execute the admitted start on the same host, as its `trigger
+ * execute` process would.
+ */
+async function startRun(
+  host: WorkflowHost,
+  project: string,
+  workflow: string,
+  message: string
+): Promise<void> {
+  const registered = await registerLocalProject(host.records.codebases, {
+    path: project,
+    folder: true,
+  });
+  if (registered.status !== 'registered') throw new Error('project add refused');
+  const { operatorOperationCommand } = await import('./operator-operations');
+  const { triggerCommand } = await import('./trigger');
+  const flags = { workflow, project: registered.result.codebaseId, message };
+  expect(await operatorOperationCommand(host, 'runStart', flags, true, process.env, project)).toBe(
+    0
+  );
+  const [start, ...more] = queuedStarts();
+  if (!start || more.length > 0) throw new Error('Expected one admitted start');
+  await triggerCommand(host, 'execute', [start.requestId], { host: start.hostId });
+}
+
 test('real CLI commands pause, answer, resume and query one run without SQL', async () => {
   const root = tempRoots(mkdtempSync(join(tmpdir(), 'archon-cli-store-')));
   const project = join(root, 'project');
   const archonHome = join(root, 'home');
   process.env.ARCHON_HOME = archonHome;
   process.env.ARCHON_TELEMETRY_DISABLED = '1';
-  delete process.env.ARCHON_USER_ID;
-  delete process.env.USER;
-  delete process.env.USERNAME;
+  // A start runs as the CLI's user.
+  process.env.ARCHON_USER_ID = 'store-test';
   delete process.env.DATABASE_URL;
   setPlatformPolicies([]);
   registerBuiltinProviders();
@@ -136,26 +155,17 @@ nodes:
   try {
     expect(() => connection.getDatabase()).toThrow('CLI reached SQL');
     sqlAccesses = 0;
-    const {
-      workflowRunCommand,
-      operatorOperationCommand,
-      continueResumedRun,
-      workflowGetCommand,
-      workflowRunsCommand,
-      workflowStatusCommand,
-      workflowLogsCommand,
-    } = await import('./workflow');
-    await workflowRunCommand(host, project, 'portable', 'Run the portable workflow', {
-      folder: true,
-      noWorktree: true,
-      quiet: true,
-      conversationId: 'transport-only',
-    });
+    const { workflowGetCommand, workflowRunsCommand, workflowStatusCommand, workflowLogsCommand } =
+      await import('./workflow');
+    const { operatorOperationCommand } = await import('./operator-operations');
+    const { continueResumedRun } = await import('./workflow-control');
+    await startRun(host, project, 'portable', 'Run the portable workflow');
     const paused = (await store.listWorkflowRuns()).runs[0];
     expect(paused?.status).toBe('paused');
     if (!paused) throw new Error('Run not recorded');
     expect(runAttention(paused)?.kind).toBe('attention');
-    expect(paused.origin).toBeNull();
+    // A CLI start records its user and no conversation.
+    expect(paused.origin).toEqual({ userId: expect.any(String) });
     expect(paused.conversation_id).toBeNull();
     expect(readFileSync(join(project, 'before-count'), 'utf8')).toBe('executed\n');
 
@@ -229,12 +239,11 @@ nodes:
   }
 }, 30_000);
 
-test('origin-free event waits signal and wake through the supplied host without SQL', async () => {
+test('conversation-free event waits signal and wake through the supplied host without SQL', async () => {
   const root = tempRoots(mkdtempSync(join(tmpdir(), 'archon-continuation-store-')));
   const project = join(root, 'project');
-  delete process.env.ARCHON_USER_ID;
-  delete process.env.USER;
-  delete process.env.USERNAME;
+  // A start runs as the CLI's user.
+  process.env.ARCHON_USER_ID = 'store-test';
   process.env.ARCHON_HOME = join(root, 'home');
   process.env.ARCHON_TELEMETRY_DISABLED = '1';
   delete process.env.DATABASE_URL;
@@ -290,18 +299,14 @@ nodes:
     }
   );
   try {
-    const { workflowRunCommand, workflowWaitCommand, operatorOperationCommand } = await import(
-      './workflow'
-    );
+    const { workflowWaitCommand } = await import('./workflow');
+    const { operatorOperationCommand } = await import('./operator-operations');
     const { workflowContinuationCommand } = await import('./workflow-continuations');
-    await workflowRunCommand(host, project, 'portable-wait', 'Wait for ready', {
-      folder: true,
-      noWorktree: true,
-      quiet: true,
-    });
+    await startRun(host, project, 'portable-wait', 'Wait for ready');
     const paused = (await store.listWorkflowRuns()).runs[0];
     if (!paused) throw new Error('Run not recorded');
-    expect(paused.origin).toBeNull();
+    // A CLI start records its user and no conversation.
+    expect(paused.origin).toEqual({ userId: expect.any(String) });
     expect(await workflowWaitCommand(host, paused.id, true, project)).toBe(0);
     const question = runAttention(paused);
     if (question?.kind !== 'attention') throw new Error('Wait not awaiting an answer');
@@ -343,54 +348,6 @@ nodes:
   }
 });
 
-test('a source host with only Codex refuses a Claude workflow before any worktree event or directory', async () => {
-  const root = tempRoots(mkdtempSync(join(tmpdir(), 'archon-provider-missing-')));
-  const project = join(root, 'project');
-  const worktrees = join(root, 'worktrees');
-  mkdirSync(worktrees);
-  mkdirSync(join(project, '.archon', 'workflows'), { recursive: true });
-  process.env.ARCHON_HOME = join(root, 'home');
-  process.env.WORKTREE_BASE = worktrees;
-  process.env.DEFAULT_AI_ASSISTANT = '';
-  const registrations = getRegisteredProviders();
-  clearRegistry();
-  clearConfigCache();
-  registerProvider(
-    processProviderRegistration(codexDescriptor, [
-      process.execPath,
-      '--no-env-file',
-      getSourceProviderEntry('codex'),
-    ])
-  );
-  writeFileSync(
-    join(project, '.archon', 'workflows', 'missing.yaml'),
-    'name: missing\ndescription: Missing provider proof\nprovider: claude\nisolation: worktree\nnodes:\n  - id: ai\n    prompt: never spend\n'
-  );
-  const host = await createTestHost();
-  const logs: string[] = [];
-  setLogSink(line => logs.push(line));
-  try {
-    const { workflowRunCommand } = await import('./workflow');
-    const failure: unknown = await workflowRunCommand(host, project, 'missing', 'run').catch(
-      (error: unknown) => error
-    );
-    expect(failure).toBeInstanceOf(Error);
-    expect(failure).toHaveProperty(
-      'message',
-      expect.stringContaining('archon provider add claude')
-    );
-    expect(logs.length).toBeGreaterThan(0);
-    expect(logs.some(line => line.includes('worktree_creating'))).toBe(false);
-    expect((await host.deps.store.listWorkflowRuns()).runs).toEqual([]);
-    expect(readdirSync(worktrees)).toEqual([]);
-  } finally {
-    setLogSink(undefined);
-    clearRegistry();
-    for (const registration of registrations) registerProvider(registration);
-    clearConfigCache();
-  }
-});
-
 const ENDED = "Ended by the workflow at node 'stop': ended by the test";
 const STOP = '  - id: stop\n    depends_on: [go]\n    cancel: ended by the test\n';
 
@@ -407,15 +364,11 @@ function seen(log: ReturnType<typeof spyOn>, outcome: unknown): string {
   return [...log.mock.calls.flat().map(String), message].join('\n');
 }
 
-/**
- * Run `halted`, made of `nodes`, with `workflow run` on a fresh host; `ran` is what it threw,
- * if anything.
- */
+/** Start and execute `halted`, made of `nodes`, on a fresh host; a failed run is a result. */
 async function runHalted(nodes: string): Promise<{
   host: WorkflowHost;
   project: string;
   runId: string;
-  ran: unknown;
   log: ReturnType<typeof spyOn>;
 }> {
   const root = tempRoots(mkdtempSync(join(tmpdir(), 'archon-cli-store-')));
@@ -432,17 +385,10 @@ async function runHalted(nodes: string): Promise<{
   );
   const host = await createTestHost();
   const log = spyOn(console, 'log').mockImplementation(() => undefined);
-  const { workflowRunCommand } = await import('./workflow');
-  const ran = await outcomeOf(
-    workflowRunCommand(host, project, 'halted', 'go', {
-      folder: true,
-      noWorktree: true,
-      quiet: true,
-    })
-  );
+  await outcomeOf(startRun(host, project, 'halted', 'go'));
   const run = (await host.deps.store.listWorkflowRuns()).runs[0];
   if (!run) throw new Error('Run not recorded');
-  return { host, project, runId: run.id, ran, log };
+  return { host, project, runId: run.id, log };
 }
 
 /** A wait gate whose reject goes to the workflow's own cancel node and whose approve does not. */
@@ -462,19 +408,6 @@ function pauseHaltedRun(): ReturnType<typeof runHalted> {
 `);
 }
 
-test('workflow run names the cancel node that ended the run and exits 0', async () => {
-  const { host, runId, ran, log } = await runHalted(
-    '  - id: stop\n    cancel: ended by the test\n'
-  );
-  try {
-    expect(ran).toBeUndefined();
-    expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('cancelled');
-    expect(seen(log, ran)).toContain(ENDED);
-  } finally {
-    log.mockRestore();
-  }
-}, 30_000);
-
 test('a resumed run names the cancel node it reached and settles without an error', async () => {
   // The first attempt fails and leaves `once` behind, so the resumed attempt passes `go`.
   const { host, runId, log } = await runHalted(
@@ -483,7 +416,7 @@ test('a resumed run names the cancel node it reached and settles without an erro
   try {
     expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('failed');
     log.mockClear();
-    const { continueResumedRun } = await import('./workflow');
+    const { continueResumedRun } = await import('./workflow-control');
     const resumed = await outcomeOf(continueResumedRun(host, runId));
     expect(resumed).toBeUndefined();
     expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('cancelled');
@@ -500,7 +433,7 @@ test('wake continues a recorded reject to the cancel node and reports cancelled_
     const paused = await host.deps.store.getWorkflowRun(runId);
     const attention = paused ? runAttention(paused) : null;
     if (attention?.kind !== 'attention') throw new Error('Run not awaiting an answer');
-    const { operatorOperationCommand } = await import('./workflow');
+    const { operatorOperationCommand } = await import('./operator-operations');
     // An answer records the reject and returns; only the wake continues the run.
     expect(
       await operatorOperationCommand(

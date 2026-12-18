@@ -2,7 +2,7 @@ import { isAbsolute } from 'node:path';
 import { getCurrentBranch, listChildRepos, toRepoPath } from '@archon/git';
 import { parseGitRemote } from '@archon/paths/git-remote';
 import { spellRunCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { Codebase, CommandResult, Conversation } from '../../types';
+import type { Codebase, CommandReply, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
 import { sqlState } from '../../db/sql-state';
 import * as sessionDb from '../../db/sessions';
@@ -111,7 +111,7 @@ async function formatRepoContext(
 export async function handleStatusCommand(
   conversation: Conversation,
   surface: WorkflowCommandSurface
-): Promise<CommandResult> {
+): Promise<CommandReply> {
   let msg = `## Orchestrator Status\n\n**Platform**: ${conversation.platform_type}\n**AI Assistant**: ${conversation.ai_assistant_type}`;
   msg += await registeredProjectsSection();
 

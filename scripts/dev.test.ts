@@ -53,7 +53,7 @@ describe('development endpoint handoff', () => {
     delete process.env.PORT;
     process.env[DEV_SERVER_PORT_ENV] = devEnv[DEV_SERVER_PORT_ENV];
 
-    expect(await getPort()).toBe(selectedPort);
+    expect(await getPort(HOSTNAME)).toBe(selectedPort);
     expect(resolveApiPort({}, devEnv)).toBe(String(selectedPort));
     expect(devEnv.VITE_API_PORT).toBe(String(selectedPort));
     expect(resolveApiPort({ PORT: '4000' }, devEnv)).toBe('4000');

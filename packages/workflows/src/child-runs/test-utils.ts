@@ -180,7 +180,7 @@ mock.module('fs/promises', () => ({
   },
 }));
 
-// --- Bootstrap provider registry (load-time isRegisteredProvider checks) ---
+// --- Bootstrap provider registry: `makeDeps` runs children on it ---
 import { clearRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 clearRegistry();

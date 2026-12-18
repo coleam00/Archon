@@ -1,9 +1,9 @@
 // @archon-test-isolated
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, jest } from 'bun:test';
 import { hostname } from 'node:os';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunLiveOwnerWatchEvent, RunLiveOwnerWatchResult } from './run-live-owner';
-import type { RunDoorbell } from './run-attention-watch';
+import type { AttentionSignal } from '@archon/workflows/store';
 import { DEFAULT_TEST_TIMEOUT_MS } from '@archon/paths/test-utils';
 
 /**
@@ -18,7 +18,7 @@ const store = {
   findChildRuns: (id: string) =>
     Promise.resolve([...rows.values()].filter(run => run.parent_run_id === id)),
 };
-let doorbell: RunDoorbell | undefined;
+let subscribeAttention: AttentionSignal | undefined;
 
 const mockLogger = {
   fatal: mock(() => undefined),
@@ -155,7 +155,11 @@ const timeWait = {
 };
 
 const wait = (runId: string, over: Record<string, unknown> = {}) =>
-  waitForRunAttention(store, runId, { doorbell, pollIntervalMs: 5, deadlineMs: 3000, ...over });
+  waitForRunAttention({ ...store, subscribeAttention }, runId, {
+    pollIntervalMs: 5,
+    deadlineMs: 3000,
+    ...over,
+  });
 
 async function waitForOwner(runId: string): Promise<void> {
   const deadline = Date.now() + DEFAULT_TEST_TIMEOUT_MS;
@@ -169,7 +173,7 @@ beforeEach(() => {
   rows.clear();
   mockGetWorkflowRun.mockImplementation((id: string) => Promise.resolve(rows.get(id) ?? null));
   mockGetWorkflowRun.mockClear();
-  doorbell = undefined;
+  subscribeAttention = undefined;
   reachableOwners = null;
   ownedInProcess = new Set();
   ownerEvents.clear();
@@ -884,58 +888,102 @@ describe('waitForRunAttention', () => {
     expect(a).toMatchObject({ attention: { kind: 'terminal', status: 'failed' } });
   });
 
-  describe('the notification doorbell', () => {
-    test('polls a durable terminal row when the supplied doorbell rejects', async () => {
-      const error = new Error('notification transport unavailable');
-      doorbell = async () => {
-        throw error;
-      };
-      putRun('r1', { status: 'pending' });
-      const pending = wait('r1', {
-        onAttached: () => {
-          putRun('r1', { status: 'completed', completed_at: new Date() });
-        },
-      });
-      expect(await pending).toMatchObject({ attention: { kind: 'terminal', status: 'completed' } });
-      expect(mockGetWorkflowRun.mock.calls.length).toBeGreaterThan(1);
-    });
-
-    test('wakes a re-read, leaves the row authoritative and unsubscribes', async () => {
-      let ring: (() => void) | undefined;
-      const unsubscribe = mock(() => undefined);
-      doorbell = async (runId, onDoorbell) => {
-        expect(runId).toBe('r1');
-        ring = onDoorbell;
+  describe('the attention signal', () => {
+    /** A signal the test moves by hand; `unsubscribe` counts the waits that left. */
+    function handSignal() {
+      let move: (() => void) | undefined;
+      const unsubscribe = mock(async () => undefined);
+      subscribeAttention = async onMove => {
+        move = onMove;
         return unsubscribe;
       };
-      putRun('r1', { status: 'running' });
-      const pending = waitForRunAttention(store, 'r1', {
-        doorbell,
-        pollIntervalMs: 60_000,
-        deadlineMs: 3000,
+      return { move: () => move?.(), unsubscribe };
+    }
+
+    test('a move wakes a run on a timer at once, and no poll re-reads it meanwhile', async () => {
+      const hand = handSignal();
+      putRun('r1', { status: 'paused', metadata: { ...localOwner, ...timeWait } });
+      let attached: () => void = () => undefined;
+      const ready = new Promise<void>(resolve => {
+        attached = resolve;
       });
+      const pending = wait('r1', { onAttached: () => attached() });
+      await ready;
+      await Bun.sleep(50);
+      // The poll is 5 ms: only owner observation takes it, and this run needs no owner.
+      expect(mockGetWorkflowRun.mock.calls.length).toBe(1);
+      putRun('r1', { status: 'cancelled', completed_at: new Date() });
+      const movedAt = Date.now();
+      hand.move();
+      expect(await pending).toMatchObject({ attention: { kind: 'terminal', status: 'cancelled' } });
+      expect(Date.now() - movedAt).toBeLessThan(500);
+      expect(hand.unsubscribe).toHaveBeenCalledTimes(1);
+    });
+
+    test('a move re-reads a run whose owner is attached; the row stays the answer', async () => {
+      const hand = handSignal();
+      putRun('r1', { status: 'running' });
+      const pending = wait('r1', { pollIntervalMs: 60_000 });
       await waitForOwner('r1');
       const reads = mockGetWorkflowRun.mock.calls.length;
-      ring?.();
+      hand.move();
       await Bun.sleep(20);
       expect(mockGetWorkflowRun.mock.calls.length).toBeGreaterThan(reads);
       putRun('r1', { status: 'completed', completed_at: new Date() });
-      ring?.();
+      hand.move();
       expect(await pending).toMatchObject({ attention: { kind: 'terminal' } });
-      expect(unsubscribe).toHaveBeenCalledTimes(1);
+      expect(hand.unsubscribe).toHaveBeenCalledTimes(1);
     });
 
-    test('unsubscribes the doorbell on abort', async () => {
-      const unsubscribe = mock(() => undefined);
+    test('a run whose owner no watch observes is re-read when the signal moves, not on the poll', async () => {
+      const hand = handSignal();
+      reachableOwners = new Set();
+      putRun('r1', { status: 'running', metadata: foreignOwner });
+      let attached: () => void = () => undefined;
+      const ready = new Promise<void>(resolve => {
+        attached = resolve;
+      });
+      const pending = wait('r1', { onAttached: () => attached() });
+      await ready;
+      const reads = mockGetWorkflowRun.mock.calls.length;
+      putRun('r1', { status: 'completed', completed_at: new Date() });
+      // The poll is 5 ms: the host's observer, through the signal, finds this owner instead.
+      await Bun.sleep(50);
+      expect(mockGetWorkflowRun.mock.calls.length).toBe(reads);
+      hand.move();
+      expect(await pending).toMatchObject({ attention: { kind: 'terminal' } });
+    });
+
+    test('a stop handoff ends its grace with no move, and reports the owner lost', async () => {
+      handSignal();
+      putRun('r1', { status: 'running' });
+      const pending = wait('r1', { deadlineMs: undefined });
+      await waitForOwner('r1');
+      ownerEvents.get('r1')?.('control_handoff');
+      reachableOwners = new Set();
+      await Bun.sleep(20);
+      jest.useFakeTimers();
+      try {
+        ownerEvents.get('r1')?.('disconnected');
+        // The disconnect's re-read arms the grace timer, on the fake clock.
+        for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+        jest.advanceTimersByTime(DETACHED_RUN_STOP_HANDOFF_GRACE_MS + 1);
+      } finally {
+        jest.useRealTimers();
+      }
+      expect(await pending).toEqual({ kind: 'owner_lost', runId: 'r1', observedStatus: 'running' });
+    });
+
+    test('unsubscribes on abort', async () => {
+      const hand = handSignal();
       const controller = new AbortController();
       putRun('r1', { status: 'pending' });
-      const pending = waitForRunAttention(store, 'r1', {
-        doorbell: async () => unsubscribe,
+      const pending = wait('r1', {
         signal: controller.signal,
         onAttached: () => controller.abort(),
       });
       expect(await pending).toEqual({ kind: 'aborted', runId: 'r1' });
-      expect(unsubscribe).toHaveBeenCalledTimes(1);
+      expect(hand.unsubscribe).toHaveBeenCalledTimes(1);
     });
   });
 });

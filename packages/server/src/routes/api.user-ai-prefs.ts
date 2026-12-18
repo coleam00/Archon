@@ -2,9 +2,6 @@ import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import {
   getUserAiPrefs,
   getUserAiPrefsWithProblems,
-  setUserTiers,
-  setUserAliases,
-  setUserDefault,
   type UserTiersPatch,
   type UserAliasesPatch,
 } from '@archon/core/db/user-ai-prefs-store';
@@ -12,6 +9,7 @@ import { missingProviderMessage } from '@archon/provider-contract';
 import { isRegisteredProvider, providerRegistry } from '@archon/providers';
 import { TIER_NAMES, aliasNameError } from '@archon/workflows/model-validation';
 import { toCleanEntry, validatePresetEntry } from './api-preset-entry';
+import { routeWriters } from '../services/route-writers';
 import { requireWebUser } from './api-request-auth';
 import {
   apiError,
@@ -148,7 +146,7 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
       patch[tier] = toCleanEntry(entry);
     }
     try {
-      const dropped = await setUserTiers(web.userId, patch);
+      const dropped = await routeWriters.setUserTiers(web.userId, patch);
       const prefs = await getUserAiPrefs(web.userId);
       return c.json({ ...prefs, dropped } satisfies UpdatedUserAiPrefsResponse);
     } catch (err) {
@@ -175,7 +173,7 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
       patch[name] = toCleanEntry(entry);
     }
     try {
-      const dropped = await setUserAliases(web.userId, patch);
+      const dropped = await routeWriters.setUserAliases(web.userId, patch);
       const prefs = await getUserAiPrefs(web.userId);
       return c.json({ ...prefs, dropped } satisfies UpdatedUserAiPrefsResponse);
     } catch (err) {
@@ -200,7 +198,7 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
     try {
       // Atomic write: provider + model always land together — an omitted
       // model clears any previous pin so it can't ride a provider switch.
-      await setUserDefault(web.userId, provider, model ?? null);
+      await routeWriters.setUserDefault(web.userId, provider, model ?? null);
       return c.json(await getUserAiPrefs(web.userId));
     } catch (err) {
       getLog().error(

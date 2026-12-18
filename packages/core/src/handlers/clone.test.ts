@@ -22,7 +22,7 @@ import { createGitHubAppAuthProvider } from '../github-auth/auth';
 import { AppNotInstalledError } from '../github-auth/errors';
 import type * as CodebaseDb from '../db/codebases';
 import type * as Commands from '../utils/commands';
-import { quoteCommandArg } from '../utils/command-args';
+import { moveProjectRemedy } from '../utils/codebase-path';
 import {
   CheckoutCodebaseAmbiguousError,
   findCodebaseForCheckoutPath,
@@ -1658,9 +1658,7 @@ describe('remote registration identity', () => {
     );
 
     expect(error?.message).toContain('/home/test/.archon/workspaces/owner/repo/source');
-    expect(error?.message).toContain(
-      `/update-project ${quoteCommandArg('owner/repo')} ${quoteCommandArg(resolve('/home/user/repo'))}`
-    );
+    expect(error?.message).toContain(moveProjectRemedy('owner/repo', resolve('/home/user/repo')));
     expect(mockUpdateCodebase).not.toHaveBeenCalled();
     expect(mockCreateCodebase).not.toHaveBeenCalled();
     // The refusal is decided before anything is written to disk.
@@ -1689,9 +1687,7 @@ describe('remote registration identity', () => {
       (err: unknown) => err as Error
     );
 
-    expect(error?.message).toContain(
-      `/update-project ${quoteCommandArg('owner/repo')} ${quoteCommandArg(resolve(lookalike))}`
-    );
+    expect(error?.message).toContain(moveProjectRemedy('owner/repo', resolve(lookalike)));
   });
 
   test('should not downgrade default_cwd from local to managed path', async () => {

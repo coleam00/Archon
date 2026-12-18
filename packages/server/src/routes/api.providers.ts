@@ -4,7 +4,6 @@ import { getAgentProvider } from '@archon/core/services/provider-admission';
 import { installEnv, listProviderModels } from '@archon/core/services/provider-models';
 import type { CredentialStatus } from '@archon/provider-contract';
 import { getProviderInfoList, getRegisteredProviders } from '@archon/providers';
-import { requireWebUser } from './api-request-auth';
 import {
   apiError,
   getLog,
@@ -63,8 +62,8 @@ const listModelsRoute = createRoute({
   summary: 'List the models a provider connection offers',
   description:
     "Asks the provider which models the selected scope's connection offers: `install` uses " +
-    "the provider's own login and the server env, `user` uses only the calling user's " +
-    'connected credentials. It can start the provider process. A lookup that fails answers ' +
+    "the provider's own login and the server env, `user` uses only the install's chosen " +
+    'stored credentials. It can start the provider process. A lookup that fails answers ' +
     '`failed` with a reason, never an empty list.',
   request: { params: providerIdParamsSchema, query: providerModelsQuerySchema },
   responses: {
@@ -72,9 +71,7 @@ const listModelsRoute = createRoute({
       content: { 'application/json': { schema: providerModelCatalogResponseSchema } },
       description: "The provider's answer for the scope; never a credential value",
     },
-    401: jsonError('Web authentication required for the user scope'),
     404: jsonError('No registered provider has this id'),
-    503: jsonError('The web identity could not be resolved'),
   },
 });
 
@@ -93,15 +90,8 @@ export function registerProviderRoutes(app: OpenAPIHono): void {
       return apiError(c, 404, `Unknown provider: ${id}`);
     }
     const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(20_000)]);
-    if (getValidatedQuery(c, providerModelsQuerySchema).scope === 'install') {
-      return c.json(await listProviderModels({ providerId: id, scope: 'install', signal }), 200);
-    }
-    const web = await requireWebUser(c, 'Web authentication required to list your models');
-    if ('error' in web) return web.error;
-    return c.json(
-      await listProviderModels({ providerId: id, scope: 'user', userId: web.userId, signal }),
-      200
-    );
+    const { scope } = getValidatedQuery(c, providerModelsQuerySchema);
+    return c.json(await listProviderModels({ providerId: id, scope, signal }), 200);
   });
 
   // POST /api/providers/:id/credential-check - the provider's own login check

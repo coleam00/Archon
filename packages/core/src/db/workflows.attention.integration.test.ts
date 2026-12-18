@@ -229,6 +229,7 @@ test.each([
           getItem: async () => null,
           getItemPriority: async () => null,
           listEventsForRuns: async () => new Map(),
+          listAttentionClaims: async () => new Map(),
         },
         branchOf: async () => null,
       })
@@ -289,6 +290,7 @@ test('batch attention preserves unexpected descendant read failures', async () =
           getItem: async () => null,
           getItemPriority: async () => null,
           listEventsForRuns: async () => new Map(),
+          listAttentionClaims: async () => new Map(),
         },
         branchOf: async () => null,
       })
@@ -358,7 +360,10 @@ test('a row that does not read or decode fails neither the due scan nor the rest
   const { getLog } = await import('./workflow-run-shared');
   const log = spyOn(getLog(), 'error').mockImplementation(() => {});
   try {
-    const isolation = { findLatestByCodebaseAndWorkingPath: async () => null };
+    const isolation = {
+      findLatestByCodebaseAndWorkingPath: async () => null,
+      listActive: async () => [],
+    };
     const plain = attentionQueueSource(createWorkflowStore(), isolation);
     // The source the attention stream reads never carries the item.
     const served = splitAttentionRead(await listAttentionQueue(plain)).values;

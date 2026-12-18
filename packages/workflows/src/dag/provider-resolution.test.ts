@@ -4,7 +4,6 @@ import { mkdtemp, mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { providerRegistry } from '@archon/providers';
 import { loadMcpConfig } from '@archon/providers/mcp/config';
 import type { MessageChunk } from '@archon/provider-contract';
 import type { WorkflowDeps, IWorkflowPlatform } from '../deps';
@@ -1084,7 +1083,6 @@ nodes:
 `
     );
     const catalog = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
       sourceRoots,
     });
@@ -1212,7 +1210,6 @@ nodes:
       if (checkoutWins)
         await writeFile(join(testDir, 'servers.json'), '{"checkout":{"command":"example"}}');
       const catalog = await discoverWorkflows(testDir, {
-        providers: providerRegistry,
         loadDefaults: false,
         sourceRoots: roots,
       });

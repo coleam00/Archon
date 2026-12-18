@@ -8,7 +8,7 @@
  *     child-runs.ts), persisting the resolved map to the child's `metadata.inputs`;
  *   - a DIRECT top-level invocation resolves it at the invocation gate (#2554) —
  *     `resolveTopLevelInputs` in utils/workflow-requirements.ts — from values supplied
- *     by the CLI's `--input name=value` or the run route's `inputs` map.
+ *     by the CLI's `--input name=value` or `runStart`'s `inputs` map.
  *
  * Every fresh run's complete `$INPUTS` (pack settings, declared defaults, supplied
  * values) is then merged once at start by `resolveRunStartInputs` in pack-settings.ts.

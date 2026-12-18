@@ -18,9 +18,15 @@ import {
   recordLoadedEngine,
 } from './engine-fingerprint';
 
-/** A host that executes workflows: it can start, resume or pause runs. */
+/**
+ * A host that executes workflows: it can start, resume or pause runs, so this process owes
+ * the item tracker's exit pass. `preparesOnly` is a host that prepares starts with the forge
+ * credential and hands each admitted run to a detached executor (`startWrittenStarts`). That
+ * executor activates the tracker and makes the pass, so this process makes none.
+ */
 export interface CliWorkflowExecution {
   forgeTrustedEnv: NodeJS.ProcessEnv;
+  preparesOnly?: true;
 }
 
 /**
@@ -34,7 +40,7 @@ export async function createCliWorkflowHost(
 ): Promise<WorkflowHost> {
   const executesWorkflow = execution !== undefined;
   recordLoadedEngine();
-  if (execution) await trackerExit.prepare(execution.forgeTrustedEnv);
+  if (execution && !execution.preparesOnly) await trackerExit.prepare(execution.forgeTrustedEnv);
   // Set once the host exists: what a run's end starts runs through the whole host.
   let host: WorkflowHost | undefined;
   const wrapStore = async <S extends IWorkflowStore>(store: S): Promise<S> => {
@@ -157,7 +163,7 @@ async function afterRunEnded(
     const engine = loadedEngine();
     if (engine?.changed()) {
       const causedHosts = caused.flatMap(({ bindings }) => bindings.map(({ hostId }) => hostId));
-      await handOffToInstalledEngine(runId, [...new Set(causedHosts)], executorHost, engine);
+      await handOffToInstalledEngine(host, runId, [...new Set(causedHosts)], executorHost, engine);
       return;
     }
     // One host's failure must not keep the others, or the install's drain, from running.
@@ -176,25 +182,37 @@ async function afterRunEnded(
  * engine. Its starts stay pending, and it starts the installed CLI's `trigger drain` for
  * each host they or this install name, in the background, so a CLI-only install with no
  * wake job still hands off. The drain runs through the argv `engine` resolved when it
- * loaded: the file this process runs may be the one the upgrade deleted. A drain that
- * cannot be started leaves the starts pending for the next drain of their host (a run
- * end, a wake pass, `trigger drain`), and is logged.
+ * loaded: the file this process runs may be the one the upgrade deleted. Inside a Windows
+ * run the broker runs it by the executable path the owner started from, which a Windows
+ * upgrade replaces in place. A drain that cannot be started leaves the starts pending for
+ * the next drain of their host (a run end, a wake pass, `trigger drain`), and is logged and
+ * recorded as the host's failed drain (`recordHostDrain`), which attention lists while
+ * starts wait on that host.
  */
 async function handOffToInstalledEngine(
+  host: WorkflowHost,
   runId: string,
   causedHosts: readonly string[],
   executorHost: string | undefined,
   engine: LoadedEngine
 ): Promise<void> {
   const log = createLogger('cli.run-end-drain');
-  const [{ installHosts }, { startTriggerExecutor }, { detachedChildEnv }, { mkdir }] =
-    await Promise.all([
-      import('./install-hosts'),
-      import('./run-job-escape'),
-      import('./detached-run-control'),
-      import('node:fs/promises'),
-    ]);
-  const hostIds = [...new Set([...causedHosts, ...(await installHosts(executorHost)).hostIds])];
+  const [
+    { installHosts },
+    { recordHostDrain },
+    { startTriggerExecutor },
+    { detachedChildEnv },
+    { mkdir },
+  ] = await Promise.all([
+    import('@archon/core/workflows/trigger-host'),
+    import('@archon/core/workflows/host-drain-record'),
+    import('./run-job-escape'),
+    import('./detached-run-control'),
+    import('node:fs/promises'),
+  ]);
+  const hostIds = [
+    ...new Set([...causedHosts, ...(await installHosts(host.deps.store, executorHost)).hostIds]),
+  ];
   log.info({ workflowRunId: runId, hostIds }, 'run_end_drain.engine_changed');
   const logDirectory = join(getArchonHome(), 'logs');
   await mkdir(logDirectory, { recursive: true });
@@ -202,7 +220,7 @@ async function handOffToInstalledEngine(
     try {
       await startTriggerExecutor(
         {
-          args: ['trigger', 'drain', '--host', hostId],
+          command: { kind: 'drain', hostId },
           cwd: getArchonHome(),
           env: detachedChildEnv(false),
           log: join(logDirectory, `run-end-drain-${runId}.log`),
@@ -214,6 +232,13 @@ async function handOffToInstalledEngine(
         { err: error as Error, workflowRunId: runId, hostId },
         'run_end_drain.installed_engine_spawn_failed'
       );
+      // Logged, not thrown: a failed record must not keep the other hosts' drains from starting.
+      await recordHostDrain(host.deps.store, hostId, { error }).catch((recordError: unknown) => {
+        log.error(
+          { err: recordError as Error, workflowRunId: runId, hostId },
+          'resource_start.drain_record_failed'
+        );
+      });
     }
   }
 }

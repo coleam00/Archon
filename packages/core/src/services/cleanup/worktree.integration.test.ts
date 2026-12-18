@@ -42,7 +42,6 @@ import {
   toBranchName,
 } from '@archon/git';
 import {
-  IsolationResolver,
   WorktreeProvider,
   WorktreeRegistrationChangedError,
   WorktreeRemovalInProgressError,
@@ -82,10 +81,23 @@ async function sweepMerged(
   if (outcome.kind !== 'swept') throw new Error(`Expected a swept outcome, got ${outcome.kind}`);
   return outcome.result;
 }
-const { removeEnvironment } = await import('./remove-environment');
+const { readRetainedRemoteBranch, removeEnvironment } = await import('./remove-environment');
+const { checkRemoval } = await import('./run-lock');
+const { completeBranch } = await import('../../operations/isolation-complete');
 const { assessCompletedRunWorktree, reclaimRunWorktree, releaseCompletedRunWorktree } =
   await import('./run-worktree');
 const codebaseDb = await import('../../db/codebases');
+
+/** Bind a chat conversation to `envId`, as the drain does for a start that names one. */
+async function bindConversation(envId: string, workingPath: string): Promise<void> {
+  const conversationId = randomUUID();
+  await db.query(
+    `INSERT INTO remote_agent_conversations
+      (id, platform_type, platform_conversation_id, codebase_id, isolation_env_id, cwd)
+     VALUES ($1, 'slack', $1, $2, $3, $4)`,
+    [conversationId, codebaseId, envId, workingPath]
+  );
+}
 
 function ghJsonOutput(command: string, payload: unknown): string {
   if (command === 'api' && Array.isArray(payload)) {
@@ -263,7 +275,6 @@ test.each(['replacement', 'partial', 'dirty'] as const)(
             worktreeRemoved: true,
             directoryClean: false,
             branchDeleted: null,
-            remoteBranchDeleted: null,
             warnings: ['Retained directory'],
           })
         : undefined;
@@ -786,7 +797,10 @@ describe('owned worktree release', () => {
 });
 
 describe('completed run worktree release', () => {
-  const readers = () => ({ getCodebase: codebaseDb.getCodebase });
+  const readers = () => ({
+    getCodebase: codebaseDb.getCodebase,
+    isConversationCheckout: envUsersDb.isConversationCheckout,
+  });
   const assess = () =>
     assessCompletedRunWorktree({ ...run, status: 'completed' }, store, readers());
   const commitInWorktree = async (): Promise<void> => {
@@ -824,6 +838,11 @@ describe('completed run worktree release', () => {
     }
   );
 
+  test("a clean checkout a conversation works in is the conversation's, not the run's to remove", async () => {
+    await bindConversation(env.id, env.working_path);
+    expect(await assess()).toBeNull();
+  });
+
   test('in a repository with no remote, a commit keeps the checkout with no git error', async () => {
     await rm(join(repo, '.archon'), { recursive: true });
     await git(repo, 'remote', 'remove', 'upstream');
@@ -856,6 +875,7 @@ describe('completed run worktree release', () => {
     expect(await assess()).toEqual({
       disposition: 'retained',
       reason: 'uncommitted_changes',
+      detail: 'has uncommitted changes',
     });
   });
 
@@ -1075,7 +1095,7 @@ describe('the scheduled sweep keeps work that exists nowhere else', () => {
 
     expect(report.skipped).toContainEqual({
       id: env.id,
-      reason: `path missing but 1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+      reason: `path missing but 1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
     });
     expect(await status()).toBe('active');
     expect(await git(repo, 'rev-parse', env.branch_name)).toBe(tip);
@@ -1123,12 +1143,11 @@ test.each(['worktreeRemoved', 'directoryClean'] as const)(
       worktreeRemoved: true,
       directoryClean: true,
       branchDeleted: null,
-      remoteBranchDeleted: null,
       warnings: ['Retained directory'],
       [field]: false,
     });
     try {
-      const result = await removeEnvironment(env, { deleteRemoteBranch: true });
+      const result = await removeEnvironment(env, { deleteLocalBranch: true });
       expect(result.outcome.kind).toBe('incomplete');
       expect(await status()).toBe('active');
       expect(await git(repo, 'ls-remote', 'origin', ref)).toBe(published);
@@ -1182,7 +1201,7 @@ test.each(['both', 'head-only', 'branch-only'] as const)(
       // The run's own worktree: the commit no remote holds is what keeps it.
       expect(result.skipped).toContainEqual({
         branchName: env.branch_name,
-        reason: `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+        reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
       });
       expect(await status()).toBe('active');
       expect(await git(repo, 'rev-parse', env.branch_name)).toBe(branchTip);
@@ -1487,7 +1506,7 @@ test.each([false, true])(
         expect(result.skipped).toEqual([
           {
             branchName: env.branch_name,
-            reason: `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+            reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
           },
         ]);
       }
@@ -1643,7 +1662,7 @@ describe('releasing the worktrees of a gone repository', () => {
   });
 });
 
-test('merged cleanup retires locally and reports the retained published branch', async () => {
+test('merged cleanup retires locally and notes the kept published branch', async () => {
   await git(repo, 'remote', 'rename', 'upstream', 'origin');
   await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
   await git(repo, 'push', '-q', 'origin', env.branch_name);
@@ -1657,10 +1676,11 @@ test('merged cleanup retires locally and reports the retained published branch',
   try {
     const result = await sweepMerged(codebaseId, repo);
     expect(result.removed).toEqual([env.branch_name]);
-    expect(result.warnings).toEqual([
+    expect(result.warnings).toEqual([]);
+    expect(result.notes).toEqual([
       {
         branchName: env.branch_name,
-        message: expect.stringContaining('Remote branch retained'),
+        message: expect.stringContaining(`'origin/${env.branch_name}' kept`),
       },
     ]);
     expect(await status()).toBe('destroyed');
@@ -1675,7 +1695,7 @@ test.each([
   { force: false, split: false },
   { force: true, split: true },
 ])(
-  'local cleanup retains an unchanged remote ref with a warning (force=$force, split=$split)',
+  'local cleanup never deletes a remote ref and warns nothing (force=$force, split=$split)',
   async ({ force, split }) => {
     const pushRemote = split ? join(root, 'push.git') : join(root, 'remote.git');
     await git(repo, 'remote', 'add', 'origin', join(root, 'remote.git'));
@@ -1690,11 +1710,11 @@ test.each([
     const result = await removeEnvironment(env, {
       discardUncommittedWork: force,
       overrideHolders: force,
-      deleteRemoteBranch: true,
+      deleteLocalBranch: true,
     });
     expect(result.worktreeRemoved).toBe(true);
     expect(result.branchDeleted).toBe(true);
-    expect(result.warnings.join(' ')).toContain('Remote branch retained');
+    expect(result.warnings).toEqual([]);
     expect(await status()).toBe('destroyed');
     expect(await git(repo, 'ls-remote', pushRemote, ref)).toBe(published);
   }
@@ -1748,7 +1768,7 @@ test.each([
       const result = await removeEnvironment(env, {
         discardUncommittedWork: force,
         overrideHolders: force,
-        deleteRemoteBranch: true,
+        deleteLocalBranch: true,
       });
       if (tip === 'advanced') expect(replacementOid).not.toBe(originalOid);
       else expect(replacementOid).toBe(originalOid);
@@ -1758,14 +1778,14 @@ test.each([
       expect((await isolationDb.getById(replacementId))?.status).toBe('active');
       expect(existsSync(env.working_path)).toBe(true);
       expect(result.worktreeRemoved).toBe(true);
-      expect(result.warnings.join(' ')).toContain('Remote branch retained');
+      expect(result.warnings).toEqual([]);
     } finally {
       claim.mockRestore();
     }
   }
 );
 
-test('remote cleanup refuses network work without registration ownership proof', async () => {
+test('removal does no network work: it cannot prove registration ownership of a remote ref', async () => {
   const originalExec = gitModule.execFileAsync;
   const network: string[] = [];
   const exec = spyOn(gitModule, 'execFileAsync').mockImplementation(async (file, args, options) => {
@@ -1773,15 +1793,48 @@ test('remote cleanup refuses network work without registration ownership proof',
     return originalExec(file, args, options);
   });
   try {
-    const result = await removeEnvironment(env, { deleteRemoteBranch: true });
+    const result = await removeEnvironment(env, { deleteLocalBranch: true });
     expect(network).toEqual([]);
     expect(result.worktreeRemoved).toBe(true);
     expect(result.branchDeleted).toBe(true);
-    expect(result.warnings.join(' ')).toContain('Remote branch retained');
+    expect(result.warnings).toEqual([]);
     expect(await status()).toBe('destroyed');
   } finally {
     exec.mockRestore();
   }
+});
+
+describe('readRetainedRemoteBranch', () => {
+  const read = () => readRetainedRemoteBranch(gitModule.toRepoPath(repo), env.branch_name);
+
+  test('says nothing for a repository with no remote', async () => {
+    await git(repo, 'remote', 'remove', 'upstream');
+    expect(await read()).toBeNull();
+  });
+
+  test('says nothing for a branch that was never pushed', async () => {
+    expect(await read()).toBeNull();
+  });
+
+  test('notes a branch that is on the remote', async () => {
+    await git(repo, 'push', '-q', 'upstream', env.branch_name);
+    expect(await read()).toContain(`'upstream/${env.branch_name}' kept`);
+  });
+
+  // The reason the read is live: GitHub deletes a merged head branch, and the sweep's
+  // `--no-prune` fetch leaves its tracking ref behind.
+  test('says nothing for a branch deleted on the remote whose tracking ref survives', async () => {
+    await git(repo, 'push', '-q', 'upstream', env.branch_name);
+    await git(repo, 'fetch', '-q', 'upstream');
+    await git(join(root, 'remote.git'), 'branch', '-D', env.branch_name);
+    expect(await git(repo, 'branch', '-r', '--list', `upstream/${env.branch_name}`)).not.toBe('');
+    expect(await read()).toBeNull();
+  });
+
+  test('notes a remote it could not read, instead of failing', async () => {
+    await git(repo, 'remote', 'set-url', 'upstream', join(root, 'missing.git'));
+    expect(await read()).toContain("Could not check remote 'upstream'");
+  });
 });
 
 test('ordinary cleanup accepts an unchanged legacy registration with joined codebase fields', async () => {
@@ -2038,7 +2091,6 @@ describe('cleanup retires only the registration it observed', () => {
         worktreeRemoved: false,
         directoryClean: false,
         branchDeleted: null,
-        remoteBranchDeleted: null,
         warnings: [],
       };
     });
@@ -2073,58 +2125,13 @@ describe('cleanup retires only the registration it observed', () => {
     expect(existsSync(env.working_path)).toBe(true);
     expect(await git(repo, 'branch', '--list', env.branch_name)).not.toBe('');
   });
-
-  for (const lookup of ['existing', 'workflow', 'linked'] as const) {
-    test(`resolver ${lookup} lookup of a vanished checkout`, async () => {
-      if (lookup === 'linked') {
-        env = await isolationDb.create({
-          ...env,
-          workflow_type: 'issue',
-          workflow_id: '42',
-          branch_name: toBranchName(env.branch_name),
-          created_by_platform: undefined,
-          created_by_user_id: undefined,
-        });
-      }
-      await git(repo, 'worktree', 'remove', '--force', env.working_path);
-      const { store: racing, afterRetire, replacement } = racingStore();
-      const resolver = new IsolationResolver({ store: racing, provider: getIsolationProvider() });
-      await expect(
-        resolver.resolve({
-          existingEnvId: lookup === 'existing' ? env.id : null,
-          codebase: { id: codebaseId, name: 'test/repo', defaultCwd: repo },
-          hints:
-            lookup === 'linked'
-              ? { workflowType: 'task', workflowId: 'linking', linkedIssues: [42] }
-              : { workflowType: env.workflow_type, workflowId: env.workflow_id },
-          platformType: 'cli',
-        })
-      ).rejects.toBeInstanceOf(WorktreeRegistrationChangedError);
-      expectReplacementActive(afterRetire(), replacement());
-      expect(await isolationDb.getById(env.id)).toEqual(replacement() ?? null);
-    });
-  }
-
-  test('resolver release of an unlinked creation', async () => {
-    const { store: racing, afterRetire, replacement } = racingStore();
-    const resolver = new IsolationResolver({ store: racing, provider: getIsolationProvider() });
-    const created = await resolver.resolve({
-      existingEnvId: null,
-      codebase: { id: codebaseId, name: 'test/repo', defaultCwd: repo },
-      hints: { workflowType: 'task', workflowId: 'unlinked' },
-      platformType: 'cli',
-    });
-    if (created.status !== 'resolved') throw new Error('Expected creation');
-    env = created.env;
-    await resolver.releaseUnlinked(created);
-    expectReplacementActive(afterRetire(), replacement());
-    expect(existsSync(env.working_path)).toBe(true);
-    expect(await git(repo, 'branch', '--list', env.branch_name)).not.toBe('');
-  });
 });
 
 describe('merged cleanup of an ended run whose work is on the remote or was never kept', () => {
-  const readers = () => ({ getCodebase: codebaseDb.getCodebase });
+  const readers = () => ({
+    getCodebase: codebaseDb.getCodebase,
+    isConversationCheckout: envUsersDb.isConversationCheckout,
+  });
   const assess = () =>
     assessCompletedRunWorktree({ ...run, status: 'completed' }, store, readers());
   const remoteRefs = () => git(repo, 'ls-remote', 'origin');
@@ -2208,12 +2215,20 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     expect(await status()).toBe('destroyed');
   });
 
+  test('the scheduled sweep leaves it when a conversation works in it', async () => {
+    await checkOutPullRequestHead(true);
+    await bindConversation(env.id, env.working_path);
+    const report = await runScheduledCleanup();
+    expect(report.removed).not.toContain(`${env.id} (on remote)`);
+    expect(await status()).toBe('active');
+  });
+
   test.each([
     {
       keep: 'a commit on no remote',
       arrange: () => checkOutPullRequestHead(false),
       reason: () =>
-        `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+        `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
     },
     {
       keep: 'an untracked file of its own',
@@ -2284,7 +2299,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
       skipped: [
         {
           branchName: env.branch_name,
-          reason: `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+          reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
         },
       ],
     });
@@ -2337,7 +2352,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
       skipped: [
         {
           branchName: env.branch_name,
-          reason: `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+          reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
         },
       ],
     });
@@ -2477,9 +2492,11 @@ describe('a checkout someone holds is never removed', () => {
     await writeFile(join(env.working_path, 'file'), 'hidden edit');
     expect(await git(env.working_path, 'status', '--porcelain')).toBe('');
 
-    await expect(deleteProject({ id: codebaseId, default_cwd: repo })).rejects.toBeInstanceOf(
-      ProjectWorktreeCleanupError
+    const error = await deleteProject({ id: codebaseId, default_cwd: repo }).catch(
+      (e: unknown) => e
     );
+    expect(error).toBeInstanceOf(ProjectWorktreeCleanupError);
+    expect((error as Error).message).toContain('git ls-files -v');
     expect(await readFile(join(env.working_path, 'file'), 'utf8')).toBe('hidden edit');
     expect(await status()).toBe('active');
     expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
@@ -2755,7 +2772,68 @@ describe('merged cleanup of a worktree whose only change is an untracked copyFil
     expect(
       await assessCompletedRunWorktree({ ...run, status: 'completed' }, store, {
         getCodebase: codebaseDb.getCodebase,
+        isConversationCheckout: envUsersDb.isConversationCheckout,
       })
-    ).toEqual({ disposition: 'retained', reason: 'uncommitted_changes' });
+    ).toEqual({
+      disposition: 'retained',
+      reason: 'uncommitted_changes',
+      detail: 'has uncommitted changes',
+    });
+  });
+});
+
+describe('a refusal for kept work names what keeps it', () => {
+  let prLookups: { mockRestore(): void }[] = [];
+  beforeEach(() => {
+    prLookups = [
+      spyOn(isolationModule, 'getPrState').mockResolvedValue({ state: 'NONE' }),
+      spyOn(isolationModule, 'getPrsForCommit').mockResolvedValue({ state: 'NONE' }),
+    ];
+  });
+  afterEach(() => {
+    for (const lookup of prLookups) lookup.mockRestore();
+  });
+
+  const uncommittedWork = async () => {
+    const outcome = await completeBranch({ branch: env.branch_name });
+    if (outcome.ok) throw new Error('Expected completion to be blocked');
+    expect(outcome.refusal.code).toBe('completion_blocked');
+    // Remote and PR checks may add blockers of their own.
+    const blockers = 'blockers' in outcome.refusal ? outcome.refusal.blockers : [];
+    return blockers.find(blocker => blocker.reason === 'uncommitted_work')?.message;
+  };
+
+  test.each(['--assume-unchanged', '--skip-worktree'])(
+    'cleanup and completion refuse an edit only a %s flag hides, and say forcing discards it',
+    async flag => {
+      await git(env.working_path, 'update-index', flag, 'file');
+      await writeFile(join(env.working_path, 'file'), 'hidden edit');
+      expect(await git(env.working_path, 'status', '--porcelain')).toBe('');
+      const flagged = ['skip-worktree or assume-unchanged', 'git ls-files -v', 'discards'];
+
+      const check = await checkRemoval(env, toRepoPath(repo), { kind: 'merged' });
+      for (const text of flagged) expect(check.blocker?.display).toContain(text);
+      const { outcome } = await removeEnvironment(env);
+      if (outcome.kind !== 'refused' || !('work' in outcome)) throw new Error('Expected kept work');
+      expect(outcome.work).toBe('flagged_file');
+      for (const text of flagged) expect(outcome.reason).toContain(text);
+      const blocker = await uncommittedWork();
+      for (const text of flagged) expect(blocker).toContain(text);
+
+      expect(await readFile(join(env.working_path, 'file'), 'utf8')).toBe('hidden edit');
+      expect(await status()).toBe('active');
+    }
+  );
+
+  test('an ordinary edit keeps its refusal', async () => {
+    await writeFile(join(env.working_path, 'file'), 'visible edit');
+
+    expect((await removeEnvironment(env)).outcome).toEqual({
+      kind: 'refused',
+      work: 'status',
+      reason: 'has uncommitted changes',
+    });
+    expect(await uncommittedWork()).toBe('worktree has uncommitted changes');
+    expect(await status()).toBe('active');
   });
 });

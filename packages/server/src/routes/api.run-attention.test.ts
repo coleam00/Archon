@@ -131,7 +131,7 @@ describe('the attention queue over HTTP', () => {
     ]);
     expect(body.runs).toEqual([]);
     expect(body.lines[body.items[0]?.ref ?? '']?.join('\n')).toContain(
-      'archon workflow end-turn run-stalled'
+      'archon workflow end-turn --run run-stalled'
     );
     // The list's refusal comes from the one "may answer" rule: a stall takes no answer, for
     // anyone, before any run's permission is asked.
@@ -211,7 +211,7 @@ describe('the attention queue over HTTP', () => {
       // A paused run's item is answered through its run, so it carries no lines.
       expect(body.lines).toEqual({});
       expect(body.items[0]).toMatchObject({
-        kind: 'attention',
+        kind: 'ask',
         ref: 'run-other:pause-run-other',
         form: 'approval',
         labels: { ci: 'other' },
@@ -242,11 +242,45 @@ describe('the attention queue over HTTP', () => {
       expect((await app.request('/api/runs/attention?sort=age&countBy=project')).status).toBe(400);
       // Open items have no answerer; that count reads events and is the CLI's.
       expect((await app.request('/api/runs/attention?countBy=answerer')).status).toBe(400);
-      expect((await app.request('/api/runs/attention?project=nowhere')).status).toBe(400);
     } finally {
       mockListAttentionQueueRows.mockReset();
       mockFindLatestEnvironment.mockReset();
     }
+  });
+
+  test('a project nothing matches is refused as the item routes refuse it: 404 unknown_project, 400 project_ambiguous, 500 when the codebases cannot be read', async () => {
+    const { app } = makeApp();
+    // A project key no codebase has is refused too: a mistyped key must not list as empty.
+    for (const project of ['nowhere', 'acme/nowhere'])
+      for (const countBy of ['', '&countBy=project']) {
+        const response = await app.request(
+          `/api/runs/attention?project=${encodeURIComponent(project)}${countBy}`
+        );
+        expect(response.status).toBe(404);
+        const refusal = unknownProjectRefusal(project, { byKey: true });
+        expect(await response.json()).toEqual({ error: refusal.message, refusal });
+      }
+
+    const widgets = { id: 'widgets-id', name: 'widgets', default_cwd: '/r/w' };
+    mockListCodebases.mockImplementationOnce(async () => [widgets, { ...widgets, id: 'twin-id' }]);
+    const ambiguous = await app.request('/api/runs/attention?project=widgets');
+    expect(ambiguous.status).toBe(400);
+    expect(await ambiguous.json()).toMatchObject({
+      refusal: {
+        code: 'project_ambiguous',
+        candidates: [
+          { id: 'widgets-id', name: widgets.name },
+          { id: 'twin-id', name: widgets.name },
+        ],
+      },
+    });
+
+    mockListCodebases.mockImplementationOnce(async () => {
+      throw new Error('database is locked');
+    });
+    const failed = await app.request('/api/runs/attention?project=nowhere');
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toEqual({ error: 'Failed to list runs needing attention' });
   });
 
   test('lists and reads each fan-out question by its child identity', async () => {
@@ -277,7 +311,7 @@ describe('the attention queue over HTTP', () => {
         }))
       );
       for (const item of items) {
-        expect(item.kind).toBe('attention');
+        expect(item.kind).toBe('ask');
         // Each child reads by its own ref, the one read of a single item.
         const read = await app.request(`/api/attention/get?ref=${encodeURIComponent(item.ref)}`);
         expect(read.status).toBe(200);
@@ -326,9 +360,12 @@ test('batch list and counts preserve degraded reports even when scope or labels 
     runId,
   }));
   mockListAttentionQueueRows.mockImplementation(async () => [degraded[0]!, run, degraded[1]!]);
+  mockListCodebases.mockImplementation(async () => [
+    { id: 'other-id', name: 'other', default_cwd: '/r/other' },
+  ]);
   try {
     const { app } = makeApp();
-    for (const project of ['', '&project=_cwd/unknown']) {
+    for (const project of ['', '&project=other']) {
       const warnings = project ? degraded.map(({ type, reason }) => ({ type, reason })) : degraded;
       const list = await app.request(`/api/runs/attention?all=false${project}`);
       expect(list.status).toBe(200);
@@ -675,7 +712,7 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
     closed: {
       as: 'answered',
       answer: { decision: 'keep', text: '' },
-      act: { at: '2026-11-16T11:00:00.000Z', via: 'api', by: null, fromRun: null },
+      act: { at: '2026-11-16T11:00:00.000Z', via: 'api', by: null, byProof: null, fromRun: null },
     },
   };
   const post = (path: string, body: object) =>
@@ -809,7 +846,13 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
         ...open,
         closed: {
           as: 'withdrawn',
-          act: { at: '2026-11-16T11:00:00.000Z', via: 'api', by: null, fromRun: null },
+          act: {
+            at: '2026-11-16T11:00:00.000Z',
+            via: 'api',
+            by: null,
+            byProof: null,
+            fromRun: null,
+          },
         },
       },
       settled: false,
@@ -911,6 +954,7 @@ test('a linked refused start keeps the run that caused it in the body and its li
       refusal: { reason: 'no_default_provider' },
       refusedAt: '2026-12-01T10:00:00.000Z',
       causedBy: { runId: 'run-member', workflow: 'stage-a' },
+      causeCodebaseId: null,
       restartOf: null,
       retryable: true,
     },
@@ -950,6 +994,7 @@ test("a refused start's reasonText names the file setting it could not use, not 
       },
       refusedAt: '2026-12-01T10:00:00.000Z',
       causedBy: null,
+      causeCodebaseId: null,
       restartOf: null,
       retryable: true,
     },

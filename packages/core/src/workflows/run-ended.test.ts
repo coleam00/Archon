@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { RunEndedFacts } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { providerRegistry } from '@archon/providers';
 import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
 import type {
   ResourceStartBindingIntent,
@@ -650,7 +649,13 @@ describe('run-ended starts', () => {
   });
 
   test("a binding reading the item's answers gets every settled set on the item, oldest answer first", async () => {
-    const act = (at: string) => ({ at, via: 'cli' as const, by: null, fromRun: null });
+    const act = (at: string) => ({
+      at,
+      via: 'cli' as const,
+      by: null,
+      byProof: null,
+      fromRun: null,
+    });
     const stored = (
       runId: string,
       workflowName: string,
@@ -710,7 +715,7 @@ describe('run-ended starts', () => {
       noCheckout,
       async itemId => {
         reads.push(itemId);
-        return itemAnswers({ asks: rows, rulings: [] });
+        return itemAnswers({ events: [], asks: rows, rulings: [] });
       }
     );
     const { receipts } = await starts(facts());
@@ -772,6 +777,7 @@ describe('run-ended starts', () => {
       noCheckout,
       async () =>
         itemAnswers({
+          events: [],
           asks: [{ type: 'degraded', reason: 'run_unreadable', runId: 'old-run' }],
           rulings: [],
         })
@@ -1075,7 +1081,6 @@ describe('the outcomes after which an item stops', () => {
           assistants: { claude: {}, codex: {} },
           commands: {},
         }),
-        providers: providerRegistry,
         projectOf: async () => null,
         projectKeyOf: async () => 'acme/widgets',
       }
@@ -1114,7 +1119,6 @@ test('each binding of a project reads the workflows of its own definition source
       assistants: { claude: {}, codex: {} },
       commands: {},
     }),
-    providers: providerRegistry,
     projectOf: async () => null,
     projectKeyOf: async () => 'acme/widgets',
   };

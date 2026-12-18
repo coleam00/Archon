@@ -5,6 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
+import { realpathSync, symlinkSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Codebase } from '../schemas/codebase';
@@ -18,11 +19,28 @@ export function projectConformance(host: ConformanceHost): void {
     const { call } = host;
 
     let projects = 0;
-    /** A registered project over a fresh directory: a Git checkout with no remote, or a folder. */
+    /**
+     * A registered project over a fresh directory: a folder, or a Git checkout with no remote
+     * whose one local branch is `main`.
+     */
     async function registered(kind: Codebase['kind']): Promise<Codebase> {
       projects += 1;
       const path = await mkdtemp(join(host.home, `project-${String(projects)}-`));
-      if (kind === 'repo') execFileSync('git', ['init', '-q', path]);
+      if (kind === 'repo') {
+        const git = (...args: string[]) => execFileSync('git', ['-C', path, ...args]);
+        git('init', '-qb', 'main');
+        git(
+          '-c',
+          'user.name=T',
+          '-c',
+          'user.email=t@example.test',
+          'commit',
+          '-q',
+          '--allow-empty',
+          '-m',
+          'init'
+        );
+      }
       const { createCodebase } = await import('../db/codebases');
       return createCodebase({ name: `project-${String(projects)}`, default_cwd: path, kind });
     }
@@ -33,12 +51,17 @@ export function projectConformance(host: ConformanceHost): void {
       refusal: { code, message: expect.any(String), ...fields } as ProjectRefusal,
     });
 
-    test('a base branch is pinned by name and cleared by ID, where no remote can refuse it', async () => {
+    test('with no remote, a local base branch is pinned by name and cleared by ID, and a missing one is refused', async () => {
       const project = await registered('repo');
       const named = { id: project.id, name: project.name };
-      expect(await call('projectSet', { project: project.name, baseBranch: 'release' })).toEqual({
+      expect(await call('projectSet', { project: project.name, baseBranch: 'release' })).toEqual(
+        refused('base_branch_not_found')
+      );
+      const { getCodebase } = await import('../db/codebases');
+      expect((await getCodebase(project.id))?.default_branch).toBe(project.default_branch);
+      expect(await call('projectSet', { project: project.name, baseBranch: 'main' })).toEqual({
         ok: true,
-        result: { project: named, baseBranch: 'release' },
+        result: { project: named, baseBranch: 'main' },
       });
       expect(await call('projectSet', { project: project.id, clearBaseBranch: true })).toEqual({
         ok: true,
@@ -68,11 +91,85 @@ export function projectConformance(host: ConformanceHost): void {
         expect(await call('projectSet', input)).toEqual(refused('input_invalid'));
     });
 
+    test('every registered project is listed with its key, by the row a registration returns', async () => {
+      projects += 1;
+      const path = await mkdtemp(join(host.home, `listed-${String(projects)}-`));
+      const added = await call('projectAdd', { path, folder: true });
+      if (!added.ok) throw new Error('the registration was refused');
+      const listed = await call('projectList', {});
+      if (!listed.ok) throw new Error('the list was refused');
+      const { projects: rows } = listed.result as { projects: { id: string; key: string }[] };
+      const row = (added.result as { project: { id: string; key: string } }).project;
+      expect(rows).toContainEqual(row);
+      expect(row.key).toStartWith('_folder/');
+    });
+
+    // A relative path is what older versions could write; an absolute one whose directory is
+    // gone is a checkout moved or deleted after registration.
+    for (const [kind, label, storedAs] of [
+      ['relative_path', 'a relative path', () => 'projects/repo'],
+      [
+        'missing_checkout',
+        'a checkout that no longer exists',
+        () => join(host.home, 'gone', 'checkout'),
+      ],
+    ] as const) {
+      test(`a row stored with ${label} is listed, marked with its repair, and not rewritten`, async () => {
+        const [bad, good] = [await registered('folder'), await registered('folder')];
+        const stored = storedAs();
+        const { getDatabase } = await import('../db/connection');
+        const storedPath = async (): Promise<string | undefined> =>
+          (
+            await getDatabase().query<{ default_cwd: string }>(
+              'SELECT default_cwd FROM remote_agent_codebases WHERE id = $1',
+              [bad.id]
+            )
+          ).rows[0]?.default_cwd;
+        type Row = { id: string; problem?: { kind: string; message: string } };
+        const list = async (): Promise<Row[]> => {
+          const listed = await call('projectList', {});
+          if (!listed.ok) throw new Error('the list was refused');
+          return (listed.result as { projects: Row[] }).projects;
+        };
+        await getDatabase().query(
+          'UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2',
+          [stored, bad.id]
+        );
+        try {
+          const rows = await list();
+          const problem = rows.find(row => row.id === bad.id)?.problem;
+          expect(problem?.kind).toBe(kind);
+          expect(problem?.message).toContain(bad.name);
+          expect(problem?.message).toContain(stored);
+          expect(problem?.message).toContain('archon project move');
+          expect(rows.find(row => row.id === good.id)).not.toHaveProperty('problem');
+          expect(await storedPath()).toBe(stored);
+        } finally {
+          // The move the problem names repairs the row, and later fixtures never meet it.
+          expect(
+            await call('projectMove', { project: bad.id, path: bad.default_cwd })
+          ).toMatchObject({ ok: true });
+        }
+        expect(await storedPath()).toBe(bad.default_cwd);
+        expect((await list()).find(row => row.id === bad.id)).not.toHaveProperty('problem');
+      });
+    }
+
+    test('an unknown project is refused with the operation that lists the projects', async () => {
+      const outcome = await call('projectRemove', { project: 'nowhere' });
+      expect(outcome).toEqual(refused('unknown_project'));
+      if (outcome.ok) throw new Error('not refused');
+      expect(outcome.refusal.message).toContain('projectList');
+    });
+
     test('a project nothing is registered as is unknown to both operations', async () => {
       expect(await call('projectSet', { project: 'nowhere', baseBranch: 'main' })).toEqual(
         refused('unknown_project')
       );
       expect(await call('projectRemove', { project: 'nowhere' })).toEqual(
+        refused('unknown_project')
+      );
+      expect(await call('projectMove', { project: 'nowhere', path: host.home })).toEqual(
         refused('unknown_project')
       );
     });
@@ -95,6 +192,9 @@ export function projectConformance(host: ConformanceHost): void {
           { id: second.id, name: first.name },
         ]);
         expect(await call('projectRemove', { project: first.name })).toEqual(
+          refused('project_ambiguous', { candidates })
+        );
+        expect(await call('projectMove', { project: first.name, path: host.home })).toEqual(
           refused('project_ambiguous', { candidates })
         );
       } finally {
@@ -125,6 +225,117 @@ export function projectConformance(host: ConformanceHost): void {
         expect(await getCodebase(project.id)).not.toBeNull();
       });
     }
+
+    test('a directory registers as a folder by path once, and a repeat changes nothing', async () => {
+      projects += 1;
+      const path = await mkdtemp(join(host.home, `folder-${String(projects)}-`));
+      const project = {
+        id: expect.any(String),
+        name: expect.any(String),
+        kind: 'folder',
+        key: expect.any(String),
+        path: expect.any(String),
+        baseBranch: null,
+      };
+      const first = await call('projectAdd', { path, folder: true });
+      expect(first).toEqual({ ok: true, result: { project, registered: true } });
+      const again = await call('projectAdd', { path, folder: true });
+      expect(again).toEqual({ ok: true, result: { project, registered: false } });
+      // The repeat names the same project.
+      if (!first.ok) throw new Error('the first registration was refused');
+      expect(again).toEqual({
+        ok: true,
+        result: { ...(first.result as object), registered: false },
+      });
+    });
+
+    test('a path in no git repository is refused without folder, and nothing is registered', async () => {
+      const path = await mkdtemp(join(host.home, 'plain-'));
+      expect(await call('projectAdd', { path })).toEqual(refused('not_a_repository'));
+      const { findCodebaseByDefaultCwd } = await import('../db/codebases');
+      const { canonicalPath } = await import('@archon/paths/canonical-path');
+      expect(await findCodebaseByDefaultCwd(await canonicalPath(path))).toBeNull();
+    });
+
+    test('a missing folder and a failing clone are refused with their reason', async () => {
+      const missing = join(host.home, 'no-such-folder');
+      expect(await call('projectAdd', { path: missing, folder: true })).toEqual(
+        refused('registration_refused', { message: expect.stringContaining(missing) })
+      );
+      // Nothing listens on port 1, so the clone fails at once, without a network.
+      expect(await call('projectAdd', { url: 'https://127.0.0.1:1/acme/widget.git' })).toEqual(
+        refused('registration_refused', {
+          message: expect.stringContaining('Failed to clone repository'),
+        })
+      );
+    });
+
+    test('a url with a path, neither, or folder with a url is input_invalid', async () => {
+      for (const input of [
+        { url: 'https://git.example/acme/app', path: host.home },
+        {},
+        { url: 'https://git.example/acme/app', folder: true },
+      ])
+        expect(await call('projectAdd', input)).toEqual(refused('input_invalid'));
+    });
+
+    test('a project is renamed by name; a taken name, a storage move and an unknown project are refused', async () => {
+      const [project, other] = [await registered('repo'), await registered('repo')];
+      const name = `renamed-${String(projects)}`;
+      expect(await call('projectRename', { project: project.name, name })).toEqual({
+        ok: true,
+        result: { project: { id: project.id, name } },
+      });
+      expect(await call('projectRename', { project: project.id, name: other.name })).toEqual(
+        refused('name_taken')
+      );
+      // A folder project's storage is named after the project.
+      const folder = await registered('folder');
+      expect(await call('projectRename', { project: folder.id, name: `${name}-folder` })).toEqual(
+        refused('storage_would_move')
+      );
+      expect(await call('projectRename', { project: 'nowhere', name: 'any' })).toEqual(
+        refused('unknown_project')
+      );
+    });
+
+    test('a project is moved by name to its canonical path, and a repeat changes nothing', async () => {
+      const project = await registered('folder');
+      projects += 1;
+      const target = realpathSync(await mkdtemp(join(host.home, `moved-${String(projects)}-`)));
+      // The caller names the directory through a symlink; the move stores the directory itself.
+      const link = join(host.home, `link-${String(projects)}`);
+      symlinkSync(target, link);
+      const landed = { id: project.id, name: project.name, path: target };
+      expect(await call('projectMove', { project: project.name, path: link })).toEqual({
+        ok: true,
+        result: { project: landed, previousPath: project.default_cwd, moved: true },
+      });
+      const { getCodebase } = await import('../db/codebases');
+      expect((await getCodebase(project.id))?.default_cwd).toBe(target);
+      expect(await call('projectMove', { project: project.id, path: link })).toEqual({
+        ok: true,
+        result: { project: landed, previousPath: target, moved: false },
+      });
+    });
+
+    test('a move to a missing path, a held checkout, no repository or other storage is refused', async () => {
+      const [project, other] = [await registered('repo'), await registered('repo')];
+      const move = (path: string) => call('projectMove', { project: project.id, path });
+      expect(await move(join(host.home, 'no-such-directory'))).toEqual(refused('path_missing'));
+      expect(await move(other.default_cwd)).toEqual(refused('path_held'));
+      // A repository project moves only to a checkout.
+      expect(await move(await mkdtemp(join(host.home, 'plain-')))).toEqual(
+        refused('not_a_repository')
+      );
+      // A repository project registered by a plain name keeps its storage under its checkout's
+      // directory name, so a checkout with another name would move it.
+      const renamed = await mkdtemp(join(host.home, 'renamed-checkout-'));
+      execFileSync('git', ['init', '-q', renamed]);
+      expect(await move(renamed)).toEqual(refused('storage_would_move'));
+      const { getCodebase } = await import('../db/codebases');
+      expect((await getCodebase(project.id))?.default_cwd).toBe(project.default_cwd);
+    });
 
     test('a project is removed and named, and is then unknown', async () => {
       const project = await registered('repo');

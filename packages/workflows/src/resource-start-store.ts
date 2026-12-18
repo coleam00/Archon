@@ -17,17 +17,14 @@ import {
   readAdmissionCheckoutGuard,
 } from './schemas/resource-start';
 import { readStartProviders } from './schemas/prepared-launch';
-import {
-  usageLimitHolder,
-  type ProviderUsageLimits,
-  type UsageLimit,
-} from './provider-usage-limits';
+import { usageLimitHolder, type UsageLimits, type UsageLimit } from './provider-usage-limits';
 import type { RunLimitState } from './schemas/run-limit';
 import type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
 export type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
-import type { StartRefusalReason, TriggerFileReport } from './schemas/run-metadata';
+import type { CheckoutHeld } from './schemas/checkout-held';
+import type { BindingSource, StartRefusalReason, TriggerFileReport } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
-import type { BindingRefusal, CheckoutHeld, RefusalCause } from './schemas/binding-refusal';
+import type { BindingRefusal, RefusalCause } from './schemas/binding-refusal';
 import type { z } from 'zod';
 import type {
   AllowTarget,
@@ -65,6 +62,7 @@ import type { WorkflowResource } from './schemas/resource-name';
 import type { ResumeClaimCursor, ResumeRefusedState } from './store';
 import { itemHolder } from './item-hold';
 import type { StartLimitStanding } from './start-limit';
+import type { IStartGrantStore } from './schemas/start-grant';
 
 export type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
 
@@ -141,6 +139,8 @@ export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema
   disposition: ResourceStartDisposition | null;
   /** Why a `rejected` binding was refused, as its row records it (`bindingRefusalSchema`). */
   refusal?: BindingRefusal;
+  /** The receipt that retried this binding's refusal (`trigger retry`), or null. Not stored. */
+  retriedBy: string | null;
 };
 
 export interface StartReceiptInspection {
@@ -154,6 +154,8 @@ export interface StartReceiptInspection {
   itemKey: string | null;
   /** The refused receipt this one retries (`archon trigger retry`), or null. */
   retries: string | null;
+  /** The file `archon trigger fire --binding` fired for this receipt, or null. */
+  firedSource: BindingSource | null;
   outcome: SourceReceiptAcceptance['outcome'];
   reason: string | null;
   bindings: StartBindingInspection[];
@@ -189,8 +191,10 @@ export type { HeldStart } from './schemas/hold';
 /**
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
  * caused it (a fire, a schedule, a webhook or a label made it), or a run did (`causedBy`): on
- * another item, or on this one when its stop no longer shows it or the binding cannot start. Its `codebase` is the project its checkout is registered as, and `item` the
- * item its key names there once that exists.
+ * another item, or on this one when its stop no longer shows it or the binding cannot start.
+ * Its `codebase` is the project its checkout is registered as or, when that no longer resolves
+ * or was never recorded, the project of the run that caused it; `item` is the item its key
+ * names there once that exists.
  */
 export interface RefusedStart {
   receiptId: string;
@@ -254,6 +258,25 @@ export interface UnreadableQueuedStart {
   queuedAt: string;
   /** How many requests are queued behind it on its resource and host. */
   behind: number;
+}
+
+/** A queued request on a host outside the set a reader drains (`listQueuedStartsOffHosts`). */
+export interface OffHostQueuedStart {
+  requestId: string;
+  resource: string;
+  hostId: string;
+  itemId: string | null;
+  /** Null in a store that records no time a request was queued. */
+  queuedAt: string | null;
+  /** The run it was queued behind, when a run held it; null when a request did. */
+  blockerRunId: string | null;
+}
+
+/** A host whose latest drain failed (`recordHostDrain`): why, and since when it fails. */
+export interface FailedHostDrain {
+  hostId: string;
+  cause: string;
+  failedAt: string;
 }
 
 /**
@@ -444,10 +467,11 @@ export interface ResourceSlotOccupancy {
   /** Every item with priority, its own or through an item it is `part_of` (`hasPriority`). */
   priorityItems: ReadonlySet<string>;
   /**
-   * Every provider's live usage limit across the install (`liveUsageLimits`): a start that
-   * invokes a limited provider waits for its reset (`usageLimitHolder`).
+   * The live usage limits across the install (`liveUsageLimits`), with the credential choices
+   * read in the same transaction: a start that would spend a limited credential waits for its
+   * reset (`usageLimitHolder`).
    */
-  usageLimits: ProviderUsageLimits;
+  usageLimits: UsageLimits;
 }
 
 /** Whether a start on `itemId` queues ahead of ordinary starts: its item has priority. */
@@ -495,8 +519,8 @@ export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
 
 /**
  * The queued requests that could run now, in queue order. A request whose checkout or item a
- * live run holds, or whose provider waits for a usage limit, keeps its place and is passed over
- * until that frees, so FIFO holds per checkout, per item and per provider, and the slot goes to
+ * live run holds, or whose credential waits for a usage limit, keeps its place and is passed over
+ * until that frees, so FIFO holds per checkout, per item and per limited credential, and the slot goes to
  * the next request that can run.
  */
 export function runnableQueue(slot: ResourceSlotOccupancy): QueuedStart[] {
@@ -540,19 +564,19 @@ export interface DamagedStartReceipt {
 
 export type PendingStartBindingInspection = StartBindingInspection | DamagedStartReceipt;
 
-export interface IResourceStartStore extends IHandOffStore {
+export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
   /** Every hold and allow set. A store without holds reports none. */
   listHolds(): Promise<Holds>;
   /**
    * Hold the scope; a hold already set is kept as it was. Refused (`HoldRefusedError`) on a
-   * scope an allow opens: withdraw the allow first. `setId` names this set of the hold, for
-   * `withdrawHold`'s `expected`; null for an install hold an older binary set.
+   * scope an allow opens: withdraw the allow first. The hold's `setId` names the set in place,
+   * for `withdrawHold`'s `expected`.
    */
   setHold(input: {
     target: HoldTarget;
     setBy: string;
     reason: string | null;
-  }): Promise<{ hold: Hold; alreadySet: boolean; setId: string | null }>;
+  }): Promise<{ hold: Hold; alreadySet: boolean }>;
   /**
    * Except the scope from every broader hold that keeps it now, one allow per hold. Refused
    * (`HoldRefusedError`) when the scope is held itself, or no broader hold keeps it.
@@ -564,7 +588,7 @@ export interface IResourceStartStore extends IHandOffStore {
   }): Promise<{ allows: HoldAllow[]; alreadySet: boolean }>;
   /**
    * Remove what the scope has set: its hold, with the allows that except it, or its allows.
-   * With `expected`, only the scope's hold, and only while it is the set `setHold` named
+   * With `expected`, only the scope's hold, and only while it is the set whose `setId` is
    * `expected.setId`; otherwise nothing is withdrawn (`withdrawn: null`). A caller that set a hold
    * withdraws it this way, so a hold set again by someone else in between is kept.
    */
@@ -586,10 +610,10 @@ export interface IResourceStartStore extends IHandOffStore {
   /** Every binding a process is preparing now. A store that records no preparer returns none. */
   listPreparingStarts(): Promise<PreparingStart[]>;
   /**
-   * The refused starts listed on their own item (`RefusedStart`) that no step answered: neither
-   * the same binding nor a run other than a sibling start of the same end has started on the
-   * item since. One a run on its own item caused is that run's stop while the run is the item's
-   * newest step, unless the binding itself cannot start. A store without items has none.
+   * The refused starts listed on their own item (`RefusedStart`) that still stop it, as the SQL
+   * store's `refusalStanding` decides. One a run on its own item caused is that run's stop
+   * while the run is the item's newest step, unless the binding itself cannot start. A store
+   * without items has none.
    */
   listRefusedStarts(): Promise<RefusedStart[]>;
   /**
@@ -698,6 +722,18 @@ export interface IResourceStartStore extends IHandOffStore {
    * it is withdrawn. A store that parses every request when it reads it has none.
    */
   listUnreadableQueuedStarts(): Promise<UnreadableQueuedStart[]>;
+  /**
+   * The queued requests on a host not in `hostIds`, in queue order: only a drain of its own
+   * host admits each. A store with no queue has none.
+   */
+  listQueuedStartsOffHosts(hostIds: readonly string[]): Promise<OffHostQueuedStart[]>;
+  /**
+   * Record how host `hostId`'s latest drain ended: `failure`, or null for a success, which
+   * clears a recorded failure and otherwise writes nothing. A repeated failure keeps its time.
+   */
+  recordHostDrain(input: { hostId: string; failure: { cause: string } | null }): Promise<void>;
+  /** Every host whose latest recorded drain failed, in no particular order. */
+  listFailedHostDrains(): Promise<FailedHostDrain[]>;
   claimStartBindingPreparation(input: {
     receiptId: string;
     bindingId: string;
@@ -722,9 +758,8 @@ export interface IResourceStartStore extends IHandOffStore {
     /** A refusal for the pack's forge needs, with the failures it names. */
     forgeRefusal?: ForgeRefusal;
     /**
-     * Why a rejected start was refused. When the start was caused by a run's end or settled
-     * asks, the SQL store records it as a stop on that run in the same write, so the run, its
-     * item and attention show it; the file store records no stop.
+     * Why a rejected start was refused. The SQL store records it in the same write on the stop
+     * of the run that caused it, when that stop shows refusals (`refusalStopRun`).
      */
     refusal?: StartRefusalReason;
     /** The setting a `file_setting_missing` refusal is about, recorded with it on the binding and the stop. */
@@ -735,6 +770,8 @@ export interface IResourceStartStore extends IHandOffStore {
     binding?: TriggerFileReport;
     /** What failed, for a refusal at a bare preparation stage: the error's text, credentials masked. */
     problem?: string;
+    /** The required inputs an `inputs_missing` refusal had no value for. */
+    inputs?: string[];
   }): Promise<boolean>;
   resetStartBindingPreparation(input: {
     receiptId: string;

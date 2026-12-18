@@ -119,6 +119,21 @@ function checkoutRunsCtes(): string {
 }
 
 /**
+ * Whether a live conversation works in environment `envId`: the drain gave it the checkout of
+ * a start that named it (`prepareAdmittedResourceSubmission`). Such a checkout is the
+ * conversation's, not its run's, so neither a run's completion nor the on-remote sweep
+ * removes it; conversation cleanup and the merged and stale sweeps still do.
+ */
+export async function isConversationCheckout(envId: string): Promise<boolean> {
+  const result = await pool.query<{ one: number }>(
+    `SELECT 1 AS one FROM remote_agent_conversations
+      WHERE isolation_env_id = ${envIdParam()} AND deleted_at IS NULL LIMIT 1`,
+    [envId]
+  );
+  return result.rows.length > 0;
+}
+
+/**
  * A run releases its environment unconditionally only once it can never claim it
  * again: terminal AND not resumable. Derived rather than hand-listed so a new
  * resumable status keeps its pin automatically.

@@ -296,6 +296,8 @@ export async function createFileWorkflowStore(
       write([id], view => view.updateWorkflowRunMetadataIfRunning(id, metadata)),
     updateWorkflowRunMetadataIfPending: (id, metadata) =>
       write([id], view => view.updateWorkflowRunMetadataIfPending(id, metadata)),
+    recordPendingRunConversation: (id, conversations) =>
+      write([id], view => view.recordPendingRunConversation(id, conversations)),
     updateWorkflowActivity: id => write([id], view => view.updateWorkflowActivity(id)),
     recordWorkflowRunCheckoutBaseline: (id, baseline) =>
       write([id], view => view.recordWorkflowRunCheckoutBaseline(id, baseline)),
@@ -511,6 +513,15 @@ export async function createFileWorkflowStore(
     withdrawItemAsk: async () => {
       throw new FileStoreUnsupportedError('items');
     },
+    // This store keeps no claims: a claim write is refused, so none is ever held and every
+    // answer passes as it does for a lone operator.
+    listAttentionClaims: async () => new Map(),
+    claimAttentionItem: async () => {
+      throw new FileStoreUnsupportedError('attention claims');
+    },
+    releaseAttentionClaim: async () => {
+      throw new FileStoreUnsupportedError('attention claims');
+    },
     // A wait belongs to an item too: none are open, and none can be withdrawn.
     listOpenItemWaits: async () => [],
     withdrawItemWaits: async () => ({ kind: 'not_found' }),
@@ -565,6 +576,7 @@ export async function createFileWorkflowStore(
     // Cleanup archives logs without hydrating current-state events.
     deleteOldWorkflowRuns: days =>
       write('all', view => view.deleteOldWorkflowRuns(days), { events: false }),
+    listOldWorkflowRuns: days => query('all', view => view.listOldWorkflowRuns(days)),
     listRunFilesRetention: days => query('all', view => view.listRunFilesRetention(days)),
     retireRunFiles: (ids, days) =>
       write('all', view => view.retireRunFiles(ids, days), { events: false }),

@@ -706,8 +706,7 @@ nodes:
           provider: claude
           prompt: work
 `,
-      'group-restriction.yaml',
-      providerRegistry
+      'group-restriction.yaml'
     );
     expect(parsed.error).toBeNull();
     if (parsed.workflow === null) throw new Error(parsed.error.error);
@@ -737,8 +736,7 @@ nodes:
           prompt: work
           allowed_tools: [Read]
 `,
-      'group-body-restriction.yaml',
-      providerRegistry
+      'group-body-restriction.yaml'
     );
     expect(parsed.error).toBeNull();
     if (parsed.workflow === null) throw new Error(parsed.error.error);
@@ -803,8 +801,7 @@ nodes:
       max_iterations: 2
       until_bash: "false"
 `,
-      'loop-restriction.yaml',
-      providerRegistry
+      'loop-restriction.yaml'
     );
     expect(parsed.error).toBeNull();
     if (parsed.workflow === null) throw new Error(parsed.error.error);
@@ -831,8 +828,7 @@ nodes:
       max_iterations: 2
       until_bash: "false"
 `,
-      'loop-empty-allow.yaml',
-      providerRegistry
+      'loop-empty-allow.yaml'
     );
     expect(parsed.error).toBeNull();
     if (parsed.workflow === null) throw new Error(parsed.error.error);
@@ -865,8 +861,7 @@ nodes:
         description: d
         prompt: p
 `,
-        'pi-agents.yaml',
-        providerRegistry
+        'pi-agents.yaml'
       );
       expect(parsed.error).toBeNull();
       if (parsed.workflow === null) throw new Error(parsed.error.error);
@@ -923,10 +918,7 @@ nodes:
       max_parallel: 1
 `
       );
-      const discovered = await discoverWorkflows(testDir, {
-        providers: providerRegistry,
-        loadDefaults: false,
-      });
+      const discovered = await discoverWorkflows(testDir, { loadDefaults: false });
       expect(discovered.errors).toEqual([]);
       const parent = discovered.workflows.find(w => w.workflow.name === 'composed-parent');
       if (!parent) throw new Error('composed-parent was not discovered');
@@ -1192,7 +1184,7 @@ describe('a run is refused before any node when a composed fan-out body cannot r
       sessionResume: false,
       sessionFork: false,
     });
-    const catalog = await discoverWorkflows(cwd, { providers: registry, loadDefaults: false });
+    const catalog = await discoverWorkflows(cwd, { loadDefaults: false });
     const parent = catalog.workflows.find(entry => entry.workflow.name === 'parent');
     if (!parent) throw new Error(`parent not discovered: ${JSON.stringify(catalog.errors)}`);
     const store = createMockStore();

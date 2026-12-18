@@ -5,11 +5,20 @@ import { resumeStateRefusal } from '@archon/core/operations/run-resume-refusal';
 import { consumeDetachedResumeReceiptRequest } from '../utils/detached-resume-receipt';
 import { getLog, resolveDiscoveryCwdForCodebase } from './workflow-shared';
 
+/** `continueResumedRun` from `workflow run --internal-resume-run`, on a host that executes workflows. */
+export async function cliContinueResumedRun(
+  runId: string,
+  forgeTrustedEnv: NodeJS.ProcessEnv
+): Promise<void> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  await continueResumedRun(await createCliWorkflowHost({ forgeTrustedEnv }), runId);
+}
+
 /**
  * Continue run `runId` in this process, as the owner of a resume the `runResume` operation
  * admitted: the detached child `cliContinueRun` starts (`workflow run --internal-resume-run`).
  * It admits the run again, now in the process that executes it, then re-executes it through
- * `workflowRunCommand`, which skips its completed nodes. When the launcher asked for a receipt,
+ * `executeResumedRun`, which skips its completed nodes. When the launcher asked for a receipt,
  * it hears `ok` once the engine admits the run, or the refusal met before that.
  */
 export async function continueResumedRun(host: WorkflowHost, runId: string): Promise<void> {
@@ -26,8 +35,8 @@ export async function continueResumedRun(host: WorkflowHost, runId: string): Pro
       ? await resolveDiscoveryCwdForCodebase(host, runId, run.codebase_id)
       : undefined;
     // Loaded only here, so the other control commands do not load workflow execution.
-    const { workflowRunCommand } = await import('./workflow-run-owned');
-    await workflowRunCommand(
+    const { executeResumedRun } = await import('./workflow-run-owned');
+    await executeResumedRun(
       host,
       run.working_path,
       run.workflow_name,
@@ -36,7 +45,6 @@ export async function continueResumedRun(host: WorkflowHost, runId: string): Pro
         // Continue from the source this run froze, not a fresh capture of the target.
         continuationRun: run,
         continuationCursor: checkedResumeCursor(run),
-        resume: true,
         codebaseId: run.codebase_id ?? undefined,
         discoveryCwd,
       },

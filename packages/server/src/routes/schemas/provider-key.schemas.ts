@@ -1,6 +1,6 @@
 /**
- * Zod schemas for the per-user AI-provider credential ("AI Provider Keys")
- * endpoints: the API-key connect surface.
+ * Zod schemas for the install's named AI credential endpoints (#6520): the catalog, storing
+ * an API key or a subscription login under a name, and removing one.
  *
  * Filename carries a `provider-key` (not `credential`) stem to clear a
  * user-global Write/Edit guard hook that blocks basenames matching
@@ -20,18 +20,9 @@ type Equal<A, B> =
     : false;
 type Assert<T extends true> = T;
 
-/** One connected provider — metadata only, never a secret value. */
-export const providerKeyConnectionSchema = z
-  .object({
-    provider: z.string(),
-    kind: z.enum(STORED_CREDENTIAL_KINDS),
-    label: z.string().nullable(),
-  })
-  .openapi('ProviderKeyConnection');
-
 /**
- * One credential a given agent can consume, with the caller's connection
- * state and server-side detection (install env / ambient). No secret values.
+ * One credential a given agent can consume, with the kind of the stored credential the
+ * install spends for it and server-side detection (install env / ambient). No secret values.
  */
 export const agentCredentialStatusSchema = z
   .object({
@@ -96,17 +87,14 @@ export type AgentCredentialsSchemaConformance = [
 ];
 
 /**
- * GET /api/auth/providers response. `enabled` says whether this caller can connect
- * credentials: false when the request carries no identity (a solo install; an install
- * that distinct users reach answers 401 instead); `available` is the server-owned catalog of
- * connectable vendor ids (registry-derived) so the client never duplicates
- * it; `agents` is the agent → credential matrix (#1955) the console settings
- * cards render from.
+ * GET /api/auth/providers response. `manage` says whether this caller may store and remove
+ * credentials (the operator or an admin); `available` is the server-owned catalog of
+ * connectable vendor ids (registry-derived) so the client never duplicates it; `agents` is
+ * the agent → credential matrix (#1955) the console settings cards render from.
  */
 export const providerKeyListResponseSchema = z
   .object({
-    enabled: z.boolean(),
-    connections: z.array(providerKeyConnectionSchema),
+    manage: z.boolean(),
     available: z.array(z.string()),
     /** Subset of vendors that support subscription (OAuth) login. */
     subscriptionAvailable: z.array(z.string()),
@@ -117,7 +105,10 @@ export const providerKeyListResponseSchema = z
 /** Path param for the per-provider routes. */
 export const providerKeyParamsSchema = z.object({ provider: z.string() });
 
-/** PUT /api/auth/providers/:provider request body. */
+/** Path params for one named credential. */
+export const providerKeyNamedParamsSchema = z.object({ provider: z.string(), name: z.string() });
+
+/** PUT /api/auth/providers/:provider/:name request body. */
 export const providerKeySetBodySchema = z
   .object({
     // `.refine` rejects whitespace-only keys at the validation layer (400)
@@ -126,26 +117,30 @@ export const providerKeySetBodySchema = z
       .string()
       .min(1)
       .refine(v => v.trim().length > 0, { message: 'apiKey must not be blank' }),
-    label: z.string().optional(),
   })
   .openapi('ProviderKeySetBody');
 
-/** PUT /api/auth/providers/:provider response — secret-free confirmation. */
+/** PUT /api/auth/providers/:provider/:name response — secret-free confirmation. */
 export const providerKeySetResponseSchema = z
   .object({
     success: z.boolean(),
-    provider: z.string(),
-    kind: z.literal('api_key'),
-    label: z.string().nullable(),
+    vendor: z.string(),
+    name: z.string(),
+    kind: z.enum(STORED_CREDENTIAL_KINDS),
   })
   .openapi('ProviderKeySetResponse');
 
-/** DELETE /api/auth/providers/:provider response. */
+/** DELETE /api/auth/providers/:provider/:name response: whether a credential was removed. */
 export const providerKeyDeleteResponseSchema = z
   .object({ success: z.boolean() })
   .openapi('ProviderKeyDeleteResponse');
 
 // ---- Subscription (OAuth) connect: start/poll ----
+
+/** POST /api/auth/providers/:provider/oauth/start request: the name the login is stored under. */
+export const providerOAuthStartBodySchema = z
+  .object({ name: z.string().min(1) })
+  .openapi('ProviderOAuthStartBody');
 
 /**
  * POST /api/auth/providers/:provider/oauth/start response. `mode` is `manual`

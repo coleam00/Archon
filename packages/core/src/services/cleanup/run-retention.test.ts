@@ -23,7 +23,8 @@ import {
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { DeletedWorkflowRun, RunFilesRetention } from '@archon/workflows/store';
-import { type RetentionReport, runConfiguredRetention, runRetentionPass } from './run-retention';
+import type { RetentionReport } from './reports';
+import { runConfiguredRetention, runRetentionPass } from './run-retention';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
@@ -372,12 +373,12 @@ test('the unattended pass uses retention.days from the config, and builds no sto
   };
   await mkdir(process.env.ARCHON_HOME ?? '', { recursive: true });
   await writeFile(getArchonConfigPath(), 'retention:\n  days: false\n');
-  expect(await runConfiguredRetention(factory)).toBeUndefined();
+  expect(await runConfiguredRetention(factory, { apply: true })).toBeUndefined();
   expect(built).toBe(0);
   for (const path of paths) expect(existsSync(path)).toBe(true);
 
   await writeFile(getArchonConfigPath(), 'retention:\n  days: 30\n');
-  const report = await runConfiguredRetention(factory);
+  const report = await runConfiguredRetention(factory, { apply: true });
   expect(windows).toEqual([30]);
   expect(new Set(eventWindows)).toEqual(new Set([30]));
   expect(report?.applied).toBe(true);
@@ -397,9 +398,12 @@ test('a shared source entry is measured by a dry run without being touched, and 
   const store = getWorkflowSourceStoreDirForRoot(projectRoot);
   const shared = join(store, 'a'.repeat(64));
   const own = join(store, 'b'.repeat(64));
+  // Sealed read-only, as a current build publishes them.
   for (const entry of [shared, own]) {
     await mkdir(entry, { recursive: true });
     await writeFile(join(entry, 'workflow.yaml'), 'x'.repeat(1000));
+    await chmod(join(entry, 'workflow.yaml'), 0o444);
+    await chmod(entry, 0o555);
   }
   const runsDir = dirname(getRunWorkflowSourceDirForRoot(projectRoot, id(1)));
   await mkdir(runsDir, { recursive: true });
@@ -419,6 +423,8 @@ test('a shared source entry is measured by a dry run without being touched, and 
   expect(existsSync(own)).toBe(false);
   expect(existsSync(shared)).toBe(true);
   // The dry run counted the entry the pass then freed, and not the one run 3 still links.
+  expect(dry.failed).toEqual([]);
+  expect(applied.failed).toEqual([]);
   expect(dry.projects.map(project => project.sourceEntries)).toEqual([[own]]);
   expect(applied.projects).toEqual(
     dry.projects.map(project => ({ ...project, sourceEntries: [] }))

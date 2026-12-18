@@ -11,7 +11,7 @@ import {
 } from '@archon/workflows/schemas/item-run-config';
 import type { WorkflowRunConfigMetadata } from '@archon/workflows/schemas/run-config';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
-import { actColumns, actRead, type ActColumns } from './item-act';
+import { ACT_COLUMNS, actColumns, actRead, type ActColumns } from './item-act';
 import { getDatabase, pool } from './connection';
 import { ensureItemInProject, getItem } from './items';
 import type { TransactionQuery } from './resource-slots';
@@ -32,6 +32,11 @@ function jsonColumn(value: unknown): unknown {
   }
 }
 
+/**
+ * A binary from before `by_proof` upserts the row and leaves the previous `by_proof`, so
+ * while it shares the database its `--as` config can read as proved by a token. The proof is
+ * attribution and never authorizes.
+ */
 function runConfigRead(row: RunConfigRow): ItemRunConfig | ItemRunConfigDegraded {
   const parsed = itemRunConfigSchema.safeParse({
     config: jsonColumn(row.run_config),
@@ -72,12 +77,11 @@ export async function recordItemRunConfigs(
     for (const { projectKey, key } of input.items) {
       const itemId = await ensureItemInProject(query, projectKey, key);
       await query(
-        `INSERT INTO remote_agent_item_run_configs
-           (item_id, run_config, by_declared, by_user_id, via, from_run_id, from_node_path, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        `INSERT INTO remote_agent_item_run_configs (item_id, run_config, ${ACT_COLUMNS})
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (item_id) DO UPDATE SET run_config = excluded.run_config,
            by_declared = excluded.by_declared, by_user_id = excluded.by_user_id,
-           via = excluded.via, from_run_id = excluded.from_run_id,
+           by_proof = excluded.by_proof, via = excluded.via, from_run_id = excluded.from_run_id,
            from_node_path = excluded.from_node_path, created_at = excluded.created_at`,
         [itemId, JSON.stringify(input.config), ...actColumns(input)]
       );

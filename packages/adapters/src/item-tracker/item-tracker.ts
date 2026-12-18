@@ -36,6 +36,7 @@ import {
   activateTrackerDestination,
   claimTrackerPass,
   finishTrackerPass,
+  itemTrackerDestinationId,
   listTrackerCandidateRuns,
   listTrackerItemsOwingComments,
   listTrackerLedger,
@@ -167,11 +168,6 @@ type Tracked = {
 export interface PassWrites {
   posted: TrackerPostedWrite[];
   notPosted: TrackerMissedWrite[];
-}
-
-/** The ledger's destination id for a tracked project. */
-export function itemTrackerDestinationId(projectKey: string): string {
-  return `tracker:${projectKey}`;
 }
 
 export class ItemTracker {

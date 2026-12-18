@@ -108,7 +108,7 @@ export async function onConversationClosed(
   }
 
   const result = await removeEnvironment(env, {
-    deleteRemoteBranch: options?.merged,
+    deleteLocalBranch: options?.merged,
   });
   const { outcome } = result;
   // Already destroyed is the end state this cleanup wants; anything else kept the checkout.
@@ -190,8 +190,9 @@ export async function runScheduledCleanup(): Promise<CleanupReport> {
     // Loaded here, not at module load: the pass reads the workflow store, which pulls in
     // the whole engine, and is built only when retention is on.
     const { runConfiguredRetention } = await import('./cleanup/run-retention');
-    report.retention = await runConfiguredRetention(async () =>
-      (await import('../workflows/store-adapter')).createWorkflowStore()
+    report.retention = await runConfiguredRetention(
+      async () => (await import('../workflows/store-adapter')).createWorkflowStore(),
+      { apply: true }
     );
   } catch (error) {
     const err = error as Error;

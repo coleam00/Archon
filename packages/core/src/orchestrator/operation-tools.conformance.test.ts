@@ -50,5 +50,5 @@ runOperatorConformance(
     };
   },
   [],
-  { signsIn: true }
+  { signsIn: true, transcribed: true }
 );

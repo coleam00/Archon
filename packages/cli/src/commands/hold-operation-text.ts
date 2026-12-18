@@ -8,20 +8,13 @@ import {
   describeHold,
   describeHolds,
   describeHoldScope,
+  holdScopeFlags,
   type HeldStart,
   type HoldAllow,
-  type HoldScope,
 } from '@archon/workflows/schemas/hold';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { drainFailureAdvice } from '../utils/install-hosts';
 import type { OperationText } from './operator-operations';
-
-/** The flags that name `scope` again, for a command the operator runs next. */
-function scopeFlags(scope: HoldScope): string {
-  if (scope.scope === 'install') return '';
-  if (scope.scope === 'project') return ` --project ${scope.projectKey}`;
-  return ` --project ${scope.item.projectKey} --item ${scope.item.key}`;
-}
 
 function allowLine(allow: HoldAllow): string {
   const reason = allow.reason === null ? '' : `: ${allow.reason}`;
@@ -49,7 +42,7 @@ function openedLines(
     ...(result.undrainedHosts.length === 0
       ? []
       : [
-          `Work waits on host(s) ${result.undrainedHosts.join(', ')}, which no trigger file here names; each host's own drain starts it (archon trigger drain --host <host> where it runs).`,
+          `Work waits on host(s) ${result.undrainedHosts.join(', ')}, which this install does not drain; each host's own drain starts it (archon trigger drain --host <host> where it runs).`,
         ]),
     ...result.stillHeld.map(
       start =>
@@ -71,7 +64,7 @@ export const HOLD_OPERATION_TEXT: {
       const scope = describeHoldScope(hold.target);
       return alreadySet
         ? `New runs on ${scope} were already held: ${describeHold(hold)}.`
-        : `New runs on ${scope} are held: ${describeHold(hold)}. Running runs continue. Withdraw with: archon hold withdraw${scopeFlags(hold.target)}`;
+        : `New runs on ${scope} are held: ${describeHold(hold)}. Running runs continue. Withdraw only this hold with: archon hold withdraw ${holdScopeFlags(hold.target)}${hold.setId === null ? '' : ` --set-id ${hold.setId}`}`;
     },
   },
   holdAllow: {
@@ -90,6 +83,7 @@ export const HOLD_OPERATION_TEXT: {
         result.withdrawn === 'hold'
           ? [
               `Withdrew ${describeHold(result.hold)}. Waiting hand starts start on their own.`,
+              ...(result.setByOther ? [`It was set by ${result.hold.setBy}, not by you.`] : []),
               ...(result.allows.length === 0
                 ? []
                 : [
@@ -107,7 +101,10 @@ export const HOLD_OPERATION_TEXT: {
     text: async ({ holds, allows }) =>
       [
         ...(holds.length === 0 ? ['No hold is set.'] : []),
-        ...holds.map(hold => `Held: ${describeHold(hold)}`),
+        // The set id is what `hold withdraw --set-id` takes to withdraw only this set.
+        ...holds.map(
+          hold => `Held: ${describeHold(hold)}${hold.setId === null ? '' : `, set ${hold.setId}`}`
+        ),
         ...allows.map(allow => `Allowed: ${allowLine(allow)}`),
       ].join('\n'),
   },

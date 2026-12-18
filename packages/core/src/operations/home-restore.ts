@@ -45,9 +45,9 @@ import {
   refuse,
   storeRefusal,
   backupRefusals,
-  type HomeBackupDeps,
   type HomeBackupManifest,
 } from './home-backup';
+import type { HomeBackupDeps } from './home-backup-install';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import type { RunActor } from './run-authorization';
@@ -146,9 +146,24 @@ function wakerAdvice(verdict: Exclude<WakerVerdict, { absent: true }>): string {
     case 'once':
       return `A one-shot wake (on the CLI: \`archon workflow wake --once\`) has run and may run again. Once no cron or person runs it, delete ${verdict.path}.`;
     case 'watch':
-      return `A wake watcher or the Archon server passed at ${verdict.lastPass}. If one still runs, stop it. A stopped waker counts as gone ${GRACE_SECONDS} seconds after its last pass: run restore again from ${new Date(Date.parse(verdict.lastPass) + CO_WRITER_GRACE_MS).toISOString()} on.`;
+      return `A wake watcher or the Archon server passed at ${verdict.lastPass}. ${watchAdvice(verdict)}`;
     case 'unreadable':
       return `The waker record ${verdict.path} does not read: inspect it, and delete it once no waker runs.`;
+  }
+}
+
+/** What to do about a watch/serve record, by why it still keeps a waker possible. */
+function watchAdvice({ path, lastPass, reason }: Extract<WakerVerdict, { record: 'watch' }>) {
+  const neverExpires = `so the record will not expire. Once no wake watcher or Archon server runs for this home, delete ${path} and run restore again.`;
+  switch (reason) {
+    case 'recent':
+      return `If one still runs, stop it. A stopped waker counts as gone ${GRACE_SECONDS} seconds after its last pass: run restore again from ${new Date(Date.parse(lastPass) + CO_WRITER_GRACE_MS).toISOString()} on.`;
+    case 'pid_live':
+      return `Its process on this host may still run: stop it, then run restore again. If no wake watcher or Archon server runs for this home, another process now has its pid: delete ${path} and run restore again.`;
+    case 'other_host':
+      return `Its record names another host, where restore cannot tell whether it still runs, ${neverExpires}`;
+    case 'no_host':
+      return `An older Archon wrote its record without a host, so restore cannot tell whether it still runs, ${neverExpires}`;
   }
 }
 
@@ -172,7 +187,7 @@ async function processRefusal(now: Date) {
   });
 }
 
-/** The refusal for runs that go on in a process holding the store. Restore never marks one. */
+/** The refusal for runs the store records as live or waiting on a hold. Restore never marks one. */
 async function runsRefusal(reader: HeldStartsReader) {
   const { live } = await listLiveRuns(reader);
   const { heldStarts } = await readHeldStarts(reader, undefined);
@@ -186,7 +201,7 @@ async function runsRefusal(reader: HeldStartsReader) {
   return refuse({
     code: 'runs_live',
     runs,
-    message: `Runs go on in a process that holds the store: ${runs.map(run => `${run.runId} (${run.state})`).join(', ')}. Wait for them to end. If a run's process is gone, settle it with runAbandon (on the CLI: \`archon workflow abandon --run <id>\`); restore never marks a run.`,
+    message: `The store records runs as live or waiting on a hold: ${runs.map(run => `${run.runId} (${run.state})`).join(', ')}. Wait for them to end. If a run's process is gone, settle it with runAbandon (on the CLI: \`archon workflow abandon --run <id>\`); restore never marks a run.`,
   });
 }
 
@@ -201,7 +216,7 @@ function installHeld({ setBy, setAt }: { setBy: string; setAt: string }) {
     code: 'install_held',
     setBy,
     setAt,
-    message: `The install hold is set (by ${setBy} at ${setAt}): an Archon update, a restore or an operator holds the install, and restore cannot tell whether that process still runs. If none does, withdraw it with holdWithdraw (on the CLI: \`archon hold withdraw\`) and run restore again.`,
+    message: `The install hold is set (by ${setBy} at ${setAt}): an Archon update, a restore or an operator holds the install, and restore cannot tell whether that process still runs. If none does, withdraw it with holdWithdraw and install: true (on the CLI: \`archon hold withdraw --install\`) and run restore again.`,
   });
 }
 
@@ -451,7 +466,7 @@ async function claimStore(deps: HomeBackupDeps, actor: RunActor, work: string, h
       reason: 'archon home restore',
     });
     // An already set hold comes back with its own setter's set id, which is not ours to withdraw.
-    setId = set.alreadySet ? null : set.setId;
+    setId = set.alreadySet ? null : set.hold.setId;
     refused = set.alreadySet
       ? installHeld(set.hold)
       : ((await processRefusal(deps.install.now())) ?? (await runsRefusal(reader)));

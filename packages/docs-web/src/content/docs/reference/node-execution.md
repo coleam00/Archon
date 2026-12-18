@@ -283,6 +283,13 @@ Presence is relative to the containing object: a required child of an optional p
 | --- | --- | --- | --- |
 | `binding` | `object` | required | — |
 | `binding.provider` | `string` | optional | — |
+| `binding.credential` | `object` | optional | `binding.credential.source = "archon"` |
+| `binding.credential.vendor` | `string` | required | `binding.credential.source = "archon"` |
+| `binding.credential.source` | `"archon"` | required | `binding.credential.source = "archon"` |
+| `binding.credential.name` | `string` | required | `binding.credential.source = "archon"` |
+| `binding.credential` | `object` | optional | `binding.credential.source = "native"` |
+| `binding.credential.vendor` | `string` | required | `binding.credential.source = "native"` |
+| `binding.credential.source` | `"native"` | required | `binding.credential.source = "native"` |
 | `binding.model` | `object` | optional | — |
 | `binding.model.requested` | `string` | optional | — |
 | `binding.model.resolved` | `object` | required | `binding.model.resolved.source = "provider"` |
@@ -377,6 +384,13 @@ Presence is relative to the containing object: a required child of an optional p
 | `lifecycle.providerFailure.resetAt` | `string` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.providerFailure.evidence` | `string` | required | `lifecycle.status = "failed"` |
 | `lifecycle.failureProvider` | `string` | optional | `lifecycle.status = "failed"` |
+| `lifecycle.failureCredential` | `object` | optional | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential.vendor` | `string` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential.source` | `"archon"` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential.name` | `string` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential` | `object` | optional | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "native"` |
+| `lifecycle.failureCredential.vendor` | `string` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "native"` |
+| `lifecycle.failureCredential.source` | `"native"` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "native"` |
 | `lifecycle.exitCode` | `number` | optional | `lifecycle.status = "failed"` |
 | `lifecycle` | `object` | required | `lifecycle.status = "skipped"` |
 | `lifecycle.status` | `"skipped"` | required | `lifecycle.status = "skipped"` |
@@ -707,6 +721,13 @@ Presence is relative to the containing object: a required child of an optional p
 | --- | --- | --- | --- |
 | `binding` | `object` | required | — |
 | `binding.provider` | `string` | optional | — |
+| `binding.credential` | `object` | optional | `binding.credential.source = "archon"` |
+| `binding.credential.vendor` | `string` | required | `binding.credential.source = "archon"` |
+| `binding.credential.source` | `"archon"` | required | `binding.credential.source = "archon"` |
+| `binding.credential.name` | `string` | required | `binding.credential.source = "archon"` |
+| `binding.credential` | `object` | optional | `binding.credential.source = "native"` |
+| `binding.credential.vendor` | `string` | required | `binding.credential.source = "native"` |
+| `binding.credential.source` | `"native"` | required | `binding.credential.source = "native"` |
 | `binding.model` | `object` | optional | — |
 | `binding.model.requested` | `string` | optional | — |
 | `binding.model.resolved` | `object` | required | `binding.model.resolved.source = "provider"` |
@@ -801,6 +822,13 @@ Presence is relative to the containing object: a required child of an optional p
 | `lifecycle.providerFailure.resetAt` | `string` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.providerFailure.evidence` | `string` | required | `lifecycle.status = "failed"` |
 | `lifecycle.failureProvider` | `string` | optional | `lifecycle.status = "failed"` |
+| `lifecycle.failureCredential` | `object` | optional | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential.vendor` | `string` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential.source` | `"archon"` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential.name` | `string` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential` | `object` | optional | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "native"` |
+| `lifecycle.failureCredential.vendor` | `string` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "native"` |
+| `lifecycle.failureCredential.source` | `"native"` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "native"` |
 | `lifecycle.exitCode` | `number` | optional | `lifecycle.status = "failed"` |
 | `lifecycle` | `object` | required | `lifecycle.status = "skipped"` |
 | `lifecycle.status` | `"skipped"` | required | `lifecycle.status = "skipped"` |
@@ -1133,6 +1161,13 @@ Presence is relative to the containing object: a required child of an optional p
 | `attempt.checkoutStart.reason` | `"git_failed" \| "unsupported_backend" \| "probe_failed"` | required | `attempt.checkoutStart.kind = "unavailable"` |
 | `binding` | `object` | optional | — |
 | `binding.provider` | `string` | optional | — |
+| `binding.credential` | `object` | optional | `binding.credential.source = "archon"` |
+| `binding.credential.vendor` | `string` | required | `binding.credential.source = "archon"` |
+| `binding.credential.source` | `"archon"` | required | `binding.credential.source = "archon"` |
+| `binding.credential.name` | `string` | required | `binding.credential.source = "archon"` |
+| `binding.credential` | `object` | optional | `binding.credential.source = "native"` |
+| `binding.credential.vendor` | `string` | required | `binding.credential.source = "native"` |
+| `binding.credential.source` | `"native"` | required | `binding.credential.source = "native"` |
 | `binding.model` | `object` | optional | — |
 | `binding.model.requested` | `string` | optional | — |
 | `binding.model.resolved` | `object` | required | `binding.model.resolved.source = "provider"` |
@@ -1279,6 +1314,13 @@ Presence is relative to the containing object: a required child of an optional p
 | `provider_failure.resetAt` | `string` | optional | — |
 | `provider_failure.evidence` | `string` | required | — |
 | `failure_provider` | `string` | optional | — |
+| `failure_credential` | `object` | optional | `failure_credential.source = "archon"` |
+| `failure_credential.vendor` | `string` | required | `failure_credential.source = "archon"` |
+| `failure_credential.source` | `"archon"` | required | `failure_credential.source = "archon"` |
+| `failure_credential.name` | `string` | required | `failure_credential.source = "archon"` |
+| `failure_credential` | `object` | optional | `failure_credential.source = "native"` |
+| `failure_credential.vendor` | `string` | required | `failure_credential.source = "native"` |
+| `failure_credential.source` | `"native"` | required | `failure_credential.source = "native"` |
 | `reason` | `"prior_success" \| "when_condition" \| "when_condition_parse_error" \| "trigger_rule" \| "timeout"` | optional | `reason alternative 1` |
 | `reason` | `"stale_dependency"` | optional | `reason alternative 2` |
 | `cause` | `object` | optional | `cause.kind = "condition"` |

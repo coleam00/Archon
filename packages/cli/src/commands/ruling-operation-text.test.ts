@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 
-const store = { getWorkflowRun: async () => null };
-const act = { via: 'cli' as const, by: null, fromRun: null };
+const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
+const act = { via: 'cli' as const, by: null, byProof: null, fromRun: null };
 const ruling = {
   kind: 'ruling' as const,
   id: 'ruling-1',
@@ -24,7 +24,7 @@ const unreached = [
 test('a record says a waiting start runs without the ruling', async () => {
   const text = await RULING_OPERATION_TEXT.rulingRecord.text({ ruling, item, unreached }, store);
   expect(text).toContain('runs without it:');
-  expect(text).toContain('`archon trigger withdraw request-1` stops it');
+  expect(text).toContain('`archon trigger withdraw --request request-1` stops it');
   expect(text).not.toContain('Keep it behind a flag.');
 });
 

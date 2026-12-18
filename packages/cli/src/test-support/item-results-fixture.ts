@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { itemReadSchema, type ItemRun } from '@archon/workflows/item-read';
 import type { CommandOutput } from './command';
 import { type CliRoute, route, runRoute } from './cli-route';
+import { settle } from './in-process-executor';
 
 // Every spec that imports this fixture runs its CLI commands in process, several runs per
 // test. That takes a few seconds on macOS and four to six times longer on Windows, past the
@@ -16,9 +17,13 @@ setDefaultTimeout(60_000);
 /**
  * The project and workflows the item-results specs share: a run on an item reads what an
  * earlier run on that item returned. Every command runs in this process through its CLI
- * route; `spawnCli` is for a case whose subject is the process boundary. A file that imports
- * this must start with `// @archon-test-isolated`.
+ * route, and every start runs in this process too (`in-process-executor`); `spawnCli` is for
+ * a case whose subject is the process boundary. A file that imports this must start with
+ * `// @archon-test-isolated`.
  */
+
+/** The name the fixture registers its project under. */
+export const PROJECT = 'project';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
 
@@ -153,6 +158,16 @@ export interface Fixture {
     extraEnv?: Record<string, string>,
     cwd?: string
   ) => Promise<CommandOutput>;
+  /**
+   * Start `args` (a `workflow run` with no `--project`) in the registered project `project`
+   * from `cwd`, then run the start in this process. Returns the start's output followed by its
+   * executor's, and the executor's exit code; a refused start returns the refusal.
+   */
+  attemptStart: (args: string[], project?: string, cwd?: string) => Promise<CommandOutput>;
+  /** `attemptStart` in the fixture's project; returns its stdout, and throws when it exits non-zero. */
+  start: (args: string[]) => Promise<string>;
+  /** Register `path` as a project named `name`, as `archon project add` does. */
+  register: (path: string, name: string) => Promise<void>;
   /** Spawn the real CLI from `cwd` (the project by default), for a test whose subject is the process boundary. */
   spawnCli: (args: string[], cwd?: string) => Promise<CommandOutput>;
 }
@@ -202,6 +217,36 @@ export async function makeFixture(
       throw new Error(`archon ${args.join(' ')} failed (${String(exitCode)}): ${stderr || stdout}`);
     return stdout;
   };
+  const attemptStart = async (
+    args: string[],
+    project = PROJECT,
+    cwd = projectRoot
+  ): Promise<CommandOutput> => {
+    // Never follow in process: nothing executes the run until `settle`.
+    const started = await attempt(
+      route.run,
+      [...args, '--project', project, '--no-follow'],
+      {},
+      cwd
+    );
+    if (started.exitCode !== 0) return started;
+    const ran = await settle(env, cwd);
+    return {
+      exitCode: ran.find(output => output.exitCode !== 0)?.exitCode ?? 0,
+      stdout: started.stdout + ran.map(output => output.stdout).join(''),
+      stderr: started.stderr + ran.map(output => output.stderr).join(''),
+    };
+  };
+  const start = async (args: string[]): Promise<string> => {
+    const { exitCode, stdout, stderr } = await attemptStart(args);
+    if (exitCode !== 0)
+      throw new Error(`archon ${args.join(' ')} failed (${String(exitCode)}): ${stderr || stdout}`);
+    return stdout;
+  };
+  const register = async (path: string, name: string): Promise<void> => {
+    await cli(route.run, ['project', 'add', '--path', path, '--name', name]);
+  };
+  await register(projectRoot, PROJECT);
   const spawnCli = async (args: string[], cwd = projectRoot): Promise<CommandOutput> => {
     const child = Bun.spawn([process.execPath, CLI_PATH, ...args], {
       cwd,
@@ -246,16 +291,18 @@ export async function makeFixture(
     home: join(root, 'home'),
     cli,
     attempt,
+    attemptStart,
+    start,
+    register,
     spawnCli,
     rows,
     corruptTerminalEvent,
   };
 }
 
+/** A start of `workflow` on item `issue-1`, for `start` or `attemptStart` to name the project. */
 export const run = (workflow: string, ...inputs: string[]): string[] => [
-  'workflow',
-  'run',
-  workflow,
+  ...['workflow', 'run', '--workflow', workflow],
   '--no-worktree',
   '--item',
   'issue-1',
@@ -422,7 +469,7 @@ export async function makeLandFixture(
     return read.exitCode === 0 ? read.stdout : null;
   };
   const land = async (...inputs: string[]) => {
-    await fixture.cli(route.run, run('land', ...inputs));
+    await fixture.start(run('land', ...inputs));
     const last = (await itemRuns(fixture)).at(-1);
     expect(last?.workflow).toBe('land');
     return (await detail(fixture, last?.id)).terminal_record.returns.value as {

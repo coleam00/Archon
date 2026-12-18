@@ -12,7 +12,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
+import { readItemStopped, runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
 import { RunActionForbiddenError } from './run-authorization';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
 import type { RunRestartRefusal } from './run-restart-operation';
@@ -334,7 +334,7 @@ export function runRestartConformance(host: ConformanceHost): void {
         refused('refused', {
           receiptId: expect.any(String),
           reason: missing,
-          refusal: { reason: 'launch_preparation_failed', problem: missing },
+          refusal: { reason: 'workflow_unknown', problem: missing },
         })
       );
       const first = refusedRestart(outcome);
@@ -342,23 +342,29 @@ export function runRestartConformance(host: ConformanceHost): void {
       // restart's cause names no binding: it has none.
       expect(first.message.endsWith(`The cause: ${first.reason}`)).toBe(true);
       expect(first.refusal?.problem).not.toContain('binding');
-      // Attention lists it as the restart of the run, read from its receipt's start cause.
-      expect(await host.store.listRefusedStarts()).toContainEqual(
-        expect.objectContaining({ itemKey: item, restartOf: failed.runId })
-      );
+      // Attention shows it on the run's own stop, and not again as a refused start.
+      expect(await refusalsOnStop(failed.runId)).toEqual([first.receiptId]);
+      expect(await refusedRestartsOf(failed.runId)).toEqual([]);
       expect(await statusOf(failed.runId)).toBe('failed');
 
-      // Refused again: attention lists the run's restart once, not once per attempt.
+      // Refused again: the stop names the latest refusal only, and nothing is listed beside it.
       const again = refusedRestart(await call('runRestart', { run: failed.runId }));
-      const receipts = [first.receiptId, again.receiptId];
-      expect(new Set(receipts).size).toBe(2);
-      const listed = (await host.store.listRefusedStarts()).filter(
-        start => start.restartOf === failed.runId
-      );
-      expect(listed).toHaveLength(1);
-      // The newer one; SQLite records seconds, so in one second either may be listed.
-      expect(receipts).toContain(listed[0]?.receiptId);
+      expect(again.receiptId).not.toBe(first.receiptId);
+      expect(await refusalsOnStop(failed.runId)).toEqual([again.receiptId]);
+      expect(await refusedRestartsOf(failed.runId)).toEqual([]);
     });
+
+    /** The receipts of the refused starts the stop of `runId` shows in attention. */
+    const refusalsOnStop = async (runId: string) =>
+      (await host.store.listStoppedItemRuns()).flatMap(run =>
+        'type' in run || run.id !== runId
+          ? []
+          : (readItemStopped(run.metadata)?.refused ?? []).map(entry => entry.receiptId)
+      );
+
+    /** The refused restarts of `runId` attention lists on their own. */
+    const refusedRestartsOf = async (runId: string) =>
+      (await host.store.listRefusedStarts()).filter(start => start.restartOf === runId);
 
     test('a caller the run refuses is refused not_permitted', async () => {
       const failed = await failedRun();

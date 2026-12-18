@@ -20,6 +20,7 @@
  * ends meanwhile may see an old file beside a new one, never a moment with neither, and a
  * timer's job is gone before its file.
  */
+import { shellWord } from '@archon/workflows/shell-word';
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';
@@ -31,8 +32,7 @@ import {
   type TriggerProvenance,
 } from '@archon/workflows/schemas/trigger-provenance';
 import { addTriggerFile, writeTriggerFile } from '../triggers/add-trigger-file';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { createCliWorkflowHost } from '../utils/workflow-host';
+import { type CliReaders, createCliCommandHost } from '../utils/command-host';
 import { checkReplacedFiles } from './pack-replaced-files';
 import {
   type InstalledJob,
@@ -41,7 +41,6 @@ import {
   listNativeSchedules,
   type NativeScheduleOptions,
   scheduleId,
-  shellQuote,
 } from '../triggers/native-schedule';
 import { timerConfigPath } from '../triggers/timer-job';
 import {
@@ -571,9 +570,9 @@ export async function applyPack(
   directories: { triggers: string; out: string },
   schedules: NativeScheduleOptions
 ): Promise<PackApplyPlan> {
-  let host: Promise<WorkflowHost> | undefined;
+  let host: Promise<CliReaders> | undefined;
   const knownRunAsUser = async (config: TriggerConfig) =>
-    assertKnownRunAsUser(await (host ??= createCliWorkflowHost()), config);
+    assertKnownRunAsUser(await (host ??= createCliCommandHost()), config);
   const plan = await planPackApply(
     generated,
     scope,
@@ -640,7 +639,7 @@ export function planLines(plan: PackApplyPlan, dryRun: boolean): string[] {
     ...timers.schedule.map(({ configPath }) =>
       plan.scheduleNew
         ? `  schedule ${configPath}`
-        : `  new timer, not scheduled: archon trigger schedule install --config ${shellQuote(configPath)}`
+        : `  new timer, not scheduled: archon trigger schedule install --config ${shellWord(configPath)}`
     ),
     ...plan.events.map(
       event => `  event binding dropped: ${event.bindingId} (${event.file}) at ${event.location}`

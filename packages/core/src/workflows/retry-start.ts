@@ -15,7 +15,13 @@ import type {
   StartBindingInspection,
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
-import { refusalRouteLine, retryCommand } from '@archon/workflows/attention-text';
+import {
+  refusalStandingText,
+  StartGrantRefusedError,
+  type StartGrant,
+} from '@archon/workflows/schemas/start-grant';
+import type { ItemAct } from '@archon/workflows/schemas/item-act';
+import { retryCommand } from '@archon/workflows/trigger-commands';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowHost } from './host-store';
 import {
@@ -30,7 +36,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import {
   refusalRedelivers,
-  refusalRoute,
+  refusalRouteLine,
   refusedStartRetryable,
 } from '@archon/workflows/schemas/binding-refusal';
 import { askingCheckoutNow, recordedCheckout } from './asks-settled';
@@ -61,8 +67,11 @@ export type RetryRefusedStartResult =
       bindingRevision: string | null;
       snapshot: boolean;
       acceptance: SourceReceiptAcceptance;
+      /** The retry carries an operator's grant of one more start past its limit. */
+      granted: boolean;
     }
   | { kind: 'unknown_receipt'; message: string }
+  | { kind: 'not_grantable'; message: string }
   | { kind: 'not_refused'; message: string }
   | { kind: 'binding_required'; refused: string[]; message: string }
   | { kind: 'not_retryable'; message: string };
@@ -76,11 +85,18 @@ type NotRetried = Exclude<RetryRefusedStartResult, { kind: 'retried' }>;
  * one start. The new receipt is matched when the start builds now, or refused again with the
  * current reason, which the causing run's stop then shows in place of the old one. Writes
  * nothing when there is nothing to retry.
+ *
+ * With `grant`, an operator's act, the retry carries a grant of one more start past the start
+ * limit that refused it (`acceptGrantedRetry`), which its admission uses. Only a refusal at a
+ * start limit that still stops its item (`refusedStartStanding`) and was not retried already
+ * can be granted; any other is `not_grantable` and nothing is written. A granted retry refused
+ * again before admission (at the hand-off) is written as a plain retry, with no grant.
  */
 export async function retryRefusedStart(
   host: Pick<WorkflowHost, 'deps' | 'records'>,
   receiptId: string,
-  bindingId?: string
+  bindingId?: string,
+  grant?: ItemAct
 ): Promise<RetryRefusedStartResult> {
   const { store } = host.deps;
   const receipt = await store.getStartReceipt(receiptId);
@@ -90,6 +106,8 @@ export async function retryRefusedStart(
   if ('kind' in binding) return binding;
   if (!refusedStartRetryable(binding.intent, binding.refusal))
     return { kind: 'not_retryable', message: noStartRecorded(receipt.id, binding) };
+  const granting = await grantable(host, receipt.id, binding, grant);
+  if ('kind' in granting) return granting;
   // A linked start refused on the ended run's item records the item it was for here.
   const { itemKey: named, ...intent } = binding.intent;
   const itemKey = named ?? receipt.itemKey;
@@ -99,16 +117,11 @@ export async function retryRefusedStart(
     ...(itemKey === null ? {} : { itemKey }),
   });
   const retried = (acceptance: SourceReceiptAcceptance, snapshot: boolean) =>
-    store.acceptStartReceipt(acceptance).then(
-      (written): RetryRefusedStartResult => ({
-        kind: 'retried',
-        ...written,
-        bindingId: binding.bindingId,
-        bindingRevision: binding.bindingRevision,
-        snapshot,
-        acceptance,
-      })
-    );
+    writeRetry(store, acceptance, granting.grant, {
+      bindingId: binding.bindingId,
+      bindingRevision: binding.bindingRevision,
+      snapshot,
+    });
   // Not caused by a run: the start as recorded, which admission and preparation judge again.
   if (formOfSource(receipt.sourceActor?.source) === undefined)
     return retried(matched(retry, intent), true);
@@ -154,13 +167,70 @@ export async function retryRefusedStart(
   );
 }
 
+/**
+ * The grant `act` makes of `binding`'s refused start (none without one), or why it cannot be
+ * granted: it was not refused at a start limit, or it no longer stops its item
+ * (`refusedStartStanding`).
+ */
+async function grantable(
+  host: Pick<WorkflowHost, 'deps'>,
+  receiptId: string,
+  binding: StartBindingInspection,
+  act: ItemAct | undefined
+): Promise<{ grant?: StartGrant } | { kind: 'not_grantable'; message: string }> {
+  if (act === undefined) return {};
+  const refused = `Binding ${binding.bindingId} of receipt ${receiptId}`;
+  const limit = binding.refusal?.reason === 'start_limit' ? binding.refusal.limit : undefined;
+  if (limit === undefined)
+    return {
+      kind: 'not_grantable',
+      message: `${refused} was not refused at a start limit, so there is no limit to grant one more start past; retry it without a grant.`,
+    };
+  const found = await host.deps.store.refusedStartStanding(receiptId, binding.bindingId);
+  if (found === null)
+    return {
+      kind: 'not_grantable',
+      message: `${refused} is on no item this install can place, so its limit cannot be counted.`,
+    };
+  if (found.standing.state !== 'outstanding')
+    return {
+      kind: 'not_grantable',
+      message: `${refused} no longer stops its item: ${refusalStandingText(found.standing, found.item.key)}.`,
+    };
+  return { grant: { itemId: found.item.id, limitName: limit.name, act } };
+}
+
+/**
+ * Write the retry `acceptance`, with `grant` when it makes its one start (`acceptGrantedRetry`);
+ * a retry refused again before its start, at the hand-off, carries none. A grant the store
+ * refuses (`StartGrantRefusedError`) writes nothing and is `not_grantable`.
+ */
+async function writeRetry(
+  store: WorkflowHost['deps']['store'],
+  acceptance: SourceReceiptAcceptance,
+  grant: StartGrant | undefined,
+  fields: { bindingId: string; bindingRevision: string | null; snapshot: boolean }
+): Promise<RetryRefusedStartResult> {
+  const retried = (written: { receiptId: string; replay: boolean }, granted: boolean) =>
+    ({ kind: 'retried', ...written, ...fields, acceptance, granted }) as const;
+  if (grant === undefined || acceptance.outcome !== 'matched')
+    return retried(await store.acceptStartReceipt(acceptance), false);
+  try {
+    return retried({ ...(await store.acceptGrantedRetry(acceptance, grant)), replay: false }, true);
+  } catch (error) {
+    if (error instanceof StartGrantRefusedError)
+      return { kind: 'not_grantable', message: error.message };
+    throw error;
+  }
+}
+
 /** Why a refusal that recorded no start cannot be retried: what it said, and what starts it. */
 function noStartRecorded(
   receiptId: string,
   { bindingId, error, refusal }: Pick<StartBindingInspection, 'bindingId' | 'error' | 'refusal'>
 ): string {
   const said = error === null ? '' : ` (${error})`;
-  return `Binding ${bindingId} of receipt ${receiptId} recorded no start to retry${said}: ${refusalRouteLine(refusalRoute(refusal))}.`;
+  return `Binding ${bindingId} of receipt ${receiptId} recorded no start to retry${said}: ${refusalRouteLine(refusal)}.`;
 }
 
 /**
@@ -326,7 +396,7 @@ function refusedBinding(
     return {
       kind: 'binding_required',
       refused: refused.map(entry => entry.bindingId),
-      message: `Receipt ${receipt.id} refused ${String(refused.length)} starts (${refused.map(entry => entry.bindingId).join(', ')}); name the one to retry as binding (--binding) (on the CLI: \`${retryCommand({ receipt: receipt.id, binding: '<binding-id>' })}\`)`,
+      message: `Receipt ${receipt.id} refused ${String(refused.length)} starts (${refused.map(entry => entry.bindingId).join(', ')}); name the one to retry as binding (on the CLI: \`${retryCommand({ receipt: receipt.id, binding: '<binding-id>' })}\`)`,
     };
   return only;
 }

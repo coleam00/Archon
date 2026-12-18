@@ -40,11 +40,13 @@ export type DeletedWorkflowRun = Pick<WorkflowRun, 'id' | 'output_root' | 'codeb
  * Why an old run keeps its files: the guards `deleteOldWorkflowRuns` applies, named. A
  * store without items never keeps a run for `open_asks_or_waits`.
  */
-export type RunFilesKeptReason =
-  | 'not_ended'
-  | 'open_asks_or_waits'
-  | 'live_sub_run'
-  | 'live_continuation';
+export const RUN_FILES_KEPT_REASONS = [
+  'not_ended',
+  'open_asks_or_waits',
+  'live_sub_run',
+  'live_continuation',
+] as const;
+export type RunFilesKeptReason = (typeof RUN_FILES_KEPT_REASONS)[number];
 
 /**
  * The runs past a retention window whose files were never retired: those whose files may

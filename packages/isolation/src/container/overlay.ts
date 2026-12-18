@@ -48,7 +48,7 @@ import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createLogger, getArchonTempPath } from '@archon/paths';
 import type { HostIdentity } from '../backends/container';
-import type { DockerRunner } from './docker-exec';
+import type { DockerExecOptions, DockerRunner } from './docker-exec';
 import { extractDockerError } from './docker-exec';
 import { IsolationFailure } from '../errors';
 
@@ -213,7 +213,7 @@ function summarizeRecords(records: WalkRecord[]): OverlayChangeSummary {
  * throws with the records that landed rather than silently half-applying — and the
  * caller preserves the volume so nothing is lost.
  *
- * `owner` is who everything apply creates is handed to, from `applyOwner`, or
+ * `owner` is who everything apply creates is handed to, from `daemonWriteOwner`, or
  * `undefined` where the daemon already gives the helper's writes to the host user.
  */
 export async function applyOverlayChanges(
@@ -277,46 +277,56 @@ export async function applyOverlayChanges(
 }
 
 /**
- * Who the apply must hand what it writes to, or `undefined` when nobody. Asked of
- * the daemon rather than guessed from the platform, a uid map or a folder owner: a
- * helper with the apply's own flags creates a file in a directory Archon owns, and
- * the host reads its owner. When the host sees `hostUser`, the daemon already gives
- * the helper's writes to the host user (Docker Desktop, rootless, Archon running as
- * root) and nothing is handed back. Otherwise (a rootful daemon) apply hands what it
- * creates to `hostUser`. `hostUser` is `undefined` where the host has no uids
- * (Windows), and then there is nothing to ask. A failed probe throws, so the apply
- * refuses before it writes anything.
+ * Who a host-visible write by this daemon's containers must be handed to, or
+ * `undefined` when nobody. Asked of the daemon rather than guessed from the
+ * platform, a uid map or a folder owner: a helper creates a file in a directory
+ * Archon owns, and the host reads its owner. When the host sees `hostUser`, the
+ * daemon already gives container root's writes to the host user (Docker Desktop,
+ * rootless, Archon running as root) and nothing is handed back. Otherwise (a
+ * rootful daemon) the writes must be handed to `hostUser`. `hostUser` is
+ * `undefined` where the host has no uids (Windows), and then nothing is asked.
+ *
+ * The helper runs with the apply's flags: on a rootful daemon it needs
+ * DAC_OVERRIDE to write into the host user's directory. Uid mapping is a property
+ * of the daemon, not of capabilities, so the answer holds for the run container's
+ * root writes too (the runner image sets no USER and isolation never sets one).
+ *
+ * Two callers read it and say what a failure means: `applyChanges` refuses the
+ * apply before it writes, and the artifacts hand-back on suspend and destroy logs
+ * and skips. A failed probe throws.
  */
-export async function applyOwner(
+export async function daemonWriteOwner(
   docker: DockerRunner,
   image: string,
-  hostUser: HostIdentity | undefined
+  hostUser: HostIdentity | undefined,
+  options?: DockerExecOptions
 ): Promise<HostIdentity | undefined> {
   if (hostUser === undefined) return undefined;
   const temp = getArchonTempPath();
   await mkdir(temp, { recursive: true });
-  const dir = await mkdtemp(join(temp, 'apply-owner-'));
+  const dir = await mkdtemp(join(temp, 'write-owner-'));
   try {
-    await docker([
-      'run',
-      '--rm',
-      ...helperHardening('apply'),
-      '--entrypoint',
-      'touch',
-      '-v',
-      `${dir}:/probe`,
-      image,
-      '/probe/written',
-    ]);
+    await docker(
+      [
+        'run',
+        '--rm',
+        ...helperHardening('apply'),
+        '--entrypoint',
+        'touch',
+        '-v',
+        `${dir}:/probe`,
+        image,
+        '/probe/written',
+      ],
+      options
+    );
     const { uid } = await lstat(join(dir, 'written'));
     return uid === hostUser.uid ? undefined : hostUser;
   } catch (err) {
     const detail = err instanceof IsolationFailure ? extractDockerError(err) : String(err);
-    throw new Error(
-      'Write-back apply refused before writing: could not learn which user the Docker ' +
-        `daemon writes files as: ${detail}`,
-      { cause: err }
-    );
+    throw new Error(`Could not learn which user the Docker daemon writes files as: ${detail}`, {
+      cause: err,
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -451,7 +461,7 @@ applying() { [ "$MODE" = apply ]; }
 [ -d "$UP" ] || exit 0
 cd "$UP"
 # Apply hands what it creates to $4 ("uid:gid"), decided by the engine (see
-# applyOwner); empty when the daemon already gives root's writes to the host user.
+# daemonWriteOwner); empty when the daemon already gives root's writes to the host user.
 OWNER="\${4-}"
 # -h: a symlink's own owner changes; the link is never followed.
 own() {

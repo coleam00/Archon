@@ -1,7 +1,6 @@
 // @archon-test-isolated
 import { makeProvider, makeDeps, makePlatform } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { settlingProvider } from './test-settling-provider';
 import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
@@ -40,7 +39,6 @@ describe('workflow: declared input contract at runtime (#2470)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -297,7 +295,6 @@ describe('workflow: runtime $INPUTS delivery and cold resume (#2470)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -560,8 +557,8 @@ nodes:
   // -------------------------------------------------------------------------
 
   it('delivers directly-supplied inputs to BOTH the AI and shell surfaces of a top-level run', async () => {
-    // No parent anywhere: the values come from `opts.inputs` (the CLI's --input / the
-    // run route's `inputs` map) and must reach the same two surfaces a child's do.
+    // No parent anywhere: the values come from `opts.inputs` (the CLI's --input /
+    // `runStart`'s `inputs` map) and must reach the same two surfaces a child's do.
     await writeWorkflow(
       'direct-inputs',
       `
@@ -678,7 +675,6 @@ nodes:
     const platform = makePlatform();
     const prepared = await prepareWorkflowSource(deps, { sourceRoot: cwd });
     const discovered = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       sourceRoots: prepared.roots,
       loadDefaults: false,
     });
@@ -796,7 +792,6 @@ describe('workflow: returns rebinds the child terminal output (#2470)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -958,7 +953,6 @@ describe('workflow: typed value transport (#2637)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);

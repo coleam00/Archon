@@ -4,8 +4,8 @@
 # and pass it with `--config`. That naming is gitignored, so your copy stays local
 # and other contributors keep their own.
 #
-#   archon workflow run <workflow> --branch <branch> "<message>" \
-#     --config .archon/config.mysetup.yaml --detach
+#   archon workflow run --workflow <workflow> --project <project> --branch <branch> \
+#     --message "<message>" --config .archon/config.mysetup.yaml --no-follow
 #
 # ---------------------------------------------------------------------------
 # The three config layers, and which one you probably want

@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { ItemRuling } from '@archon/workflows/schemas/item-ruling';
-import { itemAnswers, readItemAnswers, settledAnswer } from './item-answers';
+import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
+import { itemAnswers, settledAnswer } from './item-answers';
 import { wakeStart } from './wake-start';
 
-const act = (at: string) => ({ at, via: 'cli' as const, by: null, fromRun: null });
+const act = (at: string) => ({ at, via: 'cli' as const, by: null, byProof: null, fromRun: null });
 
 const answered = (at: string): StoredItemAsk => ({
   id: 'ask-1',
@@ -36,33 +37,64 @@ describe("the item's answers a binding passes", () => {
     const at = '2026-12-11T09:30:00.000Z';
     const ask = answered(at);
     const standing = ruling('r-1', at);
-    expect(itemAnswers({ asks: [ask], rulings: [standing] })).toEqual({
+    expect(itemAnswers({ events: [], asks: [ask], rulings: [standing] })).toEqual({
       entries: [standing, { ...settledAnswer(ask), workflowName: 'plan' }],
     });
   });
 
   test('a withdrawn ruling is not passed', () => {
     const lifted = ruling('r-1', '2026-12-11T09:10:00.000Z', '2026-12-11T09:20:00.000Z');
-    expect(itemAnswers({ asks: [], rulings: [lifted] })).toEqual({ entries: [] });
+    expect(itemAnswers({ events: [], asks: [], rulings: [lifted] })).toEqual({ entries: [] });
   });
 
   test('a ruling this binary cannot read makes the list unreadable, naming it', () => {
     const read = itemAnswers({
+      events: [],
       asks: [answered('2026-12-11T09:30:00.000Z')],
       rulings: [{ type: 'degraded', reason: 'ruling_unreadable', rulingId: 'r-9' }],
     });
     expect(read).toEqual({ unreadable: "ruling 'r-9' on the item cannot be read by this binary" });
   });
 
-  test("outside a transaction the list is read from the item's asks and its rulings", async () => {
+  test('an answer to a wait or gate in a run passes as the item read lists it; a settled set does not', () => {
+    const answer = (
+      type: 'wait_answered' | 'approval_received',
+      data: Record<string, unknown>,
+      at: string
+    ): WorkflowEventRow => ({
+      id: `${type}-1`,
+      workflow_run_id: 'build-run',
+      event_type: type,
+      step_index: null,
+      step_name: 'review',
+      data: { occurrence: 'o-1', via: 'cli', ...data },
+      created_at: at,
+    });
     const ask = answered('2026-12-11T09:30:00.000Z');
-    const standing = ruling('r-1', '2026-12-11T09:40:00.000Z');
-    const store = {
-      listItemAsks: async (itemId: string) => (itemId === 'item-1' ? [ask] : []),
-      listItemRulings: async (itemId: string) => (itemId === 'item-1' ? [standing] : []),
-    };
-    expect(await readItemAnswers(store, 'item-1')).toEqual({
-      entries: [{ ...settledAnswer(ask), workflowName: 'plan' }, standing],
+    const read = itemAnswers({
+      events: [
+        answer('approval_received', { decision: 'approved' }, '2026-12-11T09:10:00.000Z'),
+        answer('wait_answered', { answer: { text: 'Go.' } }, '2026-12-11T09:20:00.000Z'),
+      ],
+      asks: [ask],
+      rulings: [],
+    });
+    const at = { runId: 'build-run', node: 'review', occurrence: 'o-1', via: 'cli' };
+    expect(read).toEqual({
+      entries: [
+        { kind: 'gate', ...at, at: '2026-12-11T09:10:00.000Z', decision: 'approved', text: null },
+        {
+          kind: 'attention',
+          ...at,
+          at: '2026-12-11T09:20:00.000Z',
+          answer: { text: 'Go.' },
+          by: null,
+          byProof: null,
+          fromRun: null,
+        },
+        // The set this ask closed settled too; that is no decision, so it is not passed.
+        { ...settledAnswer(ask), workflowName: 'plan' },
+      ],
     });
   });
 
@@ -76,7 +108,11 @@ describe("the item's answers a binding passes", () => {
       inputs: { answers: { item: 'answers' as const } },
     };
     expect(
-      wakeStart(wake, { runId: 'host-run', run: null, item: { asks: [ask], rulings: [standing] } })
+      wakeStart(wake, {
+        runId: 'host-run',
+        run: null,
+        item: { events: [], asks: [ask], rulings: [standing] },
+      })
     ).toEqual({ inputs: { answers: [{ ...settledAnswer(ask), workflowName: 'plan' }, standing] } });
   });
 });

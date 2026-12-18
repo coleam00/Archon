@@ -1,28 +1,14 @@
 // @archon-test-isolated
-import { clearRegistry, providerRegistry } from '@archon/providers';
-import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { describe, it, expect } from 'bun:test';
 import { isAgentNode, isLoopGroupNode, workflowDefinitionSchema, type DagNode } from '../schemas';
 import { withEngineResultSchemas } from '../completed-asks';
-import { parseWorkflow as parseWorkflowWithProviders, type ParseResult } from '../loader';
+import { parseWorkflow, type ParseResult } from '../loader';
 import { resolveWorkflow, resolvedBodyNodes } from '../graph-plan';
 import { findPreparedStrictSchemaIssues } from '@archon/provider-contract';
 import { itemAsksJsonSchema, parseItemAsks, storedItemAskSchema } from '../schemas/item-ask';
 import { itemWaitsJsonSchema, parseItemWaits } from '../schemas/item-wait';
 import { validateWorkflowResultContract } from './contracts';
 import { validateStructuredOutput } from '../structured-output';
-
-// Bootstrap provider registry (needed by isRegisteredProvider checks at load time)
-clearRegistry();
-registerBuiltinProviders();
-
-function parseWorkflow(
-  content: string,
-  filename: string,
-  configuredEnvNames?: ReadonlySet<string>
-): ParseResult {
-  return parseWorkflowWithProviders(content, filename, providerRegistry, configuredEnvNames);
-}
 
 // ---------------------------------------------------------------------------
 // The result contract: returns: { node, outcome } (#2618, #5660)
