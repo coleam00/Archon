@@ -9,6 +9,8 @@ import {
   OPERATOR_START_BINDING_ID,
   type ResourceStartBindingIntent,
 } from '@archon/workflows/schemas/resource-start';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { encryptToken, getEncryptionKey } from '../utils/token-crypto';
 import {
   itemStartConfig,
   startConfiguration,
@@ -176,5 +178,62 @@ describe("a start's own choices at preparation", () => {
     });
     expect(configured.models).toEqual(models);
     expect(written).toEqual([{ docsPath: 'handbook' }]);
+  });
+
+  test('--config-from-run reads a record with keys this binary does not know', async () => {
+    const layer = {
+      docsPath: 'handbook',
+      workflows: { toolCallAttentionMs: 60000 },
+    };
+    const clean = sealWorkflowRunConfig(layer, { kind: 'cli', label: 'config.yaml' });
+    const extended = {
+      ...clean,
+      laterEnvelope: true,
+      source: { ...clean.source, laterSource: true },
+      ciphertext: encryptToken(
+        JSON.stringify({
+          ...layer,
+          laterLayerKey: true,
+          workflows: { ...layer.workflows, laterPolicy: true },
+        }),
+        getEncryptionKey()
+      ),
+    };
+    const run: WorkflowRun = {
+      origin: {},
+      id: 'r1',
+      workflow_name: 'build',
+      conversation_id: 'conversation-1',
+      parent_conversation_id: null,
+      codebase_id: null,
+      status: 'running',
+      outcome: null,
+      completed_outcome: null,
+      user_message: '',
+      metadata: { run_config: extended },
+      active_phase_started_at: null,
+      started_at: new Date(),
+      completed_at: null,
+      last_activity_at: null,
+      working_path: null,
+      user_id: null,
+      parent_run_id: null,
+      adopted_from_run_id: null,
+      output_root: null,
+      checkout_baseline: null,
+      files_retired_at: null,
+      item_id: null,
+    };
+    const { store, written } = storeWith(null);
+    const configured = await startConfiguration(
+      { ...store, getWorkflowRun: async () => run },
+      intent({ configFromRun: { runId: run.id } }),
+      place
+    );
+    expect(configured.runConfig).toEqual({
+      layer,
+      source: { kind: 'cli', label: 'run r1 (config.yaml)' },
+    });
+    expect(written).toEqual([layer]);
   });
 });

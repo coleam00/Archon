@@ -105,4 +105,36 @@ export function describeItemRunConfigConformance(makeHarness: () => Promise<Harn
       await harness.close();
     }
   });
+
+  test('a run config row whose envelope a newer binary extended still reads', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store, db } = harness;
+      const projectKey = projectKeyForCodebase(
+        { name: 'conformance', default_cwd: '/conformance' },
+        ''
+      );
+      const [recorded] = await store.recordItemRunConfigs({
+        items: [{ projectKey, key: 'extended' }],
+        config: sealed('codex.yaml'),
+        via: 'cli',
+        by: null,
+        byProof: null,
+        fromRun: null,
+      });
+      const itemId = recorded?.item.id ?? '';
+      const extended = {
+        ...sealed('codex.yaml'),
+        laterEnvelope: { added: true },
+        source: { kind: 'cli' as const, label: 'codex.yaml', laterSource: 'added' },
+      };
+      await db.query(
+        'UPDATE remote_agent_item_run_configs SET run_config = $1 WHERE item_id = $2',
+        [JSON.stringify(extended), itemId]
+      );
+      expect(await store.getItemRunConfig(itemId)).toEqual(recorded?.record);
+    } finally {
+      await harness.close();
+    }
+  });
 }

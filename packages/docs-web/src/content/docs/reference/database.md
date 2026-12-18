@@ -558,6 +558,11 @@ The engine-written records read this way:
   a child run, records what its binary read: a key dropped as unknown is gone, while a
   provider-default key the provider's validator accepts, such as one in an open object, is
   kept as stored;
+- the `metadata.run_config` envelope, the sealed layer inside it, its `source` and its
+  `workflows:` block, and the same envelope in `remote_agent_item_run_configs.run_config`.
+  Unknown keys are dropped from what is read; provider defaults under `assistants` are
+  still validated by each provider's `run` contract, and operator-written run config
+  (`--config`, the HTTP launch body) stays strict;
 - the `tool_call_attention` key of run `metadata`, where a write by one stream keeps the
   other streams' entries as stored;
 - a receipt's `source_actor`;
@@ -626,8 +631,6 @@ These records stay strict, each for the invariant it protects:
 | `remote_agent_state_revisions.operation` and the file store's state revisions | The patch operations are the script API's input contract. A new operation is a new `op`, which an older reader cannot apply in any case. |
 | A file-store state revision's `writer` and `lease`, and its name record's `scope` | The SQL store keeps these in columns, so only the file store holds them as JSON. The scope decides which document a revision belongs to, and the lease decides which run may write it: an older reader must not ignore a field of either. The writer is part of the script API's `StateRevision` output, so its shape changes with that contract, not silently. |
 | The `asks` and `waits` a returns node outputs (`returns.asks`, `returns.waits`), stored with the node's completion and read again when a resumed run completes | They are the workflow's authored output, checked against the ask and wait shapes the language defines, where a misspelled key must fail the run rather than open an ask or wait without it. A resumed run checks the stored output again at completion, so a field the resuming binary does not know fails the run there and opens none of its asks or waits. A new ask or wait field needs every binary that may resume such a run to know it. |
-| `metadata.run_config` | An older binary that silently dropped a provider option would change what the run may do. |
-
 ## Store event feed
 
 Every workflow store exposes `getWorkflowEventHead()` and `readWorkflowEventsAfter(cursor, { limit, eventTypes? })`. The feed covers all runs in commit order. A page carries each event with its opaque cursor and a `next` cursor that also advances past rows excluded by the type filter. Pass cursors back unchanged; only the issuing store interprets them. A malformed cursor or one from a different store kind throws `WorkflowEventCursorError`.
