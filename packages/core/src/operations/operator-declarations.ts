@@ -27,7 +27,9 @@ import { isolationDeclarations } from './operator-declarations/isolation';
 import { itemDeclarations } from './operator-declarations/item';
 import { landingDeclarations } from './operator-declarations/landing';
 import { linkDeclarations } from './operator-declarations/link';
+import { oauthGrantDeclarations } from './operator-declarations/oauth-grant';
 import { nodeSessionDeclarations } from './operator-declarations/node-session';
+import { operatorIdentityDeclarations } from './operator-declarations/operator';
 import { operatorTokenDeclarations } from './operator-declarations/operator-token';
 import { projectDeclarations } from './operator-declarations/project';
 import { rulingDeclarations } from './operator-declarations/ruling';
@@ -53,7 +55,9 @@ export const operatorDeclarations = joinDeclarations(
   backupDeclarations,
   holdDeclarations,
   credentialDeclarations,
-  operatorTokenDeclarations
+  operatorIdentityDeclarations,
+  operatorTokenDeclarations,
+  oauthGrantDeclarations
 );
 
 export type OperatorDeclarations = typeof operatorDeclarations;

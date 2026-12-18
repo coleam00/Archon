@@ -215,6 +215,14 @@ describe('WorktreeProvider against real git', () => {
     taskBranch: { kind: 'new', branch: toBranchName(branch), fromBranch: toBranchName('main') },
   });
 
+  /** A task request on a new branch cut from the local main: with no remote, nothing is fetched. */
+  const newTaskAttempt = (): IsolationRequest => ({
+    ...request,
+    workflowType: 'task',
+    baseBranch: toBranchName('main'),
+    taskBranch: { kind: 'new', branch: toBranchName('new-task') },
+  });
+
   let templateRepo: string;
 
   beforeAll(async () => {
@@ -302,35 +310,30 @@ describe('WorktreeProvider against real git', () => {
     expect(env.id).toBe(env.workingPath);
   });
 
-  test('a failed add keeps changes git cannot see and the lock that claims them', async () => {
-    const remotePath = join(root, 'remote.git');
-    await git(root, 'init', '--bare', '-q', remotePath);
-    await git(repoPath, 'remote', 'add', 'origin', remotePath);
-    await git(repoPath, 'push', '-q', 'origin', 'main');
-    const attempt: IsolationRequest = {
-      ...request,
-      workflowType: 'task',
-      baseBranch: toBranchName('main'),
-      taskBranch: { kind: 'new', branch: toBranchName('new-task') },
-    };
+  test('a hook failure on a clean checkout rolls the add back', async () => {
+    const attempt = newTaskAttempt();
     const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
-    const marker = join(repoPath, '.git', 'hook-failed');
-    // A hook that fails on a clean checkout: the add is rolled back.
     await writeFile(
       join(repoPath, '.git', 'hooks', 'post-checkout'),
-      `#!/bin/sh\nif test ! -f "${marker}"; then touch "${marker}"; echo 'hook-failure already exists' >&2; exit 42; fi\n`,
+      "#!/bin/sh\necho 'hook-failure already exists' >&2\nexit 42\n",
       { mode: 0o755 }
     );
+
     await expect(provider.create(attempt)).rejects.toThrow('hook-failure already exists');
     expect(await registeredWorktrees()).toEqual([resolve(repoPath)]);
     expect(existsSync(path)).toBe(false);
+  });
 
-    // A hook that edits a file git was told to ignore, then fails: the edit stays.
+  test('a failed add keeps changes git cannot see and the lock that claims them', async () => {
+    const attempt = newTaskAttempt();
+    const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
+    // The hook edits a file git was told to ignore, then fails: the edit stays.
     await writeFile(
       join(repoPath, '.git', 'hooks', 'post-checkout'),
       '#!/bin/sh\ngit update-index --assume-unchanged README.md\nprintf hidden-work > README.md\necho hidden-hook-failure >&2\nexit 42\n',
       { mode: 0o755 }
     );
+
     await expect(provider.create(attempt)).rejects.toThrow('hidden-hook-failure');
     expect(await readFile(join(path, 'README.md'), 'utf-8')).toBe('hidden-work');
     expect(await registeredWorktrees()).toContain(resolve(path));

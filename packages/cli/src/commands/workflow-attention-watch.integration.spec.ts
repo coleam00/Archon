@@ -387,8 +387,7 @@ test('a launch failure reaches the watch as a fixed reason, without its diagnost
         expect(output).not.toContain('Could not create isolated workspace');
       }
       expect(JSON.stringify(terminal)).not.toContain(fixture.projectRoot);
-      // It ran on no item, so attention keeps it, with the same fixed reason. Its `checkout`
-      // names the project's checkout so its commands work from anywhere, as every entry's does.
+      // It ran on no item, so attention keeps it, with the same fixed reason.
       const kept = await watch.next('kept', line => line.type === 'attention');
       expect(kept).toMatchObject({
         item: {
@@ -564,7 +563,7 @@ test('fan-out questions have independent stream identities and resolve second fi
       const [first, second] = opened;
       expect(first.run.id).not.toBe(second.run.id);
       const answer = async (item: typeof first, choose: string) => {
-        if (item.kind !== 'attention') throw new Error('Expected attention');
+        if (item.kind !== 'ask') throw new Error('Expected attention');
         expect(
           await operatorOperationCommand(
             host,

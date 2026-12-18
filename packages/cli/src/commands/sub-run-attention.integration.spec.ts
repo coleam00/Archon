@@ -4,15 +4,17 @@
  * attention item, answered by its ref, and the parent continues by itself once they finish.
  * Real SQLite; every command runs in this process.
  */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { printedAnswers } from '@archon/workflows/test-utils';
 import { route } from '../test-support/cli-route';
+import * as workflowScope from '../workflow-scope';
 import {
   type Fixture,
   makeFixture,
+  PROJECT,
   type RunRow,
   RUNS_SQL,
   runOf,
@@ -99,7 +101,7 @@ function expectBlockedOn(fixture: Fixture, parentWorkflow: string): string[] {
 
 async function refOf(fixture: Fixture, childRunId: string): Promise<string> {
   const item = (await listed(fixture)).find(
-    entry => entry.kind === 'attention' && entry.run?.id === childRunId
+    entry => entry.kind === 'ask' && entry.run?.id === childRunId
   );
   if (item === undefined) throw new Error(`No attention item for sub-run ${childRunId}`);
   return item.ref;
@@ -245,17 +247,23 @@ describe('a parent blocked on sub-runs', () => {
       elsewhere,
     ]);
     // Follow the lookup the block names for a caller outside the project.
-    const lookup = /`archon workflow (attention --all)`/.exec(text)?.[1];
-    expect(lookup).toBe('attention --all');
-    const listed = await fixture.cli(route.attention, [
-      'workflow',
-      ...(lookup ?? '').split(' '),
-      '--cwd',
-      elsewhere,
-    ]);
-    const refs = new Set(printedAnswers(listed).map(({ ref }) => ref));
-    expect([...refs].sort()).toEqual(
-      [await refOf(fixture, first), await refOf(fixture, second)].sort()
-    );
+    const lookup = /`archon workflow (attention --project <project>)`/.exec(text)?.[1];
+    expect(lookup).toBe('attention --project <project>');
+    const args = (lookup ?? '').replace('<project>', PROJECT).split(' ');
+    const listedRefs = async (): Promise<string[]> => {
+      const listed = await fixture.cli(route.attention, ['workflow', ...args, '--cwd', elsewhere]);
+      return [...new Set(printedAnswers(listed).map(({ ref }) => ref))].sort();
+    };
+    const expected = [await refOf(fixture, first), await refOf(fixture, second)].sort();
+    expect(await listedRefs()).toEqual(expected);
+    // A chat with the project selected, which refuses `--all`, accepts the same lookup.
+    const [selected] = fixture.rows<{ id: string }>('SELECT id FROM remote_agent_codebases');
+    if (selected === undefined) throw new Error('Expected the registered project');
+    const chatScope = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(selected.id);
+    try {
+      expect(await listedRefs()).toEqual(expected);
+    } finally {
+      chatScope.mockRestore();
+    }
   });
 });

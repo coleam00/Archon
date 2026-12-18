@@ -50,6 +50,7 @@ import { operatorDeclarations } from '@archon/core/operations/operator-declarati
 import {
   operationOf,
   operationPositionalRefusal,
+  operationSubcommands,
   operationUsage,
 } from './routes/operator-operations';
 import { isolationCleanupScheduleConfig } from './commands/isolation-schedule';
@@ -832,8 +833,9 @@ describe('flags a command does not read (#7443)', () => {
     );
   });
 
-  it('leaves an unknown command to its own refusal', () => {
-    expect(rejectFlags(['frob'], { inputs: 'f.json' })).toBeUndefined();
+  it('refuses an unknown command as unknown before its flags', () => {
+    expect(rejectFlags(['frob'], { inputs: 'f.json' })).toBe('Unknown command: frob');
+    expect(rejectFlags([], {})).toBe('Missing command');
   });
 
   it.each(['workflow wake schedule', 'isolation cleanup schedule'])(
@@ -917,6 +919,95 @@ describe('flags a command does not read (#7443)', () => {
     }
   });
 
+  it("explicit --help with a mode flag prints that mode's help through dispatch", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-mode-help-'));
+    const optionsOf = async (argv: string[]) => {
+      const result = await captureCli([...argv, '--help', '--cwd', root], { ARCHON_HOME: root });
+      expect(result.status).toBe(0);
+      return result.stdout.slice(result.stdout.indexOf('\nOptions'));
+    };
+    try {
+      const watch = await optionsOf(['workflow', 'attention', '--watch']);
+      expect(watch).not.toContain('\n  --sort ');
+      expect(watch).not.toContain('\n  --count-by ');
+      const overview = await optionsOf(['workflow', 'attention']);
+      expect(overview).toContain('\n  --sort ');
+      expect(overview).toContain('\n  --count-by ');
+      expect(await optionsOf(['workflow', 'answer', '--ref', 'x'])).not.toContain(
+        '\n  --occurrence '
+      );
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
+  it('reports an undeclared command as unknown outside a git repository', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-unknown-command-'));
+    try {
+      const text = await captureCli(['attention', '--cwd', root], { ARCHON_HOME: root });
+      expect(text.status).toBe(1);
+      expect(text.stderr.startsWith('Unknown command: attention\n')).toBe(true);
+      expect(text.stdout).toContain('Usage:');
+      expect(text.output).not.toContain('Not in a git repository');
+      const json = await captureCli(['attention', '--json', '--cwd', root], {
+        ARCHON_HOME: root,
+      });
+      expect(json.status).toBe(1);
+      expect(JSON.parse(json.stdout)).toEqual({ ok: false, error: 'Unknown command: attention' });
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
+  it('a user-scope ai write with no CLI identity prints the one identity error and no log line', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-no-identity-'));
+    try {
+      const result = await captureCli(
+        ['ai', 'tier', 'set', 'small', 'claude', 'sonnet', '--scope', 'user', '--cwd', root],
+        { ARCHON_HOME: root, ARCHON_USER_ID: '', USER: '', USERNAME: '' }
+      );
+      expect(result.status).toBe(1);
+      expect(result.output).toBe(
+        'Error: Could not determine your CLI identity. Set ARCHON_USER_ID or $USER.\n'
+      );
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
+  it('a refused workflow run prints only its refusal, and logs start_failed only under --verbose', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-refused-start-'));
+    const home = join(root, 'home');
+    const project = join(root, 'project');
+    mkdirSync(home);
+    mkdirSync(join(project, '.archon', 'workflows'), { recursive: true });
+    writeFileSync(
+      join(project, '.archon', 'workflows', 'needs-input.yaml'),
+      'name: needs-input\ndescription: d\ninputs:\n  topic: { required: true }\nnodes:\n  - id: one\n    bash: echo one\n'
+    );
+    const env = { ARCHON_HOME: home, ARCHON_USER_ID: 'refused-start' };
+    try {
+      const added = await captureCli(
+        ['project', 'add', '--path', project, '--folder', '--name', 'scratch', '--cwd', root],
+        env
+      );
+      expect(added.status).toBe(0);
+      const argv = ['workflow', 'run', '--workflow', 'needs-input', '--project', 'scratch'];
+      const refused = await captureCli([...argv, '--cwd', root], env);
+      expect(refused.status).toBe(2);
+      expect(
+        refused.stderr.startsWith("Error: Workflow 'needs-input' requires input 'topic'.")
+      ).toBe(true);
+      expect(refused.output).not.toContain('start_failed');
+      // The failure still leaves evidence, below the default level.
+      const verbose = await captureCli([...argv, '--verbose', '--cwd', root], env);
+      expect(verbose.status).toBe(2);
+      expect(verbose.output).toContain('run_start.start_failed');
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
   it('refuses workflow run --inputs before the store or a provider is touched', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-stray-flag-'));
     const initialized: string[] = [];
@@ -958,7 +1049,7 @@ describe('isolation list and cleanup as operator operations', () => {
       allowPositionals: true,
       strict: true,
     });
-    const operation = operationOf(operatorDeclarations, positionals[0], positionals[1], values);
+    const operation = operationOf(operatorDeclarations, positionals, values);
     const flagRefusal = rejectFlags(positionals, values);
     return {
       accepted: flagRefusal === undefined,
@@ -991,7 +1082,7 @@ describe('isolation list and cleanup as operator operations', () => {
     expect(run.stdout.trim()).toBe(
       await ISOLATION_OPERATION_TEXT.isolationCleanupMerged.text(
         { projects: [], totals: { cleaned: 0, skipped: 0, failed: 0, notChecked: 0 } },
-        { getWorkflowRun: async () => null }
+        { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] }
       )
     );
     // A timer installed now carries the same argv.
@@ -1049,6 +1140,54 @@ describe('isolation list and cleanup as operator operations', () => {
       }
     }
   );
+});
+
+describe('a three-word operation command', () => {
+  it('dispatches on all three words', () => {
+    for (const [action, name] of [
+      ['create', 'operatorTokenCreate'],
+      ['list', 'operatorTokenList'],
+      ['revoke', 'operatorTokenRevoke'],
+    ] as const)
+      expect(operationOf(operatorDeclarations, ['operator', 'token', action], {})).toBe(name);
+    expect(operationOf(operatorDeclarations, ['operator', 'whoami'], {})).toBe('operatorWhoami');
+    expect(operationOf(operatorDeclarations, ['operator-token', 'create'], {})).toBeUndefined();
+  });
+
+  it('refuses a positional past its third word', () => {
+    expect(
+      operationPositionalRefusal(operatorDeclarations.operatorTokenList.cli, [
+        'operator',
+        'token',
+        'list',
+        'extra',
+      ])
+    ).toStartWith("'extra' does not apply to this command.\nUsage: archon operator token list");
+  });
+
+  it('gives the next words under the longest prefix operations extend', () => {
+    expect(operationSubcommands(operatorDeclarations, ['operator', 'token'])).toEqual({
+      prefix: ['operator', 'token'],
+      next: ['create', 'list', 'revoke'],
+    });
+    expect(operationSubcommands(operatorDeclarations, ['operator', 'nope'])?.next).toEqual([
+      'whoami',
+      'token',
+      'oauth-grant',
+    ]);
+    expect(operationSubcommands(operatorDeclarations, ['nope'])).toBeUndefined();
+  });
+
+  it('prints the usage of `archon operator token` with no third word', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-operator-token-usage-'));
+    try {
+      const run = await captureCli(['operator', 'token'], { ARCHON_HOME: root });
+      expect(run.status).toBe(1);
+      expect(run.stderr).toContain('Usage: archon operator token <create|list|revoke>');
+    } finally {
+      await removeTempTree(root);
+    }
+  });
 });
 
 describe('a cleanup flag with no cleanup selected', () => {

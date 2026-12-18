@@ -24,6 +24,8 @@ import {
   trustRegisteredPath,
   inspectRemoteBranch,
   inspectRemoteDefaultBranch,
+  localBranchExists,
+  toBranchName,
   validateBranchName,
   ConfiguredBaseBranchNotFoundError,
   InvalidBaseBranchError,
@@ -44,7 +46,7 @@ import {
   findCodebaseForCheckoutPath,
   repositoryRegistrationPath,
 } from '../services/codebase-checkout-resolver';
-import { assertAbsoluteDefaultCwd, moveProjectRemedy } from '../utils/codebase-path';
+import { assertAbsoluteDefaultCwd, missingCheckoutMessage } from '../utils/codebase-path';
 import {
   allocateProjectName,
   type ProjectIdentity,
@@ -151,8 +153,8 @@ function localCloneSource(url: string): string | null {
 export function rejectExistingChoice(options: RegistrationOptions): void {
   if (options.baseBranch !== undefined)
     throw new ProjectRegistrationError(
-      'baseBranch (--base-branch) applies only to initial registration; this project is already registered. Change it with projectSet ' +
-        "(on the CLI: `archon project set --project <id|name> --base-branch <name>`), or set a run's base (--base) for one run."
+      'baseBranch applies only to initial registration; this project is already registered. Change it with projectSet ' +
+        "(on the CLI: `archon project set --project <id|name> --base-branch <name>`), or set a run's base for one run."
     );
 }
 
@@ -181,13 +183,18 @@ async function findRegisteredRemote(
   return owner;
 }
 
-/** Refuse an invalid branch name, or one the selected remote lacks; a missing or unreachable
- * remote only warns. Registration and `setProjectBaseBranch` both apply this one rule. */
+/** Registration and `setProjectBaseBranch` refuse an invalid branch name, or one missing where
+ * runs read it: the selected remote, or with no remote the local repository (a Git failure throws,
+ * never refuses). An unreachable remote, or several with none selected, only warns. */
 export async function validateBaseBranch(path: string, branch: string): Promise<void> {
   await validateBaseBranchSyntax(branch);
-  const { selected: remote } = await registrationRemotes(path);
+  const { selected: remote, names } = await registrationRemotes(path);
+  if (!remote && names.length === 0) {
+    if (await localBranchExists(toRepoPath(path), toBranchName(branch))) return;
+    throw new ConfiguredBaseBranchNotFoundError(branch, null);
+  }
   if (!remote) {
-    getLog().warn({ path }, 'registration.base_branch_no_remote');
+    getLog().warn({ path, remotes: names }, 'registration.base_branch_remote_ambiguous');
     return;
   }
   const result = await inspectRemoteBranch(
@@ -419,7 +426,7 @@ async function reuseRegisteredCheckout(
   if (missing) {
     if (!identity || !isManaged)
       throw new ProjectRegistrationError(
-        `Project "${existing.name}" checkout is missing at ${existing.default_cwd}. Restore that checkout, or move the project: ${moveProjectRemedy(existing.name)}.`
+        missingCheckoutMessage(existing.name, existing.default_cwd)
       );
     const remoteUrl = existing.repository_url ?? workingUrl;
     await assertSavedCheckoutRemote(existing.default_cwd, remoteUrl, managedSource);
@@ -452,15 +459,12 @@ async function assertCloneDestinationAvailable(targetPath: string): Promise<void
 }
 
 async function validateBaseBranchSyntax(baseBranch: string | undefined): Promise<void> {
-  if (baseBranch !== undefined) {
-    try {
-      await validateBranchName(baseBranch);
-    } catch (error) {
-      if (error instanceof InvalidBaseBranchError)
-        throw new ProjectRegistrationError(error.message);
-      throw error;
-    }
-  }
+  if (baseBranch === undefined) return;
+  await validateBranchName(baseBranch).catch((error: unknown) => {
+    throw error instanceof InvalidBaseBranchError
+      ? new ProjectRegistrationError(error.message)
+      : error;
+  });
 }
 
 /**
@@ -725,9 +729,7 @@ export async function registerFolder(
   options: RegistrationOptions = {}
 ): Promise<RegisterResult> {
   if (options.baseBranch !== undefined)
-    throw new ProjectRegistrationError(
-      'Folder projects have no base branch; remove baseBranch (--base-branch).'
-    );
+    throw new ProjectRegistrationError('Folder projects have no base branch; remove baseBranch.');
   // `canonicalPath` is the one canonicalizer for `default_cwd`; the CLI
   // gate, `archon doctor` and the `projectAdd` operation all resolve through it, so a
   // symlinked root (macOS `/tmp` → `/private/tmp`) or a Windows 8.3 short path

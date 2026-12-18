@@ -25,6 +25,7 @@ import {
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { readRunLimit, type LimitFailure } from '@archon/workflows/node-record-reader';
 import { printEventWaitLine } from './event-wait-text';
 import {
   childBlockLines,
@@ -102,7 +103,8 @@ export async function printStatusRun(
       ? `unreachable — resume: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}   abandon: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`
       : (owner ?? null);
   if (ownerLine !== null) console.log(`  Owner:  ${ownerLine}`);
-  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run)) console.log(`  ${line}`);
+  const limit = await readRunLimit(host.deps.store, run);
+  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
   printEventWaitLine(run);
   await printStallMessages(host, run);
   const outcome = displayedRunOutcome(run);
@@ -516,6 +518,8 @@ export function printRunDetail(
     requestedBy?: RequestedBy;
     throughput?: RunThroughput;
     usage: RunUsageReport;
+    /** What a usage-limit wait waits for (`readRunLimit`); absent for any other run. */
+    limit?: LimitFailure;
   }
 ): void {
   const { transcriptPath, terminalRecord, leaveBehind, events, verbose } = detail;
@@ -534,7 +538,7 @@ export function printRunDetail(
   console.log(runTimeLine(run));
   for (const line of formatUsageReport(detail.usage)) console.log(line);
   printRunThroughput(detail.throughput);
-  printRunPauseLines(run);
+  printRunPauseLines(run, detail.limit);
   // Only a failed run's stop reason describes how it ended. A run can leave 'failed'
   // with the key still set (cancelWorkflowRun abandons a failed run without touching
   // metadata), and the console's runStatusLabel applies the same rule.
@@ -569,8 +573,8 @@ function printReason(terminalRecord: TerminalRecord | null): void {
  * it: an event or time wait, an answered attention wait, and a failed run's scheduled
  * resume.
  */
-function printRunPauseLines(run: WorkflowRun): void {
-  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run)) console.log(`  ${line}`);
+function printRunPauseLines(run: WorkflowRun, limit: LimitFailure | undefined): void {
+  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit)) console.log(`  ${line}`);
   // Any wait beside an operator pause is history.
   if (operatorPause(run)?.state === 'paused') return;
   printWaitLines(run);

@@ -235,7 +235,13 @@ describe('toRun — operator pause', () => {
         status: 'paused',
         operator_pause: {
           state: 'paused',
-          requested: { by: null, via: 'cli', at: '2026-10-05T10:00:00Z', fromRun: null },
+          requested: {
+            by: null,
+            byProof: null,
+            via: 'cli',
+            at: '2026-10-05T10:00:00Z',
+            fromRun: null,
+          },
           pausedAt: '2026-10-05T10:01:00Z',
         },
         metadata: {
@@ -450,7 +456,13 @@ describe('toRun — durable wait', () => {
 });
 
 test('an operator pause reads as one, not as a wait for approval', () => {
-  const requested = { by: null, via: 'cli', at: '2026-08-25T09:00:00.000Z', fromRun: null };
+  const requested = {
+    by: null,
+    byProof: null,
+    via: 'cli',
+    at: '2026-08-25T09:00:00.000Z',
+    fromRun: null,
+  };
   const r = toRun(
     raw({
       id: 'r1',
@@ -565,7 +577,13 @@ test('running advisories are normalized through API metadata and disappear for t
     'Running · owner not answering'
   );
   // No process is left to carry out a requested pause either.
-  const requested = { by: null, via: 'cli', at: new Date(now).toISOString(), fromRun: null };
+  const requested = {
+    by: null,
+    byProof: null,
+    via: 'cli',
+    at: new Date(now).toISOString(),
+    fromRun: null,
+  };
   expect(
     runStatusLabel({
       ...live,

@@ -40,6 +40,7 @@ export type WorkflowStoreReadMethod =
   | 'listAttentionWaitStarts'
   | 'listDueWorkflowContinuations'
   | 'listEventsForRuns'
+  | 'listFailedHostDrains'
   | 'listHeldItemStarts'
   | 'listHeldStarts'
   | 'listHolds'
@@ -51,6 +52,7 @@ export type WorkflowStoreReadMethod =
   | 'listMetricRecords'
   | 'listOpenItemAsks'
   | 'listOpenItemWaits'
+  | 'listPendingStartBindings'
   | 'listPreparingStarts'
   | 'listProviderEvents'
   | 'listQueuedItemStarts'
@@ -62,13 +64,15 @@ export type WorkflowStoreReadMethod =
   | 'listStoppedItemRuns'
   | 'listUnfinishedRuns'
   | 'listUnreadableQueuedStarts'
+  | 'listQueuedStartsOffHosts'
   | 'listUsageHistories'
   | 'listUsageLimitedStarts'
   | 'listWorkflowEvents'
   | 'listWorkflowNoticeRows'
   | 'listWorkflowRuns'
   | 'readItemStartLimits'
-  | 'readWorkflowEventsAfter';
+  | 'readWorkflowEventsAfter'
+  | 'subscribeAttention';
 
 /** The store as a reader holds it: its read methods only (`WorkflowStoreReadMethod`). */
 export type WorkflowStoreReader = Pick<IWorkflowStore, WorkflowStoreReadMethod>;

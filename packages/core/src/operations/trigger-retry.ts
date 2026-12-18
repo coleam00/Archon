@@ -4,6 +4,7 @@
  * operation so a surface builds its deps and text without importing an operation's module:
  * surfaces reach the operations only through the operator table.
  */
+import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowHost } from '../workflows/host-store';
@@ -14,10 +15,16 @@ import { retryHandOff, type RetryHandOffResult } from '../workflows/retry-handof
 export interface TriggerRetryDeps {
   triggerRetry: {
     /** `retryRefusedStart`, followed by the surface's start of what it wrote. */
-    retry(receiptId: string, bindingId: string | undefined): Promise<RetryRefusedStartResult>;
+    retry(
+      receiptId: string,
+      bindingId: string | undefined,
+      grant?: ItemAct
+    ): Promise<RetryRefusedStartResult>;
     /** `retryHandOff`, followed by the surface's start of what it wrote. */
     retryHandOff(runId: string): Promise<RetryHandOffResult>;
     getStartReceipt: IWorkflowStore['getStartReceipt'];
+    /** Checks the run a grant says it comes from (`itemAct`). */
+    getWorkflowRun: IWorkflowStore['getWorkflowRun'];
   };
 }
 
@@ -32,8 +39,8 @@ export function triggerRetryDeps(
 ): TriggerRetryDeps {
   return {
     triggerRetry: {
-      retry: async (receiptId, bindingId) => {
-        const result = await retryRefusedStart(host, receiptId, bindingId);
+      retry: async (receiptId, bindingId, grant) => {
+        const result = await retryRefusedStart(host, receiptId, bindingId, grant);
         if (result.kind === 'retried' && !result.replay) await started?.([result.acceptance]);
         return result;
       },
@@ -47,6 +54,7 @@ export function triggerRetryDeps(
         return result;
       },
       getStartReceipt: id => host.deps.store.getStartReceipt(id),
+      getWorkflowRun: id => host.deps.store.getWorkflowRun(id),
     },
   };
 }

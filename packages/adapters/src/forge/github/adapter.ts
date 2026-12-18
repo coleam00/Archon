@@ -31,7 +31,6 @@ import { ensureRepoReady } from './repository-readiness';
 import { autoDetectAndLoadCommands, getOrCreateCodebaseForRepo } from './registration';
 import {
   buildCommentMessage,
-  buildIsolationHints,
   deliveryDedupKey,
   fetchCommentHistory,
   hasMention,
@@ -430,8 +429,12 @@ export class GitHubAdapter implements IPlatformAdapter {
     // Defaults are loaded at runtime, not copied
     if (isNewCodebase) await autoDetectAndLoadCommands(repoPath, codebase.id);
 
+    // A run a comment on a pull request starts works on its head; one on an issue works in
+    // the conversation's own checkout.
     const isPR = !!pullRequest || !!issue?.pull_request;
-    const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR);
+    const prRef = isPR
+      ? { repo: { host: this.github.host, path: `${owner}/${repo}` }, number }
+      : undefined;
     const { message, issueContext } = buildCommentMessage(
       stripMention(parsed.comment, this.botMention),
       issue,
@@ -445,7 +448,7 @@ export class GitHubAdapter implements IPlatformAdapter {
       'github.thread_context_loaded'
     );
 
-    // Route to orchestrator with isolation hints (with lock for concurrency control)
+    // Route to the orchestrator under the conversation's lock.
     // A queued turn starts from the turn before it, so it sets its own author again.
     const actorUserId = actor.kind === 'user' ? actor.userId : undefined;
     await this.lockManager.acquireLock(conversationId, () =>
@@ -454,7 +457,7 @@ export class GitHubAdapter implements IPlatformAdapter {
           await handleMessage(this, conversationId, message, {
             issueContext,
             threadContext,
-            isolationHints,
+            ...(prRef === undefined ? {} : { pullRequest: prRef }),
             actor,
             operatorDeps: this.operatorDeps,
           });

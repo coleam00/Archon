@@ -1,7 +1,8 @@
 /**
- * The project operations: register a project, rename it, move it to another path, set its base
- * branch, and remove it. Each is the implementation of its declaration in
- * `./operator-declarations` (name, CLI and HTTP address) over the core functions that own it:
+ * The project operations: list the registered projects, register a project, rename it, move it
+ * to another path, set its base branch, and remove it. Each is the implementation of its
+ * declaration in `./operator-declarations` (name, CLI and HTTP address) over the core functions
+ * that own it:
  * `cloneRepository` and `registerLocalProject`, `renameCodebase` (through deps),
  * `decideLocalProject` and `moveCodebase` (through deps), `setProjectBaseBranch`, and
  * `deleteProject`. The operator table (`./operator-operations`) holds them, and every surface
@@ -27,6 +28,8 @@ import {
 } from '../db/codebases';
 import type { Codebase } from '../schemas/codebase';
 import { resolveProjectReference } from '../services/project-reference';
+import { storedCheckoutProblem, storedCheckoutProblemSchema } from '../utils/codebase-path';
+import { shellWord } from '@archon/workflows/shell-word';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import {
   inputInvalidRefusalSchema,
@@ -110,7 +113,10 @@ export const projectRefusalSchema = z.union([
   z.object({ code: z.literal('storage_would_move'), message: z.string() }),
   /** A folder project has no base branch, or the name is not a valid branch name. */
   z.object({ code: z.literal('base_branch_invalid'), message: z.string() }),
-  /** The project's reachable remote does not advertise the branch. */
+  /**
+   * The project's reachable remote does not advertise the branch, or, with no remote, the
+   * repository has no local branch of that name.
+   */
   z.object({ code: z.literal('base_branch_not_found'), message: z.string() }),
   /** Removal refused, or removal done in part; `deleteProject`'s refusals, by their kind. */
   z.object({ code: z.enum(REMOVAL_CODES), message: z.string() }),
@@ -246,8 +252,17 @@ const projectSet = operation(operatorDeclarations.projectSet, {
     } catch (error) {
       if (error instanceof ProjectRegistrationError)
         return refuse({ code: 'base_branch_invalid', message: error.message });
-      if (error instanceof ConfiguredBaseBranchNotFoundError)
-        return refuse({ code: 'base_branch_not_found', message: error.message });
+      if (error instanceof ConfiguredBaseBranchNotFoundError) {
+        const set = `archon ${operatorDeclarations.projectSet.cli.command.join(' ')} --project ${shellWord(input.project)}`;
+        const fix =
+          error.remote === null
+            ? "Set a branch the repository has with baseBranch, or use the branch checked out in the project's checkout with clearBaseBranch"
+            : "Set a branch the remote has with baseBranch, or follow the remote's default branch with clearBaseBranch";
+        return refuse({
+          code: 'base_branch_not_found',
+          message: `${error.message} ${fix} (on the CLI: \`${set} --base-branch <branch>\` or \`${set} --clear-base-branch\`).`,
+        });
+      }
       throw error;
     }
   },
@@ -314,20 +329,68 @@ export const addProjectInputSchema = z
     name: z.string().trim().min(1).max(255).optional(),
   })
   .refine(input => (input.url === undefined) !== (input.path === undefined), {
-    message: 'Give exactly one of url (--url) or path (--path)',
+    message: 'Give exactly one of url or path',
   })
   .refine(input => input.url === undefined || (input.folder === undefined && !input.name), {
-    message: 'folder (--folder) and name (--name) apply only to path (--path)',
+    message: 'folder and name apply only to path',
   });
 
-export const addProjectResultSchema = z.object({
-  project: targetProjectSchema.extend({
-    kind: z.enum(['repo', 'folder']),
-    /** The value `--project` takes on the attention and state reads. */
-    key: z.string(),
-    /** Its checkout: the managed clone, or the registered directory. */
-    path: z.string(),
+/** One registered project as an operator reads it, the row `projectList` and `projectAdd` return. */
+export const projectRowSchema = targetProjectSchema.extend({
+  kind: z.enum(['repo', 'folder']),
+  /** The project key, which the hold, attention and state operations take beside its id and name. */
+  key: z.string(),
+  /** Its checkout: the managed clone, or the registered directory. */
+  path: z.string(),
+  /** The branch its worktrees start from, as `projectSet` pins it; null follows the remote's default. */
+  baseBranch: z.string().nullable(),
+});
+
+/** A codebase as its project row. The repository URL stays out: naming a project never needs it. */
+function projectRow(codebase: Codebase): z.infer<typeof projectRowSchema> {
+  return {
+    id: codebase.id,
+    name: codebase.name,
+    kind: codebase.kind,
+    key: projectKeyForCodebase(codebase, codebase.default_cwd),
+    path: codebase.default_cwd,
+    baseBranch: codebase.default_branch,
+  };
+}
+
+/** A listed project: its row, and what is wrong with it when the stored row cannot be used as is. */
+const projectListRowSchema = projectRowSchema.extend({
+  /** Present only when the row's checkout cannot be used: what is wrong, and the `projectMove` that repairs it. */
+  problem: storedCheckoutProblemSchema.optional(),
+});
+
+/**
+ * Every registered project, each row as stored; anyone may read them, as anyone reads the holds
+ * and attention naming them. A row whose checkout cannot be used (a relative path older versions
+ * wrote, or a directory that no longer exists) is listed and marked with its `problem`, not
+ * allowed to hide the rest, since this list is how an operator finds the project to repair.
+ * Listing writes nothing.
+ */
+const projectList = operation(operatorDeclarations.projectList, {
+  input: z.strictObject({}),
+  result: z.object({ projects: z.array(projectListRowSchema) }),
+  refusals: { set: projectRefusals, codes: [] },
+  run: async ({ projects }) => ({
+    ok: true,
+    result: {
+      projects: await Promise.all(
+        (await projects.codebases.listCodebaseClaims()).map(async claim => {
+          const problem = await storedCheckoutProblem(claim.default_cwd, claim.name);
+          // A clean row carries no `problem` key, so it reads exactly as `projectAdd` returns it.
+          return problem ? { ...projectRow(claim), problem } : projectRow(claim);
+        })
+      ),
+    },
   }),
+});
+
+export const addProjectResultSchema = z.object({
+  project: projectRowSchema,
   /** False when the URL or path was already registered and nothing changed. */
   registered: z.boolean(),
 });
@@ -367,13 +430,21 @@ const projectAdd = operation(operatorDeclarations.projectAdd, {
         if (local.status === 'not_a_repository')
           return refuse({
             code: 'not_a_repository',
-            message: `Not a git repository: ${local.path}. Set folder (--folder) to register it as a folder project.`,
+            message: `Not a git repository: ${local.path}. Set folder to register it as a folder project.`,
           });
         registered = local.result;
       }
     } catch (error) {
-      if (error instanceof ConfiguredBaseBranchNotFoundError)
-        return refuse({ code: 'base_branch_not_found', message: error.message });
+      if (error instanceof ConfiguredBaseBranchNotFoundError) {
+        const fix =
+          error.remote === null
+            ? 'Give a branch the repository has as baseBranch, or leave it out to use the checked-out branch'
+            : "Give a branch the remote has as baseBranch, or leave it out to follow the remote's default branch";
+        return refuse({
+          code: 'base_branch_not_found',
+          message: `${error.message} ${fix} (on the CLI: the \`--base-branch\` flag of \`archon ${operatorDeclarations.projectAdd.cli.command.join(' ')}\`).`,
+        });
+      }
       const refused = registrationRefusal(error);
       if (refused) return refused;
       throw error;
@@ -384,13 +455,7 @@ const projectAdd = operation(operatorDeclarations.projectAdd, {
     return {
       ok: true,
       result: {
-        project: {
-          id: row.id,
-          name: row.name,
-          kind: row.kind,
-          key: projectKeyForCodebase(row, row.default_cwd),
-          path: row.default_cwd,
-        },
+        project: projectRow(row),
         registered: !registered.alreadyExisted,
       },
     };
@@ -527,6 +592,7 @@ const projectMove = operation(operatorDeclarations.projectMove, {
 
 /** The project operations, keyed by their declared names. */
 export const projectOperationEntries = {
+  projectList,
   projectAdd,
   projectRename,
   projectMove,

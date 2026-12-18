@@ -5,8 +5,8 @@
  * pack declares that takes its checkout. A source plugin's event binding with `wake` names
  * the waiting workflow, the wait and the value its event carries; when that event is
  * accepted, the engine closes the set as met and starts the binding's stage on the item in
- * the same transaction. Nothing fires at the deadline: an open wait past it is listed in
- * the attention queue as overdue.
+ * the same transaction. Nothing starts at the deadline: an open set past it is listed in
+ * the attention queue as overdue, and attention waiters wake then (`nextOverdueAt`).
  *
  * This module owns the shape and the descriptions the model reads with it, as `item-ask.ts`
  * does for asks. The loader adds `ITEM_WAITS_JSON_SCHEMA` to the returns node's
@@ -228,6 +228,43 @@ export interface StoredItemWait {
     | { as: 'met'; at: string; receiptId: string; bindingId: string }
     | { as: 'replaced'; at: string; byRunId: string }
     | { as: 'withdrawn'; at: string };
+}
+
+/** A set's deadline: its earliest wait's. At it the set is overdue and raises attention. */
+export function waitSetDeadline(set: readonly [StoredItemWait, ...StoredItemWait[]]): string {
+  return set.reduce(
+    (earliest, wait) =>
+      Date.parse(wait.deadlineAt) < Date.parse(earliest) ? wait.deadlineAt : earliest,
+    set[0].deadlineAt
+  );
+}
+
+/**
+ * The next moment, in epoch milliseconds, after `now` at which a set among `waits` goes
+ * overdue, or undefined when none will. It skips the item-end filter `overdueWaitItems`
+ * applies, so a set on an ended item may still name a moment; waking then costs a reader one
+ * read that finds nothing new and changes no result.
+ */
+export function nextOverdueAt(waits: readonly StoredItemWait[], now: Date): number | undefined {
+  let next: number | undefined;
+  for (const set of waitSets(waits)) {
+    const at = Date.parse(waitSetDeadline(set));
+    if (at > now.getTime() && (next === undefined || at < next)) next = at;
+  }
+  return next;
+}
+
+/** The open waits as sets, one per run that left them, in the store's order. */
+export function waitSets(
+  waits: readonly StoredItemWait[]
+): [StoredItemWait, ...StoredItemWait[]][] {
+  const sets = new Map<string, [StoredItemWait, ...StoredItemWait[]]>();
+  for (const wait of waits) {
+    const set = sets.get(wait.runId);
+    if (set === undefined) sets.set(wait.runId, [wait]);
+    else set.push(wait);
+  }
+  return [...sets.values()];
 }
 
 /**

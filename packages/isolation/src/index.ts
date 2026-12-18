@@ -7,12 +7,10 @@ export type {
   WorktreeCreationEnvironment,
   DestroyResult,
   IIsolationProvider,
-  IsolationHints,
   IsolationEnvironmentRow,
   WorktreeCreateConfig,
   WorktreeStatusBreakdown,
   CreateEnvironmentParams,
-  ResolvedIsolation,
   ExecutionContext,
   PreparedEnv,
   ContainerBackendConfig,
@@ -53,7 +51,6 @@ export { recordWorktreeAdoption, registerWorktree } from './store';
 
 // --- Errors ---
 export {
-  IsolationBlockedError,
   IsolationFailure,
   MissingProjectDirectoryError,
   WorktreeLeftoverError,
@@ -63,9 +60,6 @@ export {
 
 // --- Factory ---
 export { getIsolationProvider, configureIsolation, checkWorktreeStartable } from './factory';
-
-// --- Resolver ---
-export { IsolationResolver } from './resolver';
 
 // --- Provider ---
 export { WorktreeProvider, resolveRepoLocalOverride } from './providers/worktree';

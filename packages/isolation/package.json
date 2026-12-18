@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./types": "./src/types.ts",
+    "./container-metadata": "./src/container-metadata.ts",
     "./worktree-config": "./src/worktree-config.ts"
   },
   "scripts": {
@@ -23,9 +24,6 @@
     "typescript": "^5.0.0"
   },
   "testGroups": [
-    [
-      "src/resolver.test.ts"
-    ],
     [
       "src/providers/worktree-create.test.ts",
       "src/providers/worktree-destroy.test.ts",

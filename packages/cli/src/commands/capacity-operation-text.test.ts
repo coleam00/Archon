@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 
-const store = { getWorkflowRun: async () => null };
+const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
 
 test('a set whose host drain failed names the retry, and only its undrained hosts wait for their own drain', async () => {
   const text = await CAPACITY_OPERATION_TEXT.capacitySet.text(

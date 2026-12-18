@@ -12,7 +12,7 @@ import {
 } from './item-tracker-render';
 
 const at = '2026-12-03T00:00:00.000Z';
-const act = { at, via: 'cli' as const, by: null, fromRun: null };
+const act = { at, via: 'cli' as const, by: null, byProof: null, fromRun: null };
 const withoutSeparators = (text: string): string => text.replaceAll('\u200b', '');
 
 const ask: StoredItemAsk = {

@@ -14,7 +14,11 @@ import { PrHeadUnavailableError } from '@archon/workflows/pr-head-start';
 import { ForgeRequirementError } from '@archon/workflows/run-forge-access';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
-import { BindingMissingInputsError, BindingStartsNothingError } from './binding-workflow';
+import {
+  BindingMissingInputsError,
+  BindingNeedsItemError,
+  BindingStartsNothingError,
+} from './binding-workflow';
 
 const PREPARATION_STAGES = ['run_as_user', 'run_configuration', 'launch_preparation'] as const;
 export type PreparationStage = (typeof PREPARATION_STAGES)[number];
@@ -51,7 +55,9 @@ export function forgeRefusalOf(error: unknown, intent: ResourceStartBindingInten
 export function preparationRefusal(error: unknown, stage: PreparationStage) {
   if (error instanceof PromisedCheckoutError)
     return { refusal: 'checkout_refused', checkoutHeld: checkoutHeldBy(error.holder) } as const;
-  if (error instanceof PrHeadUnavailableError) return { refusal: 'checkout_refused' } as const;
+  // Its text names the pull request, why the forge could not read its head, and the remedy.
+  if (error instanceof PrHeadUnavailableError)
+    return { refusal: 'checkout_refused', problem: storedProblem(error.message) } as const;
   if (error instanceof FileSettingError)
     return { refusal: 'file_setting_missing', fileSetting: error.fileSetting } as const;
   if (error instanceof NoDefaultProviderError) return { refusal: 'no_default_provider' } as const;
@@ -71,6 +77,8 @@ export function preparationRefusal(error: unknown, stage: PreparationStage) {
       problem: storedProblem(error.message),
       inputs: [...error.missing],
     };
+  if (error instanceof BindingNeedsItemError)
+    return { refusal: 'item_missing', problem: storedProblem(error.message) } as const;
   const text = error instanceof Error ? error.message : String(error);
   return { refusal: preparationStageFailure(stage), problem: storedProblem(text) };
 }
@@ -82,7 +90,7 @@ export function preparationRefusal(error: unknown, stage: PreparationStage) {
 export const PROBLEM_MAX_LENGTH = 2000;
 
 /** `text` masked, then cut to its first {@link PROBLEM_MAX_LENGTH} characters, saying so. */
-function storedProblem(text: string): string {
+export function storedProblem(text: string): string {
   // Mask before the cut, so a secret the cut splits cannot survive in part.
   const masked = redactCredentialText(text);
   if (masked.length <= PROBLEM_MAX_LENGTH) return masked;

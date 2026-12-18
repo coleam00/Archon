@@ -1168,7 +1168,7 @@ describe('executeResumedRun — progress rendering', () => {
   });
 
   const trackSignalRoot = trackTempRoots();
-  type ContainerRunEnd = 'paused' | 'settled' | 'unresolved-writeback' | 'lookup-fails';
+  type ContainerRunEnd = 'paused' | 'settled' | 'unresolved-writeback';
 
   async function signalFailureWriter(
     initialStatus: WorkflowRunStatus | null
@@ -1204,18 +1204,15 @@ describe('executeResumedRun — progress rendering', () => {
   }
 
   /**
-   * A container run that receives a signal during its final progress drain, or with
-   * `signalAt: 'lookup'` while the CLI reads the settled run's write-back state. Returns
-   * how many times the container was destroyed by the time the signal's cleanup settled.
+   * A container run that receives a signal during its final progress drain. Returns how
+   * many times the container was destroyed by the time the signal's cleanup settled.
    */
   async function signalDuringContainerDrain(
     end: ContainerRunEnd,
-    signalAt: 'drain' | 'lookup' = 'drain',
     handoffStatus?: WorkflowRunStatus | null,
     rejection?: 'published' | 'pre-publication',
     signal: 'SIGINT' | 'SIGTERM' = 'SIGTERM',
     settledStatus: 'completed' | 'failed' | 'cancelled' = 'completed',
-    destroyError?: Error,
     cleanupError?: Error
   ): Promise<number> {
     const { discoverWorkflowsWithConfig } = require('@archon/workflows/workflow-discovery');
@@ -1271,9 +1268,6 @@ describe('executeResumedRun — progress rendering', () => {
     });
     const exitSpy = spyOn(process, 'exit').mockImplementation((() => exited()) as never);
     mockFolderBackendDestroy.mockClear();
-    mockFolderBackendDestroy.mockImplementation(async () => {
-      if (destroyError) throw destroyError;
-    });
     const signalBefore = process.listeners(signal);
     const host = createTestWorkflowHost();
     const { createRunResourceRelease } = await import(
@@ -1298,7 +1292,6 @@ describe('executeResumedRun — progress rendering', () => {
     });
     const releaseRunResources = mock(async (id: string, owner?: ReleaseVerificationImages) => {
       expect(id).toBe(OWNED_RUN);
-      expect(mockFolderBackendDestroy.mock.calls.length).toBeGreaterThan(0);
       return release(id, owner);
     });
     host.deps.releaseRunResources = releaseRunResources;
@@ -1326,22 +1319,11 @@ describe('executeResumedRun — progress rendering', () => {
         .listeners(signal)
         .filter(listener => !signalBefore.includes(listener));
       for (const listener of handlers) (listener as () => void)();
-      if (handlers.length > 0) {
-        await exitCalled;
-        if (
-          status === 'completed' &&
-          !destroyError &&
-          mockFolderBackendDestroy.mock.calls.length > 0
-        ) {
-          expect(mockFolderBackendReleaseImages).toHaveBeenCalledWith(OWNED_RUN, 'container-env-1');
-        }
-      }
+      if (handlers.length > 0) await exitCalled;
       destroyedAtSignal = mockFolderBackendDestroy.mock.calls.length;
     };
     const getRun = host.deps.store.getWorkflowRun.bind(host.deps.store);
     host.deps.store.getWorkflowRun = async id => {
-      if (signalAt === 'lookup') await signalOnce();
-      if (end === 'lookup-fails') throw new Error('store unavailable');
       if (!runSettled) return getRun(id);
       return {
         id,
@@ -1378,7 +1360,7 @@ describe('executeResumedRun — progress rendering', () => {
     };
     const read = host.deps.store.readWorkflowEventsAfter.bind(host.deps.store);
     host.deps.store.readWorkflowEventsAfter = async (after, options) => {
-      if (signalAt === 'drain') await signalOnce();
+      await signalOnce();
       return read(after, options);
     };
 
@@ -1404,9 +1386,10 @@ describe('executeResumedRun — progress rendering', () => {
       mockFolderBackendReleaseImages.mockResolvedValue(undefined);
     }
     expect(defaultRelease).not.toHaveBeenCalled();
-    expect(releaseRunResources.mock.calls.length).toBe(
-      destroyError ? 0 : mockFolderBackendDestroy.mock.calls.length
-    );
+    // A run handed on, or paused, leaves its resources to the execution that continues it.
+    const relinquished =
+      handoffStatus !== undefined || rejection === 'published' || end === 'paused';
+    expect(releaseRunResources.mock.calls.length).toBe(relinquished ? 0 : 1);
     if (!rejection && handoffStatus === undefined) expect(fail).not.toHaveBeenCalled();
     return destroyedAtSignal;
   }
@@ -1414,25 +1397,11 @@ describe('executeResumedRun — progress rendering', () => {
   it('surfaces image cleanup failure after successful teardown', async () => {
     await signalDuringContainerDrain(
       'settled',
-      'drain',
       undefined,
       undefined,
       'SIGTERM',
       'completed',
-      undefined,
       new Error('Docker denied image removal')
-    );
-  });
-
-  it('retains images when container teardown fails after an execution error', async () => {
-    await signalDuringContainerDrain(
-      'settled',
-      'drain',
-      undefined,
-      'pre-publication',
-      'SIGTERM',
-      'completed',
-      new Error('container still present')
     );
   });
 
@@ -1444,7 +1413,6 @@ describe('executeResumedRun — progress rendering', () => {
       expect(
         await signalDuringContainerDrain(
           exit === 'paused' ? 'paused' : 'settled',
-          'drain',
           exit === 'handoff' ? 'running' : undefined,
           exit === 'published' ? 'published' : undefined
         )
@@ -1452,46 +1420,23 @@ describe('executeResumedRun — progress rendering', () => {
     }
   );
 
-  // A resume that throws before a result keeps its overlay for the next resume, whether or
-  // not the run was published to a successor.
-  it.each(['published', 'pre-publication'] as const)(
-    'a signal keeps the container of a resume that met a %s rejection',
-    async rejection => {
-      expect(await signalDuringContainerDrain('settled', 'drain', undefined, rejection)).toBe(0);
-    }
-  );
-
   it.each(['completed', 'failed', null] as const)(
     'leaves container cleanup to the successor after handoff (status=%s), including on a signal',
     async status => {
-      expect(await signalDuringContainerDrain('settled', 'drain', status)).toBe(0);
+      expect(await signalDuringContainerDrain('settled', status)).toBe(0);
     }
   );
 
+  // Whether the container goes is the engine's `releaseRunContainer`, which reads the run.
   it('a signal during the final drain keeps the container of an unresolved write-back', async () => {
     expect(await signalDuringContainerDrain('unresolved-writeback')).toBe(0);
-  });
-
-  it('a signal during the final drain keeps the container when the write-back lookup fails', async () => {
-    expect(await signalDuringContainerDrain('lookup-fails')).toBe(0);
-  });
-
-  it('a signal during the write-back lookup keeps the container', async () => {
-    expect(await signalDuringContainerDrain('settled', 'lookup')).toBe(0);
   });
 
   it.each(['completed', 'failed', 'cancelled'] as const)(
     "a signal during final drain destroys the %s execution's container",
     async status => {
       expect(
-        await signalDuringContainerDrain(
-          'settled',
-          'drain',
-          undefined,
-          undefined,
-          'SIGTERM',
-          status
-        )
+        await signalDuringContainerDrain('settled', undefined, undefined, 'SIGTERM', status)
       ).toBe(1);
     }
   );

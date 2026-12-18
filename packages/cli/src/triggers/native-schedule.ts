@@ -11,6 +11,7 @@ import { link, mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs
 import { dirname, posix, win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
+import { shellWord } from '@archon/workflows/shell-word';
 import { launchdBackend } from './native-schedule-launchd';
 import { systemdBackend } from './native-schedule-systemd';
 import { taskSchedulerBackend } from './native-schedule-task-scheduler';
@@ -261,23 +262,18 @@ function requireBackend(target: NativeScheduleTarget, options: NativeScheduleOpt
   return backend;
 }
 
-/**
- * One argument of a command the operator is told to run, in the shell of `platform`. Windows
- * gets PowerShell single quotes, in which `$` and backticks are literal and `'` is doubled;
- * double quotes would expand a `$team` in the path. POSIX shells get single quotes.
- */
-export function shellQuote(value: string, platform: NodeJS.Platform = process.platform): string {
-  if (platform === 'win32') return `'${value.replaceAll("'", "''")}'`;
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
 /** Only POSIX hosts reach this: every Windows host has Task Scheduler. */
-function scheduleByHand(job: ScheduledJob, reason: string): NativeScheduleUnsupportedError {
+function scheduleByHand(
+  job: ScheduledJob,
+  platform: NodeJS.Platform,
+  reason: string
+): NativeScheduleUnsupportedError {
+  const word = (text: string) => shellWord(text, platform);
   const command = [
-    `cd ${shellQuote(job.workingDirectory)} &&`,
-    `ARCHON_HOME=${shellQuote(job.archonHome)}`,
-    `PATH=${shellQuote(job.path)}`,
-    ...job.programArguments.map(argument => shellQuote(argument)),
+    `cd ${word(job.workingDirectory)} &&`,
+    `ARCHON_HOME=${word(job.archonHome)}`,
+    `PATH=${word(job.path)}`,
+    ...job.programArguments.map(word),
   ].join(' ');
   return new NativeScheduleUnsupportedError(
     `This host has no scheduler Archon can install a timer with (${reason}). ` +
@@ -346,24 +342,59 @@ class DifferentConfiguration extends Error {
   }
 }
 
+/** A part of a job the refusal of a different one can name, with both values. */
+interface DifferingPart {
+  part: 'program arguments' | 'interval' | 'PATH' | 'ARCHON_HOME';
+  installed: string;
+  wanted: string;
+}
+
 /**
- * The refusal of a job that differs from the installed one, often because PATH changed or
- * ARCHON_HOME resolves to another path, such as a symlink and the home it points at.
- * `installedHome` is what the installed job recorded.
+ * The parts of `job` that differ from what the installed files record, as the backend reads
+ * them back. A part a file does not record, or that could not be read, is not compared.
  */
-function differentConfiguration(
-  path: string,
+function differingParts(
   job: ScheduledJob,
-  installedHome: string | undefined
-): Error {
-  const homes =
-    installedHome === undefined
-      ? ''
-      : `It was installed with ARCHON_HOME ${installedHome}; this install would record ${job.archonHome}. `;
+  installed: InstalledJob | undefined,
+  installedInterval: number | undefined
+): DifferingPart[] {
+  const parts: DifferingPart[] = [];
+  const compare = (part: DifferingPart['part'], was: string | undefined, wanted: string): void => {
+    if (was !== undefined && was !== wanted) parts.push({ part, installed: was, wanted });
+  };
+  compare(
+    'program arguments',
+    installed?.programArguments.join(' '),
+    job.programArguments.join(' ')
+  );
+  compare(
+    'interval',
+    installedInterval === undefined ? undefined : `${installedInterval}s`,
+    `${job.schedule.intervalSeconds}s`
+  );
+  compare('PATH', installed?.path, job.path);
+  compare('ARCHON_HOME', installed?.archonHome, job.archonHome);
+  return parts;
+}
+
+/**
+ * The refusal of a job that differs from the installed one. It names the parts that differ,
+ * and explains how PATH and ARCHON_HOME are recorded only when one of them is among them.
+ * When no compared part differs (the files could not be read back, or differ elsewhere, such
+ * as in a template an upgrade renders differently), it says it cannot tell rather than guess.
+ */
+function differentConfiguration(path: string, job: ScheduledJob, parts: DifferingPart[]): Error {
+  const environment = parts.some(({ part }) => part === 'PATH' || part === 'ARCHON_HOME');
+  const cause =
+    parts.length === 0
+      ? 'Archon cannot tell which part differs: the installed files could not be read back, or they differ in a part it does not compare, such as one an upgrade renders differently. '
+      : `It differs in ${parts.map(({ part, installed, wanted }) => `${part} (installed: ${installed}; this install: ${wanted})`).join(', ')}. `;
+  const explanation = environment
+    ? "The job records the installing shell's PATH and its ARCHON_HOME resolved to an absolute path, so a different PATH or an ARCHON_HOME that resolves to another path (a symlink rather than its target) changes it. So does a job an earlier release installed under a relative, trailing-slash, `//` or `..` spelling of ARCHON_HOME, which it recorded as spelled. "
+    : '';
   return new Error(
-    `Refusing to replace an existing native schedule with different configuration: ${path}. ${homes}` +
-      "The job records the installing shell's PATH and its ARCHON_HOME resolved to an absolute path, so a different PATH, an ARCHON_HOME that resolves to another path (a symlink rather than its target) or an upgrade changes it. So does a job an earlier release installed under a relative, trailing-slash, `//` or `..` spelling of ARCHON_HOME, which it recorded as spelled. " +
-      `Remove it (\`${job.removeCommand}\`), then install it again (\`${job.installCommand}\`) from the shell whose PATH and ARCHON_HOME the job should use.`
+    `Refusing to replace an existing native schedule with different configuration: ${path}. ${cause}${explanation}` +
+      `Remove it (\`${job.removeCommand}\`), then install it again (\`${job.installCommand}\`)${environment ? ' from the shell whose PATH and ARCHON_HOME the job should use' : ''}.`
   );
 }
 
@@ -443,8 +474,8 @@ function renderNativeSchedule(config: NativeScheduleConfig, options: NativeSched
   const platform = options.platform ?? process.platform;
   const job = scheduledJob(config, platform);
   const backend = backendFor(platform, job.archonHome, options);
-  if (!backend) throw scheduleByHand(job, `platform ${platform}`);
-  return { job, backend, files: backend.render(job) };
+  if (!backend) throw scheduleByHand(job, platform, `platform ${platform}`);
+  return { platform, job, backend, files: backend.render(job) };
 }
 
 /** Throws why install would refuse `config` before it reaches the scheduler; changes nothing. */
@@ -463,12 +494,16 @@ export async function installNativeSchedule(
   config: NativeScheduleConfig,
   options: NativeScheduleOptions = {}
 ): Promise<{ path: string; log: string }> {
-  const { job, backend, files } = renderNativeSchedule(config, options);
+  const { platform, job, backend, files } = renderNativeSchedule(config, options);
   if (backend.probe) {
     try {
       await backend.probe();
     } catch (error) {
-      throw scheduleByHand(job, `${backend.scheduler} is not reachable: ${errorMessage(error)}`);
+      throw scheduleByHand(
+        job,
+        platform,
+        `${backend.scheduler} is not reachable: ${errorMessage(error)}`
+      );
     }
   }
 
@@ -481,8 +516,13 @@ export async function installNativeSchedule(
   } catch (error) {
     if (!(error instanceof DifferentConfiguration)) throw error;
     const recorded = error.existing.get(backend.recorded.path(job.label));
-    const installedHome = recorded && backend.recorded.read(recorded.toString('utf8'))?.archonHome;
-    throw differentConfiguration(error.path, job, installedHome);
+    const interval = error.existing.get(backend.interval.path(job.label));
+    const parts = differingParts(
+      job,
+      recorded && backend.recorded.read(recorded.toString('utf8')),
+      interval && backend.interval.read(interval)
+    );
+    throw differentConfiguration(error.path, job, parts);
   }
   const result = { path: files[0].path, log: job.log };
   if (created.length === 0 && (await backend.isRegistered(job.label))) return result;

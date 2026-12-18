@@ -6,6 +6,7 @@
  * with exactly the choices the pause accepts. A surface adds headings and markup; it never
  * builds an answer command or a choice list itself.
  */
+import { oneLine } from './one-line';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
 import type { RunAttentionQueueItem } from './attention-queue';
 import { describeAttentionRecommendation, type RunAttention } from './schemas/run-attention';
@@ -22,10 +23,10 @@ export type AnswerablePause = Pick<
 
 /** The pause a paused run's queue item holds, for a surface that reads the queue. */
 export function queueItemPause(
-  item: Extract<RunAttentionQueueItem, { kind: 'attention' }>
+  item: Extract<RunAttentionQueueItem, { kind: 'ask' }>
 ): AnswerablePause {
   return {
-    kind: item.kind,
+    kind: 'attention',
     runId: item.run.id,
     occurrence: item.run.occurrence,
     ref: item.ref,
@@ -45,7 +46,6 @@ export interface PauseAnswerChoice {
 }
 
 /** Text on one line, so one choice stays one line. */
-const oneLine = (text: string): string => text.split(/\s+/u).join(' ').trim();
 
 const optionName = (option: { id: string; label?: string }): string =>
   option.label === undefined ? option.id : `${option.label} (${option.id})`;

@@ -26,7 +26,10 @@ import {
   startBindingPreparationStatusSchema,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
-import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
+import {
+  bindingRefusalSchema,
+  refusedBindingRetryable,
+} from '@archon/workflows/schemas/binding-refusal';
 import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import {
   attentionClaimSchema,
@@ -67,6 +70,7 @@ import {
   type RunTargetDeps,
 } from './run-target';
 import { AttentionAnswerInvalidError, type AttentionAnswerRequest } from './workflow-operations';
+import { DEFAULT_ATTENTION_POLL_INTERVAL_MS } from '../services/run-attention-watch';
 
 const refSchema = z.string().min(1);
 // Every input schema is strict: a key an operation does not take is refused as
@@ -268,7 +272,7 @@ export const answerAttentionItemInputSchema = z
     recommended: z
       .literal(true)
       .optional()
-      .describe('Accept the option the wait or ask recommends, instead of choose'),
+      .describe('Accept the option the item recommends, instead of choose'),
     text: z.string().optional(),
   })
   .refine(body => !(body.recommended === true && (body.choose?.length ?? 0) > 0), {
@@ -296,10 +300,12 @@ export const attentionStartSchema = z.object({
       status: startBindingPreparationStatusSchema,
       error: z.string().nullable(),
       /**
-       * `archon trigger retry` can start it again: it was refused and recorded its start
-       * (`refusedStartRetryable`).
+       * `archon trigger retry` can start it again: it was refused, recorded its start and no
+       * retry has taken it on yet (`refusedBindingRetryable`).
        */
       retryable: z.boolean(),
+      /** The refusal as the binding recorded it, or null; it decides which retry moves it on. */
+      refusal: bindingRefusalSchema.nullable(),
       /**
        * What admission decided for a `complete` binding, as its start request reads now:
        * `admitted` with the run, `queued` or `skipped` with what it waits behind. Preparing a
@@ -321,8 +327,8 @@ export function startBindingsOf(inspected: StartReceiptInspection): AttentionSta
     workflow: binding.intent?.launch.workflowName ?? null,
     status: binding.status,
     error: binding.error,
-    retryable:
-      binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refusal),
+    retryable: refusedBindingRetryable(binding),
+    refusal: binding.refusal ?? null,
     disposition: binding.disposition,
   }));
 }
@@ -379,13 +385,13 @@ export const answerAttentionItemResultSchema = z.discriminatedUnion('answered', 
     ...closeFields,
     answered: z.literal('ask'),
     action: z.literal('answer'),
-    item: attentionQueueItemVariants.attention,
+    item: attentionQueueItemVariants.ask,
   }),
   z.object({
     ref: refSchema,
     answered: z.literal('run'),
     action: z.literal('answer'),
-    item: attentionQueueItemVariants.attention,
+    item: attentionQueueItemVariants.ask,
     runId: z.string(),
     continues: z.boolean(),
     resumeCommand: z.string().optional(),
@@ -669,8 +675,6 @@ export const attentionFeedRefusals = refusalSet({
  * a request that sends nothing for longer, so a wait stays under it.
  */
 const FEED_MAX_WAIT_SECONDS = 240;
-/** How long a waiting feed sleeps between two reads of the queue. */
-export const ATTENTION_FEED_INTERVAL_MS = 2000;
 
 /**
  * The feed's input. Its scope is `project`, or the whole install; `all` says the install
@@ -748,14 +752,17 @@ const attentionFeed = operationOver<{
       return attentionFeedRefusals.refuse({
         code: 'cursor_invalid',
         message:
-          'The cursor is not one this install handed out. Start again without after (--after) to get the current set and a new cursor.',
+          'The cursor is not one this install handed out. Start again without after to get the current set and a new cursor.',
       });
     const waited = await waitForAttentionChange(
       () => readAttentionList(deps.queue, { scope, labels: label, order: { by: 'age' } }),
       cursor,
       {
         deadlineAt: Date.now() + (cursor === undefined ? 0 : timeout * 1000),
-        intervalMs: ATTENTION_FEED_INTERVAL_MS,
+        wake:
+          deps.queue.store.subscribeAttention === undefined
+            ? { everyMs: DEFAULT_ATTENTION_POLL_INTERVAL_MS }
+            : { signal: deps.queue.store.subscribeAttention },
       }
     );
     const next = encodeFeedCursor(waited.batch.next, key);

@@ -8,13 +8,13 @@ interface SignupUser {
 interface AuthOptions {
   database: unknown;
   secret: string;
-  baseURL?: string;
   trustedOrigins?: string[];
   emailAndPassword: { enabled: boolean; disableSignUp: boolean };
   user: { modelName: string };
   session: { modelName: string };
   account: { modelName: string };
   verification: { modelName: string };
+  plugins?: FakePlugin[];
   databaseHooks: {
     user: {
       create: {
@@ -22,6 +22,12 @@ interface AuthOptions {
       };
     };
   };
+}
+
+/** A plugin: the mocked `mcp()`'s options, or Archon's own token check. */
+interface FakePlugin {
+  id: string;
+  options?: Record<string, unknown>;
 }
 
 interface FakeAuth {
@@ -55,17 +61,35 @@ class FakeAPIError extends Error {
   }
 }
 
-mock.module('better-auth', (): { betterAuth: (options: AuthOptions) => FakeAuth } => ({
+// The real modules, loaded before they are mocked: a factory that imports its own
+// specifier deadlocks on these, whose modules import one another.
+const realBetterAuth = await import('better-auth');
+const realBetterAuthApi = await import('better-auth/api');
+const realMcp = await import('@better-auth/mcp');
+
+mock.module('better-auth', () => ({
+  ...realBetterAuth,
   betterAuth: (options: AuthOptions): FakeAuth => {
     capturedOptions = options;
     return { handler: mock((): Response => new Response()), api: {} };
   },
 }));
 
-mock.module('better-auth/api', (): { APIError: typeof FakeAPIError } => ({
+mock.module('better-auth/api', () => ({
+  ...realBetterAuthApi,
   APIError: FakeAPIError,
 }));
+mock.module('@better-auth/mcp', () => ({
+  ...realMcp,
+  mcp: (options: Record<string, unknown>): FakePlugin => ({ id: 'mcp', options }),
+}));
 mock.module('pg', (): { Pool: typeof FakePool } => ({ Pool: FakePool }));
+// The grant store opens core's database; these tests build the instance and serve no request.
+mock.module('@archon/core/db/oauth-grants', () => ({
+  listOAuthGrants: mock(async () => []),
+  revokeOAuthGrant: mock(async () => false),
+  endRevokedOAuthGrants: mock(async () => 0),
+}));
 mock.module('@archon/paths', (): { createLogger: () => FakeLogger } => ({
   createLogger: (): FakeLogger => ({
     info: mock((): undefined => undefined),
@@ -73,7 +97,7 @@ mock.module('@archon/paths', (): { createLogger: () => FakeLogger } => ({
   }),
 }));
 
-const { closeAuth, getAuth, resetAuthForTest } = await import('./instance');
+const { closeAuth, getAuth, getMcpOAuth, resetAuthForTest } = await import('./instance');
 
 const DATABASE_URL = 'postgresql://postgres:postgres@localhost:5432/archon';
 const SECRET = 'a-secure-better-auth-secret-with-32-characters';
@@ -115,7 +139,7 @@ describe('getAuth', (): void => {
   test('constructs the configured PostgreSQL email/password instance', (): void => {
     const auth = getAuth(
       enabledEnv({
-        BETTER_AUTH_URL: 'https://archon.example.test',
+        ARCHON_PUBLIC_URL: 'https://archon.example.test/tools/archon',
         BETTER_AUTH_TRUSTED_ORIGINS: 'https://one.example.test, https://two.example.test',
       })
     );
@@ -124,8 +148,11 @@ describe('getAuth', (): void => {
     expect(poolOptions).toEqual({ connectionString: DATABASE_URL, max: 5 });
     expect(capturedOptions).toMatchObject({
       secret: SECRET,
-      baseURL: 'https://archon.example.test',
-      trustedOrigins: ['https://one.example.test', 'https://two.example.test'],
+      trustedOrigins: [
+        'https://archon.example.test',
+        'https://one.example.test',
+        'https://two.example.test',
+      ],
       emailAndPassword: { enabled: true, disableSignUp: false },
       user: { modelName: 'remote_agent_auth_user' },
       session: { modelName: 'remote_agent_auth_session' },
@@ -177,5 +204,49 @@ describe('signup hook', (): void => {
     const open = { email: 'anyone@example.test', name: 'Anyone' };
     getAuth(enabledEnv());
     await expect(signupHook()(open)).resolves.toEqual({ data: open });
+  });
+});
+
+describe('MCP OAuth plugins', (): void => {
+  test('are absent, and OAuth is off, without a public URL at the root of its host', (): void => {
+    getAuth(enabledEnv({ ARCHON_PUBLIC_URL: 'https://archon.example.test/tools/archon' }));
+    expect(capturedOptions?.plugins).toEqual([]);
+    expect(getMcpOAuth()).toEqual({ kind: 'off', reason: 'public_url_has_path' });
+  });
+
+  test('issue opaque hashed tokens for <public>/mcp under the issuer <public>/api/auth, to clients registered by CIMD or DCR only', (): void => {
+    getAuth(enabledEnv({ ARCHON_PUBLIC_URL: 'https://archon.example.test' }));
+    const plugins = capturedOptions?.plugins ?? [];
+    expect(plugins.map(p => p.id)).toEqual([
+      'mcp',
+      'cimd',
+      'archon-mcp-client-expiry',
+      'archon-mcp-oauth',
+    ]);
+    const mcp = plugins.find(p => p.id === 'mcp');
+    expect(mcp?.options).toMatchObject({
+      resource: 'https://archon.example.test/mcp',
+      scopes: ['operator:read', 'operator:write', 'offline_access'],
+      disableJwtPlugin: true,
+      storeTokens: 'hashed',
+      prefix: { opaqueAccessToken: 'archon_at_', refreshToken: 'archon_rt_' },
+      grantTypes: ['authorization_code', 'refresh_token'],
+      refreshTokenReuseInterval: 0,
+      allowDynamicClientRegistration: true,
+      allowUnauthenticatedClientRegistration: true,
+    });
+    // No session-backed client CRUD: the DCR expiry reads a client without a discovery as DCR.
+    const clientPrivileges = mcp?.options?.clientPrivileges as () => boolean;
+    expect(clientPrivileges()).toBe(false);
+    expect(getMcpOAuth()).toEqual({
+      kind: 'on',
+      issuer: 'https://archon.example.test/api/auth',
+      resource: 'https://archon.example.test/mcp',
+    });
+  });
+
+  test('OAuth reads as off without web login, even with a public URL', (): void => {
+    expect(getAuth({ ARCHON_PUBLIC_URL: 'https://archon.example.test' })).toBeNull();
+    expect(getMcpOAuth()).toEqual({ kind: 'off', reason: 'no_web_login' });
   });
 });

@@ -691,13 +691,20 @@ Commands:
   forge resolve              Resolve an explicit remote through optional forge plugins
   forge checks               Observe checks for an explicit qualified pull request
   user <list|role|link>      List users, link identities and manage roles as the operator
-  operator-token create --name <name> [--data-file <path|->] [--json]
+  operator token create --name <name> [--data-file <path|->] [--json]
                              Create a named operator token for HTTP and MCP callers; it is shown only once
-  operator-token list [--data-file <path|->] [--json]
+  operator token list [--data-file <path|->] [--json]
                              List the live operator tokens by id and name
-  operator-token revoke --id <id> [--data-file <path|->] [--json]
+  operator token revoke --id <id> [--data-file <path|->] [--json]
                              Revoke an operator token; its next request is refused
-  project list               List registered projects (id, kind, name, key, path)
+  operator oauth-grant list [--data-file <path|->] [--json]
+                             List the OAuth grants hosted MCP clients hold, never a token
+  operator oauth-grant revoke --client-id <client-id> --user-id <user-id> [--data-file <path|->] [--json]
+                             Revoke an OAuth grant; its tokens are refused on their next use
+  operator whoami [--data-file <path|->] [--as <name>] [--json]
+                             Print who the call acts as: the name its writes record and its role
+  project list [--data-file <path|->] [--json]
+                             List registered projects (id, kind, name, key, path)
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
   project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
                              Register a project before its first run: clone --url, or register --path in place
@@ -712,13 +719,14 @@ Commands:
                              Remove a project and its worktrees; refused (exit 2) while work holds its checkouts
   trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
-  hold set [--project <id|name|key>] [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
-                             Hold new runs on the install, a --project or an --item in it; running runs continue
+  hold set [--project <id|name|key>] [--item <key>] [--install] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
+                             Hold new runs on a --project, an --item in it, or the whole --install;
+                             running runs continue
   hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Allow a project, or an --item in it, through every broader hold that keeps it,
                              then drain, so what that opens starts
-  hold withdraw [--project <id|name|key>] [--item <key>] [--set-id <id>] [--data-file <path|->] [--json]
-                             Withdraw the hold, or the allows, on the install, a --project or an --item in it,
+  hold withdraw [--project <id|name|key>] [--item <key>] [--install] [--set-id <id>] [--data-file <path|->] [--json]
+                             Withdraw the hold, or the allows, on the --install, a --project or an --item in it,
                              then drain, so what it kept starts
   hold list [--data-file <path|->] [--json]
                              List every hold and every allow through one
@@ -792,8 +800,12 @@ Commands:
                              Mark a run cancelled, stopping a live owner first, and release its worktrees
                              With --item: the item's pending, running or paused run; refuses when several are
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  workflow release-container --run <run-id> [--data-file <path|->] [--json]
+                             Remove again an ended container run's managed container that its own teardown left behind,
+                             as a container_leaked attention item names it
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow cleanup [--days <n>] [--yes] [--data-file <path|->] [--json]
-                             List ended runs started more than n days ago (default: 7), and state revisions older than that;
+                             List runs that ended more than n days ago (default: 7), and state revisions older than that;
                              with --yes, delete them with their artifacts, logs and frozen sources
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow cleanup --orphans [--yes] [--data-file <path|->] [--json]
@@ -814,11 +826,11 @@ Commands:
                              Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
                              it closes unanswered
   workflow claim --ref <ref> [--minutes <minutes>] [--data-file <path|->] [--as <name>] [--json]
-                             Claim a pause or ask by its ref before working it: another operator's answer is refused
+                             Claim an attention item by its ref before working it: another operator's answer is refused
                              (claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.
                              Claiming again renews it; --as names who holds it
   workflow release --ref <ref> [--data-file <path|->] [--as <name>] [--json]
-                             Release your claim on a pause or ask by its ref, so another operator can claim it
+                             Release your claim on an attention item by its ref, so another operator can claim it
   workflow label --ref <ref> [--set <k=v>]... [--unset <k>]... [--data-file <path|->] [--json]
                              Set or remove labels on the attention wait a ref names; only a paused run's
                              wait: attention takes labels
@@ -913,6 +925,7 @@ Commands:
                              Manage the OS timer that runs the merged cleanup
   serve                      Start the web UI server (binary installs download server and UI on first run)
   skill add [path]           Add archon-cli into .claude/skills and .agents/skills
+  skill export --out <dir>   Write the archon-attention skill /mcp serves into <dir>/archon-attention/
   provider add <id...>       Add maintained providers matching this Archon release (connects your agent CLI or SDK)
   plugin add <owner/repo[/path][@tag]>
                              Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)
@@ -946,11 +959,12 @@ Commands:
   help                       Show this help message
 
 Options:
-  --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the operator
-                             operations (attention --ref, answer --ref, withdraw, label, signal, cancel, pause, resume), whose scope is their input
+  --chat-project-id <id>     Confine chat workflow commands to a registered project ID; an operator operation refuses it,
+                             since its scope is its input
   --cwd <path>               Override working directory (default: current directory)
   --base-branch <name>       Initial repository registration, or 'project set' on a registered project; omit at registration
-                             to follow the remote default. Use --base for a run's override.
+                             to follow the remote default. It must exist on the selected remote, or as a local branch when the
+                             repository has no remote. Use --base for a run's override.
   --folder                   Register the directory (for project add, its --path), with or without git, as a folder project
   --input <name>=<value>     Supply a declared workflow input; for 'trigger fire': set one event input as text; repeat per input
   --input-file <name>=<path> Supply a declared workflow input from a file's contents; repeat per input
@@ -970,8 +984,7 @@ Options:
   --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
   --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
-  --as <name>                For 'workflow answer': the name the answerer declares for itself,
-                             recorded with an attention wait's answer as said (never checked)
+  --as <name>                The name the operator acting declares for itself, recorded as said (never checked)
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)

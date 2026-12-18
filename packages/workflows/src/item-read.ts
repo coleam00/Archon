@@ -77,7 +77,12 @@ import {
 import { readCompletedRunResult, resultCommitOf } from './run-result';
 import { getTerminalRecord } from './terminal-record';
 import { changeSizeSchema } from './schemas/change-size';
-import { readItemStopped, triggerFileReportSchema } from './schemas/run-metadata';
+import {
+  readItemStopped,
+  stoppedLimitSchema,
+  storedStoppedRefusalSchema,
+  triggerFileReportSchema,
+} from './schemas/run-metadata';
 import { readChangeSize } from './change-size';
 import { runFields, runFieldsSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
@@ -159,6 +164,19 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * (`item_stopped.handOffIncomplete`), kept here after a later step hides its stop.
    */
   handOffIncomplete: z.array(triggerFileReportSchema).optional(),
+  /**
+   * The starts the run's end caused that its stop (`item_stopped`) records as refused: at its
+   * start limit (`limit`) or before launch (`refused`). A record, not a standing: it stays while
+   * an open ask or wait holds the stop back and after a later step moves the item on (a grant
+   * leaves `limit` set). Whether a refusal still stops the item is the attention queue's
+   * `stopped` item. Absent when the stop records neither.
+   */
+  stopRecord: z
+    .object({
+      limit: stoppedLimitSchema.optional(),
+      refused: z.array(storedStoppedRefusalSchema).optional(),
+    })
+    .optional(),
 });
 export type WindowItemRun = z.infer<typeof windowItemRunSchema>;
 
@@ -398,14 +416,17 @@ async function itemRun(
     // One run's unreadable record must not fail the whole item read; that run's own start
     // refuses on it (`readPrHead`).
     prHead: prHeadRunMetadataSchema.safeParse(run.metadata?.[PR_HEAD_METADATA_KEY]).data ?? null,
-    ...handOffIncompleteOf(run),
+    ...stopRecordOf(run),
   };
 }
 
-/** The incomplete hand-off a run recorded on its stop, when it recorded one. */
-function handOffIncompleteOf(run: WorkflowRun): Pick<WindowItemRun, 'handOffIncomplete'> {
-  const recorded = readItemStopped(run.metadata)?.handOffIncomplete;
-  return recorded === undefined ? {} : { handOffIncomplete: recorded };
+/** What the run's stop recorded about the starts its end caused; empty when it recorded none. */
+function stopRecordOf(run: WorkflowRun): Pick<WindowItemRun, 'stopRecord' | 'handOffIncomplete'> {
+  const { limit, refused, handOffIncomplete } = readItemStopped(run.metadata) ?? {};
+  return {
+    ...(limit || refused ? { stopRecord: { limit, refused } } : {}),
+    ...(handOffIncomplete ? { handOffIncomplete } : {}),
+  };
 }
 
 function readLink(itemId: string, link: ItemLink): ItemReadLink {

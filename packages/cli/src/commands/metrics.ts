@@ -41,7 +41,7 @@ export interface MetricsCommandOptions {
   byModel?: string;
   /** Split each metric by the value its records carry for this dimension key. */
   byDimension?: string;
-  /** A codebase id, name or project key, resolved as `workflow attention --project` does. */
+  /** A project id, project name or project key, resolved as `workflow attention --project` does. */
   project?: string;
   json?: boolean;
 }

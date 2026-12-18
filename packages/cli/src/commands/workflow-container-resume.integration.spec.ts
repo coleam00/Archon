@@ -320,7 +320,8 @@ test('a stale candidate never restarts or tears down another execution', async (
   await fixture(async f => {
     const candidate = await f.paused();
     const admitted = await f.store.resumeWorkflowRun(candidate.id);
-    await f.command(candidate);
+    // A first attempt reports the lost claim, so the resume's launcher hears it.
+    await expect(f.command(candidate)).rejects.toThrow('already continuing in another process');
     expect(f.resume).not.toHaveBeenCalled();
     expect(f.destroy).not.toHaveBeenCalled();
     expect(f.suspend).not.toHaveBeenCalled();
@@ -331,14 +332,14 @@ test('a stale candidate never restarts or tears down another execution', async (
   });
 });
 
-test('a live-owner collision stops untouched and permits ordinary retry', async () => {
+test('a live-owner collision fails untouched and permits ordinary retry', async () => {
   await fixture(async f => {
     const candidate = await f.paused();
     const owner = await startRunLiveOwner(candidate.id);
     try {
       const result = await captureCommand({}, () => f.command(candidate));
-      expect(result.status).toBe(0);
-      expect(result.output).toContain('already continuing in another process');
+      expect(result.status).not.toBe(0);
+      expect(result.output).toContain(`Run ${candidate.id} was not continued`);
       const untouched = await f.store.getWorkflowRun(candidate.id);
       expect(untouched?.status).toBe('paused');
       expect(untouched?.metadata).toEqual(candidate.metadata);
@@ -371,7 +372,8 @@ test.each([undefined, 'approved', 'rejected'] as const)(
             }
       );
       expect(f.resume).toHaveBeenCalledTimes(1);
-      expect(f.auth).toHaveBeenLastCalledWith(f.host.deps, expect.anything(), {
+      // The engine passes its own run-scoped deps (`withContainerRelease`), not the host's.
+      expect(f.auth).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), {
         cwd: f.cwd,
         execContext: { kind: 'container', containerId: 'restarted' },
       });
@@ -414,13 +416,19 @@ test.each(['apply', 'discard'] as const)(
       expect(f.discard).not.toHaveBeenCalled();
       expect(f.destroy).not.toHaveBeenCalled();
 
+      // The e2e smoke's leak check reads Docker as soon as `workflow wait` sees the run
+      // ended, so the container must go before the completed status is written.
+      const statusAtDestroy: (string | undefined)[] = [];
+      f.destroy.mockImplementation(async () => {
+        statusAtDestroy.push((await host.deps.store.getWorkflowRun(run.id))?.status);
+      });
       await continueResumedRun(host, run.id);
       const done = await host.deps.store.getWorkflowRun(run.id);
       expect(done?.status).toBe('completed');
       expect(done?.metadata.writeback_outcome).toBe(decision === 'apply' ? 'applied' : 'discarded');
       expect(f.apply).toHaveBeenCalledTimes(decision === 'apply' ? 1 : 0);
       expect(f.discard).toHaveBeenCalledTimes(decision === 'discard' ? 1 : 0);
-      expect(f.destroy).toHaveBeenCalledTimes(1);
+      expect(statusAtDestroy).toEqual(['running']);
     });
   }
 );
@@ -860,6 +868,7 @@ test.each(['execContext', 'container', 'both'] as const)(
           finalize: async () => ({ requiresApproval: false }),
           applyChanges: f.apply,
           discardChanges: f.discard,
+          destroy: f.destroy,
         },
       };
       const callerApply = mock(async () => ({

@@ -547,14 +547,14 @@ So a workflow, command, script, pack setting default or model alias that lands o
 
 The launch checkout is the directory the run is started from:
 
-- **`archon workflow run` and `POST /api/run/start`:** the project's registered checkout, whatever directory the command runs in. The definitions are read when the start is prepared, before admission.
+- **`archon workflow run`, `POST /api/run/start`, and chat's `/workflow` and the assistant's `invoke_workflow`:** the project's registered checkout, whatever directory the command runs in and whatever worktree the conversation is bound to. The definitions are read when the start is prepared, before admission.
 - **Queued resource starts** (triggers and forge sources): the launch path recorded on the binding. The definitions are read when the start is prepared, before admission. A start that waits in the queue runs on the base commit it was prepared on.
-- **Chat and background dispatch** do not follow this rule yet: they read the project's registered checkout path as it is, even when the conversation already sits in a worktree from an earlier run, and record no `definitions`.
 
 A start is refused, naming the files or the ref, when:
 
 - a file is uncommitted in the checkout and also changed on the base branch since the checkout's merge base with it. You own that conflict: bring the checkout up to date with the base branch and reapply the change, or discard it. Committing it does not help, because only uncommitted files are laid on the base. A local file identical to the base's is not a conflict, and neither are two different files in one directory.
 - the checkout has no commit, or shares no history with the base branch.
+- the workflow is not at the base branch and not uncommitted in the checkout, such as one committed only on the checkout's own branch. The workflow list (`archon workflow list`, chat's `/workflow list`) reads the checkout as it is, so it still lists such a workflow; the refusal says where the start looked.
 - the base branch cannot be fetched or read. There is no fallback to the checkout as it is.
 - the run's `.archon/config.yaml`, after the layers are laid, is invalid. The base branch's copy is not validated on its own, so an uncommitted fix to an invalid committed config applies. The registered checkout's copy must still load, because the `worktree.*` settings are read from it.
 
@@ -776,9 +776,12 @@ run output; use the project working directory for changes that should pass throu
 overlay diff and write-back wait.
 
 On rootful Linux daemons, artifact files are initially owned by the container's root user.
-Archon attempts to restore host ownership when suspending or destroying the container.
-This is best-effort: failures are logged as `isolation.container_artifacts_chown_failed`
-and do not stop suspension or destruction. Older resumed runs whose metadata predates the
+When suspending or destroying the container, Archon asks the daemon who its writes land as
+and restores host ownership when that is not the host user. Docker Desktop and rootless
+daemons already write as the host user and get no `chown`. This is best-effort: a failed
+probe is logged as `isolation.container_artifacts_owner_probe_failed` and skips the
+hand-back, a failed `chown` is logged as `isolation.container_artifacts_chown_failed`, and
+neither stops suspension or destruction. Older resumed runs whose metadata predates the
 artifacts bind retain container-local artifact output;
 Archon logs `isolation.container_resume_without_artifacts_mount` when recreating them.
 
@@ -867,8 +870,7 @@ A Better Auth session resolves to the **canonical** `remote_agent_users` row via
 | Variable | Description | Default |
 | --- | --- | --- |
 | `BETTER_AUTH_SECRET` | Session signing secret, **≥32 chars** (`openssl rand -base64 32`). Its presence (with `DATABASE_URL`) is what enables web login. Boot fails fast if set but too short. | -- |
-| `BETTER_AUTH_URL` | Public base URL. Omit for same-origin deploys (inferred from the request); set only behind a fixed-origin reverse proxy. | inferred |
-| `BETTER_AUTH_TRUSTED_ORIGINS` | Comma-separated extra origins allowed for CSRF/cross-origin (beyond same-origin). | -- |
+| `BETTER_AUTH_TRUSTED_ORIGINS` | Comma-separated extra origins allowed for CSRF/cross-origin (beyond same-origin). The origin of `ARCHON_PUBLIC_URL` is trusted without being listed here. | -- |
 | `ARCHON_AUTH_ALLOWED_EMAILS` | Comma-separated invite allowlist for signup (case-insensitive). Set this to invite teammates. | -- |
 | `ARCHON_AUTH_OPEN_SIGNUP` | `true` allows open public signup when no allowlist is set. Default (unset) + no allowlist = signup **disabled** (login only). | `false` |
 | `ARCHON_WEB_AUTH_REQUIRED` | When web auth is enabled, gate every `/api/*` and `/mcp` request server-side (401 without a session/identity), except `/api/auth/*` and `/api/health*`. An [operator token](/reference/api/#operator-tokens) passes only on the operator operations, the attention queue and `/mcp`. `false` keeps login-UI-only. | on (when enabled) |
@@ -888,7 +890,7 @@ Signup uses email + password (no email verification by default). **Signup postur
 | `WEB_UI_ORIGIN` | CORS origin for API routes (restrict when exposing publicly) | `*` (allow all) |
 | `WEB_UI_DEV` | When set, skip serving static frontend (Vite dev server used instead) | -- |
 | `ARCHON_BASE_PATH` | Path prefix the UI is published under by a reverse proxy that strips it before forwarding, e.g. `/tools/archon`. See [Serving under a path prefix](/deployment/reverse-proxy/#serving-under-a-path-prefix) | -- (served at the root) |
-| `ARCHON_PUBLIC_URL` | The console's public URL, including any `ARCHON_BASE_PATH` prefix, e.g. `https://archon.example.com/tools/archon`. When set, a workflow's start notice and its result in chat link the run at `<url>/console/r/<run-id>`. Unset, the start notice says there is no console link and how to add one. A value that is not an http(s) URL fails the start | -- (no link) |
+| `ARCHON_PUBLIC_URL` | The install's public base URL, including any `ARCHON_BASE_PATH` prefix, e.g. `https://archon.example.com/tools/archon`. It must be `https` (`http` only on a loopback host such as `localhost`) and carry no username, password, query or fragment; an invalid value stops `archon serve`. It is the address of `/mcp` for hosted AI clients, web login trusts its origin, an `https` value makes web login's session cookie `Secure` (login over plain http then works on `localhost` but not by LAN address), and OAuth and Events take theirs from it when they land. A workflow's start notice and its result in chat link the run at `<url>/console/r/<run-id>`; unset, the start notice says there is no console link and how to add one. See [Public URL for hosted AI clients](/deployment/public-url/) | -- (no public URL) |
 
 ### Worktree Management
 
@@ -904,7 +906,7 @@ Signup uses email + password (no email verification by default). **Signup postur
 | --- | --- | --- |
 | `ARCHON_DATA` | Host path for Archon data (workspaces, worktrees, artifacts). Compose-only — read by `docker-compose.yml` to choose the bind-mount source for `/.archon`; not read by Archon source code. | Docker-managed volume |
 | `ARCHON_USER_HOME` | Host path for `/home/appuser` (Claude/Codex/Pi config, `~/.gitconfig`, shell history). Compose-only — read by `docker-compose.yml` to choose the bind-mount source for `/home/appuser`; not read by Archon source code. Persisted by default to a Docker-managed volume so user state survives rebuilds. | Docker-managed volume |
-| `DOMAIN` | Public domain for Caddy reverse proxy (TLS auto-provisioned) | -- |
+| `DOMAIN` | Public domain for Caddy reverse proxy (TLS auto-provisioned). `docker-compose.yml` derives `ARCHON_PUBLIC_URL=https://<DOMAIN>` from it; an explicit `ARCHON_PUBLIC_URL` wins. | -- |
 | `CADDY_BASIC_AUTH` | Caddy basicauth directive to protect Web UI and API | Disabled |
 | `AUTH_USERNAME` | Username for form-based auth (Caddy forward_auth) | -- |
 | `AUTH_PASSWORD_HASH` | Bcrypt hash for form-based auth password (escape `$` as `$$` in Compose) | -- |
@@ -940,7 +942,7 @@ Archon loads its own environment files, separate from the target repository's ap
 **Load order at boot** (every entry point — CLI and server):
 
 1. **Source checkout only:** refuse to start when any file whose name starts with `.env` (`.env`, `.env.local`, `.envrc`, ...) at the root of the Archon checkout the code runs from names `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `PATH` or one of the GitHub App keys [listed below](#env-file-locations), whatever the CWD, naming each file and key. These keys come only from the install env: move them to `ARCHON_HOME/.env` (`~/.archon/.env` by default) or export them, and an export is used as is. Nothing is deleted from the process. A Docker Compose `.env` at the checkout root that holds App keys therefore stops the source CLI and server from the same checkout. Compiled binaries have no checkout and skip this step; Docker images carry only `.env.example`.
-2. Strip every key named in `<cwd>/.env`, `.env.local`, `.env.development`, `.env.production`, including shell or direnv values with those names (prevents target-repo env from leaking into Archon).
+2. Strip every key named in `<cwd>/.env`, `.env.local`, `.env.development`, `.env.production`, including shell or direnv values with those names (prevents target-repo env from leaking into Archon). The install-only keys listed in step 1 are the exception: Archon never takes their value from these files and never removes them from its own process, so an `ARCHON_HOME` or GitHub App key you export keeps choosing the install even when the target repo's `.env` names it. The `archon` command (its source shebang runs `bun --no-env-file`), `archon serve` and the compiled binary never let Bun load these files. A source entry started with plain `bun` from a directory whose env files name an install-only key refuses to start, naming the files and keys: Bun has already loaded them, so Archon cannot tell your export from the repo's value. Start it with `bun --no-env-file`. When CWD is the Archon home itself, as for the jobs `archon home backup-schedule` and the other OS schedules install, its `.env` is the install env and is neither stripped nor refused, unless it names a key that decides the home (`ARCHON_HOME`, `HOME`, ...).
 3. **Source-checkout server only:** load `<archon-checkout>/.env` without `override`, so values still in the process environment win. This path is resolved from the server source location, independently of CWD. When CWD is the Archon checkout, this deliberately reloads its root `.env` after stripping. The CLI and compiled server skip this step. Step 1 has already refused this file if it names an install-only key.
 4. Load `~/.archon/.env` with `override: true` (archon config wins over shell-inherited vars and source-checkout values).
 5. Load `<cwd>/.archon/.env` with `override: true` (repo scope wins over user scope, except for the keys it cannot set; see below).
@@ -949,13 +951,13 @@ The CLI makes exceptions to this order: selected chat scope is read from the exp
 
 A repository's `<cwd>/.archon/.env` cannot set `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `PATH` or the GitHub App keys (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_INSTALLATION_ID`), even to an empty value. If it does, Archon refuses to start and names the file and the key. The first seven decide which Archon home and which executables Archon uses, so a repository could otherwise choose which plugins run. The App keys are the install's GitHub identity, which CLI runs and server runs share. Set them in your shell, your scheduler or `~/.archon/.env` instead.
 
-**Seeing what the guard strips.** Commands print nothing about the target repo's `.env` keys they strip. Run `archon doctor` in the repository to see them:
+**Seeing what the guard strips.** Commands print nothing about the target repo's `.env` keys they strip. Run `archon doctor` in the repository to see them, and the install-only keys those files name, which Archon leaves to the install env:
 
 ```
-✓ Target repo .env: 2 keys from /path/to/target-repo/.env, /path/to/target-repo/.env.local are kept out of runs, so the target repo's secrets cannot reach Archon's processes: API_URL, OPENAI_API_KEY
+✓ Target repo .env: 2 keys from /path/to/target-repo/.env, /path/to/target-repo/.env.local are kept out of runs, so the target repo's secrets cannot reach Archon's processes: API_URL, OPENAI_API_KEY. ARCHON_HOME named in /path/to/target-repo/.env, /path/to/target-repo/.env.local only the install env sets; Archon never loads the repo's value
 ```
 
-Every command that loads its env also logs an `env.cwd_keys_stripped` record at debug level with the same files and key names, when those files name a key. A command whose env loading fails (an Archon env file that cannot be read, or a refused key in `.archon/.env`) exits before the record is written. It is written while Archon loads its env files, before command options apply, so only `LOG_LEVEL=debug` or a more verbose level such as `trace` (in the shell or an Archon env file) shows it: `--verbose` does not, and `--quiet` or `--json` do not hide it. The CLI writes it to stderr; a server writes it with its own logs. Neither the doctor line nor the record ever contains a value.
+Every command that loads its env also logs an `env.cwd_keys_stripped` record at debug level with the same files, the stripped key names (`keys`) and the install-only key names (`installKeys`), when those files name a key. A command whose env loading fails (an Archon env file that cannot be read, or a refused key in `.archon/.env`) exits before the record is written. It is written while Archon loads its env files, before command options apply, so only `LOG_LEVEL=debug` or a more verbose level such as `trace` (in the shell or an Archon env file) shows it: `--verbose` does not, and `--quiet` or `--json` do not hide it. The CLI writes it to stderr; a server writes it with its own logs. Neither the doctor line nor the record ever contains a value.
 
 The `[archon] loaded N keys from …` lines are suppressed by default (they would otherwise interleave with `archon setup`/`archon doctor` checklist output). To enable them, set `ARCHON_VERBOSE_BOOT=1` or `LOG_LEVEL=debug` before running:
 
@@ -968,7 +970,7 @@ The `[archon] loaded N keys from …` lines are suppressed by default (they woul
 
 - **`~/.archon/.env`** — user-wide defaults (your personal `SLACK_WEBHOOK`, `DATABASE_URL`, etc.). Applies to every project.
 - **`<cwd>/.archon/.env`** — per-project overrides. Different webhook per repo, different DB per environment, etc. It cannot set `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `PATH` or the GitHub App keys: `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_SLUG` and `GITHUB_APP_INSTALLATION_ID`. Archon reads no other `GITHUB_APP_*` name, so it refuses no other.
-- **Target repo `<cwd>/.env`** — **your app's** env file. Archon strips its keys at boot and does not load its values.
+- **Target repo `<cwd>/.env`** — **your app's** env file. Archon strips its keys at boot, except the install-only keys, and does not load its values.
 - **`<archon-checkout>/.env`** — configuration for a server running from Archon source, as described in the [developer guide](https://github.com/coleam00/Archon/blob/dev/CONTRIBUTING.md#getting-started). This is Archon's own checkout, not a separate target repository. Its root `.env` loads even when the server starts with another CWD; when the checkout itself is CWD, its root `.env` is the exception to the target-repo rule above.
 
 ```bash

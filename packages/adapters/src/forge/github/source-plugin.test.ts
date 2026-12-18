@@ -1964,6 +1964,7 @@ describe('GitHub source plugin label bindings, observed through the engine', () 
                 ...found.receipt,
                 itemKey: null,
                 retries: null,
+                firedSource: null,
                 outcome: found.outcome,
                 reason: null,
                 bindings: [],

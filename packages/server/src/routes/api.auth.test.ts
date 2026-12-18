@@ -1,4 +1,5 @@
 import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { Hono, type Context } from 'hono';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, User } from '@archon/core';
@@ -49,6 +50,9 @@ mock.module('../auth', () => ({
   getSignupMode: () => signupMode,
   isApiGateEnabled: () => apiGateEnabled,
   installHasDistinctUsers: () => distinctUsers,
+  // OAuth discovery has its own suite (auth/mcp-oauth.conformance.test.ts).
+  getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
+  verifyMcpAccessToken: async () => null,
 }));
 
 // --- Identity resolution ---
@@ -73,6 +77,12 @@ mock.module('@archon/core/db/operator-tokens', () => ({
   listOperatorTokens: mock(async () => []),
   revokeOperatorToken: mock(async () => false),
   operatorTokenName: async (token: string) => operatorTokens.get(token) ?? null,
+  TURN_CREDENTIAL_PREFIX: 'archon_turn_',
+  mintTurnCredential: mock(async () => {
+    throw new Error('not used here');
+  }),
+  turnCredentialActor: mock(async () => null),
+  revokeTurnCredential: mock(async () => undefined),
 }));
 
 mock.module('@archon/core/db/users', () => ({
@@ -103,7 +113,7 @@ mock.module('@archon/core', () => ({
   generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   isPerUserGitHubEnabled: () => false,
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   createLogger: () => mockLogger,
 }));
 
@@ -117,8 +127,8 @@ mock.module('@archon/paths', () => ({
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
-  getArchonHome: () => '/tmp/.archon',
+  getArchonWorkspacesPath,
+  getArchonHome,
 }));
 
 mockAllWorkflowModules();
@@ -132,7 +142,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   listConversations: mockListConversations,
   findConversationByPlatformId: mock(async () => null),
@@ -548,7 +557,9 @@ describe('per-request auth helpers', () => {
       const c = await request();
       expect(await resolveAuthContext(c)).toBeUndefined();
       expect(await resolveWebUserId(c)).toBeUndefined();
-      expect(await resolveRunActor(c)).toEqual({ kind: enabled ? 'unidentified' : 'operator' });
+      expect(await resolveRunActor(c)).toEqual(
+        enabled ? { kind: 'unidentified' } : { kind: 'operator' }
+      );
       const result = await requireWebUser(c, 'Login to manage keys');
       expect(result).toHaveProperty('error');
       if (!('error' in result)) throw new Error('Expected authentication refusal');

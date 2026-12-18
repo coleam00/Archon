@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import {
   liveUsageLimits,
+  nextUsageLimitReset,
   NO_STORED_CREDENTIALS,
   releasedUsageLimitRuns,
   usageLimitHolder,
@@ -215,4 +216,24 @@ test('a start is held by a limit on a provider it records whose credential its p
       launch(['claude'])
     )
   ).toBeUndefined();
+});
+
+test("the next usage-limit reset is the earliest held wait's, past resets and other runs aside", () => {
+  const attention = {
+    ...limited('asking', '2026-12-08T12:01:00.000Z'),
+    metadata: { wait: { ...limited('asking', '').metadata.wait, kind: 'attention' } },
+  };
+  expect(
+    nextUsageLimitReset(
+      [
+        limited('later', '2026-12-08T14:00:00.000Z'),
+        limited('sooner', '2026-12-08T13:00:00.000Z'),
+        limited('past', '2026-12-08T11:30:00.000Z'),
+        limited('running', '2026-12-08T12:05:00.000Z', 'running'),
+        attention,
+      ],
+      now
+    )
+  ).toBe(Date.parse('2026-12-08T13:00:00.000Z'));
+  expect(nextUsageLimitReset([limited('past', '2026-12-08T11:30:00.000Z')], now)).toBeUndefined();
 });

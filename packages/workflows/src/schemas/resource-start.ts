@@ -13,8 +13,8 @@ import { itemLinkKindSchema } from './item-link';
 import { queuedItemRoleSchema } from './item-role';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
 import { startOverridesField } from './start-overrides';
-import { handoffRefusalSchema } from './run-metadata';
-import { sourceRefusalRouteSchema } from './binding-refusal';
+import { bindingSourceSchema, handoffRefusalSchema } from './run-metadata';
+import { sourceRefusalRouteSchema } from './refusal-route';
 import { attentionOptionSchema } from './wait-node';
 import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
@@ -286,6 +286,11 @@ export const sourceReceiptInputSchema = z
     priority: z.literal(true).optional(),
     /** The refused receipt this one retries (`archon trigger retry`). */
     retries: z.string().uuid().optional(),
+    /**
+     * The file `archon trigger fire --binding` fired, and its fix. A fire's receipt has one
+     * binding, so a refusal of it names this file whichever process drains it.
+     */
+    firedSource: bindingSourceSchema.optional(),
   })
   .strict();
 export type SourceReceiptInput = z.infer<typeof sourceReceiptInputSchema>;
@@ -436,10 +441,10 @@ export const resourceStartBindingIntentSchema = z
      */
     checkoutFrom: checkoutHandoffSchema.optional(),
     /**
-     * The pull request a source plugin's `checkout: pr-head` binding starts on, from its
-     * event. Preparation reads the head through the forge's `pr.head` and records it as the
-     * run's `pr_head`; a forge that cannot answer refuses the start. Operator configs omit
-     * this field, and the SQL store keeps it out of the `intent` column (`checkout_pr`).
+     * The pull request a `checkout: pr-head` binding's event, or a `runStart`'s `pullRequest`,
+     * names. Preparation reads the head through the forge's `pr.head` and records it as the
+     * run's `pr_head`; a forge that cannot answer refuses the start. Binding files omit this
+     * field, and the SQL store keeps it out of the `intent` column (`checkout_pr`).
      */
     checkoutPr: checkoutPrSchema.optional(),
     /**

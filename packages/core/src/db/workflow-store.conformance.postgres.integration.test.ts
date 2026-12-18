@@ -32,6 +32,8 @@ import {
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
 import { describeSqlItemAskConformance } from './item-asks.conformance';
 import { describeSqlAttentionClaimConformance } from './attention-claims.conformance';
+import { describeSqlAttentionObserverConformance } from './attention-observers.conformance';
+import { describeSqlAttentionSequenceConformance } from './attention-sequence.conformance';
 import {
   describeSqlRunEventRetentionConformance,
   replyChunk,
@@ -42,6 +44,7 @@ import {
   incompleteHandOff,
 } from './item-stops.conformance';
 import { describeSqlItemStopHandOffConformance } from './item-stop-handoff.conformance';
+import { describeSqlRefusedRestartStopConformance } from './refused-restart-stops.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
@@ -55,6 +58,7 @@ import {
   describeSqlItemEndConformance,
 } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
+import { describeRefusalStandingConformance } from './refused-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
 import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
 import { describeEngineResumeCheckoutConformance } from '../workflows/engine-resume-checkout.conformance';
@@ -401,9 +405,11 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       interception.mockRestore();
       interception = undefined;
       let ended = false;
-      unlink = store.withdrawItemLink({ linkId, via: 'cli', by: null, fromRun: null }).then(() => {
-        ended = true;
-      });
+      unlink = store
+        .withdrawItemLink({ linkId, via: 'cli', by: null, byProof: null, fromRun: null })
+        .then(() => {
+          ended = true;
+        });
       let waiting = false;
       for (let attempt = 0; attempt < 200 && !waiting && !ended; attempt++) {
         const result = await db.query<{ waiting: boolean }>(
@@ -434,9 +440,12 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   });
   describeSqlItemAskConformance(makeHarness);
   describeSqlAttentionClaimConformance(makeHarness);
+  describeSqlAttentionObserverConformance(makeHarness);
+  describeSqlAttentionSequenceConformance(makeHarness);
   describeSqlItemWaitConformance(makeHarness);
   describeSqlItemStopConformance(makeHarness);
   describeSqlItemStopHandOffConformance(makeHarness);
+  describeSqlRefusedRestartStopConformance(makeHarness);
   describeSqlDerivedItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
@@ -447,6 +456,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlRunEventRetentionConformance(makeHarness);
   describeSqlUsageHistoryConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
+  describeRefusalStandingConformance(makeHarness);
   test('a hand start release counts from its commit: a poll during it reads the last commit', async () => {
     const harness = await makeHarness();
     const other = new Pool({ connectionString: harness.url, max: 1 });

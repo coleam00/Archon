@@ -4,6 +4,7 @@
  * the same home names the same job. `pack bindings --apply` installs and removes timers
  * through `installTimer` and `unscheduleJob` here too.
  */
+import { shellWord } from '@archon/workflows/shell-word';
 import { createHash } from 'node:crypto';
 import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
@@ -18,7 +19,6 @@ import {
   removeNativeSchedule,
   replaceNativeSchedule,
   scheduleId,
-  shellQuote,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
   type NativeScheduleTarget,
@@ -85,7 +85,7 @@ export async function scheduleTimer(request: ScheduleRequest): Promise<void> {
 function timerSchedule({ config, configPath }: TimerRequest): NativeScheduleConfig {
   if (!config.schedule)
     throw new Error(
-      `Binding '${config.binding.bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --binding ${shellQuote(configPath)}`
+      `Binding '${config.binding.bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --binding ${shellWord(configPath)}`
     );
   const target = timerTarget(config);
   return {
@@ -97,8 +97,8 @@ function timerSchedule({ config, configPath }: TimerRequest): NativeScheduleConf
     schedule: config.schedule,
     output: 'log',
     keyed: false,
-    removeCommand: `archon trigger schedule remove --config ${shellQuote(configPath)}`,
-    installCommand: `archon trigger schedule install --config ${shellQuote(configPath)}`,
+    removeCommand: `archon trigger schedule remove --config ${shellWord(configPath)}`,
+    installCommand: `archon trigger schedule install --config ${shellWord(configPath)}`,
   };
 }
 

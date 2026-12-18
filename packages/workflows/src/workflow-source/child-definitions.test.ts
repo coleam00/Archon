@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -114,6 +116,46 @@ describe("a base-definitions child's definitions", () => {
 
     expect(files.get('.archon/workflows/slot.yaml')).toBe('ORIGINAL\n');
   });
+
+  // A published capture is read-only (`store.ts`), and a copy of it keeps the modes. Root
+  // ignores them, so the case only exists for another user.
+  test.skipIf(process.getuid?.() === 0)(
+    'compose from a sealed parent capture, writing the changed file and removing the copy',
+    async () => {
+      const { checkout, parentProject, commit } = fixture();
+      write(parentProject, '.archon/workflows/slot.yaml', 'DIRTY\n');
+      chmodSync(join(parentProject, '.archon/workflows/slot.yaml'), 0o444);
+      for (const dir of ['.archon/workflows', '.archon', ''])
+        chmodSync(join(parentProject, dir), 0o555);
+      const parent = {
+        ...definitions(checkout, commit),
+        run_files: {
+          checkout,
+          since: commit,
+          files: [{ path: '.archon/workflows/slot.yaml', change: 'modified' as const }],
+        },
+      };
+
+      let composedRoot = '';
+      const files = await withChildDefinitions(
+        {
+          parentProject,
+          definitions: parent,
+          checkout,
+          since: commit,
+          commandFolder: undefined,
+          loadConfig: noConfig,
+        },
+        async composed => {
+          composedRoot = composed.root;
+          return readFileSync(join(composed.root, '.archon/workflows/slot.yaml'), 'utf8');
+        }
+      );
+
+      expect(files).toBe('ORIGINAL\n');
+      expect(existsSync(composedRoot)).toBe(false);
+    }
+  );
 
   test("take the whole command folder the checkout's config now selects", async () => {
     const { checkout, parentProject, commit } = fixture();

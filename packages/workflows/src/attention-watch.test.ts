@@ -1976,7 +1976,7 @@ test('an item no run holds is listed, read by its ref, streamed and resolved, wi
   const paused = await pausedAtAsk(store);
   const project = { key: '_cwd/alpha', codebaseId: null, name: 'alpha' };
   const ask: AttentionQueueItemWithoutRun = {
-    kind: 'attention',
+    kind: 'ask',
     ref: 'ask:1',
     priority: false,
     project,
@@ -2043,7 +2043,7 @@ test('an open ask whose row turns unreadable stays open, with one degraded line'
   const store = await makeStore();
   const project = { key: '_cwd/alpha', codebaseId: null, name: 'alpha' };
   const ask: AttentionQueueItemWithoutRun = {
-    kind: 'attention',
+    kind: 'ask',
     ref: 'ask:1',
     priority: false,
     project,
@@ -2085,7 +2085,6 @@ describe('items runs stopped', () => {
     pausedAt: '2026-11-13T00:00:00.000Z',
     stoppedIn: { runId, workflow: 'wf', outcome: null },
     summary: null,
-    checkout: null,
   });
   /**
    * A source that narrows its stops to a scope the way the queue does: the stops of the shown
@@ -2165,6 +2164,59 @@ describe('items runs stopped', () => {
       source.stops = [stop('r2')];
       await stream.next(about('stopped:r1', 'resolved'));
       expect(source.scopes.slice(1).every(scope => scope !== undefined)).toBe(true);
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('with an attention signal, a tick reads what commits no event only after a move', async () => {
+    const store = await makeStore();
+    let move: () => void = () => undefined;
+    store.subscribeAttention = async onMove => {
+      move = onMove;
+      return async () => undefined;
+    };
+    const source = stoppedSource();
+    source.stops = [stop('r1')];
+    const stream = await watch(store, {}, source.host);
+    try {
+      // The snapshot and the first tick read; later quiet ticks do not, however long the
+      // clock runs on between them.
+      await ticks(source.scopes, 1);
+      await Bun.sleep(50);
+      setSystemTime(new Date(Date.now() + 10_000));
+      try {
+        await Bun.sleep(50);
+      } finally {
+        setSystemTime();
+      }
+      expect(source.scopes).toHaveLength(2);
+      source.stops = [];
+      const movedAt = Date.now();
+      move();
+      await stream.next(about('stopped:r1', 'resolved'));
+      // The move read it at once.
+      expect(Date.now() - movedAt).toBeLessThan(500);
+      expect(source.scopes).toHaveLength(3);
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('with an attention signal, a tick that delivers events reads their runs without a move', async () => {
+    // The move an event's commit rings can be consumed by a read that ran before the event
+    // committed; the page that delivers it must still read its run.
+    const store = await makeStore();
+    store.subscribeAttention = async () => async () => undefined;
+    const source = stoppedSource();
+    const stream = await watch(store, {}, source.host);
+    try {
+      await ticks(source.scopes, 1);
+      const runId = await running(store);
+      source.stops = [stop(runId)];
+      await event(store, runId);
+      await stream.next(about(`stopped:${runId}`, 'attention'));
+      expect(source.scopes).toContainEqual({ shown: [], changed: [runId] });
     } finally {
       await stream.close();
     }

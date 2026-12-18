@@ -26,6 +26,7 @@ import {
   type IResourceStartStore,
   type ResourceStartRequestInspection,
   type QueuedResourceStartInspection,
+  type OffHostQueuedStart,
   type UsageLimitedStart,
 } from '../resource-start-store';
 import { commit, readJson, readSnapshot, recoverBeforeRead } from './commit';
@@ -39,6 +40,7 @@ import {
   type AdmissionQuery,
   type AdmissionWrite,
 } from './admission-receipts';
+import { createHostDrainOperations } from './host-drains';
 
 const log = createLogger('file-store.admission');
 
@@ -200,6 +202,11 @@ export function createFileAdmissionStore(
     listPreparingStarts: async () => [],
     // The file store keeps no items, so no refused start is any item's step.
     listRefusedStarts: async () => [],
+    refusedStartStanding: async () => null,
+    // Nor start limits, so no start is refused at one for an operator to grant past.
+    acceptGrantedRetry: async () => {
+      throw new FileStoreUnsupportedError('start grant');
+    },
     // The file store keeps no run limit: `assertFileStoreConfiguration` refuses the key.
     getRunLimit: async () => null,
     // Each resource drains on its own here, so each is decided as its drain decides it
@@ -301,6 +308,32 @@ export function createFileAdmissionStore(
       }),
     // Every request document is parsed when it is read, so none sits unreadable in a queue.
     listUnreadableQueuedStarts: async () => [],
+    // The file store records no time a request was queued; its position orders the queue.
+    listQueuedStartsOffHosts: hostIds =>
+      query(async () => {
+        const off: (OffHostQueuedStart & { position: number })[] = [];
+        for (const path of await documentPaths(root, 'requests')) {
+          const row = await queueCandidate(path, requestSchema);
+          // An unreadable request is reported by the reads that list it, not here.
+          if (!('data' in row) || row.data.status !== 'queued') continue;
+          const { id, resource, hostId, blocker, position } = row.data;
+          if (hostIds.includes(hostId)) continue;
+          const blockerRunId = blocker?.kind === 'run' ? blocker.id : null;
+          off.push({
+            requestId: id,
+            resource,
+            hostId,
+            itemId: null,
+            queuedAt: null,
+            blockerRunId,
+            position,
+          });
+        }
+        return off
+          .sort((a, b) => a.position - b.position)
+          .map(({ position: _position, ...start }) => start);
+      }),
     ...createReceiptOperations(root, write, query),
+    ...createHostDrainOperations(root, write, query),
   };
 }

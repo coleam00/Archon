@@ -16,7 +16,7 @@ import {
   worktreeExists,
 } from '@archon/git';
 import type { RepoPath } from '@archon/git';
-import { readCheckoutHolders } from '../../db/isolation-env-users';
+import { isConversationCheckout, readCheckoutHolders } from '../../db/isolation-env-users';
 import { loadRepoConfig } from '../../config/config-loader';
 import { retainsWorkspace } from '../../platforms/registry';
 import type { FailedRunReleaseReason, ReleasedFailedRun } from './reports';
@@ -163,7 +163,7 @@ export type RemoteTipsReader = (repo: RepoPath) => Promise<string[]>;
  * does. Network: never call in a claim.
  */
 export async function listRemoteTips(repo: RepoPath): Promise<string[]> {
-  const remote = await readTipsRemote(repo);
+  const remote = await readCleanupRemote(repo);
   return remote ? listAdvertisedTips(repo, remote) : [];
 }
 
@@ -189,7 +189,7 @@ export function sweepRemoteTips(): RemoteTipsReader {
 }
 
 async function fetchAndListTips(repo: RepoPath): Promise<string[]> {
-  const remote = await readTipsRemote(repo);
+  const remote = await readCleanupRemote(repo);
   if (!remote) return [];
   // `--no-prune` overrides a configured fetch.prune or remote.<name>.prune: cleanup never deletes refs.
   await execFileAsync('git', ['-C', repo, 'fetch', '--quiet', '--no-prune', '--', remote], {
@@ -199,11 +199,12 @@ async function fetchAndListTips(repo: RepoPath): Promise<string[]> {
 }
 
 /**
- * `worktree.remote`, else `origin` or the only remote. A repository with no remote, or
- * several and none chosen, has no tips to read: its unpushed commits stay counted, so
- * the worktree is retained for them.
+ * The remote cleanup reads tips from and reports a kept branch against: `worktree.remote`,
+ * else `origin` or the only remote. A repository with no remote, or several and none
+ * chosen, has no tips to read: its unpushed commits stay counted, so the worktree is
+ * retained for them.
  */
-async function readTipsRemote(repo: RepoPath): Promise<string | null> {
+export async function readCleanupRemote(repo: RepoPath): Promise<string | null> {
   return (await loadRepoConfig(repo)).worktree?.remote ?? (await getDefaultRemote(repo));
 }
 
@@ -284,8 +285,8 @@ export async function checkRemoval(
  * covers: it may go once nothing uses it, it holds no uncommitted work, and every local
  * tip is on a ref of the remote. That covers a run whose completion could not prove it
  * (a failed lookup, a commit published later). Null when the worktree is not a run's own
- * (on its generated branch, from a platform that does not keep workspaces), which leaves
- * the sweep's own judgment.
+ * (on its generated branch, from a platform that does not keep workspaces, kept by no
+ * conversation), which leaves the sweep's own judgment.
  */
 export async function checkOnRemoteRemoval(
   env: IsolationEnvironmentRow,
@@ -293,5 +294,6 @@ export async function checkOnRemoteRemoval(
   remoteTips: RemoteTipsReader
 ): Promise<RemovalCheck | null> {
   if (!isGeneratedTaskBranch(env) || retainsWorkspace(env.created_by_platform)) return null;
+  if (await isConversationCheckout(env.id)) return null;
   return checkRemoval(env, repoPath, { kind: 'on-remote', remoteTips });
 }

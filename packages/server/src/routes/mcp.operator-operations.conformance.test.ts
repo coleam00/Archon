@@ -1,12 +1,13 @@
 // @archon-test-isolated
 /**
  * The operator operations over MCP at `/mcp`, through the server's gate: the attention
- * operations through their `attention_*` tools and the rest of the table through `operate`,
- * read back from the tool result as a client reads it. The own fixtures are what only this
- * transport carries: who may call, the tool list, the legacy fallback, the skill, and an
- * operator's walk through one ask.
+ * operations through their `attention_*` tools, `operatorWhoami` through `whoami`, and the rest
+ * of the table through `operate_read` or `operate_write`, read back from the tool result as a
+ * client reads it. The own fixtures are what only this transport carries: who may call, the
+ * tool list, the instructions, the legacy fallback, the skill, and an operator's walk through
+ * one ask.
  */
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { askIdOfRef, askItemRef } from '@archon/workflows/attention-item-refs';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import {
@@ -15,9 +16,17 @@ import {
 } from '@archon/core/operations/operation.conformance';
 import { modelMayCall } from '@archon/core/operations/model-surfaces';
 import { operationNames } from '@archon/core/operations/operation';
+import { modelOperationNames } from '@archon/core/orchestrator/operation-tools';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { DEFAULT_WEB_AUTH_HEADER } from '../auth/config';
-import { MCP_SKILL_NAME } from '../mcp/mcp-skill';
+import {
+  attentionQueueItemVariants,
+  type AttentionQueueItem,
+} from '@archon/workflows/attention-queue';
+import { kindTakesAnswer } from '@archon/core/operations/attention-items';
+import { offSurfaceCliText } from '@archon/core/orchestrator/operation-tools.test-fixture';
+import { ATTENTION_SKILL_NAME, attentionSkillTree } from '@archon/core/operations/attention-skill';
+import { MCP_OPERATION_TOOLS, MCP_WAIT_SECONDS } from '../mcp/mcp-tools';
 import { mcpAnswer, mcpRequest, mcpSurface, operatorApp } from '../test-support/operation-surface';
 
 /** Who may call `/mcp`: only a live named token. */
@@ -49,87 +58,235 @@ function mcpCallers(host: ConformanceHost): void {
   });
 }
 
-/** What a client sees of the server: the seven tools, the legacy fallback, the skill. */
+/** What a client sees of the server: the nine tools, the instructions, the legacy fallback, the skill. */
 function mcpCatalog(host: ConformanceHost): void {
   async function bearer(): Promise<Record<string, string>> {
     const { createOperatorToken } = await import('@archon/core/db/operator-tokens');
     return { authorization: `Bearer ${(await createOperatorToken('catalog')).token}` };
   }
 
-  test('tools/list lists the seven tools with their hints, and operate names every operation a model may call and no other', async () => {
+  /** A legacy (pre-2026-07-28) JSON-RPC request: no per-request envelope. */
+  async function legacy(app: ReturnType<typeof operatorApp>, body: Record<string, unknown>) {
+    return mcpAnswer(
+      await app.request('/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(await bearer()),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', ...body }),
+      })
+    );
+  }
+
+  const initialize = {
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'legacy', version: '1' },
+    },
+  };
+
+  test('tools/list lists the nine tools, each read tool over operations that change nothing', async () => {
     const answer = await mcpAnswer(
       await mcpRequest(operatorApp(host.deps), 'tools/list', {}, await bearer())
     );
     const tools = (answer.result as { tools: Record<string, unknown>[] }).tools;
     const hints = Object.fromEntries(tools.map(tool => [tool.name, tool.annotations]));
-    expect(hints).toEqual({
-      attention_wait: { readOnlyHint: true, destructiveHint: false },
-      attention_list: { readOnlyHint: true, destructiveHint: false },
-      attention_get: { readOnlyHint: true, destructiveHint: false },
-      attention_claim: { readOnlyHint: false, destructiveHint: false },
-      attention_release: { readOnlyHint: false, destructiveHint: false },
-      attention_answer: { readOnlyHint: false, destructiveHint: true },
-      operate: { readOnlyHint: false, destructiveHint: true },
-    });
+    // In the order an operator calls them.
+    expect(Object.entries(hints)).toEqual([
+      ['attention_list', { readOnlyHint: true, destructiveHint: false }],
+      ['attention_wait', { readOnlyHint: true, destructiveHint: false }],
+      ['attention_get', { readOnlyHint: true, destructiveHint: false }],
+      ['attention_claim', { readOnlyHint: false, destructiveHint: false }],
+      ['attention_answer', { readOnlyHint: false, destructiveHint: true }],
+      ['attention_release', { readOnlyHint: false, destructiveHint: false }],
+      ['whoami', { readOnlyHint: true, destructiveHint: false }],
+      ['operate_read', { readOnlyHint: true, destructiveHint: false }],
+      ['operate_write', { readOnlyHint: false, destructiveHint: true }],
+    ]);
+    // ChatGPT tells connected accounts apart by the tool marked as the profile.
+    expect(tools.find(tool => tool.name === 'whoami')?._meta).toEqual({ 'openai/profile': true });
     const wait = tools.find(tool => tool.name === 'attention_wait');
     expect(wait?.inputSchema).toMatchObject({
-      properties: { after: expect.any(Object), timeout: expect.any(Object) },
+      properties: { after: expect.any(Object), timeout: { maximum: 30, default: 30 } },
       required: ['after'],
     });
-    const operate = tools.find(tool => tool.name === 'operate');
-    const description = String(operate?.description);
-    for (const name of operationNames(operatorOperations))
-      expect({ name, listed: description.includes(`- ${name}: `) }).toEqual({
+    // A model on MCP may have no shell: no description or input schema carries CLI text.
+    expect(tools.filter(tool => offSurfaceCliText(JSON.stringify(tool))).map(t => t.name)).toEqual(
+      []
+    );
+
+    // Every operation a model may call without a tool of its own is in exactly one operate
+    // tool's name enum, the one its readOnly picks, and that tool's description lists it; no
+    // other operation is in either, so an operation with its own tool has its tool's bound only.
+    const operate = (name: string) => {
+      const tool = tools.find(candidate => candidate.name === name);
+      const schema = tool?.inputSchema as { properties: { name: { enum: string[] } } };
+      return { names: schema.properties.name.enum, description: String(tool?.description) };
+    };
+    const read = operate('operate_read');
+    const write = operate('operate_write');
+    const ownTool = new Set<string>(Object.values(MCP_OPERATION_TOOLS).map(t => t.operation));
+    const operated = modelOperationNames(operatorOperations).filter(name => !ownTool.has(name));
+    expect([...read.names, ...write.names].sort()).toEqual([...operated].sort());
+    for (const name of operated)
+      expect({ name, read: read.names.includes(name), write: write.names.includes(name) }).toEqual({
         name,
-        listed: modelMayCall(operatorOperations[name]),
+        read: operatorOperations[name].readOnly,
+        write: !operatorOperations[name].readOnly,
       });
+    for (const name of operationNames(operatorOperations))
+      expect({
+        name,
+        read: read.description.includes(`- ${name}: `),
+        write: write.description.includes(`- ${name}: `),
+      }).toEqual({ name, read: read.names.includes(name), write: write.names.includes(name) });
   });
 
-  test('operate does not run an operation a model may not call: its name is not one it accepts', async () => {
-    const answer = await mcpAnswer(
-      await mcpRequest(
-        operatorApp(host.deps),
-        'tools/call',
-        { name: 'operate', arguments: { name: 'operatorTokenCreate', input: { name: 'leak' } } },
-        await bearer()
-      )
-    );
-    expect(answer.result).toMatchObject({
-      isError: true,
-      structuredContent: {
-        ok: false,
-        refusal: { code: 'input_invalid', message: expect.stringMatching(/^name: /) },
-      },
-    });
+  test('neither operate tool runs an operation a model may not call: its name is not one they accept', async () => {
+    for (const tool of ['operate_read', 'operate_write']) {
+      const answer = await mcpAnswer(
+        await mcpRequest(
+          operatorApp(host.deps),
+          'tools/call',
+          { name: tool, arguments: { name: 'operatorTokenCreate', input: { name: 'leak' } } },
+          await bearer()
+        )
+      );
+      expect(answer.result).toMatchObject({
+        isError: true,
+        structuredContent: {
+          ok: false,
+          refusal: { code: 'input_invalid', message: expect.stringMatching(/^name: /) },
+        },
+      });
+    }
     const listed = await host.deps.operatorTokens.listOperatorTokens();
     expect(listed.map(({ name }) => name)).not.toContain('leak');
   });
 
-  test('a client that still sends initialize is served by the stateless fallback', async () => {
-    const app = operatorApp(host.deps);
-    const legacy = async (body: Record<string, unknown>) =>
-      mcpAnswer(
-        await app.request('/mcp', {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            accept: 'application/json, text/event-stream',
-            ...(await bearer()),
-          },
-          body: JSON.stringify({ jsonrpc: '2.0', ...body }),
-        })
-      );
-    const initialized = await legacy({
-      id: 1,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2025-11-25',
-        capabilities: {},
-        clientInfo: { name: 'legacy', version: '1' },
+  test('an operation called on a tool that does not run it is refused naming the tool that does, and nothing runs', async () => {
+    const before = await host.deps.projects.codebases.getCodebase(host.codebaseId);
+    const call = async (tool: string, name: string, input: Record<string, unknown>) =>
+      (
+        (
+          await mcpAnswer(
+            await mcpRequest(
+              operatorApp(host.deps),
+              'tools/call',
+              { name: tool, arguments: { name, input } },
+              await bearer()
+            )
+          )
+        ).result as { structuredContent: unknown }
+      ).structuredContent;
+    // A read tool never runs a write.
+    expect(
+      await call('operate_read', 'projectRename', { project: 'conformance', name: 'renamed' })
+    ).toEqual({
+      ok: false,
+      refusal: {
+        code: 'input_invalid',
+        message: 'name: projectRename is not run by this tool; call it with operate_write',
       },
     });
+    expect((await host.deps.projects.codebases.getCodebase(host.codebaseId))?.name).toBe(
+      before?.name
+    );
+    expect(await call('operate_write', 'holdList', {})).toMatchObject({
+      refusal: { message: 'name: holdList is not run by this tool; call it with operate_read' },
+    });
+    expect(await call('operate_read', 'attentionFeed', {})).toMatchObject({
+      refusal: {
+        message:
+          'name: attentionFeed is not run by this tool; call it with attention_list or attention_wait',
+      },
+    });
+  });
+
+  test('attention_wait waits at most its bound, which is also its default', async () => {
+    const app = operatorApp(host.deps);
+    const call = async (name: string, args: Record<string, unknown>) =>
+      mcpAnswer(await mcpRequest(app, 'tools/call', { name, arguments: args }, await bearer()));
+    // A wait the caller leaves without a timeout reaches the feed with the bound's default, not
+    // core's 240; the feed's run is replaced so the test does not wait.
+    const listed = await call('attention_list', {});
+    const { cursor } = (listed.result as { structuredContent: { cursor: string } })
+      .structuredContent;
+    const feed = spyOn(operatorOperations.attentionFeed, 'run').mockImplementation(async () => ({
+      ok: true,
+      result: { outcome: 'timeout', cursor },
+    }));
+    try {
+      // A timeout says nothing changed, not to work changed items it did not return.
+      expect((await call('attention_wait', { after: cursor })).result).toMatchObject({
+        structuredContent: {
+          ok: true,
+          outcome: 'timeout',
+          next: 'Nothing changed before the wait ended. Call attention_wait again with after set to this cursor.',
+        },
+      });
+      expect(feed.mock.calls.map(([, input]) => input)).toEqual([
+        { after: cursor, timeout: MCP_WAIT_SECONDS },
+      ]);
+    } finally {
+      feed.mockRestore();
+    }
+    // A longer wait than the bound is refused before anything waits, though core takes 240.
+    expect((await call('attention_wait', { after: cursor, timeout: 31 })).result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        ok: false,
+        refusal: { code: 'input_invalid', message: expect.stringMatching(/^timeout: /) },
+      },
+    });
+  });
+
+  test('attention_wait refuses a cursor it did not hand out and names attention_list as the way back', async () => {
+    const app = operatorApp(host.deps);
+    const answer = await mcpAnswer(
+      await mcpRequest(
+        app,
+        'tools/call',
+        { name: 'attention_wait', arguments: { after: 'not-a-cursor' } },
+        await bearer()
+      )
+    );
+    // Core says to read the feed without after, which attention_wait cannot do.
+    expect(answer.result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        ok: false,
+        refusal: { code: 'cursor_invalid', message: expect.stringContaining('attention_list') },
+      },
+    });
+  });
+
+  test('initialize and server/discover carry the same instructions, whose first paragraph stands alone in 512 characters', async () => {
+    const app = operatorApp(host.deps);
+    const initialized = await legacy(app, initialize);
+    const discovered = await mcpAnswer(
+      await mcpRequest(app, 'server/discover', {}, await bearer())
+    );
+    const instructions = (initialized.result as { instructions?: unknown }).instructions;
+    expect(typeof instructions).toBe('string');
+    expect((discovered.result as { instructions?: unknown }).instructions).toBe(instructions);
+    // ChatGPT shows only the first 512 characters: they must be whole sentences.
+    const [lead = ''] = String(instructions).split('\n\n');
+    expect(lead.length).toBeLessThanOrEqual(512);
+    expect(lead.endsWith('.')).toBe(true);
+    expect(offSurfaceCliText(String(instructions))).toBe(false);
+  });
+
+  test('a client that still sends initialize is served by the stateless fallback', async () => {
+    const app = operatorApp(host.deps);
+    const initialized = await legacy(app, initialize);
     expect(initialized.result).toMatchObject({ serverInfo: { name: 'archon' } });
-    const listed = await legacy({
+    const listed = await legacy(app, {
       id: 2,
       method: 'tools/call',
       params: { name: 'attention_list', arguments: {} },
@@ -138,24 +295,111 @@ function mcpCatalog(host: ConformanceHost): void {
       isError: false,
       structuredContent: { ok: true, cursor: expect.any(String) },
     });
+    // A list is not a wait: it carries no outcome.
+    expect(
+      (listed.result as { structuredContent: Record<string, unknown> }).structuredContent
+    ).not.toHaveProperty('outcome');
   });
 
-  test('the skills extension serves the attention skill and its operations reference', async () => {
+  test('a call without its required input is refused naming each missing field once', async () => {
     const app = operatorApp(host.deps);
-    const listed = await mcpAnswer(await mcpRequest(app, 'skills/list', {}, await bearer()));
-    const skills = (listed.result as { skills: { uri: string; frontmatter: { name: string } }[] })
-      .skills;
-    expect(skills.map(skill => skill.frontmatter.name)).toEqual([MCP_SKILL_NAME]);
-    const reference = skills[0]?.uri.replace(/SKILL\.md$/, 'references/operations.md') ?? '';
-    const read = await mcpAnswer(
-      await mcpRequest(app, 'resources/read', { uri: reference }, await bearer())
+    const call = async (name: string, args: Record<string, unknown>) =>
+      (
+        (
+          await mcpAnswer(
+            await mcpRequest(app, 'tools/call', { name, arguments: args }, await bearer())
+          )
+        ).result as { structuredContent: unknown }
+      ).structuredContent;
+    expect(await call('attention_claim', {})).toEqual({
+      ok: false,
+      refusal: { code: 'input_invalid', message: 'missing required input: ref' },
+    });
+    expect(await call('operate_write', { name: 'projectRename', input: {} })).toEqual({
+      ok: false,
+      refusal: { code: 'input_invalid', message: 'missing required input: project, name' },
+    });
+  });
+
+  test('resources/list lists the skill and one reference per operation the operate tools run, and none other, each read whole and small', async () => {
+    const app = operatorApp(host.deps);
+    const listedSkills = await mcpAnswer(await mcpRequest(app, 'skills/list', {}, await bearer()));
+    const skills = (listedSkills.result as { skills: { frontmatter: { name: string } }[] }).skills;
+    expect(skills.map(skill => skill.frontmatter.name)).toEqual([ATTENTION_SKILL_NAME]);
+
+    const listed = await mcpAnswer(await mcpRequest(app, 'resources/list', {}, await bearer()));
+    const resources = (listed.result as { resources: { uri: string; name: string }[] }).resources;
+    // An operation with a tool of its own has no reference: its tool's inputSchema is its input,
+    // so no reference can disagree with the tool's bound.
+    const ownTool = new Set<string>(Object.values(MCP_OPERATION_TOOLS).map(t => t.operation));
+    const operated = operationNames(operatorOperations).filter(
+      name => modelMayCall(operatorOperations[name]) && !ownTool.has(name)
     );
-    const { text } = (read.result as { contents: { text: string }[] }).contents[0] ?? {};
-    for (const name of operationNames(operatorOperations))
-      expect({ name, listed: text?.includes(`## ${name}\n`) }).toEqual({
-        name,
-        listed: modelMayCall(operatorOperations[name]),
+    expect(resources.map(resource => resource.name).sort()).toEqual(
+      ['SKILL.md', ...operated.map(name => `references/operations/${name}.md`)].sort()
+    );
+    const read = async (name: string) => {
+      const uri = resources.find(resource => resource.name === name)?.uri ?? '';
+      const answer = await mcpAnswer(
+        await mcpRequest(app, 'resources/read', { uri }, await bearer())
+      );
+      return (answer.result as { contents: { text: string }[] }).contents[0]?.text ?? '';
+    };
+
+    // One operation's input reads in a small read, whole.
+    const rename = await read('references/operations/projectRename.md');
+    expect(rename).toContain('# projectRename\n');
+    expect(rename).toContain('"required"');
+    expect(rename.length).toBeLessThan(8 * 1024);
+    // Each reference names the operate tool that runs it.
+    expect(rename).toContain('Run it with operate_write.');
+    expect(await read('references/operations/holdList.md')).toContain('Run it with operate_read.');
+
+    // No skill file carries CLI text a model with no shell could not act on.
+    const texts = await Promise.all(
+      resources.map(async ({ name }) => ({ name, text: await read(name) }))
+    );
+    expect(texts.filter(({ text }) => offSurfaceCliText(text)).map(({ name }) => name)).toEqual([]);
+
+    // The skill says what each kind is, and whether it takes an answer, from the rule.
+    const manual = await read('SKILL.md');
+    for (const [kind] of Object.entries(attentionQueueItemVariants))
+      expect({
+        kind,
+        line: manual.match(new RegExp(`^- \`${kind}\`: .*$`, 'm'))?.[0].includes('Takes an answer'),
+      }).toEqual({
+        kind,
+        line: kindTakesAnswer(kind as AttentionQueueItem['kind']),
       });
+  });
+
+  test('the skill as files, from core and from the archive, is what /mcp serves', async () => {
+    const app = operatorApp(host.deps);
+    const listed = await mcpAnswer(await mcpRequest(app, 'resources/list', {}, await bearer()));
+    const resources = (listed.result as { resources: { uri: string; name: string }[] }).resources;
+    const served = Object.fromEntries(
+      await Promise.all(
+        resources.map(async ({ uri, name }) => {
+          const answer = await mcpAnswer(
+            await mcpRequest(app, 'resources/read', { uri }, await bearer())
+          );
+          const text = (answer.result as { contents: { text: string }[] }).contents[0]?.text;
+          return [`${ATTENTION_SKILL_NAME}/${name}`, text];
+        })
+      )
+    );
+    expect(attentionSkillTree()).toEqual(served);
+
+    const path = `/mcp/skills/${ATTENTION_SKILL_NAME}.tar.gz`;
+    const archive = await app.request(path, { headers: await bearer() });
+    expect(archive.status).toBe(200);
+    const files = await new Bun.Archive(await archive.blob()).files();
+    const unpacked = Object.fromEntries(
+      await Promise.all([...files].map(async ([name, file]) => [name, await file.text()]))
+    );
+    expect(unpacked).toEqual(served);
+
+    expect((await app.request(path)).status).toBe(401);
   });
 }
 
@@ -181,9 +425,9 @@ function mcpAttentionWalk(host: ConformanceHost): void {
       return (answer.result as { structuredContent: Record<string, unknown> }).structuredContent;
     };
 
-    const { cursor } = (await tool('attention_list', { project: 'conformance' })) as {
-      cursor: string;
-    };
+    const listed = await tool('attention_list', { project: 'conformance' });
+    expect(listed).not.toHaveProperty('outcome');
+    const { cursor } = listed as { cursor: string };
     const run = await host.store.createWorkflowRun({
       workflow_name: 'plan',
       user_message: '',
@@ -216,7 +460,11 @@ function mcpAttentionWalk(host: ConformanceHost): void {
       timeout: 5,
       project: 'conformance',
     });
-    expect(waited).toMatchObject({ ok: true, outcome: 'changed' });
+    expect(waited).toMatchObject({
+      ok: true,
+      outcome: 'changed',
+      next: 'Work the changed items, then call attention_wait again with after set to this cursor.',
+    });
     expect((waited.open as string[]).includes(ref)).toBe(true);
 
     expect(await tool('attention_get', { ref })).toMatchObject({ ok: true });

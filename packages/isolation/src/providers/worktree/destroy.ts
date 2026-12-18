@@ -26,7 +26,7 @@ import {
   WorktreeUncommittedChangesError,
 } from '../../errors';
 import type { DestroyResult, WorktreeDestroyOptions } from '../../types';
-import { deleteBranchTracked, deleteRemoteBranchTracked } from './branches';
+import { deleteBranchTracked } from './branches';
 import {
   CREATION_MARKER,
   GIT_OPERATION_TIMEOUT_MS,
@@ -60,7 +60,6 @@ export async function destroyWorktree(
   const result: DestroyResult = {
     worktreeRemoved: false,
     branchDeleted: null,
-    remoteBranchDeleted: null,
     directoryClean: false,
     warnings: [],
   };
@@ -98,16 +97,6 @@ export async function destroyWorktree(
   // Delete associated branch if provided (best-effort cleanup)
   if (options.branchName) {
     result.branchDeleted = await deleteBranchTracked(repoPath, options.branchName, result);
-
-    // Delete remote branch if requested (e.g., after PR merge)
-    if (options.deleteRemoteBranch) {
-      result.remoteBranchDeleted = await deleteRemoteBranchTracked(
-        repoPath,
-        options.branchName,
-        result,
-        options.remote
-      );
-    }
   }
 
   return result;
@@ -119,7 +108,7 @@ async function releaseGuarded(
   options: WorktreeDestroyOptions,
   guardedRemoval: GuardedRemoval
 ): Promise<DestroyResult> {
-  if (!options.canonicalRepoPath || options.branchName || options.deleteRemoteBranch) {
+  if (!options.canonicalRepoPath || options.branchName) {
     throw new Error(
       'Guarded worktree release requires the canonical repository and checkout-only removal'
     );
@@ -165,7 +154,6 @@ async function releaseGuarded(
     worktreeRemoved: true,
     directoryClean,
     branchDeleted: null,
-    remoteBranchDeleted: null,
     warnings,
   };
 }
