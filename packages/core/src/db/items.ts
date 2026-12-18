@@ -143,7 +143,7 @@ export async function getItemRuns(
   return {
     item: itemOf(row),
     runs,
-    descendantIds: await descendantRunIds(pool.query, row.id),
+    descendantIds: await descendantRunIds(pool.query.bind(pool), row.id),
   };
 }
 

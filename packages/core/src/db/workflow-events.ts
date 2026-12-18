@@ -403,7 +403,12 @@ export async function listEventsForRuns(
   if (workflowRunIds.length === 0 || eventTypes.length === 0) return byRun;
 
   try {
-    for (const row of await readEventRowsIn(pool.query, workflowRunIds, eventTypes, options))
+    for (const row of await readEventRowsIn(
+      pool.query.bind(pool),
+      workflowRunIds,
+      eventTypes,
+      options
+    ))
       byRun.get(row.workflow_run_id)?.push(row);
     return byRun;
   } catch (error) {

@@ -22,8 +22,9 @@ export const endedItemKeySourceSchema = z.object({ item: z.literal('key') }).str
 /**
  * Every decision on the item the stage starts on: the answers to waits in its runs, its
  * answered or withdrawn asks and its standing rulings, oldest first, so no later stage asks
- * again what was decided (`itemAnswers` in core's workflows projects the item read's list). Read by asks-settled, wake and non-linked
- * run-ended bindings; a linked start is on a holder item, which is not the item whose run ended.
+ * again what was decided (`itemAnswers` in core's workflows projects the item read's list).
+ * Read by asks-settled, wake and non-linked run-ended bindings; a linked start is on a holder
+ * item, which is not the item whose run ended.
  */
 export const itemAnswersSourceSchema = z.object({ item: z.literal('answers') }).strict();
 /**
