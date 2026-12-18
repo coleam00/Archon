@@ -12,16 +12,15 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import {
+  ConfiguredBaseBranchNotFoundError,
   execFileAsync,
-  fetchWithRetry,
+  fetchBranch,
   getDefaultBranch,
-  inspectRemoteBranch,
   toBranchName,
   toRepoPath,
 } from '@archon/git';
-import { resolveWorktreeBase, type BaseBranchSource } from '@archon/isolation';
+import { baseBranchFix, resolveWorktreeBase, type BaseBranchSource } from '@archon/isolation';
 import { getArchonTempPath } from '@archon/paths';
-import { quoteCommandArg } from '../utils/command-args';
 import type { WorkflowDeps } from '@archon/workflows/deps';
 import type { BaseRunDefinitions, RunDefinitions } from '@archon/workflows/schemas/run-metadata';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
@@ -269,7 +268,7 @@ async function fetchBase(
   const ref = baseRefName({ remote, branch });
   try {
     if (remote !== undefined)
-      await fetchWithRetry(repo, [remote, `+refs/heads/${branch}:refs/remotes/${ref}`], {
+      await fetchBranch(repo, remote, toBranchName(branch), {
         timeout: FETCH_TIMEOUT_MS,
         env: input.remoteEnv,
       });
@@ -279,25 +278,11 @@ async function fetchBase(
     ).trim();
     return { remote, branch, commit };
   } catch (error) {
-    let fix: string | undefined;
-    if (source === 'project' && input.project !== undefined && remote !== undefined) {
-      const presence = await inspectRemoteBranch(
-        {
-          kind: 'local',
-          repoPath: toRepoPath(input.repoPath ?? input.checkout),
-          remote,
-          env: input.remoteEnv,
-        },
-        branch,
-        { timeoutMs: 5_000 }
-      ).catch(() => ({ status: 'unavailable' as const }));
-      if (presence.status === 'available' && !presence.exists) {
-        const set = `archon project set --project ${quoteCommandArg(input.project.id)}`;
-        fix =
-          `The base comes from project ${quoteCommandArg(input.project.name)}'s stored default branch. ` +
-          `Set one the remote has with \`${set} --base-branch <branch>\`, or follow the remote's default with \`${set} --clear-base-branch\`.`;
-      }
-    }
+    // The named branch is proven absent: the fix is the setting that named it.
+    const fix =
+      error instanceof ConfiguredBaseBranchNotFoundError && source !== undefined
+        ? baseBranchFix(source, input.project)
+        : undefined;
     throw new DefinitionSourceError(
       `Cannot read ${ref}, the base branch this run's definitions come from: ${(error as Error).message}${fix === undefined ? '' : ` ${fix}`}`,
       { cause: error }

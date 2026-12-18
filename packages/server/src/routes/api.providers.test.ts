@@ -112,6 +112,7 @@ mock.module('@archon/workflows/defaults', () => ({
 }));
 
 mock.module('@archon/git', () => ({
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,

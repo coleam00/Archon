@@ -83,6 +83,7 @@ export {
   listChildRepos,
   syncWorkspace,
   fetchWithRetry,
+  fetchBranch,
   cloneRepository,
   validateCloneUrl,
   syncRepository,

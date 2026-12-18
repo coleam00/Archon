@@ -377,12 +377,36 @@ describe("a run's definitions", () => {
     const { checkout } = project();
 
     const error = await withLayeredDefinitions(
-      { checkout, baseOverride: 'missing' },
+      {
+        checkout,
+        baseOverride: 'missing',
+        project: { id: 'cb-1', name: 'acme/widget' },
+      },
       async () => undefined
     ).catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(DefinitionSourceError);
     expect((error as Error).message).toContain('origin/missing');
+    // The start named this base, so the fix is the start's, never the project's.
+    expect((error as Error).message).not.toContain('archon project set');
+  });
+
+  test("a project's missing default branch whose remote cannot be read names no project command", async () => {
+    const { checkout } = project();
+    git(checkout, 'remote', 'set-url', 'origin', join(checkout, 'no-such-remote.git'));
+
+    const error = await withLayeredDefinitions(
+      {
+        checkout,
+        defaultBranch: 'missing',
+        project: { id: 'cb-1', name: 'acme/widget' },
+      },
+      async () => undefined
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(DefinitionSourceError);
+    expect((error as Error).message).toContain('origin/missing');
+    // Nothing proved the branch is absent, so no repair is offered.
     expect((error as Error).message).not.toContain('archon project set');
   });
 
@@ -402,8 +426,10 @@ describe("a run's definitions", () => {
     const message = (error as Error).message;
     expect(message).toContain('origin/missing');
     expect(message).toContain('project "acme/widget"');
-    expect(message).toContain('archon project set --project "cb-1" --base-branch <branch>');
-    expect(message).toContain('archon project set --project "cb-1" --clear-base-branch');
+    // The one wording that names this fix, owned by the worktree provider.
+    expect(message).toContain('change it with projectSet');
+    expect(message).toContain('`archon project set --project "cb-1" --base-branch <branch>`');
+    expect(message).toContain('`--clear-base-branch`');
   });
 
   test('carry an uncommitted edit made through a definition symlink, listed under the link', async () => {

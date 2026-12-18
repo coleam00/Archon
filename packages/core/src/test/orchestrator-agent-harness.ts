@@ -411,6 +411,7 @@ const {
   VERIFICATION_IMAGE_RUN_LABEL,
 } = await import('@archon/isolation');
 mock.module('@archon/isolation', () => ({
+  baseBranchFix: mock(() => ''),
   IsolationFailure,
   checkWorktreeStartable: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
@@ -445,6 +446,7 @@ mock.module('../utils/workflow-source-root', () => ({
 }));
 
 mock.module('@archon/git', () => ({
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   verifyWorktreeOwnership: mock(async () => {}),
   getDefaultRemote: mockGetDefaultRemote,

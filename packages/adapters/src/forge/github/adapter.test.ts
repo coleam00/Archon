@@ -160,6 +160,7 @@ const mockExecFileAsync = mock(async (_cmd: string, _args: string[]) => ({
 }));
 
 mock.module('@archon/git', () => ({
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   cloneRepository: mockCloneRepository,
   syncRepository: mockSyncRepository,

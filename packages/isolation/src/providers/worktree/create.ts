@@ -434,7 +434,6 @@ export async function resolveWorktreeBase(
   };
 }
 
-/** The setting a worktree's base branch was read from, which is where a missing one is fixed. */
 /**
  * `start` is a base the start itself carries (`landing` or `baseOverride`): core writes an
  * operator's `--base`, an item's landing branch, a trigger file's base or a restart's recorded
@@ -467,18 +466,22 @@ function preferredBase(
 }
 
 /**
- * How to fix a base branch that does not exist, worded for the setting that named it. The
- * isolation package cannot import core's operator declarations, so the commands are spelled
- * here.
+ * How to fix a base branch that does not exist, worded for the setting that named it; isolation
+ * cannot import core's operator declarations, so the operation is named here. `project` names it.
  */
-function baseBranchFix(source: BaseBranchSource): string {
+export function baseBranchFix(
+  source: BaseBranchSource,
+  project?: { id: string; name: string }
+): string {
   switch (source) {
     case 'start':
       return "It is the base this start was given: the one its start named, its item's landing branch, its trigger file's base, or for a restart the base its run started from. Create the branch, or start again with a base that exists (on the CLI: `--base <branch>` on `archon workflow run`, or `archon landing record` for an item's landing branch).";
     case 'worktree_config':
       return 'It is worktree.baseBranch in .archon/config.yaml: create the branch, or change or remove that setting.';
     case 'project':
-      return "It is the project's base branch: create it, or change it with projectSet (on the CLI: `archon project set --project <project> --base-branch <branch>`, or `--clear-base-branch` to follow the remote's default branch).";
+      return project === undefined
+        ? "It is the project's base branch: create it, or change it with projectSet (on the CLI: `archon project set --project <project> --base-branch <branch>`, or `--clear-base-branch` to follow the remote's default branch)."
+        : `It is the base branch of project "${project.name}": create it, or change it with projectSet (on the CLI: \`archon project set --project "${project.id}" --base-branch <branch>\`, or \`--clear-base-branch\` to follow the remote's default branch).`;
   }
 }
 
