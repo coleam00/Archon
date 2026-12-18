@@ -264,7 +264,8 @@ export { PROVIDER_EVENT_ROW_TYPES } from '@archon/workflows/store';
  *
  * Rows written before the engine recorded envelopes translate with a null `attemptId`
  * and a `seq` counting that node's legacy rows from 0 in store order, and their
- * `observedAt` is the row's `created_at` (1-second precision on SQLite).
+ * `observedAt` is the row's `created_at`: whole seconds on SQLite, as those rows predate
+ * event times stamped in code (`eventCreatedAt`), which keep milliseconds.
  */
 export async function listProviderEvents(
   workflowRunId: string,
