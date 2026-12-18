@@ -28,6 +28,7 @@ import {
   RunActionForbiddenError,
   UserLookupFailedError,
   type RunActor,
+  type UserLookupBatchOutcome,
 } from './run-authorization';
 import {
   resumeStateRefusal,
@@ -87,75 +88,50 @@ interface Acted<Done, Refused> {
 
 type InterruptedBatchRefusal = { code: string; message: string };
 
-/** One run's result in a batch that stopped partway, in start order. */
-type BatchOutcome<Done extends { runId: string }, Refused> =
-  | { runId: string; outcome: 'applied'; result: Done }
-  | { runId: string; outcome: 'refused'; refusal: Refused }
-  | { runId: string; outcome: 'not_attempted' };
-
 /** The text of an interrupted batch, built from its per-run outcomes. */
-function interruptedBatchMessage<
-  Done extends { runId: string },
-  Refused extends InterruptedBatchRefusal,
->(outcomes: readonly BatchOutcome<Done, Refused>[]): string {
+function interruptedBatchMessage(outcomes: readonly UserLookupBatchOutcome[]): string {
   const message = ['Archon could not verify the caller for every run.'];
-  const applied = outcomes.flatMap(outcome =>
-    outcome.outcome === 'applied' ? [outcome.runId] : []
-  );
-  if (applied.length > 0) {
-    message.push(`The operation already applied to: ${applied.join(', ')}.`);
-  }
-  for (const outcome of outcomes) {
-    if (outcome.outcome === 'refused') {
-      const { code, message: refusal } = outcome.refusal;
-      message.push(`Run ${outcome.runId} was refused (${code}): ${refusal}`);
-    }
-  }
-  message.push(
-    'Check the database with `archon doctor` and review the reported outcomes before retrying.'
-  );
-  return message.join(' ');
+  const applied = outcomes.flatMap(o => (o.outcome === 'applied' ? [o.runId] : []));
+  if (applied.length > 0) message.push(`The operation already applied to: ${applied.join(', ')}.`);
+  for (const o of outcomes)
+    if (o.outcome === 'refused')
+      message.push(`Run ${o.runId} was refused (${o.refusal.code}): ${o.refusal.message}`);
+  return [
+    ...message,
+    'Check the database with `archon doctor` and review the reported outcomes before retrying.',
+  ].join(' ');
 }
 
-/**
- * Act on each run of a resolved target, one at a time, in start order. One run's refusal
- * does not stop the rest. A failed caller lookup stops the batch and carries one outcome per
- * target run: applied, refused, or not attempted.
- */
+/** Act on each run in start order; a failed lookup stops the batch with one outcome per run. */
 async function actOnEach<Done extends { runId: string }, Refused extends InterruptedBatchRefusal>(
   runs: readonly WorkflowRun[],
   act: (run: WorkflowRun) => Promise<RunOutcome<Done, Refused>>
 ): Promise<Acted<Done, Refused>> {
   const acted: Acted<Done, Refused> = { done: [], refused: [] };
-  const outcomes: BatchOutcome<Done, Refused>[] = [];
+  const outcomes: UserLookupBatchOutcome[] = [];
   for (const [index, run] of runs.entries()) {
     let outcome: RunOutcome<Done, Refused>;
     try {
       outcome = await act(run);
     } catch (error) {
-      if (error instanceof UserLookupFailedError && outcomes.length > 0) {
-        const interrupted: BatchOutcome<Done, Refused>[] = [
-          ...outcomes,
-          ...runs.slice(index).map(target => ({
-            runId: target.id,
-            outcome: 'not_attempted' as const,
-          })),
-        ];
-        throw new UserLookupFailedError(
-          toError(error.cause),
-          interruptedBatchMessage(interrupted),
-          interrupted
-        );
-      }
-      throw error;
+      if (!(error instanceof UserLookupFailedError) || outcomes.length === 0) throw error;
+      const interrupted: UserLookupBatchOutcome[] = [
+        ...outcomes,
+        ...runs.slice(index).map(({ id }) => ({ runId: id, outcome: 'not_attempted' as const })),
+      ];
+      throw new UserLookupFailedError(
+        toError(error.cause),
+        interruptedBatchMessage(interrupted),
+        interrupted
+      );
     }
-    if (outcome.ok) {
-      acted.done.push(outcome.run);
-      outcomes.push({ runId: run.id, outcome: 'applied', result: outcome.run });
-    } else {
-      acted.refused.push({ runId: run.id, refusal: outcome.refusal });
-      outcomes.push({ runId: run.id, outcome: 'refused', refusal: outcome.refusal });
-    }
+    if (outcome.ok) acted.done.push(outcome.run);
+    else acted.refused.push({ runId: run.id, refusal: outcome.refusal });
+    outcomes.push(
+      outcome.ok
+        ? { runId: run.id, outcome: 'applied', result: outcome.run }
+        : { runId: run.id, outcome: 'refused', refusal: outcome.refusal }
+    );
   }
   return acted;
 }

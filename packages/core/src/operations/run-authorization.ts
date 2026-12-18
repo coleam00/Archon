@@ -39,7 +39,11 @@ export type StartActor = Exclude<RunActor, { kind: 'unresolved' }>;
  */
 export type UserLookupBatchOutcome =
   | { readonly runId: string; readonly outcome: 'applied'; readonly result: unknown }
-  | { readonly runId: string; readonly outcome: 'refused'; readonly refusal: unknown }
+  | {
+      readonly runId: string;
+      readonly outcome: 'refused';
+      readonly refusal: { readonly code: string; readonly message: string };
+    }
   | { readonly runId: string; readonly outcome: 'not_attempted' };
 
 /** An unavailable identity or role lookup. The message is shown as is. */
