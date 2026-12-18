@@ -13,8 +13,10 @@
  * its name, and an installed timer only by the provenance of the file its job fires. A file
  * without provenance was written by hand: no apply removes it or unschedules its timer, and
  * one at a path the pack writes, in the triggers directory or `--out`, refuses the apply
- * unless `--force` takes it over. The exception is the pack's own event file in the format
- * before `pack`: when its binding equals the pack's, it is rewritten in the current format.
+ * unless `--force` takes it over. The exception is the pack's own file in a format before
+ * `pack`: an event binding that equals the plugin binding the pack writes there, or a
+ * trigger file that equals the pack's trigger document without its top-level `pack`, is
+ * rewritten in the current format.
  * Changes go through the same per-file primitives as `trigger add` (rename into place),
  * `trigger remove` (one unlink) and `trigger schedule`, adds and replaces first: a run that
  * ends meanwhile may see an old file beside a new one, never a moment with neither, and a
@@ -87,8 +89,9 @@ export interface ApplyPlan {
   /** Hand-written files at a path the pack writes, replaced because of `--force`. */
   takeOver: DesiredTriggerFile[];
   /**
-   * The pack's own event files in the format before `pack`, whose binding equals the pack's;
-   * written again in the current format.
+   * The pack's own files in a format before `pack` (an event binding, or a trigger document
+   * without its top-level `pack`) whose content equals the pack's; written again in the
+   * current format.
    */
   rewrite: DesiredTriggerFile[];
   unchanged: DesiredTriggerFile[];
@@ -405,14 +408,22 @@ function eventBindingId(value: unknown): string | undefined {
 }
 
 /**
- * What the pack wrote at an event file's path before #7397: the plugin binding alone, with no
- * `version`, `pack` or `binding` envelope. Every other kind already carried `pack`, so
- * undefined for them.
+ * What the pack wrote at a file's path before files carried `pack`: an event file held the
+ * plugin binding alone, with no `version`, `pack` or `binding` envelope; a trigger file
+ * (run-ended, asks-settled, fire-only or timer) was the same document without its top-level
+ * `pack`. Undefined for a document the pack writes in no older format.
  */
 function previousFormat(document: unknown): unknown {
-  return eventBindingId(document) === undefined
-    ? undefined
-    : (document as { binding: unknown }).binding;
+  if (eventBindingId(document) !== undefined) return (document as { binding: unknown }).binding;
+  if (
+    !isPlainObject(document) ||
+    document.version !== 1 ||
+    typeof document.sourceInstanceId !== 'string' ||
+    !isPlainObject(document.binding)
+  )
+    return undefined;
+  const { pack: _pack, ...previous } = document;
+  return previous;
 }
 
 /**

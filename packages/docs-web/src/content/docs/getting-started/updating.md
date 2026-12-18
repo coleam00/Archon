@@ -388,19 +388,21 @@ above).
    - names each dropped event binding and where it sits in the GitHub source
      plugin's config, which you delete yourself;
    - refuses, and writes nothing, when a file at a path the pack writes
-     belongs to another pack or repository, or has no `pack` field.
+     belongs to another pack or repository, or has no `pack` field and is not
+     the pack's pre-provenance file.
 
    A file with no `pack` field counts as written by hand, and `--force` makes
    the apply take it over and lose your edit. So `--force` is not the answer to
    a refusal: read the file first, and use it only when you want the pack's
-   file in its place. A pack's own files written by an engine older than this
-   release have no `pack` field either; this release's apply rewrites them
-   without `--force` when their binding matches the pack's, so a refusal of a
-   "no pack provenance" file you never edited means the engine is older than
-   this release: update it first. The `--dry-run` preview lists each such file
-   the apply will rewrite, and each one it refuses with the fields whose values
-   differ from the pack's. New timers are not scheduled unless you add
-   `--schedule`; the apply prints the command for each. See
+   file in its place. A pack's own trigger files and event bindings written by
+   an engine older than this release have no `pack` field either; this
+   release's apply rewrites them without `--force` when their content matches
+   the pack's file without `pack`. A refusal names the fields whose values
+   differ from the pack's, which may be a hand edit or drift from a pack update
+   you decide on first. The `--dry-run` preview lists each file the apply will
+   rewrite, and each one it refuses with those fields. New timers are not
+   scheduled unless you add `--schedule`; the apply prints the command for
+   each. See
    [apply a pack's bindings](/reference/cli/#apply-a-packs-bindings) for every
    rule.
 
