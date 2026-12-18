@@ -306,16 +306,23 @@ function summarizeRecords(records: WalkRecord[]): OverlayChangeSummary {
  * `owner` is who everything apply creates is handed to, from `applyOwner`, or
  * `undefined` where the daemon already gives the helper's writes to the host user.
  */
+async function assertReviewedLiveState(
+  docker: DockerRunner,
+  target: OverlayHelperTarget,
+  expectedReviewDigest: string | undefined
+): Promise<void> {
+  if (expectedReviewDigest === undefined) return;
+  const current = await inspectOverlayChanges(docker, target);
+  if (current.reviewDigest !== expectedReviewDigest) throw new WriteBackDriftError();
+}
+
 export async function applyOverlayChanges(
   docker: DockerRunner,
   target: OverlayHelperTarget,
   owner: HostIdentity | undefined,
   expectedReviewDigest?: string
 ): Promise<WriteBackApplySummary> {
-  if (expectedReviewDigest !== undefined) {
-    const current = await inspectOverlayChanges(docker, target);
-    if (current.reviewDigest !== expectedReviewDigest) throw new WriteBackDriftError();
-  }
+  await assertReviewedLiveState(docker, target, expectedReviewDigest);
   const mode = 'apply';
   let stdout: string;
   let stderr: string;
