@@ -1,7 +1,7 @@
-import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
+import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { executionUserIdOf } from '@archon/core/operations/run-authorization';
 import { ConversationNotFoundError, resolveTitleRequest } from '@archon/core';
-import { NoDefaultProviderError } from '@archon/provider-contract';
+import { NO_DEFAULT_PROVIDER_REFUSAL, NoDefaultProviderError } from '@archon/provider-contract';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import { getArchonWorkspacesPath } from '@archon/paths';
@@ -19,6 +19,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { errorSchema } from './schemas/common.schemas';
 import { routeWriters } from '../services/route-writers';
 import { toApiConversation } from './api-serializers';
 import {
@@ -28,6 +29,7 @@ import {
   createConversationBodySchema,
   createConversationResponseSchema,
   listConversationsQuerySchema,
+  noDefaultProviderErrorSchema,
   successResponseSchema,
   updateConversationBodySchema,
 } from './schemas/conversation.schemas';
@@ -83,7 +85,12 @@ const createConversationRoute = createRoute({
       content: { 'application/json': { schema: createConversationResponseSchema } },
       description: 'Created conversation',
     },
-    400: jsonError('Bad request, or no default provider is configured'),
+    400: {
+      content: {
+        'application/json': { schema: z.union([noDefaultProviderErrorSchema, errorSchema]) },
+      },
+      description: 'Bad request, or no default provider is configured (`refusal.code`)',
+    },
     401: jsonError('Authentication required'),
     500: jsonError('Server error'),
     503: jsonError('Identity backend unavailable'),
@@ -256,7 +263,11 @@ export function registerConversationRoutes(
 
       return c.json({ conversationId: conversation.platform_conversation_id, id: conversation.id });
     } catch (error) {
-      if (error instanceof NoDefaultProviderError) return apiError(c, 400, error.message);
+      if (error instanceof NoDefaultProviderError)
+        return c.json(
+          { error: error.message, refusal: { code: NO_DEFAULT_PROVIDER_REFUSAL } },
+          400
+        );
       getLog().error({ err: error }, 'create_conversation_failed');
       return apiError(c, 500, 'Failed to create conversation');
     }

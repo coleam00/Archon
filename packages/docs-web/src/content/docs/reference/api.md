@@ -115,6 +115,10 @@ curl -X POST http://localhost:3090/api/conversations \
 
 Returns the created conversation as `{ conversationId, id }`.
 
+With no default provider configured, nothing is created and the route answers **400** with
+`{ "error": "...", "refusal": { "code": "no_default_provider" } }`: `error` says how to set one,
+and `refusal.code` is what to branch on.
+
 A conversation has two ids. `conversationId` (`platform_conversation_id` in a listed row) is
 its platform id: the `{id}` in every `/api/conversations/{id}` path. `id` is its record id, which [starting a run](#start-a-run) takes as `conversation`. `GET
 /api/conversations` lists both for each conversation.

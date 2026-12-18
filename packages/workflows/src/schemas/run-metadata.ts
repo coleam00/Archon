@@ -4,6 +4,7 @@
  */
 import { isAbsolute } from 'path';
 import { z } from 'zod';
+import { NO_DEFAULT_PROVIDER_REFUSAL } from '@archon/provider-contract';
 // A value import with no runtime cycle: output-ref imports from schemas only as types.
 import {
   canonicalValueText,
@@ -271,7 +272,7 @@ export const startRefusalReasonSchema = z.enum([
   'checkout_refused',
   'inputs_unmapped',
   'link_refused',
-  'no_default_provider',
+  NO_DEFAULT_PROVIDER_REFUSAL,
   'file_setting_missing',
   'workflow_unknown',
   'inputs_missing',

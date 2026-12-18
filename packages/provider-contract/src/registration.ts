@@ -77,6 +77,13 @@ export class NoDefaultProviderError extends Error {
   }
 }
 
+/**
+ * The code for a refusal for want of a default provider: the reason a start refused in
+ * preparation stores, and the code an API refusal answers beside its message. Every reader
+ * branches on this, never on {@link NoDefaultProviderError}'s text.
+ */
+export const NO_DEFAULT_PROVIDER_REFUSAL = 'no_default_provider';
+
 export function providerVersionMismatchMessage(
   id: string,
   installed: string,

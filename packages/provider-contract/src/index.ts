@@ -131,6 +131,7 @@ export {
   noDefaultProviderMessage,
   NO_DEFAULT_PROVIDER_MESSAGE,
   NoDefaultProviderError,
+  NO_DEFAULT_PROVIDER_REFUSAL,
   providerVersionMismatchMessage,
   CREDENTIAL_KINDS,
   STORED_CREDENTIAL_KINDS,

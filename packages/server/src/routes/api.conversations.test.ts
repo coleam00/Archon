@@ -258,7 +258,10 @@ describe('POST /api/conversations', () => {
     const response = await create(JSON.stringify({}));
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: NO_DEFAULT_PROVIDER_MESSAGE });
+    expect(await response.json()).toEqual({
+      error: NO_DEFAULT_PROVIDER_MESSAGE,
+      refusal: { code: 'no_default_provider' },
+    });
   });
 
   test('an unrelated creation failure still answers a generic 500', async () => {

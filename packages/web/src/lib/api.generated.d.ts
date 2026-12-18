@@ -849,13 +849,21 @@ export interface paths {
             'application/json': components['schemas']['CreateConversationResponse'];
           };
         };
-        /** @description Bad request, or no default provider is configured */
+        /** @description Bad request, or no default provider is configured (`refusal.code`) */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | {
+                  error: string;
+                  refusal: {
+                    /** @enum {string} */
+                    code: 'no_default_provider';
+                  };
+                }
+              | components['schemas']['Error'];
           };
         };
         /** @description Authentication required */

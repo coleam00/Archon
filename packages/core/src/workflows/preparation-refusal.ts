@@ -8,7 +8,7 @@
  */
 import { IsolationFailure } from '@archon/isolation';
 import { checkoutHeldBy, PromisedCheckoutError } from '@archon/isolation/types';
-import { NoDefaultProviderError } from '@archon/provider-contract';
+import { NO_DEFAULT_PROVIDER_REFUSAL, NoDefaultProviderError } from '@archon/provider-contract';
 import { FileSettingError } from '@archon/workflows/pack-settings';
 import { PrHeadUnavailableError } from '@archon/workflows/pr-head-start';
 import { ForgeRequirementError } from '@archon/workflows/run-forge-access';
@@ -60,7 +60,8 @@ export function preparationRefusal(error: unknown, stage: PreparationStage) {
     return { refusal: 'checkout_refused', problem: storedProblem(error.message) } as const;
   if (error instanceof FileSettingError)
     return { refusal: 'file_setting_missing', fileSetting: error.fileSetting } as const;
-  if (error instanceof NoDefaultProviderError) return { refusal: 'no_default_provider' } as const;
+  if (error instanceof NoDefaultProviderError)
+    return { refusal: NO_DEFAULT_PROVIDER_REFUSAL } as const;
   // The preflight's own text names why: the daemon it could not reach, or the image to build.
   if (
     error instanceof IsolationFailure &&
