@@ -32,10 +32,7 @@ import {
   pluginReleaseAsset,
   providerManifestSchema,
 } from '../packages/plugin-manifest/src/index';
-import {
-  MAINTAINED_PROVIDER_IDS,
-  PROVIDER_INSTALL_COMMAND,
-} from '../packages/provider-contract/src/registration';
+import { MAINTAINED_PROVIDER_IDS } from '../packages/provider-contract/src/registration';
 import { companionSource } from './plugin-companion-sources';
 
 const [distArg, target, version, webTarballArg] = Bun.argv.slice(2);
@@ -186,11 +183,12 @@ const smokes: { name: string; run: () => void | Promise<void> }[] = [
   {
     // A release CLI carries no maintained provider. A run fails before any worktree and names
     // the install command: generically on a fresh install, and for the configured provider on
-    // an upgraded one.
+    // an upgraded one. The expected text is spelled out, not imported from the code that writes
+    // it, so the smoke checks what a user reads.
     name: 'missing provider',
     async run() {
       for (const [config, expected] of [
-        ['', PROVIDER_INSTALL_COMMAND],
+        ['', `archon provider add <${MAINTAINED_PROVIDER_IDS.join('|')}>`],
         ['defaultAssistant: claude', 'archon provider add claude'],
       ] as const) {
         const repo = gitRepo();
