@@ -12,6 +12,7 @@ function binding(bindingId: string, fields: Partial<Binding> & Pick<Binding, 'st
     workflow: 'stage-b',
     error: null,
     retryable: false,
+    refusal: null,
     disposition: null,
     ...fields,
   };

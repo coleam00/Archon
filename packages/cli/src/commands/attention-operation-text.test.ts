@@ -40,6 +40,7 @@ describe('the starts a settling close reports', () => {
           status: 'pending',
           error: null,
           retryable: false,
+          refusal: null,
           disposition: null,
         },
       ],
@@ -55,6 +56,7 @@ describe('the starts a settling close reports', () => {
       hostId: null,
       workflow: 'build',
       error: 'Checkout: x',
+      refusal: null,
       disposition: null,
     };
     const refused = start({
@@ -83,11 +85,34 @@ describe('the starts a settling close reports', () => {
       hostId: 'h',
       workflow: 'build',
       error: 'no provider',
+      refusal: null,
       disposition: null,
     };
     const refused = start({ bindings: [{ ...binding, status: 'rejected', retryable: true }] });
     const text = await startsText({ item: ITEM, starts: [refused] }, store, served);
     expect(text).toContain('archon trigger retry --receipt receipt-1 --binding build');
+    // At its used limit a plain retry is refused again, so the offer is an admin's grant.
+    const limit = {
+      name: 'rounds',
+      starts: 2,
+      granted: 0,
+      used: 2,
+      bindingId: 'build',
+      workflow: 'build',
+    };
+    const atLimit = start({
+      bindings: [
+        {
+          ...binding,
+          status: 'rejected',
+          retryable: true,
+          refusal: { reason: 'start_limit', limit },
+        },
+      ],
+    });
+    expect(await startsText({ item: ITEM, starts: [atLimit] }, store, served)).toContain(
+      "an answer to an asks-settled binding that grants 'rounds', or an admin's archon trigger retry --receipt receipt-1 --binding build --grant"
+    );
     // A failed preparation is its host's to prepare again; retry would refuse it.
     const failed = start({ bindings: [{ ...binding, status: 'failed', retryable: false }] });
     const again = await startsText({ item: ITEM, starts: [failed] }, store, served);

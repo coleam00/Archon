@@ -6,7 +6,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-host';
 import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
 import type { HeldStart, StartBindingInspection } from '@archon/workflows/resource-start-store';
-import { retryLine } from '@archon/workflows/attention-text';
+import { retryLine } from '@archon/workflows/trigger-commands';
 import { recoverPreparationCommand } from '@archon/workflows/trigger-commands';
 import { describeHolds, type Hold } from '@archon/workflows/schemas/hold';
 import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
@@ -91,7 +91,7 @@ function retryOffers(receiptId: string, bindings: readonly StartBindingInspectio
     )
     .map(
       binding =>
-        `Binding ${binding.bindingId} was refused: ${retryLine(receiptId, binding.bindingId)}.`
+        `Binding ${binding.bindingId} was refused: ${retryLine(receiptId, binding.bindingId, binding.refusal)}.`
     );
 }
 

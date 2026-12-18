@@ -40,10 +40,14 @@ export function triggerConformance(host: ConformanceHost): void {
 
     /**
      * A webhook delivery that started binding `build` with inputs mapped from its event, refused
-     * in preparation because no default provider is set.
+     * in preparation because no default provider is set; on item `itemKey` when named.
      */
-    async function refusedDelivery(): Promise<string> {
-      const fired = { ...receipt(), sourceActor: { source: 'github', id: 'octo' } };
+    async function refusedDelivery(itemKey?: string): Promise<string> {
+      const fired = {
+        ...receipt(),
+        sourceActor: { source: 'github', id: 'octo' },
+        ...(itemKey === undefined ? {} : { itemKey }),
+      };
       await host.store.acceptStartReceipt({
         receipt: fired,
         outcome: 'matched',
@@ -118,6 +122,7 @@ export function triggerConformance(host: ConformanceHost): void {
             status: 'pending',
             error: null,
             retryable: false,
+            refusal: null,
             // Not yet prepared, so admission has decided nothing.
             disposition: null,
           },
@@ -284,10 +289,10 @@ export function triggerConformance(host: ConformanceHost): void {
       const atLimit = await limitedStart(itemKey);
       expect(atLimit.status).toBe('refused');
 
-      // Only a refusal at a start limit is granted past one.
-      expect(await call('triggerRetry', { receipt: await refusedDelivery(), grant: true })).toEqual(
-        refused('not_grantable')
-      );
+      // Only a refusal at a start limit is granted past one, even one that stops the same item.
+      expect(
+        await call('triggerRetry', { receipt: await refusedDelivery(itemKey), grant: true })
+      ).toEqual(refused('not_grantable'));
       const granted = await call('triggerRetry', { receipt: atLimit.receiptId, grant: true });
       expect(granted).toMatchObject({
         ok: true,
@@ -325,6 +330,47 @@ export function triggerConformance(host: ConformanceHost): void {
         status: 'refused',
       });
     });
+
+    const grantsOf = async (refusalId: string) =>
+      (
+        await getDatabase().query(
+          'SELECT 1 FROM remote_agent_start_grants WHERE refusal_receipt_id = $1',
+          [refusalId]
+        )
+      ).rows.length;
+
+    test('a grant is refused, writing nothing, while the stage it starts runs on the item', async () => {
+      const itemKey = `grant-held-${crypto.randomUUID()}`;
+      expect((await limitedStart(itemKey)).status).toBe('admitted');
+      const atLimit = await limitedStart(itemKey);
+      expect(atLimit.status).toBe('refused');
+      await host.store.createWorkflowRun({
+        workflow_name: 'build',
+        user_message: '',
+        codebase_id: host.codebaseId,
+        item_key: itemKey,
+      });
+      expect(await call('triggerRetry', { receipt: atLimit.receiptId, grant: true })).toEqual(
+        refused('not_grantable')
+      );
+      expect(await grantsOf(atLimit.receiptId)).toBe(0);
+    });
+
+    // Who may grant is fixed here, not read from the declaration: a grant raises a limit.
+    if (host.signsIn)
+      test('a signed-in member may not grant a start past its limit, and nothing is written', async () => {
+        const { signedIn } = await import('./operator-permissions.conformance');
+        const itemKey = `grant-member-${crypto.randomUUID()}`;
+        expect((await limitedStart(itemKey)).status).toBe('admitted');
+        const atLimit = await limitedStart(itemKey);
+        expect(
+          await host.callAs(await signedIn(host, 'member'), 'triggerRetry', {
+            receipt: atLimit.receiptId,
+            grant: true,
+          })
+        ).toEqual(refused('not_permitted'));
+        expect(await grantsOf(atLimit.receiptId)).toBe(0);
+      });
 
     test('withdraw takes an untouched queued start off its queue with its source, and refuses an admitted one', async () => {
       const resource = `withdraw-${crypto.randomUUID()}`;

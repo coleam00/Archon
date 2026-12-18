@@ -11,7 +11,7 @@
  * surface's, as for the starts an answer's settlement writes: the CLI prepares it before the
  * operation reads it back, and a server's drain prepares it on its host.
  */
-import { retryCommand } from '@archon/workflows/trigger-commands';
+import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { stoppedRunIdOfRef } from '@archon/workflows/attention-item-refs';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
@@ -254,7 +254,7 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
           return refuse({
             code: 'refused_again',
             // The cause comes last, so nothing is appended to text that may end in its own period.
-            message: `The retry was refused again. Fix the cause, then retry it with ${retryCommand({ receipt: result.receiptId })}.${result.snapshot ? ` ${snapshotNote(result.bindingRevision)}` : ''} The cause: ${refusedAgain.reason}`,
+            message: `The retry was refused again. Fix the cause, then retry it with ${refusalRetryCommand({ receipt: result.receiptId }, refusedAgain.refusal)}.${result.snapshot ? ` ${snapshotNote(result.bindingRevision)}` : ''} The cause: ${refusedAgain.reason}`,
             receiptId: result.receiptId,
             replay: result.replay,
             ...refusedAgain,

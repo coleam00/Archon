@@ -10,7 +10,7 @@ import type {
   triggerOperationEntries,
 } from '@archon/core/operations/trigger-operations';
 import { snapshotNote } from '@archon/core/operations/trigger-retry';
-import { retryCommand } from '@archon/workflows/trigger-commands';
+import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
 import type { OperationText } from './operator-operations';
 
 type TriggerEntries = typeof triggerOperationEntries;
@@ -115,7 +115,7 @@ function bindingLine(receiptId: string, binding: AttentionStart['bindings'][numb
     case 'failed':
       return `${subject} failed in preparation: ${binding.error ?? 'no reason was recorded'}. Its host's next drain prepares it again.`;
     case 'rejected':
-      return `${subject} was refused${binding.error === null ? '' : `: ${binding.error}`}${binding.retryable ? `; once its cause is fixed: ${retryCommand({ receipt: receiptId, binding: binding.bindingId })}` : ''}.`;
+      return `${subject} was refused${binding.error === null ? '' : `: ${binding.error}`}${binding.retryable ? `; once its cause is fixed: ${refusalRetryCommand({ receipt: receiptId, binding: binding.bindingId }, binding.refusal)}` : ''}.`;
     case 'unmatched':
       return `${subject} was not started: no binding matched.`;
   }
