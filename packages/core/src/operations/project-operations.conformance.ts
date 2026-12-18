@@ -19,11 +19,28 @@ export function projectConformance(host: ConformanceHost): void {
     const { call } = host;
 
     let projects = 0;
-    /** A registered project over a fresh directory: a Git checkout with no remote, or a folder. */
+    /**
+     * A registered project over a fresh directory: a folder, or a Git checkout with no remote
+     * whose one local branch is `main`.
+     */
     async function registered(kind: Codebase['kind']): Promise<Codebase> {
       projects += 1;
       const path = await mkdtemp(join(host.home, `project-${String(projects)}-`));
-      if (kind === 'repo') execFileSync('git', ['init', '-q', path]);
+      if (kind === 'repo') {
+        const git = (...args: string[]) => execFileSync('git', ['-C', path, ...args]);
+        git('init', '-qb', 'main');
+        git(
+          '-c',
+          'user.name=T',
+          '-c',
+          'user.email=t@example.test',
+          'commit',
+          '-q',
+          '--allow-empty',
+          '-m',
+          'init'
+        );
+      }
       const { createCodebase } = await import('../db/codebases');
       return createCodebase({ name: `project-${String(projects)}`, default_cwd: path, kind });
     }
@@ -34,12 +51,17 @@ export function projectConformance(host: ConformanceHost): void {
       refusal: { code, message: expect.any(String), ...fields } as ProjectRefusal,
     });
 
-    test('a base branch is pinned by name and cleared by ID, where no remote can refuse it', async () => {
+    test('with no remote, a local base branch is pinned by name and cleared by ID, and a missing one is refused', async () => {
       const project = await registered('repo');
       const named = { id: project.id, name: project.name };
-      expect(await call('projectSet', { project: project.name, baseBranch: 'release' })).toEqual({
+      expect(await call('projectSet', { project: project.name, baseBranch: 'release' })).toEqual(
+        refused('base_branch_not_found')
+      );
+      const { getCodebase } = await import('../db/codebases');
+      expect((await getCodebase(project.id))?.default_branch).toBe(project.default_branch);
+      expect(await call('projectSet', { project: project.name, baseBranch: 'main' })).toEqual({
         ok: true,
-        result: { project: named, baseBranch: 'release' },
+        result: { project: named, baseBranch: 'main' },
       });
       expect(await call('projectSet', { project: project.id, clearBaseBranch: true })).toEqual({
         ok: true,

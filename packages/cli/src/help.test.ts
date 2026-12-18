@@ -963,7 +963,8 @@ Options:
                              since its scope is its input
   --cwd <path>               Override working directory (default: current directory)
   --base-branch <name>       Initial repository registration, or 'project set' on a registered project; omit at registration
-                             to follow the remote default. Use --base for a run's override.
+                             to follow the remote default. It must exist on the selected remote, or as a local branch when the
+                             repository has no remote. Use --base for a run's override.
   --folder                   Register the directory (for project add, its --path), with or without git, as a folder project
   --input <name>=<value>     Supply a declared workflow input; for 'trigger fire': set one event input as text; repeat per input
   --input-file <name>=<path> Supply a declared workflow input from a file's contents; repeat per input

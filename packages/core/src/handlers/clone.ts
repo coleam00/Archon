@@ -24,6 +24,8 @@ import {
   trustRegisteredPath,
   inspectRemoteBranch,
   inspectRemoteDefaultBranch,
+  localBranchExists,
+  toBranchName,
   validateBranchName,
   ConfiguredBaseBranchNotFoundError,
   InvalidBaseBranchError,
@@ -181,13 +183,18 @@ async function findRegisteredRemote(
   return owner;
 }
 
-/** Refuse an invalid branch name, or one the selected remote lacks; a missing or unreachable
- * remote only warns. Registration and `setProjectBaseBranch` both apply this one rule. */
+/** Registration and `setProjectBaseBranch` refuse an invalid branch name, or one missing where
+ * runs read it: the selected remote, or with no remote the local repository (a Git failure throws,
+ * never refuses). An unreachable remote, or several with none selected, only warns. */
 export async function validateBaseBranch(path: string, branch: string): Promise<void> {
   await validateBaseBranchSyntax(branch);
-  const { selected: remote } = await registrationRemotes(path);
+  const { selected: remote, names } = await registrationRemotes(path);
+  if (!remote && names.length === 0) {
+    if (await localBranchExists(toRepoPath(path), toBranchName(branch))) return;
+    throw new ConfiguredBaseBranchNotFoundError(branch, null);
+  }
   if (!remote) {
-    getLog().warn({ path }, 'registration.base_branch_no_remote');
+    getLog().warn({ path, remotes: names }, 'registration.base_branch_remote_ambiguous');
     return;
   }
   const result = await inspectRemoteBranch(
@@ -452,15 +459,12 @@ async function assertCloneDestinationAvailable(targetPath: string): Promise<void
 }
 
 async function validateBaseBranchSyntax(baseBranch: string | undefined): Promise<void> {
-  if (baseBranch !== undefined) {
-    try {
-      await validateBranchName(baseBranch);
-    } catch (error) {
-      if (error instanceof InvalidBaseBranchError)
-        throw new ProjectRegistrationError(error.message);
-      throw error;
-    }
-  }
+  if (baseBranch === undefined) return;
+  await validateBranchName(baseBranch).catch((error: unknown) => {
+    throw error instanceof InvalidBaseBranchError
+      ? new ProjectRegistrationError(error.message)
+      : error;
+  });
 }
 
 /**
