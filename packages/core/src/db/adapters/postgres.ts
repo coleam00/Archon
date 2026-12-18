@@ -466,6 +466,10 @@ export const postgresDialect: SqlDialect = {
     return 'NOW()';
   },
 
+  timestamp(at: Date): string {
+    return at.toISOString();
+  },
+
   jsonMerge(column: string, paramIndex: number): string {
     // `||` alone stores a patch's null values. Subtracting the null-valued top-level
     // keys makes `{ key: null }` remove the key, as the SQLite merge does, so both

@@ -16,7 +16,7 @@ import type { IDatabase } from './adapters/types';
  * Read operations also throw on error — callers own the degradation policy.
  */
 import { pool, getDialect } from './connection';
-import type { QueryResult } from './adapters/types';
+import type { QueryResult, SqlDialect } from './adapters/types';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import { createLogger } from '@archon/paths';
 import {
@@ -98,6 +98,16 @@ export type { WorkflowEventInput } from '@archon/workflows/store';
 type EventInsertQuery = (sql: string, params?: unknown[]) => Promise<QueryResult<unknown>>;
 
 /**
+ * An event's `created_at`, taken at insert time, to the millisecond, on the app clock that
+ * rulings and ask closes use, so an item's answer timeline orders them within one second.
+ * SQLite's column default keeps only seconds, and PostgreSQL's NOW() is the transaction's
+ * start. Order within a run is still `event_order`.
+ */
+function eventCreatedAt(dialect: SqlDialect): string {
+  return dialect.timestamp(new Date());
+}
+
+/**
  * Insert one workflow-event row via `query` and THROW on failure. This is the
  * single source of truth for the event columns and dialect UUID; the autocommit
  * writers below queue it in run order, while callers that
@@ -112,8 +122,8 @@ export async function insertWorkflowEvent(
   const dialect = getDialect();
   const id = dialect.generateUuid();
   await query(
-    `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, step_index, step_name, data)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
+    `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, step_index, step_name, data, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [
       id,
       data.workflow_run_id,
@@ -121,6 +131,7 @@ export async function insertWorkflowEvent(
       data.step_index ?? null,
       data.step_name ?? null,
       JSON.stringify(data.data ?? {}),
+      eventCreatedAt(dialect),
     ]
   );
 }
@@ -194,8 +205,8 @@ export async function persistWorkflowEventIfRunning(
     options?.allowPaused === true ? "status IN ('running', 'paused')" : "status = 'running'";
   const result = await inRunOrder(data.workflow_run_id, () =>
     pool.query(
-      `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, step_index, step_name, data)
-     SELECT $1, $2, $3, $4, $5, $6
+      `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, step_index, step_name, data, created_at)
+     SELECT $1, $2, $3, $4, $5, $6, $7
      FROM remote_agent_workflow_runs
      WHERE id = $2 AND ${statusPredicate}${getDialect().rowLock()}`,
       [
@@ -205,6 +216,7 @@ export async function persistWorkflowEventIfRunning(
         data.step_index ?? null,
         data.step_name ?? null,
         JSON.stringify(data.data ?? {}),
+        eventCreatedAt(getDialect()),
       ]
     )
   );
