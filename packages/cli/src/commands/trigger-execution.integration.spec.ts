@@ -959,3 +959,39 @@ test('a CLI-drained run naming a headless cli conversation posts no result card,
     restore();
   }
 });
+
+test('a CLI-drained run still completes cleanly when conversation lookup throws, suppressing only the result card', async () => {
+  const { host, id, webConversationId, recorded, restore } = await runCliDrainedConversationTest(
+    'name: portable\ndescription: Portable trigger\nworktree:\n  enabled: false\nnodes:\n  - id: result\n    bash: echo done\n'
+  );
+  const failingHost: WorkflowHost = {
+    ...host,
+    records: {
+      ...host.records,
+      conversations: {
+        ...host.records.conversations,
+        getConversationById: async () => {
+          throw new Error('conversation store temporarily unavailable');
+        },
+      },
+    },
+  };
+  const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    await triggerCommand(failingHost, 'execute', [id], { host: 'host' });
+
+    expect((await failingHost.deps.store.getWorkflowRun(id))?.status).toBe('completed');
+    const forConv = recorded.filter(m => m.conversationId === webConversationId);
+    expect(
+      forConv.some(
+        m =>
+          m.metadata?.category === 'workflow_dispatch_status' ||
+          m.content.includes('Starting workflow')
+      )
+    ).toBe(true);
+    expect(forConv.filter(m => m.metadata?.category === 'workflow_result')).toHaveLength(0);
+  } finally {
+    logSpy.mockRestore();
+    restore();
+  }
+});
