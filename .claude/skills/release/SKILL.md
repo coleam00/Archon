@@ -359,6 +359,32 @@ EOF
 
 Return the PR URL to the user.
 
+### Step 8.5: Dry-run the release workflow before merging (MANDATORY)
+
+> **Why**: the release workflow's smoke tests (missing provider, bundled defaults,
+> provider plugins, forge and chat plugins, `archon serve`) run nowhere else: not on
+> PRs, not on dev pushes. On 0.20.0 they failed only after the tag was pushed, so the
+> release shipped no binaries, its GitHub release had to be deleted, and the fix went
+> out as 0.20.1. Step 1.5's `--help` smoke does not reach them.
+
+With the release commit pushed to dev (Step 8), run the same workflow on it, without
+publishing, and wait for it:
+
+```bash
+gh workflow run release.yml --repo coleam00/Archon --ref dev -f version=vx.y.z -f dry-run=true
+sleep 10
+RUN_ID=$(gh run list --repo coleam00/Archon --workflow release.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run watch "$RUN_ID" --repo coleam00/Archon --exit-status --interval 30
+```
+
+`dry-run=true` builds every platform's binary and runs every smoke step, and skips the
+`release` and `update-homebrew` jobs, so nothing is published. Check the run's head commit is
+the release commit (`gh run view "$RUN_ID" --json headSha`).
+
+**If it fails, do not merge the release PR.** Nothing is public yet: fix the cause on a
+branch off dev, merge it, and re-run this step (the release PR picks the fix up). Re-run a
+failed job once before calling it a flake. Only a green dry run lets Step 9 tag.
+
 ### Step 9: Tag, Release, and Sync After Merge
 
 After the PR is merged (either by the user or via `gh pr merge`):
@@ -890,6 +916,7 @@ Include a line in the new release's CHANGELOG that references the broken prior v
   ship features as a patch.
 - **NEVER skip Step 1.5 (pre-flight compiled-binary smoke).** If the stack is a Bun/Node project with a build-binaries script, the `bun build --compile` smoke test runs before version bump, PR, or tag. Skipping it means every bundler regression or module-init crash only surfaces after the tag is pushed — by which point `releases/latest` is already 404-ing for every user. The ~30s cost is paid to keep the failure mode local.
 - If Step 1.5 fails, **abort the release** and fix the underlying issue on a feature branch. Do not "just skip it" and hope CI doesn't repro the problem.
+- **NEVER merge the release PR or tag before Step 8.5's dry run is green.** The release workflow's smoke tests run nowhere else; a failure after the tag ships a release with no binaries (0.20.0).
 - NEVER skip the review step — always show the changelog before committing
 - NEVER include "Co-Authored-By: Claude" or any AI attribution in the commit
 - NEVER add emoji to changelog entries unless the user asks
