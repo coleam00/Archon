@@ -28,8 +28,14 @@ import {
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { IsolationFailure } from '../errors';
+import { WriteBackDriftError } from '@archon/workflows/container-context';
 import type { DockerRunner } from './docker-exec';
-import { applyOverlayChanges, summarizeOverlayChanges, buildWalkScript } from './overlay';
+import {
+  applyOverlayChanges,
+  summarizeOverlayChanges,
+  buildWalkScript,
+  inspectOverlayChanges,
+} from './overlay';
 
 // These scripts ONLY ever execute inside the Linux runner container in production.
 // Git-Bash on Windows can't create real symlinks (`ln -s` copies) and MSYS mangles
@@ -582,6 +588,57 @@ describe('the summary lists exactly what apply does', () => {
     expect(readFileSync(join(dest, 'kept'), 'utf8')).toBe(
       'a live file where the run has a directory'
     );
+  });
+
+  test.skipIf(isWin)(
+    'a live edit after review makes the approved digest refuse every write',
+    async () => {
+      const { root, upper, dest, ws } = makeDirs();
+      writeFileSync(join(upper, 'notes.md'), 'agent copy');
+      writeFileSync(join(dest, 'notes.md'), 'v1');
+      const target = { volume: join(root, 'upper'), hostRoot: ws, image: 'fixture' };
+      const docker = dockerAsBash();
+      const reviewed = await inspectOverlayChanges(docker, target);
+
+      writeFileSync(join(dest, 'notes.md'), 'user edit v2');
+      await expect(
+        applyOverlayChanges(docker, target, undefined, reviewed.reviewDigest)
+      ).rejects.toBeInstanceOf(WriteBackDriftError);
+      expect(readFileSync(join(dest, 'notes.md'), 'utf8')).toBe('user edit v2');
+      expect(docker.stdouts).toHaveLength(2); // the review and the refuse-only preflight
+    }
+  );
+
+  test.skipIf(isWin)(
+    'an upper edit after review makes the approved digest refuse every write',
+    async () => {
+      const { root, upper, dest, ws } = makeDirs();
+      writeFileSync(join(upper, 'notes.md'), 'reviewed upper');
+      writeFileSync(join(dest, 'notes.md'), 'v1');
+      const target = { volume: join(root, 'upper'), hostRoot: ws, image: 'fixture' };
+      const docker = dockerAsBash();
+      const reviewed = await inspectOverlayChanges(docker, target);
+
+      writeFileSync(join(upper, 'notes.md'), 'changed after review');
+      await expect(
+        applyOverlayChanges(docker, target, undefined, reviewed.reviewDigest)
+      ).rejects.toBeInstanceOf(WriteBackDriftError);
+      expect(readFileSync(join(dest, 'notes.md'), 'utf8')).toBe('v1');
+      expect(docker.stdouts).toHaveLength(2);
+    }
+  );
+
+  test.skipIf(isWin)('an unchanged live folder applies against its review digest', async () => {
+    const { root, upper, dest, ws } = makeDirs();
+    writeFileSync(join(upper, 'notes.md'), 'agent copy');
+    writeFileSync(join(dest, 'notes.md'), 'v1');
+    const target = { volume: join(root, 'upper'), hostRoot: ws, image: 'fixture' };
+    const docker = dockerAsBash();
+    const reviewed = await inspectOverlayChanges(docker, target);
+
+    const applied = await applyOverlayChanges(docker, target, undefined, reviewed.reviewDigest);
+    expect(applied.filesApplied).toBe(1);
+    expect(readFileSync(join(dest, 'notes.md'), 'utf8')).toBe('agent copy');
   });
 
   test('a partial apply counts completed deletes and links, never skips', async () => {

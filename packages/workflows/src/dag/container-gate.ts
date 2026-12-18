@@ -15,6 +15,7 @@ import type { IWorkflowPlatform, WorkflowDeps } from '../deps';
 import type { ExecutionContext } from '@archon/provider-contract';
 import {
   WRITEBACK_GATE_NODE_ID,
+  WriteBackDriftError,
   type ContainerRunContext,
   type OverlayChangeSummary,
 } from '../container-context';
@@ -167,7 +168,7 @@ function sanitizeGateText(value: string): string {
 }
 
 /** Render the write-back change summary and what each answer does, for the wait's message. */
-function renderWriteBackSummary(summary: OverlayChangeSummary): string {
+function renderWriteBackSummary(summary: OverlayChangeSummary, liveChanged = false): string {
   const { added, modified, deleted, symlinks, skipped, totalCount, truncated } = summary;
   // Faithfully represent what apply will do (M1): files by kind, symlinks as
   // `path -> target`, and the entries apply will skip (escaping symlinks among them). The approver sees exactly what lands and what won't.
@@ -185,6 +186,11 @@ function renderWriteBackSummary(summary: OverlayChangeSummary): string {
     `${totalCount} change(s): ${added.length} added, ${modified.length} modified, ${deleted.length} deleted, ${symlinks.length} symlink(s):`,
     ...preview.map(p => `  ${p}`),
   ];
+  if (liveChanged)
+    lines.push(
+      '',
+      'The live folder changed after the previous review, so nothing was applied. Review this current summary and answer again.'
+    );
   if (truncated || totalCount > preview.length) {
     lines.push(`  … and ${totalCount - preview.length} more`);
   }
@@ -269,7 +275,20 @@ export async function runContainerWriteBackGate(
 
   const decision = recordedWriteBackDecision(meta);
   if (decision === 'apply') {
-    return applyApprovedWriteBack(deps, platform, conversationId, runId, containerCtx);
+    const pending = meta.pending_writeback as { reviewDigest?: unknown } | undefined;
+    const reviewDigest =
+      typeof pending?.reviewDigest === 'string' ? pending.reviewDigest : undefined;
+    if (reviewDigest === undefined)
+      return reopenWriteBackWait(deps, platform, conversationId, runId, containerCtx, execContext);
+    return applyApprovedWriteBack(
+      deps,
+      platform,
+      conversationId,
+      runId,
+      containerCtx,
+      execContext,
+      reviewDigest
+    );
   }
   if (decision === 'discard') {
     return discardWriteBack(deps, platform, conversationId, runId, containerCtx);
@@ -297,7 +316,8 @@ export async function runContainerWriteBackGate(
     runId,
     containerCtx,
     execContext,
-    summary
+    summary,
+    finalize.reviewDigest
   );
 }
 
@@ -306,8 +326,10 @@ async function applyApprovedWriteBack(
   platform: IWorkflowPlatform,
   conversationId: string,
   runId: string,
-  containerCtx: ContainerRunContext
-): Promise<'applied'> {
+  containerCtx: ContainerRunContext,
+  execContext: Extract<ExecutionContext, { kind: 'container' }>,
+  reviewDigest: string
+): Promise<'applied' | 'skipped' | ContainerPauseReceipt> {
   // Retry-safe apply (R2-F4). CLAIM the apply atomically BEFORE mutating the live
   // root. Semantics:
   //  - `claimed` false ⇒ an earlier attempt took the claim and never recorded a
@@ -334,11 +356,15 @@ async function applyApprovedWriteBack(
   }
   let applied;
   try {
-    applied = await containerCtx.backend.applyChanges(containerCtx.envId);
+    applied = await containerCtx.backend.applyChanges(containerCtx.envId, reviewDigest);
   } catch (applyErr) {
     await deps.store.releaseWritebackClaim(runId).catch((relErr: unknown) => {
       getLog().error({ err: relErr as Error, runId }, 'dag.writeback_release_claim_failed');
     });
+    if (applyErr instanceof WriteBackDriftError) {
+      getLog().warn({ runId, envId: containerCtx.envId }, 'dag.writeback_review_drifted');
+      return reopenWriteBackWait(deps, platform, conversationId, runId, containerCtx, execContext);
+    }
     throw applyErr;
   }
   await deps.store.updateWorkflowRun(runId, {
@@ -356,6 +382,31 @@ async function applyApprovedWriteBack(
     { workflowId: runId }
   );
   return 'applied';
+}
+
+/** Inspect the current overlay again and ask for a decision bound to the new state. */
+async function reopenWriteBackWait(
+  deps: WorkflowDeps,
+  platform: IWorkflowPlatform,
+  conversationId: string,
+  runId: string,
+  containerCtx: ContainerRunContext,
+  execContext: Extract<ExecutionContext, { kind: 'container' }>
+): Promise<ContainerPauseReceipt | 'skipped'> {
+  const finalize = await containerCtx.backend.finalize(containerCtx.envId);
+  const summary = finalize.changeSummary;
+  if (!finalize.requiresApproval || !summary) return 'skipped';
+  return raiseWriteBackWait(
+    deps,
+    platform,
+    conversationId,
+    runId,
+    containerCtx,
+    execContext,
+    summary,
+    finalize.reviewDigest,
+    true
+  );
 }
 
 async function discardWriteBack(
@@ -434,10 +485,14 @@ async function raiseWriteBackWait(
   runId: string,
   containerCtx: ContainerRunContext,
   execContext: Extract<ExecutionContext, { kind: 'container' }>,
-  summary: OverlayChangeSummary
+  summary: OverlayChangeSummary,
+  reviewDigest: string | undefined,
+  liveChanged = false
 ): Promise<ContainerPauseReceipt> {
+  if (reviewDigest === undefined)
+    throw new Error('Write-back approval needs a digest of the reviewed live state.');
   await deps.store.updateWorkflowRun(runId, {
-    metadata: { pending_writeback: { envId: containerCtx.envId } },
+    metadata: { pending_writeback: { envId: containerCtx.envId, reviewDigest } },
   });
   const wait: WorkflowAttentionWaitContext & { pauseId: string } = {
     owner: 'node',
@@ -447,7 +502,7 @@ async function raiseWriteBackWait(
     options: WRITE_BACK_OPTIONS.map(option => ({ ...option })),
     pauseId: randomUUID(),
     waitingSince: new Date().toISOString(),
-    message: renderWriteBackSummary(summary),
+    message: renderWriteBackSummary(summary, liveChanged),
   };
   const outcome = await suspendContainerForPause(containerCtx);
   const boundary: ContainerPauseBoundary = {};
@@ -471,7 +526,7 @@ async function raiseWriteBackWait(
         'writeback_requested',
         'writeback_requested',
         undefined,
-        { total_count: summary.totalCount }
+        { total_count: summary.totalCount, ...(liveChanged ? { reopened: true } : {}) }
       );
       await sendPauseNotice(
         deps,

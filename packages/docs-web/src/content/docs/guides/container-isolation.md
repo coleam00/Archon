@@ -79,6 +79,8 @@ The answer only records the decision, as it does for every wait on a container r
 
 Directories the run creates are listed with a trailing `/`. Where the live folder has a file at a path the run made a directory, the file is kept and the directory and its contents are listed as skipped. The wait is skipped only when the overlay holds no changes and nothing apply would skip. Entries apply refuses, such as a file under a path that is a symlink in the live folder or a symlink pointing outside the project, are listed as skipped in the summary. Set `container.write_back: auto` on a workflow to apply without pausing (logged, for unattended jobs).
 
+An approval is bound to the overlay and live paths the summary described. If either changes while the wait is open, the approved apply writes nothing: the run opens a new write-back wait showing the current summary, so you review and answer again. An answer recorded by a binary that predates this check also opens a fresh wait instead of applying.
+
 ## Pause economics
 
 On a normal pause, including unreadable-source recovery before or inside the DAG, an operator pause or a parent blocked on a `workflow:` child mid-run, or the write-back wait at the end, Archon **`docker stop`s the container**. Once stopped, a multi-day wait costs ~0 CPU/RAM. Failed resume setup or suspension can leave the container running, as described below. An answer only records the decision; `archon workflow resume --run <run-id>` rediscovers the container by its `diy.archon.env-id` label and `docker start`s it (or recreates one over the persisted upper volume if the container is gone). If the volume itself is gone — the only place the un-applied work lived — resume **fails loudly** rather than silently restarting from an empty overlay.

@@ -47,7 +47,7 @@ import {
   type DockerRunner,
   type DockerExecOptions,
 } from '../container/docker-exec';
-import { summarizeOverlayChanges, applyOverlayChanges, applyOwner } from '../container/overlay';
+import { inspectOverlayChanges, applyOverlayChanges, applyOwner } from '../container/overlay';
 import {
   assertMountableHostMounts,
   startContainerWithOverlay,
@@ -524,11 +524,12 @@ export class ContainerBackend implements IIsolationBackend {
           'workspace path / image.'
       );
     }
-    const changeSummary = await summarizeOverlayChanges(this.docker, {
+    const inspected = await inspectOverlayChanges(this.docker, {
       volume,
       hostRoot: workspacePath,
       image,
     });
+    const changeSummary = inspected.summary;
     log.info(
       { envId, totalCount: changeSummary.totalCount, truncated: changeSummary.truncated },
       'isolation.container_finalized'
@@ -537,6 +538,7 @@ export class ContainerBackend implements IIsolationBackend {
     return {
       requiresApproval: changeSummary.totalCount > 0 || changeSummary.skipped.length > 0,
       changeSummary,
+      reviewDigest: inspected.reviewDigest,
     };
   }
 
@@ -546,7 +548,7 @@ export class ContainerBackend implements IIsolationBackend {
    * NOT tear the environment down; the caller destroys the container + volume after
    * the run completes.
    */
-  async applyChanges(envId: string): Promise<WriteBackApplySummary> {
+  async applyChanges(envId: string, expectedReviewDigest?: string): Promise<WriteBackApplySummary> {
     const meta = await this.loadMetadata(envId);
     const { volume, workspacePath, image } = meta;
     if (!volume || !workspacePath || !image) {
@@ -559,7 +561,8 @@ export class ContainerBackend implements IIsolationBackend {
     const summary = await applyOverlayChanges(
       this.docker,
       { volume, hostRoot: workspacePath, image },
-      owner
+      owner,
+      expectedReviewDigest
     );
     log.info(
       { envId, filesApplied: summary.filesApplied, filesDeleted: summary.filesDeleted },

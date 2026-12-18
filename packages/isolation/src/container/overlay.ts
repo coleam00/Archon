@@ -24,6 +24,8 @@
  *    foothold vector) and listed as skipped in the summary so the approver sees them.
  * The summary and the apply are ONE walk run in two modes (`buildWalkScript`), so
  * every refusal above is decided once and the summary lists exactly what apply does.
+ * The approval is bound to a digest of the upper and touched live paths; apply checks
+ * it before writing anything and refuses with `WriteBackDriftError` when either changed.
  * Both helper containers run with `--network none --security-opt no-new-privileges`
  * and drop every capability except the few their mode needs (`helperHardening`),
  * as defense-in-depth around the script logic.
@@ -44,8 +46,11 @@ import type {
   OverlayChangeSummary,
   WriteBackApplySummary,
 } from '@archon/workflows/container-context';
-import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { WriteBackDriftError } from '@archon/workflows/container-context';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { lstat, mkdir, mkdtemp, readdir, readlink, rm } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
 import { createLogger, getArchonTempPath } from '@archon/paths';
 import type { HostIdentity } from '../backends/container';
 import type { DockerRunner } from './docker-exec';
@@ -120,6 +125,12 @@ function parseRecords(stdout: string): WalkRecord[] {
   return out;
 }
 
+/** The summary plus the digest of the reviewed live state the apply must still match. */
+export interface OverlayInspection {
+  summary: OverlayChangeSummary;
+  reviewDigest: string;
+}
+
 /**
  * Walk the overlay upperdir and classify every change against the live root.
  * Read-only helper (volume + lower both `:ro`). See file header for the guards.
@@ -128,6 +139,18 @@ export async function summarizeOverlayChanges(
   docker: DockerRunner,
   target: OverlayHelperTarget
 ): Promise<OverlayChangeSummary> {
+  return (await inspectOverlayChanges(docker, target, false)).summary;
+}
+
+/**
+ * Walk the overlay and summarize it, also digesting the upper fingerprints and every
+ * touched live path. The digest is what the write-back approval is bound to.
+ */
+export async function inspectOverlayChanges(
+  docker: DockerRunner,
+  target: OverlayHelperTarget,
+  withFingerprints = true
+): Promise<OverlayInspection> {
   const mode = 'summary';
   let stdout: string;
   try {
@@ -145,7 +168,7 @@ export async function summarizeOverlayChanges(
       `${target.hostRoot}:/lower:ro`,
       target.image,
       '-c',
-      buildWalkScript(mode),
+      buildWalkScript(mode, withFingerprints),
       'archon-overlay',
       `/upper/${UPPER_DATA_SUBPATH}`,
       '/lower',
@@ -158,7 +181,74 @@ export async function summarizeOverlayChanges(
     });
   }
 
-  return summarizeRecords(parseRecords(stdout));
+  const records = parseRecords(stdout);
+  return {
+    summary: summarizeRecords(records),
+    reviewDigest: await reviewDigest(target.hostRoot, records),
+  };
+}
+
+type LiveEntry =
+  | { kind: 'absent' }
+  | { kind: 'file'; sha256: string }
+  | { kind: 'symlink'; target: string }
+  | { kind: 'directory'; entries: { name: string; entry: LiveEntry }[] }
+  | { kind: 'other'; mode: string }
+  | { kind: 'unreadable'; code: string };
+
+function insideRoot(root: string, relative: string): string | null {
+  const base = resolve(root);
+  const full = resolve(base, relative.replace(/\/+$/, ''));
+  return full === base || full.startsWith(`${base}${sep}`) ? full : null;
+}
+
+async function fileSha256(path: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+async function liveEntry(root: string, relative: string): Promise<LiveEntry> {
+  const full = insideRoot(root, relative);
+  if (full === null) return { kind: 'unreadable', code: 'outside_root' };
+  try {
+    const stat = await lstat(full);
+    if (stat.isSymbolicLink()) return { kind: 'symlink', target: await readlink(full) };
+    if (stat.isFile()) return { kind: 'file', sha256: await fileSha256(full) };
+    if (stat.isDirectory()) {
+      const names = (await readdir(full)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      const entries = [];
+      for (const name of names)
+        entries.push({ name, entry: await liveEntry(root, join(relative, name)) });
+      return { kind: 'directory', entries };
+    }
+    return { kind: 'other', mode: String(stat.mode) };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' ? { kind: 'absent' } : { kind: 'unreadable', code: code ?? 'error' };
+  }
+}
+
+/**
+ * The digest of what the summary classified and what the touched live paths hold. Upper
+ * `F` records let a change to the frozen overlay after the review differ too.
+ */
+async function reviewDigest(root: string, records: readonly WalkRecord[]): Promise<string> {
+  const rendered = records
+    .map(({ tag, fields }) => [tag, ...fields] as const)
+    .sort((a, b) => (a.join('\0') < b.join('\0') ? -1 : a.join('\0') > b.join('\0') ? 1 : 0));
+  const touched = new Set(
+    records
+      .filter(({ tag }) => tag === 'A' || tag === 'M' || tag === 'D' || tag === 'L')
+      .map(({ fields }) => fields[0] ?? '')
+      .filter(path => path !== '')
+  );
+  const live = [];
+  for (const path of [...touched].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)))
+    live.push([path, await liveEntry(root, path)] as const);
+  return createHash('sha256')
+    .update(JSON.stringify({ records: rendered, live }))
+    .digest('hex');
 }
 
 function summarizeRecords(records: WalkRecord[]): OverlayChangeSummary {
@@ -219,8 +309,13 @@ function summarizeRecords(records: WalkRecord[]): OverlayChangeSummary {
 export async function applyOverlayChanges(
   docker: DockerRunner,
   target: OverlayHelperTarget,
-  owner: HostIdentity | undefined
+  owner: HostIdentity | undefined,
+  expectedReviewDigest?: string
 ): Promise<WriteBackApplySummary> {
+  if (expectedReviewDigest !== undefined) {
+    const current = await inspectOverlayChanges(docker, target);
+    if (current.reviewDigest !== expectedReviewDigest) throw new WriteBackDriftError();
+  }
   const mode = 'apply';
   let stdout: string;
   let stderr: string;
@@ -444,9 +539,10 @@ export type OverlayWalkMode = 'summary' | 'apply';
  * `L` in-project symlink (`path`, `target`), `D` delete, `S` skipped (`path`,
  * `reason`). A directory that already exists prints nothing.
  */
-export function buildWalkScript(mode: OverlayWalkMode): string {
+export function buildWalkScript(mode: OverlayWalkMode, withFingerprints = false): string {
   return `${SHELL_HELPERS}
 MODE='${mode}'
+FINGERPRINT='${withFingerprints ? '1' : '0'}'
 applying() { [ "$MODE" = apply ]; }
 [ -d "$UP" ] || exit 0
 cd "$UP"
@@ -456,6 +552,12 @@ OWNER="\${4-}"
 # -h: a symlink's own owner changes; the link is never followed.
 own() {
   [ -z "$OWNER" ] || chown -h "$OWNER" "$ROOT/$1" || { printf 'ERR chown %s\\n' "$1" >&2; exit 3; }
+}
+hash_file() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
+  else cksum "$1" | awk '{print $1 ":" $2}'
+  fi
 }
 find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
   # Builtins, not sed/basename/dirname — see the note above SHELL_HELPERS in
@@ -485,6 +587,7 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
     if ! valid_name "$whname"; then printf 'S\\t%s\\tunsafe-whiteout-name\\0' "$rel"; continue; fi
     if [ -n "$dir" ]; then trel="$dir/$whname"; else trel="$whname"; fi
     if ! safe_parent "$trel" "$ROOT"; then printf 'S\\t%s\\tescaping-delete\\0' "$trel"; continue; fi
+    if [ "$FINGERPRINT" = "1" ]; then printf 'F\\t%s\\td\\t-\\0' "$trel"; fi
     if applying; then rm -rf "$ROOT/$trel" || { printf 'ERR rm %s\\n' "$trel" >&2; exit 3; }; fi
     printf 'D\\t%s\\0' "$trel"
     continue
@@ -499,6 +602,7 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
     fi
     if symlink_escapes "$ltarget"; then printf 'S\\t%s\\tescaping-symlink\\0' "$rel"; continue; fi
     if ! safe_parent "$rel" "$ROOT"; then printf 'S\\t%s\\tescaping-symlink-path\\0' "$rel"; continue; fi
+    if [ "$FINGERPRINT" = "1" ]; then printf 'F\\t%s\\tl\\t%s\\0' "$rel" "$ltarget"; fi
     if applying; then
       mkdir -p "$ROOT/$dir" 2>/dev/null || true
       rm -rf "$ROOT/$rel" || { printf 'ERR rm %s\\n' "$rel" >&2; exit 3; }
@@ -519,6 +623,7 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
       printf 'S\\t%s\\tlive-path-not-directory\\0' "$rel"
       continue
     fi
+    if [ "$FINGERPRINT" = "1" ]; then printf 'F\\t%s\\td\\t-\\0' "$rel/"; fi
     if applying; then
       mkdir "$ROOT/$rel" || { printf 'ERR mkdir %s\\n' "$rel" >&2; exit 3; }
       own "$rel"
@@ -531,6 +636,10 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
     # Decided before the write replaces it, so both modes report the same tag. -L
     # too: apply replaces a dangling symlink, which -e alone would call absent.
     if [ -e "$ROOT/$rel" ] || [ -L "$ROOT/$rel" ]; then existed=1; else existed=0; fi
+    if [ "$FINGERPRINT" = "1" ]; then
+      hash="$(hash_file "$UP/$rel")" || { printf 'ERR hash %s\\n' "$rel" >&2; exit 3; }
+      printf 'F\\t%s\\tf\\t%s\\0' "$rel" "$hash"
+    fi
     if applying; then
       mkdir -p "$ROOT/$dir" 2>/dev/null || true
       rm -rf "$ROOT/$rel" || { printf 'ERR rm %s\\n' "$rel" >&2; exit 3; }

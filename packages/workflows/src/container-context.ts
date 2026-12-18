@@ -66,6 +66,24 @@ export interface OverlayChangeSummary {
 export interface WriteBackFinalizeResult {
   requiresApproval: boolean;
   changeSummary?: OverlayChangeSummary;
+  /**
+   * What the live paths this diff touches looked like when the summary was made, as a
+   * digest. An approved apply must present the same digest; a different one means the
+   * live folder changed while the wait was open, so nothing may be written until a new
+   * summary is approved.
+   */
+  reviewDigest?: string;
+}
+
+/** An approved write-back whose live paths no longer match the reviewed state. */
+export class WriteBackDriftError extends Error {
+  constructor() {
+    super(
+      'The live folder changed after the write-back summary was approved, so nothing was applied. ' +
+        'Review the current changes and answer the write-back wait again.'
+    );
+    this.name = 'WriteBackDriftError';
+  }
 }
 
 /**
@@ -102,8 +120,12 @@ export interface ContainerWriteBackBackend {
   ): Promise<() => Promise<void>>;
   /** Inspect the overlay diff → whether a write-back gate is warranted + summary. */
   finalize(envId: string): Promise<WriteBackFinalizeResult>;
-  /** Apply the overlay diff to the live root (the ONE live-root write). */
-  applyChanges(envId: string): Promise<WriteBackApplySummary>;
+  /**
+   * Apply the overlay diff to the live root (the ONE live-root write). With
+   * `expectedReviewDigest`, the backend refuses with `WriteBackDriftError` before writing
+   * if the live paths no longer match that reviewed state.
+   */
+  applyChanges(envId: string, expectedReviewDigest?: string): Promise<WriteBackApplySummary>;
   /** Discard the overlay diff (live root untouched). */
   discardChanges(envId: string): Promise<void>;
   /** Remove the container and its overlay volume; a no-op when they are already gone. */
