@@ -23,6 +23,7 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { dlopen, FFIType } from 'bun:ffi';
 
 const [archon, workDir] = process.argv.slice(2);
 const archonHome = process.env.ARCHON_HOME;
@@ -46,8 +47,8 @@ interface Command {
   stderr: string;
 }
 
-function run(file: string, args: string[], cwd = repo): Command {
-  const result = spawnSync(file, args, { cwd, encoding: 'utf8', timeout: 600_000 });
+function run(file: string, args: string[], cwd = repo, env = process.env): Command {
+  const result = spawnSync(file, args, { cwd, encoding: 'utf8', env, timeout: 600_000 });
   return {
     code: result.status,
     stdout: result.stdout ?? '',
@@ -181,7 +182,7 @@ function renderedAction(): { command: string; argumentsLine: string } {
   return { command: field('Command'), argumentsLine: field('Arguments') };
 }
 
-const hops: { id: string; what: string; start: () => Promise<Command> }[] = [
+const hops: { id: string; what: string; hold?: boolean; start: () => Promise<Command> }[] = [
   {
     id: 'H0',
     what: 'trigger fire from the step',
@@ -198,23 +199,29 @@ const hops: { id: string; what: string; start: () => Promise<Command> }[] = [
     start: async () => cli(['--internal-schedule-launch', wrapper]),
   },
   {
+    // DIAGNOSTIC, removed before landing: H2 while this process holds the desktop open.
+    id: 'D2',
+    what: 'H2 with the desktop held open by the harness',
+    hold: true,
+    start: async () => cli(['--internal-schedule-launch', wrapper]),
+  },
+  {
     id: 'H3',
     what: "the task's action from its XML (conhost --headless)",
     start: async () => {
       const { command, argumentsLine } = renderedAction();
-      // The command line goes through as Task Scheduler passes it, unquoted again.
-      const child = Bun.spawn([command, argumentsLine], {
-        cwd: repo,
-        windowsVerbatimArguments: true,
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      const code = await child.exited;
-      return {
-        code,
-        stdout: await new Response(child.stdout).text(),
-        stderr: await new Response(child.stderr).text(),
-      };
+      // Start-Process passes a single argument string through as the raw command line,
+      // as Task Scheduler does, and starts the action with no console of its own.
+      return run(
+        'pwsh',
+        [
+          '-NoProfile',
+          '-Command',
+          'Start-Process -FilePath $env:TICK_COMMAND -ArgumentList $env:TICK_ARGUMENTS -Wait',
+        ],
+        repo,
+        { ...process.env, TICK_COMMAND: command, TICK_ARGUMENTS: argumentsLine }
+      );
     },
   },
   {
@@ -237,12 +244,60 @@ interface HopResult {
   };
 }
 
+// DIAGNOSTIC, removed before landing: Git Bash and git run inside a wrapper on the hidden
+// desktop, while the launcher still holds it.
+function holdDesktop(): () => void {
+  const user32 = dlopen('user32.dll', {
+    CreateDesktopW: {
+      args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u32, FFIType.u32, FFIType.ptr],
+      returns: FFIType.u64,
+    },
+    CloseDesktop: { args: [FFIType.u64], returns: FFIType.i32 },
+  }).symbols;
+  const desktop = user32.CreateDesktopW(
+    Buffer.from('ArchonSchedules\0', 'utf16le'),
+    null,
+    null,
+    0,
+    0x0003,
+    null
+  );
+  if (desktop === 0n) throw new Error('CreateDesktopW failed');
+  return () => {
+    user32.CloseDesktop(desktop);
+  };
+}
+const d1Wrapper = join(workDir, 'd1.cmd');
+const d1Out = join(workDir, 'd1.out');
+writeFileSync(
+  d1Wrapper,
+  [
+    '@echo off',
+    `"C:\\Program Files\\Git\\bin\\bash.exe" -c "echo bash ran" > "${d1Out}" 2>&1`,
+    `echo bash exit %ERRORLEVEL% >> "${d1Out}"`,
+    `git --version >> "${d1Out}" 2>&1`,
+    `echo git exit %ERRORLEVEL% >> "${d1Out}"`,
+    '',
+  ].join('\r\n')
+);
+const d1 = cli(['--internal-schedule-launch', d1Wrapper]);
+const d1Text = `launcher exit ${String(d1.code)}\n${(() => {
+  try {
+    return readFileSync(d1Out, 'utf8');
+  } catch {
+    return '(no output file)';
+  }
+})()}`;
+console.log(`D1: bash and git inside a wrapper on the hidden desktop\n${d1Text}`);
+
 const results: HopResult[] = [];
 for (const r of runIds()) seen.add(r.id);
 for (const hop of hops) {
   console.log(`${hop.id}: ${hop.what}`);
+  const release = hop.hold ? holdDesktop() : undefined;
   const command = await hop.start();
   const found = await nextRun();
+  release?.();
   let summary: HopResult['run'];
   if (found !== undefined) {
     const got = json<Record<string, unknown>>(
@@ -251,10 +306,11 @@ for (const hop of hops) {
     );
     writeFileSync(join(workDir, `${hop.id}-run.json`), JSON.stringify(got, null, 2));
     const record = got.terminal_record as Record<string, unknown> | null;
+    const nodes = (record?.nodes ?? []) as { error?: string }[];
     summary = {
       id: found.id,
       status: found.status,
-      error: record?.error ?? null,
+      error: nodes.find(n => n.error)?.error ?? record?.error ?? null,
       firstFailedNode: record?.first_failed_node ?? null,
       checkoutBaseline: got.checkout_baseline ?? null,
     };
@@ -316,6 +372,10 @@ const summary = [
         .map(cell)
         .join(' | ')} |`
   ),
+  '',
+  '```text',
+  `D1, bash and git inside a wrapper on the hidden desktop:\n${d1Text}`,
+  '```',
   '',
   `Account: \`${environment.whoami}\``,
   '',
