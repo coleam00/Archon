@@ -510,10 +510,14 @@ savepoint rolls back trigger installation and leaves the completion fingerprint 
 Only trigger-install permission errors use this polling fallback. Version-row writes,
 fingerprint writes (including a missing version row), and other trigger errors abort initialization.
 Source checkouts all record the applied build as `dev`, so a
-checkout that predates the PostgreSQL fingerprint can converge against the same database
-without invalidating a newer checkout's fingerprint, and the newer checkout keeps the older
-function bodies. To force convergence in that case, clear it:
-`UPDATE remote_agent_schema_version SET schema_fingerprint = NULL WHERE id = 1`.
+source checkout from before 2026-10-28, when the PostgreSQL fingerprint was added, can converge
+against a database shared with a newer checkout without invalidating the newer checkout's
+fingerprint. The newer checkout then skips convergence and keeps the older function bodies.
+Released installs cannot reach this state, because each release records its own version as the
+applied build. Archon has no command to force convergence. To stop it happening again, update
+the old checkout or stop running it against that database. A database already in this state
+keeps the older function bodies until a build with a different fingerprint converges against
+it: a later checkout whose schema SQL changed, or a released build.
 
 ### Workflow origin compatibility
 
