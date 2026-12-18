@@ -1,50 +1,25 @@
 import {
   RESUMABLE_WORKFLOW_STATUSES,
   attentionForm,
-  readWorkflowWaitContext,
   pausedAttentionWait,
   readExecutionOwner,
   recordedResumeRefusal,
+  removedPauseRefusal,
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { restartFrom } from '@archon/workflows/schemas/resource-start';
 import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
-import { supersedesCommand, type IWorkflowStore } from '@archon/workflows/store';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { restartRefusalOf } from '../../workflows/run-restart';
 import { runExecutor } from '@archon/workflows/run-attention-resolution';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
-import {
-  signalWorkflowWaitRequestSchema,
-  type SignalWorkflowWaitRequest,
-} from '../../schemas/workflow-run';
 import type { RunActor } from '../run-authorization';
 import { hostname } from 'node:os';
-import { getLog, type OperationContext } from './context';
-import { isSubrun } from './teardown';
+import type { OperationContext } from './context';
 import { ResumeRefusedError } from './resume-refusal';
 
 export interface WorkflowStatusData {
   runs: DashboardWorkflowRun[];
-}
-
-export async function signalWorkflowWait(
-  ctx: OperationContext,
-  runId: string,
-  request: SignalWorkflowWaitRequest,
-  actor: RunActor
-): Promise<{ signaled: boolean }> {
-  const run = await ctx.getRunOrThrow(runId, 'operations.workflow_signal_lookup_failed');
-  await ctx.assertMayAct(run, actor, 'signal');
-  const wait = readWorkflowWaitContext(run.metadata?.wait);
-  const { event, occurrence, resumeAt, payload } = signalWorkflowWaitRequestSchema.parse(request);
-  if (
-    wait?.kind !== 'event' ||
-    wait.event !== event ||
-    (occurrence !== undefined && wait.pauseId !== occurrence) ||
-    (resumeAt !== undefined && wait.resumeAt !== resumeAt)
-  )
-    return { signaled: false };
-  return ctx.store.signalWorkflowWait(runId, wait, payload);
 }
 
 /** How many active runs one listing page holds; the dashboard shows one page. */
@@ -105,7 +80,7 @@ export async function resumeWorkflow(
     const retired = runFilesRetiredMessage(run) ?? '';
     const restart = restartCommandFor(run);
     throw notResumableError(
-      restart ? `${retired} Start it again with: ${restart}` : retired,
+      restart ? `${retired} Start it again with runRestart (on the CLI: \`${restart}\`).` : retired,
       restart
     );
   }
@@ -120,7 +95,7 @@ export async function resumeWorkflow(
   if (run.status === 'cancelled' && restart) {
     throw notResumableError(
       `Run ${run.id} was cancelled, so there is nothing to resume. ` +
-        `Start it again from its record, without its completed nodes, with: ${restart}`,
+        `Start it again from its record, without its completed nodes, with runRestart (on the CLI: \`${restart}\`).`,
       restart
     );
   }
@@ -130,8 +105,12 @@ export async function resumeWorkflow(
         'whose owner is gone can be resumed.'
     );
   }
-  // A bare resume continues a message-form wait with empty text, which keeps waits from
-  // before answers continuable. Any other form has no answer to continue with.
+  // A pause an older version recorded in a shape this build removed takes only abandon, as
+  // attention says; the engine's claim refuses it too, by the same rule.
+  const removed = removedPauseRefusal(run);
+  if (removed !== undefined) throw notResumableError(removed);
+  // A bare resume continues a message-form wait with empty text. Any other form has no
+  // answer to continue with.
   const wait = pausedAttentionWait(run);
   if (wait !== undefined && wait.answer === undefined && attentionForm(wait) !== 'message') {
     throw new ResumeRefusedError({
@@ -155,17 +134,16 @@ function notResumableError(message: string, restartCommand?: string): ResumeRefu
 }
 
 /**
- * The command that starts a run again from its record (`supersedesCommand`), fresh, without its
- * completed nodes.
- *
- * A `workflow:` sub-run gets none, also after its parent was deleted: restarting it alone
- * would run the child outside its parent, and the parent is the run to resume or abandon. A
- * run on a pull request's head gets none either: the restart route refuses it (`restartFrom`).
+ * The command that starts a run again from its record (`archon workflow restart`), fresh,
+ * without its completed nodes, or none when its record refuses a restart (`restartRefusalOf`):
+ * a `workflow:` sub-run, a run on a pull request's head, or an unreadable source record.
  */
 export function restartCommandFor(
   run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>
 ): string | undefined {
-  return isSubrun(run) || restartFrom(run) === 'binding' ? undefined : supersedesCommand(run.id);
+  return restartRefusalOf(run) === undefined
+    ? spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)
+    : undefined;
 }
 
 /**
@@ -178,7 +156,7 @@ function noCheckoutError(run: WorkflowRun): ResumeRefusedError {
   const restart = restartCommandFor(run);
   return notResumableError(
     `Run ${run.id} failed before its checkout was prepared, so there is nothing to resume.` +
-      (restart ? ` Start it again with: ${restart}` : ''),
+      (restart ? ` Start it again with runRestart (on the CLI: \`${restart}\`).` : ''),
     restart
   );
 }
@@ -243,29 +221,4 @@ export function unreachableOwner(
   if (recorded.uid !== undefined && thisUid !== undefined && recorded.uid !== thisUid)
     return `as another user (uid ${String(recorded.uid)}, pid ${String(recorded.pid)}); this is uid ${String(thisUid)}`;
   return undefined;
-}
-
-/**
- * Reset persisted per-node provider sessions for a workflow.
- *
- * Filter: workflow_name is required; scope_key narrows to one conversation (or
- * other scope), node_id narrows to one node within that scope. Omitting both
- * scope_key and node_id deletes every row for the workflow across all scopes.
- *
- * Returns the row count deleted.
- */
-export async function resetWorkflowNodeSessions(
-  ctx: OperationContext,
-  filter: Parameters<IWorkflowStore['deleteWorkflowNodeSessions']>[0]
-): Promise<{ deleted: number }> {
-  try {
-    return await ctx.store.deleteWorkflowNodeSessions(filter);
-  } catch (error) {
-    const err = error as Error;
-    getLog().error(
-      { err, errorType: err.constructor.name, ...filter },
-      'operations.workflow_reset_node_sessions_failed'
-    );
-    throw new Error(`Failed to reset workflow node sessions: ${err.message}`);
-  }
 }

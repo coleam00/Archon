@@ -93,13 +93,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
           },
         },
       },
-      {
-        id: 'gate',
-        approval: {
-          message: 'Approve $INPUTS.detail?',
-          on_reject: { prompt: 'Retry with $INPUTS.detail' },
-        },
-      },
     ]);
     const parent = wf('parent', [
       { id: 'review', include: 'parameterized', with: { detail: 'CLEAN-TEMP-FILES' } },
@@ -118,13 +111,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
         },
       },
     });
-    expect(nodeById(expanded, 'review__gate')).toMatchObject({
-      message: 'Approve CLEAN-TEMP-FILES?',
-      decisions: [
-        { id: 'approve' },
-        { id: 'reject', rework: { prompt: 'Retry with CLEAN-TEMP-FILES' } },
-      ],
-    });
   });
 
   test('an unsupplied input on those same surfaces fails the load', () => {
@@ -135,10 +121,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
         systemPrompt: 'You handle $INPUTS.fromSystem',
         agents: { helper: { description: 'd', prompt: 'Sub: $INPUTS.fromAgent' } },
       },
-      {
-        id: 'gate',
-        approval: { message: 'ok?', on_reject: { prompt: 'Retry $INPUTS.fromReject' } },
-      },
       { id: 'fan', workflow: 'child', fan_out: { items: '$INPUTS.fromFanOut' } },
     ]);
     const parent = wf('parent', [{ id: 'review', include: 'parameterized' }]);
@@ -148,7 +130,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
     const message = errors.find(error => error.filename === 'parent')?.error;
     expect(message).toContain('$INPUTS.fromAgent');
     expect(message).toContain('$INPUTS.fromFanOut');
-    expect(message).toContain('$INPUTS.fromReject');
     expect(message).toContain('$INPUTS.fromSystem');
   });
 
@@ -316,7 +297,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
           until_bash: 'test $INPUTS.value = done',
         },
       },
-      { id: 'approval', approval: { message: 'Approve $INPUTS.value?' } },
       { id: 'cancel', cancel: 'Stop: $INPUTS.value' },
       {
         id: 'subrun',
@@ -341,7 +321,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
     expect(errors).toHaveLength(0);
     const expanded = workflows.get('parent')!;
     const loop = nodeById(expanded, 'review__loop');
-    const approval = nodeById(expanded, 'review__approval');
     const group = nodeById(expanded, 'review__group');
     // Shell slots read the value from the env the executor delivers, never as source.
     expect(nodeById(expanded, 'review__shell')).toMatchObject({
@@ -351,7 +330,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
     expect(loop).toMatchObject({
       loop: { prompt: 'Do done', until_bash: 'test "${INPUTS_VALUE}" = done' },
     });
-    expect(approval).toMatchObject({ message: 'Approve done?' });
     expect(nodeById(expanded, 'review__cancel')).toMatchObject({ reason: 'Stop: done' });
     expect(nodeById(expanded, 'review__subrun')).toMatchObject({
       input: 'scope=done',

@@ -6,7 +6,7 @@
  * from its prepared launch (`launchRunsStep`, through `queuedItemStarts`). An unprepared
  * binding has no record yet, so its role is `unprepared` (`ItemStart`); nothing reads its
  * target's definition to guess it. The consumers decide from the role:
- * - End: only a step opens an end or refuses `workflow end`. An unprepared start opens it once
+ * - End: only a step opens an end or refuses `item end`. An unprepared start opens it once
  *   it is prepared and queued as a step, or once its run exists.
  * - Stop: a queued start on the item holds the stop back while it is a step, whoever caused
  *   it; an observer holds nothing. An unprepared start on the item holds the stop back too.
@@ -25,6 +25,9 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { getDatabaseType, getDialect } from './connection';
 import type { TransactionQuery } from './resource-slots';
+import { storedWorkflowName } from './stored-intent';
+import { toIsoTimestamp } from './timestamps';
+import { liveRunCondition } from './workflow-run-reads';
 
 /**
  * SQL true when run `alias` is a step of its item, not a run that observes it. On SQLite the
@@ -35,6 +38,17 @@ import type { TransactionQuery } from './resource-slots';
  */
 export function stepRun(alias: string): string {
   return `${recordedText(`${alias}.metadata`, OBSERVES_ITEM_METADATA_KEY)} IS NULL`;
+}
+
+/**
+ * SQL true when the item `itemIdSql` names has a live step: a step of it (`stepRun`) that is
+ * pending, running or paused. Such a run can still move the item on, and the items that
+ * depend on it, so it holds back the stops of both (`stoppedItemRunsSql`).
+ */
+export function liveStepOn(itemIdSql: string): string {
+  return `EXISTS (SELECT 1 FROM remote_agent_workflow_runs p
+                   WHERE p.item_id = ${itemIdSql} AND ${stepRun('p')}
+                     AND ${liveRunCondition('p')})`;
 }
 
 /** SQL for a metadata key's value as text, or NULL when the metadata does not parse (SQLite). */
@@ -101,11 +115,12 @@ export async function queuedItemStarts(
     id: string;
     launch: unknown;
     receipt_id: string | null;
+    received_at: string | Date | null;
     source_instance_id: string | null;
     source_actor: unknown;
   }>(
     `SELECT CAST(q.id AS TEXT) AS id, q.launch, CAST(r.id AS TEXT) AS receipt_id,
-            r.source_instance_id, r.source_actor
+            r.received_at, r.source_instance_id, r.source_actor
        FROM remote_agent_resource_start_requests q
        LEFT JOIN remote_agent_start_receipts r ON r.id = q.receipt_id
       WHERE q.item_id = $1 AND q.status = 'queued'
@@ -115,6 +130,8 @@ export async function queuedItemStarts(
   return queued.rows.map(row => ({
     phase: 'queued',
     requestId: row.id,
+    workflow: storedWorkflowName(row.launch),
+    receivedAt: row.received_at === null ? null : toIsoTimestamp(row.received_at),
     cause: storedStartCause({
       id: row.receipt_id,
       sourceInstanceId: row.source_instance_id,

@@ -211,7 +211,8 @@ export async function runForgeCliContext(
     deps,
     site.codebaseId,
     prepared.executionUserId,
-    prepared.config
+    prepared.config,
+    { unselectedGitHubGit: 'inherit' }
   );
   const env = { ...process.env, ...layered.envVars, [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' };
   return { cliCommand, env, cwd: site.cwd };

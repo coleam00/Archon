@@ -42,10 +42,10 @@ export function itemDeps(harness: Harness, store: IWorkflowStore = harness.store
   return {
     queue: attentionQueueSource(store, {
       findLatestByCodebaseAndWorkingPath: async () => null,
+      listActive: async () => [],
     }),
     operations: {
       answerWorkflow: notUsed,
-      respondToWorkflow: notUsed,
       assertRunActionAllowed: async () => undefined,
     },
   };
@@ -106,7 +106,7 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       const items = await openAskItems(harness.store);
       expect(items).toHaveLength(2);
       expect(items[0]).toMatchObject({
-        kind: 'attention',
+        kind: 'ask',
         form: 'select',
         other: true,
         message: 'Keep the flag?',
@@ -218,6 +218,7 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       // their answers as before.
       const source = attentionQueueSource(harness.store, {
         findLatestByCodebaseAndWorkingPath: async () => null,
+        listActive: async () => [],
       });
       const itemId = (await harness.store.getWorkflowRun(runId))?.item_id ?? '';
       const before = {
@@ -258,6 +259,7 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
 
       const source = attentionQueueSource(harness.store, {
         findLatestByCodebaseAndWorkingPath: async () => null,
+        listActive: async () => [],
       });
       const before = await readItemOfRun(source, latest);
       const answersOf = (read: typeof before) =>
@@ -481,19 +483,16 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       expect(await settledEvents(harness, runId)).toEqual([{ answered: 0, withdrawn: 2 }]);
       expect(
         await answerAttentionItem(deps, one ?? '', { choose: ['keep'] }, operator, 'cli')
-      ).toEqual({
-        kind: 'none',
-      });
+      ).toEqual({ kind: 'none', closedAs: 'withdrawn' });
 
       const mixed = await completeWithAsks(harness, [ask('A?'), ask('B?')], { item: 'issue-2' });
       const [a, b] = await openRefs(harness);
       await answerAttentionItem(deps, a ?? '', { choose: ['drop'] }, operator, 'cli');
       await withdrawAttentionItem(deps, b ?? '', operator, 'cli');
       expect(await settledEvents(harness, mixed)).toEqual([{ answered: 1, withdrawn: 1 }]);
-      // A run-held ref is answered, never withdrawn.
-      expect(await withdrawAttentionItem(deps, mixed, operator, 'cli')).toEqual({
-        kind: 'not_an_ask',
-      });
+      // Withdrawing reads any other ref: the completed run holds nothing open. A paused
+      // gate's `not_withdrawable` is the attention operations' conformance suite's.
+      expect(await withdrawAttentionItem(deps, mixed, operator, 'cli')).toEqual({ kind: 'none' });
     } finally {
       await harness.close();
     }

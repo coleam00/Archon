@@ -11,15 +11,16 @@ import type {
   WorkflowAttentionWaitContext,
   WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
+import { callingRun } from '../item-act';
 import { answererOf, type RunActor, type RunAction } from '../run-authorization';
 import type { OperationContext } from './context';
 import {
   assertAnswerAdmissible,
   ChildRunRedirectError,
-  lostGateError,
-  type GateAnswerOrigin,
+  ClaimHeldError,
+  lostPauseError,
+  type AnswerOrigin,
 } from './answer-admission';
-import type { ApprovalOperationResult } from './approve';
 
 /**
  * An answer to an attention wait: the declared option ids it chooses, or the option the
@@ -69,8 +70,13 @@ function recommendedOption(run: WorkflowRun, wait: WorkflowAttentionWaitContext)
   return option;
 }
 
-export interface AttentionAnswerOperationResult extends ApprovalOperationResult {
-  type: 'attention';
+export interface AttentionAnswerOperationResult {
+  workflowName: string;
+  workingPath: string | null;
+  userMessage: string | null;
+  codebaseId: string | null;
+  /** Internal DB UUID: resolve via getConversationById() to get platform_conversation_id. */
+  conversationId: string | null;
   /** The answer as recorded, which is what the next node reads. */
   answer: AttentionAnswer;
 }
@@ -80,30 +86,22 @@ type OpenAttentionWait = WorkflowAttentionWaitContext & { pauseId: string };
 
 /**
  * The open attention wait `run` is paused at, refusing every state where an answer to one
- * cannot land. Read-only, so the CLI's detached pre-flight runs it too.
+ * cannot land. A run `runAttention` cannot read (one an older version paused at a removed
+ * gate or a wait without a pause identity among them) is refused with its reason.
+ * Read-only, so the CLI's detached pre-flight runs it too.
  */
 export function assertAnswerable(run: WorkflowRun): OpenAttentionWait {
+  const attention = runAttention(run);
+  if (attention?.kind === 'blocked_on_children')
+    throw new ChildRunRedirectError(run.id, attention.childRunIds, attention.nodeId);
+  if (attention?.kind === 'unreadable')
+    throw new Error(`Run ${run.id} takes no answer: ${attention.detail}.`);
   const wait = pausedAttentionWait(run);
-  if (wait === undefined) {
-    const attention = runAttention(run);
-    if (attention?.kind === 'blocked_on_child')
-      throw new ChildRunRedirectError(run.id, [attention.childRunId], attention.nodeId, 'approve');
-    if (attention?.kind === 'blocked_on_children')
-      throw new ChildRunRedirectError(run.id, attention.childRunIds, attention.nodeId, 'approve');
-    throw new Error(
-      attention?.kind === 'awaiting_response'
-        ? `Run ${run.id} is paused at a gate, not an attention wait. Answer it with approve, reject or respond.`
-        : `Run ${run.id} is not paused at an attention wait (status '${run.status}').`
-    );
-  }
+  if (wait?.pauseId === undefined)
+    throw new Error(`Run ${run.id} is not paused at an attention wait (status '${run.status}').`);
   if (wait.answer !== undefined)
     throw new Error(
       `Run ${run.id}'s attention wait was already answered and is awaiting continuation.`
-    );
-  if (wait.pauseId === undefined)
-    throw new Error(
-      `Run ${run.id} paused at an attention wait before answers existed. Continue it with resume, ` +
-        'or abandon it if it should not continue.'
     );
   return { ...wait, pauseId: wait.pauseId };
 }
@@ -135,22 +133,6 @@ export function attentionAnswerFor(
 }
 
 /**
- * The answer `approve`, `reject` or `respond <decision>` stands for at an attention wait,
- * or undefined when the run is not paused at one. `approve` answers a message with its
- * text; otherwise the verb chooses the option of the same id, which the form validates.
- */
-export function attentionSugarRequest(
-  run: WorkflowRun,
-  decision: string,
-  text: string | undefined
-): AttentionAnswerRequest | undefined {
-  const wait = pausedAttentionWait(run);
-  if (wait === undefined) return undefined;
-  const choose = decision === 'approve' && attentionForm(wait) === 'message' ? [] : [decision];
-  return text === undefined ? { choose } : { choose, text };
-}
-
-/**
  * Record an answer to the attention wait `run` is paused at. The run stays paused and
  * its answer is a due continuation, so a continuation host continues it whichever
  * surface answered. `action` is the verb the caller used, for authorization.
@@ -160,31 +142,29 @@ export async function answerRun(
   run: WorkflowRun,
   request: AttentionAnswerRequest,
   actor: RunActor,
-  origin: GateAnswerOrigin,
+  origin: AnswerOrigin,
   action: RunAction
 ): Promise<AttentionAnswerOperationResult> {
   await ctx.assertMayAct(run, actor, action);
   assertAnswerAdmissible(run, origin);
   const wait = assertAnswerable(run);
   const answer = attentionAnswerFor(run, wait, request);
-  const answeredBy = answererOf(actor);
-  if (answeredBy !== undefined && !attentionAnswererSchema.safeParse(answeredBy).success)
+  const recorded = answererOf(actor);
+  if (recorded !== undefined && !attentionAnswererSchema.safeParse(recorded.by).success)
     throw new Error('The declared answerer name must be 1 to 64 characters on one line.');
-  const fromRun = actor.kind === 'operator' ? actor.fromRun : undefined;
-  if (fromRun !== undefined && (await ctx.store.getWorkflowRun(fromRun.runId)) === null)
-    throw new Error(
-      `The answer comes from inside run ${fromRun.runId}, which this store does not know.`
-    );
-  const { answered } = await ctx.store.answerAttentionWait(run.id, {
+  const fromRun = await callingRun(ctx.store, actor);
+  const written = await ctx.store.answerAttentionWait(run.id, {
     pauseId: wait.pauseId,
     answer,
     answeredVia: origin.via,
-    ...(answeredBy === undefined ? {} : { answeredBy }),
-    ...(fromRun === undefined ? {} : { fromRun }),
+    ...(recorded === undefined ? {} : { answeredBy: recorded.by }),
+    ...(recorded?.byProof ? { answeredByProof: recorded.byProof } : {}),
+    ...(fromRun === null ? {} : { fromRun }),
     answeredAt: new Date().toISOString(),
   });
-  if (!answered) {
-    throw await lostGateError(ctx, run.id, {
+  if (!written.answered) {
+    if (written.heldBy !== undefined) throw new ClaimHeldError(run.id, written.heldBy);
+    throw await lostPauseError(ctx, run.id, {
       nodeId: workflowWaitStepName(wait),
       pauseId: wait.pauseId,
     });
@@ -195,7 +175,6 @@ export async function answerRun(
     userMessage: run.user_message,
     codebaseId: run.codebase_id,
     conversationId: run.conversation_id,
-    type: 'attention',
     answer,
   };
 }
@@ -205,8 +184,8 @@ export async function answerWorkflow(
   runId: string,
   request: AttentionAnswerRequest,
   actor: RunActor,
-  origin: GateAnswerOrigin
+  origin: AnswerOrigin
 ): Promise<AttentionAnswerOperationResult> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_answer_lookup_failed');
-  return answerRun(ctx, run, request, actor, origin, 'respond');
+  return answerRun(ctx, run, request, actor, origin, 'answer');
 }

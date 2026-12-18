@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { type CommandOutput, captureCommand } from './command';
-import { type CliRoute, route, routeContext, runRoute } from './cli-route';
+import { runUnknownWorkflowSubcommand } from '../routes/workflow';
+import { type CliRoute, route, routeContext, runRoute, workflowRoute } from './cli-route';
 import { settle } from './in-process-executor';
 
 // Every spec that imports this fixture runs its CLI commands in process, several runs per
@@ -22,11 +23,17 @@ setDefaultTimeout(60_000);
 
 export const HOST = 'factory-host';
 
+/** The name the fixture's project is registered under: its directory's. */
+export const PROJECT = 'project';
+
 export interface Fixture {
   root: string;
   projectRoot: string;
   archonHome: string;
-  /** Run a command in process; returns its stdout, and throws when it exits non-zero. */
+  /**
+   * Run a command in process; returns its stdout, and throws when it exits non-zero. A
+   * `workflow run` here only records its start (`--no-follow`): `settle` executes it.
+   */
   cli: (cliRoute: CliRoute, args: string[], env?: Record<string, string>) => Promise<string>;
   /** Run a command in process and return its exit code and output, whether or not it succeeded. */
   attempt: (
@@ -45,8 +52,15 @@ export interface Fixture {
    * plugin): `act` runs with the fixture's environment, and the database closes after it.
    */
   outside: (act: () => Promise<void>) => Promise<void>;
-  /** Run every start handed off so far, and the starts their ends hand off, each to exit 0. */
-  settle: () => Promise<void>;
+  /**
+   * Run every start handed off so far, and the starts their ends hand off, each to exit 0,
+   * with `env` added to the executors' environment.
+   */
+  settle: (env?: Record<string, string>) => Promise<void>;
+  /** `settle` for starts that may fail: each executor's exit code and output, unchecked. */
+  settleOutputs: (env?: Record<string, string>) => Promise<CommandOutput[]>;
+  /** Register the repository at `path` as a project, as `project add --path` does. */
+  register: (path: string) => Promise<void>;
   /** Spawn the real CLI, for a test whose subject is the process boundary. */
   spawnCli: (args: string[]) => Promise<CommandOutput>;
   rows: <T>(sql: string) => T[];
@@ -188,8 +202,8 @@ export async function makeFixture(
   writeFileSync(join(workflows, 'build-answers.yaml'), BUILD_ANSWERS);
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
 
-  // A suite run inside a workflow node inherits its run identity and the operator's forge
-  // credentials; no command here may act as that node or reach a forge.
+  // A suite run inside a workflow node inherits its run identity; no command here may act
+  // as that node.
   const env = {
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
@@ -198,12 +212,15 @@ export async function makeFixture(
     // A shell inside an Archon run exports its own provider.
     DEFAULT_AI_ASSISTANT: '',
     ARCHON_HOME: archonHome,
-    GITHUB_TOKEN: '',
-    GH_TOKEN: '',
-    GITHUB_APP_ID: '',
   };
+  // In process, nothing executes a start until `settle`, so following one would never end.
   const attempt = (cliRoute: CliRoute, args: string[], extra: Record<string, string> = {}) =>
-    runRoute({ ...env, ...extra }, projectRoot, cliRoute, args);
+    runRoute(
+      { ...env, ...extra },
+      projectRoot,
+      cliRoute,
+      cliRoute === route.run ? [...args, '--no-follow'] : args
+    );
   const cli = async (
     cliRoute: CliRoute,
     args: string[],
@@ -244,6 +261,11 @@ export async function makeFixture(
   const { runAsUserId: userId } = JSON.parse(await cli(route.trigger, ['trigger', 'whoami'])) as {
     runAsUserId: string;
   };
+  // A run starts only in a registered project. `project add` is an operation only.
+  const register = async (path: string): Promise<void> => {
+    await cli(workflowRoute(runUnknownWorkflowSubcommand), ['project', 'add', '--path', path]);
+  };
+  await register(projectRoot);
   const binding = (
     bindingId: string,
     workflowName: string,
@@ -271,10 +293,12 @@ export async function makeFixture(
       const done = await captureCommand(env, act);
       expect(done.status, done.stderr).toBe(0);
     },
-    settle: async () => {
-      for (const ran of await settle(env, projectRoot))
+    settleOutputs: (extra = {}) => settle({ ...env, ...extra }, projectRoot),
+    settle: async (extra = {}) => {
+      for (const ran of await settle({ ...env, ...extra }, projectRoot))
         expect(ran.exitCode, ran.stderr || ran.stdout).toBe(0);
     },
+    register,
     spawnCli,
     rows,
     fireConfig: (name, workflowName, resource, capacity, hostId, installed = false) => {
@@ -346,8 +370,65 @@ export const RUN_ENDED = {
   },
 };
 
+/** A `workflow run` of `workflow` in the fixture's project, in place. */
+export const runOf = (workflow: string): string[] => [
+  ...['workflow', 'run', '--workflow', workflow, '--project', PROJECT, '--no-worktree'],
+];
+
 /** A workflow run on `item` with the inputs stage A and B declare. */
 export const runOn = (workflow: string, item: string, plan = 'p1', issue = 'i1'): string[] => [
-  ...['workflow', 'run', workflow, '--no-worktree', '--item', item],
-  ...['--input', `plan=${plan}`, '--input', `issue=${issue}`],
+  ...runOf(workflow),
+  ...['--item', item, '--input', `plan=${plan}`, '--input', `issue=${issue}`],
 ];
+
+// An AI stage whose only prompt is skipped, so it needs a provider to start and never calls one.
+export const STAGE_AI = `name: stage-ai
+description: Judge what stage A planned.
+mutates_checkout: false
+inputs:
+  plan: { required: true }
+  issue: { required: true }
+nodes:
+  - id: gate
+    bash: echo no
+  - id: judge
+    depends_on: [gate]
+    when: "$gate.output == 'yes'"
+    prompt: Judge the plan.
+`;
+
+/** A fixture with the AI stage and a CLI on a home with no default provider. */
+export async function noProviderFixture(track: (root: string) => string, label: string) {
+  const fixture = await makeFixture(track, label);
+  writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'stage-ai.yaml'), STAGE_AI);
+  // A Claude key that passes the credential check and reaches nothing: the stage's only
+  // prompt is skipped by its `when:`, so no provider is called.
+  const claude = {
+    CLAUDE_CONFIG_DIR: join(fixture.root, 'claude-config'),
+    ANTHROPIC_API_KEY: 'fixture-key',
+    ANTHROPIC_BASE_URL: 'http://127.0.0.1:9',
+    CLAUDE_API_KEY: '',
+    CLAUDE_CODE_OAUTH_TOKEN: '',
+    ANTHROPIC_AUTH_TOKEN: '',
+    CLAUDE_CODE_USE_BEDROCK: '0',
+    CLAUDE_CODE_USE_VERTEX: '0',
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+  };
+  mkdirSync(claude.CLAUDE_CONFIG_DIR);
+  const cli = (cliRoute: CliRoute, args: string[]) => fixture.cli(cliRoute, args, claude);
+  const attempt = (cliRoute: CliRoute, args: string[]) => fixture.attempt(cliRoute, args, claude);
+  const settle = () => fixture.settle(claude);
+  const attention = async () =>
+    (
+      JSON.parse(await cli(route.attention, ['workflow', 'attention', '--all', '--json'])) as {
+        items: {
+          kind: string;
+          ref: string;
+          item?: { key: string };
+          stoppedIn?: { runId: string };
+          refused?: { workflow: string; reason: string }[];
+        }[];
+      }
+    ).items;
+  return { fixture, cli, attempt, settle, attention };
+}

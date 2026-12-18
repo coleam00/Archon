@@ -1,9 +1,11 @@
 /**
- * Container run lifecycle: the lifecycle events, suspend-on-pause, and the engine-level
- * write-back gate that runs after the last node before a container run completes.
+ * Container run lifecycle: the lifecycle events, suspend-on-pause, the engine-level
+ * write-back decision that runs after the last node before a container run completes,
+ * and the teardown of the container when the run ends.
  */
+import { randomUUID } from 'node:crypto';
 import {
-  pauseGateRespectingExternalTransition,
+  pauseWaitRespectingExternalTransition,
   sendPauseNotice,
   publishContainerPause,
   type ContainerPauseBoundary,
@@ -16,18 +18,23 @@ import {
   type ContainerRunContext,
   type OverlayChangeSummary,
 } from '../container-context';
-import { gateOccurrence } from '../schemas/workflow-run';
-import { isApprovalContext } from '../schemas';
+import {
+  readWorkflowWaitContext,
+  type WorkflowAttentionWaitContext,
+} from '../schemas/workflow-run';
+import { attentionNotification } from './nodes/wait/wait';
 import { getWorkflowEventEmitter } from '../event-emitter';
 import { safeSendMessage } from '../platform-messages';
 import { getLog } from './log';
+import { isTerminalRunStatus } from '../schemas/run-status';
+import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '../deps';
 
 /**
  * Emit + persist a container-lifecycle event (fire-and-forget DB write), so the
  * create/stop/resume/write-back phases surface in all three logging layers.
  */
 function emitContainerLifecycleEvent(
-  deps: WorkflowDeps,
+  deps: Pick<WorkflowDeps, 'store'>,
   runId: string,
   phase: ContainerLifecyclePhase,
   eventType: ContainerLifecycleDbEvent,
@@ -62,15 +69,13 @@ type ContainerLifecyclePhase =
   | 'writeback_applied'
   | 'writeback_discarded';
 
-/**
- * DB `workflow_events.event_type` values written best-effort beside the lifecycle signal.
- * `writeback_requested` is not one: it commits with the write-back pause.
- */
+/** DB `workflow_events.event_type` values written best-effort beside the lifecycle signal. */
 type ContainerLifecycleDbEvent =
   | 'container_created'
   | 'container_stopped'
   | 'container_resumed'
   | 'container_destroyed'
+  | 'writeback_requested'
   | 'writeback_applied'
   | 'writeback_discarded';
 
@@ -147,7 +152,7 @@ export async function recordContainerSuspendWarning(
 
 /**
  * Sanitize an AGENT-CONTROLLED string (a file path or symlink target) before it is
- * interpolated into the approval-gate message (R2-F3). The container agent chooses
+ * interpolated into the write-back wait's message (R2-F3). The container agent chooses
  * these, so a raw newline could forge extra lines in the approver's view and Markdown
  * could forge formatting/links. We (1) replace every control char (C0/C1, incl.
  * newline/CR/tab) with a visible `?`, then (2) wrap the result in inline code with
@@ -161,7 +166,7 @@ function sanitizeGateText(value: string): string {
   return `\`${capped.replace(/`/g, "'")}\``;
 }
 
-/** Render the write-back change summary + approve/reject instructions for the gate message. */
+/** Render the write-back change summary and what each answer does, for the wait's message. */
 function renderWriteBackSummary(summary: OverlayChangeSummary): string {
   const { added, modified, deleted, symlinks, skipped, totalCount, truncated } = summary;
   // Faithfully represent what apply will do (M1): files by kind, symlinks as
@@ -193,19 +198,56 @@ function renderWriteBackSummary(summary: OverlayChangeSummary): string {
     }
     if (skipped.length > 10) lines.push(`  … and ${skipped.length - 10} more`);
   }
-  lines.push('', 'Approve to APPLY these changes to the live folder, or reject to discard them.');
+  lines.push(
+    '',
+    'Answer apply to write these changes to the live folder, or discard to drop them (the live folder stays untouched).'
+  );
   return lines.join('\n');
 }
 
 /**
- * The engine-level container write-back gate (Phase C). Runs after the last node
- * succeeds, and again on each resume (the DAG re-runs with every node skipped and
- * lands here). Returns:
- *  - pause receipt — pending an approval decision; suspension was attempted.
- *  - `applied`   — the overlay diff landed on the live root (auto policy, or
- *                  resume-after-approve). Fall through to complete the run.
- *  - `discarded` — the overlay was discarded (resume-after-reject). Complete.
+ * The write-back wait's two choices. An answer's `decision` is the option id, so the id
+ * is the decision itself.
+ */
+const WRITE_BACK_OPTIONS = [
+  { id: 'apply', does: 'Write these changes to the live folder.' },
+  { id: 'discard', does: 'Drop these changes; the live folder stays untouched.' },
+] as const;
+type WriteBackDecision = (typeof WRITE_BACK_OPTIONS)[number]['id'];
+
+/**
+ * The write-back decision recorded for a run waiting on one: `apply`, `discard`, or
+ * undefined while none is recorded. The only reader of what resolves write-back.
+ *
+ * It reads the write-back attention wait's own answer, so a bare `workflow resume`
+ * carries no decision.
+ */
+function recordedWriteBackDecision(
+  metadata: Record<string, unknown>
+): WriteBackDecision | undefined {
+  if (metadata.pending_writeback === undefined) return undefined;
+  const wait = readWorkflowWaitContext(metadata.wait);
+  if (wait?.kind !== 'attention' || wait.owner !== 'node' || wait.nodeId !== WRITEBACK_GATE_NODE_ID)
+    return undefined;
+  const answer = wait.answer;
+  if (answer === undefined || !('decision' in answer)) return undefined;
+  return WRITE_BACK_OPTIONS.find(option => option.id === answer.decision)?.id;
+}
+
+/**
+ * The engine-level container write-back decision (Phase C). Runs after the last node
+ * succeeds, and again on each resume (the DAG re-runs with every node skipped and lands
+ * here). Returns:
+ *  - pause receipt — the run waits at the write-back attention wait; suspension was
+ *                  attempted.
+ *  - `applied`   — the overlay diff landed on the live root (auto policy, or a resume
+ *                  after the wait was answered apply).
+ *  - `discarded` — the overlay was discarded (a resume after discard). Complete.
  *  - `skipped`   — empty diff; nothing to apply. Complete normally.
+ *
+ * Reaching here with no recorded decision (the resume operation refuses an unanswered
+ * wait, so only an engine re-entry does) inspects the overlay again and raises a fresh
+ * wait, so the live root is never touched without one.
  */
 export async function runContainerWriteBackGate(
   deps: WorkflowDeps,
@@ -217,49 +259,24 @@ export async function runContainerWriteBackGate(
 ): Promise<ContainerPauseReceipt | 'applied' | 'discarded' | 'skipped'> {
   const run = await deps.store.getWorkflowRun(runId);
   const meta = run?.metadata ?? {};
-  const pending = meta.pending_writeback as { envId: string } | undefined;
   // Idempotent re-entry: a resume after the decision already applied/discarded on a
-  // prior invocation just completes (L2 — never re-pause a resolved gate). Return the
+  // prior invocation just completes (L2 — never re-pause a resolved decision). Return the
   // HONEST outcome (`writeback_outcome`) so a re-entered DISCARDED run isn't mislabeled
   // as applied.
   if (meta.writeback_resolved === true) {
     return meta.writeback_outcome === 'discarded' ? 'discarded' : 'applied';
   }
 
-  const rawApproval = meta.approval;
-  const approval = isApprovalContext(rawApproval) ? rawApproval : undefined;
-  const isWriteBackGate = approval?.type === 'writeback';
-
-  // RESUME after the gate was raised. Decide STRICTLY on THIS gate's own resolution
-  // (`metadata.approval.resolved` for the `type:'writeback'` context) — NEVER the
-  // run-wide `approval_response` (a stale value from an earlier mid-DAG approval node
-  // would auto-apply) and NEVER "anything but rejected" (a plain `archon workflow resume`
-  // carries no decision → must not apply). Unresolved ⇒ FAIL CLOSED (re-pause).
-  if (pending && isWriteBackGate) {
-    if (approval.resolved === 'approved') {
-      return applyApprovedWriteBack(deps, platform, conversationId, runId, containerCtx);
-    }
-    if (approval.resolved === 'rejected') {
-      return discardWriteBack(deps, platform, conversationId, runId, containerCtx);
-    }
-    // FAIL CLOSED: a resume reached the still-open gate with no decision (e.g. a bare
-    // `archon workflow resume`). Re-raise the gate rather than touching the live root. The
-    // overlay is inspected again rather than read from an earlier pause, so the gate
-    // always shows what this binary's apply would do.
-    getLog().warn({ runId }, 'dag.writeback_resume_unresolved_repause');
-    const summary = (await containerCtx.backend.finalize(containerCtx.envId)).changeSummary;
-    return raiseWriteBackGate(
-      deps,
-      platform,
-      conversationId,
-      runId,
-      containerCtx,
-      execContext,
-      summary
-    );
+  const decision = recordedWriteBackDecision(meta);
+  if (decision === 'apply') {
+    return applyApprovedWriteBack(deps, platform, conversationId, runId, containerCtx);
+  }
+  if (decision === 'discard') {
+    return discardWriteBack(deps, platform, conversationId, runId, containerCtx);
   }
 
-  // FIRST arrival: inspect the overlay diff.
+  // No decision yet: inspect the overlay diff. A re-raised wait shows what this binary's
+  // apply would do, never a summary an earlier pause or binary recorded.
   const finalize = await containerCtx.backend.finalize(containerCtx.envId);
   const summary = finalize.changeSummary;
   if (!finalize.requiresApproval || !summary) {
@@ -272,8 +289,8 @@ export async function runContainerWriteBackGate(
     return autoApplyWriteBack(deps, platform, conversationId, runId, containerCtx);
   }
 
-  // `approve` policy (default): suspend, then raise the write-back gate.
-  return raiseWriteBackGate(
+  // `approve` policy (default): suspend, then raise the write-back wait.
+  return raiseWriteBackWait(
     deps,
     platform,
     conversationId,
@@ -312,7 +329,7 @@ async function applyApprovedWriteBack(
         'partly or not applied. Archon will not apply them again. The container and ' +
         `overlay volume (env ${containerCtx.envId}) are preserved: compare the live folder ` +
         'with the overlay, apply any missing writes and deletions by hand, then run ' +
-        `\`archon workflow abandon ${runId}\` to discard the overlay.`
+        `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\` to discard the overlay.`
     );
   }
   let applied;
@@ -392,7 +409,7 @@ async function autoApplyWriteBack(
     platform,
     conversationId,
     `✅ Auto-applied ${applied.filesApplied} file(s) to the live folder (${applied.filesDeleted} deleted). ` +
-      '(`container.write_back: auto` — no approval gate.)',
+      '(`container.write_back: auto`: applied without asking.)',
     { workflowId: runId }
   );
   getLog().info({ runId, filesApplied: applied.filesApplied }, 'dag.writeback_auto_applied');
@@ -400,75 +417,71 @@ async function autoApplyWriteBack(
 }
 
 /**
- * Raise (or re-raise) the write-back approval gate: pause the run with a synthetic
- * `type:'writeback'` ApprovalContext, persist `pending_writeback`, emit the events +
- * live pause signal, and message the user, after attempting suspension. Reused by the
- * first-arrival approve path AND the fail-closed re-pause on an unresolved resume.
+ * Raise the write-back attention wait: a `select` wait owned by the synthetic
+ * `__writeback__` node, whose message is the change summary and whose options are
+ * `apply` and `discard`. The resume that follows the answer carries it out.
+ *
+ * `pending_writeback` is written first, the ordering `autoApplyWriteBack` uses. A run is
+ * therefore never paused for write-back without it, and a crash between the two writes
+ * leaves a running run whose teardown preserves the volume (`hasUnresolvedWriteback`)
+ * and whose resume raises the wait again. A lost pause throws: it must never fall
+ * through toward completion and teardown.
  */
-async function raiseWriteBackGate(
+async function raiseWriteBackWait(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
   conversationId: string,
   runId: string,
   containerCtx: ContainerRunContext,
   execContext: Extract<ExecutionContext, { kind: 'container' }>,
-  summary: OverlayChangeSummary | undefined
+  summary: OverlayChangeSummary
 ): Promise<ContainerPauseReceipt> {
-  const message = summary
-    ? renderWriteBackSummary(summary)
-    : 'Container run finished — review before applying to the live folder.';
-  // Fold `pending_writeback` into the SAME pause write so there is no window where the
-  // run is paused-for-writeback without the resume marker (M3): pass it via the shared
-  // pause helper's `extraMetadata`, one merged write. `failClosed: true` preserves this
-  // gate's existing fail-closed contract — a lost pause here must never fall through
-  // toward the apply/teardown path (throwing is the safe behavior, and the H2
-  // teardown-preserve logic keeps the overlay volume for a retry), so it rethrows
-  // instead of tolerating the CAS miss the way the other four gate types do. This also
-  // emits the `approval_pending` live pause signal on success (same event the approval
-  // node emits, so the existing pause UI shows approve/reject). The `writeback_requested`
-  // row commits with the pause, so the pause reaches the event feed; only the live
-  // container-lifecycle signal follows it.
+  await deps.store.updateWorkflowRun(runId, {
+    metadata: { pending_writeback: { envId: containerCtx.envId } },
+  });
+  const wait: WorkflowAttentionWaitContext & { pauseId: string } = {
+    owner: 'node',
+    nodeId: WRITEBACK_GATE_NODE_ID,
+    kind: 'attention',
+    form: 'select',
+    options: WRITE_BACK_OPTIONS.map(option => ({ ...option })),
+    pauseId: randomUUID(),
+    waitingSince: new Date().toISOString(),
+    message: renderWriteBackSummary(summary),
+  };
   const outcome = await suspendContainerForPause(containerCtx);
   const boundary: ContainerPauseBoundary = {};
   const receipt = await publishContainerPause(
     runId,
     boundary,
     async () => {
-      const paused = await pauseGateRespectingExternalTransition(
+      // A run stopped from outside keeps that transition; no receipt is recorded, and the
+      // missing receipt below fails the run closed rather than falling through to teardown.
+      const paused = await pauseWaitRespectingExternalTransition(
         deps,
         runId,
-        { nodeId: WRITEBACK_GATE_NODE_ID, message, type: 'writeback' },
-        {
-          event: {
-            workflow_run_id: runId,
-            event_type: 'writeback_requested',
-            step_name: 'container',
-            data: { total_count: summary?.totalCount ?? 0 },
-          },
-          extraMetadata: {
-            pending_writeback: { envId: containerCtx.envId },
-          },
-          failClosed: true,
-          boundary,
-        }
+        wait,
+        { kind: 'started', stepName: WRITEBACK_GATE_NODE_ID },
+        boundary
       );
-      getWorkflowEventEmitter().emit({
-        type: 'container_lifecycle',
+      if (!paused) return;
+      emitContainerLifecycleEvent(
+        deps,
         runId,
-        phase: 'writeback_requested',
-      });
-
-      // failClosed makes a lost pause throw above, so this guards the type, not a reachable state.
-      if (paused === undefined) throw new Error(`Write-back gate for run ${runId} did not pause`);
+        'writeback_requested',
+        'writeback_requested',
+        undefined,
+        { total_count: summary.totalCount }
+      );
       await sendPauseNotice(
         deps,
         platform,
         conversationId,
         runId,
         WRITEBACK_GATE_NODE_ID,
-        gateOccurrence(paused),
-        'container',
-        message
+        wait.pauseId,
+        WRITEBACK_GATE_NODE_ID,
+        attentionNotification(platform, runId, wait)
       );
     },
     async () => {
@@ -484,7 +497,7 @@ async function raiseWriteBackGate(
       );
     }
   );
-  if (receipt === undefined) throw new Error(`Write-back gate for run ${runId} did not pause`);
+  if (receipt === undefined) throw new Error(`Write-back wait for run ${runId} did not pause`);
   return receipt;
 }
 
@@ -528,4 +541,147 @@ export async function announceContainerRun(
     );
     getLog().warn({ workflowRunId: runId }, 'dag.container_native_mode_gate_bypassable');
   }
+}
+
+/**
+ * H2: a container run has an UNRESOLVED write-back when its overlay diff was raised for
+ * review (`pending_writeback` set) but never applied or discarded (`writeback_resolved !==
+ * true`): a failed or partial apply, or an apply whose outcome is unknown after a crash.
+ * Teardown keeps the container and volume then: the overlay may be the only copy of the
+ * changes.
+ */
+export function hasUnresolvedWriteback(metadata: Record<string, unknown> | undefined): boolean {
+  if (!metadata) return false;
+  return metadata.pending_writeback !== undefined && metadata.writeback_resolved !== true;
+}
+
+/**
+ * How long teardown waits before each retry of a failed removal: cleanup of an ended run's
+ * data, so a timer is safe. A daemon blip or a volume still in use usually clears in seconds.
+ */
+export const CONTAINER_TEARDOWN_RETRY_DELAYS_MS = [1_000, 4_000] as const;
+
+/**
+ * Tear down a container run's container and volume when the run ends. The one decider of
+ * teardown: the executor calls it before each terminal write of the run it executes
+ * (`ending`), and on exit for a run another writer ended (`if-ended`). A preparation that
+ * created a container the engine never received calls it before failing the run.
+ *
+ * It keeps the container when the run is paused (it continues in it), when its write-back
+ * never resolved, or when the run cannot be read (fail closed). `if-ended` also keeps it
+ * while the run is not terminal. A failed removal is retried with backoff; one that still
+ * fails is left recorded on the container's environment, which attention lists as
+ * `container_leaked` until `workflow release-container` or a cleanup removes it, and on the
+ * run as a `workflow_cleanup_warning`. It never throws, so the terminal write still happens
+ * and the run keeps its own outcome.
+ */
+export async function releaseRunContainer(
+  deps: Pick<WorkflowDeps, 'store'>,
+  runId: string,
+  containerCtx: Pick<ContainerRunContext, 'envId' | 'backend'>,
+  ended: 'ending' | 'if-ended'
+): Promise<void> {
+  const { envId, backend } = containerCtx;
+  const run = await deps.store.getWorkflowRun(runId).catch((err: unknown) => {
+    getLog().error({ err, envId, workflowRunId: runId }, 'workflow.teardown_run_lookup_failed');
+    return null;
+  });
+  if (!run || run.status === 'paused') return;
+  if (ended === 'if-ended' && !isTerminalRunStatus(run.status)) return;
+  if (hasUnresolvedWriteback(run.metadata)) {
+    // The write-back failure that left it unresolved already tells the operator it is kept.
+    getLog().warn(
+      { envId, workflowRunId: runId },
+      'workflow.container_preserved_unresolved_writeback'
+    );
+    return;
+  }
+  for (const delayMs of [...CONTAINER_TEARDOWN_RETRY_DELAYS_MS, undefined]) {
+    try {
+      await backend.destroy(envId);
+      emitContainerLifecycleEvent(deps, runId, 'destroyed', 'container_destroyed');
+      return;
+    } catch (err) {
+      getLog().error({ err, envId, workflowRunId: runId }, 'workflow.container_destroy_failed');
+      if (delayMs === undefined) {
+        await recordTeardownWarning(deps, runId, err);
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
+/** The run's record of a removal that failed after its retries, which attention lists too. */
+async function recordTeardownWarning(
+  deps: Pick<WorkflowDeps, 'store'>,
+  runId: string,
+  err: unknown
+): Promise<void> {
+  const warning =
+    `Could not remove the run's isolation container and volume: ${err instanceof Error ? err.message : String(err)}. ` +
+    `Attention lists it as a leaked container; retry the removal with \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'release-container', runId)}\`.`;
+  await deps.store
+    .createWorkflowEvent({
+      workflow_run_id: runId,
+      event_type: 'workflow_cleanup_warning',
+      step_name: 'container',
+      data: { warnings: [warning] },
+    })
+    .catch((persistError: unknown) => {
+      getLog().error(
+        { err: persistError, workflowRunId: runId },
+        'workflow.container_destroy_warning_persist_failed'
+      );
+    });
+}
+
+/**
+ * The executor's deps for a container run: the run releases its container before each
+ * terminal write of its own row, so a reader that sees the run ended never finds its
+ * container still there, whichever process drained it. Only the three methods that commit
+ * a run's terminal status are wrapped, and only for this run's id: a child run's writes
+ * pass straight through. The executor's exit releases for a run another writer ended (a
+ * cooperative cancel) once its status reads terminal. Both share one release per
+ * execution, so the container is destroyed once.
+ *
+ * A container run always executes a pre-created row (the start drain and resume both pass
+ * one), which is how its id is known before any write that could end it.
+ */
+export function withContainerRelease(
+  deps: WorkflowDeps,
+  container: ContainerRunContext | undefined,
+  runId: string | undefined
+): { deps: WorkflowDeps; releaseContainerIfEnded?: () => Promise<void> } {
+  if (!container) return { deps };
+  if (runId === undefined)
+    throw new Error('A container run must execute a pre-created run row; none was supplied.');
+  let released: Promise<void> | undefined;
+  const release = (ended: 'ending' | 'if-ended'): Promise<void> =>
+    (released ??= releaseRunContainer(deps, runId, container, ended));
+  const ending = async (id: string): Promise<void> => {
+    if (id === runId) await release('ending');
+  };
+  const { store } = deps;
+  return {
+    deps: {
+      ...deps,
+      store: {
+        ...store,
+        completeWorkflowRun: async (...args) => {
+          await ending(args[0]);
+          return store.completeWorkflowRun(...args);
+        },
+        failWorkflowRun: async (...args) => {
+          await ending(args[0]);
+          return store.failWorkflowRun(...args);
+        },
+        cancelWorkflowRun: async (...args) => {
+          await ending(args[0]);
+          return store.cancelWorkflowRun(...args);
+        },
+      },
+    },
+    releaseContainerIfEnded: () => release('if-ended'),
+  };
 }

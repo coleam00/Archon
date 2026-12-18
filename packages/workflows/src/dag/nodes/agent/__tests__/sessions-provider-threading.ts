@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, type Mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
@@ -21,7 +21,6 @@ import { namedResumeProblem } from '../../../../schemas';
 import { executeDagWorkflow } from '../../../../dag-executor';
 import type { DagNode, WorkflowRun } from '../../../../schemas';
 import type { WorkflowDeps } from '../../../../deps';
-import type { IWorkflowStore } from '../../../../store';
 
 export function registerProviderThreadingTests() {
   describe('executeDagWorkflow -- provider-boundary session threading (#1992)', () => {
@@ -323,121 +322,6 @@ export function registerProviderThreadingTests() {
       expect(resumeIds[1]).toBe('sess-x-1');
       expect(resumeIds[2]).toBe('sess-y-1');
       expect(resumeIds[3]).toBe('sess-x-2');
-    });
-
-    it('interactive loop_group resume without a provider tag (legacy pause) restores fresh', async () => {
-      // A run paused BEFORE the provider tag existed has approval metadata with a bare
-      // sessionId. Restoring it untagged could thread the session into a different
-      // provider, so the resume starts fresh instead (safe degradation).
-      mockSendQueryDag.mockImplementation(async function* () {
-        yield { type: 'agent_message_chunk', text: 'resumed and finished\nDONE' };
-        yield { type: 'result', sessionId: 'legacy-resume-sess' };
-      });
-
-      await runWorkflow(
-        'conv-lg-legacy',
-        {
-          name: 'lg-legacy-resume',
-          nodes: [
-            {
-              id: 'refine',
-              kind: 'loop_group',
-              loop_group: {
-                until_bash: 'true',
-                max_iterations: 5,
-                fresh_context: false,
-                interactive: true,
-                gate_message: 'Review.',
-                nodes: [
-                  {
-                    id: 'work',
-                    kind: 'agent',
-                    source: { kind: 'inline', prompt: 'Refine the draft.' },
-                    depends_on: [],
-                  },
-                ],
-              },
-              depends_on: [],
-            },
-          ],
-        },
-        makeWorkflowRun('lg-legacy-resume', {
-          metadata: {
-            approval: {
-              type: 'interactive_loop',
-              nodeId: 'refine',
-              iteration: 1,
-              sessionId: 'pre-tag-sess-1', // no sessionProvider — legacy pause
-              message: 'Review.',
-            },
-            loop_user_input: 'continue',
-          },
-        })
-      );
-
-      expect(mockSendQueryDag.mock.calls.length).toBe(1);
-      // The untagged pre-pause session is NOT restored.
-      expect(mockSendQueryDag.mock.calls[0][2]).toBeUndefined();
-    });
-
-    it('interactive loop_group gate with no live cursor pauses with EXPLICIT null session fields', async () => {
-      // Body tail is a PARALLEL layer (two sibling nodes, nothing downstream), which
-      // resets the sequential cursor before the gate. The pause payload states
-      // sessionId/sessionProvider as explicit nulls rather than omitting them, so the
-      // stored gate record says outright that this gate had no cursor. Readers accept
-      // either shape (dag-executor restores only on `typeof … === 'string'`); this
-      // pins the payload the gate writes, not a distinction the resume path makes.
-      mockSendQueryDag.mockImplementation(async function* () {
-        yield { type: 'agent_message_chunk', text: 'checked, not done yet' };
-        yield { type: 'result', sessionId: 'parallel-tail-sess' };
-      });
-
-      const mockDeps = await runWorkflow(
-        'conv-lg-nullpause',
-        {
-          name: 'lg-null-pause',
-          nodes: [
-            {
-              id: 'refine',
-              kind: 'loop_group',
-              loop_group: {
-                until_bash: 'false',
-                max_iterations: 5,
-                fresh_context: false,
-                interactive: true,
-                gate_message: 'Review.',
-                nodes: [
-                  {
-                    id: 'lint',
-                    kind: 'agent',
-                    source: { kind: 'inline', prompt: 'run lint checks' },
-                    depends_on: [],
-                  },
-                  {
-                    id: 'test',
-                    kind: 'agent',
-                    source: { kind: 'inline', prompt: 'run test checks' },
-                    depends_on: [],
-                  },
-                ],
-              },
-              depends_on: [],
-            },
-          ],
-        },
-        makeWorkflowRun('lg-null-pause')
-      );
-
-      const pauseCalls = (
-        mockDeps.store.pauseWorkflowRun as Mock<IWorkflowStore['pauseWorkflowRun']>
-      ).mock.calls;
-      expect(pauseCalls.length).toBe(1);
-      const pauseCtx = pauseCalls[0][1];
-      // Keys present with explicit null — NOT omitted, NOT a live session pair.
-      expect('sessionId' in pauseCtx).toBe(true);
-      expect('sessionProvider' in pauseCtx).toBe(true);
-      expect(pauseCtx.sessionId).toBeNull();
-      expect(pauseCtx.sessionProvider).toBeNull();
     });
   });
   describe('executeDagWorkflow -- a named resume across resolved providers', () => {

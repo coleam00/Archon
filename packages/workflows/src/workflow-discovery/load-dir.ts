@@ -1,12 +1,7 @@
 import { type ProviderRegistry } from '@archon/provider-contract';
 import { join, resolve } from 'path';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
-import type {
-  WorkflowDefinition,
-  WorkflowLoadError,
-  WorkflowOrigin,
-  WorkflowSource,
-} from '../schemas';
+import type { WorkflowDefinition, WorkflowLoadError, WorkflowSource } from '../schemas';
 import { isIncludeDirective } from '../schemas';
 import { visitNodeTemplateSlots } from '../template-walker';
 import { PACK_DIR_REFERENCE } from '../workflow-variables';
@@ -40,8 +35,7 @@ export interface WorkflowParseContext {
    */
   roots?: WorkflowSourceRoots;
   /**
-   * The filesystem workflow folders and files are read from: the disk, or the disk with
-   * one proposed file in it when a save is judged. Required, so no read can skip it.
+   * The reads of workflow folders and files (`liveFiles`). Required, so no read can skip it.
    */
   files: WorkflowFiles;
 }
@@ -59,29 +53,22 @@ export interface WorkflowParseContext {
  * cannot disagree.
  */
 export interface ParsedWorkflowFile {
-  /** Where the text was read; carried out of discovery on `WorkflowWithSource.origin`. */
-  origin: WorkflowOrigin;
+  /** The absolute path the text was read from; undefined for an embedded bundled default. */
+  filePath: string | undefined;
   workflow: WorkflowDefinition;
-  /** The file's own definition, before pack qualification and include expansion. */
-  definition: WorkflowDefinition;
   /** Empty for a clean file. */
   parseWarnings: readonly string[];
 }
 
-/**
- * One parsed workflow file. `definition` is kept before `owner` qualifies the workflow's
- * commands and scripts in place, so a by-name read serves the file as written without
- * parsing it again by a second copy of discovery's rules.
- */
+/** One parsed workflow file, its commands and scripts qualified to `owner`'s pack. */
 export function parsedWorkflowFile(
   workflow: WorkflowDefinition,
   parseWarnings: readonly string[],
-  origin: WorkflowOrigin,
+  filePath: string | undefined,
   owner?: WorkflowResourceOwner
 ): ParsedWorkflowFile {
-  const definition = structuredClone(workflow);
   if (owner !== undefined) qualifyWorkflowResources(workflow, owner);
-  return { workflow, definition, parseWarnings, origin };
+  return { workflow, parseWarnings, filePath };
 }
 
 /** A discovered workflow file with the scope it came from. */
@@ -194,9 +181,7 @@ async function isWorkflowSubdirectory(
 export async function loadWorkflowsFromDir(
   context: WorkflowParseContext,
   dirPath: string,
-  depth = 0,
-  /** `dirPath` under the scope's workflows folder: `''` at the top, `<group>/` below. */
-  relativeDir = ''
+  depth = 0
 ): Promise<DirLoadResult> {
   const result: DirLoadResult = { workflows: new Map(), errors: [] };
   let entries: string[];
@@ -216,7 +201,7 @@ export async function loadWorkflowsFromDir(
   for (const entry of entries) {
     const entryPath = join(dirPath, entry);
     try {
-      await loadDirEntry(context, result, dirPath, entry, depth, relativeDir);
+      await loadDirEntry(context, result, dirPath, entry, depth);
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
       getLog().warn({ err, entryPath }, 'workflow_file_read_error');
@@ -231,18 +216,12 @@ async function loadDirEntry(
   into: DirLoadResult,
   dirPath: string,
   entry: string,
-  depth: number,
-  relativeDir: string
+  depth: number
 ): Promise<void> {
   const entryPath = join(dirPath, entry);
   if (await context.files.isDirectory(entryPath)) {
     if (!(await isWorkflowSubdirectory(context.files, entryPath, entry, depth))) return;
-    const subResult = await loadWorkflowsFromDir(
-      context,
-      entryPath,
-      depth + 1,
-      `${relativeDir}${entry}/`
-    );
+    const subResult = await loadWorkflowsFromDir(context, entryPath, depth + 1);
     for (const [filename, parsed] of subResult.workflows) {
       into.workflows.set(filename, parsed);
     }
@@ -269,11 +248,7 @@ async function loadDirEntry(
   }
   into.workflows.set(
     entry,
-    parsedWorkflowFile(result.workflow, result.warnings, {
-      kind: 'file',
-      path: resolve(entryPath),
-      relativePath: `${relativeDir}${entry}`,
-    })
+    parsedWorkflowFile(result.workflow, result.warnings, resolve(entryPath))
   );
   getLog().debug({ workflowName: result.workflow.name, dirPath }, 'workflow_loaded');
 }
@@ -382,7 +357,7 @@ async function loadPackWorkflowFile(
     parsed: parsedWorkflowFile(
       parsed.workflow,
       [...parsed.warnings, ...packContext.declarationWarnings],
-      { kind: 'file', path: resolve(path, filename), relativePath: `${folderLabel}/${filename}` },
+      resolve(path, filename),
       { source: pack.source, pack: pack.pack, workflow: folder }
     ),
   };

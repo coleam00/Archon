@@ -1,11 +1,13 @@
 import { expect, test } from 'bun:test';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { getPluginsPath } from '@archon/paths';
 import { discoverPlugins } from './discovery';
 import { checkForgeAccess } from './dispatch';
 import { discoveryOnce, ForgeConfigError, hostForgeDiscovery } from './host-plugins';
 
-const env = { ARCHON_HOME: join('/trusted', 'home') };
+// Resolved like getArchonHome resolves it, so the expectations hold on Windows too.
+const HOME = resolve('/trusted', 'home');
+const env = { ARCHON_HOME: HOME };
 
 test("reads the forge block from the trusted home's config and plugins from the same home", async () => {
   const read: string[] = [];
@@ -16,8 +18,8 @@ test("reads the forge block from the trusted home's config and plugins from the 
     },
     sourcePlugins: [],
   });
-  expect(read).toEqual([join('/trusted', 'home', 'config.yaml')]);
-  expect(discovery.pluginsDir).toBe(getPluginsPath(join('/trusted', 'home')));
+  expect(read).toEqual([join(HOME, 'config.yaml')]);
+  expect(discovery.pluginsDir).toBe(getPluginsPath(HOME));
   expect(discovery.config).toMatchObject({ scanPath: false });
 });
 
@@ -40,7 +42,7 @@ test.each([
     sourcePlugins: [],
   }).catch((caught: unknown) => caught);
   expect(error).toBeInstanceOf(ForgeConfigError);
-  expect((error as Error).message).toContain(join('/trusted', 'home', 'config.yaml'));
+  expect((error as Error).message).toContain(join(HOME, 'config.yaml'));
   expect((error as Error).message).toContain(`${key}: `);
 });
 

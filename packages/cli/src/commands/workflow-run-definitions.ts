@@ -1,123 +1,38 @@
 /**
- * Where a fresh `archon workflow run` reads its definitions, and the commit its worktree is
- * cut from. See `withLayeredDefinitions` for the rule.
+ * Where `archon workflow dry-run` reads its definitions. See `withLayeredDefinitions` for
+ * the rule.
  */
-import { resolve } from 'node:path';
-import * as git from '@archon/git';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import type { LayeredDefinitionsInput } from '@archon/core/workflows/definition-source';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import type { PreparedWorkflowSource } from '@archon/workflows/run-source';
-import type { RunDefinitions } from '@archon/workflows/schemas/run-metadata';
+import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
 import { resolveWorkflowName } from '@archon/workflows/router';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { preparedSourceConfigRoot } from '@archon/workflows/workflow-source';
-import { findLaunchCodebase } from './workflow-isolation';
-import { resolveLaunchBase } from './workflow-run-config';
-import type { WorkflowRunOptions } from './workflow-shared';
 
 /**
- * Where a fresh run's definitions come from: a directory read as it is (an explicit
- * `--workflow-source`, the checkout of an in-place or folder run, an adopted lane's
- * source, which recaptures later), or the base branch with the checkout's uncommitted
- * changes on top.
+ * The base-plus-local definitions a dry run of `cwd` previews, as a worktree run of the
+ * checkout would read them: the project's base branch with the checkout's uncommitted
+ * changes on top. Undefined when the checkout is read as it is: a folder project, or a
+ * directory in no repository.
  */
-export type RunDefinitionsPlan =
-  | { kind: 'directory'; root: string; definitions: RunDefinitions | undefined }
-  | ({ kind: 'base' } & LayeredDefinitionsInput);
-
-/**
- * The definitions plan a fresh run starts with. A worktree run is planned on the base
- * branch `--base` or `--item`'s landing branch names; a lane that turns out to run in
- * place, or on another base, settles it again (`settleRunDefinitions`).
- */
-export async function runDefinitionsPlan(
+export async function dryRunDefinitions(
   host: WorkflowHost,
-  cwd: string,
-  options: WorkflowRunOptions
-): Promise<RunDefinitionsPlan> {
-  if (options.discoveryCwd !== undefined) {
-    const root = resolve(options.discoveryCwd);
-    return { kind: 'directory', root: options.discoveryCwd, definitions: { from: 'source', root } };
-  }
-  if (options.adoptRunId !== undefined) return directoryPlan(cwd);
-  const inPlace = inPlacePlan(cwd);
-  if (options.noWorktree || options.folder) return inPlace;
-  const found = await findLaunchCodebase(host, cwd, options);
-  if (found.codebase?.kind === 'folder' || (!found.codebase && !found.repoRoot)) return inPlace;
-  const flagBase = options.baseBranch?.trim() || undefined;
-  const base = await resolveLaunchBase(
-    host,
-    options.item,
-    { isContinuation: false, flagBase, wantsIsolation: true },
-    found.codebase,
-    undefined
-  );
-  return basePlan(host, cwd, options, base?.branch);
-}
-
-/** Base plus local, on `baseOverride` or the base the project resolves to. */
-export async function basePlan(
-  host: WorkflowHost,
-  cwd: string,
-  options: WorkflowRunOptions,
-  baseOverride: string | undefined
-): Promise<RunDefinitionsPlan> {
-  const found = await findLaunchCodebase(host, cwd, options);
+  cwd: string
+): Promise<LayeredDefinitionsInput | undefined> {
+  const checkout = await canonicalPath(cwd);
+  const { codebase, repoRoot } = await resolveCodebaseForPath(checkout, host.records.codebases);
+  if (codebase?.kind === 'folder' || (!codebase && !repoRoot)) return undefined;
   return {
-    kind: 'base',
-    checkout: found.cwd,
-    repoPath: found.codebase?.default_cwd ?? found.repoRoot ?? found.cwd,
-    baseOverride,
-    // An unregistered project's first run registers it with `--base-branch` as its default.
-    defaultBranch: projectDefaultBranch(found.codebase, options),
-  };
-}
-
-/** A directory read as it is, recording no definitions: an adopted lane's source. */
-export function directoryPlan(root: string): RunDefinitionsPlan {
-  return { kind: 'directory', root, definitions: undefined };
-}
-
-/**
- * What a run's worktree takes from its definitions: a run whose definitions came from the
- * base branch is cut at the commit they were read at, and every run is set up with the
- * `worktree` settings of the config it records.
- */
-export function definitionsWorktreeRequest(
-  source: PreparedWorkflowSource | undefined,
-  repoPath: string
-): { configRoot: string; startCommit?: { commit: string; branch: git.BranchName } } {
-  const definitions = source?.definitions;
-  const configRoot = preparedSourceConfigRoot(source, repoPath);
-  return definitions?.from === 'base'
-    ? {
-        configRoot,
-        startCommit: { commit: definitions.commit, branch: git.toBranchName(definitions.branch) },
-      }
-    : { configRoot };
-}
-
-/** The registered default branch, or the one `--base-branch` registers the project with. */
-export function projectDefaultBranch(
-  codebase: { default_branch?: string | null } | null,
-  options: Pick<WorkflowRunOptions, 'registrationBaseBranch'>
-): string | undefined {
-  return codebase?.default_branch?.trim() || options.registrationBaseBranch?.trim() || undefined;
-}
-
-/** An in-place run reads its checkout as it is; the checkout is its one commit. */
-export function inPlacePlan(cwd: string): Extract<RunDefinitionsPlan, { kind: 'directory' }> {
-  return {
-    kind: 'directory',
-    root: cwd,
-    definitions: { from: 'checkout', checkout: resolve(cwd) },
+    checkout,
+    repoPath: codebase?.default_cwd ?? repoRoot ?? checkout,
+    defaultBranch: codebase?.default_branch?.trim() || undefined,
   };
 }
 
 /**
  * Whether the named workflow, as the checkout holds it, pins `worktree.enabled: false`.
  * Read only when the base cannot be composed: an in-place workflow reads its checkout as
- * it is, so it never needs the base, and its run does not fail for want of one.
+ * it is, so it never needs the base, and its dry run does not fail for want of one.
  */
 export async function pinnedInPlace(
   host: WorkflowHost,

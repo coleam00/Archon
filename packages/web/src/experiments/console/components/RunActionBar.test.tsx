@@ -32,7 +32,7 @@ function buttonClick(node: ReactNode, label: string): (() => void) | undefined {
   return click;
 }
 
-test('the Resume action on a waiting card dispatches one resume request and no gate decision', async () => {
+test('the Resume action on a provider-limit card dispatches one resume request', async () => {
   const run = toRun({
     id: 'needs-resume',
     workflow_name: 'rotate',
@@ -40,13 +40,10 @@ test('the Resume action on a waiting card dispatches one resume request and no g
     status: 'paused',
     started_at: '2026-10-12T00:00:00.000Z',
     attention: {
-      kind: 'attention',
+      kind: 'usage_limit',
       runId: 'needs-resume',
       nodeId: 'hold',
-      message: 'Rotate then resume',
-      occurrence: 'legacy:hold',
-      form: 'message',
-      options: [],
+      resumeAt: '2026-10-12T05:00:00.000Z',
     },
   });
   let click: (() => void) | undefined;
@@ -83,7 +80,7 @@ test('the Resume action on a waiting card dispatches one resume request and no g
   try {
     click?.();
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(requests).toEqual([{ path: '/api/workflows/runs/needs-resume/resume', method: 'POST' }]);
+    expect(requests).toEqual([{ path: '/api/run/resume', method: 'POST' }]);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -193,9 +190,7 @@ test.each([
     try {
       click?.();
       await new Promise(resolve => setTimeout(resolve, 0));
-      expect(requests).toEqual(
-        confirmed ? [{ path: '/api/workflows/runs/abandon-run/abandon', method: 'POST' }] : []
-      );
+      expect(requests).toEqual(confirmed ? [{ path: '/api/run/abandon', method: 'POST' }] : []);
     } finally {
       globalThis.fetch = originalFetch;
       globalThis.confirm = originalConfirm;

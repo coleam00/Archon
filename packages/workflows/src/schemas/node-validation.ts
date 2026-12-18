@@ -4,8 +4,6 @@
  * shares. Mode selection itself, and its errors, stay in dag-node.ts beside the mode table.
  */
 import { z } from 'zod';
-import { approvalConfigSchema } from './gate-node';
-import { fieldDeprecation } from './field-deprecation';
 import { isValidCommandName } from '../command-validation';
 import {
   declaredFieldsFromSchema,
@@ -75,7 +73,6 @@ const MODE_VALIDATORS: Partial<Record<NodeMode, ModeValidator>> = {
   script: validateScriptNode,
   loop: validateLoopNode,
   loop_group: validateLoopGroupNode,
-  approval: validateApprovalNode,
   wait: validateWaitNode,
   include: validateIncludeNode,
   workflow: validateWorkflowNode,
@@ -196,25 +193,6 @@ function validateLoopUntilField(data: DagNodeFields, ctx: z.RefinementCtx): void
       `'loop.until_field' names '${untilField}', must be 'boolean' as established by explicit root/allOf constraints or every anyOf/oneOf alternative except literal false; the loop terminates on the value being exactly true`,
       path
     );
-  }
-}
-
-function validateApprovalNode(data: DagNodeFields, ctx: z.RefinementCtx): void {
-  const decisions = data.approval?.decisions;
-  if (decisions === undefined) return;
-  const path = ['approval', 'decisions'];
-  if (data.approval?.on_reject !== undefined) {
-    addIssue(
-      ctx,
-      "'approval.decisions' and 'approval.on_reject' are mutually exclusive. " +
-        fieldDeprecation(approvalConfigSchema.shape.on_reject).replacement,
-      path
-    );
-    return;
-  }
-  const ids = decisions.map(d => d.id);
-  if (new Set(ids).size !== ids.length) {
-    addIssue(ctx, "'approval.decisions' ids must be unique", path);
   }
 }
 

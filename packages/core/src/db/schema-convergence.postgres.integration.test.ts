@@ -200,6 +200,12 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
        SELECT id, 'claude', 'api_key' FROM u`,
     ],
     [
+      'a per-user credential is waiting for its adoption',
+      `WITH u AS (INSERT INTO remote_agent_users (display_name) VALUES ('Ada') RETURNING id)
+       INSERT INTO remote_agent_user_provider_keys (user_id, provider, kind, api_key_encrypted)
+       SELECT id, 'openrouter', 'api_key', 'ciphertext' FROM u`,
+    ],
+    [
       'the event-sequence head is behind',
       'UPDATE remote_agent_workflow_event_sequence SET value = -1',
     ],
@@ -208,13 +214,26 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     const before = await notifyTriggerOid();
     await boot();
     expect(await notifyTriggerOid()).not.toBe(before);
-    const state = await scratch.query<{ app_version: string; legacy: number; behind: number }>(
+    const state = await scratch.query<{
+      app_version: string;
+      legacy: number;
+      unadopted: number;
+      behind: number;
+    }>(
       `SELECT
          (SELECT app_version FROM remote_agent_schema_version WHERE id = 1) AS app_version,
          (SELECT count(*)::int FROM remote_agent_user_provider_keys WHERE provider = 'claude') AS legacy,
+         (SELECT count(*)::int FROM remote_agent_user_provider_keys k WHERE NOT EXISTS (
+            SELECT 1 FROM remote_agent_credential_adoptions a WHERE a.source_id = k.id
+          )) AS unadopted,
          (SELECT count(*)::int FROM remote_agent_workflow_event_sequence WHERE value < 0) AS behind`
     );
-    expect(state.rows[0]).toEqual({ app_version: APP_VERSION, legacy: 0, behind: 0 });
+    expect(state.rows[0]).toEqual({
+      app_version: APP_VERSION,
+      legacy: 0,
+      unadopted: 0,
+      behind: 0,
+    });
   });
 
   test('an existing database without the dashboard run indexes gains both', async () => {
@@ -249,6 +268,42 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
       { index: 'idx_workflow_runs_codebase_started', columns: ['codebase_id', 'started_at'] },
       { index: 'idx_workflow_runs_codebase_status', columns: ['codebase_id', 'status'] },
     ]);
+  });
+
+  test('an item run index replaces the single-column one and carries the start time', async () => {
+    const keyColumns = async (index: string): Promise<string[]> =>
+      (
+        await scratch.query<{ column: string }>(
+          `SELECT a.attname::text AS column
+             FROM pg_index x
+             JOIN pg_class i ON i.oid = x.indexrelid
+             JOIN pg_class t ON t.oid = x.indrelid
+             CROSS JOIN LATERAL unnest(x.indkey) WITH ORDINALITY AS k(attnum, ord)
+             JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+            -- Key columns only, as above: an INCLUDE column cannot order a seek.
+            WHERE k.ord <= x.indnkeyatts AND i.relname = $1
+            ORDER BY k.ord`,
+          [index]
+        )
+      ).rows.map(row => row.column);
+    const present = async (index: string): Promise<boolean> =>
+      ((await scratch.query('SELECT 1 FROM pg_class WHERE relname = $1', [index])).rowCount ?? 0) >
+      0;
+
+    // An older build's shape: the single-column index, and no index that carries the start time.
+    await scratch.query(
+      `CREATE INDEX IF NOT EXISTS idx_workflow_runs_item
+         ON remote_agent_workflow_runs(item_id) WHERE item_id IS NOT NULL`
+    );
+    await scratch.query('DROP INDEX IF EXISTS idx_workflow_runs_item_started');
+    await scratch.query('UPDATE remote_agent_schema_version SET schema_fingerprint = NULL');
+    expect(await present('idx_workflow_runs_item')).toBe(true);
+
+    await boot();
+
+    // `started_at` is a key column, not an INCLUDE column, and the legacy index is gone.
+    expect(await keyColumns('idx_workflow_runs_item_started')).toEqual(['item_id', 'started_at']);
+    expect(await present('idx_workflow_runs_item')).toBe(false);
   });
 
   test('the victim of a real deadlock reruns its transaction and both commit', async () => {

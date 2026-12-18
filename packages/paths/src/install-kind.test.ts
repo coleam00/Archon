@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { resolveInstallKind } from './install-kind';
+import { homebrewPrefix, resolveInstallKind } from './install-kind';
 
 const binary = (execPath: string, env: NodeJS.ProcessEnv = {}) =>
   resolveInstallKind({ env, execPath, isBinary: true });
@@ -27,5 +27,20 @@ describe('resolveInstallKind', () => {
     // The home marker alone, as compose or a hand-written container sets it, is not the image.
     expect(resolveInstallKind({ ...source, env: { ARCHON_DOCKER: 'true' } })).toBe('source');
     expect(resolveInstallKind({ ...source, env: {} })).toBe('source');
+  });
+});
+
+describe('homebrewPrefix', () => {
+  test('is the directory above Cellar for a binary of the archon formula', () => {
+    expect(homebrewPrefix('/opt/homebrew/Cellar/archon/0.9.1/bin/archon')).toBe('/opt/homebrew');
+    expect(homebrewPrefix('/home/linuxbrew/.linuxbrew/Cellar/archon/0.9.1_1/bin/archon')).toBe(
+      '/home/linuxbrew/.linuxbrew'
+    );
+    expect(homebrewPrefix('/Cellar/archon/0.9.1/bin/archon')).toBe('/');
+  });
+
+  test('is undefined for any other binary', () => {
+    expect(homebrewPrefix('/opt/homebrew/bin/archon')).toBeUndefined();
+    expect(homebrewPrefix('/opt/homebrew/Cellar/other/1.0/bin/archon')).toBeUndefined();
   });
 });

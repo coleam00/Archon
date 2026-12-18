@@ -1,11 +1,4 @@
-import { ChildRunRedirectError } from '@archon/core/operations/workflow-operations';
-import {
-  displayedRunOutcome,
-  isApprovalContext,
-  type WorkflowRun,
-} from '@archon/workflows/schemas/workflow-run';
-import type { WorkflowCommandSurface } from '@archon/workflows/deps';
-import { getApprovalDecisions } from '@archon/workflows/schemas/dag-node';
+import { displayedRunOutcome, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { parseRunUsage } from '@archon/workflows/schemas/run-usage';
 import type { ChatRunEvent } from '@archon/chat-contract';
 import {
@@ -90,15 +83,6 @@ export function projectRunEvent(event: WorkflowEmitterEvent): ProjectedRunEvent 
         nodeName: event.nodeName,
         state: 'skipped',
       };
-    case 'approval_pending':
-      return {
-        type: 'approval_pending',
-        runId,
-        nodeId: event.nodeId,
-        message: event.message,
-        decisions: getApprovalDecisions(event),
-        pauseId: event.pauseId,
-      };
     case 'workflow_completed':
       return { type: 'terminal', runId, status: 'completed' };
     case 'workflow_failed':
@@ -136,30 +120,7 @@ function failureKindOf(execution: NodeFailedExecution): { failureKind?: string }
 }
 type NodeFailedExecution = Extract<WorkflowEmitterEvent, { type: 'node_failed' }>['execution'];
 
-function applyRunDetails(
-  run: WorkflowRun,
-  routed: ChatRunEvent,
-  platform: string,
-  platforms: ReadonlyMap<string, WorkflowCommandSurface>
-): void {
-  const approval = run.metadata.approval;
-  if (
-    routed.type === 'approval_pending' &&
-    isApprovalContext(approval) &&
-    approval.type === 'child_workflow' &&
-    approval.childRunId &&
-    approval.nodeId === routed.nodeId &&
-    approval.pauseId === routed.pauseId
-  ) {
-    const surface = platforms.get(platform);
-    if (!surface) throw new Error(`Chat platform ${platform} is unavailable`);
-    routed.message = new ChildRunRedirectError(
-      run.id,
-      [approval.childRunId],
-      routed.nodeId,
-      'approve'
-    ).messageFor(surface);
-  }
+function applyRunDetails(run: WorkflowRun, routed: ChatRunEvent): void {
   if (routed.type === 'terminal') {
     // The row may be newer than the event: a failed or cancelled run resumed in place can
     // have completed since. Only a completed event takes the completion's outcome.
@@ -184,7 +145,6 @@ function routedStart(
 
 export function subscribeChatRunEvents(
   plugins: ReadonlyMap<string, ChatSupervisor>,
-  platforms: ReadonlyMap<string, WorkflowCommandSurface>,
   triggers: RunTriggers
 ): () => void {
   const log = createLogger('server.chat-events');
@@ -216,7 +176,7 @@ export function subscribeChatRunEvents(
           projected.type === 'workflow_started'
             ? routedStart(projected, conversation.platform_conversation_id, triggers.take(run.id))
             : projected;
-        applyRunDetails(run, routed, platform, platforms);
+        applyRunDetails(run, routed);
         const delivery = (deliveries.get(platform) ?? Promise.resolve())
           .then(async () => {
             if (!stopped) await plugin.runEvent(routed);

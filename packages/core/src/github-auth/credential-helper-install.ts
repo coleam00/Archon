@@ -81,7 +81,7 @@ async function install(repoPath: string): Promise<CredentialHelperInstallResult>
   try {
     const github = resolveGitHubHost().webUrl;
     const helperPath = installCredentialHelperScript();
-    const helperCommand = credentialHelperCommand(helperPath);
+    const helperCommand = credentialHelperCommand(helperPath, 'fall-through');
     await execFileAsync(
       'git',
       ['-C', repoPath, 'config', `credential.${github}.helper`, helperCommand],

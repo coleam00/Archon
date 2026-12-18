@@ -14,7 +14,7 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /** What a card reads: the run's terminal status, and the history its usage coverage folds. */
-type ResultMessageStore = Pick<IWorkflowStore, 'getWorkflowRunStatus' | 'getWorkflowRun'> &
+export type ResultMessageStore = Pick<IWorkflowStore, 'getWorkflowRunStatus' | 'getWorkflowRun'> &
   RunUsageReadStore;
 
 const USAGE_UNAVAILABLE = '\n\nUsage: unavailable (persisted run unavailable)';

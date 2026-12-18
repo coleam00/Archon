@@ -1,0 +1,413 @@
+/**
+ * The run cleanup operations: each lists without `yes` and removes nothing, removes with it
+ * exactly what its owner selects, and turns what stops it into a typed refusal that carries
+ * what was already removed.
+ */
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, rename, symlink, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import {
+  getArchonConfigPath,
+  getArchonWorkspacesPath,
+  getFileStoreRoot,
+  getRunArtifactsDirForRoot,
+  getRunLogPathForRoot,
+  getRunWorkflowSourceDirForRoot,
+  getWorkflowSourceStoreDirForRoot,
+} from '@archon/paths/archon-paths';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import type {
+  DeletedWorkflowRun,
+  RunEventRetention,
+  RunEventRetentionBatch,
+  RunFilesRetention,
+} from '@archon/workflows/store';
+import { invokeOperation } from './operation';
+import { operatorOperations } from './operator-operations';
+import type { RunCleanupDeps } from './run-cleanup-operations';
+import type { RunActor } from './run-authorization';
+
+const OPERATOR: RunActor = { kind: 'operator' };
+const roots = trackTempRoots();
+const prior = Object.fromEntries(
+  ['ARCHON_HOME', 'ARCHON_DOCKER', 'WORKSPACE_PATH', 'DATABASE_URL'].map(key => [
+    key,
+    process.env[key],
+  ])
+);
+let root: string;
+
+beforeEach(async () => {
+  process.env.ARCHON_HOME = roots(await mkdtemp(join(tmpdir(), 'run-cleanup-')));
+  process.env.ARCHON_DOCKER = '';
+  process.env.WORKSPACE_PATH = '';
+  // The orphan cleanup names the store it opened: SQLite, as no DATABASE_URL is set.
+  delete process.env.DATABASE_URL;
+  root = join(getArchonWorkspacesPath(), 'owner', 'repo');
+});
+afterEach(() => {
+  for (const [key, value] of Object.entries(prior)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
+const owner = (runId: string): DeletedWorkflowRun => ({
+  id: runId,
+  output_root: root,
+  codebase_id: null,
+});
+const DAY = 24 * 60 * 60 * 1000;
+
+async function writeRunFiles(runId: string): Promise<string[]> {
+  const artifacts = getRunArtifactsDirForRoot(root, runId);
+  const source = getRunWorkflowSourceDirForRoot(root, runId);
+  const log = getRunLogPathForRoot(root, runId);
+  for (const dir of [artifacts, source, join(root, 'logs')]) await mkdir(dir, { recursive: true });
+  await writeFile(join(artifacts, 'out.txt'), 'x'.repeat(2048));
+  await writeFile(join(source, 'workflow.yaml'), 'y');
+  await writeFile(log, 'z');
+  return [artifacts, log, source];
+}
+
+async function age(paths: readonly string[], ms: number): Promise<void> {
+  const then = new Date(Date.now() - ms);
+  for (const path of paths) await utimes(path, then, then);
+}
+
+type Store = RunCleanupDeps['runCleanup']['store'];
+
+/**
+ * A store whose guards already ran: `old` are the runs past the old-run window, which the
+ * delete removes once, and `eligible`/`kept` the runs retention lists, retiring them once.
+ * `events` is the compactable event rows, and `revisions` the prunable state revisions.
+ */
+function fakeStore(
+  options: {
+    old?: DeletedWorkflowRun[];
+    eligible?: DeletedWorkflowRun[];
+    kept?: RunFilesRetention['kept'];
+    events?: number;
+    revisions?: number;
+    withRow?: readonly string[];
+    prune?: () => Promise<{ count: number }>;
+  } = {}
+) {
+  const calls: string[] = [];
+  let old = options.old ?? [];
+  let revisions = options.revisions ?? 0;
+  const retired = new Set<string>();
+  let events = options.events ?? 0;
+  const store = {
+    listOldWorkflowRuns: async () => ({ runs: old }),
+    deleteOldWorkflowRuns: async () => {
+      calls.push('delete');
+      const runs = old;
+      old = [];
+      return { runs };
+    },
+    countPrunableStateRevisions: async () => ({ count: revisions }),
+    pruneStateRevisions:
+      options.prune ??
+      (async () => {
+        calls.push('prune');
+        const count = revisions;
+        revisions = 0;
+        return { count };
+      }),
+    getCodebase: async () => null,
+    getWorkflowRun: async (runId: string) => (options.withRow?.includes(runId) ? {} : null),
+    listRunFilesRetention: async () => ({
+      eligible: (options.eligible ?? []).filter(run => !retired.has(run.id)),
+      kept: options.kept ?? [],
+    }),
+    retireRunFiles: async (ids: readonly string[]) => {
+      const runIds = (options.eligible ?? [])
+        .map(run => run.id)
+        .filter(runId => ids.includes(runId) && !retired.has(runId));
+      for (const runId of runIds) retired.add(runId);
+      return { runIds };
+    },
+    countRunEventsPastRetention: async (): Promise<RunEventRetention> => ({
+      kind: 'events',
+      events,
+    }),
+    deleteRunEventsPastRetention: async (): Promise<RunEventRetentionBatch> => {
+      const removed = events;
+      events = 0;
+      return { kind: 'events', events: removed, next: null };
+    },
+  } as unknown as Store;
+  return { store, calls };
+}
+
+function call<N extends 'runDeleteOld' | 'runRemoveOrphanFiles' | 'runRetireFiles'>(
+  name: N,
+  store: Store,
+  input: Record<string, unknown>
+) {
+  return invokeOperation(
+    operatorOperations[name],
+    { runCleanup: { store }, roleOf: async () => undefined },
+    input,
+    OPERATOR,
+    'test'
+  );
+}
+
+// A read-only directory stops neither root nor Windows from removing its entries.
+const permissionsHold = process.platform !== 'win32' && process.getuid?.() !== 0;
+
+test('runDeleteOld lists without yes, removing nothing, and deletes with their files with yes', async () => {
+  const deleted = await writeRunFiles(id(1));
+  // A run the store keeps (recent, or a parent whose sub-run is live) is not among its old runs.
+  const kept = await writeRunFiles(id(2));
+  const { store, calls } = fakeStore({ old: [owner(id(1))], revisions: 3 });
+
+  const listed = await call('runDeleteOld', store, {});
+  expect(listed).toEqual({
+    ok: true,
+    result: {
+      days: 7,
+      applied: false,
+      runs: [{ id: id(1), codebaseId: null }],
+      stateRevisions: 3,
+    },
+  });
+  expect(calls).toEqual([]);
+  for (const path of [...deleted, ...kept]) expect(existsSync(path)).toBe(true);
+
+  const applied = await call('runDeleteOld', store, { days: 7, yes: true });
+  if (!applied.ok || !applied.result.applied) throw new Error('expected an applied delete');
+  expect(calls).toEqual(['delete', 'prune']);
+  expect(applied.result.runs).toEqual([{ id: id(1), codebaseId: null }]);
+  expect(applied.result.stateRevisions).toBe(3);
+  expect(applied.result.files.removedBytes).toBeGreaterThan(2048);
+  for (const path of deleted) expect(existsSync(path)).toBe(false);
+  for (const path of kept) expect(existsSync(path)).toBe(true);
+});
+
+test('runDeleteOld removes the shared workflow source entries only the deleted runs used', async () => {
+  const entry = join(getWorkflowSourceStoreDirForRoot(root), 'a'.repeat(64));
+  await mkdir(entry, { recursive: true });
+  await writeFile(join(entry, 'workflow.yaml'), 'y');
+  const link = getRunWorkflowSourceDirForRoot(root, id(1));
+  await mkdir(dirname(link), { recursive: true });
+  await symlink(
+    relative(dirname(link), entry),
+    link,
+    process.platform === 'win32' ? 'junction' : 'dir'
+  );
+
+  const outcome = await call('runDeleteOld', fakeStore({ old: [owner(id(1))] }).store, {
+    yes: true,
+  });
+  if (!outcome.ok || !outcome.result.applied) throw new Error('expected an applied delete');
+  expect(outcome.result.files.removedSourceEntries).toBe(1);
+  expect(existsSync(entry)).toBe(false);
+});
+
+test('runDeleteOld refuses removal_incomplete with the deleted runs when pruning fails', async () => {
+  const { store } = fakeStore({
+    old: [owner(id(1))],
+    prune: async () => {
+      throw new Error('state unavailable');
+    },
+  });
+  const outcome = await call('runDeleteOld', store, { yes: true });
+  if (outcome.ok) throw new Error('expected a refusal');
+  expect(outcome.refusal).toMatchObject({
+    code: 'removal_incomplete',
+    message:
+      'Deleted 1 run(s) older than 7 days, but failed to prune state revisions: state unavailable. The runs stay deleted.',
+    result: { days: 7, runs: [{ id: id(1), codebaseId: null }] },
+  });
+  expect(
+    outcome.refusal.code === 'removal_incomplete' && outcome.refusal.result
+  ).not.toHaveProperty('stateRevisions');
+});
+
+test.skipIf(!permissionsHold)(
+  'a path a removal leaves is refused with what went, and the orphan retry removes it once it is old',
+  async () => {
+    const [artifacts] = await writeRunFiles(id(1));
+    // A run directory inside a read-only directory loses its contents but not itself.
+    const parent = join(artifacts ?? '', '..');
+    await chmod(parent, 0o500);
+    try {
+      const outcome = await call('runDeleteOld', fakeStore({ old: [owner(id(1))] }).store, {
+        yes: true,
+      });
+      if (outcome.ok || outcome.refusal.code !== 'removal_incomplete')
+        throw new Error('expected removal_incomplete');
+      expect(outcome.refusal.result.files.failed.map(({ path }) => path)).toEqual([
+        artifacts ?? '',
+      ]);
+      expect(outcome.refusal.result.files.removedBytes).toBeGreaterThan(0);
+      expect(outcome.refusal.message).toContain(
+        'runRemoveOrphanFiles with yes (on the CLI: `archon workflow cleanup --orphans --yes`)'
+      );
+      expect(outcome.refusal.message).toContain('6 hours past its last change');
+    } finally {
+      await chmod(parent, 0o700);
+    }
+
+    // The cause is fixed; the retry runs at once, and the path has just changed.
+    const orphans = fakeStore().store;
+    const early = await call('runRemoveOrphanFiles', orphans, { yes: true });
+    if (!early.ok) throw new Error('expected a listing');
+    expect(early.result).toMatchObject({ applied: false, scan: { orphans: [] } });
+    expect(early.result.scan.deferred.paths.map(({ path }) => path)).toEqual([artifacts ?? '']);
+    expect(existsSync(artifacts ?? '')).toBe(true);
+
+    await age([artifacts ?? ''], DAY);
+    expect(await call('runRemoveOrphanFiles', orphans, { yes: true })).toMatchObject({
+      ok: true,
+      result: { applied: true },
+    });
+    expect(existsSync(artifacts ?? '')).toBe(false);
+  }
+);
+
+test('runRemoveOrphanFiles lists without yes, and with yes removes only what it listed', async () => {
+  const orphan = await writeRunFiles(id(1));
+  const withRow = await writeRunFiles(id(2));
+  await age([...orphan, ...withRow], DAY);
+  const { store } = fakeStore({ withRow: [id(2)] });
+
+  const listed = await call('runRemoveOrphanFiles', store, {});
+  if (!listed.ok) throw new Error('expected a listing');
+  expect(listed.result).toMatchObject({ applied: false, openedStore: 'sqlite' });
+  expect(listed.result.scan.orphans.map(({ path }) => path).sort()).toEqual([...orphan].sort());
+  for (const path of [...orphan, ...withRow]) expect(existsSync(path)).toBe(true);
+
+  expect(await call('runRemoveOrphanFiles', store, { yes: true })).toMatchObject({
+    ok: true,
+    result: { applied: true, removed: { failed: [] } },
+  });
+  for (const path of orphan) expect(existsSync(path)).toBe(false);
+  for (const path of withRow) expect(existsSync(path)).toBe(true);
+});
+
+test('runRemoveOrphanFiles reclaims a source entry an interrupted cleanup withdrew', async () => {
+  // The only candidate: payload a stopped sweep moved out of the store but did not remove.
+  const leftover = join(getWorkflowSourceStoreDirForRoot(root), '.removing-interrupted');
+  await mkdir(leftover, { recursive: true });
+  await writeFile(join(leftover, 'workflow.yaml'), 'y');
+
+  const outcome = await call('runRemoveOrphanFiles', fakeStore().store, { yes: true });
+  if (!outcome.ok || !outcome.result.applied) throw new Error('expected a removal');
+  expect(outcome.result.removed.removedSourceEntries).toBe(1);
+  expect(existsSync(leftover)).toBe(false);
+});
+
+test('runRemoveOrphanFiles refuses other_store_history with yes and removes nothing', async () => {
+  const orphan = await writeRunFiles(id(1));
+  await age(orphan, DAY);
+  // The opened store is SQLite; a file store's history beside it holds runs it has no row for.
+  await mkdir(getFileStoreRoot(), { recursive: true });
+  await writeFile(join(getFileStoreRoot(), 'head.json'), '{}');
+
+  const outcome = await call('runRemoveOrphanFiles', fakeStore().store, { yes: true });
+  expect(outcome).toMatchObject({
+    ok: false,
+    refusal: { code: 'other_store_history', others: `a file store (${getFileStoreRoot()})` },
+  });
+  for (const path of orphan) expect(existsSync(path)).toBe(true);
+  // Without yes it still lists them, so the operator can check the paths by hand.
+  expect(await call('runRemoveOrphanFiles', fakeStore().store, {})).toMatchObject({
+    ok: true,
+    result: { applied: false },
+  });
+});
+
+test('runRetireFiles lists what it would free, and removes the same with yes, keeping rows', async () => {
+  const paths = await writeRunFiles(id(1));
+  const kept = await writeRunFiles(id(2));
+  const { store } = fakeStore({
+    eligible: [owner(id(1))],
+    kept: [{ run: owner(id(2)), reason: 'live_sub_run' }],
+    events: 42,
+  });
+
+  const listed = await call('runRetireFiles', store, {});
+  if (!listed.ok) throw new Error('expected a listing');
+  expect(listed.result).toMatchObject({
+    applied: false,
+    projects: [{ root, runs: 1 }],
+    kept: [{ runId: id(2), reason: 'live_sub_run' }],
+    events: { removed: 42 },
+  });
+  for (const path of [...paths, ...kept]) expect(existsSync(path)).toBe(true);
+
+  const applied = await call('runRetireFiles', store, { yes: true });
+  if (!applied.ok) throw new Error('expected a removal');
+  expect(applied.result).toMatchObject({ applied: true, events: { removed: 42 } });
+  expect(applied.result.projects).toEqual(listed.result.projects);
+  for (const path of paths) expect(existsSync(path)).toBe(false);
+  for (const path of kept) expect(existsSync(path)).toBe(true);
+});
+
+test('runRetireFiles keeps a run whose run directory links outside the workspace', async () => {
+  const elsewhere = roots(await mkdtemp(join(tmpdir(), 'run-cleanup-linked-')));
+  const paths = await writeRunFiles(id(1));
+  await rename(join(root, 'logs'), join(elsewhere, 'logs'));
+  await symlink(join(elsewhere, 'logs'), join(root, 'logs'));
+
+  const outcome = await call('runRetireFiles', fakeStore({ eligible: [owner(id(1))] }).store, {
+    yes: true,
+  });
+  expect(outcome).toMatchObject({
+    ok: true,
+    result: { kept: [{ runId: id(1), reason: 'outside_workspace' }] },
+  });
+  for (const path of paths) expect(existsSync(path)).toBe(true);
+});
+
+test.skipIf(!permissionsHold)(
+  'runRetireFiles refuses removal_incomplete with the pass, naming the path it could not remove',
+  async () => {
+    const [artifacts] = await writeRunFiles(id(1));
+    const parent = join(artifacts ?? '', '..');
+    await chmod(parent, 0o500);
+    try {
+      const outcome = await call('runRetireFiles', fakeStore({ eligible: [owner(id(1))] }).store, {
+        yes: true,
+      });
+      if (outcome.ok || outcome.refusal.code !== 'removal_incomplete')
+        throw new Error('expected removal_incomplete');
+      expect(outcome.refusal.result.failed.map(({ path }) => path)).toContain(artifacts ?? '');
+      // The log and source went; the pass shows their bytes, with no run cleared whole.
+      expect(outcome.refusal.result.projects).toMatchObject([{ root, runs: 0 }]);
+    } finally {
+      await chmod(parent, 0o700);
+    }
+  }
+);
+
+test('runRetireFiles refuses retention_off when retention.days is false, and removes nothing', async () => {
+  const paths = await writeRunFiles(id(1));
+  await writeFile(getArchonConfigPath(), 'retention:\n  days: false\n');
+  for (const input of [{}, { yes: true }]) {
+    const outcome = await call(
+      'runRetireFiles',
+      fakeStore({ eligible: [owner(id(1))] }).store,
+      input
+    );
+    expect(outcome).toMatchObject({ ok: false, refusal: { code: 'retention_off' } });
+    if (!outcome.ok) expect(outcome.refusal.message).toContain(getArchonConfigPath());
+  }
+  for (const path of paths) expect(existsSync(path)).toBe(true);
+});
+
+test('a negative window is refused as input_invalid before anything is read', async () => {
+  const { store, calls } = fakeStore({ old: [owner(id(1))] });
+  expect(await call('runDeleteOld', store, { days: -1, yes: true })).toMatchObject({
+    ok: false,
+    refusal: { code: 'input_invalid' },
+  });
+  expect(calls).toEqual([]);
+});

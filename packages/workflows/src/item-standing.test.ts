@@ -43,6 +43,8 @@ function standing(
     failed?: boolean;
     refused?: boolean;
     refusedAtLimit?: boolean;
+    /** The queue lists a start of the item queued on a host this install does not drain. */
+    undrained?: boolean;
   } = {}
 ) {
   return itemStanding({
@@ -67,6 +69,7 @@ function standing(
           ]
         : []),
       ...(facts.refused === true ? [{ kind: 'refused_start' as const }] : []),
+      ...(facts.undrained === true ? [{ kind: 'undrained_start' as const }] : []),
       ...(facts.refusedAtLimit === true
         ? [
             {
@@ -272,6 +275,13 @@ describe('where an item stands', () => {
     // A queued start of a workflow that observes the item moves it nowhere, as its run would
     // not: the stop is listed, and the item stands where the stop puts it.
     expect(standing(done, { queued: ['observer'], stopped: true }).state).toBe('stopped');
+  });
+
+  test('a start queued on a host nothing here drains needs a decision and leaves the item queued', () => {
+    expect(standing([], { queued: ['step'], undrained: true }).state).toBe('queued');
+    expect(
+      standing([run('r1', 'cancelled')], { queued: ['observer'], undrained: true }).state
+    ).toBe('stopped');
   });
 
   test('an item an operator ended is at rest, not failed or stopped, until work starts again', () => {

@@ -234,7 +234,7 @@ Archon replaces variables in command text before sending to the AI. The most com
 | `$WORKFLOW_ID` | Unique workflow run ID |
 | `$CONTEXT` | GitHub issue/PR context (if available) |
 
-See the [Variable Reference](/reference/variables/) for the complete list, including the deprecated `$LOOP_USER_INPUT` and `$REJECTION_REASON`, node output references, substitution order, and context variable behavior.
+See the [Variable Reference](/reference/variables/) for the complete list, node output references, substitution order, and context variable behavior.
 
 ### Usage Pattern
 
@@ -642,7 +642,7 @@ Extract:
 
 ## Testing Your Command
 
-1. **Run it manually**: `bun run cli workflow run {workflow} "test input"`
+1. **Run it manually**: `bun run cli workflow run --workflow {workflow} --project {project} --message "test input"`
 2. **Check artifact output**: Does it contain everything needed?
 3. **Simulate next step**: Can another agent work from just the artifact?
 4. **Edge cases**: What happens with bad input? Missing files?

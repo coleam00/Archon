@@ -19,11 +19,12 @@ packages/cli/
 │   ├── cli.ts              # Entry point: process boot (env loading, console, exit)
 │   ├── run-cli.ts          # Argument parsing, project gate, routing, exit codes
 │   ├── commands/
-│   │   ├── workflow.ts     # workflow route module: loads each subcommand's module on first call; reset-sessions/event
-│   │   ├── workflow-control.ts # workflow resume/abandon/cancel/answer/approve/reject/respond (delegate to @archon/core/operations)
+│   │   ├── workflow.ts     # workflow route module: loads each subcommand's module on first call; event emit
+│   │   ├── workflow-control.ts # a resumed run's detached owner (`workflow run --internal-resume-run`)
+│   │   ├── operator-operations.ts # serves every operator-table operation from its declaration (flags, JSON envelope, exit 2 on a refusal)
 │   │   ├── workflow-list.ts # workflow list/test: the commands that discover workflow definitions
 │   │   ├── workflow-query.ts # workflow status/get/runs/logs/wait: run reads, no definition discovery
-│   │   ├── workflow-run-*.ts # workflow run: select, admit, launch, execute
+│   │   ├── workflow-run-*.ts # a resumed run executed in-process (select, admit, launch, execute) and workflow dry-run
 │   │   ├── isolation.ts    # isolation list/cleanup (list/merged-cleanup delegate to @archon/core/operations)
 │   │   ├── isolation-schedule.ts # isolation cleanup schedule: the merged-cleanup OS timer, installed through triggers/native-schedule
 │   │   ├── setup.ts        # setup command implementation
@@ -45,6 +46,8 @@ packages/cli/
                                   ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │ strip-cwd-env-boot  (first import, side-effect)                 │
+│   refuseCheckoutInstallKeys(): from source, exit 1 if a .env*   │
+│   at the Archon checkout root names an install-only key.        │
 │   stripCwdEnv(): deletes Bun-auto-loaded <cwd>/.env* keys from  │
 │   process.env + CLAUDE_CODE_* session markers. Silent;          │
 │   loadArchonEnv logs env.cwd_keys_stripped at debug.            │
@@ -90,11 +93,11 @@ Repository env normally overrides home env. The CLI preserves the user-scope `GH
 
 **Project resolution:**
 
-- `workflow run --folder` uses the supplied canonical directory, even inside Git, and explicitly registers it as a folder project.
+- `workflow run` and `workflow try` name their project with `--project` and resolve none from the working directory. A project is registered first with `archon project add --path <dir>`, with `--folder` for a directory that runs in place, with or without Git.
 - A registered folder and its ordinary descendants resolve to the folder directory. Archon runs folder workflows in place without managing a worktree, branch or PR.
 - A Git repository nested inside a registered folder retains its own repository identity. Other Git paths resolve to the nearest repository root, preserving linked-checkout ownership.
-- Unregistered non-Git execution requires folder registration; first-use CLI execution uses `workflow run --folder`. Without registration or that flag, execution exits with code 1.
-- File-only dry runs and fixture tests can inspect local files without registration. On a readable registry they honor folder ownership; if lookup fails they use the proven Git root or supplied directory. `workflow list` and `validate` retain their Git-root fallback when the registry cannot open.
+- A command that acts on the working project, run in a directory that is in no Git repository and no registered folder, exits with code 1 and names `archon project add --path <dir> --folder`.
+- `workflow dry-run` and fixture tests can inspect local files without registration. On a readable registry they honor folder ownership; if lookup fails they use the proven Git root or supplied directory. `workflow list` and `validate` retain their Git-root fallback when the registry cannot open.
 - `version`, `help`, `setup`, and `chat` bypass project resolution.
 
 ---
@@ -141,57 +144,56 @@ Repository env normally overrides home env. The CLI preserves the user-scope `GH
 
 ---
 
-## `workflow run` Flow
+## In-process resume flow
+
+`archon workflow run` does not execute a run in the CLI process: it records the start through
+the operator table's `runStart` operation, whose host executor runs it, and follows the run's
+transcript. The CLI process executes a workflow only as a resumed run's detached owner
+(`workflow run --internal-resume-run <id>`, spawned by `cliContinueRun` in
+`workflow-detach.ts`), and traces one for `workflow dry-run`.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│ archon workflow run <name> [message] [--branch X] [--detach] …  │
+│ continueResumedRun()   (workflow-control.ts)                    │
+│ - runResume admits the run again in the executing process       │
 └─────────────────────────────────┬───────────────────────────────┘
                                   │
                                   ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │ selectRunWorkflow()                                             │
-│ - Locate the run a continuation resumes                         │
-│ - Capture the workflow source, then discover from the capture   │
-│ - Find the workflow by name (error lists available)             │
+│ - Discover from the source the run froze                        │
 └─────────────────────────────────┬───────────────────────────────┘
                                   │
                                   ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│ admitRunExecution()   (--dry-run stops before this)             │
-│ - Flag, worktree policy, input and capability gates             │
+│ admitRunExecution()                                             │
+│ - Capability gate                                               │
 └─────────────────────────────────┬───────────────────────────────┘
                                   │
-                    ┌─────────────┴─────────────┐
-                    │                           │
-                --detach                    (default)
-                    │                           │
-                    ▼                           ▼
-┌───────────────────────────┐   ┌───────────────────────────────────┐
-│ launchDetachedOwnedRun()  │   │ prepareForegroundLaunch()         │
-│ Pre-flight, write the run │   │ Destination, project, adoption    │
-│ row, fork the child       │   │ lane, resume binding, AI config   │
-└───────────────────────────┘   └───────────────┬───────────────────┘
-                                                │
-                                                ▼
-                                ┌───────────────────────────────────┐
-                                │ provisionWorkspace()              │
-                                │ Folder seam, reused --branch      │
-                                │ worktree, or a new worktree       │
-                                └───────────────┬───────────────────┘
-                                                │
-                                                ▼
-                                ┌───────────────────────────────────┐
-                                │ executeOwnedRun()                 │
-                                │ Signal guard, progress, engine    │
-                                │ submit or resume, wait, teardown, │
-                                │ result                            │
-                                └───────────────────────────────────┘
+                                  ▼
+┌─────────────────────────────────────────────────────────────────┐
+│ prepareForegroundLaunch()                                       │
+│ - Destination, project, the run's checkout, AI config           │
+└─────────────────────────────────┬───────────────────────────────┘
+                                  │
+                                  ▼
+┌─────────────────────────────────────────────────────────────────┐
+│ provisionWorkspace()                                            │
+│ - Folder seam; a container run restarts its container once      │
+│   the engine admits the resume                                  │
+└─────────────────────────────────┬───────────────────────────────┘
+                                  │
+                                  ▼
+┌─────────────────────────────────────────────────────────────────┐
+│ executeOwnedRun()                                               │
+│ - Signal guard, progress, engine resume, wait, teardown, result │
+└─────────────────────────────────────────────────────────────────┘
 ```
 
-**Code:** `workflowRunCommand` in `packages/cli/src/commands/workflow-run-owned.ts`, which owns the captured source and the durable-wait loop. The phases live in `workflow-run-admission.ts`, `workflow-run-launch.ts` and `workflow-run-execution.ts` beside it.
-
-**Worktree Provider:** `packages/isolation/src/providers/worktree.ts`
+**Code:** `executeResumedRun` in `packages/cli/src/commands/workflow-run-owned.ts`, which owns the
+durable-wait loop. The phases live in `workflow-run-admission.ts`, `workflow-run-launch.ts` and
+`workflow-run-execution.ts` beside it. `workflowDryRunCommand` in the same file traces a
+workflow through `runDryRun` (`workflow-dry-run.ts`) and creates no run.
 
 ---
 
@@ -231,16 +233,26 @@ can fail before either write.
 
 ## `isolation list` Flow
 
+`isolation list`, `isolation cleanup --days <n>`, `isolation cleanup --merged` and
+`isolation complete --branch <b>` are the `isolationList`, `isolationCleanupStale`,
+`isolationCleanupMerged` and `isolationComplete` entries of the operator operation table
+(`packages/core/src/operations/isolation-operations.ts`), routed from their declarations
+like every operator operation. `--merged` is the `isolationCleanupMerged` address's mode flag: it
+selects that entry and carries no input. Each run refuses a file-store install. The CLI
+only prints the result (`packages/cli/src/commands/isolation-operation-text.ts`).
+Completion's run is `completeBranch` (`packages/core/src/operations/isolation-complete.ts`);
+its checks live in `packages/core/src/services/cleanup/completion-checks.ts`, and its removal
+is `removeEnvironment`, as for the sweeps.
+
 ```text
-archon isolation list → isolationListCommand()
+archon isolation list → environments operation
   │
   ├─ @archon/core listEnvironments()
   │    ├─ isolationDb.listAllActiveWithCodebase()
   │    ├─ For each codebase: isolationDb.listByCodebaseWithAge()
-  │    │    └─ Reconcile missing worktrees, preserving live-run ownership
-  │    └─ Return environments grouped by codebase and reconciliation totals
+  │    └─ Return environments grouped by codebase; read only, nothing is reconciled
   │
-  ├─ Print worktree details and totals (return early if no codebases)
+  ├─ Name each project with its remote masked (maskRemoteCredentials)
   │
   ├─ @archon/core listContainerEnvironments()
   │    ├─ isolationDb.listActiveContainerEnvironments()
@@ -248,13 +260,12 @@ archon isolation list → isolationListCommand()
   │    │    └─ Return matched run or null; throw on query/status errors
   │    └─ Build summaries; catch lookup errors and set runStatus: lookup-failed
   │
-  └─ Print container details and totals: run status, no run (orphan),
+  └─ Return them beside the worktrees; the text names the run status, no run (orphan),
      or run lookup failed
 ```
 
-**Code:** `packages/cli/src/commands/isolation.ts` (`isolationListCommand`),
-`packages/core/src/operations/isolation-operations.ts`
-(`listEnvironments`), `packages/core/src/services/cleanup/containers.ts`
+**Code:** `packages/core/src/operations/isolation-operations.ts` (`isolationList`,
+`listEnvironments`), `packages/core/src/services/cleanup/containers.ts`
 (`listContainerEnvironments`), `packages/core/src/db/workflow-run-reads.ts`
 (`getRunByIsolationEnvId`).
 
@@ -267,12 +278,15 @@ ownership. A failed lookup is logged and displayed as `run lookup failed`.
 ## `isolation cleanup` Flow
 
 ```text
-archon isolation cleanup [days] (default: 7)
+archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCleanup(n)
   │
-  ├─ Reconcile missing worktrees (preserve container rows)
+  ├─ For each project: when its checkout is missing (checkoutExists), report its
+  │    worktree records in repositoryGone and reconcile nothing; otherwise reconcile
+  │    missing worktrees (preserve container rows). A throw stops the project; its
+  │    report keeps what it did, with the error
   │
-  ├─ findStaleEnvironments(days)
-  │    └─ Filter provider = 'worktree'
+  ├─ findStaleEnvironments(days), read after reconciliation, grouped by project
+  │    └─ Filter provider = 'worktree'; none of a project whose checkout is missing
   │         └─ For each stale worktree, the same owners as the server's stale sweep:
   │              ├─ checkRemoval (stale settlement)
   │              │    ├─ Skip any with uncommitted changes
@@ -283,27 +297,38 @@ archon isolation cleanup [days] (default: 7)
   │              │    ├─ Skip if anything holds it now (holder read inside the claim)
   │              │    ├─ Skip if uncommitted changes appeared since the check
   │              │    └─ provider.destroy; mark destroyed only after complete removal
-  │              └─ Print its typed outcome: removed is Cleaned, refused or held is Skipped,
-  │                   incomplete is Failed
+  │              └─ Report its typed outcome: removed is cleaned, refused or held is skipped,
+  │                   incomplete or a thrown check is failed; the next one still runs
   │
-  └─ cleanupContainerEnvironments(days), even when no worktrees are stale
+  └─ For each project: reapContainerEnvironments(days, project), even when no worktrees
+     are stale, or its checkout is missing; a throw stops that project only, beside what it
+     did, and the next one is still swept
        ├─ Skip containers owned by resumable runs
        └─ Container backend removes container and volume
             └─ Mark destroyed only after successful removal
 ```
 
-**Code:** `isolationCleanupCommand` in `packages/cli/src/commands/isolation.ts`
+**Code:** `sweepStaleCleanup` in `packages/core/src/operations/isolation-operations.ts`
 
 ---
 
 ## `isolation cleanup --merged` Flow
 
-1. `isolationCleanupMergedCommand` calls `cleanupMergedWorktrees` for each codebase. When the codebase's checkout directory does not
-   exist, it returns `repository-gone` with the codebase's worktree environments and does not
-   sweep them; otherwise it judges each environment as below.
+1. The `isolationCleanupMerged` operation's `sweepMergedCleanup` reads the codebases with an active
+   worktree through `listWorktreeCodebases`, which reconciles nothing (unlike the stale
+   sweep's per-project reconciliation), and calls `cleanupMergedWorktrees` for
+   each codebase. A codebase whose sweep throws is reported as `failed` and the next one is
+   still swept; the result's `totals` are counted in core. When the
+   codebase's checkout directory exists, `reconcileGhosts` first retires each unheld
+   worktree whose own directory is missing. When the checkout directory does not
+   exist, it returns `repository-gone` and does not sweep: without `--release-gone` it lists
+   the codebase's worktree environments and keeps them (`released: false`); with it,
+   `releaseGoneCheckouts` releases each record through the checkout lease and deletes its
+   leftover directory only inside the project's worktree base (`released: true`). Otherwise
+   it judges each environment as below.
 2. `judgeBranchForRemoval` first gathers its evidence: base ancestry and patch
    equivalence, requiring coverage of both the branch ref and worktree HEAD, then the
-   PR evidence from `readBranchPrEvidence`, which `archon complete` also uses: the
+   PR evidence from `readBranchPrEvidence`, which `archon isolation complete` also uses: the
    branch-name PR (an open one when there is one, else the newest) and the PRs associated
    with each tip (step 3). An open PR among them produces `open-pr`, and a failed lookup
    `pr-unavailable`, before Git integration or any PR can authorize removal. Then Git integration produces `merged`. A merged PR authorizes
@@ -436,13 +461,7 @@ When `--branch` is provided:
    `taskBranch: { kind: 'existing', branch }`, which checks out that exact local branch
    without creating a child branch or syncing it to a remote.
 
-A `--detach` launch runs steps 1 to 4, including the `--from` refusal, in the parent before it
-forks (`reusedBranchWorktree` in `workflow-branch-reuse.ts`), so the caller gets the refusal as the result. The child runs them
-again against the live checkout.
-
 Worktrees stored at: `~/.archon/workspaces/<owner>/<repo>/worktrees/<branch-slug>/`
-
-**Code:** `provisionWorktree` in `packages/cli/src/commands/workflow-run-launch.ts`
 
 ---
 
@@ -450,11 +469,9 @@ Worktrees stored at: `~/.archon/workspaces/<owner>/<repo>/worktrees/<branch-slug
 
 | Code | Meaning |
 |------|---------|
-| 0 | Success, except for the JSON control refusals noted below. |
-| 1 | Error. Answer commands (`answer`, `respond`, `approve`, `reject`) and `resume --detach` also return 1 on refusal. Human-mode diagnostics go to stderr; JSON refusals emit `ok: false` with the reason on stdout. |
-
-Non-detached JSON `resume`, `abandon`, and `cancel` can return 0 with `ok: false`.
-Check `ok` when consuming those acknowledgments.
+| 0 | Success. |
+| 1 | Error, including a usage error of an operator-table command. Human-mode diagnostics go to stderr; JSON errors emit `ok: false` with the reason on stdout. |
+| 2 | A refusal of an operator-table operation (`answer`, `withdraw`, `attention --ref`, `workflow cancel`, `workflow abandon`, `workflow pause`, `workflow resume`), with `refusal.code`. |
 
 ---
 

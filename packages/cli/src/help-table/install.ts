@@ -36,17 +36,21 @@ export const installHelp: HelpGroup = {
       command: 'update',
       spec: 'update',
       description:
-        'Update a source install: hold new starts, wait for live runs, back up, fast-forward,\ncheck, and lift only the hold it set; other installs are told what to run',
+        'Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,\nback up, move to the new code, check, and withdraw only the hold it set; Docker is told what to run',
       scopedFlags: [
-        { spec: '--dry-run', description: 'Print the plan; change nothing, not even a fetch' },
+        {
+          spec: '--dry-run',
+          description: 'Print the plan; change nothing installed (Homebrew still runs brew update)',
+        },
         {
           spec: '--ref <ref>',
           description:
-            "A commit the checkout knows to move to (default: its branch's upstream, read from the remote)",
+            "Source: a commit the checkout knows (default: its branch's upstream). Quick installer: a release tag such as v0.20.0 (default: the latest release)",
         },
         {
           spec: '--backup-dir <dir>',
-          description: 'Where the SQLite backup goes (default: $ARCHON_HOME/backups)',
+          description:
+            'Where the backup of the database and operator files goes (default: <home>-backups, beside the home)',
         },
         {
           spec: '--database-backed-up',
@@ -71,27 +75,21 @@ export const installHelp: HelpGroup = {
     {
       command: 'ai',
       subcommand: 'key',
-      spec: 'ai key set <provider>',
-      description:
-        'Connect an AI provider API key (multi-user installs; key read from prompt/stdin)',
+      spec: 'ai key set <vendor> --name <n>',
+      description: 'Store a named AI API key for the install (key read from prompt/stdin)',
     },
     {
       command: 'ai',
       subcommand: 'login',
-      spec: 'ai login <provider>',
-      description: 'Connect a Claude, ChatGPT/Codex, or Copilot subscription',
-    },
-    {
-      command: 'ai',
-      subcommand: 'list',
-      spec: 'ai list',
-      description: 'List your connected AI provider keys',
+      spec: 'ai login <vendor> --name <n>',
+      description:
+        'Store a named Claude, ChatGPT/Codex, or Copilot subscription [--token: import a Claude setup token]',
     },
     {
       command: 'ai',
       subcommand: 'logout',
-      spec: 'ai logout <provider>',
-      description: 'Disconnect an AI provider key',
+      spec: 'ai logout <vendor> --name <n>',
+      description: 'Remove a stored AI credential',
     },
     {
       command: 'ai',
@@ -135,12 +133,6 @@ export const installHelp: HelpGroup = {
       subcommand: 'capacity',
       spec: 'ai capacity [--json]',
       description: 'Show provider attempts holding concurrency.providers capacity',
-    },
-    {
-      command: 'ai',
-      subcommand: 'capacity',
-      spec: 'ai capacity release <id>',
-      description: 'Release a held attempt whose owner process you verified is gone',
     },
     {
       command: 'ai',

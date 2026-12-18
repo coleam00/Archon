@@ -311,7 +311,7 @@ export function packSettingReads(
  * The body a shell or script slot runs: a bash body, an inline script, or a named script
  * `namedScripts` resolves. Undefined for any other slot, or a named script it lacks.
  */
-export function execSlotSource(
+function execSlotSource(
   slot: TemplateSlot,
   namedScripts: ReadonlyMap<string, ExecInputSource>
 ): ExecInputSource | undefined {
@@ -324,14 +324,14 @@ export function execSlotSource(
 
 /**
  * The environment variables `source` reads, in order. A Python or Bun body is scanned for
- * every name it reads; a shell body only for names matching `shellNames` (a regex source,
- * the input variables by default), since a shell reads ambient variables everywhere.
+ * every name it reads; a shell body only for the input variables, since a shell reads
+ * ambient variables everywhere.
  */
-export function scanEnvironmentReads(
+function scanEnvironmentReads(
   source: string,
-  runtime: ExecNode['runtime'],
-  shellNames = `${INPUT_ENV_PREFIX}[A-Z0-9_]+`
+  runtime: ExecNode['runtime']
 ): readonly EnvironmentRead[] {
+  const shellNames = `${INPUT_ENV_PREFIX}[A-Z0-9_]+`;
   const matches: { name: string; offset: number }[] = [];
   const collect = (
     pattern: RegExp,

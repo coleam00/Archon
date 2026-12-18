@@ -83,7 +83,7 @@ test('a paused run nothing can read or continue says why, and is not shown as wa
     {
       ...base('broken'),
       kind: 'unreadable',
-      reason: 'malformed_gate',
+      reason: 'paused_without_wait',
       detail: 'no gate recorded',
     },
     {

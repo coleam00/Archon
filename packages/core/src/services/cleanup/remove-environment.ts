@@ -42,7 +42,7 @@ export interface RemoveEnvironmentOptions {
 }
 
 const NON_WORKTREE_CLEANUP_REASON =
-  'not a worktree environment; archon isolation cleanup 0 only removes eligible containers from registered platforms that do not retain workspaces. Cancel or abandon the owning workflow first if it is live or resumable.';
+  'not a worktree environment; archon isolation cleanup --days 0 only removes eligible containers from registered platforms that do not retain workspaces. Cancel or abandon the owning workflow first if it is live or resumable.';
 
 const INCOMPLETE_REMOVAL_REASON = 'filesystem removal incomplete; environment remains active';
 
@@ -164,7 +164,7 @@ async function destroyRegisteredWorktree(
     // A branch this environment did not create (an existing branch it checked out)
     // may hold the only copy of someone's commits, so local deletion requires a
     // request for remote cleanup. Callers authorize that through the cleanup
-    // policy or an operator's explicit `archon complete`.
+    // policy or an operator's explicit `archon isolation complete`.
     const deleteBranch = readWorktreeBranchCreated(env.metadata) || options?.deleteRemoteBranch;
     const destroyResult = await provider.destroy(env.working_path, {
       force: options?.discardUncommittedWork ?? false,

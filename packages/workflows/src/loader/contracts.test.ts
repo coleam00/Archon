@@ -8,7 +8,7 @@ import { parseWorkflow as parseWorkflowWithProviders, type ParseResult } from '.
 import { resolveWorkflow, resolvedBodyNodes } from '../graph-plan';
 import { findPreparedStrictSchemaIssues } from '@archon/provider-contract';
 import { itemAsksJsonSchema, parseItemAsks, storedItemAskSchema } from '../schemas/item-ask';
-import { itemWaitsJsonSchema } from '../schemas/item-wait';
+import { itemWaitsJsonSchema, parseItemWaits } from '../schemas/item-wait';
 import { validateWorkflowResultContract } from './contracts';
 import { validateStructuredOutput } from '../structured-output';
 
@@ -906,6 +906,33 @@ nodes:
     });
     expect(node?.output_format?.required).toEqual(['asks', 'waits']);
     expect(validateWorkflowResultContract(resolved)).toBeNull();
+  });
+
+  it('takes a wait about a branch, in a form a strict provider accepts, and refuses it a subject', () => {
+    const { workflow } = parse('returns: { node: host, waits: waits }');
+    if (workflow === null) throw new Error('Expected the workflow to load');
+    const node = resolveWorkflow(workflow).nodes.find(candidate => candidate.id === 'host');
+    if (node === undefined) throw new Error('Expected the host node');
+    expect(findPreparedStrictSchemaIssues(itemWaitsJsonSchema(node))).toEqual([]);
+    const branch = {
+      event: 'dev-green',
+      about: { branch: 'dev' },
+      subject: null,
+      within_minutes: 90,
+    };
+    expect(parseItemWaits([branch])).toEqual({ waits: [branch] });
+    expect(
+      validateStructuredOutput({ summary: 's', waits: [branch] }, node.output_format ?? {})
+    ).toEqual({
+      valid: true,
+    });
+    expect(parseItemWaits([{ ...branch, subject: { kind: 'pr', number: 7 } }])).toEqual({
+      problem:
+        '[0].subject must be null for a wait about a branch: a branch names no issue or pull request',
+    });
+    expect(parseItemWaits([{ ...branch, about: { branch: 'dev', commit: 'x' } }])).toHaveProperty(
+      'problem'
+    );
   });
 
   it('refuses an authored waits property and waits naming the asks property', () => {

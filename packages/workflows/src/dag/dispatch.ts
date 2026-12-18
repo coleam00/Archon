@@ -1,7 +1,6 @@
 /**
  * Dispatch one admitted node to the executor for its kind.
  */
-import { executeApprovalNode } from './nodes/gate/gate';
 import { executeWaitNode } from './nodes/wait/wait';
 import { executeHaltNode } from './nodes/halt/halt';
 import { executeLoopNode } from './nodes/loop/loop';
@@ -105,12 +104,6 @@ export async function dispatchNode(
         loopGroupTier,
         loopGroupPreset
       );
-      return { nodeId: node.id, output };
-    }
-
-    case 'gate': {
-      // Approval node dispatch — pauses workflow for human review
-      const output = await executeApprovalNode(ctx, node);
       return { nodeId: node.id, output };
     }
 

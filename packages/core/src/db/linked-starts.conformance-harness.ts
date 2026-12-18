@@ -19,7 +19,7 @@ import type { WorkflowStoreHarness } from '@archon/workflows/store-conformance';
 import type { IDatabase } from './adapters/types';
 
 const projectKey = projectKeyForCodebase({ name: 'conformance', default_cwd: '/conformance' }, '');
-const byCli = { via: 'cli', by: null, fromRun: null } as const;
+const byCli = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
 
 type Harness = WorkflowStoreHarness & { db: IDatabase };
 
@@ -212,7 +212,7 @@ export function describeLinkedStartConformance(makeHarness: () => Promise<Harnes
       // A link ended before its member completes counts for nothing.
       const [gone] = await store.listItemLinks(await itemId(store, 'gone'));
       if (!gone || 'type' in gone) throw new Error('no link for gone');
-      await store.endItemLink({ linkId: gone.id, ...byCli });
+      await store.withdrawItemLink({ linkId: gone.id, ...byCli });
       const { complete } = reviews(harness);
 
       expect((await complete('gone', 'approved')).written).toEqual([]);
@@ -268,7 +268,7 @@ export function describeLinkedStartConformance(makeHarness: () => Promise<Harnes
         await link(harness, member, 'order', 'part_of');
       const [stale] = await store.listItemLinks(await itemId(store, 'stale'));
       if (!stale || 'type' in stale) throw new Error('no link for stale');
-      await store.endItemLink({ linkId: stale.id, ...byCli });
+      await store.withdrawItemLink({ linkId: stale.id, ...byCli });
       // 'stranger' is not an item at all: a run may name a key that does not exist.
 
       const { runId, written } = await reviews(harness).split('order', split, [

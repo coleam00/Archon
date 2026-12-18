@@ -72,7 +72,10 @@ export const updateAliasesBodySchema = z
   })
   .openapi('UpdateAliasesBody');
 
-/** Body for PATCH /api/config/assistants — all fields optional (partial update). */
+/**
+ * Body for PATCH /api/config/assistants — all fields optional (partial update). Within a
+ * provider an omitted field is kept and a `null` field is removed.
+ */
 export const updateAssistantConfigBodySchema = z
   .object({
     assistant: z.string().min(1).optional(),

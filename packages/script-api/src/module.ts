@@ -102,18 +102,21 @@ export class HostCommandError extends Error {
 }
 
 /**
- * The host refused an item write and wrote nothing. `reason` is the CLI's `error`: a fixed
- * code (`no_item` when the run is on no item, `self_link`, `unknown_kind`) or its message.
+ * The host refused an item write and wrote nothing. `reason` is a fixed code: `no_item` when
+ * the run is on no item (`exitCode` null: nothing was sent), a refusal's code from an operator
+ * operation (`input_invalid`, `not_permitted`, ...; exit 2), or the CLI's `error` from a
+ * hand-written command (its message; exit 1).
  */
 export class ItemWriteError extends HostCommandError {
   constructor(
     command: string,
-    exitCode: number,
-    readonly reason: string
+    exitCode: number | null,
+    readonly reason: string,
+    detail: string = reason
   ) {
-    super(command, exitCode, reason);
+    super(command, exitCode, detail);
     this.name = 'ItemWriteError';
-    this.message = `archon ${command} refused: ${reason}`;
+    this.message = `archon ${command} refused: ${detail}`;
   }
 }
 
@@ -407,15 +410,41 @@ export function repository():
 }
 
 /**
- * Write on this run's own item: `--item-of` makes the host resolve the item and its project
- * from the run, so neither the key nor the script's directory can point elsewhere.
+ * Write on this run's own item through an operator operation, which names its item by project
+ * and key: the item is the one {@link item} reads, so neither a key nor the script's directory
+ * can point elsewhere. `args` gets that item's key and returns the operation's flags after
+ * `--project`: usually `--item` with the key, though a link to the run's item names it `--to`.
+ * The one way a script writes on its own item.
  */
-function itemWrite(command: string, args: readonly string[]): Record<string, unknown> {
-  const answer = archon(command, ['--item-of', runId(), ...args, '--json']);
-  if (answer.code === 0 && isRecord(answer.value)) return answer.value;
-  const error = isRecord(answer.value) ? answer.value.error : undefined;
-  // Exit 1 with `{ok:false,error}` is the CLI refusing; anything else is no usable answer.
-  if (answer.code === 1 && typeof error === 'string') throw new ItemWriteError(command, 1, error);
+function ownItemWrite(
+  command: string,
+  args: (ownKey: string) => readonly string[]
+): Record<string, unknown> {
+  const own = item();
+  if (own === null) throw new ItemWriteError(command, null, 'no_item');
+  const answer = archon(command, [
+    '--project',
+    own.item.projectKey,
+    ...args(own.item.key),
+    '--json',
+  ]);
+  const value = isRecord(answer.value) ? answer.value : {};
+  if (answer.code === 0 && value.ok === true) {
+    // The table's envelope; the result is the rest.
+    const { ok: _, ...result } = value;
+    return result;
+  }
+  // Exit 2 is the operation's refusal; exit 1 with an `error` is a usage error.
+  const refusal = isRecord(value.refusal) ? value.refusal : undefined;
+  if (answer.code === 2 && typeof refusal?.code === 'string')
+    throw new ItemWriteError(
+      command,
+      2,
+      refusal.code,
+      `${refusal.code}: ${String(refusal.message)}`
+    );
+  if (answer.code === 1 && typeof value.error === 'string')
+    throw new ItemWriteError(command, 1, value.error);
   throw failed(command, answer);
 }
 
@@ -425,25 +454,28 @@ export type ItemLinkRequest =
   | { readonly kind: ItemLink['kind']; readonly from: string; readonly to?: never };
 
 /**
- * Record a link (`archon workflow link`) from this run's own item, the one `item()` reads,
- * to the item `to` names, or to it from the item `from` names. `created` is false when the
- * same active link was already recorded. Throws {@link ItemWriteError} on a refusal
- * (`no_item` when the run is on no item), and {@link HostCommandError} when the host gives
- * no answer, in which case the link may or may not have been recorded.
+ * Record a link (`archon link record`) from this run's own item, the one `item()` reads, to
+ * the item `to` names, or to it from the item `from` names, in the own item's project.
+ * `created` is false when the same active link was already recorded. Throws
+ * {@link ItemWriteError} on a refusal (`no_item` when the run is on no item, `self_link`,
+ * `input_invalid` for a kind that is not one), and {@link HostCommandError} when the host
+ * gives no answer, in which case the link may or may not have been recorded.
  * A container run cannot call it, as it has no host CLI.
  */
 export function linkItem(request: ItemLinkRequest): ItemLink & { readonly created: boolean } {
-  const end = request.to !== undefined ? ['--to', request.to] : ['--from', request.from];
-  return itemWrite('workflow link', ['--kind', request.kind, ...end]) as ItemLink & {
-    readonly created: boolean;
-  };
+  const { link, created } = ownItemWrite('link record', key => {
+    const [from, to] = request.to !== undefined ? [key, request.to] : [request.from, key];
+    return ['--item', from, '--kind', request.kind, '--to', to];
+  }) as { link: ItemLink; created: boolean };
+  return { ...link, created };
 }
 
 /**
- * Record that this run's own item's change merged (`archon workflow merged`), as the forge
+ * Record that this run's own item's change merged (`archon item merge-record`), as the forge
  * reported it: `change` names the change, such as a pull request URL, `at` is an ISO time
- * with an offset, `commit` the full merge commit when the forge gave one. Throws
- * {@link ItemWriteError} on a refusal (`no_item` when the run is on no item), and
+ * with an offset, `commit` the full merge commit when the forge gave one. Recorded once:
+ * `recorded` is false when the item already carried a merge, and `merge` is then that one.
+ * Throws {@link ItemWriteError} on a refusal (`no_item` when the run is on no item), and
  * {@link HostCommandError} when the host gives no answer, in which case the merge may or
  * may not have been recorded. A container run cannot call it, as it has no host CLI.
  * A `pr.merge` through {@link forge} on a run with an item records the merge by itself
@@ -458,14 +490,15 @@ export function recordMerge(merge: {
 }): ItemMergeRecorded {
   const args = ['--change', merge.change, '--at', merge.at];
   if (typeof merge.commit === 'string') args.push('--commit', merge.commit);
-  return itemWrite('workflow merged', args) as ItemMergeRecorded;
+  return ownItemWrite('item merge-record', key => ['--item', key, ...args]) as ItemMergeRecorded;
 }
 
 /**
- * Record the branch this run's own item's change lands on (`archon workflow landing`);
+ * Record the branch this run's own item's change lands on (`archon landing record`);
  * recording again replaces it. Throws {@link ItemWriteError} on a refusal (`no_item` when
- * the run is on no item), and {@link HostCommandError} when the host gives no answer, in
- * which case the branch may or may not have been recorded.
+ * the run is on no item, or the operation's refusal code, such as `not_permitted`), and
+ * {@link HostCommandError} when the host gives no answer, in which case the branch may or
+ * may not have been recorded.
  * A container run cannot call it, as it has no host CLI.
  * A `pr.merge` through {@link forge} on a run with an item records the merged pull
  * request's base branch by itself, with the merge, when the forge plugin reports its merge
@@ -473,12 +506,13 @@ export function recordMerge(merge: {
  * recording the same branch afterwards changes nothing.
  */
 export function recordLanding(branch: string): ItemLanding {
-  return itemWrite('workflow landing', ['--branch', branch]) as ItemLanding;
+  return ownItemWrite('landing record', key => ['--item', key, '--branch', branch])
+    .landing as ItemLanding;
 }
 
 /**
  * Record the change proposed for this run's own item, such as its pull request URL
- * (`archon workflow change`); recording again replaces it. When a run on the item ends and
+ * (`archon item change-record`); recording again replaces it. When a run on the item ends and
  * the item has no merge on record, the engine reads the forge through the change and
  * records a merge it reports, with its landing branch, however the change was merged.
  * A `pr.create` through {@link forge} on a run with an item records the pull request by
@@ -487,19 +521,25 @@ export function recordLanding(branch: string): ItemLanding {
  * or may not have been recorded. A container run cannot call it, as it has no host CLI.
  */
 export function recordChange(change: string): ItemChange {
-  return itemWrite('workflow change', ['--change', change]) as ItemChange;
+  return ownItemWrite('item change-record', key => [
+    '--item',
+    key,
+    '--change',
+    change,
+  ]) as ItemChange;
 }
 
 /**
- * Set what this run's own item is called (`archon workflow title`); setting it again
- * replaces it. Every read of the item returns it beside the key. Throws
- * {@link ItemWriteError} on a refusal (`no_item` when the run is on no item, or a title that
- * is empty or too long), and {@link HostCommandError} when the host gives no answer, in
- * which case the title may or may not have been set.
+ * Set what this run's own item, the one {@link item} reads, is called (`archon item
+ * title-set`); setting it again replaces it. Every read of the item returns it beside the
+ * key. Throws {@link ItemWriteError} on a refusal (`no_item` when the run is on no item,
+ * `input_invalid` for a title that is empty or too long), and {@link HostCommandError} when
+ * the host gives no answer, in which case the title may or may not have been set.
  * A container run cannot call it, as it has no host CLI.
  */
 export function recordTitle(title: string): ItemRead['item'] {
-  return itemWrite('workflow title', ['--text', title]) as ItemRead['item'];
+  return ownItemWrite('item title-set', key => ['--item', key, '--title', title])
+    .item as ItemRead['item'];
 }
 
 /**

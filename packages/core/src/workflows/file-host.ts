@@ -55,6 +55,7 @@ import { requestDetachedRunStop } from '../services/run-owner-stop';
 import { runOwnerLossWatch } from '../services/run-attention-watch';
 import { attentionQueueSource, watchSource } from '../operations/attention-queue';
 import { isRunOwnedByThisProcess, probeRunOwner } from '../services/run-live-owner';
+import { createEndedOffBranch } from './ended-checkout';
 
 const worktreeReferenceSchema = ownedWorktreeSchema.pick({ envId: true }).loose();
 const codebasesSchema = z.array(
@@ -242,6 +243,7 @@ export async function createFileWorkflowHost(
     conversations: {
       getConversationById: unsupported('conversations'),
       updateConversation: unsupported('conversations'),
+      bindConversationCheckout: unsupported('conversations'),
     },
     messages: { addMessage: unsupported('messages') },
     isolation: {
@@ -347,6 +349,9 @@ export async function createFileWorkflowHost(
         (await readEnvironments())
           .filter(row => row.codebase_id === id && row.status === 'active')
           .sort((a, b) => b.created_at.getTime() - a.created_at.getTime()),
+      findActiveByBranchName: async (id, branch) =>
+        (await records.isolation.listByCodebase(id)).find(row => row.branch_name === branch) ??
+        null,
       findLatestByCodebaseAndWorkingPath: async (id, path, before) =>
         (await readEnvironments())
           .filter(
@@ -377,6 +382,8 @@ export async function createFileWorkflowHost(
   );
   const worktreeReaders: WorktreeOwnershipReaders = {
     getCodebase: id => records.codebases.getCodebase(id),
+    // A file home has no conversations, so none keeps a checkout.
+    isConversationCheckout: async () => false,
   };
   const deps: ReturnType<typeof createWorkflowDeps> = {
     ...createWorkflowDeps(store, 'files'),
@@ -385,6 +392,10 @@ export async function createFileWorkflowHost(
       store: records.isolation,
       readers: worktreeReaders,
     })),
+    endedOffBranch: createEndedOffBranch({
+      findEnvironmentByPath: (codebaseId, path, before) =>
+        records.isolation.findLatestByCodebaseAndWorkingPath(codebaseId, path, before),
+    }),
   };
   return {
     records,

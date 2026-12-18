@@ -38,12 +38,11 @@ function runDecision(
   writeFileSync(eventPath, JSON.stringify(payload));
   const result = Bun.spawnSync(['bun', SCRIPT, ...args], {
     cwd,
-    // An empty token keeps every decision here away from the GitHub API.
+    // The preload blanks GITHUB_TOKEN, which keeps every decision here away from the GitHub API.
     env: {
       ...process.env,
       GITHUB_EVENT_NAME: eventName,
       GITHUB_EVENT_PATH: eventPath,
-      GITHUB_TOKEN: '',
     },
     stdout: 'pipe',
     stderr: 'pipe',

@@ -34,3 +34,6 @@ export type Conversation = z.infer<typeof conversationRowSchema>;
 export type UpdateConversationInput = Partial<
   Pick<Conversation, 'codebase_id' | 'cwd' | 'isolation_env_id' | 'hidden'>
 >;
+
+/** A conversation's checkout binding, which holds only for the project it names. */
+export type ConversationCheckout = Partial<Pick<Conversation, 'cwd' | 'isolation_env_id'>>;

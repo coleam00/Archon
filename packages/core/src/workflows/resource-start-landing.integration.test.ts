@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { projectKeyForCodebase } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { createCodebase } from '../db/codebases';
 import { closeDatabase, resetDatabase } from '../db/connection';
@@ -104,18 +105,33 @@ async function user(name: string, token?: string): Promise<string> {
 const worktree = (landing?: string) =>
   ({ kind: 'worktree', ...(landing ? { landing } : {}) }) as const;
 
+/** A run's `resource_start` origin, as preparation writes it for a start by `bindingId`. */
+const startedBy = (bindingId: string) => ({
+  resource_start: { receiptId: crypto.randomUUID(), bindingId },
+});
+
 test('with no recorded landing the remote is read as the run user: a connected one reads it', async () => {
   const item = await itemLandingOn('feat/order');
   const host = createSqlWorkflowHost();
 
   const connected = await user('connected', 'user-token');
   expect(
-    await landingLane(host, codebase, { item_id: item.id, user_id: connected }, worktree())
+    await landingLane(
+      host,
+      codebase,
+      { item_id: item.id, user_id: connected, metadata: {} },
+      worktree()
+    )
   ).toMatchObject({ baseOverride: 'feat/order' });
 
   const unconnected = await user('unconnected');
   await expect(
-    landingLane(host, codebase, { item_id: item.id, user_id: unconnected }, worktree())
+    landingLane(
+      host,
+      codebase,
+      { item_id: item.id, user_id: unconnected, metadata: {} },
+      worktree()
+    )
   ).rejects.toBeInstanceOf(LandingBranchRefusedError);
 });
 
@@ -127,7 +143,7 @@ test('a recorded landing the item still records is taken without reading the rem
     await landingLane(
       createSqlWorkflowHost(),
       codebase,
-      { item_id: item.id, user_id: unconnected },
+      { item_id: item.id, user_id: unconnected, metadata: {} },
       worktree('feat/order')
     )
   ).toMatchObject({ baseOverride: 'feat/order' });
@@ -142,7 +158,7 @@ test('a recorded landing the item no longer records is read again as the run use
     await landingLane(
       createSqlWorkflowHost(),
       codebase,
-      { item_id: item.id, user_id: connected },
+      { item_id: item.id, user_id: connected, metadata: {} },
       worktree('feat/order')
     )
   ).toMatchObject({ baseOverride: 'feat/other' });
@@ -152,8 +168,27 @@ test('a recorded landing the item no longer records is read again as the run use
     landingLane(
       createSqlWorkflowHost(),
       codebase,
-      { item_id: item.id, user_id: unconnected },
+      { item_id: item.id, user_id: unconnected, metadata: {} },
       worktree('feat/order')
     )
   ).rejects.toBeInstanceOf(LandingBranchRefusedError);
+});
+
+test("an operator's explicit base outranks the landing branch; a binding's static base does not", async () => {
+  const item = await itemLandingOn('feat/order');
+  // Unconnected: a landing read would be refused, so a base taken without one proves no read.
+  const unconnected = await user('unconnected');
+  const lane = { kind: 'worktree', baseOverride: 'feat/other', landing: 'feat/order' } as const;
+  const run = (bindingId: string) => ({
+    item_id: item.id,
+    user_id: unconnected,
+    metadata: startedBy(bindingId),
+  });
+
+  expect(
+    await landingLane(createSqlWorkflowHost(), codebase, run(OPERATOR_START_BINDING_ID), lane)
+  ).toMatchObject({ baseOverride: 'feat/other' });
+  expect(
+    await landingLane(createSqlWorkflowHost(), codebase, run('binding-1'), lane)
+  ).toMatchObject({ baseOverride: 'feat/order' });
 });

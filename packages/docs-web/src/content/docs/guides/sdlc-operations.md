@@ -66,7 +66,7 @@ Each stage picks its model from a concern alias, falling back to the tier it has
 
 ```bash
 archon ai alias set @reviewer codex gpt-6.1-sol                                   # every run
-archon workflow run archon-build-queue --model @reviewer=codex/gpt-6.1-sol ...    # one run
+archon workflow run --workflow archon-build-queue --project my-app --model @reviewer=codex/gpt-6.1-sol ...    # one run
 ```
 
 The first alias your config defines wins; `aliases:` in `.archon/config.yaml` sets them too. A lens alias overrides only its lens: with `@reviewer` on Codex and `@review-seams` on Claude, seams runs on Claude and every other lens on Codex. An alias you do not define changes nothing: its node runs on the tier it falls back to.
@@ -89,7 +89,7 @@ Each workflow declares what its ending means for the item, and [`archon workflow
 
 - **Ended.** A build run that ends `parked` and a merge run that ends `merged` or `parked` end the item. It leaves the attention queue, `archon workflow runs --item issue-<number>` shows the end, and a later run on the item opens it again.
 - **Not a step.** `archon-build-pick`, `archon-merge-pick`, `archon-split`, `archon-discoveries` and the metrics workflows observe. One that starts on an item, as the pick after a build run and the drain after a merge do, neither stops nor ends it, and a failed one is not listed on it.
-- **Stopped.** Every other ending that leaves no ask and no wait, and that no binding follows with a run on the item, lists the item as `stopped` with the run's summary until a run starts on it. A failed run is listed the same way. Some stops wait for a person: an item intake left at `needs_maintainer`, `needs_contract` or `blocked`. Some wait for a pass and clear when it starts the item: a build run's `continue` until a pick starts the next round, and a merge run that waits on a red base branch until the backstop starts it. An item intake routed `split` stays listed after the split queue filed its issues, because that pass is on no item; end it with [`archon workflow end`](/reference/cli/#workflow-end) once nothing more will happen on it. An intake run that changed nothing (`unchanged`, `idle`, `new`) is listed too, and so is one that ends `close`: the issue it closed can be another than the one its item names, so it ends nothing.
+- **Stopped.** Every other ending that leaves no ask and no wait, and that no binding follows with a run on the item, lists the item as `stopped` with the run's summary until a run starts on it. A failed run is listed the same way. Some stops wait for a person: an item intake left at `needs_maintainer`, `needs_contract` or `blocked`. Some wait for a pass and clear when it starts the item: a build run's `continue` until a pick starts the next round, and a merge run that waits on a red base branch until the backstop starts it. An item intake routed `split` stays listed after the split queue filed its issues, because that pass is on no item; end it with [`archon item end`](/reference/cli/#item-end) once nothing more will happen on it. An intake run that changed nothing (`unchanged`, `idle`, `new`) is listed too, and so is one that ends `close`: the issue it closed can be another than the one its item names, so it ends nothing.
 
 Intake and the split queue claim an item with a conditional write, in one order: most urgent, then most important, then smallest, then oldest. An untriaged item sorts after triaged ones, oldest first. The build queue and the merge stage claim nothing: each build run and each merge run is on its issue's item, and the engine [admits one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item), so two runs never build one issue. `archon-build-pick` starts the builds in the same order.
 
@@ -125,9 +125,9 @@ Two bindings in the GitHub source plugin's configuration start intake: `intake-i
 ### What gets built
 
 - **Waiting items.** An item waits for the build queue when its work item's stage is a ready route (deliver, continue, plan or investigate) and the queue has not recorded it, or recorded it as waiting for its next round. A `split` item is the split queue's. A re-triage after the queue's last round began starts the item over, and the merge queue leaves such an item alone until that round ends. The queue writes no labels.
-- **One run, one issue.** A build run builds the issue `--input number=<n>` names and must be on that issue's item: `archon workflow run archon-build-queue --input number=42 --item issue-42`. The engine admits one build run per item, so a second start for the issue waits or is skipped. One launch per issue lets you choose what a run builds and, with the launch's config, which provider builds it. A run refuses before any agent, with why, when it is on another item or none, the issue has no work item, its work item belongs to another repository, or its stage and build status show it does not wait.
+- **One run, one issue.** A build run builds the issue `--input number=<n>` names and must be on that issue's item: `archon workflow run --workflow archon-build-queue --project my-app --input number=42 --item issue-42`. The engine admits one build run per item, so a second start for the issue waits or is skipped. One launch per issue lets you choose what a run builds and, with the launch's config, which provider builds it. A run refuses before any agent, with why, when it is on another item or none, the issue has no work item, its work item belongs to another repository, or its stage and build status show it does not wait.
 - **The pick.** `archon-build-pick` lists every waiting item in pickup order and fires your `build-queue` binding once for each, on the issue's item. The binding admits as many as its capacity has free slots and skips the rest, and the engine skips an issue a build run already holds, so a pick holds no build slot and an item still building, or one that found no slot, is fired again by the next pick. A pick runs on its schedule, and the engine starts one when a build run ends (`build-pick-after-build`), so a freed slot and an item's next round do not wait for the schedule. A build run that failed or was cancelled no longer holds its item, so the next scheduled pick starts the item again.
-- **A message.** A pick with a message, such as `archon workflow run archon-build-pick "build the retry fix"`, has an agent resolve the message through the forge's reads to one typed decision:
+- **A message.** A pick with a message, such as `archon workflow run --workflow archon-build-pick --project my-app --message "build the retry fix"`, has an agent resolve the message through the forge's reads to one typed decision:
   - build one issue, whose build run the pick starts, refusing with why when the issue does not wait;
   - choose between several, which pauses as an attention item labelled `kind: pick`, recommending the issue the message most likely means, and starts the build of the issue you pick;
   - write a [work order](#work-orders) for several issues to build, starting none of them;
@@ -153,7 +153,7 @@ Two bindings in the GitHub source plugin's configuration start intake: `intake-i
 - **Round cap.** When a round ends wanting another and `round_limit` rounds (default 3) have run since the item's scope last changed, by a re-triage or a maintainer's answer, the agent also compares their reviews. Each round finding new defects asks the scope question instead of running another round.
 - **Writes.** The queue pushes the commits the round left unpushed (never forcing, and reading the remote head back), then records the decision on the work item in one conditional write.
 - **An already reviewed pull request.** When the route agent finds the pull request already reviewed Ready at its current head, the queue takes it out of draft without another round, checking the head before and after. A head that changed in between fails the run and puts the pull request back to draft. If that correction fails too, the failure reports the observed head, state and draft status: inspect the pull request, restore draft if it is still open and ready, and review its current head before marking it ready. The merge queue still owns the exact-head review and merge checks.
-- **Dead rounds.** A run that ended before it recorded its round, by failing or being cancelled, leaves the item waiting, and the next round does not know a pull request that run opened. Resume a failed run with `archon workflow resume <run-id>` so it records its own round. After a run you abandoned, re-triage the item: triage looks for the pull request and routes the item to continue it.
+- **Dead rounds.** A run that ended before it recorded its round, by failing or being cancelled, leaves the item waiting, and the next round does not know a pull request that run opened. Resume a failed run with `archon workflow resume --run <run-id>` so it records its own round. After a run you abandoned, re-triage the item: triage looks for the pull request and routes the item to continue it.
 - **An unresolved pull request create.** When a round's pull request create was submitted but no pull request could be verified, the delivery reports `pr_create_unresolved`. The build queue then refuses to select another pull request or branch for the item until a newer triage settles it: it names the reconciled pull request, or names none and the next round opens one.
 - **Closed issues.** An item whose issue was closed is parked without an agent.
 
@@ -188,7 +188,7 @@ A work order is the set of work items you approved for the factory, so the pick'
 An order is one state document, `work-order/<id>`, in the project's state scope, whose key is the repository's `owner/repo`. The easiest way to write one is to name its members in a pick's message:
 
 ```bash
-archon workflow run archon-build-pick "build #123, #130 and the Pi login fixes" --detach
+archon workflow run --workflow archon-build-pick --project my-app --message "build #123, #130 and the Pi login fixes" --no-follow
 ```
 
 The agent resolves the message to issues and declares the order's `id`, its members and the parts of the message it could not resolve, with why. An order written this way has at least two members. The run writes the document as `open`, approved by the run's Archon user (its id, which `archon user list` names) at the time of the write; a run with no recorded user refuses. The write is conditional on the document not existing, so an `id` already taken refuses the run and leaves that order as it was. A member intake has never seen gets an `archon-intake` run started detached. The run starts none of the members, and the `order` node's summary lists the order, the members sent to intake and the unresolved parts. Later picks, with `orders_only` on, start them.
@@ -243,13 +243,13 @@ The run refuses before it starts when the forge plugin lacks an operation the st
 
 ### What it reads
 
-The stage judges and merges against the base branch: the branch the issue's item lands on ([`workflow landing`](/reference/cli/#workflow-landing)), else the default branch.
+The stage judges and merges against the base branch: the branch the issue's item lands on ([`landing record`](/reference/cli/#landing)), else the default branch.
 
 The run reads the pull request's head, how many commits of the base branch it lacks, whether it merges cleanly, CI and unresolved review threads at the head, and the review verdict. Every read that names a commit must name the head. Under [`ci: none`](#pack-settings) it also reads the latest validation the item's build rounds recorded: the commit and whether it passed.
 
 Only a review comment a listed maintainer wrote counts (`.archon/sdlc/policy/maintainers.json` on the default branch); verdicts from other authors are ignored. So the login that authors the pack's published reviews must be on the list, and anyone on it can publish a verdict that passes the gate. A pull request with two trusted review comments has no verdict.
 
-A failed read fails the run, and the item stays as it was. The [backstop](#the-stages-bindings) does not start an item whose newest merge run failed: the run stays in `archon workflow runs --open`, and you resume it with `archon workflow resume <run-id>` or end it with `archon workflow abandon <run-id>`, after which the backstop starts the item again.
+A failed read fails the run, and the item stays as it was. The [backstop](#the-stages-bindings) does not start an item whose newest merge run failed: the run stays in `archon workflow runs --open`, and you resume it with `archon workflow resume --run <run-id>` or end it with `archon workflow abandon --run <run-id>`, after which the backstop starts the item again.
 
 ### How a run decides
 
@@ -355,7 +355,7 @@ The `discoveries` binding starts a pass on a schedule, with `overlap: skip`: a s
 
 ## Worktree cleanup
 
-The pack has no cleanup workflow. Merged worktrees are removed by the engine's merged sweep, [`archon isolation cleanup --merged`](/reference/cli/#isolation-cleanup-days), across every project registered on the install. A server runs it on its cleanup schedule. An install that runs only the CLI schedules the same sweep with [`archon isolation cleanup schedule install`](/reference/cli/#isolation-cleanup-schedule).
+The pack has no cleanup workflow. Merged worktrees are removed by the engine's merged sweep, [`archon isolation cleanup --merged`](/reference/cli/#isolation-cleanup), across every project registered on the install. A server runs it on its cleanup schedule. An install that runs only the CLI schedules the same sweep with [`archon isolation cleanup schedule install`](/reference/cli/#isolation-cleanup-schedule).
 
 The sweep removes each merged worktree with its local branch, including a branch the worktree adopted instead of creating. A worktree with uncommitted changes, one a run can still claim, or one with a commit the merge does not cover stays. Remote branches are retained with a warning; on GitHub, enable **Automatically delete head branches** in repository settings, or follow the [remote branch recovery procedure](/reference/cli/#recovering-remote-branch-cleanup).
 

@@ -136,7 +136,8 @@ function currentItemEntries(currentItem: Run['currentItem']): StructuredEntry[] 
   const questions = currentItem.questions.map(question => question.message);
   const waits = currentItem.waits.map(wait => ({
     event: wait.event,
-    about: wait.about,
+    // A wait about a branch reads as the server's text forms do: `branch <name>`.
+    about: typeof wait.about === 'string' ? wait.about : `branch ${wait.about.branch}`,
     workflow: wait.workflow,
     deadline: wait.deadline,
     overdue: wait.overdue,

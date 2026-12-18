@@ -1,6 +1,7 @@
 import { reportedChildUsage, unreportedChildUsage } from '../../child-usage';
 import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
-import { runOrStagePause, pauseGateRespectingExternalTransition } from '../../pause';
+import { runOrStagePause, pauseWaitRespectingExternalTransition } from '../../pause';
+import { randomUUID } from 'node:crypto';
 import { finishNodeExecution } from '../../../node-execution';
 import {
   serializeNodeStateRecord,
@@ -15,9 +16,14 @@ import {
 } from '../../../node-event-write';
 import { WorkflowSourceUnavailableError } from '../../../workflow-source';
 import type { WorkflowCommandSurface } from '../../../deps';
-import { spellWorkflowCommand } from '../../../deps';
+import { spellRunCommand, spellWorkflowCommand } from '../../../deps';
 import type { TokenUsage } from '@archon/provider-contract';
-import type { WorkflowNode, WorkflowRun, WorkflowRunStatus } from '../../../schemas';
+import type {
+  WorkflowChildrenWaitContext,
+  WorkflowNode,
+  WorkflowRun,
+  WorkflowRunStatus,
+} from '../../../schemas';
 import {
   workflowRunStatusSchema,
   terminalWorkflowRunStatusSchema,
@@ -51,9 +57,9 @@ const LIVE_CHILD_STATUSES: readonly WorkflowRunStatus[] = workflowRunStatusSchem
  *  - child completed     → thread its summary/cost and persist node_completed here.
  *  - child failed        → resume-through-parent ONCE, then re-interpret.
  *  - child cancelled     → fail the node.
- *  - child paused/running → pause the PARENT "blocked on child" WITHOUT writing
- *    node_completed (mirrors executeApprovalNode), so the node re-runs when the
- *    parent auto-resumes after the child terminates.
+ *  - child paused/running → pause the PARENT on a `children` wait WITHOUT writing
+ *    node_completed, so the node re-runs when the parent auto-resumes after the
+ *    child terminates.
  */
 export async function executeWorkflowNode(
   node: WorkflowNode,
@@ -129,8 +135,8 @@ export async function executeWorkflowNode(
   const childArgs = resolved.args;
 
   // Build the completed result AND write the node_completed event. Unlike
-  // command/prompt/bash/script nodes (which write their own inside their executor)
-  // and unlike approval nodes (written by the approve handler), the workflow node
+  // command/prompt/bash/script nodes (which write their own inside their executor),
+  // the workflow node
   // writes node_completed HERE — and ONLY on true completion, never on the paused
   // branch — so the resume snapshot skips a truly-finished sub-run on resume
   // but re-runs one still blocked on its child.
@@ -176,20 +182,16 @@ export async function executeWorkflowNode(
     );
   };
 
-  // Pause the PARENT "blocked on child" via the shared pause primitive — mirrors
-  // executeApprovalNode's PAUSE primitives: pause, emit, return {completed, ''}
-  // WITHOUT node_completed so the node re-runs on the parent's resume (the
-  // resume snapshot reads only node_completed). The RESUME side deliberately
-  // differs: an approval gate is resolved externally by the approve handler,
-  // while this node re-runs and re-inspects its child. Also unlike the
-  // approval node, no approval_requested workflow_event row is persisted here
-  // — the block reason lives on the run itself (metadata.approval), and there
-  // is no human decision to audit for a gate that resolves automatically on
-  // child completion.
-  // A paused child waits on its own gate, so approving it unblocks the parent. A child
-  // still marked running lost its owner with the parent (a crash during the parent's
-  // first node, say) or is still being driven; resume refuses while an owner is live, so
-  // naming resume is safe either way, and approve would be refused for a running child.
+  // Pause the PARENT on a `children` wait for this node's sub-run, returning
+  // {completed, ''} WITHOUT node_completed so the node re-runs on the parent's resume
+  // (the resume snapshot reads only node_completed) and re-inspects its child. Nobody
+  // answers the parent: the child is its own attention item, and its terminal hook
+  // (`maybeResumeParentRun`) continues the parent. The node's `node_suspended` row
+  // commits with the pause.
+  // A child still marked running lost its owner with the parent (a crash during the
+  // parent's first node, say) or is still being driven; resume refuses while an owner is
+  // live, so the notice names resume for that case, and the engine never ends it on a guess.
+  // A paused child's own attention read says how to answer it (`pause-answer.ts`).
   const pauseParentOnChild = async (
     childRunId: string,
     childStatus: WorkflowRunStatus = 'paused'
@@ -199,35 +201,43 @@ export async function executeWorkflowNode(
       childStatus === 'paused'
         ? `${childLabel} is paused awaiting review. `
         : `${childLabel} is still ${childStatus}. `;
-    const approveChild = (surface: WorkflowCommandSurface): string =>
+    const childNextStep = (surface: WorkflowCommandSurface): string =>
       childStatus === 'paused'
-        ? `${blocked}Approve it by run id: \`${spellWorkflowCommand(surface, `approve ${childRunId}`)}\``
-        : `${blocked}If its process stopped, resume it by run id: \`${spellWorkflowCommand(surface, `resume ${childRunId}`)}\``;
+        ? `${blocked}See how to answer it: \`${spellWorkflowCommand(surface, `attention ${childRunId}`)}\``
+        : `${blocked}If its process stopped, resume it by run id: \`${spellRunCommand(surface, 'resume', childRunId)}\``;
     const suspended = finishNodeExecution(
       execution,
       { status: 'suspended', point: 'child_workflow' },
       { output: { text: '' }, diagnostics: { childRunId } }
     );
+    const wait: WorkflowChildrenWaitContext = {
+      owner: 'node',
+      nodeId: executionNodeId,
+      kind: 'children',
+      pauseId: randomUUID(),
+      waitingSince: new Date().toISOString(),
+      childRunIds: [childRunId],
+    };
     return runOrStagePause(
       ctx,
       async () => {
-        const paused = await pauseGateRespectingExternalTransition(
+        const paused = await pauseWaitRespectingExternalTransition(
           deps,
           parentRun.id,
+          wait,
           {
-            message: blocked.trimEnd(),
-            nodeId: executionNodeId,
-            type: 'child_workflow',
-            childRunId,
+            kind: 'started',
+            stepName: executionNodeId,
+            nodeEvent: serializeNodeStateRecord(suspended),
           },
-          { event: serializeNodeStateRecord(suspended), boundary: ctx.containerPause }
+          ctx.containerPause
         );
         if (!paused) return serializeNodeOutput(execution);
         await recordDerivedExecution({ logDir: ctx.logDir }, suspended);
         await safeSendMessage(
           platform,
           conversationId,
-          `⏸ **Blocked on sub-run** \`${node.workflow}\`: ${approveChild(platform)}`,
+          `⏸ **Blocked on sub-run** \`${node.workflow}\`: ${childNextStep(platform)}`,
           msgContext
         );
         return serializeNodeOutput(suspended);
@@ -339,8 +349,6 @@ function resolveChildArguments(
     ctx.baseBranch,
     ctx.docsDir,
     ctx.issueContext,
-    undefined, // loopUserInput
-    undefined, // rejectionReason
     undefined, // loopPrevOutput
     {
       stateDir: ctx.stateDir,

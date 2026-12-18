@@ -782,7 +782,12 @@ function newComments(fake: ReturnType<typeof fakeForge>): string[] {
     .map(([, comment]) => comment.body);
 }
 
-const act = { via: 'cli', by: { declared: 'Private Person' }, fromRun: null } as const;
+const act = {
+  via: 'cli',
+  by: { declared: 'Private Person' },
+  byProof: 'declared',
+  fromRun: null,
+} as const;
 
 async function leaveAsk(runId: string): Promise<void> {
   await getDatabase().withTransaction(query =>
@@ -898,9 +903,8 @@ test('a run paused at an attention wait gets one question comment with its optio
   const [question, ...rest] = newComments(fake);
   expect(rest).toEqual([]);
   expect(question).toContain('> Which base branch?');
-  expect(question).toContain('- `use-dev`: dev. Targets dev.');
   expect(question).toContain(
-    `archon workflow answer ${run} --occurrence pause-1 --choose <option>`
+    `- dev (use-dev): Targets dev. \`archon workflow answer --ref ${run}:pause-1 --choose use-dev [--text <text>]\``
   );
   // The status comment shows the paused run as in progress, and was not edited for the pause.
   expect(fake.status()?.edits).toBe(0);
@@ -917,7 +921,7 @@ test('a recorded ruling gets one new comment with its text; a withdrawn one gets
     text: 'Ship it behind the flag.',
     ...act,
   });
-  const withdrawn = await recordItemRuling({
+  const { ruling: withdrawn } = await recordItemRuling({
     projectKey: PROJECT,
     key: 'issue-7',
     text: 'Never mind.',

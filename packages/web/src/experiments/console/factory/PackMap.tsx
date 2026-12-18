@@ -9,7 +9,7 @@
 import { useMemo, type ReactElement, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { columnsOf } from '../routes/BoardPage';
-import { boardPath } from '../primitives/run';
+import { projectPath } from '../primitives/run';
 import type { PackGraph } from '../skills/items';
 import type { EntityView } from '../store/cache';
 import { DerivedFlow, flowCounts, stageCounts } from './DerivedFlow';
@@ -81,7 +81,7 @@ export function PackMap({ projectId, pack, board, itemsError, asks }: PackMapPro
       </MapSection>
     );
   const words = graphWords(graph.data);
-  const boardLink = boardPath(projectId);
+  const boardLink = projectPath(projectId, 'board');
   // The derived map's columns are the same groups the grouped map draws, so a card's heading
   // is its group's on both.
   const groups = groupsOf(graph.data);

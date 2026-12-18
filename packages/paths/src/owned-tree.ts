@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { Socket } from 'node:net';
 import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { envPath } from './env-path';
 import { stopOwnedGroup, terminateTree } from './plugin-process';
 
 /**
@@ -102,7 +103,12 @@ export function findableCommand(
   if (command.includes('/')) {
     return Bun.which(isAbsolute(command) ? command : resolve(cwd, command)) !== null;
   }
-  return Bun.which(command, { PATH: options.env?.PATH ?? process.env.PATH ?? '', cwd }) !== null;
+  return (
+    Bun.which(command, {
+      PATH: (options.env && envPath(options.env)) ?? envPath(process.env) ?? '',
+      cwd,
+    }) !== null
+  );
 }
 
 export function spawnOwnedTree(

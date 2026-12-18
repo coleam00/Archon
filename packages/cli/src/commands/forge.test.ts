@@ -1,7 +1,7 @@
 import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getPluginsPath } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -230,7 +230,8 @@ test('uses trusted discovery/runtime values while retaining repo credential valu
 
   expect(dispatchedOptions).toMatchObject({
     env: { ARCHON_HOME: '/trusted', PATH: '/trusted/bin' },
-    pluginsDir: getPluginsPath('/trusted'),
+    // The trusted home as the engine resolves it.
+    pluginsDir: getPluginsPath(resolve('/trusted')),
     credentialEnv: {
       ARCHON_HOME: '/repo-controlled',
       PATH: '/repo-controlled/bin',

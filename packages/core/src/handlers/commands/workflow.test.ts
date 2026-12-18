@@ -388,7 +388,7 @@ describe('CommandHandler', () => {
         const result = await handleCommand(conversationWithCodebase, '/workflow run', operator);
 
         expect(result.success).toBe(false);
-        expect(result.message).toContain('Usage: /workflow run <name>');
+        expect(result.message).toContain('Usage: /workflow run <name> [message]');
         expect(result.message).toContain('/workflow list');
       });
 
@@ -493,8 +493,8 @@ describe('CommandHandler', () => {
         expect(startRequest(result.workflow).args).toBe('do it');
       });
 
-      // The run route's entry: the message is the run's $ARGUMENTS byte for byte, and
-      // only the caller's `force` argument sets force (#4159).
+      // The message is the run's $ARGUMENTS byte for byte, and only the caller's `force`
+      // argument sets force (#4159).
       test.each([
         'Explain what git push --force does',
         'Fix the "login bug"\n\nsteps:\n  1. a',

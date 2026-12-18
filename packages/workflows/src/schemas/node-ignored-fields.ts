@@ -8,7 +8,6 @@ import { loopAiAuthoringSchema } from './loop-node';
 import {
   isComposeFanOutNode,
   isExecNode,
-  isGateNode,
   isHaltNode,
   isIncludeDirective,
   isLoopGroupNode,
@@ -73,13 +72,13 @@ export const LOOP_GROUP_NODE_AI_FIELDS: readonly string[] = [
 ];
 
 /**
- * Fields ignored on gate (approval) and halt (cancel) nodes — they make no provider
+ * Fields ignored on halt (cancel) nodes — they make no provider
  * call and execute nothing, so every AI-turn field is inert, and
  * `mutates_checkout` (#2771) has no enforcement site for them either.
  */
-export const GATE_AND_HALT_IGNORED_FIELDS: readonly string[] = [
+export const HALT_IGNORED_FIELDS: readonly string[] = [
   ...BASH_NODE_AI_FIELDS,
-  // Still inert after #2453: a gate/halt produces no payload to certify.
+  // Still inert after #2453: a halt produces no payload to certify.
   'output_format',
   'mutates_checkout',
 ];
@@ -152,9 +151,8 @@ export function ignoredFieldsForNode(
   // Same execution-less posture as a static include: the composed body's own nodes
   // carry their config, so AI-level fields declared here are ignored (#2512).
   if (isComposeFanOutNode(node)) return { type: 'include', fields: INCLUDE_NODE_IGNORED_FIELDS };
-  if (isHaltNode(node)) return { type: 'cancel', fields: GATE_AND_HALT_IGNORED_FIELDS };
+  if (isHaltNode(node)) return { type: 'cancel', fields: HALT_IGNORED_FIELDS };
   if (isWorkflowNode(node)) return { type: 'workflow', fields: WORKFLOW_NODE_IGNORED_FIELDS };
-  if (isGateNode(node)) return { type: 'approval', fields: GATE_AND_HALT_IGNORED_FIELDS };
   if (isWaitNode(node)) return { type: 'wait', fields: WAIT_NODE_IGNORED_FIELDS };
   if (isLoopNode(node)) return { type: 'loop', fields: LOOP_NODE_AI_FIELDS };
   if (isLoopGroupNode(node)) return { type: 'loop_group', fields: LOOP_GROUP_NODE_AI_FIELDS };

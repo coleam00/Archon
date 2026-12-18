@@ -276,6 +276,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         expect(readItemStopped(run?.metadata ?? {})?.limit).toEqual(stopped);
         const source = attentionQueueSource(store, {
           findLatestByCodebaseAndWorkingPath: async () => null,
+          listActive: async () => [],
         });
         const stops = async () =>
           (await listAttentionQueue(source)).filter(
@@ -288,7 +289,13 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         if (left === 'ask') {
           const [open] = await store.listOpenItemAsks();
           if (open === undefined || !('id' in open)) throw new Error('Expected an open ask');
-          await store.withdrawItemAsk({ askId: open.id, via: 'cli', by: null, fromRun: null });
+          await store.withdrawItemAsk({
+            askId: open.id,
+            via: 'cli',
+            by: null,
+            byProof: null,
+            fromRun: null,
+          });
         } else {
           expect(await store.withdrawItemWaits(ended)).toMatchObject({ kind: 'withdrawn' });
         }

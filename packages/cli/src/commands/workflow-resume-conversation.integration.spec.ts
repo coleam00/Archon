@@ -7,8 +7,9 @@
  * conversation therefore does not move the run — it just sends the resumed segment
  * somewhere the run never references, and the run's own thread stops at the pause.
  *
- * Foreground commands execute against real SQLite. Detached handoffs keep the CLI
- * process boundary so the child's conversation routing stays under test.
+ * Each run starts through `workflow run --no-follow`, executed in this process by the
+ * in-process executor, against real SQLite. Detached handoffs keep the CLI process
+ * boundary so the child's conversation routing stays under test.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -19,10 +20,11 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findRepoRoot } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { workflowApproveCommand, workflowResumeCommand } from './workflow-control';
-import { workflowRunCommand } from './workflow-run-owned';
-import type { WorkflowRunOptions } from './workflow-shared';
+import { continueResumedRun } from './workflow-control';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { captureWorkflowCommand } from '../test-support/command';
+import { route, runRoute } from '../test-support/cli-route';
+import { settle } from '../test-support/in-process-executor';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
 
@@ -92,21 +94,51 @@ function runCli(fixture: Fixture, args: string[]): { status: number | null; outp
   return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` };
 }
 
-// The run's working path is the string the CLI derives from `--cwd`: git's toplevel,
-// which on Windows differs from realpath (separators, 8.3 short names under %TEMP%).
-async function runForeground(fixture: Fixture, name: string, options: WorkflowRunOptions = {}) {
+/**
+ * `workflow run --workflow <name> --project repo --no-follow <flags>` in the fixture repo,
+ * registered first, then run by the in-process executor. `status` is the executor's exit
+ * code; `output` is everything the start and its executor printed.
+ */
+async function startRun(
+  fixture: Fixture,
+  name: string,
+  flags: string[] = ['--no-worktree']
+): Promise<{ status: number; output: string }> {
+  // The project's path is git's toplevel, which on Windows differs from realpath
+  // (separators, 8.3 short names under %TEMP%).
   const cwd = (await findRepoRoot(fixture.repo)) ?? fixture.repo;
-  return captureWorkflowCommand(fixture.archonHome, async host =>
-    workflowRunCommand(host, cwd, name, '', {
-      noWorktree: true,
-      ...options,
-    })
-  );
+  // A suite run inside a workflow node inherits its run identity; no command here may act
+  // as that node. A runner may have no USER to name the operator by.
+  const env = {
+    WORKFLOW_ID: '',
+    ARCHON_NODE_EXECUTION: '',
+    ARCHON_TRIGGER_HOST: '',
+    ARCHON_HOME: fixture.archonHome,
+    ARCHON_USER_ID: 'resume-conversation',
+  };
+  const added = await captureWorkflowCommand(fixture.archonHome, async host => {
+    const registered = await registerLocalProject(host.records.codebases, {
+      path: cwd,
+      name: 'repo',
+    });
+    if (registered.status !== 'registered') throw new Error('project add refused');
+  });
+  if (added.status !== 0) throw new Error(added.output);
+  const started = await runRoute(env, cwd, route.run, [
+    ...['workflow', 'run', '--workflow', name, '--project', 'repo', '--no-follow', ...flags],
+  ]);
+  if (started.exitCode !== 0) throw new Error(started.stderr);
+  const ran = await settle(env, cwd);
+  if (ran.length !== 1) throw new Error(`expected one executor, ran ${String(ran.length)}`);
+  return {
+    status: ran[0].exitCode,
+    output: [started, ...ran].map(output => output.stdout + output.stderr).join('\n'),
+  };
 }
 
 async function resumeForeground(fixture: Fixture, id: string) {
   return captureWorkflowCommand(fixture.archonHome, async host => {
-    await workflowResumeCommand(host, id, false, fixture.repo);
+    await continueResumedRun(host, id);
   });
 }
 
@@ -232,7 +264,7 @@ function countConversations(fixture: Fixture): number {
 
 /** Seed a failed run, optionally attaching chat provenance for same-thread checks. */
 async function seedFailedRun(fixture: Fixture, chatOrigin = true): Promise<ThreadState> {
-  const first = await runForeground(fixture, WORKFLOW_NAME);
+  const first = await startRun(fixture, WORKFLOW_NAME);
   // The node must genuinely execute and fail here. A non-zero status alone would also
   // accept the workflow never loading, which leaves nothing for a resume to continue.
   expect(first.output).toContain('boom');
@@ -336,7 +368,7 @@ describe('resumed runs keep one conversation', () => {
 
   // A run created without provenance has no thread to continue. The resume stays
   // headless instead of inventing a CLI conversation and writing history into it.
-  test('workflow resume <run-id> of an origin-free run creates no conversation', async () => {
+  test('workflow resume --run <run-id> of an origin-free run creates no conversation', async () => {
     const fixture = makeFixture();
     await seedFailedRun(fixture, false);
 
@@ -349,7 +381,7 @@ describe('resumed runs keep one conversation', () => {
     expect(countMessages(fixture)).toBe(0);
   }, 120_000);
 
-  test('workflow resume <run-id> continues the run existing thread', async () => {
+  test('workflow resume --run <run-id> continues the run existing thread', async () => {
     const fixture = makeFixture();
     const before = await seedFailedRun(fixture);
 
@@ -366,32 +398,28 @@ describe('resumed runs keep one conversation', () => {
     expect(metadata.filter(entry => 'segment' in entry)).toEqual([]);
   }, 120_000);
 
-  test('workflow resume <run-id> --detach keeps the child in the run existing thread', async () => {
+  test('workflow resume --run <run-id> keeps its detached owner in the run existing thread', async () => {
     const fixture = makeFixture();
     const before = await seedFailedRun(fixture);
 
     const launched = runCli(fixture, [
       'workflow',
       'resume',
+      '--run',
       before.runId,
       '--cwd',
       fixture.repo,
-      '--detach',
       '--json',
     ]);
     if (launched.status !== 0) throw new Error(`detached resume failed: ${launched.output}`);
     const ack = JSON.parse(launched.output.trim()) as {
       ok: boolean;
-      runId: string;
-      action: string;
-      detached: boolean;
+      runs: { runId: string; workflowName: string }[];
     };
-    detachedRunIds.add(ack.runId);
+    detachedRunIds.add(before.runId);
     expect(ack).toMatchObject({
       ok: true,
-      runId: before.runId,
-      action: 'resume',
-      detached: true,
+      runs: [{ runId: before.runId, workflowName: WORKFLOW_NAME }],
     });
 
     expectResumedInPlace(await waitForDetachedDispatch(fixture), before);
@@ -404,13 +432,13 @@ interface RunRow {
   conversation_id: string;
 }
 
-/** Add a workflow to the fixture repo and run it once in the foreground. */
+/** Add a workflow to the fixture repo and run it once. */
 async function seedRun(fixture: Fixture, name: string, nodes: string[]): Promise<RunRow> {
   writeFileSync(
     join(fixture.repo, '.archon', 'workflows', `${name}.yaml`),
     [`name: ${name}`, 'description: origin-free continuation', 'nodes:', ...nodes, ''].join('\n')
   );
-  await runForeground(fixture, name);
+  await startRun(fixture, name);
   return readRun(fixture, name);
 }
 
@@ -485,7 +513,7 @@ function readRunClaim(fixture: Fixture, runId: string): { status: string; claim:
 }
 
 describe('a run its killed process left running', () => {
-  test('workflow resume <run-id> continues it from its completed nodes', async () => {
+  test('workflow resume --run <run-id> continues it from its completed nodes', async () => {
     const fixture = makeFixture();
     const before = await seedFailedRun(fixture, false);
     const claim = markKilledWhileRunning(fixture, before.runId);
@@ -500,7 +528,7 @@ describe('a run its killed process left running', () => {
     expect(after.claim).not.toBe(claim);
   }, 120_000);
 
-  test('workflow resume <run-id> refuses while its owner answers and names the owner', async () => {
+  test('workflow resume --run <run-id> refuses while its owner answers and names the owner', async () => {
     const fixture = makeFixture();
     const before = await seedFailedRun(fixture, false);
     const claim = markKilledWhileRunning(fixture, before.runId);
@@ -518,26 +546,6 @@ describe('a run its killed process left running', () => {
 });
 
 describe('origin-free continuations stay headless', () => {
-  test('workflow approve continues an origin-free run without a conversation', async () => {
-    const fixture = makeFixture();
-    const seeded = await seedRun(fixture, 'approve-origin-free', [
-      '  - id: review',
-      '    approval:',
-      '      message: Approve?',
-      '  - id: after',
-      '    depends_on: [review]',
-      '    bash: echo after',
-    ]);
-    expect(seeded.status).toBe('paused');
-
-    const approved = await captureWorkflowCommand(fixture.archonHome, async host => {
-      expect(await workflowApproveCommand(host, seeded.id, undefined, false, fixture.repo)).toBe(0);
-    });
-    expect(approved.status).toBe(0);
-    expect(readRun(fixture, 'approve-origin-free').status).toBe('completed');
-    expectNoConversation(fixture);
-  }, 120_000);
-
   // The owner resumes its own durable wait under the destination it already resolved.
   test('a durable wait resumed by its owner keeps an origin-free run headless', async () => {
     const fixture = makeFixture();
@@ -552,7 +560,8 @@ describe('origin-free continuations stay headless', () => {
       '  - id: cooldown',
       '    depends_on: [gate]',
       '    wait:',
-      '      duration_ms: 500',
+      '      event: ready',
+      '      deadline_ms: 500',
       '  - id: after',
       '    depends_on: [cooldown]',
       '    bash: echo after',
@@ -562,6 +571,8 @@ describe('origin-free continuations stay headless', () => {
 
     const resumed = await resumeForeground(fixture, seeded.id);
     expect(resumed.output).toContain('this process resumes the run at its deadline');
+    // An event wait's pause output names the ref the operator signals it with.
+    expect(resumed.output).toContain(`archon workflow signal --ref ${seeded.id}:`);
     expect(resumed.status).toBe(0);
     expect(readRun(fixture, 'wait-origin-free').status).toBe('completed');
     expectNoConversation(fixture);
@@ -585,10 +596,7 @@ test('resume reuses a registered worktree and records its adoption', async () =>
   git('remote', 'add', 'origin', remote);
   git('push', '-q', 'origin', 'dev');
   writeFileSync(join(fixture.repo, '.archon', 'config.yaml'), 'worktree:\n  baseBranch: dev\n');
-  const first = await runForeground(fixture, WORKFLOW_NAME, {
-    noWorktree: false,
-    branchName: 'resume-adoption',
-  });
+  const first = await startRun(fixture, WORKFLOW_NAME, ['--branch', 'resume-adoption']);
   expect(first.output).toContain('boom');
   const before = readThreadState(fixture);
   expect(before.runStatus).toBe('failed');

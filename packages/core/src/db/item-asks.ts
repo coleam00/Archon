@@ -19,15 +19,24 @@ import {
   type StoredItemAsk,
 } from '@archon/workflows/schemas/item-ask';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
+import type { ItemRulingRead } from '@archon/workflows/schemas/item-ruling';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { attentionAnswerSchema, type AttentionAnswer } from '@archon/workflows/schemas/run-wait';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import {
+  storedAttentionAnswerSchema,
+  type AttentionAnswer,
+} from '@archon/workflows/schemas/run-wait';
 import { getDatabase, getDatabaseType, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
 import { toIsoTimestamp } from './timestamps';
 import { insertStartReceipt } from './start-receipt-writes';
-import { recordRefusedHandoffStops } from './item-stops';
+import { changeHandOffIncomplete, recordRefusedHandoffStops } from './item-stops';
 import { insertWorkflowEvent } from './workflow-events';
+import { readItemRulingsIn } from './item-rulings';
 import { getLog } from './workflow-run-shared';
+import { claimBlockingIn } from './attention-claims';
+import { answererColumns, answererRead } from './item-act';
+import { askItemRef } from '@archon/workflows/attention-item-refs';
 
 interface AskRow {
   id: string;
@@ -43,6 +52,7 @@ interface AskRow {
   closed_via: string | null;
   closed_by_declared: string | null;
   closed_by_user_id: string | null;
+  closed_by_proof: string | null;
   closed_from_run_id: string | null;
   closed_from_node_path: string | null;
   replaced_by_run_id: string | null;
@@ -70,12 +80,7 @@ function closeAct(row: AskRow): ItemAskAct {
     at: toIsoTimestamp(row.closed_at ?? ''),
     // NOT NULL whenever the row is answered or withdrawn; a missing value fails the read.
     via: (row.closed_via ?? '') as ItemAskAct['via'],
-    by:
-      row.closed_by_declared !== null
-        ? { declared: row.closed_by_declared }
-        : row.closed_by_user_id !== null
-          ? { userId: row.closed_by_user_id }
-          : null,
+    ...answererRead(row.closed_by_declared, row.closed_by_user_id, row.closed_by_proof),
     fromRun:
       row.closed_from_run_id === null
         ? null
@@ -88,7 +93,7 @@ function closure(row: AskRow): StoredItemAsk['closed'] | undefined {
     case null:
       return null;
     case 'answered': {
-      const answer = attentionAnswerSchema.safeParse(jsonColumn(row.answer));
+      const answer = storedAttentionAnswerSchema.safeParse(jsonColumn(row.answer));
       return answer.success
         ? { as: 'answered', answer: answer.data, act: closeAct(row) }
         : undefined;
@@ -233,13 +238,16 @@ async function recordSettlement(
     [runId]
   );
   const itemId = settledSet.rows[0]?.item_id;
-  const receipts = startsOnSettle(
+  const { receipts, unread, read } = startsOnSettle(
     settledSet.rows.map(readAskOrThrow),
     await readRunMetadataIn(query, runId),
-    itemId === undefined ? [] : await readItemAsksIn(query, itemId)
+    itemId === undefined ? { asks: [], rulings: [] } : await readItemAnswerRowsIn(query, itemId)
   );
   for (const receipt of receipts) await insertStartReceipt(query, receipt);
   await recordRefusedHandoffStops(query, receipts);
+  // The settlement is the hand-off of the asks-settled files it read, and is incomplete for
+  // the files that did not read: the asking run's stop says so, as its completion's does.
+  await changeHandOffIncomplete(query, runId, new Set(read), unread);
   return receipts;
 }
 
@@ -267,20 +275,29 @@ export async function readRunMetadataIn(
 }
 
 /**
- * Inside a transaction: every ask on the item, oldest first, so an answer closed in this
- * transaction is in it. Degrading, not throwing: an old unreadable ask fails only a
+ * The item's rows a binding's `{item: 'answers'}` is built from (`itemAnswers` in core's
+ * workflows): every ask in the order they were left, and every ruling in recording order.
+ */
+export interface ItemAnswerRows {
+  asks: readonly AttentionRead<StoredItemAsk>[];
+  rulings: readonly ItemRulingRead[];
+}
+
+/**
+ * Inside a transaction: the item's asks and rulings, so an answer closed in this
+ * transaction is in it. Degrading, not throwing: an old unreadable row fails only a
  * binding that reads the item's answers.
  */
-export async function readItemAsksIn(
+export async function readItemAnswerRowsIn(
   query: TransactionQuery,
   itemId: string
-): Promise<AttentionRead<StoredItemAsk>[]> {
+): Promise<ItemAnswerRows> {
   const found = await query<AskRow>(
     `SELECT * FROM remote_agent_item_asks WHERE item_id = $1
      ORDER BY created_at, run_id, position`,
     [itemId]
   );
-  return readAsks(found.rows);
+  return { asks: readAsks(found.rows), rulings: await readItemRulingsIn(query, itemId) };
 }
 
 type CloseWrite = { as: 'answered'; answer: AttentionAnswer } | { as: 'withdrawn' };
@@ -297,16 +314,43 @@ function priorClose(ask: StoredItemAsk, write: CloseWrite): ItemAskCloseResult |
 }
 
 /**
+ * What keeps this close from writing: an earlier close of the ask (`priorClose`), or else
+ * another operator's live claim on it, read in the close's transaction.
+ */
+async function keptOut(
+  query: TransactionQuery,
+  ask: StoredItemAsk,
+  write: CloseWrite,
+  by: ItemAskActInput['by']
+): Promise<ItemAskCloseResult | undefined> {
+  const prior = priorClose(ask, write);
+  if (prior !== undefined) return prior;
+  const heldBy = await claimBlockingIn(query, askItemRef(ask.id), by);
+  return heldBy === undefined ? undefined : { kind: 'claim_held', claim: heldBy };
+}
+
+/**
  * Builds the starts a settled set causes, inside the settling transaction: the set's rows
  * after this close, the metadata of the run that left them, null when it was deleted, and
- * every ask on the set's item after this close, in the order they were left. See `createAsksSettledStarts`
- * in core's workflows.
+ * the asks and rulings on the set's item after this close (`readItemAnswerRowsIn`). See
+ * `createAsksSettledStarts` in core's workflows.
  */
 export type StartsOnSettle = (
   rows: readonly StoredItemAsk[],
   run: { metadata: Record<string, unknown> } | null,
-  itemAsks: readonly AttentionRead<StoredItemAsk>[]
-) => readonly SourceReceiptAcceptance[];
+  item: ItemAnswerRows
+) => SettledHandOff;
+
+/**
+ * What a settlement hands on: the receipts it writes, the asks-settled files it read (`read`,
+ * handed on whether or not they bind this set), and the files that did not read and may bind
+ * it (`unread`), which the asking run's stop lists until a retry hands the set on to them.
+ */
+export interface SettledHandOff {
+  receipts: readonly SourceReceiptAcceptance[];
+  read: readonly string[];
+  unread: readonly TriggerFileReport[];
+}
 
 async function closeItemAsk(
   input: { askId: string } & ItemAskActInput,
@@ -330,15 +374,16 @@ async function closeItemAsk(
     const row = set.rows.find(candidate => candidate.id === input.askId);
     if (row === undefined) return { kind: 'not_found' };
     const before = readAskOrThrow(row);
-    const prior = priorClose(before, write);
-    if (prior !== undefined) return prior;
+    const kept = await keptOut(query, before, write, input.by);
+    if (kept !== undefined) return kept;
 
     const at = new Date().toISOString();
-    const by = input.by;
+    const { by, byProof } = input;
     await query(
       `UPDATE remote_agent_item_asks
        SET closed_as = $2, answer = $3, closed_at = $4, closed_via = $5, closed_by_declared = $6,
-           closed_by_user_id = $7, closed_from_run_id = $8, closed_from_node_path = $9
+           closed_by_user_id = $7, closed_by_proof = $8, closed_from_run_id = $9,
+           closed_from_node_path = $10
        WHERE id = $1 AND closed_as IS NULL`,
       [
         input.askId,
@@ -346,8 +391,7 @@ async function closeItemAsk(
         write.as === 'answered' ? JSON.stringify(write.answer) : null,
         at,
         input.via,
-        by !== null && 'declared' in by ? by.declared : null,
-        by !== null && 'userId' in by ? by.userId : null,
+        ...answererColumns(input),
         input.fromRun?.runId ?? null,
         input.fromRun?.nodePath ?? null,
       ]
@@ -359,6 +403,7 @@ async function closeItemAsk(
         ask: input.askId,
         via: input.via,
         by,
+        byProof,
         fromRun: input.fromRun ?? null,
         ...(write.as === 'answered' ? { answer: write.answer } : {}),
       } satisfies AskClosedEventData,

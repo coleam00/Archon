@@ -7,7 +7,7 @@ import type { WorkflowStoreHarness } from '../store-conformance';
 import {
   CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
-  approval,
+  pauseAtAttention,
   create,
   running,
   rejection,
@@ -16,6 +16,17 @@ import {
 /** The ids a cleanup deleted, sorted so stores that delete in any order compare equal. */
 const deletedIds = async (deleted: ReturnType<IWorkflowStore['deleteOldWorkflowRuns']>) =>
   (await deleted).runs.map(run => run.id).sort();
+
+/**
+ * Delete the runs older than `days`, after checking that `listOldWorkflowRuns` lists exactly
+ * those runs first: the listing reads by the delete's own rule. Returns the deleted ids.
+ */
+async function listedThenDeleted(store: IWorkflowStore, days: number): Promise<string[]> {
+  const listed = await deletedIds(store.listOldWorkflowRuns(days));
+  const deleted = await deletedIds(store.deleteOldWorkflowRuns(days));
+  expect(listed).toEqual(deleted);
+  return deleted;
+}
 
 export function describeListingConformance(getHarness: () => WorkflowStoreHarness): void {
   describe('listing and sessions', () => {
@@ -53,6 +64,59 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       const listedRun = (await store.listWorkflowRuns()).runs.find(r => r.id === run.id);
       expect(listedRun?.active_nodes).toEqual(['queued', 'admitted']);
       expect(listedRun?.queued_nodes).toEqual([{ node_id: 'queued', provider: 'codex' }]);
+    });
+
+    test('a node in retry backoff is listed active, not queued, until a terminal failure', async () => {
+      const run = await running(store);
+      const listed = async () => (await store.listWorkflowRuns()).runs.find(r => r.id === run.id);
+      const event = (
+        event_type: 'node_started' | 'node_failed' | 'node_retry_scheduled' | 'provider_slot_wait',
+        data: Record<string, unknown> = {}
+      ) =>
+        store.persistWorkflowEvent({ workflow_run_id: run.id, event_type, step_name: 'r', data });
+      await event('node_started');
+      // A wait marker from the failed attempt must not show the backoff as queued.
+      await event('provider_slot_wait', {
+        state: 'waiting',
+        nodeId: 'r',
+        provider: 'codex',
+        attemptId: 'r-a',
+        capacity: 1,
+      });
+      await event('node_failed', { error: 'x' });
+      await event('node_retry_scheduled', {
+        nodeId: 'r',
+        retry_class: 'transient',
+        retry_attempt: 1,
+        max_retries: 1,
+        delay_ms: 1000,
+      });
+      const backoff = await listed();
+      expect(backoff?.active_nodes).toEqual(['r']);
+      expect(backoff?.queued_nodes).toEqual([]);
+      await event('node_started');
+      await event('node_failed', { error: 'x' });
+      expect((await listed())?.active_nodes).toEqual([]);
+    });
+
+    test('a resume cache reset removes a node from the listed active nodes', async () => {
+      const run = await running(store);
+      for (const reset of ['node_always_run_reset', 'node_prior_cache_invalidated'] as const) {
+        await store.persistWorkflowEvent({
+          workflow_run_id: run.id,
+          event_type: 'node_started',
+          step_name: reset,
+          data: {},
+        });
+        await store.persistWorkflowEvent({
+          workflow_run_id: run.id,
+          event_type: reset,
+          step_name: reset,
+          data: {},
+        });
+      }
+      const listedRun = (await store.listWorkflowRuns()).runs.find(r => r.id === run.id);
+      expect(listedRun?.active_nodes).toEqual([]);
     });
 
     test('run tree orders children and caps nearest-first ancestry', async () => {
@@ -176,7 +240,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         workflow_name: 'needle',
       });
       await harness.backdate(second.id, { started_at: new Date('2026-01-02T00:00:00.000Z') });
-      await store.pauseWorkflowRun(second.id, approval);
+      await pauseAtAttention(store, second.id);
       await create(store, { workflow_name: 'other' });
       const listed = await store.listWorkflowRuns({
         codebaseId: CONFORMANCE_CODEBASE_ID,
@@ -380,6 +444,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         adopted_from_run_id: null,
       });
       expect(await rejection(store.deleteOldWorkflowRuns(-1))).toBeInstanceOf(Error);
+      expect(await rejection(store.listOldWorkflowRuns(-1))).toBeInstanceOf(Error);
     });
     test('open work with a null limit returns every candidate beyond the numeric default', async () => {
       const expected: string[] = [];
@@ -415,9 +480,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       const before = await Promise.all(kept.map(run => store.listWorkflowEvents(run.id)));
       expect(before.every(events => events.length > 0)).toBe(true);
 
-      expect(await deletedIds(store.deleteOldWorkflowRuns(7))).toEqual(
-        [endedRoot.id, endedChild.id].sort()
-      );
+      expect(await listedThenDeleted(store, 7)).toEqual([endedRoot.id, endedChild.id].sort());
       for (const run of [endedRoot, endedChild])
         expect(await store.getWorkflowRun(run.id)).toBeNull();
       for (const [index, run] of kept.entries()) {
@@ -428,7 +491,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
 
       await finish(grandchild.id);
       await harness.backdate(grandchild.id, { started_at: old, active_phase_started_at: old });
-      expect(await deletedIds(store.deleteOldWorkflowRuns(7))).toEqual(
+      expect(await listedThenDeleted(store, 7)).toEqual(
         [parent.id, child.id, grandchild.id].sort()
       );
       for (const run of [parent, child, grandchild])
@@ -485,9 +548,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
           }))
         );
         expect(before.every(snapshot => snapshot.events.length > 0)).toBe(true);
-        expect(await deletedIds(store.deleteOldWorkflowRuns(7))).toEqual(
-          [oldPhase.id, oldLegacy.id].sort()
-        );
+        expect(await listedThenDeleted(store, 7)).toEqual([oldPhase.id, oldLegacy.id].sort());
         for (const [index, run] of retained.entries()) {
           expect(await store.getWorkflowRun(run.id)).toEqual(before[index]?.run);
           expect(await store.listWorkflowEvents(run.id)).toEqual(before[index]?.events);

@@ -86,11 +86,11 @@ archon workflow status --all
 archon workflow get <run-id>
 ```
 
-Then approve or reject it. Approving continues the run to `post`. Rejecting continues it to `drop`, which cancels the run. The reason is recorded as the answer's `text`:
+Then approve or reject it by its ref, which `archon workflow attention <run-id>` prints. Approving continues the run to `post`. Rejecting continues it to `drop`, which cancels the run. The reason is recorded as the answer's `text`:
 
 ```bash
-archon workflow approve <run-id>
-archon workflow reject <run-id> "Wrong root cause"
+archon workflow answer --ref <ref> --choose approve
+archon workflow answer --ref <ref> --choose reject --text "Wrong root cause"
 ```
 
 ## Check the routes before deploying
@@ -104,7 +104,7 @@ archon workflow test proactive-issue-investigation
 To see the run stop at `review`, stub only the two agent nodes. With no stub for `review`, the simulation pauses there, as a real run would:
 
 ```bash
-archon workflow run proactive-issue-investigation --dry-run \
+archon workflow dry-run proactive-issue-investigation \
   --stubs stubs.yaml --input repository=acme/widgets --input issue_number=42
 ```
 

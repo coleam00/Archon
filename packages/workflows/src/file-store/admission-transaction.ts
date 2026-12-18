@@ -23,7 +23,11 @@ import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
 import { createLogger } from '@archon/paths/logger';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
-import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
+import {
+  isResumableRunStatus,
+  isTerminalRunStatus,
+  type WorkflowRun,
+} from '../schemas/workflow-run';
 import {
   preparedWorkflowLaunchSchema,
   type ResourceStartIntent,
@@ -32,6 +36,7 @@ import {
 import {
   DIRECT_START_HOST_ID,
   capacityWaiters,
+  admissionCapacity,
   recordedResourceCapacity,
   type ResourceCapacityOverride,
   checkoutKeys,
@@ -43,7 +48,7 @@ import {
   compareCodeUnits,
 } from '../resource-start-store';
 import { decideStart, heldRequestStatus, storedBlocker } from '../start-admission';
-import { liveUsageLimits } from '../provider-usage-limits';
+import { liveUsageLimits, NO_STORED_CREDENTIALS } from '../provider-usage-limits';
 import { WorkflowNotResumableError } from '../store';
 import { isRunArchived, listRunSnapshots, readJson, readSnapshot, readRunState } from './commit';
 import { createTransactionView } from './transaction-view';
@@ -82,6 +87,8 @@ export interface AdmissionTransaction {
   receipt(id: string): Promise<Receipt | null>;
   /** The slot document; a `declaredCapacity` replaces its recorded capacity. */
   slot(resource: string, declaredCapacity?: number): Promise<Slot>;
+  /** The slot document with only its live holders, as occupancy counts them. */
+  live(resource: string): Promise<Slot>;
   occupancy(resource: string, launch?: Request['launch']): Promise<ResourceSlotOccupancy>;
   admit(
     intent: ResourceStartIntent,
@@ -345,7 +352,7 @@ export function createAdmissionTransaction(
       !(besideSharers && launch) ||
       !sharesCheckout(launch.run.id, run.id, onePath(launch.execution.cwd), byId);
     return {
-      capacity: (await resourceCapacity(resource)) ?? row.capacity,
+      capacity: admissionCapacity(await resourceCapacity(resource), row.capacity).limit,
       reusableCheckouts: reusable,
       holders: row.holders,
       waiters: capacityWaiters(
@@ -358,17 +365,23 @@ export function createAdmissionTransaction(
       heldItems: new Map(),
       // This store holds no items, so no start has priority.
       priorityItems: new Set(),
-      usageLimits: await liveUsageLimits(runs, Date.now(), async ids => {
-        const failures = new Map<string, WorkflowEventRow[]>();
-        for (const id of ids)
-          failures.set(
-            id,
-            ((await readRunState(root, id))?.events ?? []).filter(
-              event => event.event_type === 'node_failed'
-            )
-          );
-        return failures;
-      }),
+      usageLimits: await liveUsageLimits(
+        runs,
+        Date.now(),
+        async ids => {
+          const failures = new Map<string, WorkflowEventRow[]>();
+          for (const id of ids)
+            failures.set(
+              id,
+              ((await readRunState(root, id))?.events ?? []).filter(
+                event => event.event_type === 'node_failed'
+              )
+            );
+          return failures;
+          // This store holds no stored credentials, so no switch releases a limit.
+        },
+        NO_STORED_CREDENTIALS
+      ),
     };
   }
   async function admitExisting(
@@ -451,7 +464,7 @@ export function createAdmissionTransaction(
       resource: {
         slot: {
           ...(await occupancy(resourceName, launch, true)),
-          capacity: (await resourceCapacity(resourceName)) ?? declaredCapacity,
+          capacity: admissionCapacity(await resourceCapacity(resourceName), declaredCapacity).limit,
         },
         launch,
         hostId: DIRECT_START_HOST_ID,
@@ -552,8 +565,7 @@ export function createAdmissionTransaction(
         return decideStart({ checkoutHolder });
       throw new WorkflowNotResumableError(run.id, run.status);
     }
-    if (run.status !== 'failed' && run.status !== 'paused')
-      throw new WorkflowNotResumableError(run.id, run.status);
+    if (!isResumableRunStatus(run.status)) throw new WorkflowNotResumableError(run.id, run.status);
     if (!resource.admitted.includes(run.id)) resource.admitted.push(run.id);
     const held = decideStart({
       checkoutHolder,
@@ -593,6 +605,7 @@ export function createAdmissionTransaction(
     request,
     receipt,
     slot,
+    live,
     occupancy,
     admit,
     admitExisting,

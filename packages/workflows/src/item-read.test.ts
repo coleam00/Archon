@@ -14,6 +14,7 @@ import type { StoredItemAsk } from './schemas/item-ask';
 import type { ItemLink } from './schemas/item-link';
 import type { ItemRuling } from './schemas/item-ruling';
 import type { WorkflowEventRow } from './schemas/workflow-event';
+import { itemAnswer } from './item-answers';
 import { RUN_DISPATCH_METADATA_KEY } from './schemas/run-metadata';
 import type { WorkflowItem, WorkflowRun } from './schemas/workflow-run';
 
@@ -124,6 +125,7 @@ const events: WorkflowEventRow[] = [
     occurrence: 'pause-earlier',
     answer: { decision: 'accept', text: '' },
     by: { declared: 'triage-agent' },
+    byProof: 'declared',
   }),
   event('first', 'approval_received', '2026-11-01T09:20:00.000Z', {
     via: 'api',
@@ -153,8 +155,15 @@ const rulings: ItemRuling[] = [
     at: '2026-11-01T09:22:00.000Z',
     via: 'api',
     by: null,
+    byProof: null,
     fromRun: null,
-    withdrawn: { at: '2026-11-01T12:00:00.000Z', via: 'cli', by: null, fromRun: null },
+    withdrawn: {
+      at: '2026-11-01T12:00:00.000Z',
+      via: 'cli',
+      by: null,
+      byProof: null,
+      fromRun: null,
+    },
   },
   {
     kind: 'ruling',
@@ -163,6 +172,7 @@ const rulings: ItemRuling[] = [
     at: '2026-11-01T11:15:00.000Z',
     via: 'cli',
     by: { declared: 'operator-agent' },
+    byProof: 'declared',
     fromRun: { runId: 'elsewhere', nodePath: 'triage' },
     withdrawn: null,
   },
@@ -183,7 +193,13 @@ const landing: ItemLanding = {
 };
 const other: WorkflowItem = { id: 'other-row', projectKey: 'acme/web', key: 'issue-3' };
 const whole: WorkflowItem = { id: 'whole-row', projectKey: 'acme/web', key: 'order-1' };
-const linkAct = { at: '2026-11-01T09:00:00.000Z', via: 'cli', by: null, fromRun: null } as const;
+const linkAct = {
+  at: '2026-11-01T09:00:00.000Z',
+  via: 'cli',
+  by: null,
+  byProof: null,
+  fromRun: null,
+} as const;
 const links: ItemLink[] = [
   { id: 'link-out', kind: 'depends_on', from: item, to: other, ...linkAct, ended: null },
   { id: 'link-in', kind: 'duplicate_of', from: other, to: item, ...linkAct, ended: null },
@@ -193,7 +209,12 @@ const links: ItemLink[] = [
     from: item,
     to: whole,
     ...linkAct,
-    ended: { ...linkAct, at: '2026-11-01T09:30:00.000Z', by: { declared: 'alice' } },
+    ended: {
+      ...linkAct,
+      at: '2026-11-01T09:30:00.000Z',
+      by: { declared: 'alice' },
+      byProof: 'declared',
+    },
   },
 ];
 
@@ -204,6 +225,7 @@ const source: ItemReadSource = {
       projectKey === item.projectKey && key === item.key
         ? { item, runs: [first, second], descendantIds: ['child', 'sibling'] }
         : null,
+    listAttentionClaims: async () => new Map(),
     listEventsForRuns: async ids =>
       new Map(ids.map(id => [id, events.filter(row => row.workflow_run_id === id)])),
     listUsageHistories: async (ids, types) =>
@@ -226,6 +248,7 @@ const source: ItemReadSource = {
     listItemRulings: async id => (id === item.id ? rulings : []),
     getItemMerge: async id => (id === item.id ? merge : null),
     getItemLanding: async id => (id === item.id ? landing : null),
+    getItemRunConfig: async () => null,
     getItemPriority: async () => null,
     getHoldingItemEnd: async () => null,
     listItemLinks: async id => (id === item.id ? links : []),
@@ -329,7 +352,7 @@ describe('reading an item', () => {
   });
 
   test('a set with an unreadable ask row does not read as settled; a readable set does, with its run gone', async () => {
-    const act = { via: 'cli', by: null, fromRun: null } as const;
+    const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
     const stored = (
       id: string,
       runId: string,
@@ -481,8 +504,8 @@ describe('reading an item', () => {
     // The children's questions are the item's, under their own run ids, oldest first; the
     // unrelated one is not.
     expect(read?.questions.map(question => [question.kind, heldRunOf(question)?.id])).toEqual([
-      ['attention', 'sibling'],
-      ['attention', 'child'],
+      ['ask', 'sibling'],
+      ['ask', 'child'],
     ]);
     expect(read?.answers).toEqual([
       {
@@ -515,6 +538,7 @@ describe('reading an item', () => {
         via: 'cli',
         answer: { decision: 'accept', text: '' },
         by: { declared: 'triage-agent' },
+        byProof: 'declared',
         fromRun: null,
       },
       rulings[1],
@@ -548,7 +572,12 @@ describe('reading an item', () => {
         direction: 'outgoing',
         other: whole,
         ...linkAct,
-        ended: { ...linkAct, at: '2026-11-01T09:30:00.000Z', by: { declared: 'alice' } },
+        ended: {
+          ...linkAct,
+          at: '2026-11-01T09:30:00.000Z',
+          by: { declared: 'alice' },
+          byProof: 'declared',
+        },
       },
     ]);
     expect(read?.degraded).toEqual([]);
@@ -581,6 +610,31 @@ describe('reading an item', () => {
     ]);
   });
 
+  test("marks each queued start with whether it moves the item, as the engine's standing reads it", async () => {
+    const queued = (requestId: string, role: 'step' | 'observer') => ({
+      requestId,
+      workflow: 'review',
+      role,
+      resource: 'build',
+      hostId: 'host',
+      queuedAt: '2026-11-01T09:35:00.000Z',
+      ahead: 0,
+      blockedBy: null,
+    });
+    const starts: ItemReadSource = {
+      ...source,
+      store: {
+        ...source.store,
+        listQueuedItemStarts: async () => [queued('obs', 'observer'), queued('step', 'step')],
+      },
+    };
+    const read = await readItem(starts, item.projectKey, item.key);
+    expect(read?.queued.map(start => [start.requestId, start.movesItem])).toEqual([
+      ['obs', false],
+      ['step', true],
+    ]);
+  });
+
   test('an ended item whose last run failed stands at rest and reads its end', async () => {
     const end: ItemEnd = {
       kind: 'ended',
@@ -589,6 +643,7 @@ describe('reading an item', () => {
       at: '2026-11-01T12:00:00.000Z',
       via: 'cli',
       by: { declared: 'alice' },
+      byProof: 'declared',
       fromRun: null,
     };
     const failed = run('failed', {
@@ -625,6 +680,7 @@ describe('reading an item', () => {
       at: '2026-11-01T10:00:00.000Z',
       via: 'cli',
       by: { declared: 'alice' },
+      byProof: 'declared',
       fromRun: null,
     };
     const ended: ItemReadSource = {
@@ -638,7 +694,14 @@ describe('reading an item', () => {
       store: {
         ...ended.store,
         listItemStarts: async () => [
-          { phase: 'queued', requestId: 'request-1', cause: null, role },
+          {
+            phase: 'queued',
+            requestId: 'request-1',
+            workflow: 'build',
+            receivedAt: null,
+            cause: null,
+            role,
+          },
         ],
       },
     });
@@ -690,6 +753,56 @@ describe('reading an item', () => {
     );
   });
 
+  test('the run config recorded on the item reads as its label, keys and who set it when, never its sealed layer', async () => {
+    const recorded = {
+      config: {
+        version: 1 as const,
+        ciphertext: 'sealed-layer',
+        source: { kind: 'cli' as const, label: 'claude.yaml' },
+        keys: ['aliases.reviewer'],
+      },
+      at: '2026-12-14T10:58:00.000Z',
+      via: 'cli',
+      by: { declared: 'ops' },
+      byProof: 'declared' as const,
+      fromRun: null,
+    };
+    const read = (record: Awaited<ReturnType<ItemReadSource['store']['getItemRunConfig']>>) =>
+      readItem(
+        {
+          ...source,
+          store: {
+            ...source.store,
+            getItemRunConfig: async id => (id === item.id ? record : null),
+          },
+        },
+        item.projectKey,
+        item.key
+      );
+    const configured = await read(recorded);
+    expect(configured?.runConfig).toEqual({
+      source: { kind: 'cli', label: 'claude.yaml' },
+      keys: ['aliases.reviewer'],
+      at: '2026-12-14T10:58:00.000Z',
+      via: 'cli',
+      by: { declared: 'ops' },
+      byProof: 'declared',
+      fromRun: null,
+    });
+    expect(JSON.stringify(configured)).not.toContain('sealed-layer');
+    const unreadable = await read({
+      type: 'degraded',
+      reason: 'run_config_unreadable',
+      itemId: item.id,
+    });
+    expect(unreadable?.runConfig).toBeNull();
+    expect(unreadable?.degraded).toContainEqual({
+      type: 'degraded',
+      reason: 'run_config_unreadable',
+      itemId: item.id,
+    });
+  });
+
   test('an unknown key reads as null, an item with no runs as empty but for its rulings', async () => {
     expect(await readItem(source, item.projectKey, 'issue-8')).toBeNull();
     const empty: ItemReadSource = {
@@ -717,6 +830,7 @@ describe('reading an item', () => {
       answers: rulings,
       merged: merge,
       landing: { branch: 'feat/order-1', from: { kind: 'own' } },
+      runConfig: null,
       priority: null,
       links: [],
       ended: null,
@@ -1111,6 +1225,7 @@ describe('reading a work order', () => {
     at: '2026-11-01T10:00:00.000Z',
     via: 'cli',
     by: { declared: 'alice' },
+    byProof: 'declared',
     fromRun: null,
   };
 
@@ -1132,6 +1247,7 @@ describe('reading a work order', () => {
           listItemRulings: async () => [],
           getItemMerge: async id => (facts.merged?.includes(id) ? merge : null),
           getItemLanding: async () => null,
+          getItemRunConfig: async () => null,
           getHoldingItemEnd: async id => (facts.ended?.includes(id) ? end : null),
           listItemLinks: async id => linksOf(id),
           ...facts.store,
@@ -1169,7 +1285,14 @@ describe('reading a work order', () => {
 
   test('an ended member whose end no longer holds makes the order open again', async () => {
     // A step queued on the member reopens it; the store's newer-run rule is `getHoldingItemEnd`'s.
-    const queued = { phase: 'queued', requestId: 'request-a', cause: null, role: 'step' } as const;
+    const queued = {
+      phase: 'queued',
+      requestId: 'request-a',
+      workflow: 'build',
+      receivedAt: null,
+      cause: null,
+      role: 'step',
+    } as const;
     const read = await readOrder({
       links: [partOf(a, order)],
       ended: [a.id],
@@ -1242,7 +1365,10 @@ describe('reading a work order', () => {
   });
 
   test('only an active part_of makes a member', async () => {
-    const ended = { ...partOf(a, order), ended: { ...linkAct, by: { declared: 'alice' } } };
+    const ended = {
+      ...partOf(a, order),
+      ended: { ...linkAct, by: { declared: 'alice' }, byProof: 'declared' as const },
+    };
     const dependsOn: ItemLink = { ...partOf(c, order), id: 'c-needs-order', kind: 'depends_on' };
     expect(
       (await readOrder({ links: [partOf(b, order), ended, dependsOn], merged: [b.id] })).workOrder
@@ -1292,6 +1418,7 @@ describe('placing an item through its links', () => {
           },
           listItemRulings: async () => [],
           getItemLanding: async () => null,
+          getItemRunConfig: async () => null,
           getItemMerge: async id => (facts.merged?.includes(id) ? merge : null),
           getHoldingItemEnd: async id =>
             facts.ended?.includes(id)
@@ -1302,6 +1429,7 @@ describe('placing an item through its links', () => {
                   at: '2026-11-01T10:00:00.000Z',
                   via: 'cli',
                   by: { declared: 'alice' },
+                  byProof: 'declared',
                   fromRun: null,
                 }
               : null,
@@ -1333,5 +1461,43 @@ describe('placing an item through its links', () => {
     const read = await place({ top, items, links: lattice('part_of'), merged: lastLayer });
     expect(read.state).toBe('done');
     expect(read.placed).toBeLessThanOrEqual(3 * items.length);
+  });
+});
+
+describe('itemAnswer', () => {
+  const answered = (data: Record<string, unknown>): WorkflowEventRow => ({
+    id: 'e-1',
+    workflow_run_id: 'run-1',
+    event_type: 'wait_answered',
+    step_index: null,
+    step_name: 'ask',
+    data,
+    created_at: '2026-11-01T10:00:00.000Z',
+  });
+
+  test('reads an answerer and answer a newer binary gave extra keys, keeping the known ones', () => {
+    expect(
+      itemAnswer(
+        answered({
+          occurrence: 'ask-1',
+          answer: { decision: 'retry', text: '', futureAnswerField: 1 },
+          by: { declared: 'triage-agent', futureAnswererField: 1 },
+          byProof: 'token',
+        })
+      )
+    ).toMatchObject({
+      kind: 'attention',
+      answer: { decision: 'retry', text: '' },
+      by: { declared: 'triage-agent' },
+      byProof: 'token',
+    });
+  });
+
+  test('an answer recorded before the proof, or with one this binary does not know, says none', () => {
+    for (const byProof of [undefined, 'passkey'])
+      expect(itemAnswer(answered({ by: { declared: 'triage-agent' }, byProof }))).toMatchObject({
+        by: { declared: 'triage-agent' },
+        byProof: null,
+      });
   });
 });

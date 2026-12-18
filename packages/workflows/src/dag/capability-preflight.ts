@@ -8,7 +8,6 @@ import {
 import {
   type AgentNode,
   type DagNode,
-  type GateNode,
   type IncludeDirective,
   type LoopGroupNode,
   type LoopNode,
@@ -26,7 +25,6 @@ import {
   resolveNodeModel,
   resolveNodeModelScope,
 } from '../node-model-resolution';
-import { gateReworkNode } from '../gate-rework';
 import { spendCeilingCapabilityProblem } from '../run-budget';
 import type { SequentialSessionCursor } from './run-context';
 import { dispatches, type ReplayPlan } from './replay-plan';
@@ -39,14 +37,12 @@ import {
 
 /**
  * How a node can reach a provider. Agent and loop nodes invoke one; a loop_group scopes
- * the provider its body inherits; an approval gate reaches one only through its
- * `on_reject` rework turn, carried here as the agent node that turn runs. Every other
- * kind is execution or coordination and never calls a provider.
+ * the provider its body inherits. Every other kind is execution or coordination and
+ * never calls a provider.
  */
 export type ProviderInvocation =
   | { kind: 'invokes'; node: AgentNode | LoopNode }
   | { kind: 'group'; node: LoopGroupNode }
-  | { kind: 'gate_rework'; node: GateNode; rework: AgentNode }
   /** A composed fan-out: each instance runs `body` in the fan-out's own scope. */
   | { kind: 'composed'; body: readonly DagNode[] }
   | { kind: 'none' };
@@ -63,12 +59,6 @@ export function providerInvocation(node: DagNode | IncludeDirective): ProviderIn
       return { kind: 'invokes', node };
     case 'loop_group':
       return { kind: 'group', node };
-    case 'gate': {
-      const rework = node.decisions.find(d => d.rework !== undefined)?.rework;
-      return rework
-        ? { kind: 'gate_rework', node, rework: gateReworkNode(node, rework.prompt) }
-        : { kind: 'none' };
-    }
     case 'compose_fan_out': {
       const body = readComposedFanOutBody(node);
       return body ? { kind: 'composed', body } : { kind: 'none' };
@@ -84,10 +74,8 @@ export function providerInvocation(node: DagNode | IncludeDirective): ProviderIn
 
 /** One node that can reach a provider, and what resolving its provider gave. */
 export interface ProviderInvokingNode {
-  /** The authored node: an agent, loop, loop_group, or a gate with a rework turn. */
-  node: DagNode;
-  /** The node the provider runs: `node` itself, or a gate's rework turn. */
-  invoked: DagNode;
+  /** The node: an agent, loop or loop_group. */
+  node: AgentNode | LoopNode | LoopGroupNode;
   /**
    * The `persist_sessions` default the node runs with: the workflow's at top level and
    * in a composed fan-out body, false inside a loop_group body, which the executor runs
@@ -95,7 +83,7 @@ export interface ProviderInvokingNode {
    */
   persistSessionsDefault: boolean;
   /**
-   * The run's own resolution of `invoked`; a group's body inherits its scope. Only a group
+   * The run's own resolution of `node`; a group's body inherits its scope. Only a group
    * resolves without a provider: any other node then fails with `NoDefaultProviderError`.
    */
   resolved:
@@ -139,9 +127,8 @@ export function walkProviderInvokingNodes(
       walkProviderInvokingNodes(invocation.body, start, visit);
       continue;
     }
-    const invoked = invocation.kind === 'gate_rework' ? invocation.rework : invocation.node;
-    const resolved = resolveInvoked(invoked, invocation.kind === 'group', start);
-    visit({ node: invocation.node, invoked, resolved, persistSessionsDefault: persistSessions });
+    const resolved = resolveInvoked(invocation.node, invocation.kind === 'group', start);
+    visit({ node: invocation.node, resolved, persistSessionsDefault: persistSessions });
     if (invocation.kind !== 'group') continue;
     walkProviderInvokingNodes(
       invocation.node.loop_group.nodes,
@@ -198,8 +185,7 @@ export function visitProviderInvokingNodes(
  * Collect providers used by AI nodes that CANNOT run inside a container
  * (`capabilities.containerExec === false`), recursing loop_group bodies. bash/
  * script/cancel nodes are deterministic (they exec via `docker exec` directly,
- * no provider) and are skipped; an approval node counts only when it has an
- * `on_reject` reprompt (the one AI turn it can spawn). Unknown providers are
+ * no provider) and are skipped. Unknown providers are
  * skipped here — they fail later with a clearer "unknown provider" error.
  */
 export function collectContainerIncompatibleProviders(

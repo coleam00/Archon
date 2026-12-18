@@ -238,7 +238,7 @@ describe('CodexProvider', () => {
         abortSignal: controller.signal,
         nativeTools: [
           {
-            name: 'register_project',
+            name: 'projectAdd',
             description: 'Register',
             inputSchema: { properties: {}, required: [] },
             handler,
@@ -252,7 +252,7 @@ describe('CodexProvider', () => {
             turnId: TURN_ID,
             callId: 'after-cancel',
             namespace: null,
-            tool: 'register_project',
+            tool: 'projectAdd',
             arguments: {},
           });
         }
@@ -1464,6 +1464,14 @@ describe('CodexProvider', () => {
       );
       expect(env.HOME).toBe(process.env.HOME as string);
       expect(env.CODEX_HOME).toBe(process.env.CODEX_HOME as string);
+    });
+
+    // An AI node withholds the install's home from its agent by blanking it in request env.
+    test("the agent gets the request's blank ARCHON_HOME over the host's", async () => {
+      expect(process.env.ARCHON_HOME).toBeTruthy();
+      const { provider, server } = providerWith();
+      await run(provider, { env: { ARCHON_HOME: '' } });
+      expect(server.processes[0].env.ARCHON_HOME).toBe('');
     });
 
     // #3562 renamed Archon's setup variables instead of stripping Codex's own names

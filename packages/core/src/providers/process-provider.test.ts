@@ -382,10 +382,41 @@ test('container request env does not replace the plugin host environment', async
     expect(JSON.parse(result[0].text ?? '{}')).toEqual({
       host: 'host-value',
       path: process.env.PATH,
+      home: process.env.ARCHON_HOME,
+      installHome: process.env.ARCHON_INSTALL_HOME,
     });
   } finally {
     delete process.env.PROCESS_HOST_CANARY;
   }
+});
+
+// An agent node's request env blanks ARCHON_HOME and carries the home (agentArchonHomeEnv).
+// The provider process is the agent's provider on every maintained id and in both
+// execution contexts, so it must not see the install's home either.
+test.each(
+  MAINTAINED_PROVIDER_IDS.flatMap(id => (['host', 'container'] as const).map(kind => [id, kind]))
+)("%s's %s provider process gets the agent's blank ARCHON_HOME", async (id, kind) => {
+  const parentHome = process.env.ARCHON_HOME;
+  expect(parentHome).toBeTruthy();
+  const result = await collect(
+    processProviderRegistration({ ...descriptor, id }, [
+      process.execPath,
+      fixture,
+      'plugin-env',
+      id,
+    ])
+      .factory()
+      .sendQuery('turn', tmpdir(), undefined, {
+        execContext: kind === 'host' ? { kind } : { kind, containerId: 'test' },
+        env: { ARCHON_HOME: '', ARCHON_INSTALL_HOME: parentHome ?? '', PROCESS_CANARY: 'request' },
+      })
+  );
+  if (result[0]?.type !== 'result') throw new Error('missing result');
+  const env = JSON.parse(result[0].text ?? '{}') as Record<string, string | undefined>;
+  expect(env.home).toBe('');
+  expect(env.installHome).toBe(parentHome);
+  // A container turn's other request values stay out of the host process.
+  expect(env.container).toBe(kind === 'host' ? 'request' : undefined);
 });
 
 test('provider logs preserve severity and withhold arbitrary content', async () => {

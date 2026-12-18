@@ -356,13 +356,10 @@ describe('dry-run loops', () => {
     expect(result.trace[1]?.resolvedText).toBe('finish fresh');
   });
 
-  for (const pause of [
-    { approval: { message: 'Review the work' } },
-    { wait: { attention: 'Review the work' } },
-  ]) {
+  {
+    const pause = { wait: { attention: 'Review the work' } };
     for (const skipped of [true, false]) {
-      const kind = 'approval' in pause ? 'gate' : 'attention wait';
-      test(`loop-group output reads past a ${skipped ? 'skipped' : 'completed'} ${kind}`, async () => {
+      test(`loop-group output reads past a ${skipped ? 'skipped' : 'completed'} attention wait`, async () => {
         const workflow = makeTestWorkflow({
           name: 'loop-group-human-sink',
           nodes: [
@@ -390,14 +387,14 @@ describe('dry-run loops', () => {
           stubs: {
             work: 'DONE',
             after: 'received',
-            ...(!skipped && 'wait' in pause ? { end: { text: 'reviewed' } } : {}),
+            ...(!skipped ? { end: { text: 'reviewed' } } : {}),
           },
         });
 
         expect(result.outcome).toBe('completed');
         expect(result.trace.filter(entry => entry.nodeId === 'work')).toHaveLength(1);
         expect(result.trace.find(entry => entry.nodeId === 'end')?.state).toBe(
-          skipped ? 'skipped' : 'wait' in pause ? 'stubbed' : 'completed'
+          skipped ? 'skipped' : 'stubbed'
         );
         expect(result.trace.find(entry => entry.nodeId === 'group')).toMatchObject({
           state: 'completed',
@@ -466,7 +463,7 @@ describe('dry-run loops', () => {
 
   test('substitutes loop variables into a body command file as a real run does (#3954)', async () => {
     const cwd = commandFiles({
-      report: 'previous: [$LOOP_PREV.round.output.pr_url] feedback: [$LOOP_USER_INPUT]',
+      report: 'previous: [$LOOP_PREV.round.output.pr_url]',
     });
     const workflow = makeTestWorkflow({
       name: 'loop-command',
@@ -497,7 +494,7 @@ describe('dry-run loops', () => {
 
     expect(
       result.trace.filter(entry => entry.nodeId === 'report').map(entry => entry.resolvedText)
-    ).toEqual(['previous: [] feedback: []', 'previous: [https://example.test/pr/1] feedback: []']);
+    ).toEqual(['previous: []', 'previous: [https://example.test/pr/1]']);
   });
 
   test('gives a command body the output of an include it reads (#3972)', async () => {

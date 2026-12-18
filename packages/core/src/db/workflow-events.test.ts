@@ -504,7 +504,7 @@ describe('workflow-events', () => {
       expect(result.completedNodeOutputs.get('corrupt-sub')).toEqual({ output: '{}' });
     });
 
-    test('rejects malformed persisted nested contracts instead of restoring schemaless output', async () => {
+    test('does not restore schemaless output from a malformed persisted nested contract', async () => {
       mockQuery.mockResolvedValueOnce(
         createQueryResult([
           {
@@ -514,7 +514,10 @@ describe('workflow-events', () => {
           },
         ])
       );
-      await expect(getDagResumeSnapshot('bad-contract')).rejects.toThrow();
+      // The record is unreadable: the node is not completed, so a resume by hand reruns it.
+      const snapshot = await getDagResumeSnapshot('bad-contract');
+      expect(snapshot.completedNodeOutputs.has('sub')).toBe(false);
+      expect(snapshot.costPartial).toBe(true);
     });
 
     test('reports cache from a mixed run as a floor instead of withholding it', async () => {
@@ -1534,21 +1537,6 @@ describe('workflow-events', () => {
       expect(result.costUsd).toBeUndefined();
       expect(result.fanOutSnapshots.size).toBe(0);
       expect(result.unresolvedNodeStarts.size).toBe(0);
-    });
-
-    test('refuses to resume through a corrupt typed completion instead of replaying its effects', async () => {
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([
-          {
-            step_name: 'publish',
-            event_type: 'node_completed',
-            data: { node_output: 'published', invocation: { id: 'incomplete' } },
-          },
-        ])
-      );
-      await expect(getDagResumeSnapshot('run-corrupt')).rejects.toThrow(
-        "Invalid node execution record for 'publish'"
-      );
     });
 
     test('resumes past a corrupt deferred usage record with cost partial', async () => {

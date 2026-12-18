@@ -22,10 +22,10 @@ describe('resolveCliExitCode', () => {
   });
 
   it('reads the run outcome through a continuation command re-throw', () => {
-    // `resume`/`approve`/`reject`/`respond` re-throw with their own explanation, so the
-    // outermost error is never the run's. Losing the cause here would make every
+    // `resume` re-throws with its own explanation, so the outermost error is never the
+    // run's. Losing the cause here would make every
     // detached continuation of a fast-failing run look like a launch failure again.
-    const wrapped = new Error("Approved but failed to resume workflow 'assist': Workflow failed", {
+    const wrapped = new Error("Failed to resume workflow 'assist': Workflow failed", {
       cause: new WorkflowRunFailedError('node failed', true),
     });
     expect(resolveCliExitCode(wrapped)).toBe(DETACHED_RUN_FAILED_EXIT_CODE);

@@ -20,8 +20,9 @@ const runInputSources = [runResultSourceSchema, runOwnInputSourceSchema] as cons
 /** The key of the ended run's item; a pack's run-ended binding reads it as the file does. */
 export const endedItemKeySourceSchema = z.object({ item: z.literal('key') }).strict();
 /**
- * Every answered or withdrawn ask on the item the stage starts on, oldest answer first, so no
- * later stage asks again what was decided. Read by asks-settled, wake and non-linked
+ * Every decision on the item the stage starts on: its answered or withdrawn asks and its
+ * standing rulings, oldest first, so no later stage asks again what was decided
+ * (`itemAnswers` in core's workflows builds it). Read by asks-settled, wake and non-linked
  * run-ended bindings; a linked start is on a holder item, which is not the item whose run ended.
  */
 export const itemAnswersSourceSchema = z.object({ item: z.literal('answers') }).strict();
@@ -57,7 +58,7 @@ export type RunFailedInputSource = z.infer<typeof runFailedInputSourceSchema>;
  * Where an asks-settled binding reads one input of the stage it starts: what a run-ended
  * binding reads from the run that left the asks, `{answers: true}` for the settled set
  * itself, each ask with its question, how it closed and who closed it, or
- * `{item: 'answers'}` for every answer on the item, this set's included.
+ * `{item: 'answers'}` for every answer and standing ruling on the item, this set's included.
  */
 export const asksSettledInputSourceSchema = z.union([
   ...runInputSources,
@@ -69,7 +70,7 @@ export type AsksSettledInputSource = z.infer<typeof asksSettledInputSourceSchema
 /**
  * Where a wake binding reads one input of the stage it starts, besides the event and the
  * met wait: one of the own inputs of the run that left the met wait, by name, or
- * `{item: 'answers'}` for every answer on the wait's item. Not `{result}`: a waiting run's
+ * `{item: 'answers'}` for every answer and standing ruling on the wait's item. Not `{result}`: a waiting run's
  * result is not kept for a later start.
  */
 export const wakeInputSourceSchema = z.union([runOwnInputSourceSchema, itemAnswersSourceSchema]);

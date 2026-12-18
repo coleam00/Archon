@@ -13,11 +13,13 @@ import {
   BUNDLED_SERVER_SHA256,
 } from '@archon/paths';
 
+import { bunTarget } from '@archon/paths/release-asset';
 import {
   type ServerLaunchOptions,
   serverLaunchArgv,
   serverReleaseAsset,
 } from '@archon/paths/server-launch';
+import { checksumFor } from '../utils/github-release';
 
 import { extractWebArchive } from './serve-web-archive';
 
@@ -73,9 +75,7 @@ export async function serveCommand(
 
   const version = BUNDLED_VERSION;
   const webDistDir = getWebDistDir(version);
-  const asset = serverReleaseAsset(
-    `bun-${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch}`
-  );
+  const asset = serverReleaseAsset(bunTarget());
   const serverPath = join(getServerDistDir(version), asset);
   try {
     if (!existsSync(serverPath)) await downloadServer(version, serverPath, asset);
@@ -191,7 +191,7 @@ async function fetchVerifiedAsset(
       const checksums = await fetch(checksumsUrl);
       if (!checksums.ok)
         throw new Error(`Failed to download checksums from ${checksumsUrl}: ${checksums.status}`);
-      expectedHash = parseChecksum(await checksums.text(), asset);
+      expectedHash = checksumFor(await checksums.text(), asset);
     } else {
       throw new Error('Missing embedded server checksum');
     }
@@ -276,24 +276,6 @@ export async function downloadWebDist(
 function cleanupAndThrow(tmpDir: string, message: string): never {
   rmSync(tmpDir, { recursive: true, force: true });
   throw new Error(message);
-}
-
-/**
- * Parse a SHA-256 checksum from a checksums.txt file (sha256sum format).
- * Format: `<hash>  <filename>` or `<hash> <filename>`
- */
-export function parseChecksum(checksums: string, filename: string): string {
-  for (const line of checksums.split('\n')) {
-    const parts = line.trim().split(/\s+/);
-    if (parts.length >= 2 && parts[1] === filename) {
-      const hash = parts[0];
-      if (!/^[0-9a-f]{64}$/.test(hash)) {
-        throw new Error(`Malformed checksum entry for ${filename}: "${line.trim()}"`);
-      }
-      return hash;
-    }
-  }
-  throw new Error(`Checksum not found for ${filename} in checksums.txt`);
 }
 
 function serveSourceCheckout(opts: ServeOptions, spawn: SpawnServer): Promise<number> | number {

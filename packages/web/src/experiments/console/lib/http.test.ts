@@ -12,7 +12,7 @@ function respond(status: number, body: string): void {
 
 async function caught(): Promise<HttpError> {
   try {
-    await requestJson('/api/workflows/runs/{runId}/cancel', 'post', { params: { runId: 'r1' } });
+    await requestJson('/api/run/cancel', 'post', { body: { run: 'r1' } });
   } catch (error) {
     if (error instanceof HttpError) return error;
     throw error;
@@ -128,11 +128,11 @@ describe('request serialization', () => {
 
   test('encodes complete path values once and omits undefined query values', () => {
     expect(
-      buildApiUrl('/api/workflows/{name}', 'put', {
-        params: { name: 'pack/name %?' },
-        query: { cwd: '', source: undefined },
+      buildApiUrl('/api/packs/{pack}/graph', 'get', {
+        params: { pack: 'pack/name %?' },
+        query: { codebaseId: '', workflowSource: undefined },
       })
-    ).toBe('/api/workflows/pack%2Fname%20%25%3F?cwd=');
+    ).toBe('/api/packs/pack%2Fname%20%25%3F/graph?codebaseId=');
     expect(
       buildApiUrl('/api/artifacts/{runId}/{filename}', 'get', {
         params: { runId: 'run/1', filename: 'nested/a b%.md' },

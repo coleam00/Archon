@@ -4,6 +4,7 @@
  * still checked.
  */
 import { createLogger } from '@archon/paths';
+import { z } from 'zod';
 import {
   resourceStartBindingIntentSchema,
   type ResourceStartBindingIntent,
@@ -11,6 +12,19 @@ import {
 
 export function parseStoredJson(value: unknown): unknown {
   return typeof value === 'string' ? JSON.parse(value) : value;
+}
+
+const storedWorkflowNameSchema = z.object({ run: z.object({ workflow_name: z.string() }) });
+
+/** A stored launch's workflow name, or null when the launch does not read. */
+export function storedWorkflowName(launch: unknown): string | null {
+  try {
+    const parsed = storedWorkflowNameSchema.safeParse(parseStoredJson(launch));
+    return parsed.success ? parsed.data.run.workflow_name : null;
+  } catch {
+    // Malformed JSON: the start is reported without its workflow.
+    return null;
+  }
 }
 
 /** A list reads thousands of receipts; one dropped key set is named once, not per row. */

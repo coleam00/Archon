@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
  * Asks a completed run leaves on its item (`returns: { node, asks }`), against a real SQLite
- * store with every command in this process through its CLI route: the run opens them when it
+ * store with every command and every start in this process through its CLI route: the run opens them when it
  * completes, the list and the watch show them with no paused run behind them, and they are
  * answered and withdrawn by ref. One answer is given by a spawned CLI, whose JSON and exit
  * code on a refusal are the process boundary.
@@ -10,11 +10,13 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { closeDatabase } from '@archon/core/db/connection';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import type { CommandOutput } from '../test-support/command';
 import { type CliRoute, route, runRoute } from '../test-support/cli-route';
+import { settle } from '../test-support/in-process-executor';
 import { createCliWorkflowHost } from '../utils/workflow-host';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
@@ -35,16 +37,15 @@ const ask = (question: string) => ({
   artifacts: [],
 });
 
-/** A workflow whose script returns node leaves two asks; `later` runs after it. */
-function leavesAsks(name: string, later = 'true'): string {
+/** A workflow whose script returns node leaves two asks. */
+function leavesAsks(name: string): string {
   const value = JSON.stringify({ summary: 'planned', asks: [ask('Keep it?'), ask('Rename it?')] });
   return (
     `name: ${name}\ndescription: Leaves two asks.\nmutates_checkout: false\n` +
     'returns: { node: decide, asks: asks }\nnodes:\n' +
     `  - id: decide\n    bash: |\n      echo '${value}'\n` +
     '    output_format:\n      type: object\n' +
-    '      properties:\n        summary: { type: string }\n      required: [summary]\n' +
-    `  - id: later\n    depends_on: [decide]\n    bash: "${later}"\n`
+    '      properties:\n        summary: { type: string }\n      required: [summary]\n'
   );
 }
 
@@ -84,7 +85,6 @@ async function makeFixture(): Promise<Fixture> {
   const workflows = join(projectRoot, '.archon', 'workflows');
   mkdirSync(workflows, { recursive: true });
   writeFileSync(join(workflows, 'leave-asks.yaml'), leavesAsks('leave-asks'));
-  writeFileSync(join(workflows, 'leave-asks-fails.yaml'), leavesAsks('leave-asks-fails', 'exit 1'));
   writeFileSync(join(workflows, 'declared.yaml'), declaresOptions('declared', 'take-as-is'));
   writeFileSync(join(workflows, 'declared-stray.yaml'), declaresOptions('declared-stray', 'drop'));
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
@@ -95,7 +95,12 @@ async function makeFixture(): Promise<Fixture> {
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
   };
-  return { projectRoot, archonHome, env };
+  const fixture = { projectRoot, archonHome, env };
+  const added = await runCli(fixture, route.run, [
+    ...['project', 'add', '--path', projectRoot, '--folder', '--name', 'project'],
+  ]);
+  expect(added.exitCode, added.stderr).toBe(0);
+  return fixture;
 }
 
 function runCli(fixture: Fixture, cliRoute: CliRoute, args: string[]): Promise<CommandOutput> {
@@ -149,6 +154,8 @@ async function startWatch(fixture: Fixture) {
     },
     async close(): Promise<void> {
       await watch.close();
+      // Its last read may have reopened this home's database, which the next command would use.
+      await closeDatabase();
       for (const [key, value] of Object.entries(saved)) {
         if (value === undefined) Reflect.deleteProperty(process.env, key);
         else process.env[key] = value;
@@ -178,23 +185,32 @@ async function listedAll(fixture: Fixture): Promise<ListedItem[]> {
 
 /** The asks attention lists. */
 async function listed(fixture: Fixture): Promise<ListedItem[]> {
-  return (await listedAll(fixture)).filter(item => item.kind === 'attention');
+  return (await listedAll(fixture)).filter(item => item.kind === 'ask');
 }
 
-async function run(fixture: Fixture, workflow: string, item?: string) {
-  return runCli(fixture, route.run, [
-    'workflow',
-    'run',
-    workflow,
-    'go',
-    '--folder',
+/**
+ * Start `workflow` in the project, then run the start in this process. Returns the start's
+ * output followed by its executor's, and the executor's exit code; a refused start returns
+ * the refusal.
+ */
+async function run(fixture: Fixture, workflow: string, item?: string): Promise<CommandOutput> {
+  // Never follow in process: nothing executes the run until `settle`.
+  const started = await runCli(fixture, route.run, [
+    ...['workflow', 'run', '--workflow', workflow, '--project', 'project', '--message', 'go'],
     ...(item === undefined ? [] : ['--item', item]),
+    '--no-follow',
   ]);
+  if (started.exitCode !== 0) return started;
+  const ran = await settle(fixture.env, fixture.projectRoot);
+  return {
+    exitCode: ran.find(output => output.exitCode !== 0)?.exitCode ?? 0,
+    stdout: started.stdout + ran.map(output => output.stdout).join(''),
+    stderr: started.stderr + ran.map(output => output.stderr).join(''),
+  };
 }
 
 test('a run on an item opens its asks when it completes; they are listed, answered and withdrawn by ref', async () => {
   const fixture = await makeFixture();
-  // The first database command creates the scratch schema.
   expect((await listed(fixture)).length).toBe(0);
   const watch = await startWatch(fixture);
   try {
@@ -220,7 +236,12 @@ test('a run on an item opens its asks when it completes; they are listed, answer
     expect(text).toContain(`${first.ref}  open ask`);
     expect(text).toContain('item issue-1');
     expect(text).not.toContain('paused');
-    const one = await runCli(fixture, route.attention, ['workflow', 'attention', first.ref]);
+    const one = await runCli(fixture, route.attention, [
+      'workflow',
+      'attention',
+      '--ref',
+      first.ref,
+    ]);
     expect(one.exitCode).toBe(0);
     expect(one.stdout).toContain('Keep it?');
     for (const item of items)
@@ -244,8 +265,12 @@ test('a run on an item opens its asks when it completes; they are listed, answer
     expect(JSON.parse(answered.stdout)).toEqual({
       ok: true,
       ref: first.ref,
+      answered: 'ask',
       action: 'answer',
+      unchanged: false,
+      item: expect.objectContaining({ ref: first.ref }),
       settled: false,
+      starts: [],
     });
     expect(
       await watch.next('resolved', line => line.type === 'resolved' && line.ref === first.ref)
@@ -266,8 +291,11 @@ test('a run on an item opens its asks when it completes; they are listed, answer
       'drop',
       '--json',
     ]);
-    expect(differently.exitCode).toBe(1);
-    expect(JSON.parse(differently.stdout)).toMatchObject({ ok: false, error: 'already_answered' });
+    expect(differently.exitCode).toBe(2);
+    expect(JSON.parse(differently.stdout)).toMatchObject({
+      ok: false,
+      refusal: { code: 'already_answered' },
+    });
     const again = await runCli(fixture, route.answer, [
       'workflow',
       'answer',
@@ -279,10 +307,10 @@ test('a run on an item opens its asks when it completes; they are listed, answer
     ]);
     expect(JSON.parse(again.stdout)).toMatchObject({ ok: true, unchanged: true });
 
-    const withdrawn = await runCli(fixture, route.answer, [
+    const withdrawn = await runCli(fixture, route.withdraw, [
       'workflow',
-      'answer',
-      '--withdraw',
+      'withdraw',
+      '--ref',
       second.ref,
       '--json',
     ]);
@@ -349,34 +377,18 @@ test('a run on an item opens its asks when it completes; they are listed, answer
   }
 }, 30_000);
 
-test('a run that fails after its returns node ran leaves no ask', async () => {
-  const fixture = await makeFixture();
-  const result = await run(fixture, 'leave-asks-fails', 'issue-2');
-  expect(result.exitCode).not.toBe(0);
-  expect(await listed(fixture)).toEqual([]);
-  // The failure itself is what the item shows: it stopped there.
-  expect(await listedAll(fixture)).toEqual([
-    expect.objectContaining({ kind: 'stopped', item: expect.objectContaining({ key: 'issue-2' }) }),
-  ]);
-});
-
-test('a workflow that declares asks is refused at start without an item', async () => {
+test('a workflow that declares asks is refused at start without an item, and no run exists', async () => {
   const fixture = await makeFixture();
   const result = await run(fixture, 'leave-asks');
-  expect(result.exitCode).not.toBe(0);
+  expect(result.exitCode).toBe(2);
   expect(`${result.stdout}${result.stderr}`).toContain(
     "declares returns.asks 'asks', so it runs on an item"
   );
-  // A detached start is refused by the command, not later in its child.
-  const detached = await runCli(fixture, route.run, [
-    ...['workflow', 'run', 'leave-asks', 'go', '--folder', '--detach', '--json'],
-  ]);
-  expect(detached.exitCode).not.toBe(0);
-  expect(detached.stderr).toContain("declares returns.asks 'asks', so it runs on an item");
   const runs = JSON.parse(
     (await runCli(fixture, route.runs, ['workflow', 'runs', '--all', '--json'])).stdout
   ) as { runs: { status: string }[] };
-  expect(runs.runs.map(stored => stored.status)).toEqual(['cancelled', 'cancelled']);
+  // Refused in preparation, so no run exists to read as cancelled.
+  expect(runs.runs).toEqual([]);
 });
 
 test('the asks of a workflow that declares its options carry them; a recommendation outside them fails the node', async () => {
@@ -397,7 +409,15 @@ test('the asks of a workflow that declares its options carry them; a recommendat
 
   const stray = await run(fixture, 'declared-stray', 'issue-4');
   expect(stray.exitCode).not.toBe(0);
-  // The refusal names the declared ids; the stray one alone would not tell a retry what to write.
-  expect(`${stray.stdout}${stray.stderr}`).toMatch(/send-back.*take-as-is/);
+  // The refusal the run records names the declared ids; the stray one alone would not tell a
+  // retry what to write.
+  const [strayRun] = itemReadSchema.parse(
+    JSON.parse(
+      (await runCli(fixture, route.runs, ['workflow', 'runs', '--item', 'issue-4', '--json']))
+        .stdout
+    )
+  ).runs;
+  const got = await runCli(fixture, route.get, ['workflow', 'get', String(strayRun?.id)]);
+  expect(got.stdout).toMatch(/send-back.*take-as-is/);
   expect((await listed(fixture)).map(listedItem => listedItem.item?.key)).toEqual(['issue-3']);
 });

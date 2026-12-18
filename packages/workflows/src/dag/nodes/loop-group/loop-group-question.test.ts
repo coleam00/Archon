@@ -208,8 +208,7 @@ test('keeps prior-iteration question references without replaying body work', as
                 id: 'ask',
                 depends_on: ['work'],
                 wait: {
-                  attention:
-                    'Previous: $LOOP_PREV.work.output; reply: $LOOP_USER_INPUT; current: $work.output',
+                  attention: 'Previous: $LOOP_PREV.work.output; current: $work.output',
                 },
               },
             ],
@@ -258,8 +257,8 @@ test('keeps prior-iteration question references without replaying body work', as
   const secondWait = readAttentionWait(second.getState().metadata.wait);
   expect(secondWait).toMatchObject({
     iteration: 2,
-    message: `Previous: ${literal}x; reply: ; current: ${literal}xx`,
-    loopQuestionReferences: { '$LOOP_PREV.work.output': `${literal}x`, $LOOP_USER_INPUT: '' },
+    message: `Previous: ${literal}x; current: ${literal}xx`,
+    loopQuestionReferences: { '$LOOP_PREV.work.output': `${literal}x` },
   });
   const last = await execute({ ...secondWait, answer: { text: 'done' } }, `${literal}xx`);
   expect(last.completeWorkflowRun).toHaveBeenCalledTimes(1);
@@ -267,7 +266,7 @@ test('keeps prior-iteration question references without replaying body work', as
   expect(await Bun.file(counter).text()).toBe(`${literal}xx`);
 });
 
-for (const reference of [undefined, '$LOOP_PREV.work.output', '$LOOP_USER_INPUT']) {
+for (const reference of [undefined, '$LOOP_PREV.work.output']) {
   test(`legacy loop answer without snapshot: ${reference ?? 'literal question'}`, async () => {
     const workflow = ready(
       workflowDefinitionSchema.parse({
@@ -320,6 +319,7 @@ for (const reference of [undefined, '$LOOP_PREV.work.output', '$LOOP_USER_INPUT'
               sessionId: null,
               sessionProvider: null,
               kind: 'attention',
+              pauseId: 'grp-ask-2',
               waitingSince: new Date().toISOString(),
               message: 'Question old',
               answer: { text: 'done' },

@@ -28,8 +28,6 @@ export function loadAgentPrompt(
   commandPrompt: CommandPrompt | undefined,
   extras: {
     listings: InvocationListings | undefined;
-    /** `$REJECTION_REASON` for an approval gate's rework prompt; undefined elsewhere. */
-    rejectionReason: string | undefined;
   }
 ): AgentPrompt {
   let rawPrompt: string;
@@ -75,7 +73,6 @@ export function loadAgentPrompt(
         stateDir: ctx.stateDir,
         inputs: promptInputs,
         ...extras.listings,
-        rejectionReason: extras.rejectionReason,
         references: nodeTemplateReferences(rawPrompt, ctx),
       }
     );

@@ -32,13 +32,13 @@ import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import { sqlInList } from './sql-in-list';
 import {
   PROVIDER_EVENT_ROW_TYPES,
-  NODE_LIFECYCLE_EVENT_TYPES,
+  NODE_STATE_EVENT_TYPES,
   foldActiveNodeIds,
   foldQueuedNodes,
   queuedNodesOf,
   PROVIDER_SLOT_WAIT_EVENT_TYPE,
   type QueuedNode,
-  type NodeLifecycleEventType,
+  type NodeStateEventType,
   type DagResumeSnapshot,
   type WorkflowEventInput,
   type ObservabilityEventInput,
@@ -100,10 +100,9 @@ type EventInsertQuery = (sql: string, params?: unknown[]) => Promise<QueryResult
  * Insert one workflow-event row via `query` and THROW on failure. This is the
  * single source of truth for the event columns and dialect UUID; the autocommit
  * writers below queue it in run order, while callers that
- * need the write to be atomic with another mutation (the approval-gate CAS in
- * db/workflows.ts, #2146) pass a transaction-scoped query so a failed event
- * write rolls back the enclosing UPDATE instead of stranding a resolved gate
- * with no audit trail.
+ * need the write to be atomic with another mutation (a resume or wait CAS) pass a
+ * transaction-scoped query so a failed event write rolls back the enclosing UPDATE
+ * instead of leaving a transition with no audit trail.
  */
 export async function insertWorkflowEvent(
   query: EventInsertQuery,
@@ -286,7 +285,7 @@ interface NodeActivityEventRow {
   id: string;
   workflow_run_id: string;
   step_name: string | null;
-  event_type: NodeLifecycleEventType | typeof PROVIDER_SLOT_WAIT_EVENT_TYPE;
+  event_type: NodeStateEventType | typeof PROVIDER_SLOT_WAIT_EVENT_TYPE;
   data: unknown;
 }
 
@@ -297,7 +296,7 @@ export interface RunNodeActivity {
 }
 
 const NODE_ACTIVITY_EVENT_TYPES = [
-  ...NODE_LIFECYCLE_EVENT_TYPES,
+  ...NODE_STATE_EVENT_TYPES,
   PROVIDER_SLOT_WAIT_EVENT_TYPE,
 ] as const;
 

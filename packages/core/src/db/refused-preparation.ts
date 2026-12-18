@@ -5,12 +5,16 @@
  * transaction, so that run, the item read and attention show the refused start.
  */
 import { ZodError } from 'zod';
-import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import {
+  type BindingRefusal,
+  rejectedPreparationRefusal,
+} from '@archon/workflows/schemas/binding-refusal';
 import type { IResourceStartStore } from '@archon/workflows/resource-start-store';
 import type { FileSettingRefusal } from '@archon/workflows/schemas/pack-settings';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { getDatabase, getDialect } from './connection';
 import { recordRefusedStartStop } from './item-stops';
+import { recordRefusalRunsSeen } from './refused-starts';
 import type { TransactionQuery as Query } from './resource-slots';
 import { getLog } from './workflow-run-shared';
 import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
@@ -26,6 +30,7 @@ export async function failStartBindingPreparation(input: FailedPreparation): Pro
   }
   return getDatabase().withTransaction(async query => {
     if (!(await markFailed(query, input))) return false;
+    await recordRefusalRunsSeen(query, input);
     const row = (
       await query<{ intent: unknown }>(
         'SELECT intent FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2',
@@ -72,15 +77,15 @@ async function markFailed(query: Query, input: FailedPreparation): Promise<boole
       input.retryable ? 'failed' : 'rejected',
       input.error,
       input.forgeRefusal ? JSON.stringify(input.forgeRefusal) : null,
-      !input.retryable && input.refusal !== undefined
-        ? storedBindingRefusal(input.refusal, {
-            ...refusalDetail(input),
-            ...(input.checkoutHeld === undefined ? {} : { checkoutHeld: input.checkoutHeld }),
-          })
-        : null,
+      storedRefusal(rejectedPreparationRefusal(input)),
     ]
   );
   return result.rowCount === 1;
+}
+
+/** A refusal as its column holds it, or SQL NULL for none. */
+function storedRefusal(refusal: BindingRefusal | undefined): string | null {
+  return refusal === undefined ? null : JSON.stringify(refusal);
 }
 
 /**

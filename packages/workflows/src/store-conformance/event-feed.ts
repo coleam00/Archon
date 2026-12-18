@@ -9,13 +9,13 @@ import {
 import type { WorkflowStoreHarness } from '../store-conformance';
 import {
   CONFORMANCE_CONVERSATION_ID,
-  approval,
+  attentionAnswer,
+  pauseAtAttention,
   wait,
   create,
   running,
   types,
   rejection,
-  gateEvents,
 } from './fixtures';
 import { assertWorkflowEventFeedRace } from './races';
 
@@ -65,7 +65,7 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
           .events
       ).toEqual([]);
     });
-    test('feed keeps gate events adjacent and advances past filtered rows', async () => {
+    test('feed advances past filtered rows', async () => {
       const run = await running(store);
       const head = await store.getWorkflowEventHead();
       for (let index = 0; index < 3; index++)
@@ -73,24 +73,20 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
           workflow_run_id: run.id,
           event_type: 'workflow_started',
         });
-      await store.pauseWorkflowRun(run.id, approval);
-      await store.resolveApprovalGate(
-        run.id,
-        { approval: { ...approval, resolved: 'approved' } },
-        gateEvents(0)
-      );
+      await pauseAtAttention(store, run.id);
+      await store.answerAttentionWait(run.id, attentionAnswer('use-main'));
       const page = await store.readWorkflowEventsAfter(head, {
         limit: 10,
-        eventTypes: ['approval_received', 'node_completed'],
+        eventTypes: ['wait_started', 'wait_answered'],
       });
       expect(page.events.map(({ event }) => event.event_type)).toEqual([
-        'approval_received',
-        'node_completed',
+        'wait_started',
+        'wait_answered',
       ]);
       expect((await store.readWorkflowEventsAfter(page.next, { limit: 10 })).events).toEqual([]);
       const skipped = await store.readWorkflowEventsAfter(head, {
         limit: 3,
-        eventTypes: ['node_completed'],
+        eventTypes: ['wait_answered'],
       });
       expect(skipped.events).toEqual([]);
       expect(skipped.next).not.toBe(head);
@@ -98,7 +94,7 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
         (await store.readWorkflowEventsAfter(skipped.next, { limit: 10 })).events.map(
           ({ event }) => event.event_type
         )
-      ).toEqual(['approval_received', 'node_completed']);
+      ).toEqual(['wait_started', 'wait_answered']);
     });
     test('feed pages a single commit spanning multiple runs without overlapping positions', async () => {
       const first = await running(store, {
@@ -107,8 +103,8 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
       const second = await running(store, {
         origin: { conversationId: CONFORMANCE_CONVERSATION_ID },
       });
-      await store.pauseWorkflowRun(first.id, approval);
-      await store.pauseWorkflowRun(second.id, approval);
+      await pauseAtAttention(store, first.id);
+      await pauseAtAttention(store, second.id);
       const head = await store.getWorkflowEventHead();
       await store.cancelResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID);
       const a = await store.readWorkflowEventsAfter(head, { limit: 1 });

@@ -35,6 +35,11 @@ import { toIsoTimestamp } from './timestamps';
 import { hasAnyAttentionNotice, insertWorkflowEvent } from './workflow-events';
 import { sqlInList } from './sql-in-list';
 
+/** The ledger's destination id for a tracked project. */
+export function itemTrackerDestinationId(projectKey: string): string {
+  return `tracker:${projectKey}`;
+}
+
 export type TrackerStatus = 'started' | 'terminal';
 export const TRACKER_RESULT_KEY = 'result';
 

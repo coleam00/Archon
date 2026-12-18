@@ -80,7 +80,6 @@ mock.module('@archon/paths', () => ({
       telemetryResumeFlags.push({ workflowName: props.workflowName, isResume: props.isResume });
     }
   ),
-  captureApprovalResolved: mock(() => undefined),
 }));
 
 // --- Mock git (no real repo needed) ---

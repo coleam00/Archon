@@ -7,7 +7,7 @@ import { join } from 'path';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
-import { getDefaultBranch } from './branch';
+import { getCurrentBranchStrict, getDefaultBranch } from './branch';
 import { isMaskedRemote, maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import type {
   RepoPath,
@@ -71,13 +71,12 @@ export async function findRepoRoot(startPath: string): Promise<RepoPath | null> 
     return toRepoPath(stdout.trim());
   } catch (error) {
     const err = error as Error & { stderr?: string };
+    const missing = !existsSync(startPath);
     // A missing start path also reads as no repository; callers rely on this
-    // function to refuse it rather than treat it as a folder.
-    if (error instanceof GitFailure && error.kind === 'not_repository' && existsSync(startPath))
-      return null;
-
-    // Unexpected error - surface it
-    getLog().error({ startPath, err, stderr: err.stderr }, 'find_repo_root_failed');
+    // function to refuse it rather than treat it as a folder. That refusal is
+    // expected, so only a failure on an existing path is logged as unexpected.
+    if (error instanceof GitFailure && error.kind === 'not_repository' && !missing) return null;
+    if (!missing) getLog().error({ startPath, err, stderr: err.stderr }, 'find_repo_root_failed');
     throw new Error(`Failed to find repo root for ${startPath}: ${err.message}`, { cause: error });
   }
 }
@@ -189,7 +188,7 @@ export async function syncWorkspace(
       return unchangedSyncResult(branchToSync, mode, state, previousHead);
     }
 
-    const currentBranch = await getCurrentBranch(workspacePath);
+    const currentBranch = await getCurrentBranchStrict(workspacePath);
     if (currentBranch !== branchToSync) {
       return unchangedSyncResult(branchToSync, mode, state, previousHead);
     }
@@ -318,20 +317,6 @@ async function readSha(workspacePath: RepoPath, ref: string): Promise<string> {
     timeout: 10000,
   });
   return stdout.trim();
-}
-
-async function getCurrentBranch(workspacePath: RepoPath): Promise<BranchName | null> {
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', workspacePath, 'rev-parse', '--abbrev-ref', 'HEAD'],
-      { timeout: 10000 }
-    );
-    const branch = stdout.trim();
-    return branch && branch !== 'HEAD' ? (branch as BranchName) : null;
-  } catch {
-    return null;
-  }
 }
 
 async function hasTrackedModifications(workspacePath: RepoPath): Promise<boolean> {

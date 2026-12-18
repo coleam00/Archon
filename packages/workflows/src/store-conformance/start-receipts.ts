@@ -522,6 +522,40 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
         { status: 'complete', disposition: { status: 'queued', requestId: prepared.run.id } },
       ]);
     });
+    test("a retry's receipt names the receipt it retries, and a rejected preparation's typed refusal reads back", async () => {
+      const refused = acceptance();
+      await store.acceptStartReceipt(refused);
+      const identity = {
+        receiptId: refused.receipt.id,
+        bindingId: binding.bindingId,
+        ownerId: 'o',
+      };
+      expect(await store.claimStartBindingPreparation(identity)).toBe(true);
+      const fileSetting = {
+        setting: 'policy',
+        path: '/p/docs/policy.md',
+        origin: 'project',
+      } as const;
+      expect(
+        await store.failStartBindingPreparation({
+          ...identity,
+          retryable: false,
+          error: 'launch_preparation_failed',
+          refusal: 'file_setting_missing',
+          fileSetting,
+        })
+      ).toBe(true);
+      expect((await store.getStartReceipt(refused.receipt.id))?.bindings).toMatchObject([
+        { status: 'rejected', refusal: { reason: 'file_setting_missing', fileSetting } },
+      ]);
+      const retry = {
+        ...acceptance(),
+        receipt: { ...acceptance().receipt, deliveryId: 'retry', retries: refused.receipt.id },
+      };
+      await store.acceptStartReceipt(retry);
+      expect((await store.getStartReceipt(retry.receipt.id))?.retries).toBe(refused.receipt.id);
+      expect((await store.getStartReceipt(refused.receipt.id))?.retries).toBeNull();
+    });
     test('a forge refusal is stored with the failure and read back on the receipt', async () => {
       const store = harness.store,
         refused = acceptance(),

@@ -113,6 +113,10 @@ test('all questions open together and apply independently, second first, across 
   expect(started.success && 'paused' in started && started.paused).toBe(true);
   if (!started.workflowRunId) throw new Error('Expected parent run');
   const parentId = started.workflowRunId;
+  // The parent waits on its children; it records no gate of its own.
+  const paused = await store.getWorkflowRun(parentId);
+  expect(paused?.metadata.approval).toBeUndefined();
+  expect(paused?.metadata.wait).toMatchObject({ kind: 'children', nodeId: 'answers' });
   const queue = async () => {
     const result = splitAttentionRead(
       await listAttentionQueue({ store, branchOf: async () => null })
@@ -122,7 +126,7 @@ test('all questions open together and apply independently, second first, across 
   };
   const items = (await queue())
     .filter(isHeldByRun)
-    .filter(item => item.kind === 'attention')
+    .filter(item => item.kind === 'ask')
     .sort((a, b) => a.run.fanOut!.index - b.run.fanOut!.index);
   expect(items).toHaveLength(2);
   const [first, second] = items;

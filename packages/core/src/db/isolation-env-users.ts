@@ -119,6 +119,21 @@ function checkoutRunsCtes(): string {
 }
 
 /**
+ * Whether a live conversation works in environment `envId`: the drain gave it the checkout of
+ * a start that named it (`prepareAdmittedResourceSubmission`). Such a checkout is the
+ * conversation's, not its run's, so neither a run's completion nor the on-remote sweep
+ * removes it; conversation cleanup and the merged and stale sweeps still do.
+ */
+export async function isConversationCheckout(envId: string): Promise<boolean> {
+  const result = await pool.query<{ one: number }>(
+    `SELECT 1 AS one FROM remote_agent_conversations
+      WHERE isolation_env_id = ${envIdParam()} AND deleted_at IS NULL LIMIT 1`,
+    [envId]
+  );
+  return result.rows.length > 0;
+}
+
+/**
  * A run releases its environment unconditionally only once it can never claim it
  * again: terminal AND not resumable. Derived rather than hand-listed so a new
  * resumable status keeps its pin automatically.
@@ -435,6 +450,25 @@ export async function readClaimableRunPaths(): Promise<{ holder: CheckoutHolder;
     }),
     path: row.working_path,
   }));
+}
+
+/**
+ * The project's runs that are not terminal, newest first, wherever they work: in a worktree,
+ * in place in the project's checkout, or not yet started anywhere. Removing the project
+ * would leave each of them running without one.
+ */
+export async function readLiveProjectRuns(codebaseId: string): Promise<CheckoutHolder[]> {
+  const params: unknown[] = [codebaseId];
+  const terminal = sqlInList(params, TERMINAL_WORKFLOW_STATUSES);
+  const result = await pool.query<{ id: string; status: string }>(
+    `SELECT id, status FROM remote_agent_workflow_runs
+     WHERE codebase_id = $1 AND status NOT IN (${terminal})
+     ORDER BY started_at DESC`,
+    params
+  );
+  return result.rows.map(row =>
+    runHolder({ id: String(row.id), status: readWorkflowRunStatus(String(row.id), row.status) })
+  );
 }
 
 function toWaitingHandoff(row: {

@@ -12,6 +12,7 @@ import { NodeEventWriteError, recordNodeState } from '../node-event-write';
 import type { DagNode, SessionCursor, SkipCause } from '../schemas';
 import {
   canSuspend,
+  isLoopGroupNode,
   nodeUsesPersistedScope,
   readSubrunMetadata,
   isNodeContextResume,
@@ -26,7 +27,7 @@ import { writeNodeArtifact } from '../artifacts-index';
 import { safeSendMessage } from '../platform-messages';
 import { reportedCostUsd } from '@archon/provider-contract';
 import { getLog } from './log';
-import { incrementalLoopUsage, sumTokenUsage } from './usage';
+import { sumTokenUsage } from './usage';
 import { RunSourceUnreadableError, settleSequentially, settledValuesOrThrow } from './node-source';
 import type { OperatorPauseBoundary } from './operator-pause-boundary';
 import { reachedUnknownOutcome } from './unknown-outcome';
@@ -38,7 +39,7 @@ import {
 } from './run-context';
 import { readRunStatusAtBoundary, runAcceptsWork } from './run-control';
 import { resolveRunInputs } from './references';
-import { deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
+import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
 import { isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
@@ -186,6 +187,14 @@ async function runLayerPhase(
         } finally {
           peers?.[index].finished();
         }
+        // A nested loop_group that skips or fails in this round must not leave an earlier
+        // round's exported session visible to later resumers in the same outer iteration.
+        if (
+          isLoopGroupNode(node) &&
+          (settled.output.state === 'skipped' || settled.output.state === 'failed')
+        ) {
+          clearGroupExports(node, nodeCtx.nodeSessionHandles, nodeCtx.bodySessionCursors);
+        }
         // Outside the handler: never over the node's record. Only true assigns: no peer clears it.
         if (await reachedUnknownOutcome(ctx, node, settled)) stopped = true;
         return settled;
@@ -313,7 +322,7 @@ async function suppressFailedLoopInteraction(
   ctx: RunLayersContext,
   node: DagNode
 ): Promise<LayerNodeResult | undefined> {
-  if (node.kind === 'gate' || node.kind === 'wait') {
+  if (node.kind === 'wait') {
     await ctx.interactionAdmission?.beforeInteraction();
   }
   const origin = ctx.interactionAdmission?.failure();
@@ -605,14 +614,10 @@ async function aggregateLayerResults(
 // summed here and ONLY here. Terminal telemetry does not read this: it
 // folds the persisted node events (getDagResumeSnapshot) across segments.
 function addNodeUsage(ctx: RunLayersContext, { nodeId, output }: LayerNodeResult): void {
-  const execution = output.execution;
-  const prior =
-    execution === undefined ? undefined : ctx.loopUsageBaselines?.get(execution.invocation.id);
-  const usage = incrementalLoopUsage(output, prior);
   ctx.totalCostPartial ||= output.costPartial;
-  if (usage.costUsd !== undefined) {
+  if (output.costUsd !== undefined) {
     // Checked at the single aggregation point, so one bad node costs only its own contribution.
-    const cost = reportedCostUsd(usage.costUsd);
+    const cost = reportedCostUsd(output.costUsd);
     if (cost !== undefined) {
       ctx.totalCostUsd = (ctx.totalCostUsd ?? 0) + cost;
     } else {
@@ -622,9 +627,9 @@ function addNodeUsage(ctx: RunLayersContext, { nodeId, output }: LayerNodeResult
   ctx.totalTokensUnknown ||= output.tokensUnknown === true;
   if (ctx.totalTokensUnknown) {
     ctx.totalTokens = undefined;
-  } else if (usage.tokens !== undefined) {
+  } else if (output.tokens !== undefined) {
     ctx.totalTokens = sumTokenUsage(
-      [...(ctx.totalTokens !== undefined ? [ctx.totalTokens] : []), usage.tokens],
+      [...(ctx.totalTokens !== undefined ? [ctx.totalTokens] : []), output.tokens],
       { nodeId }
     );
   }
@@ -756,7 +761,7 @@ async function stopsBetweenLayers(ctx: RunLayersContext, layerIdx: number): Prom
     },
     'dag.stop_detected_between_layers'
   );
-  // Paused is intentional (approval gate) — the approval message was already sent
+  // Paused is intentional (a wait): its notice was already sent
   if (effectiveStatus !== 'paused') {
     await safeSendMessage(
       ctx.platform,

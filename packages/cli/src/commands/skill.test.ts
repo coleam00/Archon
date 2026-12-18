@@ -19,7 +19,13 @@ import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { pluginReceiptSchema } from '@archon/plugin-manifest';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { BUNDLED_SKILL_FILES } from '../bundled-skill';
-import { copyArchonSkill, packSkillInstallCommand, skillInstallCommand } from './skill';
+import { attentionSkillTree } from '@archon/core/operations/attention-skill';
+import {
+  attentionSkillExportCommand,
+  copyArchonSkill,
+  packSkillInstallCommand,
+  skillInstallCommand,
+} from './skill';
 
 describe('copyArchonSkill', () => {
   let tempDir: string;
@@ -60,9 +66,10 @@ describe('copyArchonSkill', () => {
 
   it('bundles active cancel guidance without the obsolete abandon mapping', () => {
     const content = BUNDLED_SKILL_FILES['operate/managing-runs.md'];
-    expect(content).toContain('archon workflow cancel <run-id>');
-    expect(content).toContain('archon workflow abandon <run-id>');
-    expect(content).toContain('archon workflow respond <run-id>');
+    expect(content).toContain('archon workflow cancel --run <run-id>');
+    expect(content).toContain('archon workflow abandon --run <run-id>');
+    expect(content).toContain('archon workflow answer --ref <ref>');
+    expect(content).not.toContain('archon workflow respond');
     expect(content).not.toContain('there is no `archon workflow cancel` CLI subcommand');
     expect(content).not.toContain('There is no separate `cancel` verb');
     expect(content).not.toContain('cancel via reject');
@@ -191,6 +198,43 @@ describe('skillInstallCommand', () => {
   });
 });
 
+describe('attentionSkillExportCommand', () => {
+  let tempDir: string;
+  let logSpy: ReturnType<typeof spyOn>;
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), 'archon-skill-export-test-'));
+    logSpy = spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  afterEach(async () => {
+    await removeTempTree(tempDir);
+    logSpy.mockRestore();
+  });
+
+  /** Every file under `dir`, by its path relative to it. */
+  function readTree(dir: string): Record<string, string> {
+    const paths = new Bun.Glob('**/*').scanSync({ cwd: dir, onlyFiles: true, dot: true });
+    return Object.fromEntries(
+      [...paths].map(path => [path.replaceAll('\\', '/'), readFileSync(join(dir, path), 'utf8')])
+    );
+  }
+
+  it('writes exactly the skill files core builds, into a directory it creates', async () => {
+    const out = join(tempDir, 'missing', 'out');
+    expect(await attentionSkillExportCommand(out)).toBe(0);
+    expect(readTree(out)).toEqual(attentionSkillTree());
+  });
+
+  it('replaces the skill folder, so a file it no longer has is gone', async () => {
+    const stale = join(tempDir, 'archon-attention', 'references', 'operations', 'retired.md');
+    mkdirSync(join(stale, '..'), { recursive: true });
+    writeFileSync(stale, 'stale');
+    expect(await attentionSkillExportCommand(tempDir)).toBe(0);
+    expect(readTree(tempDir)).toEqual(attentionSkillTree());
+  });
+});
+
 describe('skill CLI verbs', () => {
   it.each([false, true])(
     'add rejects extra paths without replacing existing skill files (json: %p)',
@@ -232,7 +276,7 @@ describe('skill CLI verbs', () => {
           expect(err).toBe('');
           expect(JSON.parse(out)).toEqual({ ok: false, error: expect.any(String) });
         } else {
-          expect(err.trim()).toBe('Usage: archon skill add [path]');
+          expect(err.trim()).toBe('Usage: archon skill add [path] | export --out <dir>');
           expect(out).toBe('');
         }
         for (const destination of ['.claude', '.agents']) {
@@ -273,7 +317,7 @@ describe('skill CLI verbs', () => {
       ]);
       expect(code).toBe(1);
       expect(err).toContain('Unknown skill subcommand: install');
-      expect(err.split('\n')).toContain('Available: add');
+      expect(err.split('\n')).toContain('Available: add, export');
       expect(out).not.toContain('Adding Archon skill');
       for (const destination of ['.claude', '.agents']) {
         expect(readFileSync(join(root, destination, 'skills/archon-cli/SKILL.md'), 'utf8')).toBe(

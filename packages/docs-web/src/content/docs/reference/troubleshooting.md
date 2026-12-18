@@ -24,20 +24,25 @@ Multiple Codex processes can try to refresh the same native ChatGPT login. One
 process may keep a rejected refresh token after another has saved a working login,
 causing a credential check to report "no usable login".
 
-Archon first reads the native account with `refreshToken: false`. A normal read
-proves that Codex can resolve its native account, not that a server-side token
+The Codex login check runs in `archon doctor` and before a run. A Codex API key,
+or a ChatGPT login Archon delivers, is usable once resolved, with no read. Otherwise Archon first
+reads the native account with `refreshToken: false`. A normal read proves that
+Codex can resolve its native account (`usable`), not that a server-side token
 refresh succeeds. A revoked login may instead fail the turn with typed `auth`.
+When Codex is configured for a model provider that needs no OpenAI login, a read
+that returns no account reports `not_checked` and stops, without refreshing.
 
 A no-account result that requires OpenAI authentication then asks Codex whether it
 stores a login at all (`getAuthStatus`, without the token). When it stores none,
-the check reports Codex as not connected and stops: there is nothing to refresh,
+the check reports Codex as `not_connected` and stops: there is nothing to refresh,
 and the fix is to run `codex login` or connect a credential. When a login is
 stored, Archon tries a forced refresh (`refreshToken: true`). If that still returns
 no account, Archon reads once more in a fresh process without forcing a refresh, so
 it can recover a login another process just saved. All three stages share the
-caller's deadline. Three no-account results for a stored login remain unusable and
-block the run. When the final fresh read returns a
-status, `codex.native_login_rechecked` logs only the resulting credential state.
+caller's deadline. Three no-account results for a stored login remain `unusable` and
+block the run until you run `codex login` again. When the final fresh read returns a
+status, `codex.native_login_rechecked` logs only the resulting credential state,
+without account or token values.
 No stage bypasses authentication or sends a model request. An error, timeout or
 malformed response at any stage makes the check inconclusive: the run starts with a
 `credential_check_inconclusive` warning, as any inconclusive credential check does.
@@ -65,7 +70,7 @@ repeat the original `archon workflow run` command after fixing the login.
 
 Each Claude request and credential check logs `provider.plugin.log` through `provider.claude` with a `credentialInput` field and the env key names in `credentialKeys`, never their values. The field says what Archon handed Claude Code, not which account Claude Code then chose:
 
-- `delivered`: a per-user credential the user connected in Archon replaced every install-wide Claude credential.
+- `delivered`: the stored `anthropic` credential the project or install chose replaced every install-wide Claude credential. The run's `run_credential_sources` event names which one.
 - `forwarded`: Archon passed install-wide credentials, an auth header or a cloud-backend selector (the names in `credentialKeys`); Claude Code picks among them and its own settings.
 - `none`: Archon passed no Claude credential, so Claude Code's own login (`claude /login`), its settings, or a container image's environment decide.
 
@@ -80,19 +85,13 @@ longer select a provider. Set `assistant:` in repository configuration to choose
 
 Projects registered by older versions retain their stored provider. Upgrades cannot
 distinguish an explicit choice from a registration-time snapshot, so they preserve
-all stored values. To let one of these projects follow configuration, find its ID
-and clear only that project's choice in your SQLite or PostgreSQL database:
+all stored values, and a stored provider outranks configuration. No command clears a
+stored provider yet, so such a project keeps it.
 
-```sql
-SELECT id, name, ai_assistant_type FROM remote_agent_codebases;
-UPDATE remote_agent_codebases
-SET ai_assistant_type = NULL
-WHERE id = '<project-id>';
-```
-
-This affects new conversations. Existing conversations retain the provider recorded
-when they were created. Older Archon binaries can still open the database, but resolve
-a project's `NULL` choice to Claude instead of the configured default on downgrade.
+A project's provider applies to new conversations. Existing conversations retain the
+provider recorded when they were created. Older Archon binaries can still open the
+database, but resolve a project with no stored provider to Claude instead of the
+configured default on downgrade.
 
 ## Bot Not Responding
 
@@ -427,7 +426,7 @@ See the [AI Assistants → Binary path configuration](/getting-started/ai-assist
 **Fix:** Raise the timeout:
 
 ```bash
-ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000 archon workflow run ...
+ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000 archon workflow run --workflow <name> --project <project> ...
 ```
 
 > Running `archon` from inside a Claude Code session (or another coding agent) is a supported, normal way to drive Archon — it no longer emits a warning.
@@ -441,17 +440,19 @@ ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000 archon workflow run ...
 - `Cannot adopt <path>: path contains a full git checkout, not a worktree.`
 - `Cannot adopt <path>: .git pointer is not a git-worktree reference.`
 
-**Registration refusal:** `Project "<name>" is already registered at <path>` means this is another clone of a registered remote. Two clones of one remote cannot be separate Archon projects. Run from the named registered checkout and use `--branch` or `git worktree add` for parallel checkouts. When the registered path is a linked worktree that has since been removed, an older version registered the project there. Move it with `/update-project "<name>" <primary-checkout-path>` to a checkout that stays, normally the primary checkout: that serves every worktree of the repository. Moving it to another worktree repeats the problem once that worktree is removed. For a fresh run from a separate clone, bind it to the existing project instead:
+**Registration refusal:** `Project "<name>" is already registered at <path>` means this is another clone of a registered remote. Two clones of one remote cannot be separate Archon projects. Run from the named registered checkout and use `--branch` or `git worktree add` for parallel checkouts. A run started for the existing project works in its registered checkout or a worktree cut from it, whatever directory you start it from:
 
 ```bash
-archon workflow run archon-investigate --project owner/repo --cwd /other/clone --no-worktree
+archon workflow run --workflow archon-investigate --project owner/repo
 ```
 
-Use `archon project list` to find the registered name or ID. `--no-worktree` executes in the clone; isolated execution uses the registered checkout. See [workflow run](/reference/cli/#workflow-run-name-message). Removing a worktree or changing the branch name does not resolve a registration refusal.
+Use `archon project list` to find the registered name or ID. `--no-worktree` runs in the registered checkout, not in the separate clone. See [workflow run](/reference/cli/#workflow-run). Removing a worktree or changing the branch name does not resolve a registration refusal.
 
 Inspect the run with `archon workflow get <full-run-id>`, or run `archon workflow runs` from the registered checkout. From the separate clone, `workflow runs` falls back to an install-wide list limited to 20 rows by default.
 
-If this checkout replaces a moved or retired checkout, use `/update-project "<name>" <new-absolute-path>` to repair the registration. Keep its existing workspace storage: it contains state, artifacts and logs. For legacy nested GitLab projects, follow the [storage recovery steps below](#legacy-nested-gitlab-storage-recovery) before changing the path.
+If this checkout replaces a moved or retired checkout, move the project to it with `archon project move --project "<name>" --path <new-absolute-path>` (`projectMove` in chat or the API) to repair the registration. Keep its existing workspace storage: it contains state, artifacts and logs. For legacy nested GitLab projects, follow the [storage recovery steps below](#legacy-nested-gitlab-storage-recovery) before changing the path.
+
+**Registered checkout not found:** `Project "<name>" is registered at <path>, which cannot be found` means a project owning one of this checkout's remotes is stored at a path that does not exist. Archon cannot tell a deleted checkout from one on a volume that is not mounted, so the refusal names every way out. If the volume is unmounted, mount it and retry. If the path was a linked worktree an older version registered and this is the same project, move it with `archon project move --project "<name>" --path <primary-checkout-path>` to a checkout that stays, normally the primary checkout: that serves every worktree of the repository. Moving it to another worktree repeats the problem once that worktree is removed. When it is another project that shares one of this checkout's remotes, such as a fork's upstream, remove it with `/remove-project "<name>"` and register again. Both work on the server's database; a CLI install that uses the file store (`store: files`) has neither, so restore a checkout of that project at the registered path instead, which clears the refusal on any store. A path that cannot be read for another reason, such as a permission error, is treated as a live checkout. Archon never repairs the row itself.
 
 **Ownership errors:** Older registrations or manually changed worktrees can still produce the ownership errors above. Inspect `git worktree list` from the registered checkout and the checkout named in the error. Preserve in-progress work and use the registered checkout's worktree. Only remove an obsolete worktree from its owning checkout after confirming it is no longer needed. Archon refuses to adopt worktrees from another clone.
 
@@ -467,7 +468,7 @@ A legacy GitLab project whose registered name has more than two segments (for ex
 
 Restoring the original checkout at its saved path preserves that storage root. Archon refuses automatic repair when it cannot preserve the root.
 
-If you must move the checkout, identify and back up the existing storage root **before** using `/update-project`. Work out the destination root from the new checkout's basename and migrate the existing state, artifacts and logs there as part of the move. Do not overwrite another project's storage at that destination. A path update alone does not move storage: changing the basename can hide the existing state or select a root already used by another project. Keep the original storage until you have verified the recovered project can see its state and history.
+A move (`archon project move`, or `projectMove`) is refused with `storage_would_move` when the new checkout's basename would select another storage root, so a project cannot lose sight of its state that way. To move the checkout, keep its directory name; to change the name, remove the project and register it again, which starts it with new storage.
 
 ## Chat Says the Working Directory No Longer Exists
 
@@ -494,21 +495,16 @@ The engine reads the remote's live HEAD advertisement, so a renamed default is p
 without refreshing local `origin/HEAD`. An unreachable remote or unknown HEAD fails resolution
 with configuration guidance rather than guessing a branch.
 
-Until project settings support editing this value, look up the project in your database:
+Find the project with `archon project list`, then make it follow its remote default:
 
-```sql
-SELECT id, name, default_branch FROM remote_agent_codebases;
+```bash
+archon project set --project <id|name> --clear-base-branch
 ```
 
-To make that project follow its remote default, replace the ID below with the selected ID:
-
-```sql
-UPDATE remote_agent_codebases SET default_branch = NULL WHERE id = '<project-id>';
-```
-
-This leaves other projects unchanged. `worktree.baseBranch` in `.archon/config.yaml` still
-outranks the project choice, and `--base` overrides the base for a single dispatch.
-`--base-branch` is for initial CLI registration, not editing an existing project.
+or pin the branch it should use with `archon project set --project <id|name> --base-branch <name>`
+(see [`project set`](/reference/cli/#project-set)). This leaves other projects unchanged.
+`worktree.baseBranch` in `.archon/config.yaml` still outranks the project choice, and `--base`
+overrides the base for a single dispatch.
 No database migration is needed: older binaries already accept `NULL` as auto-detection,
 although they retain their older cached remote-HEAD behavior.
 
@@ -519,19 +515,18 @@ is not absolute before using that path for Git or removing environments. The err
 names the project and gives a recovery command. Changing the invocation directory
 does not repair the registration.
 
-In Archon chat, supply the project's actual absolute path:
+Move the project to its actual absolute path:
 
-```text
-/register-project "my-project" /absolute/path/to/project
+```bash
+archon project move --project "my-project" --path /absolute/path/to/project
 ```
 
-For a legacy relative path, repair registers the replacement path the way a new
-registration would: a path inside a git repository as a repository at its root, a
-path in no repository only with `--folder`. It preserves the registration's ID,
-settings, and history. Repair refuses a
-path or kind change that would move Archon storage or worktrees, including
-cross-run state and repo-local worktrees configured with `worktree.path`. Use a
-replacement path and kind that keep those locations unchanged.
-Use `/register-project --folder "my-project" /absolute/path/to/project` to keep a
-folder project as a folder even when the path contains a Git repository.
+In chat, ask the assistant to move the project (its `projectMove` tool), or call
+`POST /api/project/move`. The repair decides the replacement the way a new
+registration would, keeping the project's kind: a path inside a git repository as the
+repository at its root, and a path in no repository is refused for a repository
+project. It refuses a path another project already holds, and a path that would move
+Archon storage or worktrees, including cross-run state and repo-local worktrees
+configured with `worktree.path`; nothing is changed. A successful repair preserves the
+registration's ID, settings, and history.
 Archon does not guess a replacement or rewrite legacy rows automatically.

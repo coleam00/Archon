@@ -31,8 +31,7 @@ import {
   type TriggerProvenance,
 } from '@archon/workflows/schemas/trigger-provenance';
 import { addTriggerFile, writeTriggerFile } from '../triggers/add-trigger-file';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { createCliWorkflowHost } from '../utils/workflow-host';
+import { type CliReaders, createCliCommandHost } from '../utils/command-host';
 import { checkReplacedFiles } from './pack-replaced-files';
 import {
   type InstalledJob,
@@ -385,7 +384,7 @@ async function ownedTimerJobs(
     // `trigger check` reports an unreadable job; what it fires cannot be told here.
     if ('unreadable' in job) continue;
     const configPath = timerConfigPath(job.programArguments);
-    // Not a trigger timer: a workflow wake or isolation cleanup job.
+    // Not a trigger timer: another native job of this install (wake, isolation cleanup, home backup).
     if (configPath === undefined) continue;
     fired.add(configPath);
     const file = await readRegisteredTriggerFile(configPath);
@@ -571,9 +570,9 @@ export async function applyPack(
   directories: { triggers: string; out: string },
   schedules: NativeScheduleOptions
 ): Promise<PackApplyPlan> {
-  let host: Promise<WorkflowHost> | undefined;
+  let host: Promise<CliReaders> | undefined;
   const knownRunAsUser = async (config: TriggerConfig) =>
-    assertKnownRunAsUser(await (host ??= createCliWorkflowHost()), config);
+    assertKnownRunAsUser(await (host ??= createCliCommandHost()), config);
   const plan = await planPackApply(
     generated,
     scope,

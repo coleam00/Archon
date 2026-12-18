@@ -27,7 +27,6 @@ import { resolveRepoGitContext } from './cleanup/merge-verdict';
 import { statusDiagnostic } from './cleanup/status-diagnostic';
 import { sweepRemoteTips } from './cleanup/run-lock';
 import { removeEnvironment } from './cleanup/remove-environment';
-import { reapContainerEnvironments, type ContainerCleanupReport } from './cleanup/containers';
 import { sweepScheduledEnvironment, type CleanupReport } from './cleanup/scheduled-sweep';
 import { cleanupIntervalHours, readPositiveIntegerEnv } from './cleanup/cleanup-interval';
 
@@ -40,13 +39,6 @@ export { STALE_THRESHOLD_DAYS, SESSION_RETENTION_DAYS };
 
 // Module-level variable for scheduler
 let cleanupIntervalId: NodeJS.Timeout | null = null;
-
-/** Reap orphaned container environments older than `daysStale`; see reapContainerEnvironments. */
-export function cleanupContainerEnvironments(
-  daysStale = STALE_THRESHOLD_DAYS
-): Promise<ContainerCleanupReport> {
-  return reapContainerEnvironments(daysStale);
-}
 
 /**
  * Called when a platform conversation is closed (e.g., GitHub issue/PR closed)
@@ -198,8 +190,9 @@ export async function runScheduledCleanup(): Promise<CleanupReport> {
     // Loaded here, not at module load: the pass reads the workflow store, which pulls in
     // the whole engine, and is built only when retention is on.
     const { runConfiguredRetention } = await import('./cleanup/run-retention');
-    report.retention = await runConfiguredRetention(async () =>
-      (await import('../workflows/store-adapter')).createWorkflowStore()
+    report.retention = await runConfiguredRetention(
+      async () => (await import('../workflows/store-adapter')).createWorkflowStore(),
+      { apply: true }
     );
   } catch (error) {
     const err = error as Error;

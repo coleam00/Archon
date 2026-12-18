@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const args = process.argv.slice(2);
@@ -30,6 +30,7 @@ if (command === 'metadata') {
                 'checks.state',
                 ...(mode === 'normalized-resolve' ? ['repo.labels.list'] : []),
                 ...(mode === 'access' ? ['pr.view'] : []),
+                ...(mode === 'branch-heads' ? ['checks.commit'] : []),
               ],
         token_env: mode === 'token' || mode === 'access' ? ['TEST_FORGE_TOKEN'] : [],
         ...(mode === 'remedies'
@@ -71,7 +72,41 @@ if (mode === 'environment') {
     selector?: { repo: { host: string; path: string } };
     ref?: { repo: { host: string; path: string }; number: number };
     revision?: string;
+    at?: { kind: string; name?: string };
   };
+  if (mode === 'branch-heads') {
+    // A forge whose branches' heads are the JSON map in the file `--heads` names, read anew
+    // on each call so a test can move a head: `checks.commit` answers for the branch `at`
+    // names, `main` for the default branch, with no checks and nothing required.
+    const heads = JSON.parse(
+      readFileSync(args[args.indexOf('--heads') + 1] ?? '', 'utf8')
+    ) as Record<string, string>;
+    const branch = input.at?.kind === 'branch' ? (input.at.name ?? '') : 'main';
+    const none = {
+      state: 'none',
+      counts: { total: 0, green: 0, red: 0, pending: 0, gated: 0, unknown: 0 },
+    };
+    const value =
+      input.op === 'resolve'
+        ? {
+            kind: 'resolved',
+            forge: 'test',
+            repo: { host: 'forge.example', path: 'a/b' },
+            plugin: { name, version: '1.0.0' },
+          }
+        : {
+            repo: input.repo,
+            branch,
+            revision: heads[branch],
+            units: [],
+            summary: none,
+            required: { units: [], summary: none },
+          };
+    process.stdout.write(
+      JSON.stringify({ operationId: input.operationId, ok: true, result: { op: input.op, value } })
+    );
+    process.exit(0);
+  }
   if (mode === 'checks') {
     // A forge with repository a/b whose pull request N has head `head-N`: `checks.state`
     // answers for the pull request and commit it was asked about.

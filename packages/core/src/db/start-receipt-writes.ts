@@ -9,6 +9,7 @@ import { giveItemPriority } from './item-priorities';
 import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } from './item-waits';
 import { ensureItemInProject } from './items';
 import { dropRetriedRefusal, recordRefusedHandoffStops } from './item-stops';
+import { recordRefusalRunsSeen } from './refused-starts';
 import type { TransactionQuery as Query } from './resource-slots';
 
 /**
@@ -193,6 +194,7 @@ async function insertReceiptBindings(
     );
   }
   for (const evaluated of recorded.evaluatedBindings ?? []) {
+    const refusal = evaluatedRefusal(evaluated, recorded.route);
     await query(
       `INSERT INTO remote_agent_start_receipt_bindings
        (receipt_id,binding_id,binding_revision,host_id,intent,preparation_status,preparation_error,refusal,item_key,event_input_names,start_limit,grants_limit)
@@ -203,7 +205,7 @@ async function insertReceiptBindings(
         evaluated.bindingRevision,
         evaluated.status,
         evaluated.reason,
-        evaluatedRefusal(evaluated),
+        refusal,
         evaluated.itemKey ?? null,
         evaluated.intent === undefined ? null : storableIntent(evaluated.intent)[0],
         recordedInputNames(evaluated.intent),
@@ -212,6 +214,10 @@ async function insertReceiptBindings(
         evaluated.intent?.grants ?? null,
       ]
     );
+    await recordRefusalRunsSeen(query, {
+      receiptId: recorded.receipt.id,
+      bindingId: evaluated.bindingId,
+    });
   }
 }
 
@@ -227,18 +233,23 @@ function recordedInputNames(intent: ResourceStartBindingIntent | undefined): str
 
 /**
  * The stored refusal of an evaluated binding. An unmatched binding was not refused; a
- * rejection is the hand-off's, with the binding's own report when it cannot start, or the
- * source's.
+ * rejection is the hand-off's, with the binding's own report when it cannot start. Any other
+ * was made before a start was recorded, by the source while mapping the event or by the wake's
+ * resolution here (`rejected_by_source`): only the event coming back starts it, so it records
+ * the route its source named for that (`refusalRedelivers`).
  */
 function evaluatedRefusal(
-  evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number]
+  evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number],
+  route: SourceReceiptAcceptance['route']
 ): string | null {
   if (evaluated.status !== 'rejected') return null;
   const { refused } = evaluated;
-  return storedBindingRefusal(
-    refused?.reason ?? 'rejected_by_source',
-    refused?.binding === undefined ? {} : { binding: refused.binding }
-  );
+  if (refused !== undefined)
+    return storedBindingRefusal(
+      refused.reason,
+      refused.binding === undefined ? {} : { binding: refused.binding }
+    );
+  return storedBindingRefusal('rejected_by_source', route === undefined ? {} : { route });
 }
 
 /**
@@ -251,7 +262,7 @@ function evaluatedRefusal(
  * such a receipt starts the stage from the base branch instead. The binding's item
  * key goes to its own `item_key` column, and a start limit and the limit it grants to
  * `start_limit` and `grants_limit`; an older binary admits such a start without counting
- * it. A fire's `startOverrides` go to `start_overrides`, so an older binary runs the start
+ * it. A fire's or a restart's `startOverrides` go to `start_overrides`, so an older binary runs the start
  * on the config it would have chosen; `readStoredIntent` reverses them.
  */
 export function storableIntent(

@@ -22,6 +22,19 @@ import {
   type Harness,
 } from './item-asks.conformance';
 import { completeOnItem, createOnItem, failOnItem } from './item-stops.conformance';
+import { ATTENTION_SEQUENCE_ADVANCE_SQL } from './adapters/attention-sequence-sql';
+
+/**
+ * Tick the watch until `reads` has seen `count` reads. A quiet watch reads only when the
+ * attention sequence moves, so each turn moves it with no write a reader sees, as the host's
+ * observer does.
+ */
+async function ticked(harness: Harness, reads: { mock: { calls: unknown[] } }, count: number) {
+  while (reads.mock.calls.length < count) {
+    await harness.db.query(ATTENTION_SEQUENCE_ADVANCE_SQL[harness.db.dialect]);
+    await Bun.sleep(20);
+  }
+}
 
 export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<Harness>): void {
   test('a quiet attention watch reads the run history once, then only the stops it shows', async () => {
@@ -39,7 +52,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
     );
     try {
       expect(lines.map(line => line.type)).toEqual(['attention', 'ready']);
-      while (reads.mock.calls.length < 4) await Bun.sleep(5);
+      await ticked(harness, reads, 4);
       // The snapshot reads every stop; each quiet tick after it names the one it shows.
       const [snapshot, ...ticks] = reads.mock.calls.map(([scope]) => scope);
       expect(snapshot).toBeUndefined();
@@ -65,6 +78,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
         kind,
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
     // pr-1 depends on work order pr-2, whose only member pr-3 is a work order of pr-4.
@@ -91,7 +105,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
     try {
       // While pr-4 is open the stop on pr-1 waits, and is not shown.
       expect(lines.map(line => line.type)).toEqual(['ready']);
-      while (reads.mock.calls.length < 3) await Bun.sleep(5);
+      await ticked(harness, reads, 3);
       // A quiet tick reads no item, so no link.
       expect(reads.mock.calls.slice(1).map(([scope]) => scope?.items)).toEqual(
         reads.mock.calls.slice(1).map(() => [])
@@ -145,6 +159,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
         kind: 'depends_on',
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       const waiting = await completeOnItem(harness, 'review', 'blocked', 'Blocked.', 'pr-3');
@@ -196,7 +211,12 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
         { name: 'conformance', default_cwd: '/conformance' },
         ''
       );
-      const byCli = { via: 'cli', by: { declared: 'maintainer' }, fromRun: null } as const;
+      const byCli = {
+        via: 'cli',
+        by: { declared: 'maintainer' },
+        byProof: 'declared',
+        fromRun: null,
+      } as const;
       // pr-1 once depended on pr-3, and depends on pr-2, which is done.
       const ended = await harness.store.recordItemLink({
         projectKey,
@@ -205,7 +225,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
         kind: 'depends_on',
         ...byCli,
       });
-      await harness.store.endItemLink({ linkId: ended.link.id, projectKey, ...byCli });
+      await harness.store.withdrawItemLink({ linkId: ended.link.id, projectKey, ...byCli });
       await harness.store.recordItemLink({
         projectKey,
         fromKey: 'pr-1',
@@ -255,6 +275,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
             kind,
             via: 'cli',
             by: { declared: 'maintainer' },
+            byProof: 'declared',
             fromRun: null,
           })
         ).link;
@@ -275,11 +296,12 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
       expect(await affected(f)).toEqual([c, d, e, f].sort());
       // An ended link reaches nothing: g once depended on b.
       const ended = await link('g', 'b', 'depends_on');
-      await harness.store.endItemLink({
+      await harness.store.withdrawItemLink({
         linkId: ended.id,
         projectKey,
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       expect(await affected(b)).toEqual([a, b].sort());

@@ -3,10 +3,13 @@
  * completed run takes from it. The load-time contract, the completion write and dry-run
  * read the declaration through this one module, so they cannot disagree on its forms.
  */
+import type { RunEndedFacts } from './deps';
 import { observesItem } from './schemas/item-role';
 import type { DagNode, IncludeDirective, NodeOutput, RunCompletedOutcome } from './schemas';
-import type { WorkflowDefinition } from './schemas/workflow';
-import { outputRefText, resolveNodeOutputField } from './output-ref';
+import type { ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';
+import type { WorkflowRun } from './schemas/workflow-run';
+import { readSubrunMetadata } from './schemas/run-metadata';
+import { outputRefText, resolveNodeOutputField, type JsonValue } from './output-ref';
 import { workflowRunOutcomeSchema } from './schemas/run-status';
 
 /** The two forms an outcome property may take: a boolean, or a string with an `enum`. */
@@ -83,6 +86,44 @@ export function outcomeFromValue(
     : { invalid: `is not one of ${form.values.map(v => `'${v}'`).join(', ')}` };
 }
 
+/**
+ * The outcome a completed run recorded (`completed_outcome`), read back in its declared form,
+ * or undefined when the value is not one of that form.
+ */
+export function recordedOutcome(form: OutcomeForm, value: string): RunCompletedOutcome | undefined {
+  if (form.kind === 'enum')
+    return form.values.includes(value) ? { kind: 'enum', value } : undefined;
+  const read = workflowRunOutcomeSchema.safeParse(value);
+  return read.success ? { kind: 'boolean', value: read.data } : undefined;
+}
+
+/**
+ * The ended run as a run-ended binding reads it: its result, inputs and declarations. The
+ * completing write reads its end through this, and so does a retry of an incomplete hand-off.
+ */
+export function runEndedFacts(
+  workflow: ResolvedWorkflow,
+  workflowRun: WorkflowRun,
+  outcome: RunCompletedOutcome,
+  result: JsonValue | undefined
+): RunEndedFacts {
+  const declared = declaredOutcome(workflow);
+  // Unreachable: a run completes with an outcome only when its workflow declares one.
+  if (declared === undefined) throw new Error(`Workflow '${workflow.name}' declares no outcome`);
+  return {
+    run: workflowRun,
+    declaredInputs: [
+      ...Object.keys(workflow.inputs ?? {}),
+      ...Object.keys(workflow.pack?.settings ?? {}),
+    ],
+    outcomeForm: declared.form,
+    outcome,
+    result,
+    // The run's `$INPUTS`, as `resolveRunInputs` reads them.
+    inputs: readSubrunMetadata(workflowRun.metadata).inputs ?? {},
+  };
+}
+
 export type CompletedOutcomeReading =
   | { readonly kind: 'none' }
   | { readonly kind: 'outcome'; readonly outcome: RunCompletedOutcome }
@@ -133,7 +174,7 @@ export function readCompletedOutcome(
  *   end on the item, even when the run leaves an ask or a wait. A start the ending causes
  *   does not keep the end from being written: a start of an observing workflow (a check
  *   after a merge) leaves it holding, and a step started on the item opens it, as a run
- *   after `archon workflow end` does.
+ *   after `archon item end` does.
  * - `moves`: the ending left an ask or a wait.
  * - `stops`: anything else, a run that completed with no outcome included, whatever the
  *   outcome is called. The completing write records the stop. A stage the ending starts on

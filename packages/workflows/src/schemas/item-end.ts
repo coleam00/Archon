@@ -11,6 +11,7 @@
 import { z } from 'zod';
 import { itemActFields } from './item-act';
 import { workflowRunStatusSchema } from './run-status';
+import { withdrawCommand } from '../trigger-commands';
 
 export const itemEndSchema = z.object({
   kind: z.literal('ended'),
@@ -49,7 +50,7 @@ function blockerText(key: string, blocker: ItemEndBlocker): string {
     case 'run':
       return `Run ${blocker.runId} on item ${key} is ${blocker.status}; let it end, or cancel or abandon it first.`;
     case 'queued_start':
-      return `Start ${blocker.requestId} on item ${key} is queued; \`archon trigger withdraw ${blocker.requestId}\` withdraws it.`;
+      return `Start ${blocker.requestId} on item ${key} is queued; \`${withdrawCommand(blocker.requestId)}\` withdraws it.`;
     case 'open_ask':
       return `Ask ${blocker.ref} on item ${key} is open; answer or withdraw it in \`archon workflow attention\`.`;
     case 'open_wait':
@@ -65,24 +66,5 @@ export class ItemEndRefusedError extends Error {
   ) {
     super(`${blockerText(key, blocker)} An item is ended only while nothing on it is active.`);
     this.name = 'ItemEndRefusedError';
-  }
-}
-
-/** No item has the key in the project; ending never creates one. */
-export class ItemEndNotFoundError extends Error {
-  constructor(
-    readonly projectKey: string,
-    readonly key: string
-  ) {
-    super(`Project ${projectKey} has no item '${key}'.`);
-    this.name = 'ItemEndNotFoundError';
-  }
-}
-
-/** Nobody said who ends the item; an end records who said it. */
-export class ItemEndUnattributedError extends Error {
-  constructor() {
-    super('Say who ends the item: pass --as <name> on the CLI, or `as` in an operator request.');
-    this.name = 'ItemEndUnattributedError';
   }
 }

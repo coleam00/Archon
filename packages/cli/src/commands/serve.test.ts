@@ -43,56 +43,7 @@ mock.module('@archon/paths', () => ({
 }));
 
 import { trackTempRoots, removeTempTree } from '@archon/paths/test-utils';
-import { serveCommand, parseChecksum, parseEmbeddedChecksum, downloadWebDist } from './serve';
-
-describe('parseChecksum', () => {
-  const validHash = 'a'.repeat(64);
-
-  it('should extract hash for matching filename', () => {
-    const checksums = [
-      `${'b'.repeat(64)}  archon-linux-x64`,
-      `${validHash}  archon-web.tar.gz`,
-      `${'c'.repeat(64)}  archon-darwin-arm64`,
-    ].join('\n');
-
-    expect(parseChecksum(checksums, 'archon-web.tar.gz')).toBe(validHash);
-  });
-
-  it('should handle single-space separator', () => {
-    const checksums = `${validHash} archon-web.tar.gz\n`;
-    expect(parseChecksum(checksums, 'archon-web.tar.gz')).toBe(validHash);
-  });
-
-  it('should throw for missing filename', () => {
-    const checksums = `${validHash}  archon-linux-x64\n`;
-    expect(() => parseChecksum(checksums, 'archon-web.tar.gz')).toThrow(
-      'Checksum not found for archon-web.tar.gz'
-    );
-  });
-
-  it('should throw for empty checksums text', () => {
-    expect(() => parseChecksum('', 'archon-web.tar.gz')).toThrow('Checksum not found');
-  });
-
-  it('should skip blank lines', () => {
-    const checksums = `\n${validHash}  archon-web.tar.gz\n\n`;
-    expect(parseChecksum(checksums, 'archon-web.tar.gz')).toBe(validHash);
-  });
-
-  it('should throw for malformed hash (not 64 hex chars)', () => {
-    const checksums = 'short_hash  archon-web.tar.gz\n';
-    expect(() => parseChecksum(checksums, 'archon-web.tar.gz')).toThrow(
-      'Malformed checksum entry for archon-web.tar.gz'
-    );
-  });
-
-  it('should throw for uppercase hex hash', () => {
-    const checksums = `${'A'.repeat(64)}  archon-web.tar.gz\n`;
-    expect(() => parseChecksum(checksums, 'archon-web.tar.gz')).toThrow(
-      'Malformed checksum entry for archon-web.tar.gz'
-    );
-  });
-});
+import { serveCommand, parseEmbeddedChecksum, downloadWebDist } from './serve';
 
 describe('parseEmbeddedChecksum', () => {
   const validHash = 'b'.repeat(64);

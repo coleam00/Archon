@@ -86,23 +86,16 @@ export async function releaseAdmittedScratch(
 
 /**
  * Release the body invocations of the iteration a resumed loop_group paused in, once the
- * group moves past it without walking it again: the terminal gate the resume answered
- * (`answeredGateId`, which its approval may already have recorded complete), the terminal
- * wait it settled, and anything else that iteration left unfinished. The group's own
+ * group moves past it without walking it again: the terminal wait it settled, and
+ * anything else that iteration left unfinished. The group's own
  * invocation is not among them; it is still running.
  */
 export async function releasePausedIterationScratch(
   ctx: RunLayersContext,
   node: LoopGroupNode,
-  iteration: number,
-  answeredGateId: string | undefined
+  iteration: number
 ): Promise<void> {
-  const ids = unfinishedBodyInvocations(ctx, node.id, iteration);
-  await releaseInvocations(
-    ctx,
-    node,
-    answeredGateId === undefined ? ids : [answeredGateId, ...ids]
-  );
+  await releaseInvocations(ctx, node, unfinishedBodyInvocations(ctx, node.id, iteration));
 }
 
 /** Release a node's invocation scratch outside dispatch, as a failed admission settles it. */

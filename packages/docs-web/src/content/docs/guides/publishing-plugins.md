@@ -54,7 +54,7 @@ groups:
 
 A stage is named by its workflow's `name:`, as bindings name it. `blurb` (one line, at most 160 characters) and `kind` (a lowercase slug such as `intake` or `check`) are optional; Archon gives `kind` no meaning and serves it for a console to choose a colour by. Once a document declares groups, every stage work flows through belongs to exactly one. `archon validate workflows` fails on a group that names a workflow work does not flow through, a stage in two groups, and a stage in flow that no group holds, judging the flow by the bindings the pack declares; a frontmatter key Archon does not read is a warning. [`archon pack graph`](/reference/cli/#pack-graph) makes the same checks against the bindings an install has, lists each problem and drops only the stale entry. Two more frontmatter keys are optional: `words`, a map from a name a console looks a word up by (such as `round` or `workOrder`) to the pack's own word for it, served as written, and `exit`, the stage items leave the pack's flow by, which must be a stage work flows through (validate fails, and the graph drops it and lists the problem, otherwise). The engine gives the rest of the document no meaning.
 
-To try the pack before you publish or install it, pass its folder as the source: `archon validate workflows --workflow-source <plugin root>`, `archon workflow run <workflow> --workflow-source <plugin root>` or `archon pack graph <name> --workflow-source <plugin root>`. Archon reads it as the project pack `<name>`; see [A pack folder as the source](/reference/cli/#a-pack-folder-as-the-source).
+To try the pack before you publish or install it, pass its folder as the source: `archon validate workflows --workflow-source <plugin root>`, `archon workflow try --workflow <workflow> --project <project> --source <plugin root>` or `archon pack graph <name> --workflow-source <plugin root>`. Archon reads it as the project pack `<name>`; see [A pack folder as the source](/reference/cli/#a-pack-folder-as-the-source).
 
 ## Tags and executable release assets
 
@@ -229,10 +229,8 @@ configured; upgrading needs no manual plugin installation.
 
 The plugin declares `attentionNotices` and `stallNotices`. A route's `destination` is a channel id the bot
 has joined, or `channel:thread_ts` to post inside an existing thread. Each pause notice offers
-the gate's decisions or the wait's form as controls: a button per decision or option, a
-menu and Submit for a multi-select, and an answer modal for a message wait or a reply to an
-interactive loop, which needs Interactivity enabled in the Slack app. A wait without a
-`pauseId` offers Resume. A forbidden action is shown only to the member who clicked; a
+the wait's form as controls: a button per option, a menu and Submit for a multi-select, and
+an answer modal for a message wait, which needs Interactivity enabled in the Slack app. A forbidden action is shown only to the member who clicked; a
 refused one, such as an answer to a pause that is no longer open, is posted in the
 notice's thread. The run's follow-up posts in that thread and, unless the plugin restarted
 since the notice, closes its controls.
@@ -334,12 +332,11 @@ process. There is no webhook ingress for chat plugins.
 
 A plugin that declares the `attentionNotices` capability receives `chat/attention_notice`
 for each configured route on its platform. The request carries the route's `destination`
-unchanged and a typed notice: a `gate` with its decisions, an `attention` wait with its form,
+unchanged and a typed notice: an `attention` wait with its form,
 its options (each with an optional `does`) and an optional recommendation, or a `terminal` follow-up for a run the route was told about. Return
 `{conversationId}` when the plugin can thread the follow-up there; the terminal request then
 carries it back. Answer an `attention` notice with the `answer` run action, naming the notice's
-`nodeId` and `pauseId` and the chosen option ids. A wait without a `pauseId` paused before
-answers existed; continue it with the `resume` run action. The host refuses an answer to an
+`ref` and the chosen option ids. The host refuses an answer to an
 occurrence that is no longer open, so a stale button reports the run's current state instead
 of answering a later pause.
 
@@ -351,7 +348,9 @@ A run action that records an answer or a decision reports whether the run contin
 (`resumed`). When it did not because the resume was refused, the result carries
 `refusal: {kind, message}`; show `message` to the operator. The set of `kind` values is open,
 so treat a kind the plugin does not know like any other refusal. `waitingForCapacity: true`
-means the run kept its place and continues once its resource frees.
+means the run kept its place and continues once its resource frees. A `resume` action runs the
+same resume as `archon workflow resume`: a resume it refuses, for any reason, answers `refused`
+with the refusal's `message`.
 
 Crashes and retryable start failures restart with backoff from one to thirty seconds.
 A non-retryable start failure requires a server restart after correcting the configuration.

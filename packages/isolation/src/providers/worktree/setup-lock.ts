@@ -12,7 +12,7 @@ import {
   GitFailure,
   addSafeDirectory,
   getGitCheckoutIdentity,
-  hasIndexHidingChanges,
+  readIndexHiding,
   readWorktreeLock,
   readWorktreeRegistration,
   toRepoPath,
@@ -422,9 +422,8 @@ export async function findUnsafeContent(
   if (stdout.split('\0').some(isUnsafeStatusEntry)) return CHANGES_REASON;
   // Parent status omits ignored/uninitialized submodule contents and index-hidden edits.
   // Preserve these checkouts rather than double-force past Git's remaining safeguards.
-  return (await hasIndexHidingChanges(toWorktreePath(worktreePath)))
-    ? INDEX_HIDDEN_CHANGES_REASON
-    : null;
+  const hiding = await readIndexHiding(toWorktreePath(worktreePath));
+  return hiding.submodule || hiding.flaggedFile ? INDEX_HIDDEN_CHANGES_REASON : null;
 }
 
 const CHANGES_REASON =

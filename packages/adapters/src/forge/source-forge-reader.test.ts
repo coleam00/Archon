@@ -29,6 +29,30 @@ test('a pull request’s checks are read for the pull request and commit asked a
   expect(checks.revision).toBe('waited-commit');
 });
 
+test("a branch's checks are read at that branch's head as it is at each read", async () => {
+  const root = mkdtempSync(join(tmpdir(), 'source-forge-reader-'));
+  roots.push(root);
+  const plugin = join(import.meta.dir, '../../../forge/src/fixtures/test-plugin.ts');
+  const heads = join(root, 'heads.json');
+  writeFileSync(
+    join(root, 'config.yaml'),
+    `forge:\n  scanPath: false\n  plugins:\n    - plugin: test\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}, "--mode", "branch-heads", "--heads", ${JSON.stringify(heads)}]\n`
+  );
+  const reader = hostSourceForgeReader({ HOME: root, ARCHON_HOME: root, PATH: '' });
+  const read = async () => {
+    const { branch, revision } = await reader.branchChecks({
+      remote: 'https://forge.example/a/b.git',
+      branch: 'dev',
+    });
+    return { branch, revision };
+  };
+  // `dev` is not the default branch: a read of the default branch would answer `main`.
+  writeFileSync(heads, JSON.stringify({ main: 'main-head', dev: 'dev-head-1' }));
+  expect(await read()).toEqual({ branch: 'dev', revision: 'dev-head-1' });
+  writeFileSync(heads, JSON.stringify({ main: 'main-head', dev: 'dev-head-2' }));
+  expect(await read()).toEqual({ branch: 'dev', revision: 'dev-head-2' });
+});
+
 test('a forge plugin older than the opened-issue read names the operation and how to update it', async () => {
   const root = mkdtempSync(join(tmpdir(), 'source-forge-reader-'));
   roots.push(root);

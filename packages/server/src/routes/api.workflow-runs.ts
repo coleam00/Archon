@@ -8,11 +8,10 @@ import * as workflowEventDb from '@archon/core/db/workflow-events';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
-import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
-import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
@@ -21,6 +20,7 @@ import {
   buildRunNodeStates,
   getTerminalRecord,
 } from '@archon/workflows/terminal-record';
+import type { RouteStores } from '../services/route-stores';
 import { resolveWebUserId } from './api-request-auth';
 import { registerRunRecordsRoute } from './api.run-records';
 import {
@@ -137,7 +137,10 @@ async function runKnownPaths(
   return paths;
 }
 
-export function registerDashboardRunsRoute(app: OpenAPIHono): void {
+export function registerDashboardRunsRoute(
+  app: OpenAPIHono,
+  { store }: Pick<RouteStores, 'store'>
+): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
   // GET /api/dashboard/runs - Enriched workflow runs for Command Center
@@ -157,7 +160,6 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
         limit,
         offset,
       });
-      const store = createWorkflowStore();
       const progress = await readDashboardRunProgress(result.runs);
       return c.json({
         ...result,
@@ -168,7 +170,10 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
               await observeRunOwner(store, run),
               progress.get(run.id) ?? null
             ),
-            start_origin: run.start_origin,
+            start_origin:
+              run.start_origin === null
+                ? null
+                : { ...run.start_origin, text: startOriginText(run.start_origin) },
           }))
         ),
       });
@@ -190,7 +195,10 @@ async function readContinuedFromRunId(run: WorkflowRun): Promise<string | null> 
   return predecessor?.codebase_id === run.codebase_id ? predecessor.id : null;
 }
 
-export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
+export function registerWorkflowRunReadRoutes(
+  app: OpenAPIHono,
+  { store, records }: Pick<RouteStores, 'store' | 'records'>
+): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
   // GET /api/workflows/runs - List workflow runs
@@ -207,7 +215,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       // Open-work inbox (#2747): failed runs with no adopter/successor or holding item end.
       // Mutually exclusive with the other filters by contract; the inbox wins when combined.
       if (open === 'true') {
-        const openRuns = await readOpenWorkRuns(createWorkflowStore(), { codebaseId, limit });
+        const openRuns = await readOpenWorkRuns(store, { codebaseId, limit });
         return c.json({ runs: openRuns.map(toApiWorkflowRun) });
       }
 
@@ -280,11 +288,10 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
 
       const terminalRecord = getTerminalRecord(run.status, events);
       const loopRounds = buildLoopRounds(run, events);
-      const store = createWorkflowStore();
       const adoptingRuns = await workflowDb.findAdoptingRuns(runId);
       // The page shows the item's questions and waits, not its spend.
       const currentItem = await readWindowItemOfRun(
-        attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation),
+        attentionQueueSource(store, records.isolation),
         run.id
       );
       const adoptedBy = adoptingRuns
@@ -311,9 +318,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
               ? null
               : {
                   questions: currentItem.questions.flatMap(question =>
-                    question.kind === 'attention' || question.kind === 'awaiting_response'
-                      ? [{ message: question.message }]
-                      : []
+                    question.kind === 'ask' ? [{ message: question.message }] : []
                   ),
                   waits: currentItem.waits.map(wait => ({
                     event: wait.event,
@@ -355,7 +360,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const run = await workflowDb.getWorkflowRun(runId);
       if (!run) return apiError(c, 404, 'Workflow run not found');
       // Read through the engine's store seam, not the DB module.
-      const events = await createWorkflowStore().listProviderEvents(
+      const events = await store.listProviderEvents(
         runId,
         step !== undefined && attemptId !== undefined && afterSeq !== undefined
           ? { stepName: step, after: { attemptId, seq: afterSeq } }

@@ -53,7 +53,7 @@ describe('durable workflow waits', () => {
     });
     const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
     expect(query).toContain("SET status = 'paused'");
-    expect(query).toContain("jsonb_set(metadata - 'approval', '{wait}'");
+    expect(query).toContain("jsonb_set(jsonb_set(metadata, '{wait}'");
     expect(JSON.parse(params[1] as string)).toEqual(wait);
     expect(mockQuery.mock.calls[1]?.[0]).toContain('INSERT INTO remote_agent_workflow_events');
   });
@@ -112,7 +112,7 @@ describe('durable workflow waits', () => {
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
-  test('lists due paused waits, quota-failed continuations and answered gates', async () => {
+  test('lists due paused waits, quota-failed continuations and answered attention waits', async () => {
     mockQuery.mockResolvedValueOnce(createQueryResult([mockWorkflowRun]));
     const result = await listDueWorkflowContinuations(new Date('2026-08-25T10:00:00.000Z'), 25);
     expect(result).toHaveLength(1);
@@ -121,9 +121,8 @@ describe('durable workflow waits', () => {
     expect(query).toContain("status = 'failed'");
     expect(query).toContain("IN ('time', 'event', 'quota')");
     expect(query).toContain("metadata->>'continuation_retry_at' IS NULL");
-    expect(query).toContain("metadata->'approval'->>'resolved' IN ('approved', 'rejected')");
-    expect(query).toContain("NOT IN ('child_workflow', 'fan_out', 'writeback')");
-    expect(query.match(/COALESCE\(metadata->>'isolation', ''\) <> 'container'/g)).toHaveLength(3);
+    expect(query).not.toContain("metadata->'approval'");
+    expect(query.match(/COALESCE\(metadata->>'isolation', ''\) <> 'container'/g)).toHaveLength(2);
     expect(query).toContain("ORDER BY CASE WHEN COALESCE(metadata->>'continuation_retry_at'");
     expect(params).toEqual(['2026-08-25T10:00:00.000Z', 25, 0]);
   });

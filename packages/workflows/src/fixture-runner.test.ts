@@ -623,7 +623,7 @@ describe('runFixtures', () => {
 
   it.each([
     {
-      name: 'a parallel interactive deadline under expect: cancelled',
+      name: 'a parallel loop deadline under expect: cancelled',
       workflowYaml: [
         'name: test-wf',
         'description: test',
@@ -638,8 +638,6 @@ describe('runFixtures', () => {
           '          timeout: 250',
           '          loop:',
           '            prompt: review',
-          '            interactive: true',
-          '            gate_message: Review required',
           '            max_iterations: 1',
           '            until_bash: "trap \'exit 0\' TERM; while :; do :; done"',
         ]),

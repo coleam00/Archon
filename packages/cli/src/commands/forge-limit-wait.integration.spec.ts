@@ -17,7 +17,6 @@ import { expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
 import { trackTempRoots } from '@archon/paths/test-utils';
 
 const track = trackTempRoots();
@@ -92,10 +91,6 @@ ${node.replaceAll('ROOT', root)}`
     ARCHON_TEST_AGENT_SHELL: 'agent-shell-command',
     ARCHON_TEST_AGENT_COMMAND: agentCommand?.replaceAll('ROOT', root) ?? '',
     CLAUDE_BIN_PATH: claude,
-    // The fixture plugin serves every call; no real GitHub credential reaches the CLI.
-    ...Object.fromEntries(
-      [...GITHUB_APP_CREDENTIAL_KEYS, ...GITHUB_PAT_KEYS].map(key => [key, ''])
-    ),
   };
   const run = async (argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> => {
     const child = Bun.spawn([process.execPath, agentCommand ? agentShellCli : cli, ...argv], {
@@ -113,7 +108,9 @@ ${node.replaceAll('ROOT', root)}`
     return { code, stdout, stderr };
   };
 
-  const started = await run(['workflow', 'run', 'limited', '--folder']);
+  const added = await run(['project', 'add', '--path', project, '--folder', '--name', 'project']);
+  expect(added.code, added.stdout + added.stderr).toBe(0);
+  const started = await run(['workflow', 'run', '--workflow', 'limited', '--project', 'project']);
   expect(started.code, started.stdout + started.stderr).toBe(0);
   const runs = await run(['workflow', 'runs', '--json']);
   expect(runs.code, runs.stderr).toBe(0);

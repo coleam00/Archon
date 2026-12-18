@@ -83,6 +83,19 @@ export interface UnreadTriggerFile {
   };
 }
 
+/**
+ * Whether a trigger file that does not read may bind what the end of a run of `workflowName`
+ * hands on: a start from its end, or from the asks it leaves, which may need the checkout the
+ * run ends on. It names that workflow loosely, or no `on` workflow a reader can tell. A file
+ * that names another workflow is about that one's end, and its own end records it; a
+ * run-failed file is about a failure, which attention lists as it is.
+ */
+export function mayBindEnd(file: UnreadTriggerFile, workflowName: string): boolean {
+  const on = file.loose.on;
+  if (on?.kind === 'runFailed') return false;
+  return on?.workflowName === undefined || on.workflowName === workflowName;
+}
+
 /** One file of the directory as read: its config and `on` binding, or why it does not read. */
 type TriggerFileRead = { file: string; value: unknown } & (
   | { config: TriggerConfig; binding: OnBinding | undefined }

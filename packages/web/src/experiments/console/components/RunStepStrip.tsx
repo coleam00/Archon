@@ -35,7 +35,7 @@ const NAME_CLASS: Record<RunStep['state'], string> = {
   skipped: 'font-medium text-text-tertiary line-through',
 };
 
-/** A running step the run is not working: it waits at a gate, or the run went quiet. */
+/** A running step the run is not working: it waits at a pause, or the run went quiet. */
 function isHeld(step: RunStep, run: StripRun): boolean {
   return step.state === 'running' && (run.paused || run.quiet);
 }

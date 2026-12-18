@@ -4,7 +4,8 @@
  */
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { eventWaitRef } from '@archon/workflows/attention-queue';
+import type { CliReaders } from '../utils/command-host';
 import { observeRunOwners } from '@archon/workflows/owner-observation';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type {
@@ -15,7 +16,7 @@ import { runAttention } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine } from '../utils/stdout';
 import { buildNodeSummaries, fetchVerboseEvents } from './workflow-node-summaries';
 import { printStatusRun } from './workflow-inspect';
-import type { readHeldStarts } from './workflow-held-starts';
+import type { readHeldStarts } from '@archon/core/workflows/live-runs';
 import { getLog, inheritedWorkflowCodebase } from './workflow-shared';
 
 import { latestWorkflowNotices } from '@archon/workflows/workflow-notice';
@@ -23,7 +24,7 @@ import { latestWorkflowNotices } from '@archon/workflows/workflow-notice';
 type HeldStarts = Awaited<ReturnType<typeof readHeldStarts>>;
 
 export async function resolveStatusCodebase(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   all: boolean | undefined
 ) {
@@ -47,7 +48,7 @@ export async function resolveStatusCodebase(
  * never read as gone, and must not fail the listing.
  */
 export async function statusOwners(
-  host: WorkflowHost,
+  host: CliReaders,
   runs: readonly DashboardWorkflowRun[]
 ): Promise<Map<string, RunOwnerObservation | null>> {
   const observe = async (run: WorkflowRun): Promise<RunOwnerObservation | null> => {
@@ -71,7 +72,7 @@ export function lostOnly(
 }
 
 async function verboseStatusRuns(
-  host: WorkflowHost,
+  host: CliReaders,
   runs: DashboardWorkflowRun[],
   rawEvents = false
 ) {
@@ -84,14 +85,19 @@ async function verboseStatusRuns(
   return runs.map((run, i) => {
     const runEvents = fetchedPerRun[i]?.events ?? [];
     return rawEvents
-      ? { ...run, attention: runAttention(run), events: runEvents }
-      : { ...run, attention: runAttention(run), nodes: buildNodeSummaries(runEvents) };
+      ? { ...run, ...waitFields(run), events: runEvents }
+      : { ...run, ...waitFields(run), nodes: buildNodeSummaries(runEvents) };
   });
+}
+
+/** What a run waits for: its attention, and the ref of the event wait it is paused at. */
+function waitFields(run: DashboardWorkflowRun) {
+  return { attention: runAttention(run), event_wait_ref: eventWaitRef(run) ?? null };
 }
 
 /** The JSON view: each run with its notice and owner, and what the listing was asked for. */
 export async function writeStatusJson(
-  host: WorkflowHost,
+  host: CliReaders,
   runs: DashboardWorkflowRun[],
   owners: ReadonlyMap<string, RunOwnerObservation | null>,
   notices: Awaited<ReturnType<typeof latestWorkflowNotices>>,
@@ -110,7 +116,7 @@ export async function writeStatusJson(
     await writeJsonLine({
       runs: runs.map(run => ({
         ...run,
-        attention: runAttention(run),
+        ...waitFields(run),
         notice: notices.get(run.id) ?? null,
         owner: owners.get(run.id) ?? null,
       })),
@@ -131,7 +137,7 @@ export async function writeStatusJson(
 
 /** The text view: each run with its notice and owner, headed by what the listing was asked for. */
 export async function printStatusText(
-  host: WorkflowHost,
+  host: CliReaders,
   runs: DashboardWorkflowRun[],
   owners: ReadonlyMap<string, RunOwnerObservation | null>,
   notices: Awaited<ReturnType<typeof latestWorkflowNotices>>,

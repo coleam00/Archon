@@ -1081,8 +1081,9 @@ description: pauses for approval
 mutates_checkout: false
 nodes:
   - id: wait
-    approval:
-      message: Wait
+    wait:
+      attention: Wait
+      form: approval
 `
           : fanChildCond.replaceAll('fan-child-cond', 'status-child')
       );

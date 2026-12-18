@@ -11,7 +11,6 @@ import { agentNodeSchema } from './agent-node';
 import { execNodeSchema } from './exec-node';
 import { loopNodeSchema } from './loop-node';
 import { loopGroupNodeSchema } from './dag-node';
-import { gateNodeSchema } from './gate-node';
 import { haltNodeSchema } from './halt-node';
 import { waitNodeSchema } from './wait-node';
 import { workflowNodeSchema } from './workflow-node';
@@ -93,7 +92,8 @@ export const nodeDescriptorSchema = z.discriminatedUnion('kind', [
     .pick({ id: true, kind: true })
     .extend({ ...composedField, command: z.string().optional() }),
   loopGroupNodeSchema.pick({ id: true, kind: true }).extend(composedField),
-  gateNodeSchema.pick({ id: true, kind: true }).extend(composedField),
+  // An approval gate an older version ran; its records stay readable.
+  z.object({ id: z.string(), kind: z.literal('gate') }).extend(composedField),
   haltNodeSchema.pick({ id: true, kind: true }).extend(composedField),
   waitNodeSchema.pick({ id: true, kind: true }).extend(composedField),
   workflowNodeSchema
@@ -132,8 +132,22 @@ export const nodeInvocationSchema = z.object({
 });
 export type NodeInvocation = z.infer<typeof nodeInvocationSchema>;
 
+/**
+ * The credential a node's provider spent for its vendor at this start or resume: a stored
+ * credential by name, or the provider's own login (`native`). Never a value. A usage limit is
+ * recorded against it, so a switch of the default can release the limit
+ * (`provider-usage-limits.ts`).
+ */
+export const nodeCredentialSchema = z.discriminatedUnion('source', [
+  z.object({ vendor: z.string(), source: z.literal('archon'), name: z.string() }),
+  z.object({ vendor: z.string(), source: z.literal('native') }),
+]);
+export type NodeCredential = z.infer<typeof nodeCredentialSchema>;
+
 export const executionBindingSchema = z.object({
   provider: z.string().optional(),
+  /** Absent when the provider names no vendor, and on records written before it existed. */
+  credential: nodeCredentialSchema.optional(),
   model: z
     .object({
       requested: z.string().optional(),
@@ -193,6 +207,8 @@ export const executionLifecycleSchema = z.discriminatedUnion('status', [
      * it in its binding instead.
      */
     failureProvider: z.string().optional(),
+    /** The credential that provider spent, forwarded beside `failureProvider`. */
+    failureCredential: nodeCredentialSchema.optional(),
     /** Numeric exit code from the subprocess, when one was available. Absent for spawn failures, timeouts, and cancellations. */
     exitCode: z.number().optional(),
   }),
@@ -284,6 +300,7 @@ export const executionDiagnosticsSchema = z.object({
   fanOutOutcome: fanOutOutcomeSchema.optional(),
   identity: z.string().optional(),
   ordinal: z.number().optional(),
+  /** The decision an approval gate an older version ran recorded. */
   approvalDecision: z.string().optional(),
   expr: z.string().optional(),
   /** The node's optional MCP servers were not loaded, and why. */

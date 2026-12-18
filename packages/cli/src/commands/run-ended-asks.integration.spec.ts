@@ -7,6 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { answerAttentionItemResultSchema } from '@archon/core/operations/attention-operations';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { route } from '../test-support/cli-route';
 import { queuedStarts } from '../test-support/in-process-executor';
@@ -17,6 +18,7 @@ import {
   makeFixture,
   type RunRow,
   RUNS_SQL,
+  runOf,
 } from '../test-support/run-ended-fixture';
 
 const track = trackTempRoots();
@@ -33,11 +35,13 @@ const ASKS_SETTLED = {
   },
 };
 
-const askPlan = (fixture: Fixture) =>
-  fixture.cli(route.run, [
-    ...['workflow', 'run', 'ask-plan', '--no-worktree', '--item', 'issue-1'],
-    ...['--input', 'issue=Fix the login page'],
+const askPlan = async (fixture: Fixture) => {
+  await fixture.cli(route.run, [
+    ...runOf('ask-plan'),
+    ...['--item', 'issue-1', '--input', 'issue=Fix the login page'],
   ]);
+  await fixture.settle();
+};
 
 const openAsks = async (fixture: Fixture) =>
   (
@@ -91,7 +95,7 @@ describe('an asks-settled binding', () => {
       JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
     );
     expect(read.runs.map(run => run.cause)).toEqual([
-      null,
+      { kind: 'operator_start' },
       { kind: 'asks_settled', runId: runs[0]?.id },
     ]);
     // The human view names the asking run on the started run's line.
@@ -119,6 +123,7 @@ describe('an asks-settled binding', () => {
       const deps = {
         queue: attentionQueueSource(createWorkflowStore(), {
           findLatestByCodebaseAndWorkingPath: async () => null,
+          listActive: async () => [],
         }),
         operations: {
           answerWorkflow: notUsed,
@@ -176,13 +181,24 @@ describe('an asks-settled binding', () => {
     await fixture.cli(route.answer, [
       ...['workflow', 'answer', '--ref', items[0]?.ref ?? '', '--recommended'],
     ]);
-    const last = JSON.parse(
-      await fixture.cli(route.answer, [
-        ...['workflow', 'answer', '--ref', items[1]?.ref ?? '', '--recommended', '--json'],
-      ])
-    ) as { ok: boolean; settled: boolean; notStarted?: { receiptId: string }[] };
-    expect(last).toMatchObject({ ok: true, settled: true });
-    expect(last.notStarted).toHaveLength(1);
+    const last = answerAttentionItemResultSchema.parse(
+      JSON.parse(
+        await fixture.cli(route.answer, [
+          ...['workflow', 'answer', '--ref', items[1]?.ref ?? '', '--recommended', '--json'],
+        ])
+      )
+    );
+    if (last.answered !== 'ask') throw new Error('expected an ask answered');
+    expect(last.settled).toBe(true);
+    // The settlement wrote the start, and its one binding could not be prepared.
+    expect(last.starts).toEqual([
+      expect.objectContaining({
+        outcome: 'matched',
+        bindings: [
+          expect.objectContaining({ bindingId: 'build-after-answers', status: 'rejected' }),
+        ],
+      }),
+    ]);
     expect(queuedStarts()).toEqual([]);
     expect(fixture.rows<RunRow>(RUNS_SQL).map(run => run.workflow_name)).toEqual(['ask-plan']);
     // The asking run declares no outcome; the refused start still stops the item on it.

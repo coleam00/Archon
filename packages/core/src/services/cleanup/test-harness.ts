@@ -37,7 +37,7 @@ import type * as ConfigLoader from '../../config/config-loader';
 import type * as RunRetention from './run-retention';
 import type * as WorkflowDb from '../../db/workflows';
 import type * as CheckoutPresence from './checkout-presence';
-import type { CleanupOperationResult } from './merged-sweep';
+import type { CleanupOperationResult } from './reports';
 
 export const ageBasedPolicies = ['test', 'github', 'slack', 'cli', 'web', 'new-forge'].map(id => ({
   id,
@@ -234,13 +234,16 @@ export const mockReleaseVerificationImages = mock<typeof Isolation.releaseRunVer
 );
 const {
   generatedTaskBranch,
+  IsolationFailure,
   validateWorktreeConfig,
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
 } = await import('@archon/isolation');
 const { handoffHolder, runHolder } = await import('@archon/isolation/types');
 mock.module('@archon/isolation', () => ({
+  IsolationFailure,
   checkWorktreeStartable: mock(async () => undefined),
+  dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,
   validateWorktreeConfig,
@@ -355,6 +358,8 @@ export const mockGetConversationByPlatformId =
   mock<typeof ConversationDb.getConversationByPlatformId>();
 export const mockUpdateConversation = mock<typeof ConversationDb.updateConversation>();
 mock.module('../../db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  selectConversationProject: mock(() => Promise.resolve()),
   getConversationByPlatformId: mockGetConversationByPlatformId,
   updateConversation: mockUpdateConversation,
 }));

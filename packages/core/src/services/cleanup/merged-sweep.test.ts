@@ -3,7 +3,8 @@ import { describe, test, expect, beforeEach } from 'bun:test';
 import { GitFailure } from '@archon/git';
 import type * as Isolation from '@archon/isolation';
 import { runScheduledCleanup } from '../cleanup-service';
-import { cleanupMergedWorktrees, type CleanupOperationResult } from './merged-sweep';
+import { cleanupMergedWorktrees } from './merged-sweep';
+import type { CleanupOperationResult } from './reports';
 import { NO_MERGE_REMOTE_REASON } from './merge-verdict';
 import {
   NO_PR,
@@ -466,6 +467,9 @@ describe('cleanupMergedWorktrees', () => {
     expect(mockCheckoutExists).toHaveBeenCalledWith('/workspace/gone');
     expect(outcome).toEqual({
       kind: 'repository-gone',
+      released: false,
+      reason: '/workspace/gone does not exist; its environments were not checked',
+      release: { operation: 'isolationCleanupMerged', input: { releaseGone: true } },
       environments: [
         { branchName: 'probe/x', workingPath: '/workspace/repo/worktrees/probe/x' },
         { branchName: 'probe/y', workingPath: '/workspace/repo/worktrees/probe/y' },
@@ -475,6 +479,19 @@ describe('cleanupMergedWorktrees', () => {
     expect(mockGetDefaultBranch).not.toHaveBeenCalled();
     expect(mockLiveRunOwner).not.toHaveBeenCalled();
     expect(mockDestroy).not.toHaveBeenCalled();
+  });
+
+  test('releaseGone leaves a checkout that exists to the merged sweep', async () => {
+    mergedSweepFinds(worktreeEnv('merged-branch'));
+    mockGetPrState.mockResolvedValue(prAt('MERGED'));
+
+    const outcome = await cleanupMergedWorktrees('codebase-1', '/workspace/repo', {
+      releaseGone: true,
+    });
+
+    expect(outcome.kind).toBe('swept');
+    if (outcome.kind !== 'swept') return;
+    expect(outcome.result.removed).toEqual(['merged-branch']);
   });
 
   test('an unreadable checkout fails the sweep', async () => {

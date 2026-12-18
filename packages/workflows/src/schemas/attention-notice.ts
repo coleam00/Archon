@@ -14,5 +14,5 @@ export const attentionNoticeDataSchema = z.object({
 });
 export type AttentionNoticeData = z.infer<typeof attentionNoticeDataSchema>;
 
-export const attentionNoticeKindSchema = z.enum(['gate', 'attention', 'terminal', 'stalled']);
+export const attentionNoticeKindSchema = z.enum(['attention', 'terminal', 'stalled']);
 export type AttentionNoticeKind = z.infer<typeof attentionNoticeKindSchema>;
