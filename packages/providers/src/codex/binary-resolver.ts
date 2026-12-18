@@ -8,8 +8,8 @@
  * 1. `CODEX_BIN_PATH` environment variable
  * 2. `assistants.codex.codexBinaryPath` in config
  * 3. `~/.archon/vendor/codex/<platform-binary>` (user-placed)
- * 4. Autodetect canonical install paths (npm prefix defaults per platform, and the
- *    standalone installer's `~/.local/bin`), then `codex` on PATH
+ * 4. Autodetect npm's default global install paths per platform, then the standalone
+ *    installer's `~/.local/bin`, then `codex` on PATH
  * 5. Throw with install instructions
  *
  * Source installs honor explicit env/config pins, then fall back to
@@ -21,6 +21,7 @@ import { dirname, join } from 'node:path';
 import { BUNDLED_IS_BINARY, getArchonHome, createLogger } from '@archon/paths';
 import {
   classifyBinaryPath,
+  findInstalledBinary,
   resolvePinnedBinary,
   type BinaryPathKind,
   type BinaryPinSource,
@@ -89,12 +90,9 @@ function findLowerTierBinary(): CodexBinaryResolution | undefined {
     }
   }
 
-  // As for Claude, the lookup is for the native binary name only, so on Windows an npm
-  // `codex.cmd` shim on PATH is left to the autodetect probes above.
-  const onPath = Bun.which(CODEX_BINARY_NAME, { PATH: process.env.PATH });
-  if (onPath && pathKind(onPath) === 'file') return { path: onPath, source: 'path' };
-
-  return undefined;
+  // The standalone installer's ~/.local/bin, then PATH, as for Claude. The native name
+  // only, so on Windows an npm `codex.cmd` shim is left to the probes above.
+  return findInstalledBinary(CODEX_PIN);
 }
 
 /**
@@ -138,13 +136,17 @@ export async function resolveCodexBinaryWithSource(
   const vendorPath = `~/.archon/${CODEX_VENDOR_DIR}/`;
   throw new ClassifiedProviderError(
     'misconfigured',
-    'Codex CLI binary not found. The Codex provider requires a native binary,\n' +
-      'and compiled Archon builds found none on PATH or at the usual install paths.\n\n' +
+    `Codex CLI binary not found. Archon looked in ${vendorPath}, the npm global\n` +
+      'folders, ~/.local/bin and on PATH.\n\n' +
       'To fix, choose one of:\n' +
-      '  1. Install globally: npm install -g @openai/codex\n' +
-      '     Then set: CODEX_BIN_PATH=$(which codex)\n\n' +
-      `  2. Place the binary at: ${vendorPath}\n\n` +
-      '  3. Set the path in config:\n' +
+      '  1. Install Codex with the standalone installer from its GitHub releases, which\n' +
+      '     puts the native binary at ~/.local/bin/codex, where Archon finds it.\n\n' +
+      '  2. Set CODEX_BIN_PATH to the native codex binary itself. After\n' +
+      '     `npm install -g @openai/codex`, `which codex` (such as /opt/homebrew/bin/codex)\n' +
+      '     is a Node launcher; the native binary is vendor/<target>/bin/codex inside\n' +
+      "     the package's @openai/codex-<platform> dependency.\n\n" +
+      `  3. Place the binary at: ${vendorPath}\n\n` +
+      '  4. Set the path in config:\n' +
       '     # .archon/config.yaml\n' +
       '     assistants:\n' +
       '       codex:\n' +
@@ -224,13 +226,11 @@ export async function resolveCodexBinary(configCodexBinaryPath?: string): Promis
  *    (homebrew sets npm prefix to /opt/homebrew)
  *  - `/usr/local/bin/codex` — mac Intel with homebrew-node, or linux
  *    with system-installed node (npm prefix defaults to /usr/local)
- *  - `$HOME/.local/bin/codex` — the official standalone installer
- *    (`install.sh` from the Codex GitHub releases) links it there
  *  - `%AppData%\npm\codex.cmd` — Windows npm global default
  *
- * After these, the resolver looks up the native binary on PATH, which covers
- * other npm prefixes on POSIX and a manual GitHub Releases extract the user put
- * on PATH.
+ * After these, the resolver checks the standalone installer's `~/.local/bin`
+ * and then the native binary on PATH, which covers other npm prefixes on POSIX
+ * and a manual GitHub Releases extract the user put on PATH.
  *
  * Not covered (explicit override required via CODEX_BIN_PATH or config):
  *   - a binary that is not on PATH, such as a Homebrew cask install
@@ -254,7 +254,6 @@ function getAutodetectPaths(): string[] {
   }
 
   paths.push('/usr/local/bin/codex');
-  paths.push(join(homedir(), '.local', 'bin', 'codex'));
 
   return paths;
 }
