@@ -8,7 +8,7 @@
  * A move hands the update structured `Command`s, the argv and directory it runs; the update
  * shows every command an operator is told to run through `showOperation`, the one renderer.
  */
-import { shellWord } from '@archon/workflows/shell-word';
+import { powershellString, shellWord } from '@archon/workflows/shell-word';
 import type { CommandResult } from './update';
 import type { Command, Step, StepStatus } from './update-report';
 
@@ -51,24 +51,9 @@ export function tail(result: CommandResult): string {
 export const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** A PowerShell string literal: single quotes, in which only `'` needs escaping. */
-export function powershellString(text: string): string {
-  return `'${text.replaceAll("'", "''")}'`;
-}
-
-/**
- * A word as PowerShell reads it inside the update's script block. This is not the shared
- * `shellWord`'s Windows rule, which must also suit cmd: the block is PowerShell only, so a
- * single-quoted literal keeps `$` and the backtick from expanding. PowerShell reads a comma
- * as an array and a leading `@` as splatting, so those words are quoted too.
- */
-function powershellWord(word: string): string {
-  return /^[A-Za-z0-9_+=:./-][A-Za-z0-9_@+=:./-]*$/.test(word) ? word : powershellString(word);
-}
-
 /** A command as PowerShell runs it: a cmdlet as is, anything else through the call operator. */
 function powershellCommand({ argv, kind }: Command): string {
-  const words = argv.map(word => powershellWord(word)).join(' ');
+  const words = argv.map(word => shellWord(word, 'win32')).join(' ');
   return kind === 'cmdlet' ? words : `& ${words}`;
 }
 
@@ -82,7 +67,7 @@ function powershellStep(step: Command): string {
     step.kind === 'cmdlet'
       ? powershellCommand(step)
       : `${powershellCommand(step)}; if ($LASTEXITCODE -ne 0) { throw (${powershellString(`${step.argv[0] ?? ''} exited `)} + $LASTEXITCODE) }`;
-  return `Push-Location -LiteralPath ${powershellWord(step.cwd)}; try { ${run} } finally { Pop-Location }`;
+  return `Push-Location -LiteralPath ${shellWord(step.cwd, 'win32')}; try { ${run} } finally { Pop-Location }`;
 }
 
 /**

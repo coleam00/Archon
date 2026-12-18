@@ -29,7 +29,7 @@ import {
 import type { Codebase } from '../schemas/codebase';
 import { resolveProjectReference } from '../services/project-reference';
 import { storedCheckoutProblem, storedCheckoutProblemSchema } from '../utils/codebase-path';
-import { quoteCommandArg } from '../utils/command-args';
+import { shellWord } from '@archon/workflows/shell-word';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import {
   inputInvalidRefusalSchema,
@@ -253,7 +253,7 @@ const projectSet = operation(operatorDeclarations.projectSet, {
       if (error instanceof ProjectRegistrationError)
         return refuse({ code: 'base_branch_invalid', message: error.message });
       if (error instanceof ConfiguredBaseBranchNotFoundError) {
-        const set = `archon ${operatorDeclarations.projectSet.cli.command.join(' ')} --project ${quoteCommandArg(input.project)}`;
+        const set = `archon ${operatorDeclarations.projectSet.cli.command.join(' ')} --project ${shellWord(input.project)}`;
         const fix =
           error.remote === null
             ? "Set a branch the repository has with baseBranch, or use the branch checked out in the project's checkout with clearBaseBranch"
