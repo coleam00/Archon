@@ -753,9 +753,9 @@ export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
     /** A refusal for the pack's forge needs, with the failures it names. */
     forgeRefusal?: ForgeRefusal;
     /**
-     * Why a rejected start was refused. When the start was caused by a run's end or settled
-     * asks, the SQL store records it as a stop on that run in the same write, so the run, its
-     * item and attention show it; the file store records no stop.
+     * Why a rejected start was refused. When a run caused it and that run's stop shows
+     * refusals (`refusalStopRun`), the SQL store records it on that stop in the same write, so
+     * the run, its item and attention show it; the file store records no stop.
      */
     refusal?: StartRefusalReason;
     /** The setting a `file_setting_missing` refusal is about, recorded with it on the binding and the stop. */

@@ -228,11 +228,11 @@ export function readAsksResult(metadata: Record<string, unknown>): JsonValue | u
  * the run caused is still unprepared or queued. `summary` is the declared `returns.summary` value,
  * or null. Older binaries read metadata as an open record and ignore the key.
  *
- * Admission also sets it, with `limit`, on the completed run whose end or settled asks
- * caused a start it refused at the start's limit (see `stoppedLimitSchema`): that start
- * was the item's next step, so nothing follows the run either. An older binary reads that
- * stop without its limit. Preparation sets it the same way, with `refused`, when it rejects
- * such a start before launch (see `storedStoppedRefusalSchema`). The completing write sets
+ * Admission also sets it, with `limit`, on the run that caused a start it refused at the
+ * start's limit (see `stoppedLimitSchema`), and preparation with `refused` for one it rejects
+ * before launch (see `storedStoppedRefusalSchema`): a completed, cancelled or failed step
+ * (`refusalStopRun`), whose next step that was. An older binary reads it without its limit.
+ * The completing write sets
  * `handOffIncomplete` when a trigger file that may bind the run's end did not read; it then
  * records the stop unless the run ended its item, so the item shows until its next step.
  */
@@ -353,7 +353,7 @@ export function itemStoppedMetadata(
   return { [ITEM_STOPPED_METADATA_KEY]: { summary: line === '' ? null : line, ...refusals } };
 }
 
-/** The stop a completed run recorded, or undefined when it stopped nothing. */
+/** The stop a run recorded, or undefined when it recorded none. */
 export function readItemStopped(metadata: Record<string, unknown>): ItemStopped | undefined {
   const value = metadata[ITEM_STOPPED_METADATA_KEY];
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;

@@ -3109,6 +3109,7 @@ declare module 'archon:script' {
         readonly resumeAfterFix?: true;
       };
       readonly cancelled?: true;
+      readonly restartable?: true;
     } | {
       readonly kind: 'run_failed';
       readonly ref: string;
@@ -4328,6 +4329,7 @@ declare module 'archon:script' {
           readonly resumeAfterFix?: true;
         };
         readonly cancelled?: true;
+        readonly restartable?: true;
       } | {
         readonly kind: 'run_failed';
         readonly ref: string;
