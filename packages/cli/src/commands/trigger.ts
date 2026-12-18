@@ -306,6 +306,10 @@ async function triggerExecute(
             { err: error as Error, runId: run.id, conversationId: resultOwnerId },
             'cli.trigger.conversation_lookup_failed'
           );
+          console.warn(
+            `Warning: could not look up conversation ${resultOwnerId}; ` +
+              `continuing run ${run.id} without posting a terminal result card.`
+          );
         }
       }
       const { executionConversationId, resultConversationId } = runConversationDestinations(

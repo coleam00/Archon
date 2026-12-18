@@ -224,7 +224,7 @@ export async function recordConversationLaunch(launch: ForegroundLaunch): Promis
         'cli_conversation_checkout_bind_skipped'
       );
       console.warn(
-        `Warning: conversation ${conversation.id} is now bound to another project; ` +
+        `Warning: conversation ${conversation.id} is not on this run's project; ` +
           'continuing this run in its own checkout and appending to conversation history.'
       );
     }

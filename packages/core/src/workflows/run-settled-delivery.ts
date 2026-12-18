@@ -8,6 +8,7 @@ import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
+import { acceptsResultCards } from '../platforms/registry';
 import { runResultMessage, type ResultMessageStore } from './run-result-message';
 
 const log = createLogger('run-delivery');
@@ -35,13 +36,11 @@ export interface RunConversationDestinations {
   resultConversationId: string | undefined;
 }
 
-/**
- * Whether a conversation on `platformType` receives a terminal `workflow_result` card.
- * Every hosted chat platform (`web`, `slack`, `telegram`, `github`, etc.) does; headless
- * (`cli`, `api`) and missing (`undefined`) conversations do not.
- */
-export function conversationGetsResultCard(platformType: string | undefined): boolean {
-  return platformType !== undefined && platformType !== 'cli' && platformType !== 'api';
+/** The conversation DB id that records a run's execution messages (worker, else parent), if any. */
+export function runExecutionConversationId(
+  run: Pick<WorkflowRun, 'conversation_id' | 'parent_conversation_id'>
+): string | undefined {
+  return run.conversation_id ?? run.parent_conversation_id ?? undefined;
 }
 
 /**
@@ -51,23 +50,20 @@ export function conversationGetsResultCard(platformType: string | undefined): bo
  *
  * - Execution messages record on the worker (`conversation_id`) when present, else the parent.
  * - The terminal result card goes to the parent of a worker, else the run's conversation,
- *   whenever `conversationGetsResultCard(resultPlatformType)` holds (all hosted platforms;
- *   headless `cli`/`api` conversations receive no card).
+ *   whenever that platform's policy accepts result cards (`acceptsResultCards`).
  */
 export function runConversationDestinations(
   run: Pick<WorkflowRun, 'conversation_id' | 'parent_conversation_id'>,
   resultPlatformType: string | undefined
 ): RunConversationDestinations {
-  const executionConversationId = run.conversation_id ?? run.parent_conversation_id ?? undefined;
+  const executionConversationId = runExecutionConversationId(run);
   if (executionConversationId === undefined) {
     return { executionConversationId: undefined, resultConversationId: undefined };
   }
   const resultOwnerId = run.parent_conversation_id ?? run.conversation_id ?? undefined;
   return {
     executionConversationId,
-    resultConversationId: conversationGetsResultCard(resultPlatformType)
-      ? resultOwnerId
-      : undefined,
+    resultConversationId: acceptsResultCards(resultPlatformType) ? resultOwnerId : undefined,
   };
 }
 

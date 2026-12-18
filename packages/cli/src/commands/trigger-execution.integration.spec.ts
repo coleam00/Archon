@@ -1,5 +1,6 @@
 // @archon-test-isolated
 // @archon-test-windows
+import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { expect, mock, spyOn, test } from 'bun:test';
 import { mkdtemp, writeFile, readFile, realpath, stat } from 'node:fs/promises';
@@ -713,7 +714,7 @@ async function runCliDrainedConversationTest(workflowYaml: string, platformType 
   const previousHome = process.env.ARCHON_HOME;
   process.env.ARCHON_HOME = join(root, 'home');
   registerBuiltinProviders();
-  setPlatformPolicies([]);
+  setPlatformPolicies(defaultPlatformPolicies);
   await writeTriggerProject(project, workflowYaml);
   const baseHost = await hostForTest();
   await registerFolder(baseHost.records.codebases, project, 'portable');
@@ -977,10 +978,14 @@ test('a CLI-drained run still completes cleanly when conversation lookup throws,
     },
   };
   const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+  const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
   try {
     await triggerCommand(failingHost, 'execute', [id], { host: 'host' });
 
     expect((await failingHost.deps.store.getWorkflowRun(id))?.status).toBe('completed');
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(String(warnSpy.mock.calls[0]?.[0])).toContain(webConversationId);
+    expect(String(warnSpy.mock.calls[0]?.[0])).toContain('result card');
     const forConv = recorded.filter(m => m.conversationId === webConversationId);
     expect(
       forConv.some(
@@ -991,6 +996,7 @@ test('a CLI-drained run still completes cleanly when conversation lookup throws,
     ).toBe(true);
     expect(forConv.filter(m => m.metadata?.category === 'workflow_result')).toHaveLength(0);
   } finally {
+    warnSpy.mockRestore();
     logSpy.mockRestore();
     restore();
   }
