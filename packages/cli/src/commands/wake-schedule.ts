@@ -306,21 +306,31 @@ export function wakeJobPassesOn(
 type InstalledWakeJob = Extract<WakeJob, { installed: true }>;
 
 /**
- * The CLI arguments that repair `job` when the scheduler cannot run it: remove, then install
- * with the job's own interval. Install refuses a definition that differs from the installed
- * one, which an older job's executable can, so the repair is always remove, then install.
+ * The CLI arguments that install the wake job again with `job`'s own interval, and no flag
+ * when that interval is unreadable, so the installing code's default applies.
  */
-function wakeJobRepair(job: InstalledWakeJob): string[][] {
+export function wakeJobInstallArgs(job: { intervalSeconds: number | null }): string[] {
   return [
-    ['workflow', 'wake', 'schedule', 'remove'],
-    [
-      'workflow',
-      'wake',
-      'schedule',
-      'install',
-      ...(job.intervalSeconds === null ? [] : ['--interval', String(job.intervalSeconds)]),
-    ],
+    'workflow',
+    'wake',
+    'schedule',
+    'install',
+    ...(job.intervalSeconds === null ? [] : ['--interval', String(job.intervalSeconds)]),
   ];
+}
+
+/**
+ * The CLI arguments that repair or move the installed `job`: remove, then install with the
+ * job's own interval. Install refuses a definition that differs from the installed one, which
+ * an older job's executable can, so the repair is always remove, then install.
+ */
+export function wakeJobRepair(job: { intervalSeconds: number | null }): string[][] {
+  return [['workflow', 'wake', 'schedule', 'remove'], wakeJobInstallArgs(job)];
+}
+
+/** `steps` shown inline, as `archon <args>, then archon <args>`. */
+export function showArchonCommands(steps: string[][]): string {
+  return steps.map(args => `archon ${args.join(' ')}`).join(', then ');
 }
 
 /**
@@ -346,10 +356,7 @@ async function status(config: NativeScheduleConfig): Promise<Outcome> {
   const passesHere = wakeJobPassesOn(read, installation, engineFingerprint()) ?? null;
   const job = read.installed ? { ...read, passesHere } : read;
   if (!job.installed) return { result: { installed: false }, text: NOT_INSTALLED };
-  const unhealthy = describeWakeJobHealth(
-    job,
-    steps => ` ${steps.map(args => `archon ${args.join(' ')}`).join(', then ')}`
-  );
+  const unhealthy = describeWakeJobHealth(job, steps => ` ${showArchonCommands(steps)}`);
   if (unhealthy !== undefined) return { result: job, text: unhealthy };
   const { path, intervalSeconds } = job;
   const last =
