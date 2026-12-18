@@ -30,6 +30,7 @@ import {
   type BindingRefusalReason,
   refusalRecordsStart,
   refusalRouteLine,
+  refusalStartsAgainText,
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import type { FileSettingRefusal } from './schemas/pack-settings';
@@ -705,9 +706,8 @@ function refusedStartItemLines(
   if (limit === undefined)
     lines.push(
       `this clears when a step starts on item ${itemKey}: ${command(`run --workflow ${shellWord(workflow ?? '<workflow>')} --project <project> --item ${shellWord(itemKey)}`)}, with the inputs that workflow requires`,
-      causedBy === undefined
-        ? `or when binding ${bindingId} fires again and starts it`
-        : `or when binding ${bindingId} fires again and starts it; closing run ${causedBy.runId}'s stop does not clear this`
+      `or when ${refusalStartsAgainText(item.start)}` +
+        (causedBy === undefined ? '' : `; closing run ${causedBy.runId}'s stop does not clear this`)
     );
   lines.push(...endedLeavesLine(item), `see the refusal: archon trigger inspect ${receiptId}`);
   return lines;
