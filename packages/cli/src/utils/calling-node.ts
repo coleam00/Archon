@@ -1,5 +1,6 @@
 import { CallingRunUnknownError } from '@archon/core/operations/item-act';
 import type { RunActor } from '@archon/core/operations/run-authorization';
+import type { CliCaller } from './cli-caller';
 import { nodeExecutionMetadataSchema } from '@archon/workflows/schemas/node-execution';
 
 /** The run and node a CLI call made from inside a workflow node acts for. */
@@ -44,15 +45,18 @@ export function foregroundCaller(
 }
 
 /**
- * The CLI's actor: the operator, with the name `--as` declared for whoever is answering.
- * The name is a claim recorded with an attention wait's answer.
- * A call made inside a workflow node also carries that run and node, read from the
- * identity the engine put in the node's environment and never from an argument.
+ * The CLI's actor. The operator carries the name `--as` declared for whoever is answering: a
+ * claim recorded with an attention wait's answer. A call made inside a workflow node also
+ * carries that run and node, read from the identity the engine put in the node's environment
+ * and never from an argument. A chat member acts as the user its turn credential proved, so
+ * `--as`, a claim, is not read for it.
  */
 export function cliActor(
   declared: string | undefined,
+  caller: CliCaller,
   env: NodeJS.ProcessEnv = process.env
 ): RunActor {
+  if (caller.kind === 'member') return caller.actor;
   return {
     kind: 'operator',
     ...(declared === undefined ? {} : { declared }),

@@ -16,6 +16,7 @@ import type { IPlatformAdapter, HandleMessageContext, Conversation, Codebase } f
 import type { SendQueryOptions } from '@archon/providers/types';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
+import { mintTurnCredential, revokeTurnCredential } from '../db/operator-tokens';
 import * as commandHandler from '../handlers/command-handler';
 import { classifyAndFormatError } from '../utils/error-formatter';
 import { toError } from '../utils/error';
@@ -223,37 +224,40 @@ export async function handleMessage(
     // Reuse the config already loaded during workflow discovery (avoids a second disk read).
     // Fall back to loadConfig only when no codebase is scoped (discoveredConfig is undefined).
     const config = discoveredConfig ?? (await loadConfig());
-    const { providerKey, requestOptions, caps } = await prepareChatTurnRequest({
-      platform,
-      conversationId,
-      conversation,
-      message,
-      trimmedMessage,
-      senderUserId: userId,
-      codebases,
-      workflows,
-      config,
-      cwd,
-      abortSignal: context.abortSignal,
-    });
-
-    // 5. Send to AI provider
-    const aiClient = getAgentProvider(providerKey);
-    const { pendingLaunch } = attachNativeTools(context, workflowsWithSource, caps, requestOptions);
-
-    const turn = await runChatTurn(
-      {
+    const { turn, pendingLaunch } = await withTurnCredential(context, async turnCredential => {
+      const { providerKey, requestOptions, caps } = await prepareChatTurnRequest({
         platform,
         conversationId,
-        aiClient,
-        fullPrompt,
-        cwd,
-        session,
         conversation,
-        requestOptions,
-      },
-      providerKey
-    );
+        message,
+        trimmedMessage,
+        senderUserId: userId,
+        codebases,
+        workflows,
+        config,
+        cwd,
+        abortSignal: context.abortSignal,
+        turnCredential,
+      });
+
+      // 5. Send to AI provider
+      const aiClient = getAgentProvider(providerKey);
+      const tools = attachNativeTools(context, workflowsWithSource, caps, requestOptions);
+      const chatTurn = await runChatTurn(
+        {
+          platform,
+          conversationId,
+          aiClient,
+          fullPrompt,
+          cwd,
+          session,
+          conversation,
+          requestOptions,
+        },
+        providerKey
+      );
+      return { turn: chatTurn, pendingLaunch: tools.pendingLaunch };
+    });
 
     await dispatchPendingLaunch(
       platform,
@@ -275,6 +279,34 @@ export async function handleMessage(
     } catch (sendError) {
       getLog().error({ err: toError(sendError), conversationId }, 'error_notification_failed');
     }
+  }
+}
+
+/**
+ * Run one chat turn with the credential its assistant's shell acts as the chatting member by
+ * (`TURN_CREDENTIAL_ENV`), so every `archon` call the assistant makes goes through the
+ * operator table as that member. Only a member's turn on an install with distinct users gets
+ * one: there the CLI would otherwise act as the install operator. The operator's turn, and
+ * every turn on a single-user install, gets none and acts as the operator, as the CLI does.
+ * The credential is revoked when the turn ends, however it ends; a revoke that fails is
+ * logged and left to the credential's expiry, so it never hides the turn's own outcome.
+ */
+async function withTurnCredential<T>(
+  { actor, operatorDeps }: Pick<MessageContext, 'actor' | 'operatorDeps'>,
+  turn: (turnCredential: string | undefined) => Promise<T>
+): Promise<T> {
+  if (actor.kind === 'operator' || !operatorDeps.nodeSessions.distinctUsers())
+    return await turn(undefined);
+  const { id, token } = await mintTurnCredential(actor.kind === 'user' ? actor.userId : null);
+  try {
+    return await turn(token);
+  } finally {
+    await revokeTurnCredential(id).catch((err: unknown) => {
+      getLog().warn(
+        { err: toError(err), credentialId: id },
+        'orchestrator.turn_credential_revoke_failed'
+      );
+    });
   }
 }
 

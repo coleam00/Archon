@@ -524,6 +524,10 @@ SELECT k.id FROM remote_agent_user_provider_keys k WHERE NOT EXISTS (
 -- `Authorization: Bearer <token>` acts as the operator under `name`. token_hash is the hex
 -- SHA-256 of the token, never the token itself; revoking a token deletes its row. Names may
 -- repeat, so a token can be rotated under the same name.
+-- A row with expires_at set is a chat turn's credential instead (`archon_turn_` prefix): it
+-- names the chatting user (user_id, NULL for an unidentified sender), lives only for that turn,
+-- and is never listed, revoked by id or accepted as an operator token. user_id has no foreign
+-- key, so deleting a user never fails on a live turn's row.
 CREATE TABLE IF NOT EXISTS remote_agent_operator_tokens (
   id UUID PRIMARY KEY,
   name TEXT NOT NULL,
@@ -1419,6 +1423,10 @@ ALTER TABLE remote_agent_item_links ADD COLUMN IF NOT EXISTS ended_by_proof TEXT
 ALTER TABLE remote_agent_item_run_configs ADD COLUMN IF NOT EXISTS by_proof TEXT;
 ALTER TABLE remote_agent_item_asks ADD COLUMN IF NOT EXISTS closed_by_proof TEXT;
 ALTER TABLE remote_agent_attention_claims ADD COLUMN IF NOT EXISTS by_proof TEXT;
+
+-- Chat turn credentials on the operator-token table; see its CREATE TABLE.
+ALTER TABLE remote_agent_operator_tokens ADD COLUMN IF NOT EXISTS user_id UUID;
+ALTER TABLE remote_agent_operator_tokens ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE;
 
 -- ============================================================================
 -- Indexes and column comments

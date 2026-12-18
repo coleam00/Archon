@@ -247,6 +247,12 @@ const sqliteMigrations: readonly Migration[] = [
     failureEvent: 'db.sqlite_migration_answerer_proof_columns_failed',
     apply: addAnswererProofColumns,
   },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_turn_credential_columns_failed',
+    apply: addTurnCredentialColumns,
+  },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
   // Last: its triggers name the columns earlier steps may have added.
   {
@@ -769,6 +775,15 @@ function addAnswererProofColumns(db: Database): void {
   ] as const)
     if (!columnNames(db, table).has(column))
       db.run(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+}
+
+// Chat turn credentials on the operator-token table; see migrations/000_combined.sql.
+function addTurnCredentialColumns(db: Database): void {
+  const columns = columnNames(db, 'remote_agent_operator_tokens');
+  if (!columns.has('user_id'))
+    db.run('ALTER TABLE remote_agent_operator_tokens ADD COLUMN user_id TEXT');
+  if (!columns.has('expires_at'))
+    db.run('ALTER TABLE remote_agent_operator_tokens ADD COLUMN expires_at TEXT');
 }
 
 // The outcome a run completed with (#5660); see migrations/000_combined.sql.

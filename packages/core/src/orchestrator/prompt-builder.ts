@@ -187,8 +187,14 @@ export type LaunchChannel = 'tools' | 'cli';
 /**
  * Build the routing rules section, optionally scoped to a specific project.
  * When projectName is provided, rule #4 defaults to that project instead of asking.
+ * A `member`'s shell acts as that member (its turn credential), so it is not told to run
+ * commands the CLI refuses it, nor that its launches use the CLI's identity.
  */
-export function buildRoutingRulesWithProject(channel: LaunchChannel, projectName?: string): string {
+export function buildRoutingRulesWithProject(
+  channel: LaunchChannel,
+  member: boolean,
+  projectName?: string
+): string {
   const rule4 = projectName
     ? `4. If ambiguous which project → use **${projectName}** (the active project)`
     : '4. If ambiguous which project → ask the user';
@@ -203,7 +209,7 @@ ${rule4}
 5. If no project needed (general question) → answer directly without workflow
 6. If the user wants to add a new project → clone it, then register it (see below)
 
-In the examples below, {workflow-name} is an illustrative placeholder: replace it with the exact name of an appropriate workflow from Available Workflows. Never invoke the placeholder literally. If the user wants work done but no listed workflow fits, ${channel === 'tools' ? 'say so' : 'run `archon telemetry no-match` once, then explain that'} instead of inventing a name. Do not report no match for ordinary questions or missing project/input details. Identify the closest available option and its limits, offer to author a workflow for repeatable work, or suggest using a coding agent directly for one-off work. Do not recommend deprecated workflows when a non-deprecated workflow fits; follow the deprecation guidance in Available Workflows.`;
+In the examples below, {workflow-name} is an illustrative placeholder: replace it with the exact name of an appropriate workflow from Available Workflows. Never invoke the placeholder literally. If the user wants work done but no listed workflow fits, ${channel === 'tools' || member ? 'say so' : 'run `archon telemetry no-match` once, then explain that'} instead of inventing a name. Do not report no match for ordinary questions or missing project/input details. Identify the closest available option and its limits, offer to author a workflow for repeatable work, or suggest using a coding agent directly for one-off work. Do not recommend deprecated workflows when a non-deprecated workflow fits; follow the deprecation guidance in Available Workflows.`;
 
   const promptRules = (
     arg: string
@@ -300,7 +306,7 @@ ${promptRules('message')}
 - Quote every shell argument safely, including paths, task text and inputs. Preserve embedded quotes and apostrophes; never interpolate user text as shell code.
 - Use the selected project's listed directory. To change projects, ask the user to submit /setproject <name> first.
 - Launch at most once per reply. For questions or unclear intent, answer directly without launching.
-- Detached launches are headless: they use CLI identity, have no originating-chat progress or result delivery, and return a run ID. Inspect that ID with the CLI; never claim the run has finished just because launch returned.
+- Detached launches are headless: they ${member ? 'run as the user you are chatting with' : 'use CLI identity'}, have no originating-chat progress or result delivery, and return a run ID. Inspect that ID with the CLI; never claim the run has finished just because launch returned.
 
 ## Project Setup
 
@@ -328,7 +334,8 @@ ${projectMaintenance}`;
 export function buildOrchestratorPrompt(
   codebases: readonly Codebase[],
   workflows: readonly PromptWorkflow[],
-  channel: LaunchChannel
+  channel: LaunchChannel,
+  member: boolean
 ): string {
   let prompt = `# Archon Orchestrator
 
@@ -353,7 +360,7 @@ You can answer questions directly or invoke workflows for structured development
   prompt += '## Available Workflows\n\n';
   prompt += formatWorkflowSection(workflows);
 
-  prompt += buildRoutingRulesWithProject(channel);
+  prompt += buildRoutingRulesWithProject(channel, member);
 
   return prompt;
 }
@@ -367,7 +374,8 @@ export async function buildProjectScopedPrompt(
   scopedCodebase: Codebase,
   allCodebases: readonly Codebase[],
   workflows: readonly PromptWorkflow[],
-  channel: LaunchChannel
+  channel: LaunchChannel,
+  member: boolean
 ): Promise<string> {
   const otherCodebases = allCodebases.filter(c => c.id !== scopedCodebase.id);
 
@@ -395,7 +403,7 @@ ${formatProjectSection(scopedCodebase, await resolveProjectAssistant(scopedCodeb
   prompt += '## Available Workflows\n\n';
   prompt += formatWorkflowSection(workflows);
 
-  prompt += buildRoutingRulesWithProject(channel, scopedCodebase.name);
+  prompt += buildRoutingRulesWithProject(channel, member, scopedCodebase.name);
 
   return prompt;
 }
@@ -423,11 +431,19 @@ When the user asks what's running, whether a run passed/failed, or to answer / r
 /**
  * This conversation's id, which operations that act on a conversation take: the `scope` of
  * the workflow sessions saved for it. Without it the assistant could reset only every scope.
+ * A `member`'s assistant acts as that member (its turn credential), so it is not taught what
+ * the operator table refuses a member, and is told how to treat a refusal.
  */
-function formatConversationSection(conversationId: string): string {
-  return `## This Conversation
+function formatConversationSection(conversationId: string, member: boolean): string {
+  const scope = `## This Conversation
 
-This conversation's id is \`${conversationId}\`. It is the \`scope\` of the workflow sessions saved for this conversation: to make a workflow forget its earlier sessions here, reset them with this scope (the \`nodeSessionReset\` operation, or \`archon workflow reset-sessions --workflow <name> --scope ${conversationId}\`). Reset every scope only when the user asks for every conversation.`;
+This conversation's id is \`${conversationId}\`. It is the \`scope\` of the workflow sessions saved for this conversation: to make a workflow forget its earlier sessions here, reset them with this scope (the \`nodeSessionReset\` operation, or \`archon workflow reset-sessions --workflow <name> --scope ${conversationId}\`).`;
+  if (!member) return `${scope} Reset every scope only when the user asks for every conversation.`;
+  return `${scope}
+
+## Acting for This User
+
+Every \`archon\` command and operation you run here acts as the user you are chatting with, not as the install operator, and is allowed or refused as it would be for that user. Answer, resume, cancel or abandon only runs this user started, unless they are an admin. Other \`archon\` commands than the operator operations and reads of runs are refused in this chat. When something is refused, tell the user why; do not try another way around it.`;
 }
 
 /** Build cacheable chat context with the selected launch and run-management transport. */
@@ -435,16 +451,17 @@ export async function buildOrchestratorSystemAppend(
   conversation: Conversation,
   codebases: readonly Codebase[],
   workflows: readonly PromptWorkflow[],
-  channel: LaunchChannel
+  channel: LaunchChannel,
+  member: boolean
 ): Promise<string> {
   const scopedCodebase = conversation.codebase_id
     ? codebases.find(c => c.id === conversation.codebase_id)
     : undefined;
 
   const prompt = await (scopedCodebase
-    ? buildProjectScopedPrompt(scopedCodebase, codebases, workflows, channel)
-    : buildOrchestratorPrompt(codebases, workflows, channel));
-  const conversationSection = formatConversationSection(conversation.id);
+    ? buildProjectScopedPrompt(scopedCodebase, codebases, workflows, channel, member)
+    : buildOrchestratorPrompt(codebases, workflows, channel, member));
+  const conversationSection = formatConversationSection(conversation.id, member);
   return scopedCodebase && channel === 'cli'
     ? `${prompt}\n\n${buildRunManagementSection(scopedCodebase.id)}\n\n${conversationSection}`
     : `${prompt}\n\n${conversationSection}`;

@@ -337,7 +337,8 @@ describe('discoverAllWorkflows — remote sync', () => {
         expect.objectContaining({ codebase_id: 'codebase-1' }),
         [codebase],
         expect.any(Array),
-        'cli'
+        'cli',
+        false
       );
       // Providers without native tools get NO in-process tool — bash CLI only.
       expect(requestOptions.nativeTools).toBeUndefined();
@@ -369,7 +370,8 @@ describe('discoverAllWorkflows — remote sync', () => {
         expect.objectContaining({ codebase_id: 'codebase-1' }),
         [codebase],
         expect.any(Array),
-        'tools'
+        'tools',
+        false
       );
       // Native-tool provider gets the typed chat tools instead.
       expect(Array.isArray(requestOptions.nativeTools)).toBe(true);

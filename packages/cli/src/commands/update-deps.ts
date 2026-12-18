@@ -23,6 +23,7 @@ import { operatorOperations } from '@archon/core/operations/operator-operations'
 import { getTriggersPath, readOnBindings } from '@archon/core/workflows/trigger-files';
 import { INSTALL_HOLD_ID, type Hold } from '@archon/workflows/schemas/hold';
 import { cliActor } from '../utils/calling-node';
+import { OPERATOR_CALLER } from '../utils/cli-caller';
 import { installationOf } from '../utils/cli-program-arguments';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { githubRelease, latestReleaseTag } from '../utils/github-release';
@@ -131,7 +132,7 @@ export async function connectUpdateDeps(
       ...(await installUpdateHoldDeps(forgeTrustedEnv, archon)),
       ...(await cliInstallDeps()),
     };
-    const actor = cliActor(undefined);
+    const actor = cliActor(undefined, OPERATOR_CALLER);
     // The withdrawal drains what the hold kept; `startHeld` reports that drain's failures.
     let drainFailures: QueuedStartDrain['failures'] = [];
     return {
