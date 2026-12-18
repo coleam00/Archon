@@ -123,9 +123,11 @@ export function refusalRecordsStart(reason: string): boolean {
  * Whether `archon trigger retry` can start a refused binding again: it recorded the start it
  * would have made (`intent`), whatever its source, and was not refused while its inputs were
  * mapped (`refusalRecordsStart`). A source's refusal while mapping its event records no intent
- * at all, since nothing stores that event's content. The one rule: every surface offers the
- * retry by it, and the retry refuses by it; for a start a run caused, the retry also checks
- * its trigger file.
+ * at all, since nothing stores that event's content. A start a run caused that was refused
+ * while mapping keeps its template as `intent` only to name and place it, so `intent` alone
+ * does not mean a start was recorded: the reason check is part of the rule. The one rule:
+ * every surface offers the retry by it, and the retry refuses by it; for a start a run
+ * caused, the retry also checks its trigger file.
  */
 export function refusedStartRetryable<T>(
   intent: T | null | undefined,
