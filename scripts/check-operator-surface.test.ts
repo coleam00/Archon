@@ -237,9 +237,9 @@ describe('the closed list', () => {
     expect(checkPaths({ ...base, paths: [writer] })).toEqual([
       'operator-surface-paths.ts lists writer server renameProject, which no longer exists; remove the entry.',
     ]);
-    expect(checkPaths({ ...base, writers: found, paths: [] })[0]).toContain(
-      'routeWriters.renameProject has no entry'
-    );
+    expect(checkPaths({ ...base, writers: found, paths: [] })).toEqual([
+      `${WRITERS}: routeWriters.renameProject has no entry on operator-surface-paths.ts; make it an operation on the operator table, or add it, with its reason, to operator-surface-paths.ts.`,
+    ]);
     expect(checkPaths({ ...base, writers: found, paths: [writer] })).toEqual([]);
     // A writer of the same name on another surface is another path.
     expect(

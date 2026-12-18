@@ -130,6 +130,14 @@ const WAIT_NEXT: Record<ResultOf<OperatorOperations['attentionFeed']>['outcome']
 };
 
 /**
+ * `attention_wait`'s answer to a cursor it refuses. Core's message says to read the feed again
+ * without `after`, which is right on the CLI and HTTP; MCP splits the feed into two tools and
+ * `attention_wait` requires `after`, so here the way back is `attention_list`.
+ */
+const WAIT_CURSOR_INVALID =
+  'The cursor is not one this install handed out. Call attention_list for the current items and a new cursor, then call attention_wait with that cursor.';
+
+/**
  * The tools over one entry each, by MCP name; which entry each runs is core's
  * `OWN_TOOL_OPERATIONS`, which the skill reads too. The attention tools come first, in the order a
  * caller uses them: `tools/list` keeps it, and each note names the tool before and after,
@@ -172,13 +180,16 @@ export const MCP_OPERATION_TOOLS = {
     },
     bound: WAIT_BOUND,
     // MCP only, like attention_list's missing outcome: core's feed result does not change.
-    reply: reply =>
-      reply.ok
-        ? {
-            ...reply,
-            next: WAIT_NEXT[operatorOperations.attentionFeed.result.parse(reply).outcome],
-          }
-        : reply,
+    reply: reply => {
+      if (reply.ok)
+        return {
+          ...reply,
+          next: WAIT_NEXT[operatorOperations.attentionFeed.result.parse(reply).outcome],
+        };
+      if (reply.refusal.code === 'cursor_invalid')
+        return { ...reply, refusal: { ...reply.refusal, message: WAIT_CURSOR_INVALID } };
+      return reply;
+    },
     note: `Call it once the items you hold are worked, with the cursor attention_list or the last wait returned. When something changed it returns outcome "changed" with the changed items, every open ref and a cursor; when the wait ends first it returns only outcome "timeout" and a cursor. Work the changed items (attention_get a ref), then wait again with the cursor it returns. ${UNTRUSTED}`,
   },
   attention_get: {

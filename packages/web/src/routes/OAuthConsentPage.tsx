@@ -3,10 +3,14 @@ import { useLocation } from 'react-router';
 import { authClient } from '@/lib/auth-client';
 import { oauthContinuation } from '@/lib/auth-navigation';
 
-/** What each scope an MCP client can ask for lets it do, in the words the person reads. */
+/**
+ * What each scope an MCP client can ask for lets it do, in the words the person reads.
+ * `operator:write` covers reading too (`mcpScopesCover` on the server), so its line says both.
+ */
 const SCOPE_DESCRIPTIONS: Readonly<Record<string, string>> = {
   'operator:read': 'See runs, attention and state on this install as you.',
-  'operator:write': 'Act on this install as you: answer, approve, start and cancel.',
+  'operator:write':
+    'See runs, attention and state on this install, and act on it as you: answer, approve, start and cancel.',
   offline_access: 'Stay signed in until you revoke it.',
 };
 
