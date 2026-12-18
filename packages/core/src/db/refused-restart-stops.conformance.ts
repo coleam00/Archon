@@ -30,7 +30,14 @@ export function describeSqlRefusedRestartStopConformance(
           expect.objectContaining({
             kind: 'stopped',
             stoppedIn: expect.objectContaining({ runId }),
-            refused: [expect.objectContaining({ receiptId, bindingId: RESTART_BINDING_ID })],
+            // With what failed, as the refused start's own entry carried it.
+            refused: [
+              expect.objectContaining({
+                receiptId,
+                bindingId: RESTART_BINDING_ID,
+                problem: "workflow 'plan' is not in this project",
+              }),
+            ],
             restartable: true,
           }),
         ]);
@@ -157,6 +164,7 @@ async function refuseRestart(harness: Harness, runId: string, key: string, secon
     error: 'workflow_unknown',
     retryable: false,
     refusal: 'workflow_unknown',
+    problem: "workflow 'plan' is not in this project",
   });
   return receiptId;
 }

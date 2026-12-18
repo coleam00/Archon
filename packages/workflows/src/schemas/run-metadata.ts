@@ -15,6 +15,7 @@ import {
 import { runStopReasonSchema, type RunStopReason } from './run-terminal-reason';
 import { workflowSourceSchema } from './workflow';
 import { fileSettingRefusalSchema } from './pack-settings';
+import { checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
 
 /**
  * Keys the sub-run machinery writes into a child run's untyped `metadata` JSONB, and the
@@ -232,9 +233,8 @@ export function readAsksResult(metadata: Record<string, unknown>): JsonValue | u
  * start's limit (see `stoppedLimitSchema`), and preparation with `refused` for one it rejects
  * before launch (see `storedStoppedRefusalSchema`): a completed, cancelled or failed step
  * (`refusalStopRun`), whose next step that was. An older binary reads it without its limit.
- * The completing write sets
- * `handOffIncomplete` when a trigger file that may bind the run's end did not read; it then
- * records the stop unless the run ended its item, so the item shows until its next step.
+ * The completing write sets `handOffIncomplete` when a trigger file that may bind the run's
+ * end did not read; it then records the stop unless the run ended its item.
  */
 export const ITEM_STOPPED_METADATA_KEY = 'item_stopped';
 
@@ -315,8 +315,9 @@ export const handoffRefusalSchema = z.object({
 
 /**
  * A start refused before launch: its receipt and binding (`archon trigger inspect`), the
- * workflow it was for, why, and when. `fileSetting` is set with `file_setting_missing`;
- * `binding` when the binding itself cannot start, naming its file, why and the fix.
+ * workflow it was for, why, and when, with the detail its binding row records: `fileSetting`
+ * with `file_setting_missing`, `checkoutHeld` with a held checkout, `problem` for what failed,
+ * and `binding` when the binding itself cannot start, naming its file, why and the fix.
  */
 export const storedStoppedRefusalSchema = z.object({
   receiptId: z.string(),
@@ -325,9 +326,15 @@ export const storedStoppedRefusalSchema = z.object({
   reason: storedRefusalReasonSchema,
   refusedAt: z.string(),
   fileSetting: fileSettingRefusalSchema.optional(),
+  checkoutHeld: checkoutHeldSchema.optional(),
+  problem: z.string().optional(),
   binding: triggerFileReportSchema.optional(),
 });
 export type StoredStoppedRefusal = z.infer<typeof storedStoppedRefusalSchema>;
+// As a newer binary may have written it: a checkout wait this one does not know reads as absent.
+const readableStoppedRefusalSchema = storedStoppedRefusalSchema.extend({
+  checkoutHeld: storedCheckoutHeldSchema.optional(),
+});
 /** A refused start as a writer records it: only with a reason this binary knows. */
 export type StoppedRefusal = StoredStoppedRefusal & { reason: StartRefusalReason };
 
@@ -360,7 +367,7 @@ export function readItemStopped(metadata: Record<string, unknown>): ItemStopped 
   const { summary, limit, refused, handOffIncomplete } = value as Record<string, unknown>;
   // A key a newer binary adds, and an entry that does not read, is dropped; a new reason is kept.
   const readLimit = stoppedLimitSchema.safeParse(limit);
-  const readRefused = readEntries(refused, storedStoppedRefusalSchema);
+  const readRefused = readEntries(refused, readableStoppedRefusalSchema);
   const readUnread = readEntries(handOffIncomplete, triggerFileReportSchema);
   return {
     summary: typeof summary === 'string' ? summary : null,

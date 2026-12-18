@@ -3063,7 +3063,7 @@ message.
 | `source_missing` | The directory the run read its definitions from is no longer a directory. |
 | `project_missing` | The run's project no longer exists. |
 | `no_start_user` | Neither the caller nor the run names a user to start as. Set `ARCHON_USER_ID`. |
-| `refused` | The restart was written, and its preparation or admission refused it. `receiptId` is the refused restart's, `reason` says why, with what failed for a refusal in preparation (such as a workflow its definitions no longer hold), and `refusal` carries it as the start recorded it, that detail as `problem`. Attention shows it on the run's `stopped` entry, which then offers the restart again (`restartable`); when no stop shows it (a run listed as `run_failed`, or one a later step moved past), as a `refused_start` with `restartOf`. Fix the cause and restart again. |
+| `refused` | The restart was written, and its preparation or admission refused it. `receiptId` is the refused restart's, `reason` says why, with what failed for a refusal in preparation (such as a workflow its definitions no longer hold), and `refusal` carries it as the start recorded it, that detail as `problem`. Attention shows it on the run's `stopped` entry, which then offers the restart again (`restartable`); when no stop shows it (a run on an item listed as `run_failed`, or one a later step moved past), as a `refused_start` with `restartOf`. A refused restart of a run on no item is not listed in attention; this response and `archon trigger inspect <receipt-id>` show it. Fix the cause and restart again. |
 | `input_invalid` | The input names neither one run nor one item. |
 
 A usage error, such as no input at all, exits `1`.

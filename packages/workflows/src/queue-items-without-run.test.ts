@@ -352,6 +352,7 @@ describe("a refused restart on its run's stop", () => {
     workflow: 'flaky',
     reason: 'workflow_unknown' as const,
     refusedAt: '2026-12-14T10:00:00.000Z',
+    problem: "workflow 'flaky' is not in this project",
   };
   const store = {
     getItem: async () => ({ id: 'item-1', projectKey: 'p', key: 'ITEM-1', title: null }),
@@ -392,12 +393,12 @@ describe("a refused restart on its run's stop", () => {
       const item = await stoppedQueueItem(store, stoppedRun(status));
       if (item === null) throw new Error('The stop is not listed.');
       expect(item).toMatchObject({ refused: [refused], restartable: true });
-      expect(item.cause).toBe(
-        'its restart was refused: its workflow is not in the project or does not load'
-      );
+      // What failed stays on the card, as the refusal's own entry showed it.
+      const why = `its workflow is not in the project or does not load: ${refused.problem}`;
+      expect(item.cause).toBe(`its restart was refused: ${why}`);
       const lines = attentionItemWithoutRunLines(item).join('\n');
       expect(lines).toContain(
-        'the restart of flaky was refused before launch at 2026-12-14T10:00:00.000Z: its workflow is not in the project or does not load'
+        `the restart of flaky was refused before launch at 2026-12-14T10:00:00.000Z: ${why}`
       );
       if (status === 'cancelled')
         expect(lines).toContain('flaky was cancelled; its restart was refused');

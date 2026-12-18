@@ -28,7 +28,6 @@ import {
   checkoutRelease,
   type BindingRefusal,
   type BindingRefusalReason,
-  type CheckoutHeld,
   refusalRecordsStart,
   type RefusalRoute,
   refusalRoute,
@@ -43,6 +42,7 @@ import {
   type RunAttentionUnreadableReason,
 } from './schemas/run-attention';
 import { RESTART_BINDING_ID } from './schemas/resource-start';
+import type { CheckoutHeld } from './schemas/checkout-held';
 import type { StoppedLimit, StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from './shell-word';
@@ -177,7 +177,7 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
  */
 export function refusedStartLines(refused: readonly StoredStoppedRefusal[]): string[] {
   return refused.flatMap(start => [
-    `${isRestart(start) ? `the restart of ${start.workflow}` : `the start of ${start.workflow} (binding ${start.bindingId})`} was refused before launch at ${start.refusedAt}: ${refusalReasonText(start)}`,
+    `${isRestart(start) ? `the restart of ${start.workflow}` : `the start of ${start.workflow} (binding ${start.bindingId})`} was refused before launch at ${start.refusedAt}: ${bindingRefusalText(start)}`,
     ...refusalFixLines(start),
     // Inputs refused while mapped recorded no start; a restart's stop offers the restart.
     ...(refusalRecordsStart(start.reason) && !isRestart(start)
@@ -316,7 +316,7 @@ export function stopCause({
     ...(limit === undefined ? [] : [limitText(limit)]),
     ...refused.map(
       start =>
-        `${isRestart(start) ? 'its restart' : `the start of ${start.workflow}`} was refused: ${refusalReasonText(start)}`
+        `${isRestart(start) ? 'its restart' : `the start of ${start.workflow}`} was refused: ${bindingRefusalText(start)}`
     ),
     ...(handOffIncomplete.length === 0 ? [] : [handOffIncompleteText(handOffIncomplete)]),
   ];
