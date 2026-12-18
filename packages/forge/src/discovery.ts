@@ -5,7 +5,7 @@ import { envPath } from '@archon/paths/env-path';
 import type { ForgeError, PluginMetadata } from './operations';
 import { pluginNameSchema } from '@archon/paths/plugin-command';
 import { pluginMetadataSchema } from './operations';
-import { isDefaultPortClaim, type RepoRef } from './identity';
+import { isDefaultPortClaim, referenceClaim, type RepoRef } from './identity';
 import {
   normalizeHost,
   parseForgePluginConfig,
@@ -85,7 +85,8 @@ export function remoteDispatchHosts(
 
 /** The claim whose plugin serves `repo`, whose own host is `host`. */
 export function repoClaim(repo: RepoRef, host: string): string {
-  return repo.claimHost === undefined ? host : normalizeHost(repo.claimHost);
+  const claim = referenceClaim(repo);
+  return claim === undefined ? host : normalizeHost(claim);
 }
 
 /**

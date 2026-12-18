@@ -21,10 +21,9 @@ export const repoRefSchema = z
     host: nonEmpty,
     path: nonEmpty,
     /**
-     * The marker a reference written before `claimHost` existed carries. It is read here,
-     * once, and never again: a marker-only reference decodes to the `claimHost` it stands
-     * for, and every reference this schema returns derives the marker back from `claimHost`
-     * for a reader that predates it.
+     * The marker a reference written before `claimHost` existed carries. The schema keeps a
+     * reference's shape, so a marker-only reference stays marker-only; `referenceClaim` reads
+     * it as the claim it stands for.
      */
     hostClaim: z.literal(true).optional(),
     /**
@@ -44,16 +43,29 @@ export const repoRefSchema = z
     'A host claim marker requires a bare host with an explicit :443 port'
   )
   .overwrite(repo => {
-    const claim = repo.claimHost ?? (repo.hostClaim === true ? repo.host.slice(0, -4) : undefined);
-    if (claim === undefined) return repo;
-    repo.claimHost = claim;
+    if (repo.claimHost === undefined) return repo;
     // Derived, never read: a reader that predates `claimHost` needs the marker to agree
     // with it, and a marker that no longer does is dropped rather than left to mislead.
-    if (isDefaultPortClaim(repo.host, claim)) repo.hostClaim = true;
+    if (isDefaultPortClaim(repo.host, repo.claimHost)) repo.hostClaim = true;
     else delete repo.hostClaim;
     return repo;
   });
 export type RepoRef = z.infer<typeof repoRefSchema>;
+
+/**
+ * The claim a reference carries: `claimHost`, or the bare host an old marker-only reference
+ * stands for. Every reader that selects a plugin or a credential asks here, so a reference
+ * written before `claimHost` existed keeps resolving, and a reference keeps the shape it was
+ * written with.
+ */
+export function referenceClaim(repo: {
+  host: string;
+  claimHost?: string;
+  hostClaim?: true;
+}): string | undefined {
+  if (repo.claimHost !== undefined) return repo.claimHost;
+  return repo.hostClaim === true ? repo.host.slice(0, -4) : undefined;
+}
 
 export const prRefSchema = z.object({
   repo: repoRefSchema,

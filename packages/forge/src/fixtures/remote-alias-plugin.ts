@@ -4,7 +4,7 @@ import {
   type ForgeRequest,
   type ForgeResponse,
 } from '../operations';
-import { repoRefSchema, type RepoRef } from '../identity';
+import { referenceClaim, repoRefSchema, type RepoRef } from '../identity';
 import { normalizeHost } from '../plugin-config';
 
 const metadata = pluginMetadataSchema.parse(JSON.parse(process.argv[2] ?? ''));
@@ -45,7 +45,8 @@ if (process.argv.at(-1) === 'metadata') {
   } else {
     const repo = readRepo(request);
     if (
-      process.env.ARCHON_FORGE_TOKEN !== credentials[normalizeHost(repo.claimHost ?? repo.host)]
+      process.env.ARCHON_FORGE_TOKEN !==
+      credentials[normalizeHost(referenceClaim(repo) ?? repo.host)]
     ) {
       response = {
         operationId: request.operationId,

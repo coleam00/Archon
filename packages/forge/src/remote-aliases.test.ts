@@ -346,7 +346,9 @@ test('an audit row an older binary wrote keeps resolving through its bare host c
   );
   const target = stored.target;
   if (target === null || 'number' in target) throw new Error('Expected a repository target');
-  expect(target.claimHost).toBe('forge.example');
+  // The schema keeps a stored reference's shape: the row still carries the marker alone.
+  expect(target.claimHost).toBeUndefined();
+  expect(target.hostClaim).toBe(true);
   const replayed = await dispatchForge(
     { operationId: 'replayed', op: 'repo.labels.list', repo: target },
     { discovery, env }
