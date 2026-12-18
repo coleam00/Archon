@@ -143,7 +143,7 @@ test('a snapshot tolerates removed provider entries while retaining defaults for
   expect(read?.assistants).not.toHaveProperty('copilot');
 
   const current = config();
-  restoreRunAiConfigurationDefaults(providerRegistry, current, recorded);
+  restoreRunAiConfigurationDefaults(providerRegistry, current, read!);
   expect(current.assistants.claude).toEqual({ model: 'sonnet', settingSources: ['user'] });
   expect(current.assistants.pi).toMatchObject({
     model: 'openai/gpt',
@@ -164,6 +164,21 @@ test('a snapshot tolerates removed provider entries while retaining defaults for
       },
     })
   ).toThrow('unavailable or invalid provider defaults');
+});
+
+test('restoring an unread snapshot rejects removed providers', () => {
+  const snapshot = createRunAiConfigurationSnapshot(
+    providerRegistry,
+    config(),
+    buildAiProfile('claude'),
+    {}
+  );
+  expect(() =>
+    restoreRunAiConfigurationDefaults(providerRegistry, config(), {
+      ...snapshot,
+      assistants: { ...snapshot.assistants, opencode: {} },
+    })
+  ).toThrow("Provider 'opencode' was removed");
 });
 
 test('a snapshot without a configured default provider is plain JSON', () => {

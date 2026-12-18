@@ -1,4 +1,4 @@
-import type { ProviderRegistry } from '@archon/provider-contract';
+import { requireProvider, type ProviderRegistry } from '@archon/provider-contract';
 import type { WorkflowConfig, WorkflowDeps } from './deps';
 import {
   readRunModelBindingsMetadata,
@@ -87,8 +87,7 @@ export function restoreRunAiConfigurationDefaults(
 ): void {
   const assistants: WorkflowConfig['assistants'] = { claude: {}, codex: {} };
   for (const [provider, saved] of Object.entries(snapshot.assistants)) {
-    const registration = providers.get(provider);
-    if (!registration) continue;
+    const registration = requireProvider(providers, provider);
     const current = registration.parseConfig(config.assistants[provider] ?? {}, 'install');
     const projected = registration.parseConfig(current, 'snapshot');
     const live = Object.fromEntries(
