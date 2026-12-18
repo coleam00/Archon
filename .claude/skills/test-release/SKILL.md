@@ -348,7 +348,8 @@ probe project add --path "$LEAKREPO" --name archon-test-leak > /dev/null
 probe workflow run --workflow env-leak-probe --project archon-test-leak --no-worktree > /tmp/archon-test-leak.log 2>&1
 leak_exit=$?
 probe doctor > /tmp/archon-test-leak-doctor.log 2>&1
-rm -rf "$PROBE_HOME"
+# The run's frozen workflow source is sealed read-only; give write back before removing.
+chmod -R u+w "$PROBE_HOME" && rm -rf "$PROBE_HOME"
 
 # $LEAKREPO may be a symlinked path (/tmp -> /private/tmp on macOS); the binary
 # reports the resolved form, so compare against that.
