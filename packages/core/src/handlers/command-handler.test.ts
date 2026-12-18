@@ -12,6 +12,7 @@ import {
   stubWorkflowCodebase,
   baseConversation,
   resetCommandHandlerMocks,
+  replyText,
 } from './commands/test-harness';
 
 describe('CommandHandler', () => {
@@ -109,7 +110,7 @@ describe('CommandHandler', () => {
           );
           expect(result.success).toBe(false);
           expect(result.message).toContain(cli);
-          expect(result.message.includes('Web UI')).toBe(webUi);
+          expect(replyText(result).includes('Web UI')).toBe(webUi);
           if (assistant !== undefined) expect(result.message).toContain(assistant);
           expect(result.workflow).toBeUndefined();
         });
@@ -144,7 +145,7 @@ describe('CommandHandler', () => {
       ]) {
         test(`${command} reply`, async () => {
           const result = await handleCommand(projectConversation, command, operator, slack);
-          expectSlackSpelling(result.message);
+          expectSlackSpelling(replyText(result));
         });
       }
 
@@ -156,7 +157,7 @@ describe('CommandHandler', () => {
           operator,
           slack
         );
-        expectSlackSpelling(result.message);
+        expectSlackSpelling(replyText(result));
       });
 
       test('a removed verb names its chat spelling and the CLI command', async () => {

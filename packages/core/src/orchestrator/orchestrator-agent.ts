@@ -474,8 +474,11 @@ async function handleDeterministicCommand(
   getLog().debug({ command: command.name, conversationId }, 'deterministic_command');
 
   const result = await commandHandler.handleCommand(conversation, message, actor, platform);
-  await platform.sendMessage(conversationId, result.message);
-  if (!result.workflow) return true;
+  if (result.workflow === undefined) {
+    await platform.sendMessage(conversationId, result.message);
+    return true;
+  }
+  // No line of our own before the start: the table's answer is the first word on it.
   await handleWorkflowRunCommand(platform, conversationId, conversation, result.workflow, actor, {
     operatorDeps: context.operatorDeps,
     onRunStarted: context.onRunStarted,
