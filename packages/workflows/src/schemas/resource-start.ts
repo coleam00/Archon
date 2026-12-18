@@ -14,7 +14,7 @@ import { queuedItemRoleSchema } from './item-role';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
 import { startOverridesField } from './start-overrides';
 import { handoffRefusalSchema } from './run-metadata';
-import { sourceRefusalRouteSchema } from './binding-refusal';
+import { sourceRefusalRouteSchema } from './refusal-route';
 import { attentionOptionSchema } from './wait-node';
 import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';

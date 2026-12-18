@@ -397,7 +397,12 @@ async function resolveWake(
   // Read before the set closes, so a start that cannot be mapped leaves the wait open.
   const carried = await carriedFromWaitingRun(query, binding, row, inputProblems, wakeStart);
   if ('refused' in carried) {
-    const refused = { workflow: binding.launch.workflowName, reason: carried.refused.reason };
+    // Once its wait has closed, nothing but a start by hand moves it on (`recordedRouteSchema`).
+    const refused = {
+      workflow: binding.launch.workflowName,
+      reason: carried.refused.reason,
+      route: { kind: 'wake' as const },
+    };
     const { evaluated } = notStarted(
       'rejected',
       `${named} on item '${row.item_key}': ${carried.refused.detail}; '${binding.launch.workflowName}' was not started and the wait stays open`,

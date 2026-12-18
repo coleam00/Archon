@@ -16,6 +16,7 @@ import { runStopReasonSchema, type RunStopReason } from './run-terminal-reason';
 import { workflowSourceSchema } from './workflow';
 import { fileSettingRefusalSchema } from './pack-settings';
 import { checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
+import { recordedRouteSchema } from './refusal-route';
 
 /**
  * Keys the sub-run machinery writes into a child run's untyped `metadata` JSONB, and the
@@ -311,14 +312,16 @@ export const handoffRefusalSchema = z.object({
   reason: startRefusalReasonSchema,
   /** Set when the binding itself cannot start, such as one reading an undeclared input. */
   binding: triggerFileReportSchema.optional(),
+  /** Set for a wake refused while it mapped: what moves it on (`recordedRouteSchema`). */
+  route: recordedRouteSchema.optional(),
 });
 
 /**
  * A start refused before launch: its receipt and binding (`archon trigger inspect`), the
  * workflow it was for, why, and when, with the detail its binding row records: `fileSetting`
  * with `file_setting_missing`, `checkoutHeld` with a held checkout, `problem` for what failed,
- * `binding` when the binding itself cannot start, and `retryable`: `refusedStartRetryable` on
- * what its binding row stores, decided when the stop was recorded (none from older binaries).
+ * `binding` when the binding itself cannot start, `route` as its binding row records it, and
+ * `retryable`: `refusedStartRetryable` on what that row stores (none from older binaries).
  */
 export const storedStoppedRefusalSchema = z.object({
   receiptId: z.string(),
@@ -330,12 +333,14 @@ export const storedStoppedRefusalSchema = z.object({
   checkoutHeld: checkoutHeldSchema.optional(),
   problem: z.string().optional(),
   binding: triggerFileReportSchema.optional(),
+  route: recordedRouteSchema.optional(),
   retryable: z.boolean().optional(),
 });
 export type StoredStoppedRefusal = z.infer<typeof storedStoppedRefusalSchema>;
-// As a newer binary may have written it: a checkout wait this one does not know reads as absent.
+// As a newer binary may have written it: a checkout wait or route this one does not know reads as absent.
 const readableStoppedRefusalSchema = storedStoppedRefusalSchema.extend({
   checkoutHeld: storedCheckoutHeldSchema.optional(),
+  route: recordedRouteSchema.optional().catch(undefined),
 });
 /** A refused start as a writer records it: with a reason this binary knows, and `retryable`. */
 export type StoppedRefusal = StoredStoppedRefusal & {

@@ -247,7 +247,7 @@ test('a pending start whose trigger file now reads an input the ended workflow d
   });
   const stopped = await setupped.store.listStoppedItemRuns();
   expect(stopped.find(run => 'id' in run)?.metadata.item_stopped).toMatchObject({
-    refused: [expect.objectContaining({ reason: 'inputs_unmapped' })],
+    refused: [expect.objectContaining({ reason: 'inputs_unmapped', retryable: false })],
   });
 });
 
