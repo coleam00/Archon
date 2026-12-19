@@ -7,9 +7,9 @@
 # the terminal each time, and fails unless the scheduled tick's run succeeds. Its summary
 # names the first hop that broke.
 #
-# It runs on dispatch and on pull requests that touch the tick's path. A pull request's
-# Windows suite waits for the push, so this job is the only place a change to the tick is
-# run on Windows before it lands.
+# It runs on dispatch and on pull requests that touch a file the tick runs through (the
+# `paths:` list below). A pull request's Windows suite waits for the push, so this job is
+# the only place a change to the tick is run on Windows before it lands.
 name: Windows schedule tick
 
 on:
@@ -19,11 +19,20 @@ on:
     paths:
       - .github/workflows/windows-schedule-tick.yml
       - scripts/windows-schedule-tick.ts
-      - packages/cli/src/triggers/native-schedule.ts
-      - packages/cli/src/triggers/native-schedule-task-scheduler.ts
-      - packages/cli/src/triggers/windows-hidden-desktop.ts
-      - packages/cli/src/triggers/windows-hidden-desktop.test.ts
-      - packages/cli/src/triggers/schedule-launch-flag.ts
+      # The files a tick runs through, from the launcher to the detached run owner, with
+      # their tests. One pattern per line: GitHub does not document brace expansion here.
+      - packages/cli/src/cli.ts
+      - packages/cli/src/triggers/**
+      # Exact names: a `trigger*` glob also matches unrelated integration specs.
+      - packages/cli/src/commands/trigger.ts
+      - packages/cli/src/commands/trigger-schedule.ts
+      - packages/cli/src/commands/trigger-fire-flags.ts
+      - packages/cli/src/commands/workflow-detach*
+      - packages/cli/src/utils/run-job-escape*
+      - packages/cli/src/utils/spawn-admitted*
+      - packages/cli/src/utils/detached-run-control*
+      - packages/cli/src/utils/workflow-host*
+      - packages/cli/src/utils/cli-program-arguments*
 
 env:
   BUN_VERSION: '1.4.5'
