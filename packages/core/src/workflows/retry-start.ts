@@ -236,10 +236,11 @@ function noStartRecorded(
 /**
  * The receipt that starts binding `bindingId` of the refused receipt `refused` again, linked to
  * it by `retries`: by `archon trigger retry`, or by a redelivery of the event a source refused
- * while mapping it (`redeliverMappingRefusals`).
+ * while mapping it (`redeliverMappingRefusals`). It keeps the file the refused start was fired
+ * from (`firedSource`), so a refusal of the retry names that file and its fix, as the first did.
  */
 function retryReceipt(
-  refused: Pick<StartReceiptInspection, 'id' | 'sourceInstanceId'>,
+  refused: Pick<StartReceiptInspection, 'id' | 'sourceInstanceId' | 'firedSource'>,
   bindingId: string,
   from: Pick<SourceReceiptInput, 'sourceActor' | 'itemKey'>
 ): SourceReceiptInput {
@@ -256,6 +257,7 @@ function retryReceipt(
       .digest('hex'),
     receivedAt: new Date().toISOString(),
     occurredAt: null,
+    ...(refused.firedSource === null ? {} : { firedSource: refused.firedSource }),
     ...from,
     retries: refused.id,
   };
