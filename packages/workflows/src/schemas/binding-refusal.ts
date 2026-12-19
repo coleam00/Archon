@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { type RecordedRoute, recordedRouteSchema } from './refusal-route';
 import { shellWord } from '../shell-word';
 import { withdrawCommand } from '../trigger-commands';
@@ -32,16 +33,16 @@ export function checkoutRelease(held: CheckoutHeld): string | undefined {
  * refuses it, so a read can name the reason without parsing `preparation_error`'s text:
  * a `StartRefusalReason`, `start_limit` with the limit's standing, `file_setting_missing`
  * with the setting it is about, `checkout_refused` with who held the checkout when another
- * start was promised it, a binding that cannot start with its file, why and the fix (`binding`), or `rejected_by_source` when the event was rejected before a start
- * was recorded, by the source plugin while mapping it or while its wake was resolved (its
- * reason stays in `preparation_error`, and `route` names how the event reaches the binding
- * again). A preparation refused at a bare stage (`launch_preparation_failed` and the like)
- * records what failed as `problem`: the error's text with credentials masked, cut to its first
- * `PROBLEM_MAX_LENGTH` (core's `preparation-refusal.ts`) characters with a note saying so. The
- * reader takes any length, since an older binary wrote it whole. An older binary drops it and
- * reads the stage alone. An item's stop records the limit
- * and the setting on its refused entry too. `reason` reads through `storedRefusalReasonSchema`,
- * so a code a newer binary writes still reads here.
+ * start was promised it, a binding that cannot start with its file, why and the fix
+ * (`binding`), or `rejected_by_source` when the event was rejected before a start was
+ * recorded, by the source plugin while mapping it or while its wake was resolved (its reason
+ * is recorded as `problem` too and stays whole in `preparation_error`, and `route` names how
+ * the event reaches the binding again). A preparation refused at a bare stage
+ * (`launch_preparation_failed` and the like) records what failed as `problem` too. Either is
+ * stored through `storedProblem`, masked and cut. The reader takes any length, since an older
+ * binary wrote it whole. An older binary drops it and reads the stage alone. An item's stop
+ * records the limit and the setting on its refused entry too. `reason` reads through
+ * `storedRefusalReasonSchema`, so a code a newer binary writes still reads here.
  */
 export const bindingRefusalSchema = z.object({
   reason: storedRefusalReasonSchema,
@@ -55,6 +56,24 @@ export const bindingRefusalSchema = z.object({
   inputs: z.array(z.string()).optional(),
 });
 export type BindingRefusal = z.infer<typeof bindingRefusalSchema>;
+
+/**
+ * The longest `problem` a refusal stores. A git or setup error can run to pages; its start
+ * holds what an operator needs, and attention, the CLI and the console show it whole.
+ */
+export const PROBLEM_MAX_LENGTH = 2000;
+
+/**
+ * A refusal's `problem` as an operator may see it: remote addresses and every secret Archon
+ * knows masked (`redactCredentialText`), then cut to its first {@link PROBLEM_MAX_LENGTH}
+ * characters, saying so. Every writer of `problem` stores through it.
+ */
+export function storedProblem(text: string): string {
+  // Mask before the cut, so a secret the cut splits cannot survive in part.
+  const masked = redactCredentialText(text);
+  if (masked.length <= PROBLEM_MAX_LENGTH) return masked;
+  return `${masked.slice(0, PROBLEM_MAX_LENGTH)} … (cut to the first ${String(PROBLEM_MAX_LENGTH)} of ${String(masked.length)} characters)`;
+}
 /**
  * A refusal as a binding row holds it, which a newer binary may have written: a `waitingFor`
  * or a route this one does not know reads as absent, and the reason and the run still read.
@@ -73,24 +92,25 @@ export type RefusalCause = z.infer<typeof refusalCauseSchema>;
 export type BindingRefusalReason = StartRefusalReason | 'start_limit' | 'rejected_by_source';
 
 /**
- * Whether a refusal with this reason was made after the start was recorded. A refusal made
- * while the binding's inputs were mapped (`inputs_unmapped`) recorded none: its binding keeps
- * only the template it would have started, to name its workflow and place it, and mapping
- * the same frozen run facts again refuses again. Read alone by a stop, which keeps no intent.
+ * Whether a refusal with this reason was made after the start was recorded. Two are made
+ * before: a refusal while the binding's inputs were mapped (`inputs_unmapped`), where mapping
+ * the same frozen run facts again refuses again, and a source's rejection while mapping its
+ * event or resolving its wake (`rejected_by_source`), whose event content nothing stores.
+ * Their bindings keep only the template they would have started, to name the workflow and
+ * place the refusal in its project. Read alone by a stop, which keeps no intent.
  */
 export function refusalRecordsStart(reason: string): boolean {
-  return reason !== 'inputs_unmapped';
+  return reason !== 'inputs_unmapped' && reason !== 'rejected_by_source';
 }
 
 /**
  * Whether `archon trigger retry` can start a refused binding again: it recorded the start it
  * would have made (`intent`), whatever its source, and was not refused while its inputs were
- * mapped (`refusalRecordsStart`). A source's refusal while mapping its event records no intent
- * at all, since nothing stores that event's content. A start a run caused that was refused
- * while mapping keeps its template as `intent` only to name and place it, so `intent` alone
- * does not mean a start was recorded: the reason check is part of the rule. The one rule:
- * every surface offers the retry by it, and the retry refuses by it; for a start a run
- * caused, the retry also checks its trigger file.
+ * mapped (`refusalRecordsStart`). A source's rejection, and a start a run caused that was
+ * refused while mapping, keep their template as `intent` only to name and place it, so
+ * `intent` alone does not mean a start was recorded: the reason check is part of the rule.
+ * The one rule: every surface offers the retry by it, and the retry refuses by it; for a
+ * start a run caused, the retry also checks its trigger file.
  */
 export function refusedStartRetryable<T>(
   intent: T | null | undefined,
@@ -167,6 +187,31 @@ export function refusalRouteLine(
       return "it was refused while its wake carried the waiting run's inputs or checkout, so no start was recorded, and once its wait has closed no event meets it; start the stage by hand: `archon workflow run` on its item, with the inputs it requires";
     case 'cause':
       return 'it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)';
+  }
+}
+
+/**
+ * What brings a refused start back to its binding, by its route (`refusalRoute`), for the
+ * line in attention that says what clears it: a source's event delivered again, which
+ * `trigger fire` cannot do, since it reads no source's binding; else the binding firing.
+ */
+export function refusalStartsAgainText(
+  start: Parameters<typeof refusalRoute>[0] & { bindingId: string }
+): string {
+  const route = refusalRoute(start);
+  const starts = `binding ${start.bindingId} starts it`;
+  switch (route.kind) {
+    case 'redeliver':
+      return `delivery ${route.deliveryId} is redelivered and ${starts}`;
+    case 'resend':
+      return `message ${route.messageId} is resent and ${starts}`;
+    case 'readd_label':
+      return `label '${route.label}' is added again and ${starts}`;
+    case 'source':
+      return `its source delivers the event again and ${starts}`;
+    case 'wake':
+    case 'cause':
+      return `binding ${start.bindingId} fires again and starts it`;
   }
 }
 

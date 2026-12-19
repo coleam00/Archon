@@ -565,10 +565,10 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       const elsewhere = await accept(wakeReceipt(HEAD), 'someone/else');
       expect((await readReceipt(harness, elsewhere)).outcome).toBe('unmatched');
       const unregistered = await accept(wakeReceipt(HEAD), null);
-      expect(await readReceipt(harness, unregistered)).toMatchObject({
-        outcome: 'unmatched',
-        bindings: [{ status: 'rejected' }],
-      });
+      // Rejected, it keeps the binding's template to name its workflow; no event input is kept.
+      const [rejected] = (await harness.store.getStartReceipt(unregistered))?.bindings ?? [];
+      expect(rejected?.intent?.eventInputs).toBeUndefined();
+      expect(rejected?.intent?.launch).toEqual(wakeReceipt(HEAD).bindings[0]?.launch);
       const other = await accept(wakeReceipt(HEAD, { workflow: 'build' }), project);
       expect((await readReceipt(harness, other)).outcome).toBe('unmatched');
       expect(await harness.store.listOpenItemWaits()).toHaveLength(1);

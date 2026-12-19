@@ -72,7 +72,9 @@ nodes:
 
 Codex structured output requires every declared property to be required, so it refuses
 this schema's optional fields. On Codex, have the prompt node return its own verdict
-shape and map the verdict to records in a script node that follows it.
+shape and map the verdict to records in a script node that follows it. The example also
+names `allowed_tools`, which Codex cannot apply, so a Codex run refuses the node before
+any node starts; drop the field from a node that must run on Codex.
 
 ## The record schema
 

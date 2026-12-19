@@ -499,3 +499,66 @@ test("a run's stop record says a start may be missing when only a trigger file d
   expect(lines[0]).toBe('Its next stage may not have started:');
   expect(lines.slice(1).every(line => line.startsWith('  '))).toBe(true);
 });
+
+test("a run's stop record shows the way past its limit, as attention does", () => {
+  const limit = {
+    name: 'reviews',
+    starts: 1,
+    granted: 0,
+    used: 1,
+    bindingId: 'b-1',
+    workflow: 'review',
+  };
+  const recorded = runStopRecordLines(ID, { limit: { ...limit, receiptId: 'r-1' } }).join('\n');
+  expect(recorded).toContain('archon trigger inspect r-1');
+  expect(recorded).toContain('archon trigger retry --receipt r-1 --binding b-1 --grant');
+  // An older stop names no receipt to retry: the by-hand route instead.
+  const older = runStopRecordLines(ID, { limit }).join('\n');
+  expect(older).toContain('or a start of review by hand');
+  expect(older).not.toContain('--grant');
+});
+
+describe('a start its source rejected, listed on its item', () => {
+  const linesFor = (
+    route?: Extract<AttentionQueueItem, { kind: 'refused_start' }>['start']['route']
+  ) =>
+    attentionItemWithoutRunLines({
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      kind: 'refused_start',
+      ref: 'refused:r-1:b-1',
+      item: { id: 'i-1', projectKey: 'acme/web', key: 'issue-7' },
+      start: {
+        receiptId: 'r-1',
+        bindingId: 'b-1',
+        hostId: null,
+        workflow: 'triage',
+        itemKey: 'issue-7',
+        reason: 'rejected_by_source',
+        problem: "Input 'title': missing",
+        ...(route === undefined ? {} : { route }),
+        reasonText: 'the event was rejected before a start was recorded',
+        retryable: false,
+      },
+    });
+
+  test("names the source's reason", () => {
+    expect(linesFor({ kind: 'redeliver', deliveryId: 'd-1' })[0]).toContain(
+      "the event was rejected before a start was recorded: Input 'title': missing"
+    );
+  });
+
+  test.each([
+    [{ kind: 'redeliver', deliveryId: 'd-1' } as const, 'or when delivery d-1 is redelivered'],
+    [{ kind: 'resend', messageId: 'm-1' } as const, 'or when message m-1 is resent'],
+    [{ kind: 'readd_label', label: 'triage' } as const, "or when label 'triage' is added again"],
+    [undefined, 'or when its source delivers the event again'],
+  ])('clears through its route %p, never a fire', (route, clears) => {
+    const lines = linesFor(route);
+    expect(lines).toContain(`${clears} and binding b-1 starts it`);
+    expect(lines.filter(line => line.includes('fires again'))).toEqual([]);
+  });
+});

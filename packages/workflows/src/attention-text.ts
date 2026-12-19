@@ -10,6 +10,7 @@
 import { oneLine } from './one-line';
 import { containerLeakedLines } from './container-leaked-item';
 import { formatAge } from '@archon/paths/duration';
+import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
 import { usageLimitName } from './attention-queue-item';
 import { limitCredentialLines } from './credential-switch';
@@ -30,6 +31,7 @@ import {
   type BindingRefusalReason,
   refusalRecordsStart,
   refusalRouteLine,
+  refusalStartsAgainText,
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import type { FileSettingRefusal } from './schemas/pack-settings';
@@ -158,6 +160,7 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
   inputs_unmapped: 'an input the binding maps named nothing',
   link_refused: 'the items it links to could not be read or hold no such link',
   no_default_provider: 'no default AI provider is set',
+  no_provider_installed: 'no AI provider is installed',
   file_setting_missing: 'a pack file setting it reads names no file',
   workflow_unknown: 'its workflow is not in the project or does not load',
   inputs_missing: 'a required input has no value',
@@ -262,6 +265,7 @@ export function refusalFixLines({
   // A binding that cannot start, such as one naming a stage its project no longer has.
   if (binding !== undefined) return [`its binding is ${binding.file}`, `fix: ${binding.fix}`];
   if (reason === 'no_default_provider') return ['set one: archon ai default <provider>'];
+  if (reason === 'no_provider_installed') return [`install one: ${PROVIDER_INSTALL_COMMAND}`];
   return fileSetting === undefined ? [] : [fileSettingFix(fileSetting)];
 }
 
@@ -407,10 +411,9 @@ function handOffIncompleteLines(runId: string, files: readonly TriggerFileReport
 
 /**
  * What run `runId`'s stop recorded about the starts its end caused, as `workflow get` and the
- * item read print it under the run: a header, then its details indented. Empty when it has none.
- * A refused start reads as everywhere else (`refusedStartLines`), with the retry or route its
- * refusal recorded; a limit names no grant, which a later step can make stale. Whether a refusal
- * still stops the item is the attention queue's, and `trigger retry` refuses a stale retry.
+ * item read print it under the run: a header, then its details indented; empty for none. Each
+ * refusal reads as attention's, with the way past it. An accepted retry or grant takes it off; a
+ * later step does not, so whether it still stops the item is attention's, checked again on retry.
  */
 export function runStopRecordLines(
   runId: string,
@@ -422,6 +425,7 @@ export function runStopRecordLines(
       : [
           limitText(limit),
           ...(limit.receiptId === undefined ? [] : [inspectLine(limit.receiptId)]),
+          oneMoreStartLine(limit),
         ]),
     ...refusedStartLines(refused),
     ...handOffIncompleteLines(runId, handOffIncomplete),
@@ -705,9 +709,8 @@ function refusedStartItemLines(
   if (limit === undefined)
     lines.push(
       `this clears when a step starts on item ${itemKey}: ${command(`run --workflow ${shellWord(workflow ?? '<workflow>')} --project <project> --item ${shellWord(itemKey)}`)}, with the inputs that workflow requires`,
-      causedBy === undefined
-        ? `or when binding ${bindingId} fires again and starts it`
-        : `or when binding ${bindingId} fires again and starts it; closing run ${causedBy.runId}'s stop does not clear this`
+      `or when ${refusalStartsAgainText(item.start)}` +
+        (causedBy === undefined ? '' : `; closing run ${causedBy.runId}'s stop does not clear this`)
     );
   lines.push(...endedLeavesLine(item), `see the refusal: archon trigger inspect ${receiptId}`);
   return lines;

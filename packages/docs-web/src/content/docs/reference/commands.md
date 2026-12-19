@@ -35,7 +35,8 @@ A command that takes `<id|name>` accepts a project id or its exact, case-sensiti
 
 | Command | Description |
 |---------|-------------|
-| `/workflow list` (or `ls`) | Show available workflows |
+| `/workflow <subcommand>` | Run and drive workflows; the subcommands follow |
+| `/workflow list` or `/workflow ls` | Show available workflows |
 | `/workflow reload` | Reload workflow definitions |
 | `/workflow run <name> [message]` | Run a workflow directly |
 

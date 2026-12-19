@@ -65,6 +65,8 @@ import {
   slugifyFolderName,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { shellWord } from '@archon/workflows/shell-word';
+import { operatorDeclarations } from '../operations/operator-declarations';
 import { parseGitRemote } from '@archon/paths/git-remote';
 import { findCommandFiles } from '../utils/commands';
 import { createLogger } from '@archon/paths';
@@ -150,11 +152,17 @@ function localCloneSource(url: string): string | null {
   return isAbsolute(url) || url.startsWith('.') ? resolve(url) : null;
 }
 
-export function rejectExistingChoice(options: RegistrationOptions): void {
+/** The one rule for which initial-registration choices a repeat registration of `existing` refuses. */
+export function rejectExistingChoice(existing: Codebase, options: RegistrationOptions): void {
+  const { projectRename: rename, projectSet: set } = operatorDeclarations;
+  const name = options.name?.trim(); // An empty name is no name, as on first registration.
+  if (name && name !== existing.name)
+    throw new ProjectRegistrationError(
+      `This path is already registered as project "${existing.name}"; name applies only to initial registration. Rename it with ${rename.name} (on the CLI: \`archon ${rename.cli.command.join(' ')} --project ${existing.id} --name ${shellWord(name)}\`), or name it "${existing.name}".`
+    );
   if (options.baseBranch !== undefined)
     throw new ProjectRegistrationError(
-      'baseBranch applies only to initial registration; this project is already registered. Change it with projectSet ' +
-        "(on the CLI: `archon project set --project <id|name> --base-branch <name>`), or set a run's base for one run."
+      `baseBranch applies only to initial registration; this project is already registered. Change it with ${set.name} (on the CLI: \`archon ${set.cli.command.join(' ')} --project <id|name> --base-branch <name>\`), or set a run's base for one run.`
     );
 }
 
@@ -410,7 +418,7 @@ async function reuseRegisteredCheckout(
   options: CloneOptions,
   appSource: ReturnType<typeof appRepository>
 ): Promise<RegisterResult> {
-  rejectExistingChoice(options);
+  rejectExistingChoice(existing, options);
   const identity = resolveRepoProjectIdentity(existing.name, existing.default_cwd);
   const managedSource = identity && getProjectSourcePath(identity.owner, identity.repo);
   const isManaged =
@@ -629,7 +637,7 @@ export async function existingRepository(
   existing: Codebase,
   options: RegistrationOptions
 ): Promise<RegisterResult> {
-  rejectExistingChoice(options);
+  rejectExistingChoice(existing, options);
   if (existing.repository_url)
     await assertCheckoutRemote(existing.default_cwd, existing.repository_url);
   return existingRegistration(existing);
@@ -758,7 +766,7 @@ export async function registerFolder(
         `Project "${existing.name}" is already registered as a repo at ${resolvedPath}; cannot register it as a folder project.`
       );
     }
-    rejectExistingChoice(options);
+    rejectExistingChoice(existing, { ...options, name });
     return existingRegistration(existing);
   }
 

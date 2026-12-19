@@ -213,7 +213,11 @@ describe('a GitHub delivery refused while its event was mapped', () => {
       // The refusal names the route that works for its source.
       expect(await bindingOf(refusedId)).toEqual({
         status: 'rejected',
-        refusal: { reason: 'rejected_by_source', route: { kind: 'redeliver', deliveryId: 'd-1' } },
+        refusal: {
+          reason: 'rejected_by_source',
+          route: { kind: 'redeliver', deliveryId: 'd-1' },
+          problem: reason,
+        },
       });
       expect(await preparationError(refusedId)).toBe(reason);
 
@@ -318,7 +322,11 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     const refusedId = refused?.id ?? '';
     expect(await bindingOf(refusedId)).toEqual({
       status: 'rejected',
-      refusal: { reason: 'rejected_by_source', route: { kind: 'redeliver', deliveryId: 'd-1' } },
+      refusal: {
+        reason: 'rejected_by_source',
+        route: { kind: 'redeliver', deliveryId: 'd-1' },
+        problem: expect.stringContaining('is in no registered project'),
+      },
     });
     const retried = await retryRefusedStart(createSqlWorkflowHost(), refusedId);
     expect(retried).toEqual({
@@ -429,7 +437,11 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
     const [refused] = await receipts();
     expect(await bindingOf(refused?.id ?? '')).toEqual({
       status: 'rejected',
-      refusal: { reason: 'rejected_by_source', route: { kind: 'resend', messageId: 'msg-1' } },
+      refusal: {
+        reason: 'rejected_by_source',
+        route: { kind: 'resend', messageId: 'msg-1' },
+        problem: "Input 'name': pointer /data/missing did not resolve",
+      },
     });
     const fixed = await standard('/data/name');
     expect(await fixed.receive('standard', message('msg-1'))).toBe('accepted');

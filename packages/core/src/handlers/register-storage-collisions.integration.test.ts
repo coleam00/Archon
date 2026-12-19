@@ -1346,7 +1346,9 @@ describe('project storage collisions', () => {
     const third = await registerFolder(join(root, 'c'), 'my-app');
     expect(third.name).toBe('my-app-3');
     expect(await storageRoot(third.codebaseId)).not.toBe(await storageRoot(first.codebaseId));
-    expect((await registerFolder(join(root, 'c'), 'other')).codebaseId).toBe(third.codebaseId);
+    expect((await registerFolder(join(root, 'c'))).codebaseId).toBe(third.codebaseId);
+    // The name it asked for is not the name it holds, so `--project my-app` would miss it.
+    await expect(registerFolder(join(root, 'c'), 'my-app')).rejects.toThrow('"my-app-3"');
     expect((await getCodebase(first.codebaseId))?.name).toBe('My App');
   });
 

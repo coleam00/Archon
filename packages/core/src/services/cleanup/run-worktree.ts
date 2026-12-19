@@ -20,9 +20,10 @@ import {
 import type { IsolationEnvironmentRow } from '@archon/isolation';
 import {
   execFileAsync,
-  hasUncommittedChangesStrict,
   isWorktreeRegistered,
   listWorktrees,
+  readRemovalWork,
+  removalWorkReason,
   toBranchName,
   toRepoPath,
   toWorktreePath,
@@ -98,8 +99,13 @@ async function judgeLocalCompletedWorktree(
   liveTips: readonly string[]
 ): Promise<WorktreeDisposition> {
   const path = toWorktreePath(env.working_path);
-  if ((await worktreeExists(path)) && (await hasUncommittedChangesStrict(path))) {
-    return { disposition: 'retained', reason: 'uncommitted_changes' };
+  const work = (await worktreeExists(path)) ? await readRemovalWork(path) : 'none';
+  if (work !== 'none') {
+    return {
+      disposition: 'retained',
+      reason: 'uncommitted_changes',
+      detail: removalWorkReason(work),
+    };
   }
   const commits = await countUnpushedCommits(env, repo, liveTips);
   if (commits > 0) {

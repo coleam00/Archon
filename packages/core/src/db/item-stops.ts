@@ -20,7 +20,6 @@ import {
   type ItemStopped,
   type StoppedLimit,
   type StoppedRefusal,
-  type StoredStoppedRefusal,
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { RUN_FAILED_METADATA_KEY, runFailureListed } from '@archon/workflows/schemas/item-role';
@@ -440,9 +439,10 @@ export async function recordRunRefusedStart(
 }
 
 /**
- * Inside the write that accepts a retry (`archon trigger retry`), take the refusal of the
- * binding it retries off the causing run's stop: the retry either starts the start or is
- * refused again, which records its own refusal there. The refused receipt keeps its row.
+ * Inside the write that accepts a retry (`archon trigger retry`, `--grant` included), take the
+ * refusal of the binding it retries, at its limit or before launch, off the causing run's stop:
+ * the retry either starts the start or is refused again, which records its own refusal there.
+ * The refused receipt keeps its row.
  */
 export async function dropRetriedRefusal(
   query: Query,
@@ -469,18 +469,22 @@ export async function dropRestartRefusals(query: Query, runId: string): Promise<
   await dropRefusals(query, runId, entry => entry.bindingId === RESTART_BINDING_ID);
 }
 
-/** Take the refused starts `drops` matches off the stop of `runId`. */
+/** Take the refused starts `drops` matches off the stop of `runId`, its limit included. */
 async function dropRefusals(
   query: Query,
   runId: string,
-  drops: (entry: StoredStoppedRefusal) => boolean
+  drops: (entry: Pick<StoppedLimit, 'receiptId' | 'bindingId'>) => boolean
 ): Promise<void> {
   await changeRefusalStop(query, runId, stop => {
     // A run that recorded no stop shows no refusal; writing one would make it stop its item.
     if (stop === undefined) return undefined;
-    const { summary, refused, ...rest } = stop;
+    const { summary, refused, limit, ...rest } = stop;
     const kept = (refused ?? []).filter(entry => !drops(entry));
-    return itemStoppedMetadata(summary, { ...rest, ...(kept.length > 0 ? { refused: kept } : {}) });
+    return itemStoppedMetadata(summary, {
+      ...rest,
+      ...(kept.length > 0 ? { refused: kept } : {}),
+      ...(limit !== undefined && !drops(limit) ? { limit } : {}),
+    });
   });
 }
 

@@ -211,8 +211,8 @@ describe('users', () => {
       expect(mockWithTransaction).toHaveBeenCalledTimes(1);
       expect(mockQuery).toHaveBeenNthCalledWith(
         2,
-        'INSERT INTO remote_agent_users (display_name, role) VALUES ($1, $2) RETURNING *',
-        ['Bob', 'member']
+        'INSERT INTO remote_agent_users (display_name, email, role) VALUES ($1, $2, $3) RETURNING *',
+        ['Bob', null, 'member']
       );
       expect(mockQuery).toHaveBeenNthCalledWith(
         3,
@@ -233,8 +233,8 @@ describe('users', () => {
       expect(mockWithTransaction).toHaveBeenCalledTimes(1);
       expect(mockQuery).toHaveBeenNthCalledWith(
         2,
-        'INSERT INTO remote_agent_users (display_name, role) VALUES ($1, $2) RETURNING *',
-        ['Bob', 'member']
+        'INSERT INTO remote_agent_users (display_name, email, role) VALUES ($1, $2, $3) RETURNING *',
+        ['Bob', null, 'member']
       );
       expect(mockQuery).toHaveBeenNthCalledWith(
         3,

@@ -9,6 +9,7 @@ import * as namedCredentials from '@archon/core/db/named-credentials';
 import * as oauthGrants from '@archon/core/db/oauth-grants';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { findOrCreateUserByPlatformIdentity, getUserById } from '@archon/core/db/users';
+import type { HostWaking } from '@archon/core/operations/answer-continuation';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { homeBackupInstall } from '@archon/core/operations/home-backup-install';
 import { installOperatorName } from '@archon/core/operations/operator-identity';
@@ -56,11 +57,14 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
   const { drainQueuedStarts, triggerHostId, wakes } = host;
   const store = createWorkflowStore();
   const records = createWorkflowHostStore();
+  // An answered pause is continued by this server's scheduler, when it wakes. The queue's
+  // `no_waker` item and an answer name wakers from this one fact, so they cannot disagree.
+  const hostWaking: HostWaking = wakes ? 'wakes' : 'no_wake_server';
   return {
-    queue: operatorAttentionQueue(store, records.isolation),
+    queue: operatorAttentionQueue(store, records.isolation, hostWaking),
     operations: createSqlWorkflowOperations(),
     // The one role lookup the table reads to check an admin-only operation's caller.
-    roleOf: async userId => (await getUserById(userId))?.role,
+    userOf: getUserById,
     projects: {
       codebases: codebaseDb,
       renameProject: codebaseDb.renameCodebase,
@@ -114,6 +118,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
       runId,
       kind: wakes ? 'scheduled' : 'not_scheduled',
     }),
+    hostWaking,
     drainQueuedStarts,
     capacity: { store },
     runCleanup: { store },

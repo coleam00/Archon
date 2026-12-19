@@ -1114,6 +1114,10 @@ export const sqliteDialect: SqlDialect = {
     return "datetime('now')";
   },
 
+  timestamp(at: Date): string {
+    return at.toISOString().replace('T', ' ').replace('Z', '');
+  },
+
   jsonMerge(column: string, paramIndex: number): string {
     // Top-level, as Postgres `||`: json_patch is RFC 7396, which recurses and deletes a
     // null at any depth, so a stored input that resolved to null was lost (#5939).
