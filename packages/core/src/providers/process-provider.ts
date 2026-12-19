@@ -25,6 +25,7 @@ import {
   PluginProtocolError,
   PluginProtocolMismatchError,
   PluginRemoteError,
+  providerStartupRefusalMessage,
   type ConnectedProvider,
   type ProviderPluginDescriptor,
 } from '@archon/provider-contract/plugin';
@@ -46,6 +47,17 @@ export class ProviderPluginExitedError extends Error {
     );
     this.name = 'ProviderPluginExitedError';
   }
+}
+
+function pluginRequestFailure(
+  descriptor: ProviderPluginDescriptor,
+  error: PluginRemoteError
+): PluginRemoteError {
+  const refusal = providerStartupRefusalMessage(error.data);
+  return new PluginRemoteError(
+    error.code,
+    refusal ?? `Provider plugin ${descriptor.id} request failed (RPC ${String(error.code)})`
+  );
 }
 
 // detail and evidence hold no text from the plugin's line; cause can, so it stays unread.
@@ -289,11 +301,7 @@ function startProcess(
           child.signalCode,
           evidence()
         );
-      if (error instanceof PluginRemoteError)
-        return new PluginRemoteError(
-          error.code,
-          `Provider plugin ${descriptor.id} request failed (RPC ${String(error.code)})`
-        );
+      if (error instanceof PluginRemoteError) return pluginRequestFailure(descriptor, error);
       if (error instanceof PluginProtocolError) return protocolFailure(descriptor, log, error);
       return new Error(redact(error instanceof Error ? error.message : String(error)));
     },

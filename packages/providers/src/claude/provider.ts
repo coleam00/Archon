@@ -25,6 +25,7 @@
  *   `shouldPassNoEnvFile` for the `--no-env-file` flag.
  */
 import { buildProviderSubprocessEnv } from '@archon/provider-contract';
+import { ProviderStartupRefusalError } from '@archon/provider-contract/plugin';
 import type {
   CredentialStatus,
   ProviderCredentialInput,
@@ -647,10 +648,7 @@ export class ClaudeProvider implements IAgentProvider {
 
   constructor() {
     if (getProcessUid() === 0 && process.env.IS_SANDBOX !== '1') {
-      throw new Error(
-        'Claude Code SDK does not support bypassPermissions when running as root (UID 0). ' +
-          'Run as a non-root user, set IS_SANDBOX=1, or use the Dockerfile which creates a non-root appuser.'
-      );
+      throw new ProviderStartupRefusalError('root_user_unsupported');
     }
   }
 

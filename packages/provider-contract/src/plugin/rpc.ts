@@ -59,6 +59,31 @@ export class PluginRemoteError extends Error {
   }
 }
 
+// Only these closed codes may cross the plugin boundary to select fixed host-authored prose.
+// Plugin-provided messages and extra data stay private.
+const PROVIDER_STARTUP_REFUSALS = ['root_user_unsupported'] as const;
+export type ProviderStartupRefusal = (typeof PROVIDER_STARTUP_REFUSALS)[number];
+
+const PROVIDER_STARTUP_REFUSAL_MESSAGES: Record<ProviderStartupRefusal, string> = {
+  root_user_unsupported:
+    'Claude Code SDK does not support bypassPermissions when running as root (UID 0). ' +
+    'Run as a non-root user, set IS_SANDBOX=1, or use the Dockerfile which creates a non-root appuser.',
+};
+
+const providerStartupRefusalSchema = z.object({ code: z.enum(PROVIDER_STARTUP_REFUSALS) }).strict();
+
+export function providerStartupRefusalMessage(data: unknown): string | undefined {
+  const parsed = providerStartupRefusalSchema.safeParse(data);
+  return parsed.success ? PROVIDER_STARTUP_REFUSAL_MESSAGES[parsed.data.code] : undefined;
+}
+
+export class ProviderStartupRefusalError extends PluginRemoteError {
+  constructor(public readonly refusal: ProviderStartupRefusal) {
+    super(-32603, PROVIDER_STARTUP_REFUSAL_MESSAGES[refusal], { code: refusal });
+    this.name = 'ProviderStartupRefusalError';
+  }
+}
+
 const idSchema = z.union([z.string(), z.number().int()]);
 const rpcBase = { jsonrpc: z.literal('2.0') };
 export const rpcMessageSchema = z.union([
