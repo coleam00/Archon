@@ -412,9 +412,11 @@ function eventBindingId(value: unknown): string | undefined {
  * A trigger file (run-ended, asks-settled, fire-only or timer) as an engine before 0.19
  * wrote it: the pack's trigger document without its top-level `pack`. One definition for both
  * halves of the path: a document that parses is in that format, and what it parses to is what
- * the pack wrote there then, which the apply compares with the file that is there now. Ends
- * in 0.20, which removes the rewrite: an install that applied its packs on 0.19 has each such
- * file rewritten or refused, and from 0.20 a file without `pack` counts as written by hand.
+ * the pack wrote there then, which the apply compares with the file that is there now. No
+ * shipped release rewrites such a file: the rewrite first ships in the release after 0.20.1.
+ * Ends in 0.22, which removes it: an install that applied its packs on the release after
+ * 0.20.1 has each such file rewritten or refused, and from 0.22 a file without `pack` counts
+ * as written by hand.
  */
 const preProvenanceTriggerFileSchema = z
   .looseObject({
