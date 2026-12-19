@@ -870,6 +870,102 @@ describe('archon pack bindings --apply', () => {
     expect((await runEndedIn(triggers())).map(entry => basename(entry.file))).toContain(target);
   });
 
+  it('rewrites run-ended and asks-settled trigger files from before pack without --force', async () => {
+    const declaration = `${RUN_ENDED_DECLARATION}${ASKS_SETTLED_DECLARATION.replace('bindings:\n', '')}`;
+    await writePack(declaration);
+    await packCommand('bindings', ['fixture'], options({ apply: true }));
+    const triggerDir = triggers();
+    const names = (await readdir(triggerDir)).sort();
+    expect((await readdir(out)).sort()).toEqual(names);
+    const stripPack = async (dir: string) => {
+      for (const name of names) {
+        const file = join(dir, name);
+        const { pack: _pack, ...document } = JSON.parse(await readFile(file, 'utf8')) as Record<
+          string,
+          unknown
+        >;
+        await writeFile(file, fileText(document));
+      }
+    };
+    await stripPack(triggerDir);
+    await stripPack(out);
+    const hasLine = (printed: string, text: string) =>
+      printed.split('\n').some(entry => entry.trim().replace(/ +/g, ' ') === text);
+
+    logSpy.mockClear();
+    await packCommand('bindings', ['fixture'], options({ apply: true, dryRun: true }));
+    const preview = logSpy.mock.calls.flat().join('\n');
+    for (const name of names) {
+      expect(hasLine(preview, `rewrite ${name} (old format, same binding)`)).toBe(true);
+      expect(hasLine(preview, `rewrite (out) ${name} (old format, same binding)`)).toBe(true);
+      expect(JSON.parse(await readFile(join(triggerDir, name), 'utf8'))).not.toHaveProperty('pack');
+      expect(JSON.parse(await readFile(join(out, name), 'utf8'))).not.toHaveProperty('pack');
+    }
+
+    await packCommand('bindings', ['fixture'], options({ apply: true }));
+    for (const dir of [triggerDir, out]) {
+      for (const name of names) {
+        const written = JSON.parse(await readFile(join(dir, name), 'utf8')) as {
+          pack: { key: string; repository: string };
+        };
+        expect(written.pack).toMatchObject({
+          key: 'fixture',
+          repository: 'git.example.com/acme/widgets',
+        });
+      }
+    }
+    expect((await readOnBindings(triggerDir)).bindings).toHaveLength(names.length);
+
+    logSpy.mockClear();
+    await packCommand('bindings', ['fixture'], options({ apply: true }));
+    expect(logSpy.mock.calls.flat().join('\n')).toContain('0 to rewrite');
+  });
+
+  it('refuses a trigger file from before pack that differs, naming the differing fields', async () => {
+    await writePack(RUN_ENDED_DECLARATION);
+    await packCommand('bindings', ['fixture'], options({ apply: true }));
+    const triggerDir = triggers();
+    const names = (await readdir(triggerDir)).sort();
+    const edited = names[0] ?? '';
+    const unchanged = names[1] ?? '';
+    for (const dir of [triggerDir, out]) {
+      for (const name of names) {
+        const file = join(dir, name);
+        const { pack: _pack, ...document } = JSON.parse(await readFile(file, 'utf8')) as Record<
+          string,
+          unknown
+        >;
+        if (name === edited) {
+          const on = document.on as { runEnded: { inputs?: Record<string, unknown> } };
+          delete on.runEnded.inputs?.issue;
+        }
+        await writeFile(file, fileText(document));
+      }
+    }
+    const hasLine = (message: string, text: string) =>
+      message.split('\n').some(entry => entry.trim().replace(/ +/g, ' ') === text);
+    const attempt = (dryRun: boolean) =>
+      packCommand('bindings', ['fixture'], options({ apply: true, dryRun })).then(
+        () => '',
+        (error: unknown) => (error as Error).message
+      );
+    for (const dryRun of [true, false]) {
+      const message = await attempt(dryRun);
+      expect(message).toContain(edited);
+      expect(message).toContain('on.runEnded.inputs.issue');
+      expect(hasLine(message, `rewrite ${unchanged} (old format, same binding)`)).toBe(true);
+      expect(hasLine(message, `rewrite (out) ${unchanged} (old format, same binding)`)).toBe(true);
+      expect(JSON.parse(await readFile(join(triggerDir, edited), 'utf8'))).not.toHaveProperty(
+        'pack'
+      );
+      expect(JSON.parse(await readFile(join(out, edited), 'utf8'))).not.toHaveProperty('pack');
+    }
+
+    await packCommand('bindings', ['fixture'], options({ apply: true, force: true }));
+    expect(JSON.parse(await readFile(join(triggerDir, edited), 'utf8'))).toHaveProperty('pack');
+    expect(JSON.parse(await readFile(join(out, edited), 'utf8'))).toHaveProperty('pack');
+  });
+
   it('previews run-ended files without opening the install database', async () => {
     await writePack(RUN_ENDED_DECLARATION);
     await packCommand('bindings', ['fixture'], options({ apply: true, dryRun: true }));

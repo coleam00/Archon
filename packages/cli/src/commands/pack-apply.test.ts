@@ -117,4 +117,96 @@ describe('planApply', () => {
       expect(plan.refused).toEqual([expect.stringContaining('counts as written by hand')]);
     });
   });
+
+  describe('a trigger file in the format before pack', () => {
+    const binding = {
+      bindingId: 'after-plan',
+      bindingRevision: null,
+      hostId: 'host-1',
+      resource: 'fixture:repo:build',
+      overlap: 'queue',
+      launch: { workflowName: 'build', inputs: {}, isolation: { kind: 'in-place' } },
+    };
+    const documentOf = (on: Record<string, unknown>) => ({
+      version: 1,
+      sourceInstanceId: 'after-plan',
+      binding,
+      on,
+      pack: own('after-plan'),
+    });
+    const withoutPack = ({ pack: _pack, ...document }: Record<string, unknown>) => document;
+    const run = (document: Record<string, unknown>, value: unknown, force: boolean) =>
+      planApply([desired('t.json', document)], [registered('t.json', value)], scope, force);
+    const cases: [string, Record<string, unknown>][] = [
+      [
+        'run-ended',
+        {
+          runEnded: {
+            workflowName: 'plan',
+            outcome: 'planned',
+            inputs: { issue: { input: 'issue' } },
+          },
+        },
+      ],
+      [
+        'asks-settled',
+        {
+          asksSettled: {
+            workflowName: 'ask',
+            settled: 'answered',
+            inputs: { plan: { answers: true } },
+          },
+        },
+      ],
+    ];
+
+    it.each(cases)('rewrites a matching %s trigger file without --force', (_kind, on) => {
+      const document = documentOf(on);
+      const old = withoutPack(document);
+      for (const force of [false, true]) {
+        const plan = run(document, old, force);
+        expect(plan.rewrite.map(item => item.name)).toEqual(['t.json']);
+        expect(plan.takeOver).toEqual([]);
+        expect(plan.refused).toEqual([]);
+      }
+    });
+
+    it('names the fields that differ and takes over only with --force', () => {
+      const document = documentOf(cases[0]?.[1] ?? {});
+      const old = withoutPack(document);
+      const edited = {
+        ...old,
+        on: {
+          runEnded: {
+            workflowName: 'plan',
+            outcome: 'planned',
+            inputs: { plan: { result: '/plan' } },
+          },
+        },
+      };
+      const refused = run(document, edited, false);
+      expect(refused.rewrite).toEqual([]);
+      expect(refused.refused).toEqual([
+        expect.stringContaining(
+          'differs from the binding the pack writes there in on.runEnded.inputs.issue, on.runEnded.inputs.plan.'
+        ),
+      ]);
+      const forced = run(document, edited, true);
+      expect(forced.takeOver.map(item => item.name)).toEqual(['t.json']);
+      expect(forced.refused).toEqual([]);
+    });
+
+    it('rewrites a timer file from before pack as well', () => {
+      const document = {
+        version: 1,
+        sourceInstanceId: 'sweep',
+        binding,
+        schedule: { intervalSeconds: 600, runAtLoad: false },
+        pack: own('sweep'),
+      };
+      const plan = run(document, withoutPack(document), false);
+      expect(plan.rewrite.map(item => item.name)).toEqual(['t.json']);
+      expect(plan.refused).toEqual([]);
+    });
+  });
 });
