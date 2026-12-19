@@ -12,13 +12,13 @@ describe('git utilities', () => {
     execSpy.mockRestore();
   });
 
-  describe('hasUncommittedChangesStrict', () => {
+  describe('readRemovalWork', () => {
     test.each(['', '?? new-file\0', ' M tracked\0'])(
       'uses explicit removal status flags and record presence: %j',
       async stdout => {
         execSpy.mockResolvedValue({ stdout, stderr: '' });
-        expect(await git.hasUncommittedChangesStrict(worktree('/workspace/wt'))).toBe(
-          stdout.length > 0
+        expect(await git.readRemovalWork(worktree('/workspace/wt'))).toBe(
+          stdout.length > 0 ? 'status' : 'none'
         );
         expect(execSpy).toHaveBeenCalledWith(
           'git',
@@ -39,9 +39,7 @@ describe('git utilities', () => {
     test('propagates status failures rather than reporting dirty state', async () => {
       const failure = new Error('status unavailable');
       execSpy.mockRejectedValue(failure);
-      await expect(git.hasUncommittedChangesStrict(worktree('/workspace/wt'))).rejects.toBe(
-        failure
-      );
+      await expect(git.readRemovalWork(worktree('/workspace/wt'))).rejects.toBe(failure);
     });
   });
 

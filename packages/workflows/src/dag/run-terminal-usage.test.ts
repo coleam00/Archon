@@ -40,7 +40,13 @@ import {
   readTranscript,
 } from './test-utils';
 import { executeDagWorkflow } from '../dag-executor';
-import type { DagNode, AgentNode, NodeOutput, WorkflowRun } from '../schemas';
+import {
+  dagNodeSchema,
+  type DagNode,
+  type AgentNode,
+  type NodeOutput,
+  type WorkflowRun,
+} from '../schemas';
 import type { IWorkflowStore, PersistedNodeOutput } from '../store';
 import type { RunEnd, WorkflowDeps } from '../deps';
 import type { LinkedRunEndedStart, SourceReceiptAcceptance } from '../schemas/resource-start';
@@ -639,7 +645,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     ]);
   });
 
-  it('records usage accumulated before an approval gate PAUSES the run', async () => {
+  it('records usage accumulated before an attention wait PAUSES the run', async () => {
     // A paused run may never resume (an operator can abandon it, cancelling it without
     // running it again), so the pause is its only chance to record what it spent.
     mockSendQueryDag.mockImplementation(async function* () {
@@ -654,7 +660,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
 
     const store = createMockStore();
     let paused = false;
-    store.pauseWorkflowRun = mock(() => {
+    store.pauseWorkflowRunForWait = mock(() => {
       paused = true;
       return Promise.resolve();
     });
@@ -672,22 +678,18 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
           name: 'usage-on-pause',
           nodes: [
             { id: 'analyze', kind: 'agent', source: { kind: 'inline', prompt: 'Analyze.' } },
-            {
+            dagNodeSchema.parse({
               id: 'review',
-              kind: 'gate',
-              message: 'Ship it?',
-              decisions: [{ id: 'approve' }, { id: 'reject' }],
-              captureResponse: false,
-              decisionsAuthored: false,
+              wait: { attention: 'Ship it?', form: 'approval' },
               depends_on: ['analyze'],
-            },
+            }),
           ],
         },
         workflowRun: makeWorkflowRun(),
       })
     );
 
-    expect(store.pauseWorkflowRun).toHaveBeenCalled();
+    expect(store.pauseWorkflowRunForWait).toHaveBeenCalled();
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
     expect(runUsageWrites(store)).toEqual([
       { total_cost_usd: 0.04, total_tokens_in: 60, total_tokens_out: 6 },
@@ -1561,58 +1563,6 @@ describe('executeDagWorkflow -- run budget (#2814)', () => {
     expect(exitReason(counted)).toBe('budget_refused');
     // No AI attempt ran, so the refused run records no cost.
     expect(runUsageWrites(counted).some(write => 'total_cost_usd' in write)).toBe(false);
-  });
-
-  it('admits an approval rework attempt like any other attempt', async () => {
-    providerCosts(0.1);
-    const store = createMockStore();
-    store.getDagResumeSnapshot.mockImplementation(async () => ({
-      completedNodeOutputs: new Map(),
-      fanOutSnapshots: new Map(),
-      failedNodes: new Map(),
-      unresolvedNodeStarts: new Set(),
-      costUsd: 0.1,
-      budget: { workUnits: 1, spendUsd: 0.1 },
-    }));
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: {
-          name: 'rework',
-          budget: { max_work_units: 1 },
-          nodes: [
-            {
-              id: 'review',
-              kind: 'gate',
-              message: 'Approve?',
-              decisions: [
-                { id: 'approve' },
-                { id: 'reject', rework: { prompt: 'Fix: $REJECTION_REASON', maxAttempts: 3 } },
-              ],
-              captureResponse: false,
-              decisionsAuthored: false,
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('rework-run', {
-          metadata: {
-            approval: {
-              type: 'approval',
-              nodeId: 'review',
-              message: 'Approve?',
-              onRejectPrompt: 'Fix: $REJECTION_REASON',
-              onRejectMaxAttempts: 3,
-            },
-            rejection_reason: 'wrong',
-            rejection_count: 1,
-          },
-        }),
-      })
-    );
-    expect(mockSendQueryDag).not.toHaveBeenCalled();
-    expect(exitReason(store)).toBe('budget_refused');
-    expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
   });
 
   it('charges an attempt once on resume when its failure is recorded twice', async () => {

@@ -205,7 +205,7 @@ function startProcess(
   const descriptorMismatch = new Error(
     origin === 'source'
       ? options.env?.WORKFLOW_ID
-        ? `Archon's source changed under this run (built-in provider ${descriptor.id}); the run can continue with archon workflow resume ${options.env.WORKFLOW_ID}`
+        ? `Archon's source changed under this run (built-in provider ${descriptor.id}); the run can continue with archon workflow resume --run ${options.env.WORKFLOW_ID}`
         : `The Archon process is running older code than the checkout (built-in provider ${descriptor.id}); restart the Archon process`
       : `Provider plugin ${descriptor.id} changed since install; run archon plugin update for this plugin`
   );

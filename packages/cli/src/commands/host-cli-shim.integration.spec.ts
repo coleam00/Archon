@@ -79,15 +79,15 @@ nodes:
       ]);
       return { code, out: stdout + stderr };
     };
+    const added = await output([
+      ...[process.execPath, agentShellCli, 'project', 'add', '--path', project, '--folder'],
+      ...['--name', 'project'],
+    ]);
+    expect(added.code, added.out).toBe(0);
+    // The run's executor is started with this process's argv, so it runs the stand-in too.
     const run = await output([
-      process.execPath,
-      agentShellCli,
-      'workflow',
-      'run',
-      'which-archon',
-      '--folder',
-      '--config',
-      runConfig,
+      ...[process.execPath, agentShellCli, 'workflow', 'run', '--workflow', 'which-archon'],
+      ...['--project', 'project', '--config', runConfig],
     ]);
     expect(run.code, run.out).toBe(0);
     const engine = await output([...archonCliInvocation(), 'version']);

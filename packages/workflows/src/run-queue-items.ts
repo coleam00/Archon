@@ -11,7 +11,6 @@ import { compareAge } from './attention-query';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
 import type { FanOutPosition, RunAttentionQueueItem } from './attention-queue';
 import { projectRefForRun } from './project-ref';
-import { waitOccurrence } from './schemas/pause-occurrence';
 import {
   attentionLabels,
   attentionRevision,
@@ -25,6 +24,8 @@ import {
 } from './schemas/workflow-run';
 import { stalledStreams, type StalledAttention } from './stalled-streams';
 import { runItemRef } from './schemas/run-item-ref';
+import { limitFields } from './attention-queue-item';
+import type { LimitFailure } from './node-record-reader';
 
 /**
  * The ref of the event wait a paused run sits at, as a pause's ref: its run and the wait's
@@ -36,7 +37,8 @@ export function eventWaitRef(
   run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'>
 ): string | undefined {
   const wait = pausedEventWait(run);
-  return wait === undefined ? undefined : runItemRef(run.id, waitOccurrence(wait));
+  // A wait an older version recorded without a pause identity has no ref: it takes only abandon.
+  return wait?.pauseId === undefined ? undefined : runItemRef(run.id, wait.pauseId);
 }
 
 /** The command that signals the event wait `ref` names, as `surface` spells it. */
@@ -54,8 +56,8 @@ export interface AttentionQueueItemSources {
   item: WorkflowItem | null;
   /** The item has priority; false without an item. */
   priority: boolean;
-  /** For a usage-limit wait, the provider its node's failure record names, when it names one. */
-  limitProvider?: string;
+  /** For a usage-limit wait, what its node's failure record names, when it names a provider. */
+  limit?: LimitFailure;
 }
 
 /** The fan-out position a child run records at spawn, or null when it is not a fan-out child. */
@@ -152,7 +154,7 @@ function pausedRunItem(
   switch (attention.kind) {
     case 'attention':
       return {
-        kind: 'attention',
+        kind: 'ask',
         ref: attention.ref,
         ...base,
         run: { ...held, node: attention.nodeId, occurrence: attention.occurrence },
@@ -164,15 +166,6 @@ function pausedRunItem(
           ? { recommendation: attention.recommendation }
           : {}),
       };
-    case 'awaiting_response':
-      return {
-        kind: 'awaiting_response',
-        ref: attention.ref,
-        ...base,
-        run: { ...held, node: attention.respondTo.nodeId, occurrence: attention.occurrence },
-        message: attention.message,
-        decisions: attention.decisions,
-      };
     case 'usage_limit':
       return {
         kind: 'usage_limit',
@@ -180,7 +173,7 @@ function pausedRunItem(
         ...base,
         run: { ...held, node: attention.nodeId },
         resetAt: attention.resumeAt,
-        provider: sources.limitProvider,
+        ...(sources.limit === undefined ? {} : limitFields(sources.limit)),
       };
     case 'unreadable':
       return {

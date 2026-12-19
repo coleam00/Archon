@@ -13,6 +13,7 @@ import {
   type IWorkflowStore,
   type ResumeRefusedState,
 } from '@archon/workflows/store';
+import { operatorDeclarations } from '../operations/operator-declarations';
 import { startRunLiveOwner } from '../services/run-live-owner';
 import {
   alreadyContinuing,
@@ -65,7 +66,7 @@ export function unverifiableSourceGuidance(
   runId: string,
   error: runSource.WorkflowSourceIntegrityError
 ): string {
-  return `frozen workflow source cannot be verified (${error.path ?? 'path unavailable: invalid recorded source metadata'}). Resume on the owning host with archon workflow resume ${runId}, or abandon with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}.`;
+  return `frozen workflow source cannot be verified (${error.path ?? 'path unavailable: invalid recorded source metadata'}). Resume on the owning host with ${operatorDeclarations.runResume.name} (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`), or abandon with ${operatorDeclarations.runAbandon.name} (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\`).`;
 }
 /**
  * A continuation's admission: accepted, refused with the run unchanged, or unavailable on
@@ -148,7 +149,7 @@ export async function resumeRunContinuation(
   if (run.codebase_id && !resolveProject) {
     return {
       kind: 'unavailable',
-      reason: `run belongs to codebase ${run.codebase_id}, which only the Archon host that registered it can resolve; resume it there with archon workflow resume ${run.id}`,
+      reason: `run belongs to codebase ${run.codebase_id}, which only the Archon host that registered it can resolve`,
     };
   }
   const context = await resolveContext(run);
@@ -308,7 +309,7 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     // Reported failed: the pass fails the run (`stopOnUnknownOutcome`).
     case 'outcome_unknown':
       return { kind: 'failed', error: new Error(refusal.message, { cause: admission.error }) };
-    // Clears when the holder ends, or the hold is lifted, so a later pass retries it as it does
+    // Clears when the holder ends, or the hold is withdrawn, so a later pass retries it as it does
     // a busy resource.
     case 'item_held':
     case 'checkout_held':

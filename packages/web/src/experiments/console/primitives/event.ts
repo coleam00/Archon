@@ -273,15 +273,12 @@ function toArtifact(raw: RawWorkflowEvent, base: EventBase): ArtifactEvent {
   };
 }
 
-// The server writes two rows around a human gate: `approval_requested` (carries
-// the prompt in `message`) and `approval_received` (carries the outcome in
-// `decision` + `comment`/`reason`). The prompt does NOT ride the received row;
-// these two are emitted as separate events and a future renderer would pair them
-// by nodeId. (Today nothing renders `approval` events in the run stream — paused
-// gates are driven from `run.approval` metadata — so this is correctness of
-// classification, not display.) The old code checked `approval_pending`/
-// `approval_resolved` and read a `resolution` key, none of which the server ever
-// writes, so approvals fell through to the raw-JSON fallback.
+// Versions before 0.20 wrote two rows around an approval gate, which 0.20 removed:
+// `approval_requested` (carries the prompt in `message`) and `approval_received`
+// (carries the outcome in `decision` + `comment`/`reason`). They stay in the stored
+// history of older runs, so they are still classified. The prompt does NOT ride the
+// received row; a renderer would pair the two by nodeId. (Nothing renders `approval`
+// events in the run stream, so this is correctness of classification, not display.)
 function toApprovalRequest(raw: RawWorkflowEvent, base: EventBase): ApprovalEvent {
   return { ...base, kind: 'approval', prompt: readString(raw.data, 'message'), resolution: null };
 }
@@ -439,6 +436,9 @@ const EVENT_MAPPERS = {
   // A credential check at run start could not decide and the run started anyway (#5185).
   // Rendered as `text`, NOT `system`: it explains a first-node `auth` failure.
   credential_check_inconclusive: toCredentialWarning,
+  // Which credential each provider of the run spends (#7822). Rendered as `text`: it
+  // answers which account a run billed without opening the System toggle.
+  run_credential_sources: toCredentialSources,
   // Shown as stored, behind the System toggle.
   run_attention_changed: toFallback,
   workflow_unpaused: toFallback,
@@ -512,6 +512,20 @@ function toSlotWait(raw: RawWorkflowEvent, base: EventBase): RunEvent {
     provider: readString(raw.data, 'provider'),
     capacity: readNumberOrNull(raw.data, 'capacity'),
   };
+}
+
+/** One provider's credential, as `run_credential_sources` records it. */
+function credentialSourceText(entry: Record<string, unknown>): string {
+  const vendor = readString(entry, 'vendor');
+  const who = `${readString(entry, 'provider')}${vendor ? ` (${vendor})` : ''}`;
+  if (readString(entry, 'source') === 'native') return `${who} uses this host's login`;
+  const scope = readString(entry, 'scope') === 'project' ? 'project default' : 'install default';
+  return `${who} spends '${readString(entry, 'name')}' (${scope})`;
+}
+
+function toCredentialSources(raw: RawWorkflowEvent, base: EventBase): RunEvent {
+  const entries = Array.isArray(raw.data.credentials) ? raw.data.credentials.filter(isRecord) : [];
+  return textEvent(base, `Credentials: ${entries.map(credentialSourceText).join('; ')}`);
 }
 
 function toCredentialWarning(raw: RawWorkflowEvent, base: EventBase): RunEvent {

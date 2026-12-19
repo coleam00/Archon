@@ -9,8 +9,6 @@ import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import type { RunProgress } from '@archon/workflows/schemas/run-progress';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
 import {
-  acceptedGateDecisions,
-  isApprovalContext,
   readSuppliedRunInputs,
   runAttention,
   type WorkflowRun,
@@ -100,10 +98,7 @@ function toApiRunMetadata(metadata: WorkflowRun['metadata']): ApiWorkflowRun['me
   for (const [key, schema] of Object.entries(runCostMetadataShape)) {
     if (!schema.safeParse(projected[key]).success) delete projected[key];
   }
-  const approval = projected.approval;
-  return isApprovalContext(approval)
-    ? { ...projected, approval: { ...approval, decisions: [...acceptedGateDecisions(approval)] } }
-    : projected;
+  return projected;
 }
 
 export function toApiWorkflowRun(row: WorkflowRun): ApiWorkflowRun {

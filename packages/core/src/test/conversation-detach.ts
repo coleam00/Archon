@@ -4,7 +4,7 @@ import type { TransactionQuery } from '../db/resource-slots';
 import { detachConversationProject } from '../db/conversations';
 import { createWorkflowRun } from '../db/workflows';
 import { admitResourceStart } from '../db/resource-starts';
-import type { ApprovalContext, WorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 
 function intercept(
   db: IDatabase,
@@ -448,6 +448,7 @@ export function conversationDetachTests(
       const runs = [];
       const waitingSince = '2026-10-01T00:00:00.000Z';
       const resumeAt = '2026-10-02T00:00:00.000Z';
+      // Runs an older version paused at a removed approval gate still block a detach.
       const metadataVariants = [
         { approval: { type: 'approval', nodeId: 'review', message: 'Approve this work' } },
         { approval: { type: 'interactive_loop', nodeId: 'input', message: 'Provide input' } },
@@ -471,7 +472,7 @@ export function conversationDetachTests(
             event: 'ready',
           },
         },
-      ] satisfies { approval?: ApprovalContext; wait?: WorkflowWaitContext }[];
+      ] satisfies { approval?: Record<string, unknown>; wait?: WorkflowWaitContext }[];
       for (const metadata of metadataVariants) {
         const id = crypto.randomUUID();
         runs.push({ id, status: 'paused' as const });

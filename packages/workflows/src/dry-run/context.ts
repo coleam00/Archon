@@ -102,7 +102,6 @@ export interface DryRunContext
   logDir: string;
   execCode: boolean;
   defaultStubs: boolean;
-  pauseAtGates: boolean;
   trace: DryRunTraceEntry[];
   consumedStubs: Set<string>;
   missingStubs: Set<string>;
@@ -200,8 +199,6 @@ export function resolveText(
     'dry-run-base',
     docsDir,
     undefined,
-    undefined,
-    undefined,
     loopPrevOutput,
     {
       shellSafe: surface !== 'prompt',
@@ -243,7 +240,7 @@ export function bindingShellContext(
 
 /**
  * Report which provider and model an AI-turn node will run on, and where each value came
- * from. Non-AI nodes (bash / script / approval / cancel / include / workflow) make no
+ * from. Non-AI nodes (bash / script / wait / cancel / include / workflow) make no
  * provider call, so they carry no resolution.
  *
  * Uses the executor's own resolver, never a copy of the chain: a second implementation

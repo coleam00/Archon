@@ -7,7 +7,7 @@ export async function groupUntilBash(
   run: LoopGroupRun,
   untilBash: string,
   iteration: number,
-  check: { references: TemplateSources; loopUserInput: string; loopPrevOutput: string }
+  check: { references: TemplateSources; loopPrevOutput: string }
 ): Promise<boolean | { failed: LoopGroupBodyResult }> {
   const outcome = await runUntilBash(run.ctx, run.node, {
     script: untilBash,

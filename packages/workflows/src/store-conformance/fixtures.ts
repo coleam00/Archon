@@ -1,16 +1,6 @@
 import { expect } from 'bun:test';
-import type {
-  AttentionAnswerWrite,
-  GateResolutionEvent,
-  IWorkflowStore,
-  RunOwnerLease,
-} from '../store';
-import type {
-  ApprovalContext,
-  ToolCallAttention,
-  WorkflowWaitContext,
-  WorkflowRun,
-} from '../schemas/workflow-run';
+import type { AttentionAnswerWrite, IWorkflowStore, RunOwnerLease } from '../store';
+import type { ToolCallAttention, WorkflowWaitContext, WorkflowRun } from '../schemas/workflow-run';
 
 /**
  * A live-owner lease for tests that drive a store directly. The one test-side cast: only
@@ -23,12 +13,6 @@ export function testRunOwnerLease(runId: string, { held = true } = {}): RunOwner
 // Host records referenced by the port's inputs must exist in relational targets.
 export const CONFORMANCE_CODEBASE_ID = '00000000-0000-4000-8000-000000003643';
 export const CONFORMANCE_CONVERSATION_ID = '00000000-0000-4000-8001-000000003643';
-export const approval: ApprovalContext = {
-  nodeId: 'review',
-  message: 'Choose',
-  type: 'approval',
-  pauseId: 'first',
-};
 export const wait: Extract<WorkflowWaitContext, { kind: 'time' }> = {
   owner: 'node',
   nodeId: 'wait',
@@ -63,6 +47,33 @@ export const stalledCall = (
   thresholdMs: 1_800_000,
   ...call,
 });
+/** Pause a running run at an attention wait: the ordinary way a run waits for an answer. */
+export const pauseAtAttention = (
+  store: Pick<IWorkflowStore, 'pauseWorkflowRunForWait'>,
+  id: string,
+  pause: Extract<WorkflowWaitContext, { kind: 'attention' }> = attentionWait
+): Promise<void> =>
+  store.pauseWorkflowRunForWait(id, pause, { kind: 'started', stepName: pause.nodeId });
+/** Pause a running run blocked on its sub-runs, as a `workflow:` node does. */
+export const blockOnChildren = (
+  store: Pick<IWorkflowStore, 'pauseWorkflowRunForWait'>,
+  id: string,
+  childRunIds: string[],
+  nodeId = 'each'
+): Promise<void> =>
+  store.pauseWorkflowRunForWait(
+    id,
+    {
+      owner: 'node',
+      nodeId,
+      kind: 'children',
+      pauseId: `${nodeId}-children`,
+      waitingSince: '2026-01-01T00:00:00.000Z',
+      childRunIds,
+      unspawnedItems: 0,
+    },
+    { kind: 'started', stepName: nodeId }
+  );
 export const answeredAttention = (
   answer: string,
   pause: Extract<WorkflowWaitContext, { kind: 'attention' }> = attentionWait
@@ -126,11 +137,3 @@ export async function rejection(promise: Promise<unknown>): Promise<unknown> {
   }
   throw new Error('Expected the store operation to reject');
 }
-export const gateEvents = (index: number): GateResolutionEvent[] => [
-  {
-    event_type: 'approval_received',
-    step_name: 'review',
-    data: { winner: index },
-  },
-  { event_type: 'node_completed', step_name: 'review', data: { node_output: String(index) } },
-];

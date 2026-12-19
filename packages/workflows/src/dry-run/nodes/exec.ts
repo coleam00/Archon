@@ -52,9 +52,7 @@ export async function prepareCodeExecution(
       workflowId: 'dry-run',
       baseBranch: 'dry-run-base',
       userMessage: ctx.userMessage,
-      loopUserInput: '',
       loopPrevOutput: probe?.loopPrevOutput ?? '',
-      rejectionReason: '',
       issueContext: '',
       typedArtifactsFile: probe?.typedArtifactsFile ?? '',
       nodeOutcomesFile: probe?.nodeOutcomesFile ?? '',
@@ -126,7 +124,7 @@ function codeNodeFailure(
   const spawnFailure = hostSpawnFailure({ kind: 'host' }, err);
   const spawnMessage = formatHostSpawnFailure(spawnFailure, node.runtime, command, label, cwd);
   if (spawnMessage !== undefined) return spawnMessage;
-  const { userMessage } = formatSubprocessFailure(err, label);
+  const { userMessage } = formatSubprocessFailure(err, label, command);
   return err.signal ? `${userMessage} [signal ${err.signal}]` : userMessage;
 }
 

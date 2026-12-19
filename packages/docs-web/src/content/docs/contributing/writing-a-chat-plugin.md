@@ -406,12 +406,12 @@ Each optional feature is a capability in the descriptor plus a method on the plu
 
 | Capability | Method | What it adds |
 | --- | --- | --- |
-| `runEvents` | `onRunEvent` | Workflow progress, approval requests and results for runs started in one of your conversations |
+| `runEvents` | `onRunEvent` | Workflow progress and results for runs started in one of your conversations |
 | `attentionNotices` | `attentionNotice` | A message to a place the operator chose when any run needs attention |
 | `stallNotices` | `attentionNotice` | Also a `stalled` notice when a running run's tool calls report no progress; needs `attentionNotices` |
 | `resultFooter` | `resultFooter` | Cost and token use after a reply |
 
-To render an approval request or an attention notice, offer each of its decisions or options as a control and send the click with `ctx.runAction` as `{ action: 'answer', ref, sender, choose: [<id>], text? }`, or `recommended: true` in place of `choose`. Every `gate` and `attention` notice carries the pause's `ref`, and so does an `approval_pending` event whose gate could be read; an event without a `ref` takes no control, only its answer lines. The ref names one pause, so a click on an old message cannot answer a newer question. `answer` is the only action that decides a pause: the other run actions are `resume`, for a wait with no `pauseId`, and `cancel`. The result is `{ kind: 'answered', resumed, cancelled?, cleanupWarnings? }`, where `cancelled` is true when a gate rejection ended the run and `cleanupWarnings` lists what that cancellation could not clean up; show them with the result. Show the `message` of a `forbidden` or `refused` answer only to the person who clicked.
+To render an attention notice, offer each of its options as a control and send the click with `ctx.runAction` as `{ action: 'answer', ref, sender, choose: [<id>], text? }`, or `recommended: true` in place of `choose`. Every `attention` notice carries the pause's `ref`. The ref names one pause, so a click on an old message cannot answer a newer question. `answer` is the only action that decides a pause: the other run actions are `resume` and `cancel`. The result is `{ kind: 'answered', resumed }`. Show the `message` of a `forbidden` or `refused` answer only to the person who clicked.
 
 An attention notice goes to a [route the operator configures](/guides/workflow-triggers/#get-notified-in-chat). You receive the route's `destination` unchanged and decide what it means. Return a `conversationId` if you can post the follow-up in the same thread. Slack's [`attention.ts`](https://github.com/coleam00/Archon/blob/dev/packages/chat-slack/src/attention.ts) shows every form.
 

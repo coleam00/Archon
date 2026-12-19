@@ -32,13 +32,12 @@ function attentionMessageRenderer(
     pauseFields: { loopQuestionReferences: references },
     render: text => {
       const { before, after } = nodeTemplateReferences(text, ctx);
-      const referenceTokens = loopScopeTokens(
-        { loopPrevOutputs: undefined, loopUserInput: '' },
-        'prompt'
-      ).map(token => ({
-        pattern: token.pattern,
-        resolve: persisted !== undefined ? frozen : (match: RegExpExecArray) => match[0],
-      }));
+      const referenceTokens = loopScopeTokens({ loopPrevOutputs: undefined }, 'prompt').map(
+        token => ({
+          pattern: token.pattern,
+          resolve: persisted !== undefined ? frozen : (match: RegExpExecArray) => match[0],
+        })
+      );
       const loopTokens =
         persisted !== undefined
           ? referenceTokens

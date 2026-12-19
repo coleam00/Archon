@@ -39,9 +39,15 @@ function storedAsk(position: number, closed: StoredItemAsk['closed']): StoredIte
   };
 }
 
-const act = { at: '2026-11-16T10:00:00.000Z', via: 'cli' as const, by: null, fromRun: null };
+const act = {
+  at: '2026-11-16T10:00:00.000Z',
+  via: 'cli' as const,
+  by: null,
+  byProof: null,
+  fromRun: null,
+};
 // No other ask or ruling on the item; these bindings do not read the item's answers.
-const NO_ITEM_ROWS = { asks: [], rulings: [] };
+const NO_ITEM_ROWS = { events: [], asks: [], rulings: [] };
 
 const SETTLED = [
   storedAsk(0, { as: 'answered', answer: { decision: 'keep', text: '' }, act }),

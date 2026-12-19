@@ -10,7 +10,7 @@ import {
   preparedBindingStart,
 } from '@archon/workflows/resource-start-store';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
-import { PROVIDER_RESOURCE_PREFIX } from '@archon/workflows/schemas/resource-name';
+import { ENGINE_RESOURCE_PREFIXES } from '@archon/workflows/schemas/resource-name';
 import { loadResourceCapacities } from '../config/concurrency-config';
 import { sqlInList } from './sql-in-list';
 import { decideStart, heldRequestStatus, storedBlocker } from '@archon/workflows/start-admission';
@@ -73,10 +73,11 @@ import {
 import { insertWorkflowRun } from './workflows';
 import { ensureItem } from './items';
 import { launchRunsStep } from './item-step';
+import { recordRefusalRunsSeen } from './refused-starts';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
 import { storableIntent } from './start-receipt-writes';
-import { parseStoredJson } from './stored-intent';
+import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { disposition, readStoredIntent, type RequestRow } from './start-receipt-reads';
 export {
   getStartReceipt,
@@ -84,6 +85,8 @@ export {
   listStartReceipts,
 } from './start-receipt-reads';
 export { listUnreadableQueuedStarts } from './unreadable-queue';
+export { listQueuedStartsOffHosts } from './undrained-queue';
+export { recordHostDrain, listFailedHostDrains } from './host-drains';
 import { WorkflowStatusReadError } from './workflow-run-reads';
 import { toIsoTimestamp } from './timestamps';
 import { StartHeldError, RunLimitError } from '@archon/workflows/store';
@@ -251,7 +254,7 @@ export async function admitPendingRun(input: {
       [id]
     );
     const status = run.rows[0]?.status;
-    // Checked before the hold, so a start cancelled while it waits for the lift stops waiting.
+    // Checked before the hold, so a start cancelled while it waits for the withdrawal stops waiting.
     if (status !== 'pending') throw new Error(`Run '${id}' is ${status ?? 'missing'}, not pending`);
     const topLevel = run.rows[0]?.parent_run_id == null;
     const itemId = run.rows[0]?.item_id;
@@ -426,19 +429,6 @@ export async function listQueuedResourceStartsForHost(
   });
 }
 
-const storedWorkflowNameSchema = z.object({ run: z.object({ workflow_name: z.string() }) });
-
-/** The launch's workflow name, or null when the stored launch does not read. */
-export function storedWorkflowName(launch: unknown): string | null {
-  try {
-    const parsed = storedWorkflowNameSchema.safeParse(parseStoredJson(launch));
-    return parsed.success ? parsed.data.run.workflow_name : null;
-  } catch {
-    // Malformed JSON: the item read reports the start without its workflow.
-    return null;
-  }
-}
-
 /**
  * Every resource slot, or the named ones that exist, as admission reads them
  * (`IResourceStartStore.listResourceSlots`): its limit, its live run holders and the queued
@@ -455,12 +445,12 @@ export async function listResourceSlots({
   if (resources?.length === 0) return [];
   const installed = await loadResourceCapacities();
   return readHoldsNow(async query => {
-    const params: unknown[] = [`${PROVIDER_RESOURCE_PREFIX}%`];
+    const params: unknown[] = ENGINE_RESOURCE_PREFIXES.map(prefix => `${prefix}%`);
+    const engine = params.map((_, i) => `resource_key NOT LIKE $${String(i + 1)}`).join(' AND ');
     const named =
       resources === undefined ? '' : ` AND resource_key IN (${sqlInList(params, resources)})`;
     const slots = await query<{ resource_key: string; capacity: number | string }>(
-      `SELECT resource_key, capacity FROM remote_agent_resource_slots
-        WHERE resource_key NOT LIKE $1${named}`,
+      `SELECT resource_key, capacity FROM remote_agent_resource_slots WHERE ${engine}${named}`,
       params
     );
     const cover = await readHoldCover(query);
@@ -633,6 +623,7 @@ export async function completeStartBindingPreparation(
     const item = await namedItem(query, input, row.item_key);
     const counted = await countStartLimits(query, item, persisted.limit, persisted.grants, {
       ...input,
+      requestId: input.launch.run.id,
       persisted,
     });
     if ('refused' in counted) {
@@ -647,6 +638,7 @@ export async function completeStartBindingPreparation(
           storedBindingRefusal('start_limit', { limit: counted.limit }),
         ]
       );
+      await recordRefusalRunsSeen(query, input);
       return { status: 'refused', reason: counted.refused };
     }
     const disposition = await admitResourceStartWithQuery(
@@ -759,6 +751,10 @@ async function returnToPreparation(
       WHERE id = $1 AND status = 'queued'`,
     [input.requestId]
   );
+  // An operator's grant this request used is the binding's again: its next preparation uses it.
+  await query('UPDATE remote_agent_start_grants SET request_id = NULL WHERE request_id = $1', [
+    input.requestId,
+  ]);
   const reset = await query(
     `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'pending', preparation_owner = NULL, preparation_process = NULL, updated_at = ${getDialect().now()}
       WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'complete'`,

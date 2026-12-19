@@ -207,7 +207,7 @@ nodes:
             items: {type: array, items: {type: object, properties: {value: {type: string}}}}
   - id: read
     depends_on: [review]
-    ${field === 'when' ? `bash: echo read\n    when: "${reference} == 'add'"` : `approval: {message: "${reference}"}`}
+    ${field === 'when' ? `bash: echo read\n    when: "${reference} == 'add'"` : `wait: {attention: "${reference}"}`}
 `;
   for (const [path, segment] of [
     ['typo', 'typo'],
@@ -735,26 +735,18 @@ describe('suspension placement', () => {
   it('rejects suspension nodes that can run concurrently', () => {
     const suspensionNodes = [
       `  - id: review
-    approval:
-      message: Review this`,
-      `  - id: refine
-    loop:
-      prompt: Iterate.
-      until_bash: exit 1
-      max_iterations: 2
-      interactive: true
-      gate_message: Review.`,
+    wait:
+      attention: Review this`,
       `  - id: child
     workflow: child-workflow`,
       `  - id: refine-group
     loop_group:
       until_bash: exit 0
       max_iterations: 2
-      interactive: true
-      gate_message: Review.
       nodes:
         - id: refine-step
-          bash: echo refine`,
+          wait:
+            attention: Review.`,
     ];
     for (const suspensionNode of suspensionNodes) {
       expect(

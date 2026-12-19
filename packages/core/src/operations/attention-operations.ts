@@ -10,19 +10,31 @@
 import {
   attentionQueueItemSchema,
   attentionQueueItemVariants,
+  readAttentionList,
+  type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
-import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
   attentionLabelKeySchema,
   attentionLabelsSchema,
 } from '@archon/workflows/schemas/wait-node';
 import {
+  resourceStartDispositionSchema,
   sourceReceiptOutcomeSchema,
   startBindingPreparationStatusSchema,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
-import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
+import {
+  bindingRefusalSchema,
+  refusedBindingRetryable,
+} from '@archon/workflows/schemas/binding-refusal';
+import type { AttentionQueueScope } from '@archon/workflows/attention-query';
+import {
+  attentionClaimSchema,
+  claimText,
+  type AttentionClaim,
+} from '@archon/workflows/schemas/attention-claim';
 import { z } from 'zod';
 import {
   answerAttentionItem,
@@ -42,7 +54,27 @@ import {
   type OperationOutcome,
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
+import { notPermittedRefusalSchema } from './run-authorization';
+import {
+  decodeFeedCursor,
+  encodeFeedCursor,
+  feedCursorKey,
+  waitForAttentionChange,
+} from './attention-feed-cursor';
+import {
+  projectAmbiguousRefusalSchema,
+  projectTargetRefusalKinds,
+  resolveTargetProject,
+  unknownProjectRefusalSchema,
+  type RunTargetDeps,
+} from './run-target';
 import { AttentionAnswerInvalidError, type AttentionAnswerRequest } from './workflow-operations';
+import { DEFAULT_ATTENTION_POLL_INTERVAL_MS } from '../services/run-attention-watch';
+import {
+  answerContinuation,
+  answerContinuationSchema,
+  type AnswerDeps,
+} from './answer-continuation';
 
 const refSchema = z.string().min(1);
 // Every input schema is strict: a key an operation does not take is refused as
@@ -62,7 +94,7 @@ export const attentionRefusalSchema = z.discriminatedUnion('code', [
    * The caller may not act for the run behind the item: only whoever started it, or an
    * admin, may. Anyone reads the item; this refuses only an act on it.
    */
-  z.object({ code: z.literal('not_permitted'), message: z.string() }),
+  notPermittedRefusalSchema,
   /** The run behind the item was deleted, so nobody may act on it. */
   z.object({ code: z.literal('run_deleted'), message: z.string() }),
   /** The item is no longer open. */
@@ -84,12 +116,14 @@ export const attentionRefusalSchema = z.discriminatedUnion('code', [
   /** Only an event wait takes a signal. */
   z.object({ code: z.literal('not_event_wait'), message: z.string() }),
   /**
-   * Only an open `wait: attention` pause a run holds takes labels: not a gate, an ask a
-   * completed run left, or a pause from before pause identities.
+   * Only an open `wait: attention` pause a run holds takes labels, not an ask a completed
+   * run left.
    */
   z.object({ code: z.literal('not_labelable'), message: z.string() }),
   /** The ask was answered differently; that answer stands. */
   z.object({ code: z.literal('already_answered'), message: z.string() }),
+  /** Another operator holds the item until `claim.leaseEnds`; nothing was recorded. */
+  z.object({ code: z.literal('claim_held'), message: z.string(), claim: attentionClaimSchema }),
   /** The answer does not fit the item's form. Nothing was recorded. */
   z.object({ code: z.literal('answer_invalid'), message: z.string() }),
   inputInvalidRefusalSchema,
@@ -116,6 +150,7 @@ export const attentionRefusals = refusalSet({
     not_event_wait: 'invalid',
     not_labelable: 'conflict',
     already_answered: 'conflict',
+    claim_held: 'conflict',
     answer_invalid: 'invalid',
     input_invalid: 'invalid',
   },
@@ -124,11 +159,12 @@ export const attentionRefusals = refusalSet({
     forbidden: 'The caller may not act for the run behind the item',
     unknown: 'Nothing has this ref',
     conflict:
-      'The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted',
+      'The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted',
   },
 });
 
 const operation = operationOver<AttentionItemDeps>();
+
 const { refuse } = attentionRefusals;
 
 /** A close that changed the item: whether it settled its set, and the starts it wrote. */
@@ -153,7 +189,7 @@ export function unknownRef(ref: string) {
   return refuse({ code: 'unknown_ref', message: `Nothing has ref '${ref}'.` });
 }
 
-function runDeleted(ref: string) {
+export function runDeleted(ref: string) {
   return refuse({
     code: 'run_deleted',
     message: `The run behind item '${ref}' was deleted, so nobody can act on it.`,
@@ -181,7 +217,11 @@ export function itemClosed(
   });
 }
 
-function takesNoAnswerRefusal(ref: string, item: TakesNoAnswerItem) {
+export function claimHeld(ref: string, claim: AttentionClaim) {
+  return refuse({ code: 'claim_held', message: `Item '${ref}' is ${claimText(claim)}.`, claim });
+}
+
+export function takesNoAnswerRefusal(ref: string, item: TakesNoAnswerItem) {
   return refuse({
     code: 'takes_no_answer',
     message: `Item '${ref}' (${item.kind}) takes no answer.`,
@@ -197,11 +237,13 @@ export function itemMoved(ref: string, movedTo: string) {
   });
 }
 
-export const getAttentionItemInputSchema = z.strictObject({ ref: refSchema });
+export const getAttentionItemInputSchema = z.strictObject({
+  ref: refSchema.describe('The open attention item to read, by the ref the attention queue lists'),
+});
 export const getAttentionItemResultSchema = z.object({ item: attentionQueueItemSchema });
 
 /** Read the open item a ref names. */
-const get = operation(operatorDeclarations.get, {
+const attentionGet = operation(operatorDeclarations.attentionGet, {
   input: getAttentionItemInputSchema,
   result: getAttentionItemResultSchema,
   refusals: { set: attentionRefusals, codes: ['unknown_ref', 'item_closed', 'item_moved'] },
@@ -226,10 +268,16 @@ const get = operation(operatorDeclarations.get, {
 export const answerAttentionItemInputSchema = z
   .strictObject({
     ref: refSchema,
-    /** The option ids to choose: one, except at a multi_select item. */
-    choose: z.array(z.string().min(1)).optional(),
-    /** Accept the item's recommendation instead of choosing. */
-    recommended: z.literal(true).optional(),
+    choose: z
+      .array(z.string().min(1))
+      .optional()
+      .describe(
+        'The option ids to choose: one, or several at a multi_select item; omit for a message form'
+      ),
+    recommended: z
+      .literal(true)
+      .optional()
+      .describe('Accept the option the item recommends, instead of choose'),
     text: z.string().optional(),
   })
   .refine(body => !(body.recommended === true && (body.choose?.length ?? 0) > 0), {
@@ -257,10 +305,19 @@ export const attentionStartSchema = z.object({
       status: startBindingPreparationStatusSchema,
       error: z.string().nullable(),
       /**
-       * `archon trigger retry` can start it again: it was refused and recorded its start
-       * (`refusedStartRetryable`).
+       * `archon trigger retry` can start it again: it was refused, recorded its start and no
+       * retry has taken it on yet (`refusedBindingRetryable`).
        */
       retryable: z.boolean(),
+      /** The refusal as the binding recorded it, or null; it decides which retry moves it on. */
+      refusal: bindingRefusalSchema.nullable(),
+      /**
+       * What admission decided for a `complete` binding, as its start request reads now:
+       * `admitted` with the run, `queued` or `skipped` with what it waits behind. Preparing a
+       * start is not running it. Null before admission, and when the request was withdrawn
+       * or does not read.
+       */
+      disposition: resourceStartDispositionSchema.nullable(),
     })
   ),
   unread: z.string().optional(),
@@ -275,8 +332,9 @@ export function startBindingsOf(inspected: StartReceiptInspection): AttentionSta
     workflow: binding.intent?.launch.workflowName ?? null,
     status: binding.status,
     error: binding.error,
-    retryable:
-      binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refusal),
+    retryable: refusedBindingRetryable(binding),
+    refusal: binding.refusal ?? null,
+    disposition: binding.disposition,
   }));
 }
 
@@ -321,33 +379,23 @@ const closeFields = {
 
 /**
  * An answer's result, by what it answered. `ask`: an ask a completed run left, with what
- * its close did. `run`: the pause a run holds, named by `runId`, with `cancelled` (a gate
- * rejected with no rework path) and `continues` (a continuation host continues it). When
- * neither holds, nothing continues the run until the operator does: `resumeCommand` is the
- * CLI command that does, which every surface prints as it is. `item` is the item answered,
- * as it was read.
+ * its close did. `run`: the pause a run holds, named by `runId`, with who continues the run
+ * (`continuation`). `item` is the item answered, as it was read.
  */
 export const answerAttentionItemResultSchema = z.discriminatedUnion('answered', [
   z.object({
     ...closeFields,
     answered: z.literal('ask'),
     action: z.literal('answer'),
-    item: attentionQueueItemVariants.attention,
+    item: attentionQueueItemVariants.ask,
   }),
   z.object({
     ref: refSchema,
     answered: z.literal('run'),
     action: z.literal('answer'),
-    item: z.discriminatedUnion('kind', [
-      attentionQueueItemVariants.attention,
-      attentionQueueItemVariants.awaiting_response,
-    ]),
+    item: attentionQueueItemVariants.ask,
     runId: z.string(),
-    continues: z.boolean(),
-    cancelled: z.boolean(),
-    resumeCommand: z.string().optional(),
-    /** What the cancellation of a rejected gate could not clean up, when anything. */
-    cleanupWarnings: z.array(z.string()).optional(),
+    continuation: answerContinuationSchema,
   }),
 ]);
 export type AnswerAttentionItemResult = z.infer<typeof answerAttentionItemResultSchema>;
@@ -359,11 +407,6 @@ function answerRequest(input: AnswerAttentionItemInput): AttentionAnswerRequest 
     : { choose: input.choose ?? [], ...text };
 }
 
-const GATE_REFUSALS = {
-  gate_has_no_recommendation: 'A gate has no recommendation. Choose one decision.',
-  gate_takes_one_decision: 'A gate takes exactly one decision.',
-} as const;
-
 const ANSWER_REFUSALS = [
   'unknown_ref',
   'item_closed',
@@ -371,12 +414,13 @@ const ANSWER_REFUSALS = [
   'takes_no_answer',
   'not_permitted',
   'run_deleted',
+  'claim_held',
   'already_answered',
   'answer_invalid',
 ] as const;
 
 async function answerOutcome(
-  deps: AttentionItemDeps,
+  deps: AnswerDeps,
   ref: string,
   result: AttentionItemAnswerResult
 ): Promise<
@@ -405,19 +449,7 @@ async function answerOutcome(
           answered: 'run',
           item: result.item,
           runId: result.item.run.id,
-          continues: result.continues,
-          cancelled: result.cancelled,
-          ...(result.cleanupWarnings !== undefined
-            ? { cleanupWarnings: result.cleanupWarnings }
-            : {}),
-          ...(result.continues || result.cancelled
-            ? {}
-            : {
-                resumeCommand: spellWorkflowCommand(
-                  CLI_WORKFLOW_SURFACE,
-                  `resume ${result.item.run.id}`
-                ),
-              }),
+          continuation: await answerContinuation(deps, result.item.run.id, result.continues),
         },
       };
     case 'unknown':
@@ -432,18 +464,18 @@ async function answerOutcome(
       return notPermitted(ref, result.reason);
     case 'run_deleted':
       return runDeleted(ref);
+    case 'claim_held':
+      return claimHeld(ref, result.claim);
     case 'refused':
-      return result.reason === 'already_answered'
-        ? refuse({
-            code: 'already_answered',
-            message: `Item '${ref}' was already answered differently; that answer stands.`,
-          })
-        : refuse({ code: 'answer_invalid', message: GATE_REFUSALS[result.reason] });
+      return refuse({
+        code: 'already_answered',
+        message: `Item '${ref}' was already answered differently; that answer stands.`,
+      });
   }
 }
 
 /** Answer the item a ref names, pinned to the pause the ref was handed out at. */
-const answer = operation(operatorDeclarations.answer, {
+const attentionAnswer = operationOver<AnswerDeps>()(operatorDeclarations.attentionAnswer, {
   input: answerAttentionItemInputSchema,
   result: answerAttentionItemResultSchema,
   refusals: { set: attentionRefusals, codes: ANSWER_REFUSALS },
@@ -455,7 +487,7 @@ const answer = operation(operatorDeclarations.answer, {
         await answerAttentionItem(deps, input.ref, answerRequest(input), actor, via)
       );
     } catch (error) {
-      // Covers RecommendationRefusedError and a gate decision the gate does not declare.
+      // Covers RecommendationRefusedError and an option the wait does not declare.
       if (error instanceof AttentionAnswerInvalidError)
         return refuse({ code: 'answer_invalid', message: error.message });
       throw error;
@@ -463,7 +495,11 @@ const answer = operation(operatorDeclarations.answer, {
   },
 });
 
-export const withdrawAttentionItemInputSchema = z.strictObject({ ref: refSchema });
+export const withdrawAttentionItemInputSchema = z.strictObject({
+  ref: refSchema.describe(
+    "The ask's ref, or wait: followed by a completed run's id, for that run's open waits"
+  ),
+});
 
 /** A withdrawal's result: `unchanged` when it was already withdrawn. */
 export const withdrawAttentionItemResultSchema = z.object({
@@ -474,7 +510,7 @@ export const withdrawAttentionItemResultSchema = z.object({
 });
 
 /** Withdraw an ask, or the open waits a completed run left: they close unanswered. */
-const withdraw = operation(operatorDeclarations.withdraw, {
+const attentionWithdraw = operation(operatorDeclarations.attentionWithdraw, {
   input: withdrawAttentionItemInputSchema,
   result: withdrawAttentionItemResultSchema,
   refusals: {
@@ -486,6 +522,7 @@ const withdraw = operation(operatorDeclarations.withdraw, {
       'takes_no_answer',
       'not_permitted',
       'run_deleted',
+      'claim_held',
       'not_withdrawable',
     ],
   },
@@ -510,6 +547,8 @@ const withdraw = operation(operatorDeclarations.withdraw, {
         return notPermitted(ref, result.reason);
       case 'run_deleted':
         return runDeleted(ref);
+      case 'claim_held':
+        return claimHeld(ref, result.claim);
       case 'moved':
         return itemMoved(ref, result.item.ref);
       case 'not_an_ask':
@@ -526,10 +565,10 @@ const withdraw = operation(operatorDeclarations.withdraw, {
 export const labelAttentionItemInputSchema = z
   .strictObject({
     ref: refSchema,
-    /** The labels to set, each replacing any value the key had. */
-    set: attentionLabelsSchema.optional(),
-    /** The label keys to remove. */
-    unset: z.array(attentionLabelKeySchema).optional(),
+    set: attentionLabelsSchema
+      .optional()
+      .describe('The labels to set, each replacing any value its key had'),
+    unset: z.array(attentionLabelKeySchema).optional().describe('The label keys to remove'),
   })
   .refine(body => Object.keys(body.set ?? {}).length > 0 || (body.unset?.length ?? 0) > 0, {
     message: 'A label write needs at least one key to set or unset',
@@ -550,13 +589,11 @@ export const labelAttentionItemResultSchema = z.object({
 });
 
 const NOT_LABELABLE = {
-  gate: 'is a gate; only attention waits carry labels.',
   ask: "is an ask a completed run left; only a paused run's attention wait carries labels.",
-  no_pause_identity: 'paused before pause identities existed; it takes no labels.',
 } as const;
 
 /** Set and remove labels on the attention wait a ref names. */
-const label = operation(operatorDeclarations.label, {
+const attentionLabel = operation(operatorDeclarations.attentionLabel, {
   input: labelAttentionItemInputSchema,
   result: labelAttentionItemResultSchema,
   refusals: {
@@ -606,5 +643,146 @@ const label = operation(operatorDeclarations.label, {
   },
 });
 
+/**
+ * Why the feed did not read: a cursor this install did not sign (another install's, an
+ * altered one, or text that is not a cursor), or a project spec that names no one project.
+ */
+export const attentionFeedRefusals = refusalSet({
+  name: 'AttentionFeedRefusal',
+  schema: z.discriminatedUnion('code', [
+    z.object({ code: z.literal('cursor_invalid'), message: z.string() }),
+    unknownProjectRefusalSchema,
+    projectAmbiguousRefusalSchema,
+    inputInvalidRefusalSchema,
+  ]),
+  kinds: {
+    cursor_invalid: 'invalid',
+    ...projectTargetRefusalKinds,
+    input_invalid: 'invalid',
+  },
+  described: {
+    invalid: 'The cursor is not one this install signed, or the request does not fit',
+    unknown: 'No project matches the spec',
+  },
+});
+
+/**
+ * The longest a feed waits. A server's Bun `idleTimeout` (255 s, `server/src/index.ts`) closes
+ * a request that sends nothing for longer, so a wait stays under it.
+ */
+const FEED_MAX_WAIT_SECONDS = 240;
+
+/**
+ * The feed's input. Its scope is `project`, or the whole install; `all` says the install
+ * outright, so a host that defaults a missing `project`, as the CLI does from its working
+ * directory, can tell "none given" from "the install".
+ */
+export const attentionFeedInputSchema = z
+  .strictObject({
+    after: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'The cursor the last batch returned: the batch waits for what changed since it. Without it, the batch is the current set, at once'
+      ),
+    timeout: z
+      .number()
+      .int()
+      .min(0)
+      .max(FEED_MAX_WAIT_SECONDS)
+      .optional()
+      .describe(
+        `With after: how many seconds to wait for a change, at most ${FEED_MAX_WAIT_SECONDS} (the default)`
+      ),
+    project: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('One project, by id, name or key; without it, the whole install'),
+    all: z.literal(true).optional().describe('The whole install'),
+    label: attentionLabelsSchema.optional().describe('Exact label matches; every one must hold'),
+  })
+  .refine(input => !(input.project !== undefined && input.all === true), {
+    message: 'Use project or all, not both',
+  });
+
+/**
+ * A feed's batch. `changed`: `items` are the items new or changed since the cursor (every
+ * item without one), `open` every ref still open, so a ref of the cursor missing from it
+ * closed, and `degraded` the rows that did not read, which are never reported closed.
+ * `timeout`: nothing changed before the wait ended. Either way `cursor` is the next one.
+ */
+export const attentionFeedResultSchema = z.discriminatedUnion('outcome', [
+  z.object({
+    outcome: z.literal('changed'),
+    cursor: z.string(),
+    items: z.array(attentionQueueItemSchema),
+    open: z.array(refSchema),
+    degraded: z.array(attentionDegradedSchema).optional(),
+  }),
+  z.object({ outcome: z.literal('timeout'), cursor: z.string() }),
+]);
+
+/** Wait until the attention items in a scope differ from a cursor, then return what changed. */
+const attentionFeed = operationOver<{
+  queue: AttentionQueueSource;
+  runTargets: Pick<RunTargetDeps['runTargets'], 'codebases'>;
+}>()(operatorDeclarations.attentionFeed, {
+  input: attentionFeedInputSchema,
+  result: attentionFeedResultSchema,
+  refusals: {
+    set: attentionFeedRefusals,
+    codes: ['cursor_invalid', 'unknown_project', 'project_ambiguous'],
+  },
+  run: async (deps, { after, timeout = FEED_MAX_WAIT_SECONDS, project, label = {} }) => {
+    let scope: AttentionQueueScope = { kind: 'all' };
+    if (project !== undefined) {
+      const resolved = await resolveTargetProject(deps.runTargets.codebases, project);
+      if (!resolved.ok) return resolved;
+      scope = { kind: 'project', project: resolved.project };
+    }
+    const key = feedCursorKey();
+    const cursor = after === undefined ? undefined : decodeFeedCursor(after, key);
+    if (after !== undefined && cursor === undefined)
+      return attentionFeedRefusals.refuse({
+        code: 'cursor_invalid',
+        message:
+          'The cursor is not one this install handed out. Start again without after to get the current set and a new cursor.',
+      });
+    const waited = await waitForAttentionChange(
+      () => readAttentionList(deps.queue, { scope, labels: label, order: { by: 'age' } }),
+      cursor,
+      {
+        deadlineAt: Date.now() + (cursor === undefined ? 0 : timeout * 1000),
+        wake:
+          deps.queue.store.subscribeAttention === undefined
+            ? { everyMs: DEFAULT_ATTENTION_POLL_INTERVAL_MS }
+            : { signal: deps.queue.store.subscribeAttention },
+      }
+    );
+    const next = encodeFeedCursor(waited.batch.next, key);
+    if (waited.kind === 'timeout')
+      return { ok: true, result: { outcome: 'timeout' as const, cursor: next } };
+    const { list, batch } = waited;
+    return {
+      ok: true,
+      result: {
+        outcome: 'changed' as const,
+        cursor: next,
+        items: batch.changed,
+        open: batch.open,
+        ...(list.degraded.length === 0 ? {} : { degraded: list.degraded }),
+      },
+    };
+  },
+});
+
 /** The attention operations; each is an entry on the operator table. */
-export const attentionOperationEntries = { get, answer, withdraw, label } as const;
+export const attentionOperationEntries = {
+  attentionGet,
+  attentionAnswer,
+  attentionWithdraw,
+  attentionLabel,
+  attentionFeed,
+} as const;

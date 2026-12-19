@@ -5,16 +5,14 @@ import type { AttentionNotice } from '@archon/core/services/attention-notices';
 import { attentionNoticeRouteId, type AttentionNoticeRoute } from '@archon/core/config';
 import { OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/dag-node';
 import {
-  isApprovalContext,
   isTerminalRunStatus,
-  pausedAttentionWait,
   runAttention,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import type { AttentionNoticeData } from '@archon/workflows/schemas/attention-notice';
 import { createLogger } from '@archon/paths';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
-import { pauseAnswerLines } from '@archon/workflows/pause-answer';
+import { pauseAnswer } from '@archon/workflows/pause-answer';
 import {
   recordActivationBaseline,
   type PushDeliveryResult,
@@ -24,47 +22,24 @@ import {
 import type { ChatPluginState, ChatSupervisor } from './supervisor';
 import { chatRunOutcome, runTotalCostUsd } from './run-events';
 
-function gateNotice(run: WorkflowRun): ChatAttentionNotice {
-  const attention = runAttention(run);
-  const approval = run.metadata.approval;
-  if (attention?.kind !== 'awaiting_response' || !isApprovalContext(approval))
-    throw new Error(`Run ${run.id} is no longer paused at a gate`);
-  const gateType = approval.type ?? 'approval';
-  if (gateType === 'child_workflow' || gateType === 'fan_out')
-    throw new Error(`Run ${run.id} is blocked on sub-runs, not a gate`);
-  return {
-    type: 'gate',
-    runId: run.id,
-    workflowName: run.workflow_name,
-    nodeId: approval.nodeId,
-    ...(approval.pauseId ? { pauseId: approval.pauseId } : {}),
-    ref: attention.ref,
-    gateType,
-    message: approval.message,
-    decisions: attention.decisions,
-    answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
-  };
-}
-
 /**
  * A chat control sends an option with no text, and the reserved `other` option of a wait
  * declared with `other: true` is refused without text. So it is never offered as a
- * control: `answerLines` says how to answer it in words.
+ * control: `cliAnswer` says how to answer it in words.
  */
 function waitNotice(run: WorkflowRun): ChatAttentionNotice {
   const attention = runAttention(run);
   if (attention?.kind !== 'attention')
     throw new Error(`Run ${run.id} is no longer paused at an attention wait`);
-  const pauseId = pausedAttentionWait(run)?.pauseId;
   return {
     type: 'attention',
     runId: run.id,
     workflowName: run.workflow_name,
     nodeId: attention.nodeId,
-    ...(pauseId ? { pauseId } : {}),
+    pauseId: attention.occurrence,
     ref: attention.ref,
     message: attention.message,
-    answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
+    cliAnswer: pauseAnswer(CLI_WORKFLOW_SURFACE, attention),
     form: attention.form,
     // An option's `value` is the workflow's own data; a plugin gets what it can show.
     options: (attention.other === true
@@ -98,8 +73,6 @@ function terminalNotice(run: WorkflowRun): ChatAttentionNotice {
  */
 export function chatAttentionNotice(notice: AttentionNotice): ChatAttentionNotice {
   switch (notice.kind) {
-    case 'gate':
-      return gateNotice(notice.run);
     case 'attention':
       return waitNotice(notice.run);
     case 'terminal':

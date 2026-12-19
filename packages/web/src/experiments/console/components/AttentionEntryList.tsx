@@ -3,9 +3,10 @@
  * a failed run, a refused or lost start, an overdue wait, an unreadable queued start, due
  * continuations no waker resumes. A stall's card shows its open calls and the run page's
  * action on them. Every other card prints the lines `archon workflow attention` prints for it,
- * next step included, as the server sent them; the commands are selectable text to copy, not
- * buttons. A stopped item's and a failed run's card also link the run, and a failed run's
- * offers resume and abandon.
+ * next step included, as the server sent them, its commands selectable text to copy. A stopped
+ * item's and a failed run's card also link the run and offer the steps their text names as
+ * buttons: a stopped item's restart, and a failed run's resume, restart and abandon. A refused
+ * restart's card offers that restart again as a button.
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
@@ -18,11 +19,13 @@ import { displayItemKey } from '../lib/item-key';
 import {
   runDetailPath,
   type AttentionEntry,
+  type RefusedStartEntry,
   type RunFailedEntry,
   type StalledEntry,
+  type StoppedEntry,
 } from '../primitives/run';
 import { StatusStrip } from './StatusStrip';
-import { StuckRunActions } from './StuckRunActions';
+import { StoppedRunActions, StuckRunActions } from './StuckRunActions';
 import { ago, callText } from './ToolCallAttentionSection';
 
 /** What a card calls its entry: the nouns the CLI's heading uses. */
@@ -34,9 +37,12 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   overdue_wait: 'Overdue wait',
   preparation_lost: 'Preparer gone',
   unreadable_start: 'Unreadable start',
+  undrained_start: 'Undrained start',
+  drain_failed: 'Drain failed',
   usage_limited_start: 'Held for a usage limit',
   no_waker: 'No waker',
   unread_trigger_files: 'Unread trigger files',
+  container_leaked: 'Container left behind',
 };
 
 /** Where a run stalled, what is still open, and the action that ends its stalled turns. */
@@ -84,17 +90,64 @@ function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
   );
 }
 
-/** A failed run's text, then the resume and abandon its page offers. */
+/** A failed run's text, then the resume, restart and abandon it allows. */
 function RunFailedBody({ entry }: { entry: RunFailedEntry }): ReactElement {
   const { runId, workflow } = entry.failedIn;
   return (
     <>
       <TextLines lines={entry.lines} />
       <div className="mt-2">
-        <StuckRunActions stuck={{ runId, workflow, resumable: entry.resumable }} />
+        <StuckRunActions
+          stuck={{ runId, workflow, resumable: entry.resumable }}
+          restartable={entry.restart === 'record'}
+        />
       </div>
     </>
   );
+}
+
+/** A stopped item's text, then its run's restart when the text offers one. */
+function StoppedBody({ entry }: { entry: StoppedEntry }): ReactElement {
+  return (
+    <>
+      <TextLines lines={entry.lines} />
+      {entry.restartable ? (
+        <div className="mt-2">
+          <StoppedRunActions run={entry.stoppedIn} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** A refused start's text, then, for a refused restart, that restart again. */
+function RefusedStartBody({ entry }: { entry: RefusedStartEntry }): ReactElement {
+  return (
+    <>
+      <TextLines lines={entry.lines} />
+      {entry.restartOf === undefined ? null : (
+        <div className="mt-2">
+          <StoppedRunActions run={entry.restartOf} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** What a card draws under its header, by its kind. */
+function EntryBody({ entry }: { entry: AttentionEntry }): ReactElement {
+  switch (entry.kind) {
+    case 'stalled':
+      return <StallBody stall={entry.stall} />;
+    case 'run_failed':
+      return <RunFailedBody entry={entry} />;
+    case 'stopped':
+      return <StoppedBody entry={entry} />;
+    case 'refused_start':
+      return <RefusedStartBody entry={entry} />;
+    default:
+      return <TextLines lines={entry.lines} />;
+  }
 }
 
 /** The run a card is about, for the kinds that name one. */
@@ -163,16 +216,21 @@ function EntryCard({
             </span>
           )}
         </div>
-        {entry.kind === 'stalled' ? (
-          <StallBody stall={entry.stall} />
-        ) : entry.kind === 'run_failed' ? (
-          <RunFailedBody entry={entry} />
-        ) : (
-          <TextLines lines={entry.lines} />
-        )}
+        <EntryBody entry={entry} />
       </div>
     </article>
   );
+}
+
+/**
+ * What keeps a card mounted across reads. A refused restart refused again is listed under its
+ * new receipt's ref, so it is keyed by the run it restarts: a new key would remount the card
+ * and drop the outcome its Restart just showed.
+ */
+function cardKey(entry: AttentionEntry): string {
+  return entry.kind === 'refused_start' && entry.restartOf !== undefined
+    ? `restart:${entry.restartOf.runId}`
+    : entry.ref;
 }
 
 export function AttentionEntryList({
@@ -185,7 +243,7 @@ export function AttentionEntryList({
   return (
     <>
       {entries.map(entry => (
-        <EntryCard key={entry.ref} entry={entry} showProject={showProject} />
+        <EntryCard key={cardKey(entry)} entry={entry} showProject={showProject} />
       ))}
     </>
   );

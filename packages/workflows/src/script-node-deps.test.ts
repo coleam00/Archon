@@ -146,7 +146,6 @@ function createMockStore(): IWorkflowStore {
     getWorkflowRunStatus: mock(() => Promise.resolve('running' as const)),
     completeWorkflowRun: mock(() => Promise.resolve({ startReceipts: [] })),
     failWorkflowRun: mock(() => Promise.resolve({ failed: true })),
-    pauseWorkflowRun: mock(() => Promise.resolve()),
     pauseWorkflowRunForWait: mock(() => Promise.resolve()),
     clearWorkflowWaitContext: mock((id: string, _wait: unknown, completion: { stepName: string }) =>
       Promise.resolve({

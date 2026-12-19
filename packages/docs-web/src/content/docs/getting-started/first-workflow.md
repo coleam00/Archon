@@ -25,7 +25,7 @@ Archon's rule for a workflow is **YAML coordinates. Code computes. Agents judge.
 
 - **Agents judge.** Planning a change, implementing it and working out why a test fails all need judgment, so each is an agent node. When a later node needs the agent's decision, the agent returns it as a small typed result through `output_format`, never as prose for code to parse.
 - **Scripts give facts and act at boundaries.** Whether the tests pass is a fact, so a script runs the test command and reports the exit code and output. It does not interpret the failure; that is the fixing agent's job. Use a `bash:` or `script:` node only for work with a fixed rule like this one.
-- **YAML coordinates.** The file holds the order, the approval gate and the `when:` conditions on typed fields. It decides nothing on its own.
+- **YAML coordinates.** The file holds the order, the approval wait and the `when:` conditions on typed fields. It decides nothing on its own.
 
 Tests follow the same split. The fixtures you write later check outcomes at those seams: which nodes run, whether the run completes or is cancelled, and whether the test output reached the fixing agent. They never pin what an agent writes.
 
@@ -178,7 +178,7 @@ ERROR [validation_error] DAG node validation failed: Node 'plan': 'timeout' is o
 A dry run walks the graph with outputs you supply instead of calling a model or running scripts. It never creates a run, so it is free. Generate a stub file that has one entry per node that needs one:
 
 ```bash
-archon workflow run build-change --dry-run --stubs-init stubs.yaml
+archon workflow dry-run build-change --stubs-init stubs.yaml
 ```
 
 Edit the values to describe the route you want to see. This one simulates failing tests:
@@ -193,7 +193,7 @@ fix: "Read the version from package.json at startup."
 Run the simulation:
 
 ```bash
-archon workflow run build-change --dry-run --stubs stubs.yaml "Add a --version flag"
+archon workflow dry-run build-change --stubs stubs.yaml --message "Add a --version flag"
 ```
 
 ```text
@@ -288,8 +288,10 @@ archon workflow test build-change
 
 The brief is the input the whole run is measured against. A vague brief gets a confident plan for a change you didn't want. State the problem, why it matters, the outcome you want, what must not change, and how you will know it is done; see [The input is the contract](/getting-started/quick-start/#the-input-is-the-contract).
 
+Start the run in the project the [quick start](/getting-started/quick-start/) registered, `your-project`. If you registered the repository under another name, pass the name `archon project list` shows for it:
+
 ```bash
-archon workflow run build-change --branch feat/version-flag --input test_command="npm test" "$(cat <<'BRIEF'
+archon workflow run --workflow build-change --project your-project --branch feat/version-flag --input test_command="npm test" --message "$(cat <<'BRIEF'
 Problem: the CLI has no way to print its version, so bug reports never say
 which release they were filed against.
 
@@ -302,7 +304,7 @@ BRIEF
 )"
 ```
 
-The run works in its own git worktree on the branch `feat/version-flag`, so its edits stay out of your checkout. After `plan` finishes, the command prints `Workflow paused.` with the gate's question and the commands that answer it, and returns. Read the plan and answer:
+The run works in its own git worktree on the branch `feat/version-flag`, so its edits stay out of your checkout. The CLI follows the run. After `plan` finishes, the run waits at the gate: the CLI prints `Run <run-id> needs attention:` with the gate's question and the commands that answer it, and exits 0. Read the plan and answer:
 
 ```bash
 archon workflow attention                       # paused runs that need you, with their refs
@@ -312,7 +314,7 @@ archon workflow answer --ref <ref> --choose approve --text "Keep the flag handli
 
 The ref is `<run-id>:<occurrence>`, and `archon workflow attention` prints the full command for each choice. To stop the run instead, answer `--choose reject --text "Too broad"`. The answer's text reaches the next node as `$approve-plan.output.text`.
 
-The answer is recorded and the command returns; it does not run the next node in your terminal. A running `archon serve` or `archon workflow wake` on the same database continues the run. Without one, continue it yourself with `archon workflow resume <run-id>`.
+The answer is recorded and the command returns; it does not run the next node in your terminal. A running `archon serve` or `archon workflow wake` on the same database continues the run. Without one, continue it yourself with `archon workflow resume --run <run-id>`.
 
 Use `archon workflow get <run-id> --verbose` to check the run and each node's status. A continuation host may still be running the work when you look. Wait for the run to finish before expecting the implementation's commits on `feat/version-flag`.
 

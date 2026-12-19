@@ -1,7 +1,6 @@
 // @archon-test-isolated
 import { makeProvider, makeDeps, makePlatform } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { settlingProvider } from './test-settling-provider';
 import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
@@ -40,7 +39,6 @@ describe('workflow: declared input contract at runtime (#2470)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -297,7 +295,6 @@ describe('workflow: runtime $INPUTS delivery and cold resume (#2470)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -499,8 +496,9 @@ inputs:
     default: strict
 nodes:
   - id: gate
-    approval:
-      message: "hold"
+    wait:
+      attention: "hold"
+      form: approval
   - id: after-gate
     prompt: "resumed in $INPUTS.style style"
     depends_on: [gate]
@@ -536,7 +534,7 @@ nodes:
     expect(child?.metadata?.inputs).toEqual({ style: 'terse' });
 
     // Cold path: approve, hydrate from the persisted row alone, re-drive the child.
-    store.approveGate(child!.id);
+    store.answerWait(child!.id);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(child!.id))!);
     expect(hydrated).not.toBeNull();
     await executeWorkflow(
@@ -559,8 +557,8 @@ nodes:
   // -------------------------------------------------------------------------
 
   it('delivers directly-supplied inputs to BOTH the AI and shell surfaces of a top-level run', async () => {
-    // No parent anywhere: the values come from `opts.inputs` (the CLI's --input / the
-    // run route's `inputs` map) and must reach the same two surfaces a child's do.
+    // No parent anywhere: the values come from `opts.inputs` (the CLI's --input /
+    // `runStart`'s `inputs` map) and must reach the same two surfaces a child's do.
     await writeWorkflow(
       'direct-inputs',
       `
@@ -660,7 +658,7 @@ nodes:
       [join(pack, 'block', 'block.yaml')]:
         'name: shared-block\ndescription: Block\nnodes:\n  - id: work\n    command: repair\n    output_format: check\n',
       [join(pack, 'caller', 'caller.yaml')]:
-        'name: caller\ndescription: Parent\nnodes:\n  - id: gate\n    approval: { message: Continue? }\n  - id: compose\n    include: shared-block\n    depends_on: [gate]\n',
+        'name: caller\ndescription: Parent\nnodes:\n  - id: gate\n    wait: { attention: Continue?, form: approval }\n  - id: compose\n    include: shared-block\n    depends_on: [gate]\n',
     })) {
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, text);
@@ -677,7 +675,6 @@ nodes:
     const platform = makePlatform();
     const prepared = await prepareWorkflowSource(deps, { sourceRoot: cwd });
     const discovered = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       sourceRoots: prepared.roots,
       loadDefaults: false,
     });
@@ -699,7 +696,7 @@ nodes:
 
     await writeFile(command, 'edited shared prompt');
     await writeFile(schemaPath, 'type: string');
-    store.approveGate(run!.id);
+    store.answerWait(run!.id);
     const approved = (await store.getWorkflowRun(run!.id))!;
     const continuation = await resolveContinuationWorkflow(deps, approved, cwd);
     expect(continuation).toBeDefined();
@@ -734,8 +731,9 @@ inputs:
     default: strict
 nodes:
   - id: gate
-    approval:
-      message: "hold"
+    wait:
+      attention: "hold"
+      form: approval
   - id: after-gate
     prompt: "resumed in $INPUTS.style style"
     depends_on: [gate]
@@ -761,7 +759,7 @@ nodes:
 
     // Cold path: approve, hydrate from the persisted row alone, re-drive — and pass NO
     // `inputs` this time, exactly as a resume does.
-    store.approveGate(run!.id);
+    store.answerWait(run!.id);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(run!.id))!);
     expect(hydrated).not.toBeNull();
     await executeWorkflow(
@@ -794,7 +792,6 @@ describe('workflow: returns rebinds the child terminal output (#2470)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -956,7 +953,6 @@ describe('workflow: typed value transport (#2637)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);

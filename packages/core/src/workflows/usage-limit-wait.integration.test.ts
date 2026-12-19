@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -15,6 +15,9 @@ import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
 import { wakeDueWorkflowContinuations } from './continuation-resume';
 import { createWorkflowStore } from './store-adapter';
+import { saveCredential, setDefault } from '../db/named-credentials';
+import { listWorkflowEvents } from '../db/workflow-events';
+import { deliverRunCredentials, selectRunCredential } from '../credentials/run-credentials';
 
 const originalHome = process.env.ARCHON_HOME;
 const originalDatabaseUrl = process.env.DATABASE_URL;
@@ -58,14 +61,21 @@ const workflow = makeTestResolvedWorkflow({
  * A provider whose turns play `turns` in order: a usage limit with a reset, a rate limit
  * (with a reset when one is given), or success.
  */
-function harness(turns: ({ resetAt?: string; rateLimited?: true } | 'ok')[]): {
+function harness(
+  turns: ({ resetAt?: string; rateLimited?: true } | 'ok')[],
+  ports: Pick<WorkflowDeps, 'selectRunCredential' | 'deliverRunCredentials'> = {}
+): {
   engine: InProcessWorkflowEngine;
   store: WorkflowDeps['store'];
   calls: () => number;
+  /** What each provider call carried, as text: the credential it was delivered. */
+  requests: string[];
 } {
   let calls = 0;
+  const requests: string[] = [];
   const store = createWorkflowStore();
   const deps: WorkflowDeps = {
+    ...ports,
     store,
     providers: providerRegistry,
     getAgentProvider: () => ({
@@ -73,7 +83,8 @@ function harness(turns: ({ resetAt?: string; rateLimited?: true } | 'ok')[]): {
       getCapabilities: () => getProviderCapabilities('claude'),
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
       listModels: async () => ({ state: 'unsupported' as const }),
-      sendQuery: async function* (): AsyncGenerator<MessageChunk> {
+      sendQuery: async function* (...request: unknown[]): AsyncGenerator<MessageChunk> {
+        requests.push(JSON.stringify(request));
         const turn = turns[calls++];
         if (turn === 'ok') {
           yield { type: 'agent_message_chunk', text: 'done' };
@@ -103,18 +114,19 @@ function harness(turns: ({ resetAt?: string; rateLimited?: true } | 'ok')[]): {
       workflows: { autoResumeOnQuotaReset: true },
     }),
   };
-  return { engine: new InProcessWorkflowEngine(deps), store, calls: () => calls };
+  return { engine: new InProcessWorkflowEngine(deps), store, calls: () => calls, requests };
 }
 
 async function submit(
   engine: InProcessWorkflowEngine,
-  submitted: typeof workflow = workflow
+  submitted: typeof workflow = workflow,
+  cwd = root
 ): Promise<string> {
   const result = await engine.submit({
     platform,
     conversationId,
     origin: { conversationId },
-    cwd: root,
+    cwd,
     userMessage: 'goal',
     workflow: submitted,
   });
@@ -135,7 +147,7 @@ async function wake(
       run,
       platform,
       conversationId,
-      cwd: root,
+      cwd: run.working_path ?? root,
       userMessage: run.user_message,
       legacyWorkflow: continued,
       cursor,
@@ -335,4 +347,65 @@ test('a rate-limit pause keeps the run budget: the continuation is refused once 
     reason: 'budget_refused',
   });
   expect(calls()).toBe(7);
+});
+
+test('switching the default makes runs paused on the old credential go again before the reset, on the new one', async () => {
+  process.env.TOKEN_ENCRYPTION_KEY ??= 'f'.repeat(64);
+  for (const name of ['work', 'personal'])
+    await saveCredential({ vendor: 'anthropic', name, kind: 'api_key', apiKey: `${name}-key` });
+  await setDefault({ vendor: 'anthropic', projectKey: null, name: 'work', setBy: 'test' });
+  const resetAt = new Date(Date.now() + 3_600_000).toISOString();
+  const { engine, store, requests } = harness([{ resetAt }, { resetAt }, 'ok', 'ok'], {
+    selectRunCredential,
+    deliverRunCredentials,
+  });
+  // Two checkouts, so neither run waits for the other's.
+  const other = join(root, 'other');
+  await mkdir(other);
+  const runs = [await submit(engine), await submit(engine, workflow, other)];
+  for (const runId of runs) {
+    const waiting = await store.getWorkflowRun(runId);
+    expect(waiting?.status).toBe('paused');
+    if (waiting === null) return;
+    // Attention names the credential that ran out and the operation that switches it.
+    const [item] = await attentionQueueItemsForRun({ store, branchOf: async () => null }, waiting);
+    expect(item).toMatchObject({
+      kind: 'usage_limit',
+      provider: 'claude',
+      credential: { vendor: 'anthropic', source: 'archon', name: 'work' },
+      switchWith: { operation: 'credentialUse', vendor: 'anthropic' },
+    });
+    expect(JSON.stringify(item)).not.toContain('work-key');
+  }
+  // The default is still `work`: nothing goes before the reset.
+  expect(await wake(engine, store, new Date())).toEqual([]);
+
+  await setDefault({ vendor: 'anthropic', projectKey: null, name: 'personal', setBy: 'test' });
+  // The next pass, before the reset, continues both, with no command per run.
+  expect((await wake(engine, store, new Date())).sort()).toEqual([...runs].sort());
+  for (const runId of runs) {
+    expect((await store.getWorkflowRun(runId))?.status).toBe('completed');
+    const sources = (await listWorkflowEvents(runId)).filter(
+      event => event.event_type === 'run_credential_sources'
+    );
+    expect(sources.at(-1)?.data).toEqual({
+      credentials: [
+        {
+          provider: 'claude',
+          vendor: 'anthropic',
+          source: 'archon',
+          name: 'personal',
+          scope: 'install',
+        },
+      ],
+    });
+  }
+  // The limited calls spent `work`; the resumed ones `personal`.
+  expect(requests.map(request => request.includes('personal-key'))).toEqual([
+    false,
+    false,
+    true,
+    true,
+  ]);
+  expect(requests.slice(0, 2).every(request => request.includes('work-key'))).toBe(true);
 });

@@ -9,19 +9,16 @@ import {
   prepareWorkflowRoute,
   runWorkflowAttention,
   runWorkflowGet,
-  runWorkflowLanding,
-  runWorkflowLink,
   runWorkflowResult,
-  runWorkflowResume,
   runWorkflowRuns,
   runWorkflowWait,
   runUnknownWorkflowSubcommand,
   type WorkflowRoute,
 } from '../routes/workflow';
 import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
-import { runWorkflowRun } from '../routes/workflow-run';
 import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import { type CommandOutput, captureCommand, captureStreams } from './command';
+import { OPERATOR_CALLER } from '../utils/cli-caller';
 
 /** One CLI route, as the CLI's dispatch calls it with a parsed invocation. */
 export type CliRoute = (ctx: CliRouteContext) => Promise<number>;
@@ -34,12 +31,7 @@ export function workflowRoute(run: (route: WorkflowRoute) => Promise<number>): C
   return async ctx => {
     const route = await prepareWorkflowRoute(ctx);
     const operations = operatorCliOperations;
-    const operation = operationOf(
-      operations.declarations,
-      route.command,
-      route.subcommand,
-      route.values
-    );
+    const operation = operationOf(operations.declarations, route.positionals, route.values);
     return operation === undefined
       ? await run(route)
       : await runOperation(route, operations, operation);
@@ -51,12 +43,12 @@ export const route = {
   trigger: runTrigger,
   pack: runPack,
   ai: runAi,
-  run: workflowRoute(runWorkflowRun),
+  // `workflow run` is the runStart operation; dispatch always selects it.
+  run: workflowRoute(runUnknownWorkflowSubcommand),
   runs: workflowRoute(runWorkflowRuns),
   get: workflowRoute(runWorkflowGet),
   wait: workflowRoute(runWorkflowWait),
   result: workflowRoute(runWorkflowResult),
-  resume: workflowRoute(runWorkflowResume),
   attention: workflowRoute(runWorkflowAttention),
   // Dispatch selects the answer and withdraw operations from the table before the
   // subcommand runs.
@@ -66,8 +58,13 @@ export const route = {
   retry: workflowRoute(runUnknownWorkflowSubcommand),
   // `capacity list` and `capacity set` are operations only.
   capacity: workflowRoute(runUnknownWorkflowSubcommand),
-  link: workflowRoute(runWorkflowLink),
-  landing: workflowRoute(runWorkflowLanding),
+  // `workflow config` is an operation only.
+  config: workflowRoute(runUnknownWorkflowSubcommand),
+  // `link record`, `link withdraw` and `landing record` are operations only.
+  link: workflowRoute(runUnknownWorkflowSubcommand),
+  landing: workflowRoute(runUnknownWorkflowSubcommand),
+  // `hold set` and `hold withdraw` are operations only.
+  hold: workflowRoute(runUnknownWorkflowSubcommand),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx),
 } satisfies Record<string, CliRoute>;
 
@@ -97,9 +94,9 @@ export function routeContext(cwd: string, args: string[]): CliRouteContext {
     cwd: directory,
     effectiveCwd: directory,
     json: values.json === true ? true : undefined,
-    detachedRunConfig: undefined,
     inheritedEnv: process.env,
     forgeTrustedEnv: process.env,
+    caller: OPERATOR_CALLER,
   };
 }
 

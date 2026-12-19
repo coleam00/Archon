@@ -71,7 +71,7 @@ export const isConversationResetTarget = (run: WorkflowRun, conversationId: stri
   (run.conversation_id === conversationId || run.parent_conversation_id === conversationId) &&
   isResumableRunStatus(run.status);
 
-// An answered gate has no time of its own; it sorts after every timed continuation.
+// An answered attention wait has no time of its own; it sorts after every timed continuation.
 function continuationTime(run: WorkflowRun): number {
   const retry = run.metadata.continuation_retry_at;
   const wait = pendingWorkflowWaitDeadline(run);

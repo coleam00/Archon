@@ -8,14 +8,12 @@ import { createLogger } from '@archon/paths';
 import { recordSurfaceSchema } from './schemas/record-surface';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import {
-  attentionAnswererSchema,
-  waitOccurrence,
+  attentionAnswererProofSchema,
   displayedRunOutcome,
-  gateOccurrence,
-  isApprovalContext,
-  isGateResolved,
-  isWorkflowWaitContext,
+  readWorkflowWaitContext,
+  storedAttentionAnswererSchema,
   type AttentionAnswerer,
+  type AttentionAnswererProof,
   type AttentionAnsweringRun,
   type RunTerminalStatus,
   type WorkflowRun,
@@ -34,6 +32,7 @@ export type Resolution =
       reason: 'answered';
       answeredVia: string | null;
       answeredBy: AttentionAnswerer | null;
+      answeredByProof: AttentionAnswererProof | null;
       answeredFromRun: AttentionAnsweringRun | null;
       answeredAt: string | null;
     }
@@ -44,26 +43,13 @@ export type Answered = Omit<Extract<Resolution, { reason: 'answered' }>, 'answer
 /** How `occurrence` closed, from the row when it still records the answer. */
 export function rowResolution(run: WorkflowRun, occurrence: string | null): Answered | undefined {
   if (occurrence === null) return undefined;
-  const { approval, wait } = run.metadata;
-  if (isApprovalContext(approval) && gateOccurrence(approval) === occurrence)
-    return isGateResolved(approval)
-      ? {
-          reason: 'answered',
-          answeredVia: approval.answeredVia ?? null,
-          answeredBy: null,
-          answeredAt: approval.answeredAt ?? null,
-        }
-      : undefined;
-  if (
-    isWorkflowWaitContext(wait) &&
-    wait.kind === 'attention' &&
-    waitOccurrence(wait) === occurrence &&
-    wait.answer !== undefined
-  )
+  const wait = readWorkflowWaitContext(run.metadata.wait);
+  if (wait?.kind === 'attention' && wait.pauseId === occurrence && wait.answer !== undefined)
     return {
       reason: 'answered',
       answeredVia: wait.answeredVia ?? null,
       answeredBy: wait.answeredBy ?? null,
+      answeredByProof: wait.answeredByProof ?? null,
       answeredAt: wait.answeredAt ?? null,
     };
   return undefined;
@@ -72,20 +58,22 @@ export function rowResolution(run: WorkflowRun, occurrence: string | null): Answ
 export const answerKey = (runId: string, occurrence: string): string =>
   `${runId}\u0000${occurrence}`;
 
-export type AnswerOrigin = Pick<Answered, 'answeredVia' | 'answeredBy'>;
+export type AnswerOrigin = Pick<Answered, 'answeredVia' | 'answeredBy' | 'answeredByProof'>;
 
-/** The surface and answerer of each answer event in a page, by run and occurrence. */
+/** The surface, answerer and its proof of each answer event in a page, by run and occurrence. */
 export function indexAnswers(page: WorkflowEventPage): Map<string, AnswerOrigin> {
   const answers = new Map<string, AnswerOrigin>();
   for (const { event } of page.events) {
     if (event.event_type !== 'approval_received' && event.event_type !== 'wait_answered') continue;
-    const { occurrence, via, by } = event.data;
+    const { occurrence, via, by, byProof } = event.data;
     if (typeof occurrence !== 'string') continue;
     const surface = recordSurfaceSchema.safeParse(via);
-    const answerer = attentionAnswererSchema.safeParse(by);
+    const answerer = storedAttentionAnswererSchema.safeParse(by);
+    const proof = attentionAnswererProofSchema.safeParse(byProof);
     answers.set(answerKey(event.workflow_run_id, occurrence), {
       answeredVia: surface.success ? surface.data : null,
       answeredBy: answerer.success ? answerer.data : null,
+      answeredByProof: proof.success ? proof.data : null,
     });
   }
   return answers;
@@ -151,6 +139,7 @@ export async function closedWithoutRun(store: Pick<IWorkflowStore, 'getItemAsk'>
         reason: 'answered',
         answeredVia: closed.act.via,
         answeredBy: closed.act.by,
+        answeredByProof: closed.act.byProof,
         answeredFromRun: closed.act.fromRun,
         answeredAt: closed.act.at,
       } as const;

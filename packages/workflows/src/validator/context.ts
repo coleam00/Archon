@@ -1,14 +1,9 @@
 import type { ProviderDescriptor, ProviderRegistry } from '@archon/provider-contract';
-import type { DagNode, EffortLevel, IncludeDirective, WorkflowDefinition } from '../schemas';
+import type { DagNode, EffortLevel, WorkflowDefinition } from '../schemas';
 import type { ResolvedAiProfile } from '../model-validation';
 import type { ResolutionOrigin } from '../node-model-resolution';
 import type { IgnoredFieldContext } from '../dag/provider-resolution';
 import type { ValidationConfig, ValidationIssue } from './types';
-
-/** A workflow as the resource pass reads it: as discovery returns it, scope collapsed. */
-export type ValidatedWorkflow = Omit<WorkflowDefinition, 'nodes'> & {
-  readonly nodes: readonly (DagNode | IncludeDirective)[];
-};
 
 /** One `validateWorkflowResources` call: its inputs, and the issues found so far. */
 export interface ResourceValidation {
@@ -27,7 +22,7 @@ export interface ResourceValidation {
   /** The workflow-level fields a node inherits that its provider may ignore. */
   workflowOptions: IgnoredFieldContext['workflowOptions'];
   /** The run budget; a `max_spend_usd` needs every provider-invoking node to report cost. */
-  budget: ValidatedWorkflow['budget'];
+  budget: WorkflowDefinition['budget'];
   issues: ValidationIssue[];
 }
 

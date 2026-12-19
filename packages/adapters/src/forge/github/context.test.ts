@@ -15,6 +15,7 @@
  * The package-cwd test preload checks its own temporary ARCHON_HOME after each
  * test (src/test/no-archon-home-writes.ts).
  */
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { describe, test, expect, mock, spyOn, beforeEach, afterEach, afterAll } from 'bun:test';
 
 // --- Module mocks (must be before imports that use them) ---
@@ -38,7 +39,9 @@ mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
 }));
 
-const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(async () => {});
+const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(
+  async () => 'answered'
+);
 
 const mockGetOrCreateConversation = mock(async () => ({
   id: 'conv-1',
@@ -97,7 +100,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   getOrCreateConversation: mockGetOrCreateConversation,
   updateConversation: mockUpdateConversation,
@@ -225,20 +227,20 @@ function createIssueCommentPayload(
  * Create an adapter with mocked internals for testing handleWebhook.
  */
 function createTestAdapter(): GitHubAdapter {
-  const adapter = new GitHubAdapter({ kind: 'pat', token: 'fake-token' }, WEBHOOK_SECRET, {
-    acquireLock: mock(async (_id: string, handler: () => Promise<void>) => {
-      await handler();
-      return { status: 'started' as const, turnId: 'turn-1' };
-    }),
-  });
+  const adapter = new GitHubAdapter(
+    { kind: 'pat', token: 'fake-token' },
+    WEBHOOK_SECRET,
+    {
+      acquireLock: mock(async (_id: string, handler: () => Promise<void>) => {
+        await handler();
+        return { status: 'started' as const, turnId: 'turn-1' };
+      }),
+    },
+    unusedOperatorDeps
+  );
 
   // @ts-expect-error - mock private Octokit for API calls during webhook flow
   adapter.octokit = {
-    graphql: mock(() =>
-      Promise.resolve({
-        repository: { pullRequest: { closingIssuesReferences: { nodes: [] } } },
-      })
-    ),
     rest: {
       repos: {
         get: mock(() =>
@@ -250,22 +252,6 @@ function createTestAdapter(): GitHubAdapter {
       issues: {
         createComment: mock(() => Promise.resolve({ data: {} })),
         listComments: mock(() => Promise.resolve({ data: [] })),
-      },
-      pulls: {
-        get: mock(() =>
-          Promise.resolve({
-            data: {
-              head: {
-                ref: 'feature-branch',
-                sha: 'abc123def456',
-                repo: { full_name: 'testuser/testrepo' },
-              },
-              base: {
-                repo: { full_name: 'testuser/testrepo' },
-              },
-            },
-          })
-        ),
       },
     },
   };

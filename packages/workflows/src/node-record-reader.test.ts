@@ -2,7 +2,7 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import * as paths from '@archon/paths';
 import {
-  limitFailureProvider,
+  limitFailure,
   nodeInvocationKey,
   parseNodeInvocationKey,
   readNodeRecordEvent,
@@ -315,45 +315,65 @@ it.each([...NODE_STATE_EVENT_TYPES, 'node_deferred_usage'])(
   }
 );
 
-describe('limitFailureProvider', () => {
+describe('limitFailure', () => {
   const quota = {
     class: 'quota_exhausted',
     evidence: 'limit',
     resetAt: '2026-11-27T10:00:00.000Z',
   };
   const failed = (step: string, data: Record<string, unknown>) => ({ step_name: step, data });
+  const work = { vendor: 'anthropic', source: 'archon', name: 'work' } as const;
 
-  it("names the provider the node's latest failure was bound to", () => {
+  it("names the provider and credential the node's latest failure was bound to", () => {
     const events = new Map([
       [
         'run',
         [
           failed('implement', { provider: 'claude', provider_failure: quota }),
           failed('review', { provider: 'pi', provider_failure: quota }),
-          failed('implement', { provider: 'codex', provider_failure: quota }),
+          failed('implement', {
+            provider: 'claude',
+            binding: { provider: 'claude', credential: work },
+            provider_failure: quota,
+          }),
           // An unrelated node that fails later does not change it.
           failed('report', { provider: 'pi', provider_failure: quota }),
         ],
       ],
     ]);
-    expect(limitFailureProvider(events, 'run', 'implement')).toBe('codex');
+    expect(limitFailure(events, 'run', 'implement')).toEqual({
+      provider: 'claude',
+      credential: work,
+    });
+    // A record from before nodes named their credential names the provider only.
+    expect(
+      limitFailure(
+        new Map([['run', [failed('implement', { provider: 'codex' })]]]),
+        'run',
+        'implement'
+      )
+    ).toEqual({ provider: 'codex' });
     // A record bound to no provider names none.
     expect(
-      limitFailureProvider(new Map([['run', [failed('implement', {})]]]), 'run', 'implement')
+      limitFailure(new Map([['run', [failed('implement', {})]]]), 'run', 'implement')
     ).toBeUndefined();
   });
 
-  it('names the provider a loop group recorded for the body failure it forwarded', () => {
+  it('names the provider and credential a loop group recorded for the body failure it forwarded', () => {
     const events = new Map([
       [
         'run',
         [
-          failed('refine.work', { provider: 'codex', provider_failure: quota }),
-          failed('refine', { failure_provider: 'codex', provider_failure: quota }),
+          failed('refine.work', { provider: 'claude', provider_failure: quota }),
+          failed('refine', {
+            failure_provider: 'claude',
+            failure_credential: work,
+            provider_failure: quota,
+          }),
         ],
       ],
     ]);
-    expect(limitFailureProvider(events, 'run', 'refine')).toBe('codex');
+    expect(limitFailure(events, 'run', 'refine')).toEqual({ provider: 'claude', credential: work });
   });
 
   it('names no provider for a fan-out, even when another record holds an equal limit', () => {
@@ -367,6 +387,6 @@ describe('limitFailureProvider', () => {
         ],
       ],
     ]);
-    expect(limitFailureProvider(events, 'run', 'fan')).toBeUndefined();
+    expect(limitFailure(events, 'run', 'fan')).toBeUndefined();
   });
 });

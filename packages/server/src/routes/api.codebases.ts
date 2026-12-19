@@ -1,6 +1,5 @@
-import { type OpenAPIHono, createRoute, type z } from '@hono/zod-openapi';
+import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import {
-  cloneRepository,
   type CloneOptions,
   inspectProjectBaseBranch,
   ProjectRegistrationError,
@@ -11,13 +10,7 @@ import * as envVarDb from '@archon/core/db/env-vars';
 import { listItemPacks } from '@archon/core/db/items';
 import * as isolationEnvDb from '@archon/core/db/isolation-environments';
 import { remoteIdentity } from '@archon/core/services/project-registration-identity';
-import {
-  inspectLocalProject,
-  ProjectKindDetectionError,
-  registerLocalProject,
-  type LocalProjectRegistration,
-} from '@archon/core/handlers/register-local-project';
-import { ConfiguredBaseBranchNotFoundError } from '@archon/git';
+import { inspectLocalProject } from '@archon/core/handlers/register-local-project';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   apiError,
@@ -26,13 +19,12 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { routeWriters } from '../services/route-writers';
 import { toApiCodebase } from './api-serializers';
 import {
   codebaseListResponseSchema,
   codebaseSchema,
   codebaseIdParamsSchema,
-  addCodebaseBodySchema,
-  renameCodebaseBodySchema,
   inspectBaseBranchBodySchema,
   inspectBaseBranchResponseSchema,
   codebaseEnvVarsResponseSchema,
@@ -89,59 +81,6 @@ const inspectBaseBranchRoute = createRoute({
       description: 'Base branch inspection',
     },
     400: jsonError('Bad request'),
-    500: jsonError('Server error'),
-  },
-});
-
-const addCodebaseRoute = createRoute({
-  method: 'post',
-  path: '/api/codebases',
-  tags: ['Codebases'],
-  summary: 'Register a codebase (clone from URL or register local path)',
-  request: {
-    body: {
-      content: { 'application/json': { schema: addCodebaseBodySchema } },
-      required: true,
-    },
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: codebaseSchema } },
-      description: 'Codebase already existed',
-    },
-    201: {
-      content: { 'application/json': { schema: codebaseSchema } },
-      description: 'Codebase created',
-    },
-    400: jsonError('Bad request'),
-    422: jsonError('The path is in no git repository and the request did not set "folder": true'),
-    500: jsonError('Server error'),
-  },
-});
-
-const renameCodebaseRoute = createRoute({
-  method: 'patch',
-  path: '/api/codebases/{id}',
-  tags: ['Codebases'],
-  summary: 'Rename a codebase',
-  description:
-    'Changes the display name. Refused with 409 when another codebase already uses the name, ' +
-    'or when the new name would move the project storage (worktrees, state, logs, artifacts).',
-  request: {
-    params: codebaseIdParamsSchema,
-    body: {
-      content: { 'application/json': { schema: renameCodebaseBodySchema } },
-      required: true,
-    },
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: codebaseSchema } },
-      description: 'Renamed codebase',
-    },
-    400: jsonError('Bad request'),
-    404: jsonError('Codebase not found'),
-    409: jsonError('Name already used, or the rename would move project storage'),
     500: jsonError('Server error'),
   },
 });
@@ -209,20 +148,6 @@ const getCodebaseEnvironmentsRoute = createRoute({
     500: jsonError('Server error'),
   },
 });
-
-async function registerRequestedProject(
-  body: z.infer<typeof addCodebaseBodySchema>,
-  registration: Pick<CloneOptions, 'githubAppAuth'>
-): Promise<LocalProjectRegistration> {
-  const baseBranch = body.base_branch ?? undefined;
-  if ('url' in body) {
-    return {
-      status: 'registered',
-      result: await cloneRepository(body.url, { ...registration, baseBranch }),
-    };
-  }
-  return registerLocalProject(codebaseDb, { path: body.path, folder: body.folder, baseBranch });
-}
 
 export function registerCodebaseRoutes(
   app: OpenAPIHono,
@@ -316,69 +241,6 @@ export function registerCodebaseRoutes(
     }
   });
 
-  // POST /api/codebases - Add a project (clone from URL or register local path)
-  registerOpenApiRoute(addCodebaseRoute, async c => {
-    const body = getValidatedBody(c, addCodebaseBodySchema);
-
-    try {
-      const registered = await registerRequestedProject(body, registration);
-      if (registered.status === 'not_a_repository') {
-        return apiError(
-          c,
-          422,
-          `Not a git repository: ${registered.path}`,
-          'Send "folder": true to register it as a folder project.'
-        );
-      }
-      const { result } = registered;
-
-      // Fetch the full codebase record for a consistent response
-      const codebase = await codebaseDb.getCodebase(result.codebaseId);
-      if (!codebase) {
-        return apiError(c, 500, 'Codebase created but not found');
-      }
-
-      return c.json(toApiCodebase(codebase), result.alreadyExisted ? 200 : 201);
-    } catch (error) {
-      if (error instanceof ProjectKindDetectionError) {
-        getLog().warn({ err: error }, 'api.add_codebase_repo_detect_failed');
-        return apiError(c, 500, error.message);
-      }
-      if (
-        error instanceof ProjectRegistrationError ||
-        error instanceof ConfiguredBaseBranchNotFoundError
-      )
-        return apiError(c, 400, error.message);
-      getLog().error({ err: error }, 'add_codebase_failed');
-      return apiError(
-        c,
-        500,
-        `Failed to add codebase: ${(error as Error).message ?? 'unknown error'}`
-      );
-    }
-  });
-
-  // PATCH /api/codebases/:id - Rename a project
-  registerOpenApiRoute(renameCodebaseRoute, async c => {
-    const id = c.req.param('id') ?? '';
-    const { name } = getValidatedBody(c, renameCodebaseBodySchema);
-    try {
-      return c.json(toApiCodebase(await codebaseDb.renameCodebase(id, name)), 200);
-    } catch (error) {
-      if (error instanceof codebaseDb.CodebaseNotFoundError) {
-        return apiError(c, 404, 'Codebase not found');
-      }
-      if (
-        error instanceof codebaseDb.CodebaseNameTakenError ||
-        error instanceof codebaseDb.CodebaseStorageIdentityChangeError
-      ) {
-        return apiError(c, 409, error.message);
-      }
-      getLog().error({ err: error, codebaseId: id }, 'rename_codebase_failed');
-      return apiError(c, 500, 'Failed to rename codebase');
-    }
-  });
-
   // GET /api/codebases/:id/env - List env var keys for a codebase (values never returned)
   registerOpenApiRoute(listEnvVarsRoute, async c => {
     const id = c.req.param('id') ?? '';
@@ -400,7 +262,7 @@ export function registerCodebaseRoutes(
       const body = getValidatedBody(c, setEnvVarBodySchema);
       const codebase = await codebaseDb.getCodebase(id);
       if (!codebase) return apiError(c, 404, 'Codebase not found');
-      await envVarDb.setCodebaseEnvVar(id, body.key, body.value);
+      await routeWriters.setProjectEnvVar(id, body.key, body.value);
       return c.json({ success: true });
     } catch (error) {
       getLog().error({ err: error, codebaseId: id }, 'set_env_var_failed');
@@ -415,7 +277,7 @@ export function registerCodebaseRoutes(
     try {
       const codebase = await codebaseDb.getCodebase(id);
       if (!codebase) return apiError(c, 404, 'Codebase not found');
-      await envVarDb.deleteCodebaseEnvVar(id, key);
+      await routeWriters.deleteProjectEnvVar(id, key);
       return c.json({ success: true });
     } catch (error) {
       getLog().error({ err: error, codebaseId: id, key }, 'delete_env_var_failed');

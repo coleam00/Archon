@@ -239,23 +239,12 @@ export function commandBodies(
 
 type RunState = { status: WorkflowRunStatus; metadata: Record<string, unknown> };
 
-/** A run paused at a gate whose author declared `ship` and `rework`: answered by respond only. */
-export const AUTHORED_DECISIONS_GATE_RUN: RunState = {
-  status: 'paused',
-  metadata: {
-    approval: {
-      type: 'approval',
-      nodeId: 'review',
-      message: 'Ship it?',
-      decisionsAuthored: true,
-      decisions: [{ id: 'ship' }, { id: 'rework' }],
-    },
-  },
-};
-
 /** Run states whose attention the CLI prints through `runAttentionLines`, by name. */
 export const RUN_ATTENTION_CASES: readonly [string, RunState][] = [
-  ['a gate with authored decisions', AUTHORED_DECISIONS_GATE_RUN],
+  [
+    'a run an older version paused at an approval gate',
+    { status: 'paused', metadata: { approval: { nodeId: 'review', message: 'Ship it?' } } },
+  ],
   [
     'a stalled tool call',
     {

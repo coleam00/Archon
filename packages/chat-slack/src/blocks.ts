@@ -8,8 +8,7 @@ import {
 import type { types } from '@slack/bolt';
 
 type TerminalEvent = Extract<ChatRunEvent, { type: 'terminal' }>;
-type ApprovalEvent = Extract<ChatRunEvent, { type: 'approval_pending' }>;
-type Decision = ApprovalEvent['decisions'][number];
+type Decision = Extract<ChatAttentionNotice, { type: 'attention' }>['options'][number];
 export type RunTerminalStatus = TerminalEvent['status'];
 
 type KnownBlock = types.KnownBlock;
@@ -37,14 +36,13 @@ export interface RunSnapshot {
   workflowName: string;
   startedAt: number;
   nodes: NodeSnapshot[];
-  status: 'running' | 'paused' | RunTerminalStatus;
+  status: 'running' | RunTerminalStatus;
   /** The outcome the run completed with, named or boolean; see `shownOutcome`. */
   outcome?: ShownOutcome;
   totalCostUsd?: number;
   failureReason?: string;
   /** The recorded kind of the node a failed run failed at. */
   failureKind?: string;
-  approvalDeliveryFailed?: boolean;
 }
 
 const NODE_GLYPH: Record<NodeState, string> = {
@@ -114,151 +112,65 @@ function decisionButton(decision: Decision): Omit<types.Button, 'action_id' | 'v
   };
 }
 
-/** The action id prefix of an approval card's decision buttons. */
-export const GATE_ACTION_PATTERN = /^gate:/;
-
-/**
- * An approval card. Its buttons answer the gate by `ref`; a gate with no ref (one the host
- * could not read) shows only its answer lines.
- */
-export function buildApprovalBlocks(input: {
-  runId: string;
-  ref?: string;
-  message: string;
-  decisions: ApprovalEvent['decisions'];
-  answerLines?: string[];
-}): {
-  blocks: KnownBlock[];
-  fallbackText: string;
-} {
-  const decisions = input.decisions;
-  const blocks: KnownBlock[] = [
-    {
-      type: 'section',
-      text: {
-        type: 'mrkdwn',
-        text: `:pause_button: *Approval needed* — run \`${shortRunId(input.runId)}\`\n\n${input.message}`,
-      },
-    },
-  ];
-  const { ref } = input;
-  const values =
-    ref === undefined
-      ? []
-      : decisions.map(decision =>
-          JSON.stringify({
-            action: 'answer',
-            ref,
-            choose: [decision.id],
-          } satisfies SlackNoticeAction)
-        );
-  const controlsFit = decisions.length <= 49 * 25 && values.every(value => value.length <= 2000);
-  // Slack allows 50 blocks, 25 controls per actions block, 2000 characters per value, and 75 per label.
-  for (let offset = 0; controlsFit && offset < values.length; offset += 25) {
-    blocks.push({
-      type: 'actions',
-      block_id: `approval:${String(offset)}`,
-      elements: decisions.slice(offset, offset + 25).map((decision, index) => ({
-        ...decisionButton(decision),
-        action_id: `gate:${String(offset + index)}`,
-        value: values[offset + index],
-      })),
-    });
-  }
-  blocks.push(...answerLineBlocks(input.answerLines ?? []));
-  // The host's answer lines; a host before them sends none, so the decisions stand alone.
-  const choices =
-    input.answerLines ??
-    decisions.map(decision =>
-      decision.label ? `${decision.label} (${decision.id})` : decision.id
-    );
-  return {
-    // Past Slack's 50 blocks the message is its text alone, which carries every line.
-    blocks: controlsFit && blocks.length <= MESSAGE_BLOCKS_MAX ? blocks : [],
-    fallbackText: `Approval needed for run ${shortRunId(input.runId)}\n${input.message}\n${choices.join('\n')}`,
-  };
-}
-
 /** Slack rejects section text over 3000 characters. */
 const SECTION_TEXT_MAX = 3000;
 
-/** Slack rejects a message with more than 50 blocks. */
+/**
+ * Slack rejects a message with more than 50 blocks: an attention notice spends them on its
+ * intro, its controls and how to answer from the CLI, in that order.
+ */
 const MESSAGE_BLOCKS_MAX = 50;
 
+type CliAnswer = NonNullable<OpenNotice['cliAnswer']>;
+
+function contextBlock(text: string): KnownBlock {
+  return { type: 'context', elements: [{ type: 'mrkdwn', text }] };
+}
+
 /**
- * The host's lines saying how to answer a pause from the CLI, as context blocks. Lines are
- * split between blocks, never inside one, so every command a block shows is whole.
+ * One choice as shown: what it is and does, then its command on a line of its own. Only the
+ * label and description are cut; a choice whose command alone leaves no room is not shown.
  */
-function answerLineBlocks(lines: readonly string[]): KnownBlock[] {
-  const chunks: string[] = [];
-  let chunk = 'Answer from the CLI:';
-  for (const line of lines) {
-    if (chunk.length + 1 + line.length > SECTION_TEXT_MAX) {
-      chunks.push(chunk);
-      chunk = truncate(line, SECTION_TEXT_MAX);
-    } else chunk = `${chunk}\n${line}`;
-  }
-  if (lines.length > 0) chunks.push(chunk);
-  return chunks.map(text => ({ type: 'context', elements: [{ type: 'mrkdwn', text }] }));
+function choiceEntry({ label, does, command }: CliAnswer['choices'][number]): string | undefined {
+  const commandLine = `  \`${command}\``;
+  const room = SECTION_TEXT_MAX - commandLine.length - 1;
+  if (room < 1) return undefined;
+  return `${truncate(does === undefined ? label : `${label}: ${does}`, room)}\n${commandLine}`;
 }
 
-export function buildApprovalResolutionBlocks(input: {
-  /** Unknown when the card outlived the process that posted it. */
-  runId?: string;
-  decision: string;
-  actorUserId: string;
-  originalMessage: string;
-  outcomeNote?: string;
-}): { blocks: KnownBlock[]; fallbackText: string } {
-  const icon = input.decision === 'reject' ? ':x:' : ':white_check_mark:';
-  const verb =
-    input.decision === 'approve'
-      ? 'Approved'
-      : input.decision === 'reject'
-        ? 'Rejected'
-        : `Selected ${input.decision}`;
-  const run = input.runId === undefined ? '' : ` — run \`${shortRunId(input.runId)}\``;
-  const intro = `${icon} *${verb}* by <@${input.actorUserId}>${run}`;
-  const blocks: KnownBlock[] = [
-    {
-      type: 'section',
-      // A long prompt is cut, never the outcome below it, which has its own section.
-      text: {
-        type: 'mrkdwn',
-        text: truncate(`${intro}\n\n${input.originalMessage}`, SECTION_TEXT_MAX),
-      },
-    },
-  ];
-  if (input.outcomeNote) {
-    blocks.push({
-      type: 'section',
-      text: { type: 'mrkdwn', text: truncate(`_${input.outcomeNote}_`, SECTION_TEXT_MAX) },
-    });
+/**
+ * How to answer a pause from the CLI, in at most `budget` blocks. The answer command and the
+ * command listing every choice always lead; whole choices follow while blocks remain, and a
+ * last block counts the choices not shown and says where to see them. No command is cut.
+ */
+function cliAnswerBlocks(answer: CliAnswer, budget: number): KnownBlock[] {
+  const texts: string[] = [];
+  let shown = 0;
+  for (const choice of answer.choices) {
+    const entry = choiceEntry(choice);
+    if (entry === undefined) continue;
+    const last = texts.at(-1);
+    if (last !== undefined && last.length + 1 + entry.length <= SECTION_TEXT_MAX)
+      texts[texts.length - 1] = `${last}\n${entry}`;
+    // Keep one block for the head and one for the summary.
+    else if (texts.length < budget - 2) texts.push(entry);
+    else break;
+    shown += 1;
   }
-  return {
-    blocks,
-    fallbackText: input.runId === undefined ? verb : `${verb} run ${shortRunId(input.runId)}`,
-  };
-}
-
-export function buildClosedApprovalBlocks(input: {
-  runId: string;
-  terminalStatus: RunTerminalStatus;
-  originalMessage: string;
-}): { blocks: KnownBlock[]; fallbackText: string } {
-  const blocks: KnownBlock[] = [
-    {
-      type: 'section',
-      text: {
-        type: 'mrkdwn',
-        text: `${TERMINAL_HEADER[input.terminalStatus]} — approval closed for run \`${shortRunId(input.runId)}\`\n\n${input.originalMessage}`,
-      },
-    },
+  const hidden = answer.choices.length - shown;
+  return [
+    contextBlock(
+      `Answer from the CLI: \`${answer.command}\` with a choice below; \`${answer.see}\` lists every choice.`
+    ),
+    ...texts.map(contextBlock),
+    ...(hidden === 0
+      ? []
+      : [
+          contextBlock(
+            `${String(hidden)} more ${hidden === 1 ? 'choice' : 'choices'} not shown here: \`${answer.see}\``
+          ),
+        ]),
   ];
-  return {
-    blocks,
-    fallbackText: `Approval closed for ${input.terminalStatus} run ${shortRunId(input.runId)}`,
-  };
 }
 
 export function buildStatusBlocks(
@@ -266,25 +178,12 @@ export function buildStatusBlocks(
   now: number = Date.now()
 ): { blocks: KnownBlock[]; fallbackText: string } {
   const elapsed = formatElapsed(Math.max(0, now - snapshot.startedAt));
-  const terminalStatus =
-    snapshot.status !== 'running' && snapshot.status !== 'paused' ? snapshot.status : undefined;
+  const terminalStatus = snapshot.status !== 'running' ? snapshot.status : undefined;
   const header = terminalStatus
     ? TERMINAL_HEADER[terminalStatus]
-    : snapshot.status === 'paused'
-      ? ':pause_button: Workflow paused'
-      : ':arrows_counterclockwise: Workflow running';
+    : ':arrows_counterclockwise: Workflow running';
 
   const blocks: KnownBlock[] = [buildStatusHeader(snapshot, header, elapsed)];
-  const approvalRecovery =
-    snapshot.status === 'paused' && snapshot.approvalDeliveryFailed
-      ? `Approval card could not be delivered. Run \`${snapshot.runId}\` is awaiting approval. Open the run in the Web UI to respond, or run \`archon workflow attention ${snapshot.runId}\` for the command that answers it.`
-      : undefined;
-  if (approvalRecovery) {
-    blocks.push({
-      type: 'section',
-      text: { type: 'mrkdwn', text: `:warning: ${approvalRecovery}` },
-    });
-  }
 
   if (snapshot.nodes.length > 0) {
     const lines = snapshot.nodes.map(n => {
@@ -324,7 +223,7 @@ export function buildStatusBlocks(
 
   return {
     blocks,
-    fallbackText: statusFallbackText(snapshot, terminalStatus, approvalRecovery),
+    fallbackText: statusFallbackText(snapshot, terminalStatus),
   };
 }
 
@@ -407,18 +306,13 @@ function buildStatusFooter(
 
 function statusFallbackText(
   snapshot: RunSnapshot,
-  terminalStatus: RunTerminalStatus | undefined,
-  approvalRecovery: string | undefined
+  terminalStatus: RunTerminalStatus | undefined
 ): string {
   return `${
     terminalStatus
       ? `${TERMINAL_HEADER[terminalStatus]} (${snapshot.workflowName})`
-      : snapshot.status === 'paused'
-        ? `Workflow ${snapshot.workflowName} paused`
-        : `Workflow ${snapshot.workflowName} running`
-  }${
-    snapshot.outcome ? ` · authored outcome: ${outcomeText(snapshot.outcome)}` : ''
-  }${approvalRecovery ? ` · ${approvalRecovery}` : ''}`;
+      : `Workflow ${snapshot.workflowName} running`
+  }${snapshot.outcome ? ` · authored outcome: ${outcomeText(snapshot.outcome)}` : ''}`;
 }
 
 type OpenNotice = Exclude<ChatAttentionNotice, { type: 'terminal' | 'stalled' }>;
@@ -479,39 +373,12 @@ function actionBlocks(controls: (types.Button | undefined)[]): KnownBlock[] | un
 
 /** The notice's answer controls, or undefined when they exceed Slack's limits. */
 function noticeControls(notice: OpenNotice): KnownBlock[] | undefined {
-  const { runId, ref, pauseId } = notice;
+  const { runId, ref } = notice;
   const choices = (options: Decision[], action: (id: string) => SlackNoticeAction) =>
     options.map((option, index) =>
       noticeButton(decisionButton(option), `${NOTICE_CHOOSE}:${String(index)}`, action(option.id))
     );
-  if (notice.type === 'gate') {
-    const decisions = choices(notice.decisions, decision => ({
-      action: 'answer',
-      ref,
-      choose: [decision],
-    }));
-    // A reply approves the loop gate with feedback, so the loop runs another iteration.
-    const reply =
-      notice.gateType === 'interactive_loop'
-        ? [
-            noticeButton(plainButton('Reply'), NOTICE_COMPOSE, {
-              action: 'answer',
-              ref,
-              choose: ['approve'],
-            }),
-          ]
-        : [];
-    return actionBlocks([...decisions, ...reply]);
-  }
   const cancel: types.Button = { ...plainButton('Cancel', 'danger'), action_id: `cancel:${runId}` };
-  if (!pauseId)
-    return actionBlocks([
-      noticeButton(plainButton('Resume', 'primary'), `${NOTICE_CHOOSE}:0`, {
-        action: 'resume',
-        runId,
-      }),
-      cancel,
-    ]);
   const answer = (choose: string[]): SlackNoticeAction => ({ action: 'answer', ref, choose });
   switch (notice.form) {
     case 'message':
@@ -552,7 +419,6 @@ function noticeControls(notice: OpenNotice): KnownBlock[] | undefined {
 
 /** What an attention notice recommends and what each option does, ahead of its message. */
 function noticeChoices(notice: OpenNotice): string {
-  if (notice.type !== 'attention') return '';
   const { recommendation } = notice;
   const lines = [
     ...(recommendation === undefined
@@ -587,30 +453,22 @@ export function buildAttentionNoticeBlocks(notice: OpenNotice): {
   fallbackText: string;
 } {
   const intro = noticeIntro(notice, `:bell: Needs attention — ${noticeHeader(notice)}`);
-  // How to answer from the CLI, including what no control offers (an answer in words).
-  const answers = answerLineBlocks(notice.answerLines ?? []);
   const controls = noticeControls(notice);
-  const fits = controls !== undefined && 1 + controls.length + answers.length <= MESSAGE_BLOCKS_MAX;
+  // The controls fit when the CLI answer's head and summary blocks still do.
+  const shownControls =
+    controls !== undefined && 1 + controls.length + 2 <= MESSAGE_BLOCKS_MAX
+      ? controls
+      : [contextBlock('Too many choices to answer in Slack; answer in Archon.')];
+  // How to answer from the CLI, including what no control offers (an answer in words).
+  const answers =
+    notice.cliAnswer === undefined
+      ? []
+      : cliAnswerBlocks(notice.cliAnswer, MESSAGE_BLOCKS_MAX - 1 - shownControls.length);
   return {
-    blocks: [
-      intro,
-      ...(fits
-        ? controls
-        : [
-            {
-              type: 'context' as const,
-              elements: [
-                {
-                  type: 'mrkdwn' as const,
-                  text: 'Too many choices to answer in Slack; answer in Archon.',
-                },
-              ],
-            },
-          ]),
-      ...answers,
-    ],
+    blocks: [intro, ...shownControls, ...answers],
+    // The ref leads the message, so the cut falls on a long message.
     fallbackText: truncate(
-      `${notice.workflowName} needs attention (run ${shortRunId(notice.runId)}): ${notice.message}`,
+      `${notice.workflowName} needs attention (ref ${notice.ref}): ${notice.message}`,
       300
     ),
   };
@@ -640,7 +498,7 @@ export function buildStallNoticeBlocks(notice: StalledNotice): {
         elements: [
           {
             type: 'mrkdwn',
-            text: `The run is still running. To end the stalled turn and discard its unfinished work: \`archon workflow end-turn ${notice.runId}\``,
+            text: `The run is still running. To end the stalled turn and discard its unfinished work: \`archon workflow end-turn --run ${notice.runId}\``,
           },
         ],
       },

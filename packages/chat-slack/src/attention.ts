@@ -281,9 +281,7 @@ function parseComposeMetadata(metadata: string): { value?: string; notice?: Slac
 function settledVerb(action: ChatRunAction, result: RunActionResult): string {
   switch (action.action) {
     case 'answer':
-      // A gate rejection that ended the run settles as rejected; its note says cancelled.
-      if (result.kind === 'answered' && result.cancelled === true) return ':x: Rejected';
-      // An answer in words (a message wait, a loop reply) is answered, not a choice.
+      // An answer in words (a message wait) is answered, not a choice.
       return action.text === undefined && action.choose !== undefined && action.choose.length > 0
         ? `:white_check_mark: Chose ${action.choose.join(', ')}`
         : ':white_check_mark: Answered';

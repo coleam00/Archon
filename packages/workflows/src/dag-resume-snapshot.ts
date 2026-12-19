@@ -417,13 +417,6 @@ export async function foldDagResumeSnapshot(
     reportedChildUsage: fold.reportedChildUsage,
     unattributedChildUsagePaths: fold.unattributedChildUsagePaths,
     unfinishedInvocations: fold.unfinishedInvocations,
-    loopUsageBaselines: new Map(
-      fold.usageContributions.flatMap(({ loopBaseline }) =>
-        loopBaseline === undefined
-          ? []
-          : [[loopBaseline.invocation.id, loopBaseline.spend] as const]
-      )
-    ),
     completedNodeOutputs: fold.completedNodeOutputs,
     failedNodes,
     fanOutSnapshots: fold.fanOutSnapshots,

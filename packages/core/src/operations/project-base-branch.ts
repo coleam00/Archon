@@ -1,6 +1,6 @@
 /**
- * Setting a registered project's base branch, the rule the `setBaseBranch` operator
- * operation (`archon project set`, `POST /api/projects/base-branch`) runs. It applies the rule registration applies
+ * Setting a registered project's base branch, the rule the `projectSet` operator
+ * operation (`archon project set`, `POST /api/project/set`) runs. It applies the rule registration applies
  * (`validateBaseBranch`), so a branch a project could not be registered with cannot be set
  * on it later either.
  */
@@ -19,8 +19,8 @@ function getLog(): ReturnType<typeof createLogger> {
 /**
  * Pin `codebase` to `branch`, or with `null` let it follow its remote's default branch.
  * Refuses a folder project, an invalid branch name, and a branch the project's reachable
- * remote lacks (`ProjectRegistrationError`, `ConfiguredBaseBranchNotFoundError`), with
- * nothing written. Returns the updated row.
+ * remote lacks, or with no remote a branch its checkout lacks (`ProjectRegistrationError`,
+ * `ConfiguredBaseBranchNotFoundError`), with nothing written. Returns the updated row.
  */
 export async function setProjectBaseBranch(
   codebases: Pick<IWorkflowHostStore['codebases'], 'updateCodebase' | 'getCodebase'>,

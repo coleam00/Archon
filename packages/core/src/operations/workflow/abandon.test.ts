@@ -3,7 +3,8 @@ import { RunActionForbiddenError } from '../run-authorization';
 import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
 import { workflowEventRowSchema } from '@archon/workflows/schemas/workflow-event';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
@@ -12,7 +13,11 @@ import { commit, createFileWorkflowStore } from '@archon/workflows/file-store';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowOperationsDeps } from '../workflow-operations';
-import { releaseRunVerificationImages, type IIsolationStore } from '@archon/isolation';
+import {
+  releaseRunVerificationImages,
+  type IIsolationStore,
+  type IsolationEnvironmentRow,
+} from '@archon/isolation';
 import {
   createRunResourceRelease,
   VERIFICATION_IMAGE_RECORD_DIR,
@@ -375,11 +380,13 @@ describe('abandonWorkflow', () => {
       id: 'parent-1',
       status: 'paused',
       metadata: {
-        approval: {
+        wait: {
+          owner: 'node',
           nodeId: 'sub',
-          message: 'Blocked on sub-run',
-          type: 'child_workflow',
-          childRunId: 'child-1',
+          kind: 'children',
+          pauseId: 'pause-sub',
+          waitingSince: '2026-01-01T00:00:00.000Z',
+          childRunIds: ['child-1'],
         },
       },
     });
@@ -391,7 +398,7 @@ describe('abandonWorkflow', () => {
     expect(blockedParentRunId).toBe('parent-1');
 
     // Parent paused on a DIFFERENT child → not blocked on us → null.
-    (parent.metadata as { approval: { childRunId: string } }).approval.childRunId = 'other-child';
+    (parent.metadata as { wait: { childRunIds: string[] } }).wait.childRunIds = ['other-child'];
     const second = await abandonWorkflow('child-1', operator);
     expect(second.blockedParentRunId).toBeNull();
     mockGetWorkflowRun.mockReset();
@@ -404,10 +411,12 @@ describe('abandonWorkflow', () => {
       id: 'parent-1',
       status: 'paused',
       metadata: {
-        approval: {
+        wait: {
+          owner: 'node',
           nodeId: 'work',
-          message: 'Waiting on sub-runs',
-          type: 'fan_out',
+          kind: 'children',
+          pauseId: 'pause-work',
+          waitingSince: '2026-01-01T00:00:00.000Z',
           childRunIds: ['child-1', 'child-2'],
           unspawnedItems: 0,
         },
@@ -770,18 +779,19 @@ describe('abandonResumableRunsForConversation', () => {
     ]);
     mockGetWorkflowRun.mockImplementation((id: unknown) => {
       if (id === 'parent-paused') {
-        // The parent is paused blocked-on-child: a child_workflow approval
-        // pointing at the child run. isRunBlockedOnChild is the shared predicate
-        // findParentBlockedOn uses.
+        // The parent is paused blocked on the child: a children wait naming it.
+        // isRunBlockedOnChild is the shared predicate findParentBlockedOn uses.
         return Promise.resolve(
           makePausedRun({
             id: 'parent-paused',
             metadata: {
-              approval: {
+              wait: {
+                owner: 'node',
                 nodeId: 'workflow',
-                message: 'waiting on sub-run',
-                type: 'child_workflow',
-                childRunId: 'child',
+                kind: 'children',
+                pauseId: 'pause-workflow',
+                waitingSince: '2026-01-01T00:00:00.000Z',
+                childRunIds: ['child'],
               },
             },
           })
@@ -1321,6 +1331,7 @@ describe('abandon owned worktrees', () => {
         const run = runs.get(parent.id);
         if (!run) throw new Error('Missing run');
         run.started_at = new Date(Date.now() - 10 * 86_400_000);
+        run.completed_at = run.started_at;
         return { result: undefined, changes: { runs: [{ run }] } };
       });
       expect((await fileStore.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([
@@ -1614,6 +1625,92 @@ describe('abandon owned worktrees', () => {
     expect(result.cancelled).toBe(false);
     expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
     expect(reclaim.mock.calls.map(call => call[0].id)).toEqual(['run-1']);
+  });
+
+  describe('a cancelled run is refused once its worktree is released', () => {
+    const creationId = '58e2e55c-b565-4cca-8786-4bc9b86d6fa8';
+    // A real scratch repository that never registered the checkout, so the predicate's
+    // Git read runs; the checkout is a plain directory the fake release removes.
+    function setup(status: 'active' | 'destroyed') {
+      const root = scratchRoot();
+      const repo = join(root, 'repo');
+      const checkout = join(root, 'checkout');
+      mkdirSync(repo, { recursive: true });
+      mkdirSync(checkout);
+      execFileSync('git', ['init', '-q', repo]);
+      const env: IsolationEnvironmentRow = {
+        id: 'env-run-1',
+        codebase_id: 'cb-1',
+        workflow_type: 'task',
+        workflow_id: 'run-1',
+        provider: 'worktree',
+        working_path: checkout,
+        branch_name: 'archon/task-run-1',
+        status,
+        created_at: new Date(),
+        created_by_platform: 'cli',
+        created_by_user_id: null,
+        metadata: { worktree_creation_id: creationId },
+      };
+      const release = mock<WorkflowOperationsDeps['reclaimRunWorktree']>(async () => {
+        rmSync(checkout, { recursive: true });
+        env.status = 'destroyed';
+        return {
+          released: { path: checkout, branch: env.branch_name, branchDeleted: false },
+          warnings: [],
+        };
+      });
+      const ops = createWorkflowOperations({
+        getUserRole: async () => undefined,
+        store: {
+          ...store,
+          getCodebase: async () => ({ id: 'cb-1', default_cwd: repo, kind: 'git' }) as never,
+        },
+        hostStore: { isolation: { ...isolationStore, getById: async () => env } },
+        requestDetachedRunStop: mockRequestDetachedRunStop,
+        isRunOwnedByThisProcess,
+        probeRunOwner,
+        reclaimContainerEnv: mockReclaimContainerEnv,
+        reclaimRunWorktree: release,
+      });
+      mockGetWorkflowRun.mockResolvedValue(
+        owned('run-1', { status: 'cancelled', working_path: checkout })
+      );
+      return { ops, release, checkout };
+    }
+
+    test('a second abandon after a successful release is refused as not_running', async () => {
+      const { ops, release, checkout } = setup('active');
+      const first = await ops.abandonWorkflow('run-1', operator);
+      expect(first.releasedWorktrees).toEqual([
+        { path: checkout, branch: 'archon/task-run-1', branchDeleted: false },
+      ]);
+      expect(existsSync(checkout)).toBe(false);
+      mockRequestDetachedRunStop.mockClear();
+
+      const second = ops.abandonWorkflow('run-1', operator);
+      await expect(second).rejects.toBeInstanceOf(AbandonRefusedError);
+      await expect(second).rejects.toMatchObject({ reason: 'not_running' });
+      await expect(second).rejects.toThrow('no worktree left to release');
+      expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    test('a cancelled run whose release failed and whose checkout exists is retried', async () => {
+      // A failed release leaves the record active and the checkout on disk.
+      const { ops, release } = setup('active');
+      const retry = await ops.abandonWorkflow('run-1', operator);
+      expect(retry.cancelled).toBe(false);
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    test('a destroyed record whose checkout is still on disk goes to reclaim to report', async () => {
+      const { ops, release } = setup('destroyed');
+      release.mockResolvedValueOnce({ warnings: [] });
+      const result = await ops.abandonWorkflow('run-1', operator);
+      expect(result.cancelled).toBe(false);
+      expect(release).toHaveBeenCalledTimes(1);
+    });
   });
 
   test.each(['foreign-host', 'missing'])('retains %s owner estate', async kind => {

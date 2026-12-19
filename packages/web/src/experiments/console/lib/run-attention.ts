@@ -1,5 +1,5 @@
 /**
- * Detects new run attention: gates, overdue tools, and terminal states. The console
+ * Detects new run attention: attention waits, overdue tools, and terminal states. The console
  * alerts once per occurrence (#1699).
  *
  * The dashboard stream only says "run X changed". Its payloads are not a reliable
@@ -21,7 +21,6 @@ function attentionState(run: RunState): AttentionState {
       return attention.calls.map(call =>
         JSON.stringify([call.streamId, call.toolCallId, call.raisedAt])
       );
-    case 'awaiting_response':
     case 'attention':
       return [JSON.stringify([attention.kind, attention.occurrence])];
     case 'terminal':

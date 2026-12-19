@@ -55,8 +55,8 @@ export class SqliteAdapter implements IDatabase {
    * "cannot start a transaction within a transaction", and a plain `query()` would
    * run inside whichever transaction is open. Chaining every transaction and every
    * plain statement onto this tail serializes them: the second waits for the first to COMMIT,
-   * then sees its committed state — exactly what the approval-gate CAS needs so a
-   * concurrent second resolver cleanly loses (rowCount 0) instead of erroring.
+   * then sees its committed state — exactly what a compare-and-swap needs so a
+   * concurrent second writer cleanly loses (rowCount 0) instead of erroring.
    */
   private txTail: Promise<unknown> = Promise.resolve();
 
@@ -453,6 +453,16 @@ export class SqliteAdapter implements IDatabase {
         UNIQUE(user_id, provider)
       );
 
+      -- Named operator tokens, stored as the SHA-256 of the token; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_operator_tokens (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        user_id TEXT,
+        expires_at TEXT
+      );
+
       -- User AI preferences (Phase 3): personal model tiers, @custom aliases,
       -- and default assistant. NON-encrypted — model names are not secrets
       -- (mirrors codebase_env_vars, not the provider-key store). One row per
@@ -468,6 +478,36 @@ export class SqliteAdapter implements IDatabase {
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now')),
         UNIQUE(user_id)
+      );
+
+      -- Named AI credentials and the defaults that pick one per vendor (#6520);
+      -- see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_credentials (
+        id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+        vendor TEXT NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        api_key_encrypted TEXT,
+        oauth_creds_encrypted TEXT,
+        created_at TEXT DEFAULT (datetime('now')),
+        updated_at TEXT DEFAULT (datetime('now')),
+        UNIQUE(vendor, name)
+      );
+      CREATE TABLE IF NOT EXISTS remote_agent_credential_defaults (
+        id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+        vendor TEXT NOT NULL,
+        project_key TEXT,
+        credential_name TEXT NOT NULL,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_install
+        ON remote_agent_credential_defaults(vendor) WHERE project_key IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_project
+        ON remote_agent_credential_defaults(vendor, project_key) WHERE project_key IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS remote_agent_credential_adoptions (
+        source_id TEXT PRIMARY KEY,
+        adopted_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
 
       -- Codebases table
@@ -606,6 +646,7 @@ export class SqliteAdapter implements IDatabase {
         text TEXT,
         by_declared TEXT,
         by_user_id TEXT,
+        by_proof TEXT,
         via TEXT NOT NULL,
         from_run_id TEXT,
         from_node_path TEXT,
@@ -623,6 +664,7 @@ export class SqliteAdapter implements IDatabase {
         reason TEXT NOT NULL,
         by_declared TEXT,
         by_user_id TEXT,
+        by_proof TEXT,
         via TEXT NOT NULL,
         from_run_id TEXT,
         from_node_path TEXT,
@@ -688,6 +730,7 @@ export class SqliteAdapter implements IDatabase {
         kind TEXT NOT NULL,
         by_declared TEXT,
         by_user_id TEXT,
+        by_proof TEXT,
         via TEXT NOT NULL,
         from_run_id TEXT,
         from_node_path TEXT,
@@ -695,6 +738,7 @@ export class SqliteAdapter implements IDatabase {
         ended_at TEXT,
         ended_by_declared TEXT,
         ended_by_user_id TEXT,
+        ended_by_proof TEXT,
         ended_via TEXT,
         ended_from_run_id TEXT,
         ended_from_node_path TEXT,
@@ -720,12 +764,17 @@ export class SqliteAdapter implements IDatabase {
         closed_via TEXT,
         closed_by_declared TEXT,
         closed_by_user_id TEXT,
+        closed_by_proof TEXT,
         closed_from_run_id TEXT,
         closed_from_node_path TEXT,
         replaced_by_run_id TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_item_asks_open ON remote_agent_item_asks(item_id, workflow_name) WHERE closed_as IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_asks_run_id ON remote_agent_item_asks(run_id);
+      -- Claims on attention items; lease_ends_at is an ISO string. See migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_attention_claims (ref TEXT PRIMARY KEY, by_declared TEXT, by_user_id TEXT, by_proof TEXT, lease_ends_at TEXT NOT NULL);
+      -- Each host's attention observer lease; lease_ends_at is an ISO string. See migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_attention_observers (host_id TEXT PRIMARY KEY, holder TEXT NOT NULL, lease_ends_at TEXT NOT NULL, observed TEXT);
       -- Start-limit resets; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_start_limit_resets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -790,6 +839,7 @@ export class SqliteAdapter implements IDatabase {
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         item_key TEXT,
         retries_receipt_id TEXT,
+        fired_source TEXT,
         UNIQUE(source_instance_id, delivery_id)
       );
 
@@ -813,6 +863,38 @@ export class SqliteAdapter implements IDatabase {
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         updated_at TEXT NOT NULL DEFAULT (datetime('now')),
         PRIMARY KEY (receipt_id, binding_id)
+      );
+
+      -- The runs a refused start saw on its item; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
+        receipt_id TEXT NOT NULL,
+        binding_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        execution_claim TEXT,
+        PRIMARY KEY (receipt_id, binding_id, run_id),
+        FOREIGN KEY (receipt_id, binding_id)
+          REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
+      );
+
+      -- An operator's grant of one more start past a start limit; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_start_grants (
+        refusal_receipt_id TEXT NOT NULL,
+        binding_id TEXT NOT NULL,
+        item_id TEXT NOT NULL REFERENCES remote_agent_items(id),
+        retry_receipt_id TEXT NOT NULL,
+        limit_name TEXT NOT NULL,
+        request_id TEXT UNIQUE,
+        by_declared TEXT,
+        by_user_id TEXT,
+        by_proof TEXT,
+        via TEXT NOT NULL,
+        from_run_id TEXT,
+        from_node_path TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (refusal_receipt_id, binding_id),
+        UNIQUE (retry_receipt_id, binding_id),
+        FOREIGN KEY (retry_receipt_id, binding_id)
+          REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
       );
 
       CREATE TABLE IF NOT EXISTS remote_agent_resource_slots (
@@ -860,6 +942,15 @@ export class SqliteAdapter implements IDatabase {
       );
 
       ${resourceSlotHoldersTable('remote_agent_resource_slot_holders')}
+
+      -- Host drain outcomes; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_host_drains (
+        host_id TEXT PRIMARY KEY,
+        outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'failed')),
+        cause TEXT,
+        outcome_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK ((outcome = 'failed') = (cause IS NOT NULL))
+      );
 
       CREATE TABLE IF NOT EXISTS remote_agent_resource_start_requests (
         queue_position INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1021,6 +1112,10 @@ export const sqliteDialect: SqlDialect = {
 
   now(): string {
     return "datetime('now')";
+  },
+
+  timestamp(at: Date): string {
+    return at.toISOString().replace('T', ' ').replace('Z', '');
   },
 
   jsonMerge(column: string, paramIndex: number): string {

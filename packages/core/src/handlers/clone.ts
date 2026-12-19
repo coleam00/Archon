@@ -24,6 +24,8 @@ import {
   trustRegisteredPath,
   inspectRemoteBranch,
   inspectRemoteDefaultBranch,
+  localBranchExists,
+  toBranchName,
   validateBranchName,
   ConfiguredBaseBranchNotFoundError,
   InvalidBaseBranchError,
@@ -44,7 +46,7 @@ import {
   findCodebaseForCheckoutPath,
   repositoryRegistrationPath,
 } from '../services/codebase-checkout-resolver';
-import { assertAbsoluteDefaultCwd } from '../utils/codebase-path';
+import { assertAbsoluteDefaultCwd, missingCheckoutMessage } from '../utils/codebase-path';
 import {
   allocateProjectName,
   type ProjectIdentity,
@@ -63,6 +65,8 @@ import {
   slugifyFolderName,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { shellWord } from '@archon/workflows/shell-word';
+import { operatorDeclarations } from '../operations/operator-declarations';
 import { parseGitRemote } from '@archon/paths/git-remote';
 import { findCommandFiles } from '../utils/commands';
 import { createLogger } from '@archon/paths';
@@ -148,11 +152,17 @@ function localCloneSource(url: string): string | null {
   return isAbsolute(url) || url.startsWith('.') ? resolve(url) : null;
 }
 
-export function rejectExistingChoice(options: RegistrationOptions): void {
+/** The one rule for which initial-registration choices a repeat registration of `existing` refuses. */
+export function rejectExistingChoice(existing: Codebase, options: RegistrationOptions): void {
+  const { projectRename: rename, projectSet: set } = operatorDeclarations;
+  const name = options.name?.trim(); // An empty name is no name, as on first registration.
+  if (name && name !== existing.name)
+    throw new ProjectRegistrationError(
+      `This path is already registered as project "${existing.name}"; name applies only to initial registration. Rename it with ${rename.name} (on the CLI: \`archon ${rename.cli.command.join(' ')} --project ${existing.id} --name ${shellWord(name)}\`), or name it "${existing.name}".`
+    );
   if (options.baseBranch !== undefined)
     throw new ProjectRegistrationError(
-      '--base-branch applies only to initial registration. This project is already registered; ' +
-        'change it with archon project set <project> --base-branch <name>, or use --base for a run override.'
+      `baseBranch applies only to initial registration; this project is already registered. Change it with ${set.name} (on the CLI: \`archon ${set.cli.command.join(' ')} --project <id|name> --base-branch <name>\`), or set a run's base for one run.`
     );
 }
 
@@ -181,13 +191,18 @@ async function findRegisteredRemote(
   return owner;
 }
 
-/** Refuse an invalid branch name, or one the selected remote lacks; a missing or unreachable
- * remote only warns. Registration and `setProjectBaseBranch` both apply this one rule. */
+/** Registration and `setProjectBaseBranch` refuse an invalid branch name, or one missing where
+ * runs read it: the selected remote, or with no remote the local repository (a Git failure throws,
+ * never refuses). An unreachable remote, or several with none selected, only warns. */
 export async function validateBaseBranch(path: string, branch: string): Promise<void> {
   await validateBaseBranchSyntax(branch);
-  const { selected: remote } = await registrationRemotes(path);
+  const { selected: remote, names } = await registrationRemotes(path);
+  if (!remote && names.length === 0) {
+    if (await localBranchExists(toRepoPath(path), toBranchName(branch))) return;
+    throw new ConfiguredBaseBranchNotFoundError(branch, null);
+  }
   if (!remote) {
-    getLog().warn({ path }, 'registration.base_branch_no_remote');
+    getLog().warn({ path, remotes: names }, 'registration.base_branch_remote_ambiguous');
     return;
   }
   const result = await inspectRemoteBranch(
@@ -391,7 +406,7 @@ async function cloneCheckout(
         detail = 'Git clone failed.';
         break;
     }
-    throw new Error(`Failed to clone repository: ${detail}`);
+    throw new ProjectRegistrationError(`Failed to clone repository: ${detail}`);
   }
 }
 
@@ -403,7 +418,7 @@ async function reuseRegisteredCheckout(
   options: CloneOptions,
   appSource: ReturnType<typeof appRepository>
 ): Promise<RegisterResult> {
-  rejectExistingChoice(options);
+  rejectExistingChoice(existing, options);
   const identity = resolveRepoProjectIdentity(existing.name, existing.default_cwd);
   const managedSource = identity && getProjectSourcePath(identity.owner, identity.repo);
   const isManaged =
@@ -419,7 +434,7 @@ async function reuseRegisteredCheckout(
   if (missing) {
     if (!identity || !isManaged)
       throw new ProjectRegistrationError(
-        `Project "${existing.name}" checkout is missing at ${existing.default_cwd}. Restore that checkout or repair its path with /update-project.`
+        missingCheckoutMessage(existing.name, existing.default_cwd)
       );
     const remoteUrl = existing.repository_url ?? workingUrl;
     await assertSavedCheckoutRemote(existing.default_cwd, remoteUrl, managedSource);
@@ -452,15 +467,12 @@ async function assertCloneDestinationAvailable(targetPath: string): Promise<void
 }
 
 async function validateBaseBranchSyntax(baseBranch: string | undefined): Promise<void> {
-  if (baseBranch !== undefined) {
-    try {
-      await validateBranchName(baseBranch);
-    } catch (error) {
-      if (error instanceof InvalidBaseBranchError)
-        throw new ProjectRegistrationError(error.message);
-      throw error;
-    }
-  }
+  if (baseBranch === undefined) return;
+  await validateBranchName(baseBranch).catch((error: unknown) => {
+    throw error instanceof InvalidBaseBranchError
+      ? new ProjectRegistrationError(error.message)
+      : error;
+  });
 }
 
 /**
@@ -625,7 +637,7 @@ export async function existingRepository(
   existing: Codebase,
   options: RegistrationOptions
 ): Promise<RegisterResult> {
-  rejectExistingChoice(options);
+  rejectExistingChoice(existing, options);
   if (existing.repository_url)
     await assertCheckoutRemote(existing.default_cwd, existing.repository_url);
   return existingRegistration(existing);
@@ -698,7 +710,7 @@ async function createRegisteredProjectStorage(name: string, localPath: string): 
  * and mislabeling them "Path does not exist" sends the user chasing a typo
  * instead of a permissions/symlink problem. The raw errno message is preserved.
  */
-function pathValidationError(path: string, error: Error): Error {
+function pathValidationError(path: string, error: Error): ProjectRegistrationError {
   const reasonByCode: Record<string, string> = {
     EACCES: 'Permission denied',
     ENOTDIR: 'A path segment is not a directory',
@@ -706,7 +718,7 @@ function pathValidationError(path: string, error: Error): Error {
   };
   const code = (error as NodeJS.ErrnoException).code ?? '';
   const reason = reasonByCode[code] ?? 'Path does not exist';
-  return new Error(`${reason}: ${path} (${error.message})`);
+  return new ProjectRegistrationError(`${reason}: ${path} (${error.message})`);
 }
 
 /**
@@ -725,11 +737,9 @@ export async function registerFolder(
   options: RegistrationOptions = {}
 ): Promise<RegisterResult> {
   if (options.baseBranch !== undefined)
-    throw new ProjectRegistrationError(
-      'Folder projects have no base branch; remove --base-branch.'
-    );
+    throw new ProjectRegistrationError('Folder projects have no base branch; remove baseBranch.');
   // `canonicalPath` is the one canonicalizer for `default_cwd`; the CLI
-  // gate, `archon doctor` and `/register-project` all resolve through it, so a
+  // gate, `archon doctor` and the `projectAdd` operation all resolve through it, so a
   // symlinked root (macOS `/tmp` → `/private/tmp`) or a Windows 8.3 short path
   // registers under exactly the string those lookups will ask for (#2927).
   const resolvedPath = await canonicalPath(localPath);
@@ -745,7 +755,7 @@ export async function registerFolder(
     throw pathValidationError(resolvedPath, error as Error);
   }
   if (!isDirectory) {
-    throw new Error(`Path is not a directory: ${resolvedPath}`);
+    throw new ProjectRegistrationError(`Path is not a directory: ${resolvedPath}`);
   }
 
   // Already registered by path — return the existing record unchanged.
@@ -756,7 +766,7 @@ export async function registerFolder(
         `Project "${existing.name}" is already registered as a repo at ${resolvedPath}; cannot register it as a folder project.`
       );
     }
-    rejectExistingChoice(options);
+    rejectExistingChoice(existing, { ...options, name });
     return existingRegistration(existing);
   }
 

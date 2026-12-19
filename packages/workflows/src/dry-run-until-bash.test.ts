@@ -487,8 +487,10 @@ ${ending}`,
       stubs: { review: 'continue' },
     });
     expect(result.outcome).toBe('failed');
-    if (kind !== 'missing-reference')
-      expect(readFileSync(join(cwd, 'invoked'), 'utf8')).toBe('started');
+    // Only the signal case needs proof the probe ran: the probe itself sends the signal. A
+    // timeout fails the run whether or not the shell got to its first line within 200 ms,
+    // which a slow shell start (Windows) does not.
+    if (kind === 'signal') expect(readFileSync(join(cwd, 'invoked'), 'utf8')).toBe('started');
   });
 
   test('uses current body output and real exit status across iterations', async () => {

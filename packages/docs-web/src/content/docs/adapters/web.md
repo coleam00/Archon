@@ -37,8 +37,12 @@ bun run build
 bun run start
 ```
 
-The backend binds to `0.0.0.0` by default. The Vite development server binds to
-localhost; pass `--host 0.0.0.0` only when you intentionally want to expose it:
+The backend binds to `127.0.0.1` by default, so only this machine can reach it.
+It binds to `0.0.0.0` when Web authentication gates the API (enabled, with
+`ARCHON_WEB_AUTH_REQUIRED` not `false`), and to `HOST` whenever
+you set it. At startup the `server_listening` line names the address and whether
+other machines can reach it. The Docker image sets `HOST=0.0.0.0`. The Vite
+development server binds to localhost; pass `--host 0.0.0.0` only when you intentionally want to expose it:
 
 ```bash
 bun run dev:web -- --host 0.0.0.0
@@ -83,7 +87,7 @@ project. Run details include the event log and artifacts; a graph is shown when
 the run has the project context needed to load its workflow definition.
 
 Turn on **Alerts** in Settings to hear a sound, and see a browser notification
-where the browser allows it, when a run stops at an approval gate or an
+where the browser allows it, when a run stops at an
 attention wait, or when it completes, fails, or is cancelled. The setting
 is saved in the current browser and is off by default. Runs that were already
 waiting or finished when the console loaded do not alert. Settings shows when

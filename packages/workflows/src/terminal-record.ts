@@ -354,7 +354,8 @@ export function foldRunNodeStates(
 
 /**
  * Whether a node of each kind records anything while it runs. An agent turn stores its
- * provider events and a heartbeat. A command, a wait on a child run, a gate, a timer and
+ * provider events and a heartbeat. A command, a wait on a child run, a gate an older
+ * version ran, a timer and
  * a halt store nothing between their start and their end, and a container's nested nodes
  * record for themselves.
  */

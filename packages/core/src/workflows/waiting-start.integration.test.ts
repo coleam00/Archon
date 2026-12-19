@@ -19,14 +19,10 @@ import {
   type CheckoutHandoff,
   type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
-import {
-  readWorkflowRunConfigMetadata,
-  WORKFLOW_RUN_CONFIG_METADATA_KEY,
-} from '@archon/workflows/run-config';
+import { readWorkflowRunConfigMetadata } from '@archon/workflows/run-config';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
 import { refusePendingStart } from '@archon/workflows/start-refusal';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { providerRegistry } from '@archon/providers';
 import { loadConfig } from '../config/config-loader';
 import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-config';
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
@@ -251,7 +247,7 @@ test('a pending start whose trigger file now reads an input the ended workflow d
   });
   const stopped = await setupped.store.listStoppedItemRuns();
   expect(stopped.find(run => 'id' in run)?.metadata.item_stopped).toMatchObject({
-    refused: [expect.objectContaining({ reason: 'inputs_unmapped' })],
+    refused: [expect.objectContaining({ reason: 'inputs_unmapped', retryable: false })],
   });
 });
 
@@ -325,9 +321,21 @@ const stageRuns = async () =>
 
 test("a queued start whose trigger file changed leaves the queue and starts once, with the new inputs and its item's run config", async () => {
   const setupped = await setup();
-  const config = sealWorkflowRunConfig({ docsPath: 'docs/stage' }, { kind: 'cli', label: 'test' });
-  const { receiptId, release, requestId } = await queueB(setupped, {
-    [WORKFLOW_RUN_CONFIG_METADATA_KEY]: config,
+  const { receiptId, release, requestId } = await queueB(setupped);
+  // The item's config changes while its start waits; the start prepared again reads it.
+  const [{ item_id: itemId }] = (
+    await getDatabase().query<{ item_id: string }>(
+      "SELECT item_id FROM remote_agent_workflow_runs WHERE workflow_name = 'stage-a'"
+    )
+  ).rows;
+  const item = await setupped.store.getItem(itemId);
+  await setupped.store.recordItemRunConfigs({
+    items: [{ projectKey: String(item?.projectKey), key: String(item?.key) }],
+    config: sealWorkflowRunConfig({ docsPath: 'docs/stage' }, { kind: 'cli', label: 'test' }),
+    via: 'cli',
+    by: null,
+    byProof: null,
+    fromRun: null,
   });
 
   await stage(['task']);
@@ -543,7 +551,7 @@ test('a start refused after its causing run was deleted is listed, with the reas
   );
   const endedId = String(ended.rows[0]?.id);
   await getDatabase().query(
-    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-30 days'), active_phase_started_at = NULL WHERE id = $1",
+    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-30 days'), active_phase_started_at = NULL, completed_at = datetime(started_at, '-30 days') WHERE id = $1",
     [endedId]
   );
   expect((await setupped.store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([
@@ -594,7 +602,7 @@ test('a binding whose stage is gone, beside a file that does not read, refuses n
   const elsewhere = join(root, 'elsewhere');
   await mkdir(elsewhere, { recursive: true });
   const other = await registerFolder(host.records.codebases, elsewhere, 'elsewhere');
-  const { workflows } = await discoverWorkflowsWithConfig(project, loadConfig, providerRegistry);
+  const { workflows } = await discoverWorkflowsWithConfig(project, loadConfig);
   const stageA = workflows.find(found => found.workflow.name === 'stage-a')?.workflow;
   if (!stageA) throw new Error('stage-a did not load');
 
@@ -644,6 +652,7 @@ async function settleAsk(
     askId: ask.id,
     via: 'cli',
     by: { declared: 'maintainer' },
+    byProof: 'declared',
     fromRun: null,
   });
   const receiptId = closed.kind === 'closed' ? closed.startReceipts[0]?.receipt.id : undefined;

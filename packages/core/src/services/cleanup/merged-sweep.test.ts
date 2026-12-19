@@ -15,7 +15,7 @@ import {
   prAt,
   worktreeEnv,
   makeEnvironmentWithAge,
-  mockHasUncommittedChanges,
+  mockReadRemovalWork,
   mockWorktreeExists,
   mockGetDefaultBranch,
   mockGetDefaultRemote,
@@ -30,6 +30,7 @@ import {
   mockLiveRunOwner,
   mockGetById,
   mockLoadRepoConfig,
+  mockInspectRemoteBranch,
   mockLogger,
   mergedSweepFinds,
   resetCleanupMocks,
@@ -75,7 +76,6 @@ describe('cleanupMergedWorktrees', () => {
           worktreeRemoved: true,
           directoryClean: true,
           branchDeleted: null,
-          remoteBranchDeleted: null,
           warnings: [],
           [failure]: false,
         });
@@ -180,10 +180,25 @@ describe('cleanupMergedWorktrees', () => {
       '/workspace/repo/worktrees/merged-branch',
       expect.objectContaining({ branchName: 'merged-branch' })
     );
-    expect(mockDestroy).not.toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({ deleteRemoteBranch: true })
-    );
+    expect(result.warnings).toEqual([]);
+    expect(result.notes).toEqual([]);
+  });
+
+  test('notes a removed branch that is still on the remote, without warning', async () => {
+    mergedSweepFinds(worktreeEnv('pushed-branch'));
+    mockGetPrState.mockResolvedValue(prAt('MERGED'));
+    mockInspectRemoteBranch.mockResolvedValue({ status: 'available', exists: true });
+
+    const result = await sweepMerged('codebase-1', '/workspace/repo');
+
+    expect(result.removed).toEqual(['pushed-branch']);
+    expect(result.warnings).toEqual([]);
+    expect(result.notes).toEqual([
+      {
+        branchName: 'pushed-branch',
+        message: expect.stringContaining("'origin/pushed-branch' kept"),
+      },
+    ]);
   });
 
   test('threads worktree.remote from repo config to PR lookup', async () => {
@@ -206,7 +221,7 @@ describe('cleanupMergedWorktrees', () => {
     mergedSweepFinds(worktreeEnv('dirty-branch'));
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
     mockWorktreeExists.mockResolvedValue(true);
-    mockHasUncommittedChanges.mockResolvedValue(true);
+    mockReadRemovalWork.mockResolvedValue('status');
 
     const result = await sweepMerged('codebase-1', '/workspace/repo');
 
@@ -423,6 +438,7 @@ describe('cleanupMergedWorktrees', () => {
       errors: [],
       removed: [],
       warnings: [],
+      notes: [],
       skipped: [],
       releasedFailedRuns: [],
     });
@@ -469,7 +485,7 @@ describe('cleanupMergedWorktrees', () => {
       kind: 'repository-gone',
       released: false,
       reason: '/workspace/gone does not exist; its environments were not checked',
-      release: { operation: 'cleanupMerged', input: { releaseGone: true } },
+      release: { operation: 'isolationCleanupMerged', input: { releaseGone: true } },
       environments: [
         { branchName: 'probe/x', workingPath: '/workspace/repo/worktrees/probe/x' },
         { branchName: 'probe/y', workingPath: '/workspace/repo/worktrees/probe/y' },

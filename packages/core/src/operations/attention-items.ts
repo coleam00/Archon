@@ -12,6 +12,7 @@ import {
   isHeldByRun,
   leftByRun,
   readAttentionQueueItemByRef,
+  withAttentionClaim,
   type AskQueueItem,
   type AttentionItemRefRead,
   type AttentionQueueItem,
@@ -21,7 +22,6 @@ import {
 } from '@archon/workflows/attention-queue';
 import { waitQueueItem, askQueueItem } from '@archon/workflows/queue-items-without-run';
 import type { ItemAskClosure, StoredItemAsk } from '@archon/workflows/schemas/item-ask';
-import { legacyOccurrenceStep } from '@archon/workflows/schemas/pause-occurrence';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { AttentionLabels } from '@archon/workflows/schemas/wait-node';
@@ -33,14 +33,25 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import {
+  claimBlocks,
+  claimText,
+  type AttentionClaim,
+} from '@archon/workflows/schemas/attention-claim';
 import { z } from 'zod';
-import { itemAct } from './item-act';
-import { RunActionForbiddenError, UserLookupFailedError, type RunActor } from './run-authorization';
+import { itemAct, itemActor } from './item-act';
+import {
+  answererOf,
+  RunActionForbiddenError,
+  UserLookupFailedError,
+  type RunActor,
+} from './run-authorization';
 import {
   AttentionAnswerInvalidError,
-  expectedGateForOccurrence,
+  ClaimHeldError,
+  expectedPauseForOccurrence,
   RecommendationRefusedError,
-  StaleGateAnswerError,
+  StalePauseAnswerError,
   type AttentionAnswerRequest,
   type WorkflowOperations,
 } from './workflow-operations';
@@ -57,25 +68,26 @@ export interface AttentionItemDeps {
         | 'withdrawItemWaits'
         | 'getStartReceipt'
         | 'labelAttentionWait'
+        | 'claimAttentionItem'
+        | 'releaseAttentionClaim'
       >;
   };
-  operations: Pick<
-    WorkflowOperations,
-    'answerWorkflow' | 'respondToWorkflow' | 'assertRunActionAllowed'
-  >;
+  operations: Pick<WorkflowOperations, 'answerWorkflow' | 'assertRunActionAllowed'>;
 }
 
-type Answerable = Extract<RunAttentionQueueItem, { kind: 'attention' | 'awaiting_response' }>;
+/** What the "may answer" rule reads: the run behind an item, and the run's permission check. */
+export interface AnswerPermissionDeps {
+  queue: { store: Pick<AttentionItemDeps['queue']['store'], 'getWorkflowRun'> };
+  operations: Pick<AttentionItemDeps['operations'], 'assertRunActionAllowed'>;
+}
 
-// The kinds an answer moves; every other variant takes no answer.
-const {
-  attention: _ask,
-  awaiting_response: _gate,
-  ...takesNoAnswerVariants
-} = attentionQueueItemVariants;
+type Answerable = Extract<RunAttentionQueueItem, { kind: 'ask' }>;
+
+// The kind an answer moves; every other variant takes no answer.
+const { ask: _ask, ...takesNoAnswerVariants } = attentionQueueItemVariants;
 
 /**
- * An item that is open but takes no answer: every kind but a question and a gate. Each closes
+ * An item that is open but takes no answer: every kind but an ask. Each closes
  * by what its own kind names (its event, a new run, a waker, a drain, a resume or abandon),
  * never by an answer, and nothing withdraws it but an overdue wait's own `wait:` ref.
  */
@@ -84,9 +96,18 @@ export type TakesNoAnswerItem = z.infer<typeof takesNoAnswerItemSchema>;
 
 const TAKES_NO_ANSWER_KINDS: ReadonlySet<string> = new Set(Object.keys(takesNoAnswerVariants));
 
+/**
+ * Whether an item of `kind` takes an answer, and so can be claimed. The one rule: the answer,
+ * claim and withdraw paths read it through `takesNoAnswer`, and the MCP skill's guidance on
+ * each kind is generated from it.
+ */
+export function kindTakesAnswer(kind: AttentionQueueItem['kind']): boolean {
+  return !TAKES_NO_ANSWER_KINDS.has(kind);
+}
+
 /** Whether `item` is open but takes no answer. */
 export function takesNoAnswer(item: AttentionQueueItem): item is TakesNoAnswerItem {
-  return TAKES_NO_ANSWER_KINDS.has(item.kind);
+  return !kindTakesAnswer(item.kind);
 }
 
 /** What became of an answer to the item a ref names. */
@@ -102,14 +123,10 @@ export type AttentionItemAnswerResult =
   | { kind: 'not_permitted'; reason: string }
   /** The run that left the ask was deleted, so nobody may answer it. */
   | { kind: 'run_deleted' }
-  /**
-   * A gate takes one of its decisions and has no recommendation to accept; an answered ask
-   * keeps its answer, so a different one is refused.
-   */
-  | {
-      kind: 'refused';
-      reason: 'gate_has_no_recommendation' | 'gate_takes_one_decision' | 'already_answered';
-    }
+  /** Another operator holds the item until its lease ends. */
+  | ClaimHeld
+  /** An answered ask keeps its answer, so a different one is refused. */
+  | { kind: 'refused'; reason: 'already_answered' }
   /** The ask already has this answer: nothing changed. */
   | { kind: 'unchanged'; item: AskQueueItem }
   /**
@@ -125,12 +142,11 @@ export type AttentionItemAnswerResult =
   | {
       kind: 'answered';
       item: Answerable;
-      /** The gate was rejected with no rework path, so its run is cancelled. */
-      cancelled: boolean;
-      /** True when a continuation host continues the run from this answer by itself. */
+      /**
+       * True when the run is eligible for a continuation host (`continuablePause`). Whether a
+       * host runs that continues it is the host's to say (`HostWaking` in `./answer-continuation`).
+       */
       continues: boolean;
-      /** What the cancellation of a rejected gate could not clean up, when anything. */
-      cleanupWarnings?: string[];
     };
 
 /**
@@ -145,8 +161,17 @@ export type AnswerPermission =
   | { kind: 'run_deleted' }
   | { kind: 'no_run' };
 
-/** Whether an actor may answer an item: it must take an answer, and they must be allowed. */
-export type AnswerVerdict = { kind: 'takes_no_answer'; item: TakesNoAnswerItem } | AnswerPermission;
+/** Another operator's claim, which keeps the caller from answering the item. */
+type ClaimHeld = { kind: 'claim_held'; claim: AttentionClaim };
+
+/**
+ * Whether an actor may answer an item: it must take an answer, they must be allowed, and no
+ * other operator may hold it.
+ */
+export type AnswerVerdict =
+  | { kind: 'takes_no_answer'; item: TakesNoAnswerItem }
+  | AnswerPermission
+  | ClaimHeld;
 
 /**
  * A close that settled its set and wrote no start receipt: no asks-settled binding matched,
@@ -169,7 +194,7 @@ export const NOTHING_STARTED =
  * For an ask that is the run that left it; once that run is deleted, nobody may.
  */
 async function answerPermission(
-  deps: AttentionItemDeps,
+  deps: AnswerPermissionDeps,
   item: AttentionQueueItem,
   actor: RunActor
 ): Promise<AnswerPermission> {
@@ -181,16 +206,21 @@ async function answerPermission(
 
 /**
  * The one "may answer" rule: a kind that takes no answer is refused first, for anyone; then
- * the actor must be allowed to act for the run behind the item. The operations, and the
- * HTTP list's `answerRefusals`, ask it.
+ * the actor must be allowed to act for the run behind the item; then no other operator may
+ * hold the item's claim, as the item was read. The operations, and the HTTP list's
+ * `answerRefusals`, ask it; the answer's write checks the claim again as it commits.
  */
 export async function mayAnswer(
-  deps: AttentionItemDeps,
+  deps: AnswerPermissionDeps,
   item: AttentionQueueItem,
   actor: RunActor
 ): Promise<AnswerVerdict> {
   if (takesNoAnswer(item)) return { kind: 'takes_no_answer', item };
-  return answerPermission(deps, item, actor);
+  const permission = await answerPermission(deps, item, actor);
+  if (permission.kind !== 'allowed' || item.kind !== 'ask') return permission;
+  return claimBlocks(item.claim, answererOf(actor)?.by ?? null)
+    ? { kind: 'claim_held', claim: item.claim }
+    : permission;
 }
 
 /** Why `verdict` refuses an answer, in words; undefined when it allows one. */
@@ -206,49 +236,14 @@ export function answerRefusalReason(verdict: AnswerVerdict): string | undefined 
       return 'The run that left this ask was deleted, so nobody can answer it.';
     case 'no_run':
       return 'Nothing holds this item, so nobody can answer it.';
+    case 'claim_held':
+      return `This item is ${claimText(verdict.claim)}.`;
   }
-}
-
-/**
- * Whether the chat tool's list offers `item` to `actor`, narrowed to what they may act on, or
- * why it is withheld: nothing holds it (no run holds or left it, or its run is gone), or its
- * run is one they may not act for. The chat tool's list is the one surface that lists through
- * this rather than showing every item: an agent offered only what it can act on. Every other
- * read, `get` included, shows every item. The install's `no_waker` item names other users'
- * runs too, so it keeps only the continuations whose run the actor may act on.
- */
-export async function visibleAttentionItem(
-  deps: AttentionItemDeps,
-  item: AttentionQueueItem,
-  actor: RunActor
-): Promise<
-  | { kind: 'shown'; item: AttentionQueueItem; run: WorkflowRun }
-  | { kind: 'withheld'; why: 'nothing_holds' | 'not_permitted' }
-> {
-  if (item.kind !== 'no_waker') {
-    const permission = await answerPermission(deps, item, actor);
-    if (permission.kind === 'allowed') return { kind: 'shown', item, run: permission.run };
-    return {
-      kind: 'withheld',
-      why: permission.kind === 'forbidden' ? 'not_permitted' : 'nothing_holds',
-    };
-  }
-  const continuations: typeof item.continuations = [];
-  let run: WorkflowRun | undefined;
-  for (const continuation of item.continuations) {
-    const permission = await runPermission(deps, continuation.runId, actor);
-    if (permission.kind !== 'allowed') continue;
-    continuations.push(continuation);
-    run ??= permission.run;
-  }
-  return run === undefined
-    ? { kind: 'withheld', why: 'not_permitted' }
-    : { kind: 'shown', item: { ...item, continuations }, run };
 }
 
 /** Whether `actor` may answer for run `runId`: whoever started it, or an admin. */
 async function runPermission(
-  deps: AttentionItemDeps,
+  deps: AnswerPermissionDeps,
   runId: string,
   actor: RunActor
 ): Promise<AnswerPermission> {
@@ -257,7 +252,7 @@ async function runPermission(
   const run = await deps.queue.store.getWorkflowRun(runId);
   if (run === null) return { kind: 'run_deleted' };
   try {
-    await deps.operations.assertRunActionAllowed(run, actor, 'respond');
+    await deps.operations.assertRunActionAllowed(run, actor, 'answer');
     return { kind: 'allowed', run };
   } catch (error) {
     if (error instanceof RunActionForbiddenError)
@@ -266,9 +261,9 @@ async function runPermission(
   }
 }
 
-/** The answer, withdrawal or label result of a verdict that refuses. */
+/** The answer, withdrawal, label or claim result of a permission that refuses. */
 function refusedBy(
-  verdict: Exclude<AnswerVerdict, { kind: 'allowed' | 'takes_no_answer' }>
+  verdict: Exclude<AnswerPermission, { kind: 'allowed' }>
 ): { kind: 'not_permitted'; reason: string } | { kind: 'run_deleted' } {
   if (verdict.kind === 'forbidden') return { kind: 'not_permitted', reason: verdict.reason };
   if (verdict.kind === 'run_deleted') return verdict;
@@ -297,14 +292,17 @@ export async function answerAttentionItem(
   if (verdict.kind === 'takes_no_answer') return verdict;
   // An ask is answered by its id above, and every other kind that takes an answer is a pause
   // its run holds.
-  if (!isHeldByRun(item) || (item.kind !== 'attention' && item.kind !== 'awaiting_response'))
+  if (!isHeldByRun(item) || item.kind !== 'ask')
     throw new Error(`Attention item ${item.ref} takes an answer but no run holds it`);
+  if (verdict.kind === 'claim_held') return verdict;
   if (verdict.kind !== 'allowed') return refusedBy(verdict);
   try {
     return await answerHeldItem(deps, item, verdict.run, answer, actor, via);
   } catch (error) {
+    // Another operator claimed the pause between the read above and the answer's write.
+    if (error instanceof ClaimHeldError) return { kind: 'claim_held', claim: error.claim };
     // The run left the pause between the read above and the answer: say where it is now.
-    if (!(error instanceof StaleGateAnswerError)) throw error;
+    if (!(error instanceof StalePauseAnswerError)) throw error;
     const again = await readAttentionQueueItemByRef(deps.queue, ref);
     return again.kind === 'moved' ? again : { kind: 'none' };
   }
@@ -320,26 +318,11 @@ async function answerHeldItem(
   via: RecordSurface
 ): Promise<AttentionItemAnswerResult> {
   const { id, occurrence } = item.run;
-  const origin = { via, expectedGate: expectedGateForOccurrence(holder, occurrence) };
+  const origin = { via, expectedPause: expectedPauseForOccurrence(holder, occurrence) };
   // Judged on the run as it was answered: a host may already have continued it afterwards.
   const continues = continuablePause(holder) !== undefined;
-  if (item.kind === 'attention') {
-    await deps.operations.answerWorkflow(id, answer, actor, origin);
-    return { kind: 'answered', item, cancelled: false, continues };
-  }
-  if ('recommended' in answer) return { kind: 'refused', reason: 'gate_has_no_recommendation' };
-  const [decision, ...rest] = answer.choose;
-  if (decision === undefined || rest.length > 0)
-    return { kind: 'refused', reason: 'gate_takes_one_decision' };
-  const result = await deps.operations.respondToWorkflow(id, decision, answer.text, actor, origin);
-  const cleanupWarnings = 'cleanupWarnings' in result ? result.cleanupWarnings : undefined;
-  return {
-    kind: 'answered',
-    item,
-    cancelled: 'cancelled' in result && result.cancelled === true,
-    continues,
-    ...(cleanupWarnings !== undefined && cleanupWarnings.length > 0 ? { cleanupWarnings } : {}),
-  };
+  await deps.operations.answerWorkflow(id, answer, actor, origin);
+  return { kind: 'answered', item, continues };
 }
 
 /** What reading the item a ref names found. */
@@ -383,15 +366,17 @@ async function askToAct(
   | { kind: 'unknown' }
   | { kind: 'not_permitted'; reason: string }
   | { kind: 'run_deleted' }
+  | ClaimHeld
   | { kind: 'found'; ask: StoredItemAsk; item: AskQueueItem }
 > {
   const ask = await deps.queue.store.getItemAsk(askId);
   if (ask === null) return { kind: 'unknown' };
-  const item = await askQueueItem(deps.queue.store, ask);
+  const item = await withAttentionClaim(deps.queue, await askQueueItem(deps.queue.store, ask));
   const verdict = await mayAnswer(deps, item, actor);
   if (verdict.kind === 'allowed') return { kind: 'found', ask, item };
   if (verdict.kind === 'takes_no_answer')
     throw new Error(`Ask ${item.ref} read as a kind that takes no answer`);
+  if (verdict.kind === 'claim_held') return verdict;
   return refusedBy(verdict);
 }
 
@@ -437,6 +422,8 @@ async function answerAsk(
       };
     case 'unchanged':
       return { kind: 'unchanged', item };
+    case 'claim_held':
+      return result;
     case 'refused':
       return result.ask.closed?.as === 'answered'
         ? { kind: 'refused', reason: 'already_answered' }
@@ -452,6 +439,8 @@ export type AttentionItemWithdrawResult =
   | { kind: 'not_permitted'; reason: string }
   /** The run that left the ask was deleted, so nobody may withdraw it. */
   | { kind: 'run_deleted' }
+  /** Another operator holds the ask until its lease ends. */
+  | ClaimHeld
   /** The pause the ref named is over; its run now holds `item`. */
   | { kind: 'moved'; item: AttentionQueueItem }
   /** The item is no longer open. */
@@ -509,6 +498,8 @@ export async function withdrawAttentionItem(
       };
     case 'unchanged':
       return { kind: 'unchanged', item: found.item };
+    case 'claim_held':
+      return result;
     case 'refused':
       return {
         kind: 'refused',
@@ -517,7 +508,7 @@ export async function withdrawAttentionItem(
   }
 }
 
-/** What withdrawing a ref that names neither an ask nor waits meets: it is read as `get` reads it. */
+/** What withdrawing a ref that names neither an ask nor waits meets: it is read as `attentionGet` reads it. */
 async function withdrawOther(
   deps: AttentionItemDeps,
   ref: string
@@ -559,10 +550,10 @@ export type AttentionItemLabelResult =
   | { kind: 'moved'; item: AttentionQueueItem }
   | { kind: 'takes_no_answer'; item: TakesNoAnswerItem }
   /**
-   * Only an open `wait: attention` pause a run holds takes labels: not a gate, an ask a
-   * completed run left, or a pause from before pause identities.
+   * Only an open `wait: attention` pause a run holds takes labels, not an ask a completed
+   * run left.
    */
-  | { kind: 'not_labelable'; why: 'gate' | 'ask' | 'no_pause_identity' }
+  | { kind: 'not_labelable'; why: 'ask' }
   /** The actor may not act for the run behind the item; `reason` says whose it is. */
   | { kind: 'not_permitted'; reason: string }
   | { kind: 'run_deleted' }
@@ -586,14 +577,10 @@ export async function labelAttentionItem(
   if (read.kind !== 'found') return read.kind === 'none' ? { kind: 'none' } : read;
   const { item } = read;
   if (takesNoAnswer(item)) return { kind: 'takes_no_answer', item };
-  if (item.kind === 'awaiting_response') return { kind: 'not_labelable', why: 'gate' };
   if (!isHeldByRun(item)) return { kind: 'not_labelable', why: 'ask' };
   const pauseId = item.run.occurrence;
-  if (legacyOccurrenceStep(pauseId) !== undefined)
-    return { kind: 'not_labelable', why: 'no_pause_identity' };
-  const verdict = await mayAnswer(deps, item, actor);
-  if (verdict.kind === 'takes_no_answer')
-    throw new Error(`Attention item ${item.ref} read as a kind that takes no answer`);
+  // A claim reserves answering, not labelling: anyone who may act on the run labels.
+  const verdict = await answerPermission(deps, item, actor);
   if (verdict.kind !== 'allowed') return refusedBy(verdict);
   const result = await deps.queue.store.labelAttentionWait(item.run.id, {
     pauseId,
@@ -612,4 +599,75 @@ export async function labelAttentionItem(
     revision: attentionRevision(result.wait),
     labels: attentionLabels(result.wait),
   };
+}
+
+/** Why the caller cannot claim, or let go of, the item a ref names. */
+type ClaimRefusal =
+  | { kind: 'unknown' }
+  /** The item is no longer open. */
+  | { kind: 'none' }
+  /** The pause the ref named is over; its run now holds `item`. */
+  | { kind: 'moved'; item: AttentionQueueItem }
+  /** Only a question is claimed: a claim reserves answering it. */
+  | { kind: 'takes_no_answer'; item: TakesNoAnswerItem }
+  | { kind: 'not_permitted'; reason: string }
+  | { kind: 'run_deleted' };
+
+/** What became of claiming the item a ref names; `renewed` when the caller already held it. */
+export type AttentionItemClaimResult =
+  | ClaimRefusal
+  | ClaimHeld
+  | { kind: 'claimed'; claim: AttentionClaim; renewed: boolean };
+
+/** What became of releasing the item a ref names; `not_held` when nobody held it. */
+export type AttentionItemReleaseResult =
+  | ClaimRefusal
+  | ClaimHeld
+  | { kind: 'released' }
+  | { kind: 'not_held' };
+
+/**
+ * Why the caller may not claim or release the item `ref` names, or undefined when they may:
+ * it must be an open question, and they must be allowed to answer for the run behind it, so a
+ * caller with no say over the item can neither take nor drop a claim on it.
+ */
+async function claimRefusal(
+  deps: AttentionItemDeps,
+  ref: string,
+  actor: RunActor
+): Promise<ClaimRefusal | undefined> {
+  const read = await readAttentionQueueItemByRef(deps.queue, ref);
+  if (read.kind !== 'found') return read.kind === 'none' ? { kind: 'none' } : read;
+  const { item } = read;
+  if (takesNoAnswer(item)) return { kind: 'takes_no_answer', item };
+  const permission = await answerPermission(deps, item, actor);
+  return permission.kind === 'allowed' ? undefined : refusedBy(permission);
+}
+
+/**
+ * Claim the question `ref` names for `leaseMs`, as the operator `actor` names. Claiming again
+ * as the holder renews the lease from now; another operator's live claim is `claim_held`.
+ */
+export async function claimAttentionItem(
+  deps: AttentionItemDeps,
+  ref: string,
+  actor: RunActor,
+  leaseMs: number
+): Promise<AttentionItemClaimResult> {
+  const refused = await claimRefusal(deps, ref, actor);
+  if (refused !== undefined) return refused;
+  const written = await deps.queue.store.claimAttentionItem({ ref, ...itemActor(actor), leaseMs });
+  return written.kind === 'held' ? { kind: 'claim_held', claim: written.claim } : written;
+}
+
+/** Let go of the caller's claim on the question `ref` names; another's stays, as `claim_held`. */
+export async function releaseAttentionItem(
+  deps: AttentionItemDeps,
+  ref: string,
+  actor: RunActor
+): Promise<AttentionItemReleaseResult> {
+  const refused = await claimRefusal(deps, ref, actor);
+  if (refused !== undefined) return refused;
+  const released = await deps.queue.store.releaseAttentionClaim({ ref, by: itemActor(actor).by });
+  return released.kind === 'held' ? { kind: 'claim_held', claim: released.claim } : released;
 }

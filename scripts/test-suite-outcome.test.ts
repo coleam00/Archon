@@ -147,6 +147,7 @@ describe('Test Suite aggregate outcome', () => {
       'test-pack-windows',
       'test-scripts-windows',
       'test-windows',
+      'windows-schedule-tick',
     ]);
     for (const job of mainOnly) decided[job] = { result: 'skipped' };
     expect(testSuiteFailures(decided, GATED)).toEqual([]);
@@ -261,12 +262,15 @@ describe('CI wiring', () => {
       'test-pack-windows',
       'test-scripts-windows',
       'test-windows',
+      'windows-schedule-tick',
       'windows-set',
     ]);
     for (const id of ['file-store-primitives-macos', 'windows-set'])
       expect({ id, gate: GATED.get(id) }).toEqual({ id, gate: ['run-full-matrix'] });
     for (const id of ['test-pack-windows', 'test-scripts-windows', 'test-windows'])
       expect({ id, gate: GATED.get(id) }).toEqual({ id, gate: ['run-windows-full-suite'] });
+    // A called workflow carries no `runs-on` here; it runs on Windows with the scheduled-only checks.
+    expect(GATED.get('windows-schedule-tick')).toEqual(['run-scheduled-tests']);
     expect(GATED.get('serve-binary')).toEqual(['run-serve-binary']);
     expect(GATED.get('docker-build')).toEqual(['run-docker-build']);
   });

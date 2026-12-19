@@ -6,16 +6,40 @@
 import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import { echoRefusals } from './operation.test-fixture';
-import { operationOver } from './operation';
+import {
+  inputInvalid,
+  inputInvalidRefusalSchema,
+  invokeOperation,
+  operationOver,
+  refusalSet,
+  roleAdmits,
+  surfaceUnsupportedRefusalSchema,
+  type OperationPermission,
+} from './operation';
+import { UserLookupFailedError, type RunActor } from './run-authorization';
 
 const operation = operationOver<object>();
-const declaration = (name: string) =>
+/** A resolved declaration under any name, as `declareOperations` would give one. */
+const declaration = <const P extends OperationPermission = 'anyone'>(
+  name: string,
+  permission = 'anyone' as P
+) =>
   ({
+    resource: 'test',
+    action: name,
     name,
+    permission,
+    readOnly: false,
     cli: {
       command: ['test', 'echo'],
-      input: { value: { kind: 'string', value: '<value>', description: 'The value to echo' } },
-      usage: '',
+      input: {
+        value: {
+          kind: 'string',
+          required: true,
+          value: '<value>',
+          description: 'The value to echo',
+        },
+      },
     },
     http: {
       method: 'post',
@@ -97,4 +121,214 @@ test('a union input takes a flag from any of its variants, and no flag from none
     { input: unionInput, result, refusals, run }
   );
   expect([both.name, stray.name]).toEqual(['both', 'stray']);
+});
+
+test('a flag is marked required exactly when every variant of the input requires its key', () => {
+  const result = z.object({});
+  const refusals = { set: echoRefusals, codes: [] } as const;
+  const run = async () => ({ ok: true as const, result: {} });
+  const unmarked = operation(
+    {
+      ...declaration('unmarked'),
+      cli: {
+        command: ['test', 'echo'],
+        // @ts-expect-error `value` is required by the input, so its flag must say so.
+        input: { value: { kind: 'string', value: '<value>', description: 'A value' } },
+      },
+    },
+    { input, result, refusals, run }
+  );
+  const optional = operation(
+    // @ts-expect-error `value` is optional in the input, so its flag may not be marked required.
+    declaration('optional'),
+    { input: z.strictObject({ value: z.string().optional() }), result, refusals, run }
+  );
+  const oneVariant = operation(
+    // @ts-expect-error `value` is in one variant of the union only, so a call need not give it.
+    declaration('one_variant'),
+    {
+      input: z.union([
+        z.strictObject({ value: z.string() }),
+        z.strictObject({ other: z.string() }),
+      ]),
+      result,
+      refusals,
+      run,
+    }
+  );
+  expect([unmarked.name, optional.name, oneVariant.name]).toEqual([
+    'unmarked',
+    'optional',
+    'one_variant',
+  ]);
+});
+
+test('a declaration states who may use it, and the codes run returns fit that', () => {
+  const result = z.object({});
+  const run = async () => ({ ok: true as const, result: {} });
+  const { permission: _, ...undeclared } = declaration('undeclared');
+  // @ts-expect-error a declaration that does not say who may use it does not compile.
+  const silent = operation(undeclared, {
+    input,
+    result,
+    refusals: { set: echoRefusals, codes: [] },
+    run,
+  });
+  const adminListing = operation(
+    declaration('admin_listing', 'admin'),
+    // @ts-expect-error the table refuses for an admin entry; its run returns no not_permitted.
+    { input, result, refusals: { set: echoRefusals, codes: ['not_permitted'] }, run }
+  );
+  const anyoneListing = operation(
+    declaration('anyone_listing'),
+    // @ts-expect-error an anyone entry refuses no one.
+    { input, result, refusals: { set: echoRefusals, codes: ['not_permitted'] }, run }
+  );
+  const starterSilent = operation(
+    declaration('starter_silent', 'runStarter'),
+    // @ts-expect-error the engine refuses whoever did not start the run, so run returns it.
+    { input, result, refusals: { set: echoRefusals, codes: [] }, run }
+  );
+  const withoutNotPermitted = refusalSet({
+    name: 'Bare',
+    schema: z.discriminatedUnion('code', [inputInvalidRefusalSchema]),
+    kinds: { input_invalid: 'invalid' },
+    described: { invalid: 'The input does not fit' },
+  });
+  const adminBare = operation(
+    declaration('admin_bare', 'admin'),
+    // @ts-expect-error an admin entry's set must carry the not_permitted the table returns.
+    { input, result, refusals: { set: withoutNotPermitted, codes: [] }, run }
+  );
+  expect(
+    [silent, adminListing, anyoneListing, starterSilent, adminBare].map(entry => entry.name)
+  ).toEqual(['undeclared', 'admin_listing', 'anyone_listing', 'starter_silent', 'admin_bare']);
+});
+
+test('an admin entry checks its caller before it reads the input, and run never sees a refused one', async () => {
+  const ran: string[] = [];
+  const roles: string[] = [];
+  const adminOnly = operation(declaration('admin_only', 'admin'), {
+    input,
+    result: z.object({ value: z.string() }),
+    refusals: { set: echoRefusals, codes: [] },
+    run: async (_deps, { value }) => {
+      ran.push(value);
+      return { ok: true, result: { value } };
+    },
+  });
+  const deps = {
+    userOf: async (userId: string) => {
+      roles.push(userId);
+      const role = userId === 'admin' ? ('admin' as const) : ('member' as const);
+      return { role, display_name: null, email: null };
+    },
+  };
+  const as = (actor: RunActor, raw: unknown = { value: 'v' }) =>
+    invokeOperation(adminOnly, deps, raw, actor, 'test');
+
+  // A refused caller is refused for an input the schema would refuse too: nothing was parsed.
+  for (const actor of [{ kind: 'user', userId: 'member' }, { kind: 'unidentified' }] as const)
+    expect(await as(actor, { stray: 1 })).toMatchObject({
+      ok: false,
+      refusal: { code: 'not_permitted' },
+    });
+  await expect(
+    as({ kind: 'unresolved', error: new Error('database down') }, { stray: 1 })
+  ).rejects.toBeInstanceOf(UserLookupFailedError);
+  expect(ran).toEqual([]);
+
+  expect(await as({ kind: 'user', userId: 'admin' })).toEqual({ ok: true, result: { value: 'v' } });
+  expect(await as({ kind: 'operator' })).toEqual({ ok: true, result: { value: 'v' } });
+  // The operator is let through with no role read.
+  expect(roles).toEqual(['member', 'admin']);
+  expect(ran).toEqual(['v', 'v']);
+});
+
+test('an entry that answers with a secret is refused on a model surface before its input is read', async () => {
+  const ran: string[] = [];
+  const result = z.object({ value: z.string() });
+  const run = async (_deps: object, { value }: { value: string }) => {
+    ran.push(value);
+    return { ok: true as const, result: { value } };
+  };
+  const secretRefusals = refusalSet({
+    name: 'Secret',
+    schema: z.discriminatedUnion('code', [
+      surfaceUnsupportedRefusalSchema,
+      inputInvalidRefusalSchema,
+    ]),
+    kinds: { surface_unsupported: 'invalid', input_invalid: 'invalid' },
+    described: { invalid: 'The input does not fit, or a model surface asked' },
+  });
+  const secret = operation(
+    { ...declaration('secret'), answersWithSecret: true },
+    { input, result, refusals: { set: secretRefusals, codes: [] }, run }
+  );
+  const leaky = operation(
+    { ...declaration('leaky'), answersWithSecret: true },
+    // @ts-expect-error an entry that answers with a secret needs surface_unsupported in its set.
+    { input, result, refusals: { set: echoRefusals, codes: [] }, run }
+  );
+  expect(leaky.name).toBe('leaky');
+
+  // An input the schema would refuse is refused for the surface: nothing was parsed.
+  for (const via of ['chat_tool', 'mcp'] as const)
+    expect(await invokeOperation(secret, {}, { stray: 1 }, { kind: 'operator' }, via)).toEqual({
+      ok: false,
+      refusal: {
+        code: 'surface_unsupported',
+        message:
+          "secret answers with a secret that would stay in a model's transcript; run it on the CLI or over HTTP (on the CLI: `archon test echo`).",
+      },
+    });
+  expect(ran).toEqual([]);
+
+  for (const via of ['cli', 'http'] as const)
+    expect(await invokeOperation(secret, {}, { value: via }, { kind: 'operator' }, via)).toEqual({
+      ok: true,
+      result: { value: via },
+    });
+  expect(ran).toEqual(['cli', 'http']);
+});
+
+test('a refusal for missing input names each missing field once, and keeps every other issue', () => {
+  const schema = z.strictObject({
+    project: z.string(),
+    item: z.string(),
+    change: z.union([z.string(), z.number()]),
+    limit: z.number().optional(),
+    yes: z.literal(true, { error: 'pass yes: true to confirm' }),
+  });
+  const refusalFor = (raw: unknown) => {
+    const parsed = schema.safeParse(raw);
+    if (parsed.success) throw new Error('the input parsed');
+    return inputInvalid(parsed.error, raw);
+  };
+
+  expect(refusalFor({ yes: true })).toEqual({
+    code: 'input_invalid',
+    message: 'missing required input: project, item, change',
+  });
+  // A wrong type is not a missing field, and a literal keeps its own message even when absent.
+  expect(refusalFor({ project: 'p', item: 'i', change: 'c', limit: 'ten' })).toEqual({
+    code: 'input_invalid',
+    message:
+      'limit: Invalid input: expected number, received string; yes: pass yes: true to confirm',
+  });
+  expect(refusalFor({ project: 1, change: 'c', yes: true }).message).toBe(
+    'missing required input: item; project: Invalid input: expected string, received number'
+  );
+});
+
+test('the role alone refuses only an admin entry to a caller who may not admin', () => {
+  const permissions = [
+    'anyone',
+    'runStarter',
+    'identified',
+    'conversationAccess',
+    'admin',
+  ] as const satisfies readonly OperationPermission[];
+  expect(permissions.filter(permission => !roleAdmits(permission, false))).toEqual(['admin']);
+  expect(permissions.every(permission => roleAdmits(permission, true))).toBe(true);
 });

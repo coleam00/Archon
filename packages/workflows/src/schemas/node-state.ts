@@ -34,25 +34,11 @@ export const nodeSkipReasonSchema = z.enum([
 export type NodeSkipReason = z.infer<typeof nodeSkipReasonSchema>;
 
 /**
- * The suspend reason vocabulary (#2489) — a Zod-backed enum, not a renamed union: the
- * values are persisted verbatim into `workflow_runs.metadata.approval.type`, so they
- * cannot change without breaking reads of already-paused runs. Every pause site now
- * writes through one shared helper (`pauseGateRespectingExternalTransition` in
- * dag/pause.ts), but each reason's RESUME path stays deliberately separate and
- * lives at its own named site:
- *  - `'approval'` / `'interactive_loop'` — resolved externally by a human decision:
- *    `approveWorkflow`/`rejectWorkflow` (operations/workflow/approve.ts, reject.ts), which
- *    `respondToWorkflow` reaches from the attention answer.
- *  - `'writeback'` — also resolved by `approveWorkflow`/`rejectWorkflow`'s write-back
- *    branch, then applied on parent resume by `runContainerWriteBackGate`
- *    (dag/container-gate.ts, `raiseWriteBackGate`'s sibling).
- *  - `'child_workflow'` — never resolved by a gate answer directly
- *    (redirected instead — `assertApprovable`/`assertRejectable`); re-inspected by
- *    `executeWorkflowNode` re-running on parent resume (dag/nodes/workflow).
- *  - `'fan_out'` — a `fan_out:` workflow node waiting on its non-terminal children.
- *    Resolved only by those children reaching terminal states, never by approve/reject
- *    (redirected like `'child_workflow'`); re-inspected by `executeFanOutWorkflowNode`
- *    on parent re-entry (dag/nodes/workflow).
+ * Where a node suspended, as recorded on its execution record. `child_workflow` and
+ * `fan_out` are written today, by a `workflow:` node waiting on its sub-runs; a wait
+ * records `point: 'wait'` beside this enum. `approval`, `interactive_loop` and
+ * `writeback` were written by the approval gate 0.20 removed; they stay so the records
+ * an older version wrote still parse.
  */
 export const suspendReasonSchema = z.enum([
   'approval',

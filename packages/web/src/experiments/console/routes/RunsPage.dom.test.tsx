@@ -205,6 +205,58 @@ test('the filter tabs show no count when the first runs read fails', async () =>
   }
 });
 
+test('Retry reads a failed runs feed again, and the error stays until a read succeeds', async () => {
+  let healthy = false;
+  const restore = serveRunsFeed(async () =>
+    healthy
+      ? Response.json({
+          runs: [
+            {
+              id: 'recovered-run',
+              workflow_name: 'implement',
+              codebase_id: null,
+              status: 'running',
+              started_at: '2026-10-12T00:00:00.000Z',
+            },
+          ],
+          total: 1,
+          counts: {
+            all: 1,
+            running: 1,
+            paused: 0,
+            failed: 0,
+            cancelled: 0,
+            completed: 0,
+            pending: 0,
+          },
+        })
+      : new Response('', { status: 500 })
+  );
+  const alert = (root: HTMLElement): HTMLElement | null =>
+    root.querySelector<HTMLElement>('[role="alert"]');
+  const retry = (root: HTMLElement): HTMLElement | undefined =>
+    [...(alert(root)?.querySelectorAll<HTMLElement>('button') ?? [])].find(
+      button => button.textContent === 'Retry'
+    );
+  try {
+    const root = await mountBeforeFeed();
+    await settle();
+    expect(alert(root)?.textContent).toContain('Could not load runs.');
+
+    await press(retry(root));
+    await settle();
+    expect(alert(root)?.textContent).toContain('Could not load runs.');
+
+    healthy = true;
+    await press(retry(root));
+    await settle();
+    expect(root.textContent).not.toContain('Could not load runs.');
+    expect(root.querySelector('[data-run-id="recovered-run"]')).not.toBeNull();
+  } finally {
+    restore();
+  }
+});
+
 test('an incomplete attention read with nothing in it does not read as nothing needing you', async () => {
   set(K.railAttention, {
     runs: [],
@@ -235,7 +287,7 @@ test('an empty list kept after a failed refresh does not read as nothing needing
 });
 
 test.each(['all', 'web'])(
-  'in the %s runs view, a paused question and gate are answered on their own cards, and no banner is drawn',
+  'in the %s runs view, a paused question and approval are answered on their own cards, and no banner is drawn',
   async scope => {
     const run = toRun({
       id: 'question',
@@ -271,15 +323,26 @@ test.each(['all', 'web'])(
       codebase_id: 'web',
       status: 'paused',
       started_at: '2026-12-01T00:00:00.000Z',
-      metadata: { approval: { nodeId: 'approve', message: 'Ship it?', pauseId: 'g1' } },
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'ship',
+          kind: 'attention',
+          waitingSince: '2026-12-01T00:00:00.000Z',
+          message: 'Ship it?',
+          pauseId: 'g1',
+          form: 'approval',
+        },
+      },
       attention: {
-        kind: 'awaiting_response',
+        kind: 'attention',
         runId: 'gate',
-        respondTo: { runId: 'gate', nodeId: 'approve' },
+        nodeId: 'ship',
         message: 'Ship it?',
         occurrence: 'g1',
         ref: 'gate:g1',
-        decisions: [{ id: 'approve' }, { id: 'reject' }],
+        form: 'approval',
+        options: [{ id: 'approve' }, { id: 'reject' }],
       },
     });
     const feed = {
@@ -328,6 +391,6 @@ test.each(['all', 'web'])(
     const gateCard = project.querySelector('[data-run-id="gate"]');
     expect(
       [...(gateCard?.querySelectorAll('button') ?? [])].map(b => b.textContent)
-    ).toContainEqual(expect.stringContaining('Continue'));
+    ).toContainEqual(expect.stringContaining('approve'));
   }
 );

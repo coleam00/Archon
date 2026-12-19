@@ -1,6 +1,6 @@
 ---
 title: Asking for an Answer
-description: Pause a workflow until it gets an answer with wait attention forms, and migrate legacy approval gates and interactive loops.
+description: Pause a workflow until it gets an answer with wait attention forms, and rewrite the approval gates and interactive loops that 0.20 removed.
 category: guides
 area: workflows
 audience: [user]
@@ -54,18 +54,17 @@ nodes:
 
 When execution reaches `review`, the run pauses and the question is sent to the
 conversation that started it. The pause is durable: it waits in the attention
-queue until it is answered, whether the run started in the foreground, with
-`--detach`, from the web console, or from a trigger. If the notice cannot be
+queue until it is answered, whether the CLI followed the run, it started with
+`--no-follow`, from the web console, or from a trigger. If the notice cannot be
 delivered, the run still waits; the failed delivery is logged and recorded on
 the run as a `pause_notice_undelivered` event. When web push is configured, the
 owner of a run on a chat platform is then notified by push instead, once per pause.
 
 `reject` is an answer like any other and never cancels the run by itself. The
 `stop` node is what ends it; leave it out when a rejection should continue
-somewhere else. A run ended by its `stop` node is not a failure. When
-`archon workflow resume` continues the run to it, it prints
-`Ended by the workflow at node 'stop': The plan was rejected.` and exits 0; the
-Web UI labels the run `Ended by the workflow`.
+somewhere else. A run ended by its `stop` node is recorded `cancelled`, but it is
+not a failure: the Web UI labels the run `Ended by the workflow`. A followed
+`archon workflow run` exits 1 for it, as for any cancelled run.
 
 ## Forms
 
@@ -111,7 +110,7 @@ surface and the run stays paused.
   ```
 
 - **Chat**: say what you want in the conversation. The chat agent reads the
-  open question and your full message, and answers through its `attention` tool
+  open question and your full message, and answers through its `attentionAnswer` tool
   only when your message clearly is one. A continuation host (the server, or
   `archon workflow wake`) then continues the run. Slack's decision buttons answer
   by the same ref. A question or an
@@ -122,7 +121,7 @@ surface and the run stays paused.
 
 The ref names the pause it was handed out for, so an answer to an earlier pause
 of the same run is refused. An answer only records the decision: `archon serve`
-or `archon workflow wake` continues the run, or `archon workflow resume <run-id>`
+or `archon workflow wake` continues the run, or `archon workflow resume --run <run-id>`
 continues it by hand. Attention waits are not supported in container-isolated workflows.
 
 Continuing after an answer picks the run up where it paused. Nodes that completed
@@ -191,26 +190,29 @@ Two pauses are created by the engine, not authored:
   to the live folder and `discard` drops it. See
   [Container isolation](/guides/container-isolation/).
 - **A parent blocked on a `workflow:` child**: the child run pauses with its own
-  question. Answer the child by its run id; answering the parent is refused with
-  a redirect to the child, and the parent continues when the child finishes.
+  question. Answer the child by its own ref (`archon workflow answer --ref <ref>`,
+  with the ref `archon workflow attention` lists for the child); answering the
+  parent is refused with a redirect to the child, and the parent continues when
+  the child finishes.
 
-## Migrating from approval gates
+## The removed approval gate
 
-`approval:` gates and interactive loop gates are deprecated. They still load and
-run exactly as before, and paused runs of the old shapes stay answerable with
-`archon workflow answer --ref <ref> --choose <decision>`. Each file that uses one gets one load warning
-per legacy shape, naming every node that uses it and its replacement. Removing the
-legacy runtime is a later release, whose notes will ask you to answer or abandon
-paused runs of the old shapes first.
+`approval:` gates, loop and `loop_group` `interactive:` gates, and workflow-level
+`interactive:` were removed in 0.20. A workflow that declares any of them fails
+to load, and the error names the replacement: an attention wait, plus a
+`cancel:` node where a reject should end the run. The old gate's reject cancelled
+the run; a reject at an attention wait continues with `decision: reject`, so add
+the `cancel:` node wherever rejecting should stop.
 
-Container-isolated workflows cannot migrate yet: a run with container isolation
-refuses any `wait:` node before it starts, so `approval:` is still their only
-authored pause. Keep those gates until waits are supported there; the load
-warning still appears.
+A container-isolated run refuses any `wait:` node before it starts, so a
+container-isolated workflow has no authored pause in 0.20.
 
-See the canonical [deprecated node fields](/reference/workflow-language/#deprecated-node-fields)
-for each replacement and its deprecation release. For repeated rework, see
-[Rework until approved](#rework-until-approved).
+A run an older version paused at an old gate is not continued. Attention lists it
+as needing the operator, with the reason and `archon workflow abandon --run <run-id>`.
+Finish or abandon such runs before upgrading; see
+[Upgrading to 0.20](/upgrading/0-20/).
+
+For repeated rework, see [Rework until approved](#rework-until-approved).
 
 A plain gate, before and after:
 
@@ -238,6 +240,8 @@ A plain gate, before and after:
 Nodes that depended on the gate and should only run on approval need
 `when: "$review.output.decision == 'approve'"`. A downstream reference to
 `$review.output` from a `capture_response` gate becomes `$review.output.text`.
+An `on_reject` rework becomes a `loop_group` whose body ends in the wait, as in
+[Rework until approved](#rework-until-approved).
 
 A gate with authored decisions maps one to one:
 
@@ -260,33 +264,6 @@ wait:
 
 ### Dry runs and fixtures
 
-`archon workflow run --dry-run` auto-approves a legacy gate unless you pass
-`--pause-at-gates`. An attention wait pauses the simulation instead, unless the
-stubs give the wait node a value: that stub stands in for the answer and must
+`archon workflow dry-run` pauses the simulation at an attention wait, unless
+the stubs give the wait node a value: that stub stands in for the answer and must
 match the form's output, for example `review: { decision: approve, text: "" }`.
-
-## Legacy gate behavior
-
-This describes the deprecated shapes for runs and workflows that still use them.
-
-- **Approve** records the answer and continues the run. A gate with
-  `capture_response: true` and no `decisions` outputs the approval comment as
-  `$<id>.output`; otherwise its output is empty.
-- **Reject** cancels the run, unless the gate has `on_reject`. Then the
-  `on_reject.prompt` runs with `$REJECTION_REASON` set to the reason, and the run
-  pauses at the same gate again, until approval or `on_reject.max_attempts`
-  (default 3, range 1 to 10) rejections, which cancel the run.
-- **Authored `decisions`** accept only the declared ids as `--choose`;
-  `approve` and `reject` work only when declared. Every decision completes the
-  gate with `{ decision, text }` and never cancels by itself.
-- **Interactive loop gates** pause after each iteration. Approving with text runs
-  another iteration with the text as `$LOOP_USER_INPUT`. When a completion channel
-  already fired on that iteration, approving without text finalizes the loop.
-- An `approval:` gate inside a `loop_group` body must be its sole terminal sink,
-  like a wait.
-- While approved or rejected-with-rework, a gate's run stays `paused` with
-  `metadata.approval.resolved` set until the resume machinery picks it up, so a
-  `failed` status always means a real failure.
-- A gate in a container run, or one already paused when you upgraded, does not
-  continue on its own after it is answered. Run `archon workflow resume <run-id>`
-  in the same project.

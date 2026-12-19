@@ -58,7 +58,8 @@ import {
   startedWorkflowInputProblems,
   type StartedWorkflow,
 } from './binding-workflow';
-import { itemAnswers, settledAnswer, type ItemAnswerRows } from './item-answers';
+import type { ItemAnswerRows } from '@archon/workflows/item-answers';
+import { itemAnswers, readItemAnswerRows, settledAnswer } from './item-answers';
 
 export interface AsksSettledStartsDependencies
   extends Omit<RunEndedStartsDependencies, 'endedCheckout' | 'readItemAnswers'> {
@@ -235,7 +236,7 @@ export async function rebuildAsksSettledStart(
       : await reads.store.getItemRuns(project, receipt.itemKey);
   const { rows, item } = found
     ? await readSettledSet(reads.store, found.item.id, runId)
-    : { rows: [], item: { asks: [], rulings: [] } };
+    : { rows: [], item: { events: [], asks: [], rulings: [] } };
   if (!bindsSettlement(file.asksSettled, rows))
     return {
       refused: {
@@ -249,19 +250,16 @@ export async function rebuildAsksSettledStart(
 }
 
 /**
- * The asks run `runId` left on item `itemId`, and the item's asks and rulings the answers
- * are read from. Throws when an ask of the set does not read: this binary cannot read the
- * set, so whatever reads it waits for one that can.
+ * The asks run `runId` left on item `itemId`, and the item's rows its answers are built
+ * from (`readItemAnswerRows`). Throws when an ask of the set does not read: this binary
+ * cannot read the set, so whatever reads it waits for one that can.
  */
 export async function readSettledSet(
   store: RebuildReads['store'],
   itemId: string,
   runId: string
 ): Promise<{ rows: StoredItemAsk[]; item: ItemAnswerRows }> {
-  const item: ItemAnswerRows = {
-    asks: await store.listItemAsks(itemId),
-    rulings: await store.listItemRulings(itemId),
-  };
+  const item = await readItemAnswerRows(store, itemId);
   const rows: StoredItemAsk[] = [];
   for (const row of item.asks) {
     if (row.runId !== runId) continue;

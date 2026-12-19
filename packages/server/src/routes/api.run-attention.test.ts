@@ -9,17 +9,12 @@ import {
   mockListItemsInWindow,
   mockListEventsForRuns,
   mockListCodebases,
-  mockRecordItemRuling,
-  mockWithdrawItemRuling,
-  mockRecordItemEnd,
   mockGetItemAsk,
   mockGetItem,
   mockListOpenItemAsks,
   mockAnswerItemAsk,
   mockAnswerAttentionWait,
   mockWithdrawItemAsk,
-  mockGetUserById,
-  makeUser,
   setSessionUserId,
   MOCK_RUNNING_RUN,
   makeDashboardWorkflowRun,
@@ -27,21 +22,14 @@ import {
   mockLogger,
   TEST_WORKTREE,
 } from '../test/api-workflow-runs-harness';
-import { describe, test, expect, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, test, expect, mock, spyOn } from 'bun:test';
 import * as unfinishedRuns from '@archon/core/db/unfinished-runs';
 import { heldRunOf, isHeldByRun } from '@archon/workflows/attention-queue';
 import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { itemWindowSchema } from '@archon/workflows/item-window';
-import { ItemEndRefusedError, itemEndSchema } from '@archon/workflows/schemas/item-end';
+import { unknownProjectRefusal } from '@archon/core/operations/run-target';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
-import {
-  ItemRulingNotFoundError,
-  ItemRulingOutsideProjectError,
-  ItemRulingWithdrawnError,
-  itemRulingSchema,
-  type ItemRuling,
-} from '@archon/workflows/schemas/item-ruling';
 import type {
   WorkflowAttentionWaitContext,
   WorkflowRun,
@@ -62,6 +50,7 @@ test('the attention endpoint and detail expose the shared projection with wire d
         kind: 'attention',
         waitingSince: '2026-10-12T00:00:00.000Z',
         message: 'Rotate key',
+        pauseId: 'p1',
       },
     },
   };
@@ -75,8 +64,8 @@ test('the attention endpoint and detail expose the shared projection with wire d
     kind: 'attention',
     runId: run.id,
     nodeId: 'hold',
-    occurrence: 'legacy:hold',
-    ref: `${run.id}:legacy:hold`,
+    occurrence: 'p1',
+    ref: `${run.id}:p1`,
     message: 'Rotate key',
     form: 'message',
     options: [],
@@ -142,7 +131,7 @@ describe('the attention queue over HTTP', () => {
     ]);
     expect(body.runs).toEqual([]);
     expect(body.lines[body.items[0]?.ref ?? '']?.join('\n')).toContain(
-      'archon workflow end-turn run-stalled'
+      'archon workflow end-turn --run run-stalled'
     );
     // The list's refusal comes from the one "may answer" rule: a stall takes no answer, for
     // anyone, before any run's permission is asked.
@@ -171,7 +160,14 @@ describe('the attention queue over HTTP', () => {
       id: 'run-parent',
       status: 'paused',
       metadata: {
-        approval: { nodeId: 'parts', message: '', type: 'fan_out', childRunIds: ['run-child'] },
+        wait: {
+          kind: 'children',
+          owner: 'node',
+          nodeId: 'parts',
+          pauseId: 'c1',
+          waitingSince: '2026-10-14T00:00:00.000Z',
+          childRunIds: ['run-child'],
+        },
       },
     };
     mockListAttentionQueueRows.mockImplementationOnce(async () => [
@@ -215,7 +211,7 @@ describe('the attention queue over HTTP', () => {
       // A paused run's item is answered through its run, so it carries no lines.
       expect(body.lines).toEqual({});
       expect(body.items[0]).toMatchObject({
-        kind: 'attention',
+        kind: 'ask',
         ref: 'run-other:pause-run-other',
         form: 'approval',
         labels: { ci: 'other' },
@@ -246,11 +242,45 @@ describe('the attention queue over HTTP', () => {
       expect((await app.request('/api/runs/attention?sort=age&countBy=project')).status).toBe(400);
       // Open items have no answerer; that count reads events and is the CLI's.
       expect((await app.request('/api/runs/attention?countBy=answerer')).status).toBe(400);
-      expect((await app.request('/api/runs/attention?project=nowhere')).status).toBe(400);
     } finally {
       mockListAttentionQueueRows.mockReset();
       mockFindLatestEnvironment.mockReset();
     }
+  });
+
+  test('a project nothing matches is refused as the item routes refuse it: 404 unknown_project, 400 project_ambiguous, 500 when the codebases cannot be read', async () => {
+    const { app } = makeApp();
+    // A project key no codebase has is refused too: a mistyped key must not list as empty.
+    for (const project of ['nowhere', 'acme/nowhere'])
+      for (const countBy of ['', '&countBy=project']) {
+        const response = await app.request(
+          `/api/runs/attention?project=${encodeURIComponent(project)}${countBy}`
+        );
+        expect(response.status).toBe(404);
+        const refusal = unknownProjectRefusal(project, { byKey: true });
+        expect(await response.json()).toEqual({ error: refusal.message, refusal });
+      }
+
+    const widgets = { id: 'widgets-id', name: 'widgets', default_cwd: '/r/w' };
+    mockListCodebases.mockImplementationOnce(async () => [widgets, { ...widgets, id: 'twin-id' }]);
+    const ambiguous = await app.request('/api/runs/attention?project=widgets');
+    expect(ambiguous.status).toBe(400);
+    expect(await ambiguous.json()).toMatchObject({
+      refusal: {
+        code: 'project_ambiguous',
+        candidates: [
+          { id: 'widgets-id', name: widgets.name },
+          { id: 'twin-id', name: widgets.name },
+        ],
+      },
+    });
+
+    mockListCodebases.mockImplementationOnce(async () => {
+      throw new Error('database is locked');
+    });
+    const failed = await app.request('/api/runs/attention?project=nowhere');
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toEqual({ error: 'Failed to list runs needing attention' });
   });
 
   test('lists and reads each fan-out question by its child identity', async () => {
@@ -281,9 +311,9 @@ describe('the attention queue over HTTP', () => {
         }))
       );
       for (const item of items) {
-        expect(item.kind).toBe('attention');
+        expect(item.kind).toBe('ask');
         // Each child reads by its own ref, the one read of a single item.
-        const read = await app.request(`/api/attention/item?ref=${encodeURIComponent(item.ref)}`);
+        const read = await app.request(`/api/attention/get?ref=${encodeURIComponent(item.ref)}`);
         expect(read.status).toBe(200);
         expect(await read.json()).toEqual({ item });
       }
@@ -311,9 +341,18 @@ describe('the attention queue over HTTP', () => {
 test('batch list and counts preserve degraded reports even when scope or labels exclude readable items', async () => {
   const run = makeDashboardWorkflowRun({
     ...MOCK_RUNNING_RUN,
-    id: 'valid-gate',
+    id: 'valid-wait',
     status: 'paused',
-    metadata: { approval: { nodeId: 'review', message: 'Approve?' } },
+    metadata: {
+      wait: {
+        owner: 'node',
+        nodeId: 'review',
+        kind: 'attention',
+        waitingSince: '2026-10-14T00:00:00.000Z',
+        message: 'Approve?',
+        pauseId: 'p1',
+      },
+    },
   });
   const degraded = ['bad-a', 'bad-b'].map(runId => ({
     type: 'degraded' as const,
@@ -321,9 +360,12 @@ test('batch list and counts preserve degraded reports even when scope or labels 
     runId,
   }));
   mockListAttentionQueueRows.mockImplementation(async () => [degraded[0]!, run, degraded[1]!]);
+  mockListCodebases.mockImplementation(async () => [
+    { id: 'other-id', name: 'other', default_cwd: '/r/other' },
+  ]);
   try {
     const { app } = makeApp();
-    for (const project of ['', '&project=_cwd/unknown']) {
+    for (const project of ['', '&project=other']) {
       const warnings = project ? degraded.map(({ type, reason }) => ({ type, reason })) : degraded;
       const list = await app.request(`/api/runs/attention?all=false${project}`);
       expect(list.status).toBe(200);
@@ -349,7 +391,17 @@ test('batch list and counts preserve degraded reports even when scope or labels 
 });
 
 describe('reading an item over HTTP', () => {
-  const item = { id: 'item-row', projectKey: '_cwd/scratch', key: 'issues/7' };
+  // An item is only ever in a registered project, so the reads name one by its project key.
+  const widgets = { id: 'widgets-id', name: 'acme/widgets', kind: 'repo', default_cwd: '/r/w' };
+  const item = { id: 'item-row', projectKey: 'acme/widgets', key: 'issues/7' };
+  beforeEach(() => {
+    mockListCodebases.mockImplementation(async () => [widgets]);
+  });
+  afterEach(() => {
+    mockListCodebases.mockImplementation(async () => [
+      { name: 'project', default_cwd: '/tmp/project' },
+    ]);
+  });
   const asking: WorkflowRun = {
     ...MOCK_RUNNING_RUN,
     id: 'run-item',
@@ -454,6 +506,34 @@ describe('reading an item over HTTP', () => {
     expect((await app.request('/api/items?key=nope')).status).toBe(400);
   });
 
+  test('a project nothing matches is refused as the item operations refuse it: 404 unknown_project, 400 project_ambiguous', async () => {
+    const { app } = makeApp();
+    for (const path of [
+      '/api/items?project=acem/web&key=x',
+      '/api/items/window?project=acem/web',
+    ]) {
+      const response = await app.request(path);
+      expect(response.status).toBe(404);
+      const refusal = unknownProjectRefusal('acem/web', { byKey: true });
+      expect(await response.json()).toEqual({ error: refusal.message, refusal });
+    }
+
+    mockListCodebases.mockImplementationOnce(async () => [widgets, { ...widgets, id: 'twin-id' }]);
+    const ambiguous = await app.request(
+      `/api/items/window?project=${encodeURIComponent(widgets.name)}`
+    );
+    expect(ambiguous.status).toBe(400);
+    expect(await ambiguous.json()).toMatchObject({
+      refusal: {
+        code: 'project_ambiguous',
+        candidates: [
+          { id: 'widgets-id', name: widgets.name },
+          { id: 'twin-id', name: widgets.name },
+        ],
+      },
+    });
+  });
+
   test('a window read answers a page or, with all=true, the whole window; a bad cursor or all beside a limit is 400', async () => {
     const { app } = makeApp();
     const window = `/api/items/window?project=${encodeURIComponent(item.projectKey)}&since=7d`;
@@ -475,10 +555,9 @@ describe('reading an item over HTTP', () => {
     }
     expect((await app.request(`${window}&after=nope`)).status).toBe(400);
     expect((await app.request(`${window}&all=true&limit=5`)).status).toBe(400);
-    expect((await app.request('/api/items/window?project=no-such')).status).toBe(400);
   });
 
-  test('a database failure while resolving the project is an opaque 500, not a 400', async () => {
+  test('a database failure while resolving the project is an opaque 500, not a refusal', async () => {
     mockListCodebases.mockImplementationOnce(async () => {
       throw new Error('connection refused at 10.0.0.5:5432');
     });
@@ -488,185 +567,6 @@ describe('reading an item over HTTP', () => {
     );
     expect(response.status).toBe(500);
     expect(JSON.stringify(await response.json())).not.toContain('10.0.0.5');
-  });
-});
-
-describe('rulings on an item over HTTP', () => {
-  const project = '_cwd/scratch';
-  const ruling = (fields: Partial<ItemRuling> = {}): ItemRuling => ({
-    kind: 'ruling',
-    id: 'ruling-1',
-    text: 'leave the chat readers for a follow-up',
-    at: '2026-11-15T10:00:00.000Z',
-    via: 'api',
-    by: null,
-    fromRun: null,
-    withdrawn: null,
-    ...fields,
-  });
-  const post = (path: string, body: unknown) =>
-    makeApp().app.request(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-
-  test('the operator records a ruling with no question asked, under the name it declares', async () => {
-    mockRecordItemRuling.mockImplementationOnce(async input =>
-      ruling({ via: input.via, by: input.by })
-    );
-    const response = await post('/api/items/rulings', {
-      project,
-      key: 'issues/7',
-      text: 'leave the chat readers for a follow-up',
-      as: 'triage-agent',
-    });
-    expect(response.status).toBe(201);
-    expect(itemRulingSchema.parse(await response.json())).toMatchObject({
-      via: 'api',
-      by: { declared: 'triage-agent' },
-    });
-    expect(mockRecordItemRuling.mock.calls.at(-1)?.[0]).toMatchObject({
-      projectKey: project,
-      key: 'issues/7',
-      text: 'leave the chat readers for a follow-up',
-    });
-  });
-
-  test('a user who is not an admin is refused; an admin is recorded as the user', async () => {
-    setSessionUserId('member');
-    try {
-      const refused = await post('/api/items/rulings', { project, key: 'issues/7', text: 'no' });
-      expect(refused.status).toBe(403);
-      mockGetUserById.mockImplementationOnce(async id => ({ ...makeUser(id), role: 'admin' }));
-      mockRecordItemRuling.mockImplementationOnce(async input => ruling({ by: input.by }));
-      const recorded = await post('/api/items/rulings', {
-        project,
-        key: 'issues/7',
-        text: 'yes',
-        as: 'ignored',
-      });
-      expect(recorded.status).toBe(201);
-      expect(itemRulingSchema.parse(await recorded.json()).by).toEqual({
-        userId: 'user-from-member',
-      });
-    } finally {
-      setSessionUserId(undefined);
-    }
-  });
-
-  test('blank text is 400, and an unknown project is 400', async () => {
-    expect((await post('/api/items/rulings', { project, key: 'k', text: '  ' })).status).toBe(400);
-    mockListCodebases.mockImplementationOnce(async () => []);
-    expect(
-      (await post('/api/items/rulings', { project: 'no-such', key: 'k', text: 'x' })).status
-    ).toBe(400);
-  });
-
-  test('withdrawing answers the withdrawn ruling, 404 for no such ruling, 409 when already withdrawn', async () => {
-    const withdrawn = ruling({
-      withdrawn: { at: '2026-11-15T11:00:00.000Z', via: 'api', by: null, fromRun: null },
-    });
-    mockWithdrawItemRuling.mockImplementationOnce(async () => withdrawn);
-    const response = await post('/api/items/rulings/ruling-1/withdraw', {});
-    expect(response.status).toBe(200);
-    expect(itemRulingSchema.parse(await response.json())).toEqual(withdrawn);
-    expect(mockWithdrawItemRuling.mock.calls.at(-1)?.[0]).toMatchObject({
-      rulingId: 'ruling-1',
-      via: 'api',
-    });
-    mockWithdrawItemRuling.mockImplementationOnce(async () => {
-      throw new ItemRulingNotFoundError('nope');
-    });
-    expect((await post('/api/items/rulings/nope/withdraw', {})).status).toBe(404);
-    mockWithdrawItemRuling.mockImplementationOnce(async () => {
-      throw new ItemRulingWithdrawnError('ruling-1');
-    });
-    expect((await post('/api/items/rulings/ruling-1/withdraw', {})).status).toBe(409);
-  });
-
-  test('a withdrawal that names a project passes it on, and a ruling outside it is 400', async () => {
-    mockWithdrawItemRuling.mockImplementationOnce(async () => {
-      throw new ItemRulingOutsideProjectError('ruling-1', 'scratch');
-    });
-    const refused = await post('/api/items/rulings/ruling-1/withdraw', { project });
-    expect(refused.status).toBe(400);
-    expect(((await refused.json()) as { error: string }).error).toContain('outside project');
-    expect(mockWithdrawItemRuling.mock.calls.at(-1)?.[0]).toMatchObject({
-      rulingId: 'ruling-1',
-      projectKey: expect.any(String),
-    });
-    // Without a project the withdrawal is not scoped.
-    mockWithdrawItemRuling.mockImplementationOnce(async () => ruling());
-    await post('/api/items/rulings/ruling-1/withdraw', {});
-    expect(mockWithdrawItemRuling.mock.calls.at(-1)?.[0]).not.toHaveProperty('projectKey');
-  });
-});
-
-describe('ending an item over HTTP', () => {
-  const item = { id: 'item-row', projectKey: '_cwd/scratch', key: 'issues/9' };
-  const post = (body: unknown) =>
-    makeApp().app.request('/api/items/ends', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-  const body = { project: item.projectKey, key: item.key, reason: 'Folded into issues/7.' };
-
-  test('a refusal is 409 naming what is live; an end is 201', async () => {
-    const failed: WorkflowRun = { ...MOCK_RUNNING_RUN, status: 'failed', item_id: item.id };
-    mockGetItemRuns.mockImplementation(async () => ({ item, runs: [failed], descendantIds: [] }));
-    try {
-      const blocker = { kind: 'run', runId: 'run-live', status: 'running' } as const;
-      mockRecordItemEnd.mockImplementationOnce(async () => {
-        throw new ItemEndRefusedError(item.key, blocker);
-      });
-      const refused = await post({ ...body, as: 'triage-agent' });
-      expect(refused.status).toBe(409);
-      expect(await refused.json()).toMatchObject({ blocker });
-      mockRecordItemEnd.mockImplementationOnce(async input => ({
-        kind: 'ended',
-        id: 'end-1',
-        reason: input.reason,
-        at: '2026-11-24T10:00:00.000Z',
-        via: input.via,
-        by: input.by,
-        fromRun: null,
-      }));
-      const recorded = await post({ ...body, as: 'triage-agent' });
-      expect(recorded.status).toBe(201);
-      expect(itemEndSchema.parse(await recorded.json())).toMatchObject({
-        via: 'api',
-        by: { declared: 'triage-agent' },
-        reason: 'Folded into issues/7.',
-      });
-      expect(mockRecordItemEnd.mock.calls.at(-1)?.[0]).toMatchObject({ itemId: item.id });
-    } finally {
-      mockGetItemRuns.mockImplementation(async () => null);
-    }
-  });
-
-  test('an unknown key is 404, a blank reason or an operator naming nobody is 400', async () => {
-    expect((await post({ ...body, as: 'triage-agent' })).status).toBe(404);
-    expect((await post({ ...body, as: 'triage-agent', reason: ' ' })).status).toBe(400);
-    const failed: WorkflowRun = { ...MOCK_RUNNING_RUN, status: 'failed', item_id: item.id };
-    mockGetItemRuns.mockImplementation(async () => ({ item, runs: [failed], descendantIds: [] }));
-    try {
-      expect((await post(body)).status).toBe(400);
-    } finally {
-      mockGetItemRuns.mockImplementation(async () => null);
-    }
-  });
-
-  test('a user who is not an admin is refused, and nothing is written', async () => {
-    const calls = mockRecordItemEnd.mock.calls.length;
-    setSessionUserId('member');
-    try {
-      expect((await post(body)).status).toBe(403);
-    } finally {
-      setSessionUserId(undefined);
-    }
-    expect(mockRecordItemEnd.mock.calls.length).toBe(calls);
   });
 });
 
@@ -770,7 +670,7 @@ describe('stopped items over HTTP', () => {
         expect(lines[item.ref]).toEqual(attentionItemWithoutRunLines(item));
       }
       expect(lines['stopped:run-failed']).toContainEqual(
-        expect.stringContaining('archon workflow run --supersedes run-failed')
+        expect.stringContaining('archon workflow restart --run run-failed')
       );
       expect(lines['stopped:run-refused']).toContainEqual(
         expect.stringContaining('archon trigger retry --receipt receipt-1')
@@ -812,7 +712,7 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
     closed: {
       as: 'answered',
       answer: { decision: 'keep', text: '' },
-      act: { at: '2026-11-16T11:00:00.000Z', via: 'api', by: null, fromRun: null },
+      act: { at: '2026-11-16T11:00:00.000Z', via: 'api', by: null, byProof: null, fromRun: null },
     },
   };
   const post = (path: string, body: object) =>
@@ -869,7 +769,7 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
     try {
       expect(await refusals()).toEqual({});
       setSessionUserId('member');
-      expect((await refusals())['ask:a1']).toContain('admin can respond to it.');
+      expect((await refusals())['ask:a1']).toContain('admin can answer it.');
     } finally {
       setSessionUserId(undefined);
       mockListOpenItemAsks.mockImplementation(async () => []);
@@ -946,7 +846,13 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
         ...open,
         closed: {
           as: 'withdrawn',
-          act: { at: '2026-11-16T11:00:00.000Z', via: 'api', by: null, fromRun: null },
+          act: {
+            at: '2026-11-16T11:00:00.000Z',
+            via: 'api',
+            by: null,
+            byProof: null,
+            fromRun: null,
+          },
         },
       },
       settled: false,
@@ -1048,6 +954,8 @@ test('a linked refused start keeps the run that caused it in the body and its li
       refusal: { reason: 'no_default_provider' },
       refusedAt: '2026-12-01T10:00:00.000Z',
       causedBy: { runId: 'run-member', workflow: 'stage-a' },
+      causeCodebaseId: null,
+      restartOf: null,
       retryable: true,
     },
   ]);
@@ -1086,6 +994,8 @@ test("a refused start's reasonText names the file setting it could not use, not 
       },
       refusedAt: '2026-12-01T10:00:00.000Z',
       causedBy: null,
+      causeCodebaseId: null,
+      restartOf: null,
       retryable: true,
     },
   ]);

@@ -9,8 +9,8 @@ import {
   wakeAdmission,
   type ContinuationWakeOutcome,
   type ContinuationAdmission,
-  type WakeAdmission,
 } from '@archon/core/workflows/continuation-resume';
+import type { EndedOutcome, SettledOutcome } from '@archon/core/workflows/continuation-outcome';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
@@ -18,15 +18,16 @@ import { drainResourceStartHost } from '@archon/core/workflows/resource-start-ho
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
-import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
-import type { CancelledByNode } from '@archon/workflows/schemas/run-terminal-reason';
 import { deadlineWaitCursor, type WorkflowResumeCursor } from '@archon/workflows/store';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
+import { describeOutcome, successful } from './continuation-text';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { writeStdout } from '../utils/stdout';
-import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
+import { drainFailureReasons } from '@archon/core/operations/queued-start-drain';
+import { drainInstallHosts } from '../utils/install-hosts';
 
 import { startRetentionLoop } from './wake-retention';
 import {
@@ -34,6 +35,11 @@ import {
   lastPassRecorder,
   recordWakeStartFailure,
   wakeJobChange,
+  envChange,
+  envChanged,
+  watchedEnv,
+  type WatchedEnvFile,
+  type WakeWatchStop,
   type FollowedWakeJob,
 } from './wake-job';
 
@@ -107,30 +113,17 @@ async function admit(
   );
 }
 
-type EndedOutcome =
-  | { status: 'completed' }
-  | { status: 'cancelled_by_node'; cancelledByNode: CancelledByNode }
-  | { status: 'failed'; error: string };
-
-type SettledOutcome = { runId: string; deferError?: string } & (
-  | { kind: 'accepted'; status: 'paused' }
-  | (EndedOutcome & { kind: 'accepted' })
-  | {
-      kind: 'accepted';
-      status: 'handed_off';
-      observedStatus: Exclude<WorkflowRunStatus, 'failed' | 'cancelled'> | null;
-    }
-  | Exclude<WakeAdmission, { kind: 'accepted' | 'failed' }>
-  | { kind: 'failed'; error: string }
-);
-
 /** How a continuation that neither paused nor handed off ended; a cancel node's end is not a failure. */
 function endedStatus(
+  runId: string,
   result: Exclude<WorkflowExecutionResult, { paused: true } | { handedOff: true; success: true }>
 ): EndedOutcome {
+  const kind = 'accepted';
   if ('cancelledByNode' in result)
-    return { status: 'cancelled_by_node', cancelledByNode: result.cancelledByNode };
-  return result.success ? { status: 'completed' } : { status: 'failed', error: result.error };
+    return { runId, kind, status: 'cancelled_by_node', cancelledByNode: result.cancelledByNode };
+  return result.success
+    ? { runId, kind, status: 'completed' }
+    : { runId, kind, status: 'failed', error: result.error };
 }
 
 async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome> {
@@ -144,7 +137,7 @@ async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome>
         const { observedStatus } = result;
         return { runId, kind: outcome.kind, status: 'handed_off', observedStatus, ...deferral };
       }
-      return { runId, kind: outcome.kind, ...endedStatus(result), ...deferral };
+      return { ...endedStatus(runId, result), ...deferral };
     } catch (error) {
       return {
         runId,
@@ -168,23 +161,6 @@ async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome>
     return { ...refusal, ...deferral };
   }
   return { runId, kind: outcome.kind, ...deferral };
-}
-
-function successful(outcome: SettledOutcome): boolean {
-  return (
-    outcome.deferError === undefined &&
-    (outcome.kind === 'not-accepted' ||
-      outcome.kind === 'waiting_for_capacity' ||
-      outcome.kind === 'resource_busy' ||
-      outcome.kind === 'run_limit_full' ||
-      (outcome.kind === 'accepted' && outcome.status !== 'failed'))
-  );
-}
-
-function describeOutcome(outcome: SettledOutcome): string {
-  const observed =
-    'observedStatus' in outcome ? `, observed ${outcome.observedStatus ?? 'run removed'}` : '';
-  return `${outcome.runId}: ${outcome.kind}${'status' in outcome ? ` (${outcome.status}${observed})` : ''}${'reason' in outcome ? `: ${outcome.reason}` : ''}${'blocker' in outcome ? `: blocked by ${outcome.blocker.kind} ${outcome.blocker.id}` : ''}${'error' in outcome ? `: ${outcome.error}` : ''}${outcome.deferError ? `; deferral failed: ${outcome.deferError}` : ''}`;
 }
 
 /** A pass succeeds when every continuation did and every install host drained. */
@@ -229,16 +205,16 @@ async function report(
 
 /**
  * Continue, from this process, the run whose event wait `workflow signal` just recorded at
- * `ref`, as a wake pass continues a due wait. This is the host's work after the operation's
- * write: the signal stands whatever this reports, and a refusal or failure here leaves the
- * run to its owner, a server or `workflow wake`. A run no longer at that wait was continued
- * by someone else, so it is not accepted here.
+ * `ref`, as a wake pass continues a due wait: the CLI's `continueSignaledWait` for the signal
+ * operation. The signal stands whatever this reports, and a refusal or failure here leaves
+ * the run to its owner, a server or `workflow wake`. A run no longer at that wait was
+ * continued by someone else, so it is not accepted here.
  */
 export async function continueSignaledWait(
   host: WorkflowHost,
   ref: string,
   runId: string
-): Promise<{ continuation: SettledOutcome; text: string }> {
+): Promise<SettledOutcome> {
   let outcome: ContinuationWakeOutcome;
   try {
     const run = await host.deps.store.getWorkflowRun(runId);
@@ -250,11 +226,7 @@ export async function continueSignaledWait(
   } catch (error) {
     outcome = { runId, kind: 'failed', error };
   }
-  const continuation = await settle(outcome);
-  const retry = successful(continuation)
-    ? ''
-    : '\nThe signal stands; archon workflow wake retries the continuation.';
-  return { continuation, text: `Continuation: ${describeOutcome(continuation)}${retry}` };
+  return settle(outcome);
 }
 
 /**
@@ -265,6 +237,27 @@ export async function continueSignaledWait(
 export interface WakeObservation {
   observer: ItemWaitObserver;
   dispatch: (requestId: string, hostId: string) => Promise<StartedExecutor | null>;
+}
+
+/**
+ * `workflow wake` from its route, on a workflow host of its own that executes workflows. Wake
+ * observation, loaded only when wake asks for it, runs over the same host.
+ */
+export async function cliWorkflowContinuationCommand(
+  args: string[],
+  values: Values,
+  forgeTrustedEnv: NodeJS.ProcessEnv,
+  onFailure?: (reason: string) => void
+): Promise<number> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const host = await createCliWorkflowHost({ forgeTrustedEnv });
+  return workflowContinuationCommand(
+    host,
+    args,
+    values,
+    async () => (await import('./wake-observation')).wakeObservation(host, forgeTrustedEnv),
+    onFailure
+  );
 }
 
 export async function workflowContinuationCommand(
@@ -330,7 +323,7 @@ async function reportEngineChanged(
     await writeJsonLine({
       ok: true,
       action: 'wake',
-      restart: 'engine changed',
+      restart: 'engine_changed' satisfies WakeWatchStop,
       loaded,
       current: current ?? null,
     });
@@ -493,22 +486,25 @@ interface WakeControl {
   /** Whether `engineMoved` has seen a change, without checking again. */
   moved(): boolean;
   /**
-   * Whether the wake job this watch follows was removed or replaced, or the sources file it
-   * loaded changed; reported and stopped as above. The job starts a new watcher on its
-   * interval, which loads the sources file again.
+   * Whether the watch must stop for a file it follows: the wake job was removed or replaced,
+   * or the sources file or an env file it loaded changed; reported and stopped as above. The
+   * job starts a new watcher on its interval, which loads the files again. A watch that
+   * follows no job is not restarted by anything, so it does not stop on an env change: it
+   * warns once per change, naming the file, and keeps the env it loaded.
    */
-  jobRemoved(): Promise<boolean>;
+  watchedChanged(): Promise<boolean>;
 }
 
 /** A stop flag for both loops, sleeps that a stop ends at once, and the engine check. */
 function wakeControl(
   loaded: string | undefined,
   job: FollowedWakeJob | undefined,
+  env: WatchedEnvFile[],
   json: boolean
 ): { control: WakeControl; stop: () => void } {
   let stopped = false;
   let moved = false;
-  let removed = false;
+  let changed = false;
   const sleeps = new Set<() => void>();
   const stop = (): void => {
     stopped = true;
@@ -526,16 +522,30 @@ function wakeControl(
         return true;
       },
       moved: () => moved,
-      jobRemoved: async () => {
-        if (removed) return true;
-        const change = job && wakeJobChange(job);
-        if (change === undefined) return false;
-        removed = true;
-        stop();
-        const { reason, definition } = change;
-        if (json) await writeJsonLine({ ok: true, action: 'wake', stop: reason, definition });
-        else console.log(`wake: ${reason} (${definition}), stopping`);
-        return true;
+      watchedChanged: async () => {
+        if (changed) return true;
+        const file = envChange(env);
+        const change = job && wakeJobChange(job, file);
+        if (change) {
+          changed = true;
+          stop();
+          if (json) await writeJsonLine({ ok: true, action: 'wake', ...change });
+          else console.log(`wake: ${change.stop} (${change.path}), stopping`);
+          return true;
+        }
+        if (file === undefined) return false;
+        // No job follows this watch to restart it. The changed file becomes the baseline
+        // before any await, so the two loops, which both check, warn once for this change, and
+        // the next change to the file warns again.
+        env[env.findIndex(entry => entry.path === file.path)] = file;
+        if (json) {
+          const { stop: warning, path } = envChanged(file);
+          await writeJsonLine({ ok: true, action: 'wake', warning, path });
+        } else
+          console.log(
+            `wake: env changed (${file.path}); runs this watch resumes keep the env it loaded at start, restart it to load the new one`
+          );
+        return false;
       },
       stopped: () => stopped,
       sleep: ms =>
@@ -572,7 +582,7 @@ async function observeLoop(
   const owed = new Set<string>();
   let ok = true;
   do {
-    if ((await control.engineMoved()) || (await control.jobRemoved())) break;
+    if ((await control.engineMoved()) || (await control.watchedChanged())) break;
     const errors: string[] = [];
     let passOk = false;
     try {
@@ -688,7 +698,7 @@ async function wake(
   const loaded = await loadedEngine(values.watch === true, json);
   const job = await followedWakeJob(values.watch === true, loaded);
   const record = lastPassRecorder(job);
-  const { control, stop } = wakeControl(loaded, job, json);
+  const { control, stop } = wakeControl(loaded, job, watchedEnv(values.watch === true), json);
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   let ok = true;
@@ -701,7 +711,7 @@ async function wake(
     do {
       // Checked before every pass, so an update during the sleep never gets
       // another pass on the old engine.
-      if ((await control.engineMoved()) || (await control.jobRemoved())) break;
+      if ((await control.engineMoved()) || (await control.watchedChanged())) break;
       const errors: string[] = [];
       const passOk = await wakePass(host, json, errors);
       await record('wake', passOk, errors);
@@ -729,8 +739,8 @@ async function wake(
 
 /**
  * 75 when the engine changed under the watch, so its supervisor restarts it. A watch ends
- * only when it is told to stop (its job removed or replaced, its sources file changed, a
- * signal), which is not a failure: its failed passes are in its record. A one-shot wake
+ * only when it is told to stop (a signal, or for the installed job's watch its job removed or
+ * replaced, or its sources or env file changed), which is not a failure: its failed passes are in its record. A one-shot wake
  * exits 1 when its pass failed.
  */
 function wakeExitCode(watch: boolean, engineMoved: boolean, passes: readonly boolean[]): number {

@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { buildInstanceSnapshots } from '../../../fan-out-identity';
-import { limitFailureProvider, readNodeRecordEvent } from '../../../node-record-reader';
+import { limitFailure, readNodeRecordEvent } from '../../../node-record-reader';
 import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
 import { ParentStatusReadError } from '../../../parent-status-read';
 import { workflowRunStatusSchema } from '../../../schemas/workflow-run';
@@ -345,7 +345,7 @@ ${
       );
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
       expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-      expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
+      expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
       if (scenario === 'parallel sibling') {
         expect(runUsageWrites(store).at(-1)).toMatchObject({
           total_cost_usd: 0.04,
@@ -418,7 +418,7 @@ ${
     ).toEqual(['node_started']);
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-    expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
+    expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
     expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
   });
 
@@ -862,11 +862,7 @@ ${
         .filter(event => event.event_type === 'node_failed')
         .map(event => ({ step_name: event.step_name ?? null, data: event.data ?? {} }));
       expect(
-        limitFailureProvider(
-          new Map([['compose-quota-run', failedRecords]]),
-          'compose-quota-run',
-          'fan'
-        )
+        limitFailure(new Map([['compose-quota-run', failedRecords]]), 'compose-quota-run', 'fan')
       ).toBeUndefined();
     }
   );
@@ -1310,7 +1306,7 @@ ${
     ).toBe(false);
   });
 
-  it('rejects a gate inside the composed body before any instance spends', async () => {
+  it('rejects a durable wait inside the composed body before any instance spends', async () => {
     await writeBlock(
       [
         'name: compose-blk',
@@ -1319,9 +1315,9 @@ ${
         'nodes:',
         '  - id: work',
         "    bash: 'echo hi'",
-        '  - id: review-gate',
-        '    approval:',
-        '      message: hold on',
+        '  - id: review-wait',
+        '    wait:',
+        '      attention: hold on',
         '    depends_on: [work]',
       ].join('\n')
     );
@@ -1355,7 +1351,7 @@ ${
       e => e.event_type === 'node_failed' && e.step_name === 'fan'
     );
     expect(failed).toBeDefined();
-    expect(String(failed?.data.error)).toContain('approval gate');
+    expect(String(failed?.data.error)).toContain("'review-wait' (durable wait)");
     // Nothing was scheduled: no snapshot, no instances.
     expect(eventsOf(mockDeps.store).some(e => e.event_type === 'fan_out_instances')).toBe(false);
     expect(eventsOf(mockDeps.store).some(e => e.step_name.startsWith(composeScope()))).toBe(false);
@@ -1604,7 +1600,7 @@ ${
     expect(leafOutputs).toEqual(['leaf-x', 'leaf-x']);
   });
 
-  it('rejects an approval gate in a nested composed fan-out target before scheduling', async () => {
+  it('rejects an attention wait in a nested composed fan-out target before scheduling', async () => {
     await writeBlock(
       [
         'name: compose-blk',
@@ -1630,8 +1626,8 @@ ${
         'mutates_checkout: false',
         'nodes:',
         '  - id: nested-review',
-        '    approval:',
-        '      message: Review this item?',
+        '    wait:',
+        '      attention: Review this item?',
       ].join('\n'),
       'gated-leaf'
     );

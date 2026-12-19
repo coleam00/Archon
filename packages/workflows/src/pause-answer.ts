@@ -1,49 +1,41 @@
 /**
  * How a run's pause is answered: the one owner of the answer text every surface prints
- * for a gate or an attention wait (run detail, notices, the attention list, the chat
+ * for an attention wait (run detail, notices, the attention list, the chat
  * prompt, the item tracker, chat plugins). Every pause is answered by its ref,
  * `<runId>:<occurrence>` of the run that holds it (a sub-run's or fan-out child's own id),
- * with exactly the choices the pause accepts. A surface adds headings and markup; it never
- * builds an answer command or a choice list itself.
+ * with exactly the choices the pause accepts, and its full question and every choice are
+ * listed by `workflow attention <runId>` of that run. A surface adds headings and markup; it
+ * never builds an answer command, a choice list or that pointer itself.
  */
+import { oneLine } from './one-line';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
 import type { RunAttentionQueueItem } from './attention-queue';
-import { legacyOccurrenceStep } from './schemas/pause-occurrence';
 import { describeAttentionRecommendation, type RunAttention } from './schemas/run-attention';
 import { OTHER_ATTENTION_OPTION, type AttentionOption } from './schemas/wait-node';
 
-type GateAttention = Extract<RunAttention, { kind: 'awaiting_response' }>;
-type WaitAttention = Extract<RunAttention, { kind: 'attention' }>;
-
 /**
- * A pause that takes an answer: a gate with the decisions it accepts, or an attention wait
- * with its form and options. A `RunAttention` of either kind is one.
+ * A pause that takes an answer: an attention wait with its form and options. A
+ * `RunAttention` of kind `attention` is one.
  */
-export type AnswerablePause =
-  | Pick<GateAttention, 'kind' | 'runId' | 'occurrence' | 'ref' | 'decisions'>
-  | Pick<
-      WaitAttention,
-      'kind' | 'runId' | 'occurrence' | 'ref' | 'form' | 'options' | 'other' | 'recommendation'
-    >;
+export type AnswerablePause = Pick<
+  Extract<RunAttention, { kind: 'attention' }>,
+  'kind' | 'runId' | 'occurrence' | 'ref' | 'form' | 'options' | 'other' | 'recommendation'
+>;
 
 /** The pause a paused run's queue item holds, for a surface that reads the queue. */
 export function queueItemPause(
-  item: Extract<RunAttentionQueueItem, { kind: 'attention' | 'awaiting_response' }>
+  item: Extract<RunAttentionQueueItem, { kind: 'ask' }>
 ): AnswerablePause {
-  const { ref } = item;
-  const { id: runId, occurrence } = item.run;
-  return item.kind === 'awaiting_response'
-    ? { kind: item.kind, runId, occurrence, ref, decisions: item.decisions }
-    : {
-        kind: item.kind,
-        runId,
-        occurrence,
-        ref,
-        form: item.form,
-        options: item.options,
-        ...(item.other === true ? { other: true } : {}),
-        ...(item.recommendation !== undefined ? { recommendation: item.recommendation } : {}),
-      };
+  return {
+    kind: 'attention',
+    runId: item.run.id,
+    occurrence: item.run.occurrence,
+    ref: item.ref,
+    form: item.form,
+    options: item.options,
+    ...(item.other === true ? { other: true } : {}),
+    ...(item.recommendation !== undefined ? { recommendation: item.recommendation } : {}),
+  };
 }
 
 /** One way to answer a pause: what it is, what choosing it does, and its command. */
@@ -55,7 +47,6 @@ export interface PauseAnswerChoice {
 }
 
 /** Text on one line, so one choice stays one line. */
-const oneLine = (text: string): string => text.split(/\s+/u).join(' ').trim();
 
 const optionName = (option: { id: string; label?: string }): string =>
   option.label === undefined ? option.id : `${option.label} (${option.id})`;
@@ -67,22 +58,13 @@ const withDoes = (choice: PauseAnswerChoice, does: string | undefined): PauseAns
   does === undefined ? choice : { ...choice, does };
 
 /**
- * Every way to answer `pause`, unspelled. A gate takes one of its accepted decisions. A
- * wait takes what its form accepts: text for a message, one option for approval and
- * select, one or more for multi_select (one command per option, each naming it first); the
- * reserved `other` option needs text, and an approval or select wait's recommendation can
- * be accepted as it is. A wait paused before answers existed (a legacy
- * occurrence) takes no answer; it resumes.
+ * Every way to answer `pause`, unspelled: what its form accepts. Text for a message, one
+ * option for approval and select, one or more for multi_select (one command per option,
+ * each naming it first); the reserved `other` option needs text, and an approval or select
+ * wait's recommendation can be accepted as it is.
  */
 export function pauseAnswerChoices(pause: AnswerablePause): PauseAnswerChoice[] {
   const answer = (rest: string): string => `answer --ref ${pause.ref} ${rest}`;
-  if (pause.kind === 'awaiting_response')
-    return pause.decisions.map(decision => ({
-      label: optionName(decision),
-      command: answer(`--choose ${decision.id} [--text <text>]`),
-    }));
-  if (legacyOccurrenceStep(pause.occurrence) !== undefined)
-    return [{ label: 'When it is done, resume', command: `resume ${pause.runId}` }];
   const recommended: PauseAnswerChoice[] =
     pause.recommendation === undefined
       ? []
@@ -126,6 +108,26 @@ export function pauseAnswerCommands(
     ...choice,
     command: spellWorkflowCommand(surface, choice.command),
   }));
+}
+
+/**
+ * How to answer a pause from one surface: the answer command by its ref, the command that
+ * lists the full question and every choice, and each choice with its whole command. A
+ * surface that cannot show every choice shows `command` and `see` and summarises the rest.
+ */
+export interface PauseAnswer {
+  command: string;
+  see: string;
+  choices: PauseAnswerChoice[];
+}
+
+/** How to answer `pause`, every command spelled for `surface`. */
+export function pauseAnswer(surface: WorkflowCommandSurface, pause: AnswerablePause): PauseAnswer {
+  return {
+    command: spellWorkflowCommand(surface, `answer --ref ${pause.ref}`),
+    see: spellWorkflowCommand(surface, `attention ${pause.runId}`),
+    choices: pauseAnswerCommands(surface, pause),
+  };
 }
 
 /**

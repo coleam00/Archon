@@ -27,7 +27,7 @@ import { SSETransport } from '../adapters/web/transport';
 import { MessagePersistence } from '../adapters/web/persistence';
 import { WorkflowEventBridge } from '../adapters/web/workflow-bridge';
 import { AttentionRouter } from './attention-router';
-import { loadVapidKeys, WebPushDestination } from './web-push';
+import { loadVapidKeys, subscribeWebPush, WebPushDestination } from './web-push';
 
 let root: string;
 let savedHome: string | undefined;
@@ -83,6 +83,17 @@ afterEach(async () => {
   else process.env.DATABASE_URL = savedDatabase;
   await removeTempTree(root);
 });
+/** A paused run's metadata at an attention wait at node 'review'. */
+const reviewWait = (pauseId: string, message: string) => ({
+  wait: {
+    kind: 'attention',
+    owner: 'node',
+    nodeId: 'review',
+    waitingSince: '2026-10-13T01:00:00.000Z',
+    message,
+    pauseId,
+  },
+});
 async function pause(pauseId = 'first', metadata?: Record<string, unknown>): Promise<string> {
   const run = await createWorkflowRun({
     workflow_name: 'nightly',
@@ -91,12 +102,7 @@ async function pause(pauseId = 'first', metadata?: Record<string, unknown>): Pro
   });
   await getDatabase().query(
     "UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $1 WHERE id = $2",
-    [
-      JSON.stringify(
-        metadata ?? { approval: { nodeId: 'review', pauseId, message: 'private gate' } }
-      ),
-      run.id,
-    ]
+    [JSON.stringify(metadata ?? reviewWait(pauseId, 'private question')), run.id]
   );
   return run.id;
 }
@@ -154,7 +160,7 @@ test('activation is quiet; new occurrences and terminal follow-ups survive repea
   const sender = mock<typeof webPush.sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
   const stale = await pause();
-  await destination.subscribe(userId, subscription('one'));
+  await subscribeWebPush(destination, userId, subscription('one'));
   const router = new AttentionRouter([destination], new Set());
   await router.scan();
   expect(sender).not.toHaveBeenCalled();
@@ -164,13 +170,10 @@ test('activation is quiet; new occurrences and terminal follow-ups survive repea
     baseline: true,
   });
   const current = await pause('first', {
-    approval: {
-      nodeId: 'review',
-      pauseId: 'first',
-      message: 'private declared decision',
-      type: 'approval',
-      decisionsAuthored: true,
-      decisions: [
+    wait: {
+      ...reviewWait('first', 'private declared decision').wait,
+      form: 'select',
+      options: [
         { id: 'ship', label: 'Ship' },
         { id: 'rework', label: 'Rework' },
       ],
@@ -187,17 +190,10 @@ test('activation is quiet; new occurrences and terminal follow-ups survive repea
   expect(JSON.parse(String(sender.mock.calls[0]?.[1]))).toEqual({
     runId: current,
     workflowName: 'nightly',
-    kind: 'gate',
+    kind: 'attention',
   });
   await getDatabase().query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
-    JSON.stringify({
-      approval: {
-        nodeId: 'review',
-        pauseId: 'second',
-        message: 'private second gate',
-        type: 'interactive_loop',
-      },
-    }),
+    JSON.stringify(reviewWait('second', 'private second question')),
     current,
   ]);
   await router.scan();
@@ -236,8 +232,8 @@ test('empty activation survives restart and failure retries all browsers without
     return sent;
   });
   const destination = new WebPushDestination(new Set(), sender);
-  await destination.subscribe(userId, subscription('one'));
-  await destination.subscribe(userId, subscription('two'));
+  await subscribeWebPush(destination, userId, subscription('one'));
+  await subscribeWebPush(destination, userId, subscription('two'));
   const runId = await pause();
   const output = spyOn(process.stdout, 'write').mockImplementation(() => true);
   let lines: string[];
@@ -269,8 +265,8 @@ test.each([404, 410])(
       return sent;
     });
     const destination = new WebPushDestination(new Set(), sender);
-    await destination.subscribe(userId, subscription('expired'));
-    await destination.subscribe(userId, subscription('live'));
+    await subscribeWebPush(destination, userId, subscription('expired'));
+    await subscribeWebPush(destination, userId, subscription('live'));
     const runId = await pause('action', {
       wait: {
         kind: 'attention',
@@ -278,6 +274,7 @@ test.each([404, 410])(
         nodeId: 'hold',
         waitingSince: '2026-10-13T01:00:00.000Z',
         message: 'private action',
+        pauseId: 'action',
       },
     });
     await new AttentionRouter([destination], new Set()).scan();
@@ -291,7 +288,7 @@ test.each([404, 410])(
     expect((await listWebPushSubscriptions()).map(row => row.endpoint)).toEqual([
       subscription('live').endpoint,
     ]);
-    expect((await listAttentionNotices([runId]))[0]?.data.key).toBe('hold:legacy:hold');
+    expect((await listAttentionNotices([runId]))[0]?.data.key).toBe('hold:action');
   }
 );
 
@@ -299,7 +296,7 @@ test('a failed ledger write retries after sending, and no subscribers write no r
   const sender = mock<typeof webPush.sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
   const router = new AttentionRouter([destination], new Set());
-  await destination.subscribe(userId, subscription('one'));
+  await subscribeWebPush(destination, userId, subscription('one'));
   const runId = await pause();
   const db = getDatabase();
   const query = db.query.bind(db);
@@ -330,7 +327,7 @@ test('inline plugin conversations and their originless children are excluded; we
   const sender = mock<typeof webPush.sendNotification>(async () => sent);
   const inline = new Set(['fixture-chat']);
   const destination = new WebPushDestination(inline, sender);
-  await destination.subscribe(userId, subscription('one'));
+  await subscribeWebPush(destination, userId, subscription('one'));
   const parent = await pause();
   const child = await pause();
   const web = await pause();
@@ -366,7 +363,7 @@ test('an inline conversation is pushed once when its pause notice was not delive
   const sender = mock<typeof webPush.sendNotification>(async () => sent);
   const inline = new Set(['fixture-chat']);
   const destination = new WebPushDestination(inline, sender);
-  await destination.subscribe(userId, subscription('one'));
+  await subscribeWebPush(destination, userId, subscription('one'));
   const router = new AttentionRouter([destination], inline);
   const undelivered = await pause('now');
   const delivered = await pause('now');
@@ -464,7 +461,7 @@ test('if every subscription expired, no delivery is recorded', async () => {
     throw new webPush.WebPushError('gone', 410, {}, '', sub.endpoint);
   });
   const destination = new WebPushDestination(new Set(), sender);
-  await destination.subscribe(userId, subscription('expired'));
+  await subscribeWebPush(destination, userId, subscription('expired'));
   const runId = await pause();
   const router = new AttentionRouter([destination], new Set());
   await router.scan();
@@ -516,7 +513,7 @@ test('unreadable origins remain diagnostics during activation and valid notice d
   const valid = await pause('baseline');
   const sender = mock<typeof webPush.sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
-  await destination.subscribe(userId, subscription('mixed'));
+  await subscribeWebPush(destination, userId, subscription('mixed'));
   expect(await listAttentionNotices([bad])).toEqual([]);
   expect(await listAttentionNotices([valid])).toHaveLength(1);
   const fresh = await pause('fresh');
@@ -531,7 +528,7 @@ test('one stall is pushed once across scans, a restart and overlapping calls; a 
   const sender = mock<typeof webPush.sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
   const open = await stall();
-  await destination.subscribe(userId, subscription('one'));
+  await subscribeWebPush(destination, userId, subscription('one'));
   const scan = () => new AttentionRouter([destination], new Set()).scan();
   await scan();
   // Raised before the first browser subscribed.
@@ -575,7 +572,7 @@ test('one stall is pushed once across scans, a restart and overlapping calls; a 
 test('a run pushed for a pause and a stall still gets its finish notice', async () => {
   const sender = mock<typeof webPush.sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
-  await destination.subscribe(userId, subscription('one'));
+  await subscribeWebPush(destination, userId, subscription('one'));
   const router = new AttentionRouter([destination], new Set());
   const runId = await pause();
   await router.scan();
@@ -586,7 +583,7 @@ test('a run pushed for a pause and a stall still gets its finish notice', async 
   await router.scan();
   await router.scan();
   expect(payloads(sender)).toMatchObject([
-    { kind: 'gate' },
+    { kind: 'attention' },
     { kind: 'stalled' },
     { kind: 'terminal' },
   ]);
@@ -600,7 +597,7 @@ test('a stall whose process is gone, or that cleared before its turn to be sent,
     return sent;
   });
   const destination = new WebPushDestination(new Set(), sender);
-  await destination.subscribe(userId, subscription('one'));
+  await subscribeWebPush(destination, userId, subscription('one'));
   const gone = await stall();
   await owners.pop()?.close();
   const router = new AttentionRouter([destination], new Set());
@@ -617,7 +614,7 @@ test('a stall whose process is gone, or that cleared before its turn to be sent,
 test('a stall stays one when the first of its overdue calls finishes between two scans', async () => {
   const sender = mock<typeof webPush.sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
-  await destination.subscribe(userId, subscription('one'));
+  await subscribeWebPush(destination, userId, subscription('one'));
   const runId = await stall([openCall(), laterCall]);
   await new AttentionRouter([destination], new Set()).scan();
   // One notice went out, so one of the two calls' rows says so.
@@ -637,7 +634,7 @@ test('a stall whose first call finished before its turn to be sent is sent with 
     return sent;
   });
   const destination = new WebPushDestination(new Set(), sender);
-  await destination.subscribe(userId, subscription('one'));
+  await subscribeWebPush(destination, userId, subscription('one'));
   runs.push(await stall([openCall(), laterCall]), await stall([openCall(), laterCall]));
   await new AttentionRouter([destination], new Set()).scan();
   expect(payloads(sender)).toMatchObject([
@@ -649,7 +646,7 @@ test('a stall whose first call finished before its turn to be sent is sent with 
 test('a stall is sent once when nobody can tell whether its owner is gone', async () => {
   const sender = mock<typeof webPush.sendNotification>(async () => sent);
   const destination = new WebPushDestination(new Set(), sender);
-  await destination.subscribe(userId, subscription('one'));
+  await subscribeWebPush(destination, userId, subscription('one'));
   const runId = await pause();
   const owner = { ...currentExecutionOwner(), host: 'another-host' };
   await setCalls(runId, [openCall()], { [EXECUTION_OWNER_METADATA_KEY]: owner });
@@ -663,7 +660,7 @@ test('a run from a chat thread is not pushed for its pause, which the thread sho
   const sender = mock<typeof webPush.sendNotification>(async () => sent);
   const inline = new Set(['fixture-chat']);
   const destination = new WebPushDestination(inline, sender);
-  await destination.subscribe(userId, subscription('one'));
+  await subscribeWebPush(destination, userId, subscription('one'));
   const runId = await pause();
   const conversation = crypto.randomUUID();
   const db = getDatabase();

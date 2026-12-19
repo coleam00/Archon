@@ -174,7 +174,7 @@ export function readCompletedOutcome(
  *   end on the item, even when the run leaves an ask or a wait. A start the ending causes
  *   does not keep the end from being written: a start of an observing workflow (a check
  *   after a merge) leaves it holding, and a step started on the item opens it, as a run
- *   after `archon workflow end` does.
+ *   after `archon item end` does.
  * - `moves`: the ending left an ask or a wait.
  * - `stops`: anything else, a run that completed with no outcome included, whatever the
  *   outcome is called. The completing write records the stop. A stage the ending starts on

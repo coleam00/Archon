@@ -1,6 +1,4 @@
 import { displayedRunOutcome, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
-import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { parseRunUsage } from '@archon/workflows/schemas/run-usage';
 import type { ChatRunEvent } from '@archon/chat-contract';
 import {
@@ -84,24 +82,6 @@ export function projectRunEvent(event: WorkflowEmitterEvent): ProjectedRunEvent 
         nodeId: event.nodeId,
         nodeName: event.nodeName,
         state: 'skipped',
-      };
-    case 'approval_pending':
-      // Only a gate pauses through `approval_pending`; one this build cannot read carries no
-      // decisions, no ref and no answer lines. A parent blocked on sub-runs pauses on a `children`
-      // wait and emits none.
-      return {
-        type: 'approval_pending',
-        runId,
-        nodeId: event.nodeId,
-        message: event.message,
-        decisions: event.gate?.decisions ?? [],
-        pauseId: event.pauseId,
-        ...(event.gate !== undefined
-          ? {
-              ref: event.gate.ref,
-              answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, event.gate),
-            }
-          : {}),
       };
     case 'workflow_completed':
       return { type: 'terminal', runId, status: 'completed' };

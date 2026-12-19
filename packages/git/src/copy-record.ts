@@ -11,7 +11,7 @@
  * (one created before the record existed, the main checkout) keeps the strict rule.
  *
  * Only merged cleanup lets untouched copies go, after its verdict has ruled out an open
- * PR; every other remover keeps `hasUncommittedChangesStrict`. Nothing here touches the
+ * PR; every other remover keeps `readRemovalWork`. Nothing here touches the
  * checkout: the provider's removal passes Git one `--force` and Git does the rest.
  */
 
@@ -21,7 +21,7 @@ import { lstat, readFile, stat, writeFile } from 'fs/promises';
 import { join, relative, sep } from 'path';
 import { isMissingPathError } from '@archon/paths/missing-path';
 
-import { readIndexHiding, readRemovalStatus } from './branch';
+import { readIndexHiding, readRemovalStatus, type RemovalWork } from './branch';
 import { execFileAsync } from './exec';
 import type { RepoPath, WorktreePath } from './types';
 import { getGitCheckoutIdentity } from './worktree';
@@ -35,10 +35,10 @@ interface CopiedFile {
 }
 
 /**
- * What a checkout holds that removal would discard: nothing, only untouched recorded
- * copies, or work.
+ * What a checkout holds that removal would discard: `RemovalWork`, or only untouched
+ * recorded copies.
  */
-export type UncommittedWork = 'none' | 'untouched-copies' | 'work';
+export type UncommittedWork = RemovalWork | 'untouched-copies';
 
 /**
  * Record the just-copied `destinations` that Git reports as untracked. A path is recorded
@@ -88,21 +88,21 @@ export async function recordUntrackedCopies(
 }
 
 /**
- * `hasUncommittedChangesStrict`'s read, with untouched recorded copies set apart. An
- * empty status is work only when a flagged file the status cannot see is present, as in
- * the strict read. Copies are set apart only when the index hides nothing at all:
- * removing them takes one `--force`, which would also pass Git's refusal of a checkout
- * with a submodule, so a checkout with one keeps counting its copies as work.
+ * `readRemovalWork`'s read, with untouched recorded copies set apart. A present flagged
+ * file wins over everything, as in the strict read. Copies are set apart only when the
+ * index hides nothing at all: removing them takes one `--force`, which would also pass
+ * Git's refusal of a checkout with a submodule, so a checkout with one keeps counting its
+ * copies as status work.
  */
 export async function readUncommittedWork(
   workingPath: RepoPath | WorktreePath
 ): Promise<UncommittedWork> {
   const status = await readRemovalStatus(workingPath);
-  if (status.length === 0)
-    return (await readIndexHiding(workingPath)).flaggedFile ? 'work' : 'none';
-  if (!(await untouchedCopies(workingPath, status))) return 'work';
   const hiding = await readIndexHiding(workingPath);
-  return hiding.submodule || hiding.flaggedFile ? 'work' : 'untouched-copies';
+  if (hiding.flaggedFile) return 'flagged_file';
+  if (status.length === 0) return 'none';
+  if (hiding.submodule || !(await untouchedCopies(workingPath, status))) return 'status';
+  return 'untouched-copies';
 }
 
 /**

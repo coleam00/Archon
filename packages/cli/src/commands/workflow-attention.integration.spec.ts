@@ -6,7 +6,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { DEFAULT_TEST_TIMEOUT_MS, trackTempRoots } from '@archon/paths/test-utils';
 import {
   getProjectStoragePaths,
   resolveProjectStorageKey,
@@ -36,6 +36,8 @@ import { workflowNoticeCommand } from './workflow-notice';
 import { emitWorkflowNotice, WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import * as workflowCommands from './workflow';
 import { operatorOperationCommand } from './operator-operations';
+import { unknownProjectMessage } from '@archon/core/services/project-reference';
+import { commandHostOf } from '../utils/command-host';
 
 const track = trackTempRoots();
 const scopeSpy = spyOn(chatScope, 'readChatProjectScope');
@@ -168,7 +170,7 @@ test('the queue scopes by project the way archon state names it, across a rename
     const output: unknown[] = [];
     expect(
       await stateCommand(
-        host,
+        commandHostOf(host),
         'get',
         ['probe/doc'],
         { cwd },
@@ -202,11 +204,28 @@ test('the queue scopes by project the way archon state names it, across a rename
     codebaseId: null,
     name: scratchKey.slice(scratchKey.lastIndexOf('/') + 1),
   });
+  // Its key names no codebase, so `--project` refuses it as it refuses a typo; the run is
+  // reached from its directory, above, and with `--all`, below.
   expect(
-    (await list(registeredDir, { project: await stateKey(scratchDir) })).map(
-      item => heldRunOf(item)?.id
+    await captured(() =>
+      workflowAttentionCommand(host, registeredDir, undefined, {
+        json: true,
+        labels: [],
+        project: scratchKey,
+      })
     )
-  ).toEqual([unregistered]);
+  ).toEqual({
+    code: 2,
+    json: {
+      ok: false,
+      action: 'attention',
+      error: unknownProjectMessage(scratchKey, { byKey: true }),
+      refusal: {
+        code: 'unknown_project',
+        message: unknownProjectMessage(scratchKey, { byKey: true }),
+      },
+    },
+  });
 
   expect(
     (await list(registeredDir, { all: true })).map(item => heldRunOf(item)?.id).sort()
@@ -289,7 +308,7 @@ test('the queue scopes by project the way archon state names it, across a rename
   );
   expect(conflicting).toMatchObject({ code: 1, json: { ok: false } });
 
-  // A short run id resolves from a project subdirectory, as it does for `approve`.
+  // A short run id resolves from a project subdirectory, as it does for `resume`.
   const subdir = join(registeredDir, 'src');
   mkdirSync(subdir);
   const prefix = current.slice(0, 8);
@@ -299,41 +318,97 @@ test('the queue scopes by project the way archon state names it, across a rename
   expect(byPrefix).toMatchObject({ code: 0, json: { ok: true, runId: current } });
 });
 
-/** The JSON lines a long-running command writes until `stopWhen` holds, then SIGTERM. */
-async function streamed(
+// Inside the per-test budget with room to spare: a slow stream fails here with what it saw, and
+// its command is stopped before afterEach removes the store tree under it.
+const STREAM_DEADLINE_MS = DEFAULT_TEST_TIMEOUT_MS - 5_000;
+
+/**
+ * Runs a long-running command with stdout fed to `stream.write`. Once the stream has started it
+ * runs `act`; once it is done it sends SIGTERM. Whether that succeeds, throws or misses the
+ * deadline, the command is stopped and awaited and stdout restored before this returns, so
+ * nothing the test started outlives it.
+ */
+async function driveStream(
   command: () => Promise<number>,
-  stopWhen: (lines: Record<string, unknown>[]) => boolean
-): Promise<{ code: number; lines: Record<string, unknown>[] }> {
-  const lines: Record<string, unknown>[] = [];
+  stream: {
+    write: (chunk: string) => void;
+    started: () => boolean;
+    done: () => boolean;
+    shown: () => string;
+  },
+  act?: () => Promise<unknown>
+): Promise<number> {
   const write = spyOn(process.stdout, 'write').mockImplementation(((
     chunk: string,
     done?: (error?: Error | null) => void
   ) => {
-    for (const text of String(chunk).split('\n')) {
+    stream.write(String(chunk));
+    done?.();
+    return true;
+  }) as typeof process.stdout.write);
+  let settled = false;
+  const outcome = command()
+    .then(
+      code => ({ code }),
+      (error: unknown) => ({ error })
+    )
+    .finally(() => {
+      settled = true;
+    });
+  const deadline = Date.now() + STREAM_DEADLINE_MS;
+  const until = async (holds: () => boolean): Promise<void> => {
+    while (!holds() && !settled) {
+      if (Date.now() > deadline) throw new Error(`stream never satisfied: ${stream.shown()}`);
+      await Bun.sleep(5);
+    }
+  };
+  let failure: { error: unknown } | undefined;
+  try {
+    if (act) {
+      await until(stream.started);
+      await act();
+    }
+    await until(stream.done);
+  } catch (error) {
+    failure = { error };
+  }
+  const signalled = !settled;
+  if (signalled) process.emit('SIGTERM');
+  const result = await outcome;
+  write.mockRestore();
+  if ('error' in result) throw result.error;
+  if (failure) throw failure.error;
+  // A watch runs until it is signalled; ending on its own means it stopped watching.
+  expect(signalled).toBe(true);
+  return result.code;
+}
+
+/** The JSON lines a long-running command writes until `stopWhen` holds. */
+async function streamed(
+  command: () => Promise<number>,
+  stopWhen: (lines: Record<string, unknown>[]) => boolean,
+  act?: () => Promise<unknown>
+): Promise<{ code: number; lines: Record<string, unknown>[] }> {
+  const lines: Record<string, unknown>[] = [];
+  const write = (chunk: string): void => {
+    for (const text of chunk.split('\n')) {
       if (text === '') continue;
       const line = JSON.parse(text) as Record<string, unknown>;
       // The test logger shares stdout; stream lines are the ones with a type.
       if (typeof line.type === 'string') lines.push(line);
     }
-    done?.();
-    return true;
-  }) as typeof process.stdout.write);
-  try {
-    let finished = false;
-    const running = command().then(code => {
-      finished = true;
-      return code;
-    });
-    for (let waited = 0; !stopWhen(lines); waited += 5) {
-      if (waited > 5000) throw new Error(`stream never satisfied: ${JSON.stringify(lines)}`);
-      await Bun.sleep(5);
-    }
-    expect(finished).toBe(false);
-    process.emit('SIGTERM');
-    return { code: await running, lines };
-  } finally {
-    write.mockRestore();
-  }
+  };
+  const code = await driveStream(
+    command,
+    {
+      write,
+      started: () => lines.length > 0,
+      done: () => stopWhen(lines),
+      shown: () => JSON.stringify(lines),
+    },
+    act
+  );
+  return { code, lines };
 }
 
 test('watch writes only open items in the label filter and failed runs', async () => {
@@ -377,7 +452,6 @@ test('watch writes only open items in the label filter and failed runs', async (
   const completing = await running();
   const failing = await running();
 
-  let acted = false;
   const { code, lines } = await streamed(
     () =>
       workflowAttentionCommand(host, dir, undefined, {
@@ -385,15 +459,11 @@ test('watch writes only open items in the label filter and failed runs', async (
         labels: ['merge=pr'],
         watch: true,
       }),
-    seen => {
-      // The snapshot is out, so the stream follows the feed: end one run well, one badly.
-      if (!acted && seen.length > 0) {
-        acted = true;
-        void store
-          .completeWorkflowRun(completing, { duration_ms: 1 })
-          .then(() => store.failWorkflowRun(failing, 'boom'));
-      }
-      return seen.some(line => line.type === 'terminal');
+    seen => seen.some(line => line.type === 'terminal'),
+    // The snapshot is out, so the stream follows the feed: end one run well, one badly.
+    async () => {
+      await store.completeWorkflowRun(completing, { duration_ms: 1 });
+      await store.failWorkflowRun(failing, 'boom');
     }
   );
   expect(code).toBe(0);
@@ -455,7 +525,7 @@ test('--recommended answers as the declared answerer, and the notices watch says
   ): Promise<number> =>
     operatorOperationCommand(
       host,
-      'answer',
+      'attentionAnswer',
       {
         ref: occurrence === null ? id : `${id}:${occurrence}`,
         recommended: true,
@@ -522,7 +592,6 @@ test('--recommended answers as the declared answerer, and the notices watch says
   // The stream shares stdout with the command, so the answer under watch skips the CLI.
   const asked = await paused(true);
   const completing = await running();
-  let acted = false;
   const { code, lines } = await streamed(
     () =>
       workflowAttentionCommand(host, dir, undefined, {
@@ -531,19 +600,15 @@ test('--recommended answers as the declared answerer, and the notices watch says
         watch: true,
         notices: true,
       }),
-    seen => {
-      if (!acted && seen.length > 0) {
-        acted = true;
-        void host.operations
-          .answerWorkflow(
-            asked,
-            { choose: ['hold'] },
-            { kind: 'operator', declared: 'triage-agent' },
-            { via: 'cli' }
-          )
-          .then(() => store.completeWorkflowRun(completing, { duration_ms: 1 }));
-      }
-      return seen.some(line => line.type === 'terminal');
+    seen => seen.some(line => line.type === 'terminal'),
+    async () => {
+      await host.operations.answerWorkflow(
+        asked,
+        { choose: ['hold'] },
+        { kind: 'operator', declared: 'triage-agent' },
+        { via: 'cli' }
+      );
+      await store.completeWorkflowRun(completing, { duration_ms: 1 });
     }
   );
   expect(code).toBe(0);
@@ -644,9 +709,29 @@ test('watch streams the queue by project, refuses a run id or a stray cursor, an
   const own = await watch();
   expect(own.code).toBe(0);
   expect(runsOf(own.lines)).toEqual([[alpha, alphaProject]]);
+  // An unregistered directory's key names no codebase: `--project` refuses it, and `--all`
+  // reaches its run.
   expect(
-    (await watch({ project: betaKey })).lines.filter(line => line.type === 'attention')
-  ).toMatchObject([{ project: betaProject, item: { run: { id: beta } } }]);
+    await captured(() =>
+      workflowAttentionCommand(host, alphaDir, undefined, {
+        json: true,
+        labels: [],
+        watch: true,
+        project: betaKey,
+      })
+    )
+  ).toEqual({
+    code: 2,
+    json: {
+      ok: false,
+      action: 'attention',
+      error: unknownProjectMessage(betaKey, { byKey: true }),
+      refusal: {
+        code: 'unknown_project',
+        message: unknownProjectMessage(betaKey, { byKey: true }),
+      },
+    },
+  });
   expect(runsOf((await watch({ all: true })).lines)).toEqual(
     expect.arrayContaining([
       [alpha, alphaProject],
@@ -678,35 +763,21 @@ test('watch streams the queue by project, refuses a run id or a stray cursor, an
   ).toEqual({ code: 4, json: { type: 'error', error: 'cursor_invalid', needs: 'look' } });
 });
 
+/** The text a long-running command writes until `stopWhen` holds. */
 async function streamedText(
   command: () => Promise<number>,
   stopWhen: (text: string) => boolean
 ): Promise<{ code: number; text: string }> {
   let text = '';
-  const write = spyOn(process.stdout, 'write').mockImplementation(((
-    chunk: string,
-    done?: (error?: Error | null) => void
-  ) => {
-    text += String(chunk);
-    done?.();
-    return true;
-  }) as typeof process.stdout.write);
-  try {
-    let finished = false;
-    const running = command().then(code => {
-      finished = true;
-      return code;
-    });
-    for (let waited = 0; !stopWhen(text); waited += 5) {
-      if (waited > 5000) throw new Error(`stream never satisfied: ${text}`);
-      await Bun.sleep(5);
-    }
-    expect(finished).toBe(false);
-    process.emit('SIGTERM');
-    return { code: await running, text };
-  } finally {
-    write.mockRestore();
-  }
+  const code = await driveStream(command, {
+    write: chunk => {
+      text += chunk;
+    },
+    started: () => text !== '',
+    done: () => stopWhen(text),
+    shown: () => text,
+  });
+  return { code, text };
 }
 
 test.each([true, false])(
@@ -1108,10 +1179,10 @@ test('a notice is recorded only from a node of a running run, reaches the notice
     text = 'Merged pull request 7',
     labels = ['kind=merged']
   ): Promise<{ code: number; json: unknown }> =>
-    captured(() => workflowNoticeCommand(host, text, labels, true, env));
-  const watch = (level: { notices?: boolean }, emit: () => Promise<unknown>, done: string) => {
-    let acted = false;
-    return streamed(
+    captured(() => workflowNoticeCommand(commandHostOf(host), text, labels, true, env));
+  // The open ask is the snapshot: once it is written the watch follows the feed and `emit` runs.
+  const watch = (level: { notices?: boolean }, emit: () => Promise<unknown>, done: string) =>
+    streamed(
       () =>
         workflowAttentionCommand(host, dir, undefined, {
           json: true,
@@ -1119,16 +1190,9 @@ test('a notice is recorded only from a node of a running run, reaches the notice
           watch: true,
           ...level,
         }),
-      seen => {
-        // The open ask is the snapshot: once it is written the watch follows the feed.
-        if (!acted && seen.length > 0) {
-          acted = true;
-          void emit();
-        }
-        return seen.some(line => line.type === done);
-      }
+      seen => seen.some(line => line.type === done),
+      emit
     );
-  };
 
   const run = await running();
   const other = await running();
@@ -1333,7 +1397,8 @@ test('runs paused on one provider limit list as one entry until they resume, bes
   expect(text).toContain('claude usage or rate limit, holding 2 runs');
   expect(text).toContain(`implement: tries again by itself at ${firstAt}`);
   expect(text).toContain(`review: tries again by itself at ${secondAt}`);
-  for (const id of [first, second, other]) expect(text).toContain(`archon workflow resume ${id}`);
+  for (const id of [first, second, other])
+    expect(text).toContain(`archon workflow resume --run ${id}`);
   expect(text).toContain('codex usage or rate limit, holding 1 run');
 
   const stalled = await store.createWorkflowRun({ workflow_name: 'deliver', user_message: '' });
@@ -1353,7 +1418,7 @@ test('runs paused on one provider limit list as one entry until they resume, bes
   ]);
   const withStall = await withRunLiveOwner(stalled.id, {}, listed);
   expect(withStall).toContain('3 item(s) need attention');
-  expect(withStall).toContain(`archon workflow end-turn ${stalled.id}`);
+  expect(withStall).toContain(`archon workflow end-turn --run ${stalled.id}`);
 
   // A resumed run leaves its limit's entry. No process owns it in this fixture, so it is
   // listed again as running with its owner gone, which is a separate item.

@@ -81,18 +81,25 @@ async function runCli(
   return { exitCode, stdout, stderr };
 }
 
-async function launchDetached(fixture: Fixture, workflow: string): Promise<string> {
-  const { exitCode, stdout, stderr } = await runCli(fixture, [
-    'workflow',
-    'run',
-    workflow,
-    'completed outcome',
-    '--folder',
-    '--detach',
-    '--json',
+/** A folder project holding the fixture's workflows, registered as `outcome`. */
+async function register(fixture: Fixture): Promise<void> {
+  const added = await runCli(fixture, [
+    ...['project', 'add', '--path', fixture.projectRoot, '--folder', '--name', 'outcome'],
   ]);
-  if (exitCode !== 0) throw new Error(`Detached launcher failed: ${stderr || stdout}`);
-  return (JSON.parse(stdout.trim()) as { runId: string }).runId;
+  if (added.exitCode !== 0) throw new Error(`project add failed: ${added.stderr || added.stdout}`);
+}
+
+/** Start `workflow` without following it; its executor is a detached process. */
+async function launchDetached(fixture: Fixture, workflow: string): Promise<string> {
+  await register(fixture);
+  const { exitCode, stdout, stderr } = await runCli(fixture, [
+    ...['workflow', 'run', '--workflow', workflow, '--project', 'outcome'],
+    ...['--message', 'completed outcome', '--no-follow', '--json'],
+  ]);
+  if (exitCode !== 0) throw new Error(`Start failed: ${stderr || stdout}`);
+  const { runId } = JSON.parse(stdout.trim()) as { runId: string | null };
+  if (runId === null) throw new Error(`Start admitted no run: ${stdout}`);
+  return runId;
 }
 
 interface StoredRun {

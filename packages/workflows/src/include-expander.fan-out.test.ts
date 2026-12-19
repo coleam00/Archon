@@ -112,34 +112,8 @@ describe('expandWorkflowIncludes — composed fan-out deferral (#2512)', () => {
   });
 
   test.each([
-    ['approval gate', { id: 'pause', approval: { message: 'Continue?' } }],
     ['durable wait', { id: 'pause', wait: { duration_ms: 3_600_000 } }],
-    [
-      'interactive loop',
-      {
-        id: 'pause',
-        loop: {
-          prompt: 'iterate',
-          until_bash: 'false',
-          max_iterations: 2,
-          interactive: true,
-          gate_message: 'Continue?',
-        },
-      },
-    ],
-    [
-      'interactive loop group',
-      {
-        id: 'pause',
-        loop_group: {
-          nodes: [{ id: 'work', bash: 'echo work' }],
-          until_bash: 'exit 1',
-          max_iterations: 2,
-          interactive: true,
-          gate_message: 'Continue?',
-        },
-      },
-    ],
+    ['attention wait', { id: 'pause', wait: { attention: 'Continue?' } }],
   ])('rejects a %s in the composed closure at load time', (_label, pausingNode) => {
     const block = wf('pausing-block', [pausingNode]);
     const parent = wf('parent', [

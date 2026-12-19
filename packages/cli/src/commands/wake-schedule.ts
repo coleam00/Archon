@@ -29,6 +29,7 @@ import {
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { parseIntervalSeconds } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
+import { describeScheduleHealth } from './schedule-command';
 import {
   inspectInstalledSchedule,
   installNativeSchedule,
@@ -302,30 +303,62 @@ export function wakeJobPassesOn(
   return job.lastWakePass;
 }
 
+type InstalledWakeJob = Extract<WakeJob, { installed: true }>;
+
+/**
+ * The CLI arguments that install the wake job again with `job`'s own interval, and no flag
+ * when that interval is unreadable, so the installing code's default applies.
+ */
+export function wakeJobInstallArgs(job: { intervalSeconds: number | null }): string[] {
+  return [
+    'workflow',
+    'wake',
+    'schedule',
+    'install',
+    ...(job.intervalSeconds === null ? [] : ['--interval', String(job.intervalSeconds)]),
+  ];
+}
+
+/**
+ * The CLI arguments that repair or move the installed `job`: remove, then install with the
+ * job's own interval. Install refuses a definition that differs from the installed one, which
+ * an older job's executable can, so the repair is always remove, then install.
+ */
+export function wakeJobRepair(job: { intervalSeconds: number | null }): string[][] {
+  return [['workflow', 'wake', 'schedule', 'remove'], wakeJobInstallArgs(job)];
+}
+
+/** `steps` shown inline, as `archon <args>, then archon <args>`. */
+export function showArchonCommands(steps: string[][]): string {
+  return steps.map(args => `archon ${args.join(' ')}`).join(', then ');
+}
+
+/**
+ * Why the scheduler cannot run the installed wake job (its recorded executable is gone, or the
+ * scheduler has not loaded it), with its repair rendered by `show`, which also renders the
+ * space or break that follows the colon; undefined when it can.
+ * `wake schedule status` and `archon update` show the same repair, each as its own commands.
+ */
+export function describeWakeJobHealth(
+  job: InstalledWakeJob,
+  show: (steps: string[][]) => string
+): string | undefined {
+  return describeScheduleHealth(
+    'wake watcher job',
+    job,
+    `Remove it, then install it again:${show(wakeJobRepair(job))}`
+  );
+}
+
 async function status(config: NativeScheduleConfig): Promise<Outcome> {
   const read = await readWakeJob(config);
   const installation = installationOf(cliProgramArguments());
   const passesHere = wakeJobPassesOn(read, installation, engineFingerprint()) ?? null;
   const job = read.installed ? { ...read, passesHere } : read;
   if (!job.installed) return { result: { installed: false }, text: NOT_INSTALLED };
-  const { path, registered, intervalSeconds, executable, executableMissing } = job;
-  const reinstall =
-    intervalSeconds === null
-      ? WAKE_SCHEDULE_INSTALL_COMMAND
-      : `${WAKE_SCHEDULE_INSTALL_COMMAND} --interval ${String(intervalSeconds)}`;
-  // Install refuses a definition that differs from the installed one, which an older
-  // job's executable can, so the repair is always remove, then install.
-  const repair = `Remove it, then install it again: ${config.removeCommand}, then ${reinstall}`;
-  if (executableMissing)
-    return {
-      result: job,
-      text: `The wake watcher job runs ${executable}, which no longer exists, so the scheduler cannot start it: ${path}. ${repair}`,
-    };
-  if (!registered)
-    return {
-      result: job,
-      text: `The wake watcher job is installed, but the scheduler has not loaded it: ${path}. ${repair}`,
-    };
+  const unhealthy = describeWakeJobHealth(job, steps => ` ${showArchonCommands(steps)}`);
+  if (unhealthy !== undefined) return { result: job, text: unhealthy };
+  const { path, intervalSeconds } = job;
   const last =
     job.lastPassUnreadable !== undefined
       ? ` Its last-pass record ${wakeLastPassPath(config)} could not be read: ${job.lastPassUnreadable}`

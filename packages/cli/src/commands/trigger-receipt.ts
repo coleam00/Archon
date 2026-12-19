@@ -6,10 +6,11 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-host';
 import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
 import type { HeldStart, StartBindingInspection } from '@archon/workflows/resource-start-store';
-import { retryLine } from '@archon/workflows/attention-text';
+import { refusedBindingRetryable } from '@archon/workflows/schemas/binding-refusal';
+import { retryLine } from '@archon/workflows/trigger-commands';
+import { recoverPreparationCommand } from '@archon/workflows/trigger-commands';
 import { describeHolds, type Hold } from '@archon/workflows/schemas/hold';
-import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
-import { drainFailureReasons } from '../utils/install-hosts';
+import { drainFailureReasons } from '@archon/core/operations/queued-start-drain';
 import { writeJsonLine } from '../utils/stdout';
 
 /** The holds that keep the receipt's waiting starts, each once. */
@@ -73,7 +74,7 @@ export async function awaitOthersPreparation(
     if (Date.now() >= deadline) {
       for (const binding of preparing)
         process.stderr.write(
-          `Another process (preparation owner ${binding.ownerId}) is still preparing binding ${binding.bindingId} of receipt ${receiptId}. If that process has stopped, run archon trigger recover-preparation ${receiptId} ${binding.bindingId} --owner ${binding.ownerId} --yes, then drain the host.\n`
+          `Another process (preparation owner ${binding.ownerId}) is still preparing binding ${binding.bindingId} of receipt ${receiptId}. If that process has stopped, run ${recoverPreparationCommand({ receipt: receiptId, binding: binding.bindingId, owner: String(binding.ownerId) })}, then drain the host.\n`
         );
       return;
     }
@@ -81,16 +82,13 @@ export async function awaitOthersPreparation(
   }
 }
 
-/** The retry offer of each binding of the receipt refused with its start recorded. */
+/** The retry offer of each binding of the receipt that a retry accepts (`refusedBindingRetryable`). */
 function retryOffers(receiptId: string, bindings: readonly StartBindingInspection[]): string[] {
   return bindings
-    .filter(
-      binding =>
-        binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refusal)
-    )
+    .filter(refusedBindingRetryable)
     .map(
       binding =>
-        `Binding ${binding.bindingId} was refused: ${retryLine(receiptId, binding.bindingId)}.`
+        `Binding ${binding.bindingId} was refused: ${retryLine(receiptId, binding.bindingId, binding.refusal)}.`
     );
 }
 

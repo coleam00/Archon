@@ -1,4 +1,4 @@
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
@@ -9,6 +9,7 @@ import {
 } from '@archon/workflows/terminal-record';
 import { runThroughput, type RunThroughput } from '@archon/workflows/throughput';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
+import { readRunLimit } from '@archon/workflows/node-record-reader';
 import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
 import { buildNodeSummaries, listRunEvents } from './workflow-node-summaries';
 import { writeJsonLine } from '../utils/stdout';
@@ -33,7 +34,7 @@ import {
  * `runId` may be the short id printed by `workflow runs` (see resolveRunIdArg).
  */
 export async function workflowGetCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   json?: boolean,
   verbose?: boolean,
@@ -104,7 +105,8 @@ export async function workflowGetCommand(
     );
   }
 
-  const detail = { transcriptPath, terminalRecord, leaveBehind, events, verbose, usage };
+  const limit = await readRunLimit(host.deps.store, run);
+  const detail = { transcriptPath, terminalRecord, leaveBehind, events, verbose, usage, limit };
   printRunDetail(run, { ...detail, requestedBy: origin, throughput: throughputReport });
   return 0;
 }
@@ -172,7 +174,7 @@ function loopRoundsField(run: WorkflowRun, events: WorkflowEventRow[]) {
 }
 
 async function readGetHistory(
-  host: WorkflowHost,
+  host: CliReaders,
   run: WorkflowRun,
   json: boolean | undefined,
   rawEvents: boolean | undefined,

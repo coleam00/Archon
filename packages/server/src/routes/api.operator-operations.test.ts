@@ -6,8 +6,10 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { echoOperations } from '@archon/core/operations/operation.test-fixture';
 import { operatorOperations, type OperatorDeps } from '@archon/core/operations/operator-operations';
+import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { httpSurface, operationApp } from '../test-support/operation-surface';
+import { operatorRoutes } from '../services/operator-routes';
 import { registerApiRoutes } from './api';
 import { validationErrorHook } from './openapi-defaults';
 
@@ -18,15 +20,15 @@ describe('an operation the server has no code for', () => {
       echo_refused: 409,
       input_invalid: 400,
     });
-    expect(await surface.call('echo', { value: 'x' })).toEqual({
+    expect(await surface.call('testEcho', { value: 'x' })).toEqual({
       ok: true,
       result: { value: 'x' },
     });
-    expect(await surface.call('echo', { value: 'no' })).toEqual({
+    expect(await surface.call('testEcho', { value: 'no' })).toEqual({
       ok: false,
       refusal: { code: 'echo_refused', message: "The echo refuses 'no'." },
     });
-    expect(await surface.call('echo', { value: '' })).toMatchObject({
+    expect(await surface.call('testEcho', { value: '' })).toMatchObject({
       ok: false,
       refusal: { code: 'input_invalid' },
     });
@@ -53,23 +55,25 @@ describe('an operation the server has no code for', () => {
     });
     const route = document.paths?.['/api/test/echo']?.post;
     expect(route?.summary).toBe('Echo a value');
-    expect(Object.keys(route?.responses ?? {}).sort()).toEqual(['200', '400', '409', '500']);
+    expect(Object.keys(route?.responses ?? {}).sort()).toEqual(['200', '400', '409', '415', '500']);
     expect(route?.responses['409']).toEqual({
       description: 'The echo refused this value',
       content: {
-        'application/json': { schema: { $ref: '#/components/schemas/EchoRefusalError' } },
+        'application/json': { schema: { $ref: '#/components/schemas/TestRefusalError' } },
       },
     });
-    expect(document.components?.schemas).toHaveProperty('EchoRefusal');
+    expect(document.components?.schemas).toHaveProperty('TestRefusal');
   });
 });
 
 test('an attention read whose store fails answers 500 with its own message', async () => {
-  const run = spyOn(operatorOperations.get, 'run').mockRejectedValue(new Error('store down'));
+  const run = spyOn(operatorOperations.attentionGet, 'run').mockRejectedValue(
+    new Error('store down')
+  );
   try {
     // `run` is stubbed, so nothing reads the deps.
     const app = operationApp(operatorOperations, {} as OperatorDeps);
-    const response = await app.request('/api/attention/item?ref=ask:a1');
+    const response = await app.request('/api/attention/get?ref=ask:a1');
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: 'Failed to get the attention item' });
   } finally {
@@ -77,28 +81,61 @@ test('an attention read whose store fails answers 500 with its own message', asy
   }
 });
 
-test('the API serves the capacity operations over the drain the server gives it', async () => {
-  const refusal = { code: 'not_permitted', message: 'Not here.' } as const;
+test('the API serves the operations over the deps the server gives it', async () => {
+  const refusal = { code: 'config_refused', message: 'Not here.' } as const;
   const set = spyOn(operatorOperations.capacitySet, 'run').mockImplementation(async () => ({
     ok: false,
     refusal,
   }));
   try {
-    const drainQueuedStarts = async () => ({ hostIds: ['server-host'], failures: [] });
+    // `run` is stubbed, so nothing reads them; registration reads nothing either.
+    const operatorDeps = {} as OperatorDeps;
     const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-    // `run` is stubbed, so nothing reads the store or the config; registration reads neither.
     registerApiRoutes(app, {} as never, {} as never, undefined, undefined, {}, undefined, {
-      drainQueuedStarts,
+      operator: operatorRoutes(operatorDeps),
     });
     const response = await app.request('/api/capacity/set', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ resource: 'checks', limit: 2 }),
     });
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(409);
     expect(set.mock.calls[0]?.[1]).toEqual({ resource: 'checks', limit: 2 });
-    expect(set.mock.calls[0]?.[0].drainQueuedStarts).toBe(drainQueuedStarts);
+    expect(set.mock.calls[0]?.[0]).toBe(operatorDeps);
   } finally {
     set.mockRestore();
+  }
+});
+
+test('a run starts through runStart at /api/run/start; the old run route is gone', async () => {
+  const started: RunStarted = {
+    receiptId: 'r1',
+    workflowName: 'build',
+    status: 'admitted',
+    runId: 'run-1',
+    start: { receiptId: 'r1', outcome: 'matched', bindings: [] },
+  };
+  const start = spyOn(operatorOperations.runStart, 'run').mockImplementation(async () => ({
+    ok: true,
+    result: started,
+  }));
+  try {
+    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
+    registerApiRoutes(app, {} as never, {} as never, undefined, undefined, {}, undefined, {
+      operator: operatorRoutes({} as OperatorDeps),
+    });
+    const post = (path: string, body: object) =>
+      app.request(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const response = await post('/api/run/start', { workflow: 'build', project: 'p' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(started);
+    expect((await post('/api/workflows/build/run', { message: 'go' })).status).toBe(404);
+    expect(start).toHaveBeenCalledTimes(1);
+  } finally {
+    start.mockRestore();
   }
 });

@@ -48,7 +48,6 @@ function worker(windows: WindowClient[] = [], scope = 'https://archon.example/')
 test('the service worker names the workflow and attention kind and collapses duplicates by run id', async () => {
   const sw = worker();
   const bodies: Record<components['schemas']['WebPushPayload']['kind'], string> = {
-    gate: 'Waiting for your decision',
     attention: 'Needs attention',
     terminal: 'Run finished',
     stalled: 'No progress at inspect: shell, web_search still open',
@@ -68,10 +67,8 @@ test('the service worker names the workflow and attention kind and collapses dup
     'nightly',
     'nightly',
     'nightly',
-    'nightly',
   ]);
   expect(sw.showNotification.mock.calls.map(call => call[1])).toEqual([
-    { body: 'Waiting for your decision', tag: 'run-1', data: { runId: 'run-1' } },
     { body: 'Needs attention', tag: 'run-1', data: { runId: 'run-1' } },
     { body: 'Run finished', tag: 'run-1', data: { runId: 'run-1' } },
     { body: bodies.stalled, tag: 'run-1', data: { runId: 'run-1' } },

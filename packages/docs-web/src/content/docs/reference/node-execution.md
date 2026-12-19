@@ -45,7 +45,7 @@ Newly emitted incomplete counts are recorded, not dropped: the node's `execution
 
 Historical records are not rewritten when read. On resume, a counted event with malformed required `tokens.input` or `tokens.output` makes the run total unknown even if that event still has a `tokens` object and no explicit `incomplete` spend marker. Aggregate restatements excluded from accounting do not make the total unknown. Child-run metadata re-entry also treats missing or malformed required counters as unknown when either counter is present. A present `total_tokens_unknown` marker other than `false`, including `null` or a string, keeps child tokens unknown even when both counters are numeric. The containing run records `total_tokens_unknown: true` and null token counters; cost and lifecycle are preserved.
 
-A plain loop records `spend.costUsd.partial: true` on its reported cost when any attempt or result omitted cost or reported a negative or non-finite value. The numeric `cost_usd` remains a floor; reported zero remains a known value. An interactive loop resumed from its gate continues the cost the paused iterations spent. When that carried-in cost is not known complete (a gate paused by a build before execution metadata, or one whose recorded cost was unavailable or partial), the loop's row records `spend.costUsd.partial: true` once later iterations report cost, and its `cost_usd` is a floor. Containing loop groups retain that partial marker, including through nested groups. A group with unpriced work and no numeric floor records unavailable cost rather than known zero. Bare approval of a legacy gate without execution metadata records `data.cost_partial: true` alongside its `cost_usd` floor; it does not invent execution identity. When a saved gate has execution metadata, that execution owns the carried cost, its completeness, and the carried tokens; legacy gates use `signaledCostUsd` as an unproved floor. A configuration failure before the next provider call reports the carried floor, but a continuation of the same invocation replaces that restatement in accounting rather than charging it again.
+A plain loop records `spend.costUsd.partial: true` on its reported cost when any attempt or result omitted cost or reported a negative or non-finite value. The numeric `cost_usd` remains a floor; reported zero remains a known value. Containing loop groups retain that partial marker, including through nested groups. A group with unpriced work and no numeric floor records unavailable cost rather than known zero. A configuration failure before the next provider call reports the carried floor, but a continuation of the same invocation replaces that restatement in accounting rather than charging it again.
 
 A run that spent nothing on AI, such as a bash-only workflow, carries no `cost_usd` rather than `0`. Governance nodes do not yet have complete terminal transcript-row coverage, so read usage from the rows that exist rather than treating an absent row as zero spend.
 
@@ -283,6 +283,13 @@ Presence is relative to the containing object: a required child of an optional p
 | --- | --- | --- | --- |
 | `binding` | `object` | required | — |
 | `binding.provider` | `string` | optional | — |
+| `binding.credential` | `object` | optional | `binding.credential.source = "archon"` |
+| `binding.credential.vendor` | `string` | required | `binding.credential.source = "archon"` |
+| `binding.credential.source` | `"archon"` | required | `binding.credential.source = "archon"` |
+| `binding.credential.name` | `string` | required | `binding.credential.source = "archon"` |
+| `binding.credential` | `object` | optional | `binding.credential.source = "native"` |
+| `binding.credential.vendor` | `string` | required | `binding.credential.source = "native"` |
+| `binding.credential.source` | `"native"` | required | `binding.credential.source = "native"` |
 | `binding.model` | `object` | optional | — |
 | `binding.model.requested` | `string` | optional | — |
 | `binding.model.resolved` | `object` | required | `binding.model.resolved.source = "provider"` |
@@ -377,6 +384,13 @@ Presence is relative to the containing object: a required child of an optional p
 | `lifecycle.providerFailure.resetAt` | `string` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.providerFailure.evidence` | `string` | required | `lifecycle.status = "failed"` |
 | `lifecycle.failureProvider` | `string` | optional | `lifecycle.status = "failed"` |
+| `lifecycle.failureCredential` | `object` | optional | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential.vendor` | `string` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential.source` | `"archon"` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential.name` | `string` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential` | `object` | optional | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "native"` |
+| `lifecycle.failureCredential.vendor` | `string` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "native"` |
+| `lifecycle.failureCredential.source` | `"native"` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "native"` |
 | `lifecycle.exitCode` | `number` | optional | `lifecycle.status = "failed"` |
 | `lifecycle` | `object` | required | `lifecycle.status = "skipped"` |
 | `lifecycle.status` | `"skipped"` | required | `lifecycle.status = "skipped"` |
@@ -707,6 +721,13 @@ Presence is relative to the containing object: a required child of an optional p
 | --- | --- | --- | --- |
 | `binding` | `object` | required | — |
 | `binding.provider` | `string` | optional | — |
+| `binding.credential` | `object` | optional | `binding.credential.source = "archon"` |
+| `binding.credential.vendor` | `string` | required | `binding.credential.source = "archon"` |
+| `binding.credential.source` | `"archon"` | required | `binding.credential.source = "archon"` |
+| `binding.credential.name` | `string` | required | `binding.credential.source = "archon"` |
+| `binding.credential` | `object` | optional | `binding.credential.source = "native"` |
+| `binding.credential.vendor` | `string` | required | `binding.credential.source = "native"` |
+| `binding.credential.source` | `"native"` | required | `binding.credential.source = "native"` |
 | `binding.model` | `object` | optional | — |
 | `binding.model.requested` | `string` | optional | — |
 | `binding.model.resolved` | `object` | required | `binding.model.resolved.source = "provider"` |
@@ -801,6 +822,13 @@ Presence is relative to the containing object: a required child of an optional p
 | `lifecycle.providerFailure.resetAt` | `string` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.providerFailure.evidence` | `string` | required | `lifecycle.status = "failed"` |
 | `lifecycle.failureProvider` | `string` | optional | `lifecycle.status = "failed"` |
+| `lifecycle.failureCredential` | `object` | optional | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential.vendor` | `string` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential.source` | `"archon"` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential.name` | `string` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "archon"` |
+| `lifecycle.failureCredential` | `object` | optional | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "native"` |
+| `lifecycle.failureCredential.vendor` | `string` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "native"` |
+| `lifecycle.failureCredential.source` | `"native"` | required | `lifecycle.status = "failed"; lifecycle.failureCredential.source = "native"` |
 | `lifecycle.exitCode` | `number` | optional | `lifecycle.status = "failed"` |
 | `lifecycle` | `object` | required | `lifecycle.status = "skipped"` |
 | `lifecycle.status` | `"skipped"` | required | `lifecycle.status = "skipped"` |
@@ -1133,6 +1161,13 @@ Presence is relative to the containing object: a required child of an optional p
 | `attempt.checkoutStart.reason` | `"git_failed" \| "unsupported_backend" \| "probe_failed"` | required | `attempt.checkoutStart.kind = "unavailable"` |
 | `binding` | `object` | optional | — |
 | `binding.provider` | `string` | optional | — |
+| `binding.credential` | `object` | optional | `binding.credential.source = "archon"` |
+| `binding.credential.vendor` | `string` | required | `binding.credential.source = "archon"` |
+| `binding.credential.source` | `"archon"` | required | `binding.credential.source = "archon"` |
+| `binding.credential.name` | `string` | required | `binding.credential.source = "archon"` |
+| `binding.credential` | `object` | optional | `binding.credential.source = "native"` |
+| `binding.credential.vendor` | `string` | required | `binding.credential.source = "native"` |
+| `binding.credential.source` | `"native"` | required | `binding.credential.source = "native"` |
 | `binding.model` | `object` | optional | — |
 | `binding.model.requested` | `string` | optional | — |
 | `binding.model.resolved` | `object` | required | `binding.model.resolved.source = "provider"` |
@@ -1279,6 +1314,13 @@ Presence is relative to the containing object: a required child of an optional p
 | `provider_failure.resetAt` | `string` | optional | — |
 | `provider_failure.evidence` | `string` | required | — |
 | `failure_provider` | `string` | optional | — |
+| `failure_credential` | `object` | optional | `failure_credential.source = "archon"` |
+| `failure_credential.vendor` | `string` | required | `failure_credential.source = "archon"` |
+| `failure_credential.source` | `"archon"` | required | `failure_credential.source = "archon"` |
+| `failure_credential.name` | `string` | required | `failure_credential.source = "archon"` |
+| `failure_credential` | `object` | optional | `failure_credential.source = "native"` |
+| `failure_credential.vendor` | `string` | required | `failure_credential.source = "native"` |
+| `failure_credential.source` | `"native"` | required | `failure_credential.source = "native"` |
 | `reason` | `"prior_success" \| "when_condition" \| "when_condition_parse_error" \| "trigger_rule" \| "timeout"` | optional | `reason alternative 1` |
 | `reason` | `"stale_dependency"` | optional | `reason alternative 2` |
 | `cause` | `object` | optional | `cause.kind = "condition"` |

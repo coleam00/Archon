@@ -3,62 +3,7 @@ import { makeTestWorkflow } from './test-utils';
 import { formatDryRunTrace, type DryRunStubValue } from './dry-run';
 import { dryRunWorkflow, createDryRunStubScaffold } from './dry-run-test-utils';
 
-describe('dry-run gates and waits', () => {
-  test('auto-approves or pauses approval gates', async () => {
-    const workflow = makeTestWorkflow({
-      name: 'approval',
-      nodes: [
-        { id: 'before', prompt: 'before' },
-        { id: 'gate', approval: { message: 'Review $before.output' }, depends_on: ['before'] },
-        { id: 'after', prompt: 'after', depends_on: ['gate'] },
-      ],
-    });
-    const automatic = await dryRunWorkflow({
-      workflow,
-      stubs: { before: 'result', after: 'done' },
-    });
-    expect(automatic.trace.find(entry => entry.nodeId === 'gate')).toMatchObject({
-      state: 'completed',
-      reason: 'auto-approved',
-    });
-
-    const paused = await dryRunWorkflow({
-      workflow,
-      stubs: { before: 'result', after: 'unused' },
-      pauseAtGates: true,
-    });
-    expect(paused.outcome).toBe('paused');
-    expect(paused.trace.at(-1)).toMatchObject({ nodeId: 'gate', state: 'paused' });
-    expect(paused.unusedStubs).toEqual(['after']);
-  });
-
-  test('a gate inside a loop_group body pauses the whole run', async () => {
-    const workflow = makeTestWorkflow({
-      name: 'gate-in-loop-group',
-      nodes: [
-        {
-          id: 'group',
-          loop_group: {
-            until_bash: 'exit 0',
-            max_iterations: 2,
-            nodes: [
-              { id: 'work', prompt: 'p' },
-              { id: 'gate', approval: { message: 'ok?' }, depends_on: ['work'] },
-            ],
-          },
-        },
-      ],
-    });
-
-    const result = await dryRunWorkflow({
-      workflow,
-      stubs: { work: 'done' },
-      pauseAtGates: true,
-    });
-
-    expect(result.outcome).toBe('paused');
-  });
-
+describe('dry-run waits', () => {
   test('reports a durable wait as a pause without AI resolution', async () => {
     const workflow = makeTestWorkflow({
       name: 'wait',
@@ -311,7 +256,7 @@ describe('dry-run gates and waits', () => {
     });
   });
 
-  test('gate messages, cancel reasons and wait messages keep $ARGUMENTS literal, as a real run renders them', async () => {
+  test('cancel reasons and wait messages keep $ARGUMENTS literal, as a real run renders them', async () => {
     const preview = async (node: Record<string, unknown>): Promise<string | undefined> => {
       const result = await dryRunWorkflow({
         workflow: makeTestWorkflow({
@@ -319,14 +264,10 @@ describe('dry-run gates and waits', () => {
           nodes: [{ id: 'step', ...node } as never],
         }),
         userMessage: 'secret user text',
-        pauseAtGates: true,
       });
       return result.trace.find(entry => entry.nodeId === 'step')?.resolvedText;
     };
 
-    expect(await preview({ approval: { message: 'Approve $ARGUMENTS?' } })).toBe(
-      'Approve $ARGUMENTS?'
-    );
     expect(await preview({ cancel: 'Stopped for $ARGUMENTS' })).toBe('Stopped for $ARGUMENTS');
     expect(await preview({ wait: { attention: 'Look at $ARGUMENTS' } })).toBe('Look at $ARGUMENTS');
   });
@@ -486,176 +427,54 @@ describe('dry-run gates and waits', () => {
   });
 });
 
-for (const { name, suspension, nesting, topology } of [
-  {
-    name: 'gate',
-    nesting: 'direct',
-    topology: 'sole sink',
-    suspension: { approval: { message: 'Please decide' } },
-  },
-  {
-    name: 'wait',
-    nesting: 'direct',
-    topology: 'sole sink',
-    suspension: { wait: { attention: 'Please decide' } },
-  },
-  ...(
-    [
-      ['gate', { approval: { message: 'Please decide' } }],
-      [
-        'interactive group',
+// The wait is the body's sole terminal sink, the one place a loop body may pause.
+const suspension = { wait: { attention: 'Please decide' } } as const;
+for (const failed of [true, false]) {
+  test(`loop-group wait ${failed ? 'yields to a body failure' : 'pauses after a clean body'}`, async () => {
+    const workflow = makeTestWorkflow({
+      name: 'failure-before-suspension',
+      nodes: [
         {
+          id: 'group',
           loop_group: {
-            max_iterations: 1,
             until_bash: 'exit 1',
-            interactive: true,
-            gate_message: 'Please decide',
-            nodes: [{ id: 'task', bash: 'echo done' }],
+            max_iterations: 2,
+            nodes: [
+              { id: 'work', prompt: 'Work' },
+              {
+                id: 'cleanup',
+                bash: 'echo cleanup',
+                depends_on: ['work'],
+                trigger_rule: 'all_done',
+              },
+              {
+                id: 'pause',
+                ...suspension,
+                depends_on: ['cleanup'],
+                trigger_rule: 'all_done',
+              },
+            ],
           },
         },
       ],
-      [
-        'interactive loop',
-        {
-          loop: {
-            max_iterations: 1,
-            until_bash: 'exit 1',
-            interactive: true,
-            gate_message: 'Please decide',
-            prompt: 'Work',
-          },
-        },
-      ],
-    ] as const
-  ).flatMap(
-    ([name, sink]) =>
-      [
-        {
-          name,
-          nesting: 'nested',
-          topology: 'sole sink',
-          suspension: {
-            loop_group: {
-              max_iterations: 1,
-              until_bash: 'exit 1',
-              nodes: [{ id: 'check', ...sink }],
-            },
-          },
-        },
-        ...(['sole sink', 'before exec', 'beside exec'] as const).map(
-          topology =>
-            ({
-              name,
-              nesting: 'recursive',
-              topology,
-              suspension: {
-                loop_group: {
-                  max_iterations: 1,
-                  until_bash: 'exit 1',
-                  nodes: [
-                    {
-                      id: 'nested',
-                      loop_group: {
-                        max_iterations: 1,
-                        until_bash: 'exit 1',
-                        nodes: [{ id: 'check', ...sink }],
-                      },
-                    },
-                    ...(topology === 'sole sink'
-                      ? []
-                      : [
-                          {
-                            id: 'finish',
-                            bash: 'echo done',
-                            depends_on: topology === 'before exec' ? ['nested'] : [],
-                          },
-                        ]),
-                  ],
-                },
-              },
-            }) as const
-        ),
-      ] as const
-  ),
-] as const) {
-  const label =
-    nesting === 'direct'
-      ? name
-      : `${nesting} ${name}${nesting === 'recursive' ? ` ${topology}` : ''}`;
-  for (const outerTopology of [
-    'sole sink',
-    ...(nesting !== 'direct' && topology === 'sole sink' ? ['before exec', 'beside exec'] : []),
-  ]) {
-    for (const failed of nesting !== 'direct' ? [true] : [true, false]) {
-      test(`loop-group ${label} outer ${outerTopology} ${failed ? 'yields to a body failure' : 'pauses after a clean body'}`, async () => {
-        const workflow = makeTestWorkflow({
-          name: 'failure-before-suspension',
-          nodes: [
-            {
-              id: 'group',
-              loop_group: {
-                until_bash: 'exit 1',
-                max_iterations: 2,
-                nodes: [
-                  { id: 'work', prompt: 'Work' },
-                  {
-                    id: 'cleanup',
-                    bash: 'echo cleanup',
-                    depends_on: ['work'],
-                    trigger_rule: 'all_done',
-                  },
-                  {
-                    id: 'pause',
-                    ...suspension,
-                    depends_on: ['cleanup'],
-                    trigger_rule: 'all_done',
-                  },
-                  ...(outerTopology === 'sole sink'
-                    ? []
-                    : [
-                        {
-                          id: 'outer-finish',
-                          bash: 'echo done',
-                          depends_on: outerTopology === 'before exec' ? ['pause'] : ['cleanup'],
-                          trigger_rule: 'all_done',
-                        },
-                      ]),
-                ],
-              },
-            },
-          ],
-        });
-        const result = await dryRunWorkflow({
-          workflow,
-          userMessage: '',
-          cwd: process.cwd(),
-          stubs: {
-            ...(failed ? {} : { work: 'done' }),
-            cleanup: 'cleaned',
-            task: 'done',
-            finish: 'done',
-            'outer-finish': 'done',
-          },
-          pauseAtGates: true,
-        });
-        expect(result.outcome).toBe(failed ? 'failed' : 'paused');
-        if (failed) {
-          expect(
-            result.trace.filter(entry => entry.state === 'failed').map(entry => entry.nodeId)
-          ).toEqual(['work', 'group']);
-          expect(result.trace.some(entry => entry.state === 'paused')).toBe(false);
-          if (topology === 'beside exec')
-            expect(result.trace.find(entry => entry.nodeId === 'finish')?.state).toBe('stubbed');
-          if (topology === 'before exec')
-            expect(result.trace.find(entry => entry.nodeId === 'finish')?.state).toBe('skipped');
-          if (outerTopology !== 'sole sink')
-            expect(result.trace.find(entry => entry.nodeId === 'outer-finish')?.state).toBe(
-              'stubbed'
-            );
-        } else {
-          expect(result.trace.map(entry => entry.nodeId)).toEqual(['work', 'cleanup', 'pause']);
-        }
-      });
+    });
+    const result = await dryRunWorkflow({
+      workflow,
+      userMessage: '',
+      cwd: process.cwd(),
+      stubs: {
+        ...(failed ? {} : { work: 'done' }),
+        cleanup: 'cleaned',
+      },
+    });
+    expect(result.outcome).toBe(failed ? 'failed' : 'paused');
+    if (failed) {
+      expect(
+        result.trace.filter(entry => entry.state === 'failed').map(entry => entry.nodeId)
+      ).toEqual(['work', 'group']);
+      expect(result.trace.some(entry => entry.state === 'paused')).toBe(false);
+    } else {
+      expect(result.trace.map(entry => entry.nodeId)).toEqual(['work', 'cleanup', 'pause']);
     }
-  }
+  });
 }

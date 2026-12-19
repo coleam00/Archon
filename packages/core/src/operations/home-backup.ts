@@ -1,7 +1,8 @@
 /**
  * Back up the install, and list the backups in a directory: two operator operations, each the
  * implementation of its declaration in `./operator-declarations`. Restoring one is the third,
- * in `./home-restore`, which shares this family's refusals and manifest reader.
+ * in `./home-restore`, which shares this family's refusals and manifest reader; compacting the
+ * store is the fourth, in `./home-compact`.
  *
  * A backup is one directory, `<to>/archon-backup-<stamp>/`, holding `archon.db` (a consistent
  * copy, checked with `quick_check`), `files/` (the operator-owned files of the home, as
@@ -35,33 +36,13 @@ import {
   type HomeFileSource,
 } from '@archon/paths/home-backup';
 import { z } from 'zod';
-import { loadOpenedStoreKind } from '../config/store-selection';
 import { getSqliteDbPath } from '../db/connection';
-import type { UserRole } from '../schemas/user';
+import type { HomeBackupDeps } from './home-backup-install';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { authorizeRunAction, type RunActor } from './run-authorization';
+import { notPermittedRefusalSchema } from './run-authorization';
 import { backupSqlite } from './sqlite-backup';
 import { readWakeLastPass, wakeLastPassPath } from '../workflows/wake-last-pass';
-
-/** What the backup operations read of the install they run in. */
-export interface HomeBackupDeps {
-  install: {
-    /** The engine version a backup records as having taken it. */
-    engineVersion: string;
-    storeKind(): Promise<ArchonStoreKind>;
-    getUserRole(userId: string): Promise<UserRole | undefined>;
-    now(): Date;
-  };
-}
-
-/** The install as the server and the CLI hand it to the backup operations. */
-export function homeBackupInstall(
-  engineVersion: string,
-  getUserRole: HomeBackupDeps['install']['getUserRole']
-): HomeBackupDeps['install'] {
-  return { engineVersion, storeKind: loadOpenedStoreKind, getUserRole, now: () => new Date() };
-}
 
 export const BACKUP_PREFIX = 'archon-backup-';
 export const DATABASE_FILE = 'archon.db';
@@ -80,14 +61,14 @@ export const absolutePath = z
 
 export const homeBackupRefusalSchema = z.discriminatedUnion('code', [
   /** Only the operator or an admin may: a backup copies the install's secrets. */
-  z.object({ code: z.literal('not_permitted'), message: z.string() }),
+  notPermittedRefusalSchema,
   /** The store is not one this operation can copy consistently; nothing was written. */
   z.object({
     code: z.literal('store_not_copyable'),
     message: z.string(),
     store: z.enum(['postgresql', 'files']),
   }),
-  /** The SQLite store has not been created yet, so there is nothing to back up. */
+  /** The SQLite store has not been created yet, so there is nothing to back up or compact. */
   z.object({ code: z.literal('store_absent'), message: z.string() }),
   /** The destination is inside the home, and the caller did not say so on purpose. */
   z.object({ code: z.literal('destination_inside_home'), message: z.string() }),
@@ -105,49 +86,62 @@ export const homeBackupRefusalSchema = z.discriminatedUnion('code', [
     message: z.string(),
     missing: z.array(z.string()),
   }),
-  /** Restore: a server runs for this home and holds its store. */
+  /** Restore and compact: a server runs for this home and holds its store. */
   z.object({
     code: z.literal('server_running'),
     message: z.string(),
     pid: z.number(),
     port: z.number(),
   }),
-  /** Restore: a waker may still open the store; `record` is what says so (`wakerAbsence`). */
+  /** Restore and compact: a waker may still open the store; `record` is what says so (`wakerAbsence`). */
   z.object({
     code: z.literal('waker_may_run'),
     message: z.string(),
     record: z.enum(['store', 'job', 'once', 'watch', 'unreadable']),
     path: z.string().optional(),
   }),
-  /** Restore: the install hold is set, and restore cannot tell whether its setter still runs. */
+  /** Restore and compact: the install hold is set, and the operation cannot tell whether its setter still runs. */
   z.object({
     code: z.literal('install_held'),
     message: z.string(),
     setBy: z.string(),
     setAt: z.string(),
   }),
-  /** Restore: runs go on in a process that holds the store: `live`, or `waiting` on a hold. */
+  /** Restore and compact: the store records runs as `live`, or `waiting` on a hold. */
   z.object({
     code: z.literal('runs_live'),
     message: z.string(),
     runs: z.array(z.object({ runId: z.string(), state: z.enum(['live', 'waiting']) })),
   }),
-  /** Restore: a connection, which no record names, has the store open. */
+  /** Restore and compact: a connection, which no record names, has the store open. */
   z.object({ code: z.literal('store_in_use'), message: z.string() }),
-  /** Restore: the current store exists but does not open read-only, so its runs cannot be read. */
+  /** Restore and compact: the current store exists but does not open read-only, so its runs cannot be read. */
   z.object({ code: z.literal('store_unreadable'), message: z.string(), reason: z.string() }),
+  /** Compact: the store is not a SQLite file, so there is nothing Archon compacts. */
+  z.object({
+    code: z.literal('store_not_compactable'),
+    message: z.string(),
+    store: z.enum(['postgresql', 'files']),
+  }),
+  /** Compact: the home's volume has less free space than the rewrite needs. */
+  z.object({
+    code: z.literal('disk_insufficient'),
+    message: z.string(),
+    freeBytes: z.number(),
+    neededBytes: z.number(),
+  }),
   inputInvalidRefusalSchema,
 ]);
-export type HomeBackupRefusal = z.infer<typeof homeBackupRefusalSchema>;
+export type BackupRefusal = z.infer<typeof homeBackupRefusalSchema>;
 
-export const homeBackupRefusals = refusalSet({
-  name: 'HomeBackupRefusal',
+export const backupRefusals = refusalSet({
+  name: 'BackupRefusal',
   schema: homeBackupRefusalSchema,
   kinds: {
     not_permitted: 'forbidden',
     store_not_copyable: 'conflict',
     store_absent: 'conflict',
-    copy_failed: 'conflict',
+    copy_failed: 'failed',
     destination_inside_home: 'invalid',
     destination_missing: 'unknown',
     backup_missing: 'unknown',
@@ -159,33 +153,24 @@ export const homeBackupRefusals = refusalSet({
     runs_live: 'conflict',
     store_in_use: 'conflict',
     store_unreadable: 'conflict',
+    store_not_compactable: 'conflict',
+    disk_insufficient: 'conflict',
     input_invalid: 'invalid',
   },
   described: {
-    forbidden: 'Only the operator or an admin may back up, list or restore the install',
+    forbidden: 'Only the operator or an admin may back up, list, restore or compact the install',
     conflict:
-      'The store cannot be copied consistently, does not exist yet, or its copy did not check; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store',
+      'The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store; for a compact, also: the store is not SQLite, or the disk has too little free space',
     invalid:
       'The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read',
     unknown: 'The directory to list, or the backup to restore, does not exist',
+    failed:
+      'The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home',
   },
 });
 
-export const { refuse } = homeBackupRefusals;
+export const { refuse } = backupRefusals;
 const operation = operationOver<HomeBackupDeps>();
-
-/** Whether `actor` may back up, list or restore: the operator, or an admin. */
-export async function permitted(deps: HomeBackupDeps, actor: RunActor): Promise<boolean> {
-  const role = actor.kind === 'user' ? await deps.install.getUserRole(actor.userId) : undefined;
-  return authorizeRunAction(actor, null, role);
-}
-
-export function notPermitted() {
-  return refuse({
-    code: 'not_permitted',
-    message: 'Only the operator or an admin may back up, list or restore the install.',
-  });
-}
 
 /**
  * One item a backup wrote under `files/`: a file with its size, or a directory. A backup holds
@@ -209,14 +194,14 @@ const storedFileSchema = z.looseObject({
   secret: z.boolean(),
   /** Where a file from outside the home came from. */
   originalPath: z.string().optional(),
-  /** Every item written for this entry: the inventory `listBackups` checks a backup against. */
+  /** Every item written for this entry: the inventory `backupList` checks a backup against. */
   items: z.array(payloadItemSchema),
 });
 
 const notHeldSchema = z.looseObject({ name: z.string(), path: z.string(), reason: z.string() });
 
 /**
- * What a backup holds, read by `listBackups` and by a restore. Loose throughout, so a later
+ * What a backup holds, read by `backupList` and by a restore. Loose throughout, so a later
  * version may add keys and this one still reads its backups.
  */
 export const homeBackupManifestSchema = z.looseObject({
@@ -249,8 +234,10 @@ const fileSummarySchema = z.object({ name: z.string(), secret: z.boolean(), byte
 
 export const backupHomeInputSchema = z.strictObject({
   to: absolutePath,
-  /** Allow a destination inside the home, which deleting the home would delete too. */
-  'inside-home': z.literal(true).optional(),
+  insideHome: z
+    .literal(true)
+    .optional()
+    .describe('Allow a destination inside the home, which deleting the home would delete too'),
 });
 type BackupHomeInput = z.infer<typeof backupHomeInputSchema>;
 
@@ -372,18 +359,18 @@ export function storeRefusal(store: ArchonStoreKind) {
 /** The refusal for a destination inside the home or inside an entry the backup copies. */
 function destinationRefusal(
   home: string,
-  input: Pick<BackupHomeInput, 'to' | 'inside-home'>,
+  input: Pick<BackupHomeInput, 'to' | 'insideHome'>,
   sources: readonly HomeFileSource[]
 ) {
   // Real paths, so a link into the home is inside it too.
   const to = archonHomeIdentity(input.to);
   if (
-    input['inside-home'] !== true &&
+    input.insideHome !== true &&
     isPathInside(archonHomeIdentity(home), to, { includeRoot: true })
   )
     return refuse({
       code: 'destination_inside_home',
-      message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass inside-home to mean it.`,
+      message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass insideHome to mean it.`,
     });
   // Even where the home is meant, a backup cannot go inside an entry it copies.
   const copiedInto = sources.find(source =>
@@ -392,7 +379,7 @@ function destinationRefusal(
   if (copiedInto !== undefined)
     return refuse({
       code: 'destination_inside_home',
-      message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with inside-home.`,
+      message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with insideHome.`,
     });
   return undefined;
 }
@@ -403,7 +390,7 @@ function destinationRefusal(
  */
 export function backupTargetRefusal(
   store: ArchonStoreKind,
-  input: Pick<BackupHomeInput, 'to' | 'inside-home'>
+  input: Pick<BackupHomeInput, 'to' | 'insideHome'>
 ) {
   const home = getArchonHome();
   return storeRefusal(store) ?? destinationRefusal(home, input, homeBackupSources(home));
@@ -556,23 +543,14 @@ export async function takeBackup(deps: HomeBackupDeps, input: BackupHomeInput, s
 }
 
 /** Back up the install's database and operator-owned files into a new directory under `to`. */
-const backup = operation(operatorDeclarations.backup, {
+const backupCreate = operation(operatorDeclarations.backupCreate, {
   input: backupHomeInputSchema,
   result: backupHomeResultSchema,
   refusals: {
-    set: homeBackupRefusals,
-    codes: [
-      'not_permitted',
-      'store_not_copyable',
-      'store_absent',
-      'destination_inside_home',
-      'copy_failed',
-    ],
+    set: backupRefusals,
+    codes: ['store_not_copyable', 'store_absent', 'destination_inside_home', 'copy_failed'],
   },
-  run: async (deps, input, actor) => {
-    if (!(await permitted(deps, actor))) return notPermitted();
-    return takeBackup(deps, input);
-  },
+  run: async (deps, input) => takeBackup(deps, input),
 });
 
 export const listBackupsInputSchema = z.strictObject({ from: absolutePath });
@@ -611,7 +589,7 @@ type Listed =
 /**
  * What the backup at `path` holds, from its manifest, with whether the database and each item
  * the manifest lists is there as the manifest records it (its type, and a file's size): the one
- * reader `listBackups` and a restore share.
+ * reader `backupList` and a restore share.
  */
 export type BackupRead =
   | { kind: 'missing' }
@@ -718,12 +696,11 @@ async function readBackups(from: string): Promise<ListBackupsResult> {
 }
 
 /** List the backups in a directory, from their manifests. */
-const listBackups = operation(operatorDeclarations.listBackups, {
+const backupList = operation(operatorDeclarations.backupList, {
   input: listBackupsInputSchema,
   result: listBackupsResultSchema,
-  refusals: { set: homeBackupRefusals, codes: ['not_permitted', 'destination_missing'] },
-  run: async (deps, { from }, actor) => {
-    if (!(await permitted(deps, actor))) return notPermitted();
+  refusals: { set: backupRefusals, codes: ['destination_missing'] },
+  run: async (_deps, { from }) => {
     try {
       return { ok: true, result: await readBackups(from) };
     } catch (error) {
@@ -779,4 +756,4 @@ export async function pruneScheduledBackups(options: {
 }
 
 /** The backup operations; each is an entry on the operator table. */
-export const homeBackupOperationEntries = { backup, listBackups } as const;
+export const homeBackupOperationEntries = { backupCreate, backupList } as const;

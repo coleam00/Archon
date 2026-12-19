@@ -1,11 +1,12 @@
 import type { Context } from 'hono';
 import type { Conversation, RunActor, StartActor, User } from '@archon/core';
 import * as conversationDb from '@archon/core/db/conversations';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { OPERATOR_TOKEN_PREFIX, operatorTokenName } from '@archon/core/db/operator-tokens';
 import {
   isConversationVisible,
   type ConversationVisibility,
 } from '@archon/core/db/conversation-visibility';
-import * as userDb from '@archon/core/db/users';
 import {
   requireStartActor,
   RunActionForbiddenError,
@@ -13,10 +14,18 @@ import {
 } from '@archon/core/operations/run-authorization';
 import type { WorkflowOperations } from '@archon/core/operations/workflow-operations';
 import * as workflowDb from '@archon/core/db/workflows';
-import { getAuth, installHasDistinctUsers } from '../auth';
+import {
+  getAuth,
+  getMcpOAuth,
+  installHasDistinctUsers,
+  verifyMcpAccessToken,
+  webPersonOf,
+} from '../auth';
+import { MCP_OAUTH_TOKEN_PREFIX, mcpScopeFor, mcpScopesCover } from '../auth/mcp-oauth';
 // Imported from the pure config module rather than the barrel: route tests mock
 // '../auth', and the header name must stay the real implementation under them.
 import { webAuthHeaderName } from '../auth/config';
+import { routeWriters } from '../services/route-writers';
 import { apiError, getLog } from './api-route-kit';
 
 interface WebUserContext {
@@ -42,11 +51,7 @@ async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
     try {
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
       if (session?.user) {
-        const user = await userDb.findOrCreateUserByPlatformIdentity(
-          'web',
-          session.user.id,
-          session.user.name ?? session.user.email ?? undefined
-        );
+        const user = await routeWriters.findOrCreateWebUser(session.user.id, session.user);
         return { kind: 'user', user: { userId: user.id, role: user.role } };
       }
     } catch (err) {
@@ -63,7 +68,7 @@ async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
     return sessionError ? { kind: 'failed', error: sessionError } : { kind: 'absent' };
   }
   try {
-    const user = await userDb.findOrCreateUserByPlatformIdentity('web', headerVal, headerVal);
+    const user = await routeWriters.findOrCreateWebUser(headerVal, { name: headerVal });
     return { kind: 'user', user: { userId: user.id, role: user.role } };
   } catch (err) {
     // Attribution is best-effort; the strict credential guard reports 503.
@@ -84,15 +89,161 @@ export async function resolveAuthContext(c: Context): Promise<WebUserContext | u
   return lookup.kind === 'user' ? lookup.user : undefined;
 }
 
+/**
+ * What a request's bearer token says: none sent, the operator an operator token names, the
+ * person who granted an OAuth access token to a client, a token that is unknown, revoked or does
+ * not fit `/mcp`, or a lookup that could not finish. `refused` and `failed` name which kind of
+ * token it was, so the answer can say how to get a working one.
+ */
+type BearerKind = 'operator' | 'oauth';
+type BearerLookup =
+  | { kind: 'none' }
+  | { kind: 'operator'; declared: string }
+  | {
+      kind: 'oauth';
+      userId: User['id'];
+      clientId: string;
+      scopes: readonly string[];
+      /** The resource the token is for: `/mcp`'s. */
+      resource: string;
+    }
+  | { kind: 'refused'; token: BearerKind }
+  | { kind: 'failed'; token: BearerKind; error: Error };
+
+/** `/mcp` and everything under it: the one resource an OAuth access token is for. */
+export function isMcpPath(path: string): boolean {
+  return path === '/mcp' || path.startsWith('/mcp/');
+}
+
+/** One bearer lookup per request, shared by the API gate and the route it lets through. */
+const bearerLookups = new WeakMap<Request, Promise<BearerLookup>>();
+
+/**
+ * Who the bearer token a request carries acts as: the one place that decides it, for `/api` and
+ * `/mcp` alike. An operator token is `Authorization: Bearer archon_op_…`; an OAuth access token
+ * is `Bearer archon_at_…`, honoured only on `/mcp` while the install offers OAuth sign-in.
+ * Anywhere else it reads as none, as does any `Authorization` value that is not ours, so the
+ * request falls to its session or header and a proxy's own credential passes by.
+ * Neither the header nor the token is ever logged.
+ */
+export function bearerOf(c: Context): Promise<BearerLookup> {
+  const request = c.req.raw;
+  let lookup = bearerLookups.get(request);
+  if (lookup === undefined) {
+    lookup = lookUpBearer(c);
+    bearerLookups.set(request, lookup);
+  }
+  return lookup;
+}
+
+async function lookUpBearer(c: Context): Promise<BearerLookup> {
+  const [scheme, token] = c.req.header('authorization')?.trim().split(/\s+/) ?? [];
+  if (scheme?.toLowerCase() !== 'bearer' || token === undefined) return { kind: 'none' };
+  // The prefix says which store holds the token, so an operator token never reaches the OAuth
+  // store and its path is the one it always was.
+  const kind: BearerKind | undefined = token.startsWith(MCP_OAUTH_TOKEN_PREFIX.opaqueAccessToken)
+    ? 'oauth'
+    : token.startsWith(OPERATOR_TOKEN_PREFIX)
+      ? 'operator'
+      : undefined;
+  if (kind === undefined || (kind === 'oauth' && !isMcpPath(c.req.path))) return { kind: 'none' };
+  try {
+    return kind === 'oauth' ? await lookUpOAuthToken(token) : await lookUpOperatorToken(token);
+  } catch (err) {
+    getLog().warn(
+      { err: err as Error, path: c.req.path, bearerKind: kind },
+      'web.bearer_lookup_failed'
+    );
+    return { kind: 'failed', token: kind, error: err as Error };
+  }
+}
+
+async function lookUpOperatorToken(token: string): Promise<BearerLookup> {
+  const declared = await operatorTokenName(token);
+  return declared === null
+    ? { kind: 'refused', token: 'operator' }
+    : { kind: 'operator', declared };
+}
+
+/**
+ * An OAuth access token acts as the person who consented, mapped to the canonical user as a web
+ * session is. The provider decides whether it is active; this adds what `/mcp` requires of it:
+ * its resource, and an operator scope, so it covers at least the reads. Which tools it may call
+ * beyond that is each tool's own check (`mcp/mcp-route.ts`).
+ */
+async function lookUpOAuthToken(token: string): Promise<BearerLookup> {
+  const oauth = getMcpOAuth();
+  // Without OAuth the token is nobody's credential, as before OAuth existed.
+  if (oauth.kind === 'off') return { kind: 'none' };
+  const claims = await verifyMcpAccessToken(token);
+  const refused = { kind: 'refused', token: 'oauth' } as const;
+  if (claims === null || typeof claims.sub !== 'string' || typeof claims.client_id !== 'string')
+    return refused;
+  const audience = typeof claims.aud === 'string' ? [claims.aud] : (claims.aud ?? []);
+  if (!audience.includes(oauth.resource)) return refused;
+  const scopes = typeof claims.scope === 'string' ? claims.scope.split(' ') : [];
+  if (!mcpScopesCover(scopes, mcpScopeFor(true))) return refused;
+  // The person's own name and email fill what their canonical user row lacks.
+  const person = await webPersonOf(claims.sub);
+  const user = await routeWriters.findOrCreateWebUser(claims.sub, person ?? undefined);
+  return {
+    kind: 'oauth',
+    userId: user.id,
+    clientId: claims.client_id,
+    scopes,
+    resource: oauth.resource,
+  };
+}
+
+const BEARER_NAME = {
+  operator: 'operator token',
+  oauth: 'OAuth access token',
+} as const satisfies Record<BearerKind, string>;
+const BEARER_REFUSED: Record<BearerKind, string> = {
+  operator: `This operator token is unknown or revoked. An admin creates one with operatorTokenCreate (on the CLI: \`archon ${operatorDeclarations.operatorTokenCreate.cli.command.join(' ')} --name <name>\`).`,
+  oauth:
+    'This OAuth access token is expired, revoked, for another resource, or holds no operator scope; sign in again from your MCP client.',
+};
+
+/**
+ * The answer to a request whose bearer token cannot act: 401 for an unknown, revoked or
+ * unfitting token, with the RFC 6750 challenge a bearer client reads as "this token is bad";
+ * 503 when the lookup failed. Undefined when the token is valid or none was sent.
+ */
+export async function bearerRefusal(c: Context): Promise<Response | undefined> {
+  const bearer = await bearerOf(c);
+  if (bearer.kind === 'refused') {
+    c.header('WWW-Authenticate', 'Bearer error="invalid_token"');
+    return apiError(c, 401, BEARER_REFUSED[bearer.token]);
+  }
+  if (bearer.kind === 'failed') return identityUnavailable(c, BEARER_NAME[bearer.token]);
+  return undefined;
+}
+
+/**
+ * Who acts. A bearer token comes first, on every install: an operator token names the
+ * operator, an OAuth access token the person who granted it, and an unknown or revoked one
+ * identifies nobody rather than falling back to a session or to the anonymous operator.
+ * Without one, the signed-in user, else the operator on an install without distinct users.
+ */
 export async function resolveRunActor(c: Context): Promise<RunActor> {
+  const bearer = await bearerOf(c);
+  if (bearer.kind === 'operator')
+    return { kind: 'operator', declared: bearer.declared, proof: 'token' };
+  if (bearer.kind === 'oauth') return { kind: 'user', userId: bearer.userId };
+  if (bearer.kind === 'failed') return { kind: 'unresolved', error: bearer.error };
+  if (bearer.kind === 'refused') return { kind: 'unidentified' };
   const lookup = await lookUpWebUser(c);
   if (lookup.kind === 'user') return { kind: 'user', userId: lookup.user.userId };
   if (lookup.kind === 'failed') return { kind: 'unresolved', error: lookup.error };
-  return { kind: installHasDistinctUsers() ? 'unidentified' : 'operator' };
+  return installHasDistinctUsers() ? { kind: 'unidentified' } : { kind: 'operator' };
 }
 
 /** The 503 of a route that needs the caller and could not look them up. */
-function identityUnavailable(c: Context, what: 'web identity' | 'session'): Response {
+function identityUnavailable(
+  c: Context,
+  what: 'web identity' | 'session' | (typeof BEARER_NAME)[BearerKind]
+): Response {
   return apiError(
     c,
     503,
@@ -156,11 +307,7 @@ export async function requireWebUser(
     }
     if (session?.user) {
       try {
-        const user = await userDb.findOrCreateUserByPlatformIdentity(
-          'web',
-          session.user.id,
-          session.user.name ?? session.user.email ?? undefined
-        );
+        const user = await routeWriters.findOrCreateWebUser(session.user.id, session.user);
         return { userId: user.id, role: user.role };
       } catch (err) {
         getLog().error({ err: err as Error }, 'web.user_resolve_failed');
@@ -173,7 +320,7 @@ export async function requireWebUser(
   const headerVal = c.req.header(headerName)?.trim();
   if (!headerVal) return { error: apiError(c, 401, failMessage) };
   try {
-    const user = await userDb.findOrCreateUserByPlatformIdentity('web', headerVal, headerVal);
+    const user = await routeWriters.findOrCreateWebUser(headerVal, { name: headerVal });
     return { userId: user.id, role: user.role };
   } catch (err) {
     getLog().error({ err: err as Error, headerPresent: true }, 'web.user_resolve_failed');

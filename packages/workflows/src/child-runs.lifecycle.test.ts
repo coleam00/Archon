@@ -7,14 +7,13 @@ import {
   realArchonPaths,
 } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { InProcessWorkflowEngine } from './in-process-engine';
 import * as nodeEventWrite from './node-event-write';
 import { ParentStatusReadError } from './parent-status-read';
 import { continueBlockedRun } from './parent-resume';
 import { readChildBlock, type WorkflowRunOrigin } from './schemas/workflow-run';
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
-import { mkdir, writeFile, rm, chmod } from 'fs/promises';
+import { mkdir, writeFile, rm, chmod, stat } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { existsSync } from 'fs';
 import { join } from 'path';
@@ -39,7 +38,6 @@ describe('workflow: sub-run e2e (#2121 Phase 2)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -170,7 +168,10 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
           hydrated
         );
       };
-      deps.getUserProviderCredential = async () => ({
+      deps.selectRunCredential = async () => ({
+        state: 'stored',
+        name: 'work',
+        scope: 'install',
         kind: 'api_key',
         getStatus: async () => ({
           state: 'unusable',
@@ -189,7 +190,7 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
       ).toBe(true);
       const refused = await store.getDagResumeSnapshot(parent.id);
       expect(refused.reportedChildUsage?.get(child.id)?.costUsd).toBeCloseTo(0.01);
-      deps.getUserProviderCredential = async () => undefined;
+      deps.selectRunCredential = async () => ({ state: 'native' });
       await retry();
       expect((await store.getWorkflowRun(child.id))?.metadata.total_cost_usd).toBeCloseTo(0.02);
       expect((await store.getWorkflowRun(parent.id))?.metadata).toMatchObject({
@@ -221,11 +222,14 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
       await store.updateWorkflowRun(run.id, {
         status: 'paused',
         metadata: {
-          approval: {
-            type: 'child_workflow',
+          wait: {
+            owner: 'node',
             nodeId: 'fan',
-            childRunId: 'finished-child',
-            message: 'waiting',
+            kind: 'children',
+            pauseId: 'fan-children',
+            waitingSince: '2026-01-01T00:00:00.000Z',
+            childRunIds: ['finished-child'],
+            unspawnedItems: 0,
           },
         },
       });
@@ -308,7 +312,7 @@ ${caller === 'child fan-out' ? "    fan_out:\n      items: '[1,2]'\n      as: it
       const fail = spyOn(store, 'failWorkflowRun');
       const cancel = spyOn(store, 'cancelWorkflowRun');
       const complete = spyOn(store, 'completeWorkflowRun');
-      const pause = spyOn(store, 'pauseWorkflowRun');
+      const pause = spyOn(store, 'pauseWorkflowRunForWait');
       const execution = driveUnreadableParent(caller, store, deps);
       const error: unknown = await execution.catch((error: unknown) => error);
       expect(error).toBeInstanceOf(ParentStatusReadError);
@@ -454,8 +458,9 @@ ${fanOut ? "    fan_out:\n      items: '[1,2]'\n      as: item\n      max_parall
 description: failed gated child
 nodes:
   - id: gate
-    approval:
-      message: approve
+    wait:
+      attention: approve
+      form: approval
   - id: fail
     bash: exit 1
     depends_on: [gate]
@@ -524,7 +529,7 @@ nodes:
         )!;
         expect(parent.status).toBe('paused');
         expect(child.status).toBe('paused');
-        store.approveGate(child.id);
+        store.answerWait(child.id);
         const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(child.id))!);
         if (!hydrated) throw new Error('Child not resumable');
         await executeWorkflow(
@@ -619,6 +624,7 @@ nodes:
         const fail = spyOn(store, 'failWorkflowRun');
         const persist = store.persistWorkflowEvent;
         let locked: string | undefined;
+        let lockedMode = 0;
         let inject = true;
         store.persistWorkflowEvent = async event => {
           await persist(event);
@@ -629,6 +635,8 @@ nodes:
             const capture = await resolveRunSourceCapture(child.metadata);
             if (!capture) throw new Error('missing child capture');
             locked = join(capture.anchor.root, 'project/.archon/scripts/check.ts');
+            // Put back the mode it had: the entry key covers permission bits.
+            lockedMode = (await stat(locked)).mode;
             await chmod(locked, 0o000);
           }
         };
@@ -645,7 +653,7 @@ nodes:
           );
         } finally {
           inject = false;
-          if (locked) await chmod(locked, 0o644);
+          if (locked) await chmod(locked, lockedMode);
         }
         const parent = [...store.runs.values()].find(run => run.workflow_name === 'source-parent');
         const child = [...store.runs.values()].find(run => run.workflow_name === 'source-child');
@@ -1226,11 +1234,12 @@ nodes:
       'child-gated-spelling',
       `
 name: child-gated-spelling
-description: child with an approval gate
+description: child with an approval wait
 nodes:
   - id: review-gate
-    approval:
-      message: "review the sub-run"
+    wait:
+      attention: "review the sub-run"
+      form: approval
 `
     );
     await writeWorkflow(
@@ -1287,13 +1296,14 @@ nodes:
       'child-gated',
       `
 name: child-gated
-description: child with an approval gate
+description: child with an approval wait
 nodes:
   - id: implement
     prompt: "implement $ARGUMENTS"
   - id: review-gate
-    approval:
-      message: "review the sub-run"
+    wait:
+      attention: "review the sub-run"
+      form: approval
     depends_on: [implement]
   - id: qa-summary
     prompt: "summarize"
@@ -1361,7 +1371,7 @@ nodes:
 
     // Approve the CHILD by run id, then resume it — the child's completion fires the
     // parent auto-resume hook in-process.
-    store.approveGate(child!.id);
+    store.answerWait(child!.id);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(child!.id))!);
     expect(hydrated).not.toBeNull();
     const childWf = await discover('child-gated');
@@ -1395,8 +1405,9 @@ description: Child approval
 mutates_checkout: false
 nodes:
   - id: review
-    approval:
-      message: Review this child
+    wait:
+      attention: Review this child
+      form: approval
   - id: done
     depends_on: [review]
     prompt: Done
@@ -1436,20 +1447,20 @@ nodes:
       expect(children.map(child => child.status)).toEqual(['paused', 'paused']);
       const prompts = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
         .map(call => call[1] as string)
-        .filter(message => message.includes('**Approval required**'));
+        .filter(message => message.includes('needs attention**'));
       expect(prompts).toHaveLength(2);
-      // Each sub-run's gate is answered by its own ref, never by a gate verb.
+      // Each sub-run's wait is answered by its own ref, never by a gate verb.
       for (const child of children)
         expect(prompts.some(message => message.includes(`answer --ref ${child.id}:`))).toBe(true);
       for (const prompt of prompts)
         expect(prompt).not.toMatch(/workflow (approve|reject|respond)\b/);
       const block = readChildBlock(parent);
-      if (block?.kind !== 'block') throw new Error('Missing parent block');
+      if (block === undefined) throw new Error('Missing parent block');
       const active = children.find(child => block.childRunIds.includes(child.id))!;
       const other = children.find(child => !block.childRunIds.includes(child.id))!;
       const ordered = activeFirst ? [active, other] : [other, active];
       for (const [index, child] of ordered.entries()) {
-        store.approveGate(child.id);
+        store.answerWait(child.id);
         const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(child.id))!);
         expect(hydrated).not.toBeNull();
         await executeWorkflow(
@@ -1483,13 +1494,14 @@ nodes:
       'child-gated',
       `
 name: child-gated
-description: child with an approval gate
+description: child with an approval wait
 nodes:
   - id: implement
     prompt: "implement $ARGUMENTS"
   - id: review-gate
-    approval:
-      message: "review the sub-run"
+    wait:
+      attention: "review the sub-run"
+      form: approval
     depends_on: [implement]
 `
     );
@@ -1523,7 +1535,7 @@ nodes:
     parentRun!.codebase_id = 'cb-1';
     store.getCodebaseEnvVars = () => Promise.reject(new Error('env lookup exploded'));
 
-    store.approveGate(child!.id);
+    store.answerWait(child!.id);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(child!.id))!);
     const childWf = await discover('child-gated');
     await executeWorkflow(
@@ -1872,7 +1884,10 @@ nodes:
       };
       const deps = makeDeps(store);
       if (failure === 'credential') {
-        deps.getUserProviderCredential = async () => ({
+        deps.selectRunCredential = async () => ({
+          state: 'stored',
+          name: 'work',
+          scope: 'install',
           kind: 'api_key',
           getStatus: async () => ({
             state: 'unusable',
@@ -1920,13 +1935,14 @@ nodes:
       'child-gated',
       `
 name: child-gated
-description: child with an approval gate
+description: child with an approval wait
 nodes:
   - id: implement
     prompt: "implement $ARGUMENTS"
   - id: review-gate
-    approval:
-      message: "review the sub-run"
+    wait:
+      attention: "review the sub-run"
+      form: approval
     depends_on: [implement]
 `
     );
@@ -1980,90 +1996,17 @@ nodes:
     expect(childEventsAfter).toBe(childEventsBefore); // child was NOT re-driven
   });
 
-  describe('a parent paused before children waits existed', () => {
-    const gatedPair = async (): Promise<void> => {
-      await writeWorkflow(
-        'child-legacy',
-        `
-name: child-legacy
-description: child with an approval gate
-nodes:
-  - id: review-gate
-    approval:
-      message: "review the sub-run"
-`
-      );
-      await writeWorkflow(
-        'parent-legacy',
-        `
-name: parent-legacy
-description: parent composing a gated child
-nodes:
-  - id: sub
-    workflow: child-legacy
-`
-      );
-    };
-
-    it('still continues when its child finishes', async () => {
-      await gatedPair();
-      const store = new InMemoryStore();
-      const deps = makeDeps(store);
-      await executeWorkflow(
-        deps,
-        makePlatform(),
-        'conv-plat',
-        cwd,
-        await discover('parent-legacy'),
-        'goal',
-        {
-          conversationId: 'conv-db',
-        }
-      );
-      const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'parent-legacy')!;
-      const child = [...store.runs.values()].find(r => r.workflow_name === 'child-legacy')!;
-      // Rewrite the parent's pause into the gate an older build wrote.
-      const { wait: _wait, ...metadata } = parentRun.metadata;
-      parentRun.metadata = {
-        ...metadata,
-        pause_cause: 'child',
-        approval: {
-          type: 'child_workflow',
-          nodeId: 'sub',
-          message: 'Sub-run is paused awaiting review.',
-          childRunId: child.id,
-          pauseId: 'legacy-pause',
-        },
-      };
-
-      store.approveGate(child.id);
-      const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(child.id))!);
-      await executeWorkflow(
-        deps,
-        makePlatform(),
-        'conv-plat',
-        cwd,
-        await discover('child-legacy'),
-        child.user_message,
-        { conversationId: 'conv-db' },
-        { ...hydrated! }
-      );
-
-      expect((await store.getWorkflowRun(child.id))?.status).toBe('completed');
-      expect((await store.getWorkflowRun(parentRun.id))?.status).toBe('completed');
-    });
-  });
-
   it('a parent re-entering on a child still marked running names resume and leaves the child alone', async () => {
     await writeWorkflow(
       'child-held',
       `
 name: child-held
-description: child with an approval gate
+description: child with an approval wait
 nodes:
   - id: review-gate
-    approval:
-      message: "review the sub-run"
+    wait:
+      attention: "review the sub-run"
+      form: approval
 `
     );
     await writeWorkflow(
@@ -2109,7 +2052,7 @@ nodes:
       .map(call => (call as unknown[])[1] as string)
       .find(message => message.startsWith('⏸ **Blocked on sub-run**'));
     expect(notice).toContain('is still running');
-    expect(notice).toContain(`resume ${child.id}`);
+    expect(notice).toContain(`resume --run ${child.id}`);
   });
 
   it.each([false, true])(

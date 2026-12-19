@@ -24,6 +24,7 @@ import {
 import { selectAttentionQueue } from '../attention-query';
 import { type ProjectRef } from '../project-ref';
 import { watchAttentionQueue, type AttentionStreamLine } from '../attention-watch';
+import { itemAnswer } from '../item-answers';
 import {
   emitWorkflowNotice,
   listWorkflowNotices,
@@ -32,14 +33,14 @@ import {
 import type { WorkflowStoreHarness } from '../store-conformance';
 import {
   CONFORMANCE_CODEBASE_ID,
-  approval,
+  blockOnChildren,
+  pauseAtAttention,
   wait,
   attentionWait,
   attentionAnswer,
   eight,
   running,
   rejection,
-  gateEvents,
 } from './fixtures';
 
 export function describeAttentionConformance(getHarness: () => WorkflowStoreHarness): void {
@@ -73,29 +74,6 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
         const page = await store.readWorkflowEventsAfter(head, { limit: 100 });
         expect(page.events.map(({ event }) => event.workflow_run_id)).toContain(id);
       };
-      const expected = { nodeId: 'review', pauseId: 'first' };
-      const suspended = (id: string): Parameters<IWorkflowStore['pauseWorkflowRun']>[3] => ({
-        workflow_run_id: id,
-        event_type: 'node_suspended',
-        step_name: 'review',
-        data: {},
-      });
-
-      const gate = await running(store);
-      await commits(gate.id, () =>
-        store.pauseWorkflowRun(gate.id, approval, undefined, suspended(gate.id))
-      );
-      await commits(gate.id, () =>
-        store.resolveApprovalGate(
-          gate.id,
-          { approval: { ...approval, resolved: 'approved' } },
-          gateEvents(0),
-          expected
-        )
-      );
-      await commits(gate.id, () => store.resumeWorkflowRun(gate.id));
-      await commits(gate.id, () => store.completeWorkflowRun(gate.id, { duration_ms: 1 }));
-
       const ask = await running(store);
       const write = { pauseId: 'ask-1', set: { ci: 'pr' }, unset: [], via: 'cli' };
       await commits(ask.id, () =>
@@ -110,19 +88,8 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       await commits(ask.id, () => store.resumeWorkflowRun(ask.id));
       await commits(ask.id, () => store.failWorkflowRun(ask.id, 'boom'));
 
-      const rejected = await running(store);
-      await store.pauseWorkflowRun(rejected.id, approval, undefined, suspended(rejected.id));
-      await commits(rejected.id, () =>
-        store.resolveAndCancelApprovalGate(
-          rejected.id,
-          gateEvents(0),
-          { reason: 'rejected' },
-          expected
-        )
-      );
-
       const abandoned = await running(store);
-      await store.pauseWorkflowRun(abandoned.id, approval, undefined, suspended(abandoned.id));
+      await pauseAtAttention(store, abandoned.id);
       await commits(abandoned.id, () => store.cancelWorkflowRun(abandoned.id));
     });
     test('a run that failed with an unknown outcome is a stopped run, with no item or as a child, until resumed or abandoned', async () => {
@@ -164,17 +131,6 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       expect(await listed()).toEqual([]);
     });
 
-    test('rejecting a paused run that records no gate cancels it, exactly once', async () => {
-      const run = await running(store);
-      await store.updateWorkflowRun(run.id, { status: 'paused' });
-      expect(await store.getWorkflowRun(run.id)).toMatchObject({ status: 'paused', metadata: {} });
-      const outcomes = await Promise.all([
-        store.resolveAndCancelApprovalGate(run.id, gateEvents(0), { reason: 'rejected' }),
-        store.resolveAndCancelApprovalGate(run.id, gateEvents(1), { reason: 'rejected' }),
-      ]);
-      expect(outcomes.filter(outcome => outcome.resolved)).toHaveLength(1);
-      expect((await store.getWorkflowRun(run.id))?.status).toBe('cancelled');
-    });
     test('the attention watch follows a run from the store feed alone', async () => {
       const lines: AttentionStreamLine[] = [];
       const watch = await watchAttentionQueue(
@@ -203,6 +159,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
         const fromRun = { runId: 'answering-run', nodePath: 'triage.decide' };
         await store.answerAttentionWait(run.id, {
           ...attentionAnswer('use-main', 'ask-1', { declared: 'triage-agent' }),
+          answeredByProof: 'token',
           fromRun,
         });
         expect(await next('resolved')).toMatchObject({
@@ -211,15 +168,24 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
           reason: 'answered',
           answeredVia: 'cli',
           answeredBy: { declared: 'triage-agent' },
+          answeredByProof: 'token',
           answeredFromRun: fromRun,
         });
         const answered = (await store.listWorkflowEvents(run.id)).find(
           event => event.event_type === 'wait_answered'
         );
-        expect(answered?.data).toMatchObject({ by: { declared: 'triage-agent' }, fromRun });
-        // The answering run is on the event alone: the stored wait is strict, and a
-        // binary from before the field must still read the row.
-        expect((await store.getWorkflowRun(run.id))?.metadata.wait).not.toHaveProperty('fromRun');
+        expect(answered?.data).toMatchObject({
+          by: { declared: 'triage-agent' },
+          byProof: 'token',
+          fromRun,
+        });
+        if (answered) expect(itemAnswer(answered)).toMatchObject({ byProof: 'token' });
+        // The answering run is on the event alone, and the proof sits beside the answerer:
+        // a binary from before them reads the wait's nested answerer strictly.
+        const wait = (await store.getWorkflowRun(run.id))?.metadata.wait;
+        expect(wait).not.toHaveProperty('fromRun');
+        expect(wait).toMatchObject({ answeredByProof: 'token' });
+        expect(wait).toHaveProperty('answeredBy', { declared: 'triage-agent' });
         await store.resumeWorkflowRun(run.id);
         await store.completeWorkflowRun(run.id, { duration_ms: 1 });
         expect(await next('terminal')).toMatchObject({ runId: run.id, status: 'completed' });
@@ -231,7 +197,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       const run = await running(store);
       const loopQuestionReferences = {
         '$LOOP_PREV.work.output': '$other.output',
-        $LOOP_USER_INPUT: 'feedback',
+        '$LOOP_PREV.review.output': 'feedback',
       };
       const pause: WorkflowWaitContext = {
         ...attentionWait,
@@ -412,8 +378,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
         join(getArchonWorkspacesPath(), '_cwd', 'old-name')
       );
       const c = await pauseAttention(3, { ci: 'other' }, {}, scratchRoot);
-      const gate = await running(store, { codebase_id: CONFORMANCE_CODEBASE_ID });
-      await store.pauseWorkflowRun(gate.id, approval);
+      const unlabeled = await pauseAttention(6, {});
       const parent = await running(store, { codebase_id: CONFORMANCE_CODEBASE_ID });
       const child = await pauseAttention(
         4,
@@ -424,13 +389,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
           metadata: { parent_node_id: 'each', child_index: 2 },
         }
       );
-      await store.pauseWorkflowRun(parent.id, {
-        nodeId: 'each',
-        message: 'Waiting on sub-runs',
-        type: 'fan_out',
-        childRunIds: [child.id],
-        unspawnedItems: 0,
-      });
+      await blockOnChildren(store, parent.id, [child.id]);
       const live = await running(store, { codebase_id: CONFORMANCE_CODEBASE_ID });
       const timed = await running(store, { codebase_id: CONFORMANCE_CODEBASE_ID });
       await store.pauseWorkflowRunForWait(timed.id, wait, { kind: 'started', stepName: 'wait' });
@@ -459,12 +418,12 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
           ...query,
         });
 
-      expect(ids(select({}))).toEqual([b.id, a.id, c.id, child.id, gate.id]);
+      expect(ids(select({}))).toEqual([b.id, a.id, c.id, child.id, unlabeled.id]);
       expect(ids(select({ scope: { kind: 'project', project: registered } }))).toEqual([
         b.id,
         a.id,
         child.id,
-        gate.id,
+        unlabeled.id,
       ]);
       const scratch: ProjectRef = { key: '_cwd/scratch', codebaseId: null, name: 'scratch' };
       expect(ids(select({ scope: { kind: 'project', project: scratch } }))).toEqual([c.id]);
@@ -475,12 +434,12 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
         a.id,
         b.id,
         c.id,
-        gate.id,
+        unlabeled.id,
       ]);
 
       const byId = new Map(items.map(item => [item.run.id, item]));
       expect(byId.get(a.id)).toMatchObject({
-        kind: 'attention',
+        kind: 'ask',
         ref: `${a.id}:ask-${a.id}`,
         project: registered,
         revision: 1,
@@ -510,11 +469,11 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
         nodeId: 'each',
         index: 2,
       });
-      expect(byId.get(gate.id)).toMatchObject({
-        kind: 'awaiting_response',
-        ref: `${gate.id}:first`,
-        run: { node: 'review', occurrence: 'first' },
-        pausedAt: null,
+      expect(byId.get(unlabeled.id)).toMatchObject({
+        kind: 'ask',
+        ref: `${unlabeled.id}:ask-${unlabeled.id}`,
+        run: { node: 'ask', occurrence: `ask-${unlabeled.id}` },
+        pausedAt: '2026-01-01T00:06:00.000Z',
         labels: {},
         revision: 1,
       });
@@ -676,13 +635,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
     test('a parent blocked on a sub-run with no row is the same unreadable item listed and read', async () => {
       const parent = await running(store);
       const missing = crypto.randomUUID();
-      await store.pauseWorkflowRun(parent.id, {
-        nodeId: 'each',
-        message: 'Waiting on sub-runs',
-        type: 'fan_out',
-        childRunIds: [missing],
-        unspawnedItems: 0,
-      });
+      await blockOnChildren(store, parent.id, [missing]);
       const source: AttentionQueueSource = { store, branchOf: async () => null };
       const listed = splitAttentionRead(await listAttentionQueue(source))
         .values.filter(isHeldByRun)
@@ -695,14 +648,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
     test('runs blocked on each other are each the same unreadable item listed and read', async () => {
       const a = await running(store);
       const b = await running(store);
-      const blockOn = (id: string, child: string) =>
-        store.pauseWorkflowRun(id, {
-          nodeId: 'each',
-          message: 'Waiting on sub-runs',
-          type: 'fan_out',
-          childRunIds: [child],
-          unspawnedItems: 0,
-        });
+      const blockOn = (id: string, child: string) => blockOnChildren(store, id, [child]);
       await blockOn(a.id, b.id);
       await blockOn(b.id, a.id);
       const source: AttentionQueueSource = { store, branchOf: async () => null };

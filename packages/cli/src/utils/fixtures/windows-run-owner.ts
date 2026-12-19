@@ -22,10 +22,11 @@ import { spawnAdmitted } from '../spawn-admitted';
  *   started. The executor reads the file store under `<dir>/home`, finds no admitted
  *   request and logs that.
  * - `spawner`: start a detached child every few milliseconds, so a stop races a spawn.
- * - `nested`: start a process, as a node would, that launches a real CLI workflow with
- *   `--detach` through the job broker. Its run id is saved in `<dir>/child-run-id`.
+ * - `nested`: start a process, as a node would, that registers `<dir>` as a folder project
+ *   and starts a real CLI workflow in it with `--no-follow`, whose executor starts through
+ *   the job broker. Its run id is saved in `<dir>/child-run-id`.
  * - `nested-answer`: pause that run at an approval, answer it by its ref, then continue it
- *   with `resume --detach`.
+ *   with `resume --run`, which hands it to a detached owner of its own.
  */
 
 const [runId, dir, mode] = process.argv.slice(2);
@@ -52,14 +53,13 @@ function writeReady(): void {
   renameSync(`${readyPath}.tmp`, readyPath);
 }
 
-async function runCli(args: string[], detach = true): Promise<string> {
+/** Run the real CLI with `args` and `--json` from `<dir>`; returns its stdout. */
+async function cli(args: string[]): Promise<string> {
   const child = Bun.spawn(
     [
       process.execPath,
       resolve(import.meta.dir, '..', '..', 'cli.ts'),
-      'workflow',
       ...args,
-      ...(detach ? ['--detach'] : []),
       '--json',
       '--cwd',
       dir,
@@ -79,7 +79,17 @@ async function runCli(args: string[], detach = true): Promise<string> {
   const stdout = await new Response(child.stdout).text();
   const code = await child.exited;
   if (code !== 0) throw new Error(`Nested CLI launch failed (${String(code)}): ${stdout}`);
-  const ack: unknown = JSON.parse(stdout);
+  return stdout;
+}
+
+/** Run `archon workflow <args>` and return the run id it names. */
+async function runCli(args: string[]): Promise<string> {
+  const parsed: unknown = JSON.parse(await cli(['workflow', ...args]));
+  // A resume names the runs it continues (`{ ok, runs: [{ runId }] }`); the others name one.
+  const ack =
+    typeof parsed === 'object' && parsed !== null && 'runs' in parsed && Array.isArray(parsed.runs)
+      ? (parsed.runs[0] as unknown)
+      : parsed;
   if (
     typeof ack !== 'object' ||
     ack === null ||
@@ -92,7 +102,10 @@ async function runCli(args: string[], detach = true): Promise<string> {
 }
 
 if (mode === 'relay' || mode === 'relay-answer') {
-  const childRunId = await runCli(['run', 'nested-child', '--folder']);
+  await cli(['project', 'add', '--path', dir, '--folder', '--name', 'nested']);
+  const childRunId = await runCli([
+    ...['run', '--workflow', 'nested-child', '--project', 'nested', '--no-follow'],
+  ]);
   if (mode === 'relay-answer') {
     const store = await createFileWorkflowStore({ root: join(dir, 'home', 'store') });
     while (
@@ -102,11 +115,11 @@ if (mode === 'relay' || mode === 'relay-answer') {
       await Bun.sleep(25);
     }
     const paused = await store.getWorkflowRun(childRunId);
-    const gate = paused && runAttention(paused);
-    if (gate?.kind !== 'awaiting_response') throw new Error('The child is not at its gate');
-    const answeredRunId = await runCli(['answer', '--ref', gate.ref, '--choose', 'approve'], false);
+    const question = paused && runAttention(paused);
+    if (question?.kind !== 'attention') throw new Error('The child is not at its attention wait');
+    const answeredRunId = await runCli(['answer', '--ref', question.ref, '--choose', 'approve']);
     if (answeredRunId !== childRunId) throw new Error('The answer named a different run');
-    const continuedRunId = await runCli(['resume', childRunId]);
+    const continuedRunId = await runCli(['resume', '--run', childRunId]);
     if (continuedRunId !== childRunId) throw new Error('The resume continued a different run');
   }
   writeFileSync(join(dir, 'child-run-id'), childRunId);
@@ -200,7 +213,7 @@ description: Nested detached owner fixture
 worktree:
   enabled: false
 nodes:
-${mode === 'nested-answer' ? '  - id: review\n    approval:\n      message: Continue?\n' : ''}  - id: hold
+${mode === 'nested-answer' ? '  - id: review\n    wait:\n      attention: Continue?\n      form: approval\n' : ''}  - id: hold
 ${mode === 'nested-answer' ? '    depends_on: [review]\n' : ''}    runtime: bun
     script: hold
 `

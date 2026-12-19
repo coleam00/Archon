@@ -1,7 +1,6 @@
 import type { AgentNode } from './agent-node';
 import type { DagNode, LoopGroupNode } from './dag-node';
 import type { ExecNode } from './exec-node';
-import type { GateNode } from './gate-node';
 import type { HaltNode } from './halt-node';
 import type { ComposeFanOutNode, IncludeDirective } from './include-node';
 import type { LoopNode } from './loop-node';
@@ -16,11 +15,6 @@ export function isAgentNode(node: DagNode): node is AgentNode {
 /** Type guard: check if a DAG node is an exec (bash or script) node */
 export function isExecNode(node: DagNode): node is ExecNode {
   return node.kind === 'exec';
-}
-
-/** Type guard: check if a DAG node is a gate (human-in-the-loop) node */
-export function isGateNode(node: DagNode): node is GateNode {
-  return node.kind === 'gate';
 }
 
 /** Type guard: check if a DAG node is a durable world-wait node. */

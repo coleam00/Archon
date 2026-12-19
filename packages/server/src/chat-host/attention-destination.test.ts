@@ -3,7 +3,6 @@ import { chatAttentionNoticeSchema, type ChatAttentionNotice } from '@archon/cha
 import type { AttentionNotice } from '@archon/core/services/attention-notices';
 import { attentionNoticeKindSchema } from '@archon/workflows/schemas/attention-notice';
 import { attentionFormSchema } from '@archon/workflows/schemas/dag-node';
-import { suspendReasonSchema } from '@archon/workflows/schemas/node-state';
 import {
   terminalWorkflowRunStatusSchema,
   type WorkflowRun,
@@ -17,16 +16,11 @@ import {
 import { chatAttentionNotice } from './attention-destination';
 
 test('wire copies of engine vocabularies match the engine', () => {
-  const [gate, attention, terminal, stalled] = chatAttentionNoticeSchema.options;
-  expect(
-    [gate, attention, terminal, stalled].map((option): string => option.shape.type.value)
-  ).toEqual(attentionNoticeKindSchema.options);
-  expect(attention.shape.form.options).toEqual(attentionFormSchema.options);
-  expect(gate.shape.gateType.options).toEqual(
-    suspendReasonSchema.options.filter(
-      reason => reason !== 'child_workflow' && reason !== 'fan_out'
-    )
+  const [attention, terminal, stalled] = chatAttentionNoticeSchema.options;
+  expect([attention, terminal, stalled].map((option): string => option.shape.type.value)).toEqual(
+    attentionNoticeKindSchema.options
   );
+  expect(attention.shape.form.options).toEqual(attentionFormSchema.options);
   expect(terminal.shape.status.options).toEqual(terminalWorkflowRunStatusSchema.options);
 });
 
@@ -77,46 +71,7 @@ const wait = {
   message: 'Pick a base',
 };
 
-// Authored decisions and a select wait with options are projected in attention-route.integration.test.ts.
-test('a loop gate without authored decisions gets the default pair', () => {
-  expect(
-    chatAttentionNotice(
-      notice('gate', 'paused', {
-        approval: { nodeId: 'loop', pauseId: 'p1', message: 'Iterate?', type: 'interactive_loop' },
-      })
-    )
-  ).toEqual({
-    type: 'gate',
-    runId: 'run',
-    workflowName: 'nightly',
-    nodeId: 'loop',
-    pauseId: 'p1',
-    ref: 'run:p1',
-    gateType: 'interactive_loop',
-    message: 'Iterate?',
-    decisions: [{ id: 'approve' }, { id: 'reject' }],
-    answerLines: [
-      'approve: `archon workflow answer --ref run:p1 --choose approve [--text <text>]`',
-      'reject: `archon workflow answer --ref run:p1 --choose reject [--text <text>]`',
-    ],
-  });
-});
-
-test('a wait paused before forms is a message with no options and no pause identity', () => {
-  expect(chatAttentionNotice(notice('attention', 'paused', { wait }))).toEqual({
-    type: 'attention',
-    runId: 'run',
-    workflowName: 'nightly',
-    nodeId: 'hold',
-    ref: 'run:legacy:hold',
-    message: 'Pick a base',
-    form: 'message',
-    options: [],
-    answerLines: ['When it is done, resume: `archon workflow resume run`'],
-  });
-});
-
-test("the reserved 'other' option is an answer line, never a control", () => {
+test("the reserved 'other' option is a CLI answer, never a control", () => {
   const projected = chatAttentionNotice(
     notice('attention', 'paused', {
       wait: {
@@ -129,25 +84,27 @@ test("the reserved 'other' option is an answer line, never a control", () => {
     })
   );
   expect(projected).toMatchObject({ options: [{ id: 'use-main' }], message: 'Pick a base' });
-  expect(projected.type === 'attention' && projected.answerLines).toContain(
-    'Other (other): `archon workflow answer --ref run:p2 --choose other --text <text>`'
-  );
+  expect(projected.type === 'attention' && projected.cliAnswer?.choices).toContainEqual({
+    label: 'Other (other)',
+    command: 'archon workflow answer --ref run:p2 --choose other --text <text>',
+  });
 });
 
 function fixtureNotice(run: WorkflowRun): ChatAttentionNotice {
   return chatAttentionNotice({
-    kind: run.metadata.wait === undefined ? 'gate' : 'attention',
+    kind: 'attention',
     destination: 'fixture-chat:ops',
     key: 'key',
     run,
   });
 }
 
-const answerText = (projected: ChatAttentionNotice): string =>
-  (projected.type === 'gate' || projected.type === 'attention'
-    ? (projected.answerLines ?? [])
-    : []
-  ).join('\n');
+const answerText = (projected: ChatAttentionNotice): string => {
+  const answer = projected.type === 'attention' ? projected.cliAnswer : undefined;
+  return answer === undefined
+    ? ''
+    : [answer.command, ...answer.choices.map(choice => choice.command), answer.see].join('\n');
+};
 
 test.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
   'a %s notice says how to answer it: exactly its answers, by its ref',
@@ -157,13 +114,19 @@ test.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
 );
 
 test.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
-  "a %s notice's answer lines are what the owner returns",
+  "a %s notice's CLI answer is what the owner returns",
   (_name, fixture) => {
-    const lines = spyOn(owner, 'pauseAnswerLines').mockReturnValue([OWNER_SENTINEL]);
+    const returned = {
+      command: OWNER_SENTINEL,
+      see: OWNER_SENTINEL,
+      choices: [{ label: OWNER_SENTINEL, command: OWNER_SENTINEL }],
+    };
+    const answer = spyOn(owner, 'pauseAnswer').mockReturnValue(returned);
     try {
-      expect(answerText(fixtureNotice(fixture.run))).toBe(OWNER_SENTINEL);
+      const projected = fixtureNotice(fixture.run);
+      expect(projected.type === 'attention' && projected.cliAnswer).toEqual(returned);
     } finally {
-      lines.mockRestore();
+      answer.mockRestore();
     }
   }
 );
@@ -211,7 +174,6 @@ test.each([
 });
 
 test('a run that moved after selection is not projected', () => {
-  expect(() => chatAttentionNotice(notice('gate', 'completed', {}))).toThrow('no longer paused');
   expect(() => chatAttentionNotice(notice('attention', 'paused', {}))).toThrow('no longer paused');
   expect(() => chatAttentionNotice(notice('terminal', 'paused', { wait }))).toThrow(
     'has not finished'

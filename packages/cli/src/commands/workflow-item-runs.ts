@@ -4,7 +4,7 @@
  * (`@archon/core/operations/run-target`); `workflow cancel` and `workflow abandon` reach the
  * run target through the operator table.
  */
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import { projectRefForCodebase } from '@archon/core/operations/attention-queue';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
@@ -18,6 +18,7 @@ import { waitForItemAttention, type ItemRunWait } from '@archon/core/services/it
 import { workflowOperationErrorMessage } from '@archon/core/operations/workflow-operations';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
+import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
 import { announceWaitAttached, formatWaitOutcome, waitOutcomePayload } from './workflow-inspect';
 import { itemRunLine } from './run-operation-text';
 import { getLog, inheritedWorkflowCodebase } from './workflow-shared';
@@ -29,7 +30,7 @@ export type RunsCodebase = Awaited<ReturnType<typeof findCodebaseForCheckoutPath
  * the registered project of `cwd` (null when `cwd` is in none).
  */
 export async function findRunsCodebase(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   opts: { all?: boolean }
 ): Promise<RunsCodebase | Error> {
@@ -83,7 +84,7 @@ function itemRefusal(
  * runs, as the run target reads them (`readTargetItem`).
  */
 export async function resolveItemRuns(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   key: string
 ): Promise<ItemRuns> {
@@ -135,7 +136,7 @@ export async function writeItemRefusal(
  * reported by id, so nothing is chosen between. Exit codes as `workflowWaitCommand`.
  */
 export async function workflowWaitItemCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   key: string,
   cwd: string,
   { json, timeoutSeconds }: { json?: boolean; timeoutSeconds?: number } = {}
@@ -150,7 +151,6 @@ export async function workflowWaitItemCommand(
         item.runs.map(targetRun)
       );
     results = await waitForItemAttention(host.deps.store, item.runs, item.read, {
-      doorbell: host.doorbell,
       ...(timeoutSeconds === undefined ? {} : { deadlineMs: timeoutSeconds * 1000 }),
       onAttached: (runId, observedStatus, ownerLiveness) =>
         announceWaitAttached(runId, observedStatus, json, ownerLiveness),
@@ -179,5 +179,5 @@ export async function workflowWaitItemCommand(
 function waitItemExitCode(results: readonly ItemRunWait[]): number {
   if (results.some(({ result }) => result.kind === 'attention' || result.kind === 'owner_lost'))
     return 0;
-  return results.some(({ result }) => result.kind === 'deadline') ? 3 : 1;
+  return results.some(({ result }) => result.kind === 'deadline') ? WAIT_DEADLINE_EXIT : 1;
 }

@@ -25,7 +25,6 @@ mock.module('@archon/core/db/users', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   getOrCreateConversation: mock(() =>
     Promise.resolve({ id: 'conv-123', platform_type: 'cli', platform_conversation_id: 'cli-123' })
@@ -64,11 +63,8 @@ mock.module('@archon/core/db/messages', () => ({
   addMessage: mock(() => Promise.resolve()),
 }));
 
-/**
- * The row a `--detach` parent writes before forking (#2872). Only `id` is read by the
- * launch path; the child hands the whole row to `executeWorkflow` as `preCreatedRun`.
- */
-export const mockCreateWorkflowRun = mock(
+/** A created run row, pending, as the store returns it. */
+const mockCreateWorkflowRun = mock(
   (data: {
     workflow_name: string;
     id?: string;
@@ -126,6 +122,7 @@ mock.module('@archon/core/db/workflows', () => ({
   requestOperatorPause: mock(async () => undefined),
   updateWorkflowRunMetadataIfRunning: mock(async () => true),
   updateWorkflowRunMetadataIfPending: mock(async () => true),
+  recordPendingRunConversation: mock(async () => true),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
   insertWorkflowRun: async (): Promise<never> => {
@@ -144,10 +141,6 @@ mock.module('@archon/core/db/workflows', () => ({
   findAdoptingRuns: mock(() => Promise.resolve([])),
   findWorkflowRunsByIdPrefix: mock(() => Promise.resolve([])),
   updateWorkflowRun: mock(() => Promise.resolve()),
-  // CAS gate resolvers (#2113) — approve/reject stamp the resolution here;
-  // resolveAndCancelApprovalGate atomically resolves+cancels terminal rejects.
-  resolveApprovalGate: mock(() => Promise.resolve({ resolved: true })),
-  resolveAndCancelApprovalGate: mock(() => Promise.resolve({ resolved: true })),
   listWorkflowRuns: mock(() => Promise.resolve([])),
   listDashboardRuns: mockListDashboardRuns,
   findOpenWorkRuns: mock(() => Promise.resolve([])),
@@ -162,6 +155,7 @@ mock.module('@archon/core/db/isolation-env-users', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
@@ -173,12 +167,11 @@ mock.module('@archon/core/db/workflow-events', () => ({
   PROVIDER_EVENT_ROW_TYPES,
 }));
 
-// Reset-sessions runs the real resetWorkflowNodeSessions operation over this mocked
-// DB layer, as the other workflow commands do. Safe from mock.module pollution:
-// every suite using the harness is its own isolated `bun test` invocation.
-export const mockDeleteNodeSessions = mock(() => Promise.resolve({ deleted: 0 }));
+// The node-session DB layer, mocked so nothing a workflow command loads opens a database.
+// Safe from mock.module pollution: every suite using the harness is its own isolated
+// `bun test` invocation.
 mock.module('@archon/core/db/workflow-node-sessions', () => ({
-  deleteWorkflowNodeSessions: mockDeleteNodeSessions,
+  deleteWorkflowNodeSessions: mock(() => Promise.resolve({ deleted: 0 })),
   listWorkflowNodeSessions: mock(() => Promise.resolve([])),
   upsertWorkflowNodeSession: mock(() => Promise.resolve()),
 }));

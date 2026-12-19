@@ -7,6 +7,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import {
   checkExistingConfig,
+  formatExistingConfigSummary,
   generateEnvContent,
   writeScopedEnv,
   serializeEnv,
@@ -56,8 +57,8 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       const result = checkExistingConfig(envPath);
 
       expect(result).not.toBeNull();
-      expect(result?.hasClaude).toBe(true);
-      expect(result?.hasCodex).toBe(true);
+      expect(result?.credentialInEnv.claude).toBe(true);
+      expect(result?.credentialInEnv.codex).toBe(true);
       expect(result?.platforms.github).toBe(false);
       expect(result?.platforms.slack).toBe(true);
     });
@@ -82,10 +83,10 @@ ARCHON_CODEX_ACCOUNT_ID=account1
         envPath,
         'CODEX_ID_TOKEN=id\nCODEX_ACCESS_TOKEN=access\nCODEX_REFRESH_TOKEN=rt\nCODEX_ACCOUNT_ID=acct\n'
       );
-      expect(checkExistingConfig(envPath)?.hasCodex).toBe(false);
+      expect(checkExistingConfig(envPath)?.credentialInEnv.codex).toBe(false);
 
       writeFileSync(envPath, 'CODEX_ACCESS_TOKEN=users-own\n');
-      expect(checkExistingConfig(envPath)?.hasCodex).toBe(false);
+      expect(checkExistingConfig(envPath)?.credentialInEnv.codex).toBe(false);
     });
 
     it('counts the env names a provider declares it reads, such as CODEX_API_KEY', () => {
@@ -94,10 +95,12 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       const envPath = join(envDir, '.env');
 
       writeFileSync(envPath, 'CODEX_API_KEY=sk-codex\n');
-      expect(checkExistingConfig(envPath)).toMatchObject({ hasCodex: true, hasClaude: false });
+      expect(checkExistingConfig(envPath)).toMatchObject({
+        credentialInEnv: { codex: true, claude: false },
+      });
 
       writeFileSync(envPath, 'OPENAI_API_KEY=sk-openai\n');
-      expect(checkExistingConfig(envPath)?.hasCodex).toBe(false);
+      expect(checkExistingConfig(envPath)?.credentialInEnv.codex).toBe(false);
     });
 
     it('tells a forge-plugin token apart from the GitHub webhook platform', () => {
@@ -126,9 +129,56 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       const result = checkExistingConfig(envPath);
 
       expect(result).not.toBeNull();
-      expect(result?.hasPi).toBe(true);
-      expect(result?.hasClaude).toBe(false);
-      expect(result?.hasCodex).toBe(false);
+      expect(result?.credentialInEnv.pi).toBe(true);
+      expect(result?.credentialInEnv.claude).toBe(false);
+      expect(result?.credentialInEnv.codex).toBe(false);
+    });
+  });
+
+  describe('formatExistingConfigSummary', () => {
+    function summaryOf(content: string): string {
+      const envPath = join(TEST_DIR, '.env');
+      writeFileSync(envPath, content);
+      const existing = checkExistingConfig(envPath);
+      if (!existing) throw new Error('expected an existing config');
+      return formatExistingConfigSummary(existing);
+    }
+
+    it('does not report a native-login Claude install as not configured', () => {
+      const summary = summaryOf(
+        '# AI Assistants\n# Claude: uses your `claude /login` session\nDEFAULT_AI_ASSISTANT=claude\n'
+      );
+
+      expect(summary).toContain('Claude: no credential in .env; native login not checked');
+      expect(summary).not.toContain('Not configured');
+    });
+
+    it('does not report a Codex install without an env key as not configured', () => {
+      const summary = summaryOf('DEFAULT_AI_ASSISTANT=codex\n');
+
+      expect(summary).toContain('Codex: no credential in .env; native login not checked');
+      expect(summary).not.toContain('Not configured');
+    });
+
+    it('says a credential is in .env without printing its value', () => {
+      const summary = summaryOf(
+        [
+          'CLAUDE_API_KEY=sk-ant-test',
+          'ARCHON_CODEX_ID_TOKEN=token1',
+          'ARCHON_CODEX_ACCESS_TOKEN=token2',
+          'ARCHON_CODEX_REFRESH_TOKEN=token3',
+          'ARCHON_CODEX_ACCOUNT_ID=account1',
+          'SLACK_BOT_TOKEN=xoxb-test',
+          'SLACK_APP_TOKEN=xapp-test',
+        ].join('\n')
+      );
+
+      expect(summary).toContain('Claude: credential in .env');
+      expect(summary).toContain('Codex: credential in .env');
+      expect(summary).toContain('Platforms: Slack');
+      for (const secret of ['sk-ant-test', 'token1', 'token2', 'token3', 'account1', 'xoxb-test']) {
+        expect(summary).not.toContain(secret);
+      }
     });
   });
 

@@ -25,7 +25,7 @@ together with `store: files` is refused because it selects two stores. Switching
 starts a separate, empty history; Archon does not import existing data. Returning to the
 previous store reveals its existing history again.
 
-File storage supports workflow runs, approval, resume, events, node sessions, codebases
+File storage supports workflow runs, attention waits, resume, events, node sessions, codebases
 and isolation records without creating `archon.db`. It stores records under
 `$ARCHON_HOME/store`:
 
@@ -70,7 +70,7 @@ owner and path. Inspect the named process before manually removing a lock. A str
 An owner record whose PID is not a positive integer, in the lock or in a resource-slot
 holder, fails the operation with `ProcessOwnerRecordError` naming its source; it is never
 read as a dead owner. `archon ai capacity` lists such a provider-attempt holder with the
-error, and `archon ai capacity release <attempt-id>` removes it. Each operation under the store lock removes `.lock-*` and
+error, and `archon capacity release --attempt <attempt-id>` removes it. Each operation under the store lock removes `.lock-*` and
 `.probe-*` scratch files left by a crashed process once their owner is provably gone.
 New scratch names carry owner identity, allowing cleanup even when a crash leaves empty
 or torn contents. Older UUID-only scratch files still require readable owner contents;
@@ -83,9 +83,9 @@ is limited by the platform's `fsync` guarantees; macOS does not force drive cach
 Triggers work with file storage: `archon trigger whoami` records a local run-as identity,
 and timer fire, admission, queueing, inspection and drain use the file store. Admission
 commits the run, request and resource holder together. A terminal or missing run releases
-its slot, and so does a run paused at a host-continued wait or gate. A run paused because
+its slot, and so does a run paused at a host-continued wait. A run paused because
 its source is unreadable keeps its slot, including while waiting for a host that can read it.
-A wait or gate resume takes a slot again ahead of queued requests. When a resume of a run whose wait is due or
+A wait resume takes a slot again ahead of queued requests. When a resume of a run whose wait is due or
 signaled, or whose pause is answered, is refused, the run records `capacity_wait` and
 waits; a refused early resume records nothing.
 Failed-run resume respects live holders, those waiting runs and queued requests.
@@ -95,13 +95,13 @@ The server refuses file storage because its routes read SQL. Provider concurrenc
 and fail at startup.
 Per-user GitHub identity (`GITHUB_APP_ID` with `TOKEN_ENCRYPTION_KEY`) fails at startup under
 file storage, because files hold no user tokens and a run would otherwise use the shared
-token. A GitHub App without `TOKEN_ENCRYPTION_KEY` works. Per-user provider credential
-mode does not prevent selecting file storage. File-store runs never read or deliver stored
-per-user provider credentials. Preflight checks environment credentials and the provider's
+token. A GitHub App without `TOKEN_ENCRYPTION_KEY` works. File-store runs never select or
+deliver a stored AI credential (`archon ai key set`, `archon ai login`): providers
+authenticate through their own login and environment credentials. Preflight checks environment credentials and the provider's
 own login, including when the CLI supplies a user identity. State documents (`archon state`)
 use the selected store. Files keep immutable JSON revisions under `state/<document-hash>/<revision>.json`, with a `name.json` record
 containing the scope and name. Writes publish through the store-wide lock and recovery
-intent. `workflow cleanup` removes old revisions while keeping each document's latest
+intent. `workflow cleanup --yes` removes old revisions while keeping each document's latest
 revision, including tombstones. User and stored credential management still require
 database storage.
 
@@ -151,8 +151,8 @@ process has exited on this host is released by the next write that meets it; one
 another host stays until an operator removes the key from the environment's metadata.
 
 Cleanup's claim holds registration exclusion through local checkout and branch removal.
-Completion and merged cleanup retain remote branches with a warning, including
-with force, because registration ownership cannot be proved after the claim
+Completion and merged cleanup never delete remote branches, including with force,
+and note one still on the remote, because registration ownership cannot be proved after the claim
 commits. Enable GitHub's
 **Automatically delete head branches** setting for merged pull requests, or follow [manual remote branch recovery](/reference/cli/#recovering-remote-branch-cleanup).
 
@@ -202,12 +202,10 @@ The app converges the schema automatically on startup (see the note above for re
 **Health check:**
 ```bash
 archon doctor
-# The database check reports whether the database is reachable
-```
-
-**List tables (PostgreSQL):**
-```bash
-psql $DATABASE_URL -c "\dt"
+# The Database check reports whether the database is reachable, its schema vintage,
+# and every table the engine expects that is missing. A missing table fails the check
+# and is named. Starting Archon again does not recreate it; restore the database from
+# a backup.
 ```
 
 ## Schema Overview
@@ -233,13 +231,13 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Metadata JSONB for command context
 
 - **`remote_agent_isolation_environments`** - Worktree isolation
-  - Tracks git worktrees per issue/PR
-  - Enables worktree sharing between linked issues and PRs
+  - Tracks the git worktrees runs work in
+  - A conversation's `isolation_env_id` names the worktree its next start works in, found again by its branch
   - Nullable `created_by_user_id` preserves the original creator across re-activation (the `ON CONFLICT DO UPDATE` clause intentionally omits this column)
 
 - **`remote_agent_workflow_runs`** - Workflow execution tracking
   - Tracks active workflows per conversation
-  - One run at a time works in a checkout. A run holds its checkout from the decision that admits it until it completes, fails or is cancelled: admitted and pending, running, or paused, at any age. A `pending` row nothing has admitted holds nothing. The claim that moves a pending run to `running`, and the resume of a failed run, read who holds the checkout under the admission lock in the transaction that moves the run. A start onto a held checkout waits as `pending` for the holding run to end; with `--no-wait`, or when the holder is the run that started it from a node or one of that run's ancestors, it is cancelled before it runs with the holder in `held_by_run_id`. An admitted trigger start that names a branch gets its path only when it runs; its claim decides that path too. When another run holds it, the start waits the same way, keeping the resource slot and item admission gave it. While a start waits, its row's `metadata.start_wait` records `{ kind, heldBy?, since }`: `kind` is `checkout`, `resource`, `item`, `install_hold`, `hold` or `run_limit` (`hold` is a start a project or item hold keeps, `install_hold` one only the install hold keeps), `heldBy` the run that holds it when one does, and `since` when it began waiting for that. The claim that makes the run `running` removes it; a reader ignores it on a run that is not `pending`, and ignores fields and kinds it does not know. A failed run whose checkout another run has taken stays `failed` and can be resumed once that run ends. Workflows declaring `mutates_checkout: false` skip the rule, also when they start with `--adopt`. [Trigger admission](/guides/workflow-triggers/#choose-a-resource-capacity-and-overlap-policy) queues or skips guarded starts on held checkouts according to `overlap`, including checkouts held by manual runs or other resources. Read-only starts may proceed beside foreign holders, and beside read-only runs of their own resource; a run of their resource that may change the checkout still holds it against them. A `workflow:` sub-run shares its parent's checkout unless the node declares `isolation: worktree`, so a run's ancestors and descendants (via `parent_run_id`) never hold it out. Children of the same `fan_out` node share the checkout by design, with their descendants; each such pair is recorded as `workflow.checkout_shared` events. Other runs on the path, including children of a different node, are held out.
+  - One run at a time works in a checkout. A run holds its checkout from the decision that admits it until it completes, fails or is cancelled: admitted and pending, running, or paused, at any age. A `pending` row nothing has admitted holds nothing. The claim that moves a pending run to `running`, and the resume of a failed run, read who holds the checkout under the admission lock in the transaction that moves the run. A start through `runStart` (`archon workflow run`, the console, chat's `/workflow`, `POST /api/run/start`) onto a held checkout is queued as a start request, with no run row yet, and admitted once the holding run ends; `archon workflow run --no-queue` refuses it instead and withdraws the request (exit 2, `refused`). A start that waits in its own process waits as `pending` for the holding run to end; when the holder is the run that started it from a node or one of that run's ancestors, it is cancelled before it runs with the holder in `held_by_run_id`. An admitted trigger start that names a branch gets its path only when it runs; its claim decides that path too. When another run holds it, the start waits the same way, keeping the resource slot and item admission gave it. While a start waits, its row's `metadata.start_wait` records `{ kind, heldBy?, since }`: `kind` is `checkout`, `resource`, `item`, `install_hold`, `hold` or `run_limit` (`hold` is a start a project or item hold keeps, `install_hold` one only the install hold keeps), `heldBy` the run that holds it when one does, and `since` when it began waiting for that. The claim that makes the run `running` removes it; a reader ignores it on a run that is not `pending`, and ignores fields and kinds it does not know. A failed run whose checkout another run has taken stays `failed` and can be resumed once that run ends. Workflows declaring `mutates_checkout: false` skip the rule, also when they start with `--adopt`. [Trigger admission](/guides/workflow-triggers/#choose-a-resource-capacity-and-overlap-policy) queues or skips guarded starts on held checkouts according to `overlap`, including checkouts held by manual runs or other resources. Read-only starts may proceed beside foreign holders, and beside read-only runs of their own resource; a run of their resource that may change the checkout still holds it against them. A `workflow:` sub-run shares its parent's checkout unless the node declares `isolation: worktree`, so a run's ancestors and descendants (via `parent_run_id`) never hold it out. Children of the same `fan_out` node share the checkout by design, with their descendants; each such pair is recorded as `workflow.checkout_shared` events. Other runs on the path, including children of a different node, are held out.
   - Stores workflow state, step progress, and parent conversation linkage
   - Nullable `user_id` records which user triggered the run
   - Nullable `item_id` references the [item](/reference/cli/#items) the run belongs to. Written once at creation; null for a run started with no item
@@ -247,6 +245,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - The `item_stopped` key of `metadata`, `{ summary }`, is written by the write that completes a top-level run on an item that stopped the item: its outcome is not in [`returns.ends`](/reference/workflow-language/#workflow-signature-inputs-returns-and-inputs) and it left no ask or wait, whether or not its end started a stage. The attention queue lists the item as `stopped` while that run is the item's last step, no step start on the item still waits to be prepared or in a resource queue, no ask or wait on the item is open, no other step of it is pending, running or paused, and no readable merge is recorded on the item. An older binary ignores the key, but lists such a run as stopped while the stage it started is still waiting
   - The `observes_item` key of `metadata`, `true`, is written when a run of a workflow that declares [`observes: true`](/reference/workflow-language/#workflow-fields) is created. Such a run is not a step of its item: it is never listed as stopped, it does not close a stop, and it neither opens an end nor keeps one from holding. Older binaries ignore the key and count the run as a step
   - The `run_failed` key of `metadata`, `true`, is written in the update that marks a top-level run failed when its failure stopped no item: a run that observes its item, or a run with no `item_id`. Attention lists the run by it. A resume removes it, and so does deleting the later run of the same workflow that closed it (on the same item, or for a run on no item a top-level run on no item of the same codebase). A failed run without it is never listed as `run_failed`; an older binary writes and reads none
+  - The `approval` key of `metadata` is written only by versions before 0.20, at the approval gate, interactive loop gate, sub-run gate or write-back gate those versions paused on. 0.20 keeps the key and reads only whether it is present, to list such a paused run in attention as `unreadable` with reason `removed_approval_gate`; nothing continues, answers or fails that run.
   - Nullable `parent_run_id` (#2121 Phase 2) — self-referential FK (`ON DELETE SET NULL`) linking a `workflow:` sub-run to the run that spawned it; null for top-level runs. Makes the run tree walkable (`findChildRuns`/`getRunAncestry`) for the abandon cascade and cost roll-up.
   - `conversation_id` cascades on conversation delete: a hard `DELETE` of a conversation would erase its run rows and silently drop the live-run cleanup pin for their isolation environments (#2868). Soft delete is the only supported path — a future hard-delete must resolve live runs first.
   - The partial indexes `idx_workflow_runs_live` on `(started_at, id)` and `idx_workflow_runs_live_path` on `working_path` hold only runs that are not terminal. Resource and run-limit admission read the live runs through the first inside their write transaction, and the checkout rule looks up one checkout's live runs through the second, so neither reads the run history. Their predicate, and the term these reads state, names the live statuses (`status IN ('pending', 'running', 'paused')`) rather than excluding the terminal ones. SQLite uses a partial index only when the query states its predicate as written. PostgreSQL, before it has statistics for a restored or bulk-loaded history, estimates a `NOT IN` as matching nearly every row and would scan that history. The admission read of one item's live runs also names `idx_workflow_runs_live` with `INDEXED BY` on SQLite, which would otherwise search `idx_workflow_runs_item_started` through every terminal run of a long-lived item
@@ -260,7 +259,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Enables workflow run detail views and debugging
   - On PostgreSQL, `event_order` follows commit order: a row committed later always has a higher value. A deferred constraint trigger (`archon_workflow_event_order`) assigns it at commit while holding an advisory lock, so committing event writers draw values one at a time. Both SQL dialects retain the committed head in `remote_agent_workflow_event_sequence`, so event or run deletion never moves it backwards. PostgreSQL draws from its non-reusing sequence; SQLite increments the high-water row under its single writer
   - Within one process, a run's standalone event writes (those not part of a larger transaction) go to the database one at a time, in the order they are issued, so they commit and read back in that order. Writes for the same run from two processes (for example the CLI and the server) are not ordered against each other
-  - The dashboard event poller follows the store's commit-ordered event feed (`event_order`) across all runs and is the console dashboard stream's only source: it maps each dashboard-relevant row to one frame, whichever process wrote it. The server's own workflow events wake it at once. Delivery is best effort, not an event history: a reconnecting client gets frames sent while it was away only within the stream's short replay buffer, and should refetch state after a longer gap. On PostgreSQL an `AFTER INSERT` trigger (`archon_workflow_event_notify`) calls `pg_notify('archon_dashboard_event', …)` so runs started out of process (the `archon` CLI / `--detach`) stream live to the console; on SQLite the poller picks them up within its interval. The trigger is Postgres-only and best-effort (a role without `CREATE TRIGGER` degrades to poll-only, not a boot failure).
+  - The dashboard event poller follows the store's commit-ordered event feed (`event_order`) across all runs and is the console dashboard stream's only source: it maps each dashboard-relevant row to one frame, whichever process wrote it. The server's own workflow events wake it at once. Delivery is best effort, not an event history: a reconnecting client gets frames sent while it was away only within the stream's short replay buffer, and should refetch state after a longer gap. On PostgreSQL an `AFTER INSERT` trigger (`archon_workflow_event_notify`) calls `pg_notify('archon_dashboard_event', …)` so runs started out of process (every `archon workflow run`, which executes in a detached process) stream live to the console; on SQLite the poller picks them up within its interval. The trigger is Postgres-only and best-effort (a role without `CREATE TRIGGER` degrades to poll-only, not a boot failure).
   - A `BEFORE DELETE` trigger copies each deleted row into `remote_agent_workflow_event_archive`, which has the same columns and no run foreign keys, so cursors saved before a deletion can still read the payload. Run retention is the exception: it deletes the streamed provider events (reply and reasoning text, heartbeats) of the runs it covers, and their archive copies with them, so the space becomes reusable (see [Store event feed](#store-event-feed) for which runs). Schema apply adds any column the events table gains to the archive as well
   - The partial index `idx_workflow_events_metrics` covers only `node_completed` rows whose `structured_output` has a `metrics` key, so [metric](/guides/metrics/) queries skip every other completion. Its predicate is textually the same as the metric records query's, which SQLite needs to use a partial index; SQLite also names it with `INDEXED BY`, because without `ANALYZE` statistics it prefers the `event_type` index
   - `idx_workflow_events_run_type` on `(workflow_run_id, event_type)` serves reads of chosen event types for a list of runs, such as run listings and the steps a metrics report reads. It reads only the requested types of each run, skipping its high-volume `provider_event` rows, and gives SQLite a better choice than walking the `event_type` index across every run
@@ -308,15 +307,28 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Encrypted at rest (AES-256-GCM); one row per Archon user (`UNIQUE(user_id)`), cascades on user deletion
   - Numeric `github_user_id` anchors the commit no-reply email
 
-- **`remote_agent_user_provider_keys`** - Per-user AI-provider credentials (API key or OAuth subscription blob)
+- **`remote_agent_user_provider_keys`** - Per-user AI-provider credentials older builds stored (API key or OAuth subscription blob). This build only reads it, once per row, to adopt each as a named credential; older binaries may still use it
   - Encrypted at rest (AES-256-GCM, same `TOKEN_ENCRYPTION_KEY`); one row per `(user_id, provider)`, cascades on user deletion
-  - `kind` records `api_key` vs `oauth`; resolved + injected into the user's runs/chat env at execution time
   - `provider` holds **vendor-canonical** credential ids (`anthropic`, `openai`, `github-copilot`, plus Pi backend vendors) — legacy `claude`/`codex`/`copilot` rows are renamed by an idempotent startup data fix (the vendor row wins when both exist)
+
+- **`remote_agent_credentials`** - The install's named AI credentials (#6520): API keys, OAuth subscription blobs and Claude Code setup tokens
+  - Encrypted at rest (AES-256-GCM, same key); one row per `(vendor, name)`; `kind` records `api_key` vs `oauth`
+  - `vendor` has no CHECK, so a new vendor needs no schema change
+
+- **`remote_agent_credential_defaults`** - Which credential the install (`project_key` NULL) or a project spends per vendor, by credential name
+  - One install default per vendor and one per `(vendor, project_key)` (partial unique indexes); written only by `archon credential use` (`credentialUse`)
+  - No foreign key to `remote_agent_credentials`: a default whose credential was removed stays, so the runs it covers refuse instead of falling back
+
+- **`remote_agent_credential_adoptions`** - Each `remote_agent_user_provider_keys` row already adopted as a named credential, so the adoption runs once per row and a credential the operator removes never comes back. The adopted credential is named after its user's display name (lowercased, spaces as hyphens) when that is unique for the vendor, else the user id; a vendor with a single row also gets it as the install default
 
 - **`remote_agent_user_ai_prefs`** - Per-user AI preferences (personal model tiers, `@custom` aliases, default assistant + default chat model)
   - NON-encrypted (model names aren't secrets); one row per user (`UNIQUE(user_id)`), cascades on user deletion
   - `tiers` / `aliases` are JSON-as-TEXT; folded into model resolution above the install and repo config. `default_provider` covers chat and, for `claude` and `codex`, the tiers nobody has set, unless the run's `--config` sets an assistant; a workflow node uses the install or repo default when it, its workflow and the run's config give no provider. `default_model` pins the user's direct-chat model (written atomically with `default_provider`; applied only when the effective chat provider matches, and never to workflow nodes). Resolution follows the **acting user**: workflow runs use the run starter; chat turns use the message **sender** (the conversation creator's row is only a fallback when no sender identity resolves)
   - Editable via the console "Just me" scope, `archon ai … --scope user`, or `/api/auth/me/ai-prefs*`
+
+- **`remote_agent_operator_tokens`** - Named [operator tokens](/reference/api/#operator-tokens) (`archon operator token create`)
+  - `token_hash` is the hex SHA-256 of the token (`UNIQUE`); the token itself is never stored. `name` is the declared name a request with the token records; names may repeat
+  - Revoking a token deletes its row, so its next request is refused
 
 - **`remote_agent_web_push_subscriptions`** - Browsers opted in to run-attention Web Push
   - One row per browser endpoint (`UNIQUE(endpoint)`), owned by the user who enabled it and cascaded on user deletion; only that owner can delete it
@@ -338,7 +350,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Deduplicates deliveries by `(source_instance_id, delivery_id)` when the source supplies a delivery ID; `delivery_id` is nullable, and the unique constraint does not deduplicate receipts without one
 
 - **`remote_agent_items`** - The durable thing runs are about
-  - `id`, `project_key`, `key`, `created_at` and `title`; `(project_key, key)` is unique. `title` is what the item is called, null until `archon workflow title` sets it. `project_key` is the engine's project key, the one `remote_agent_state_revisions` scopes by
+  - `id`, `project_key`, `key`, `created_at` and `title`; `(project_key, key)` is unique. `title` is what the item is called, null until `archon item title-set` sets it. `project_key` is the engine's project key, the one `remote_agent_state_revisions` scopes by
   - Holds no status, stage or config. Where an item stands is derived from its runs
   - Written the first time a start, run, ruling or link names the key in a project. The engine gives `key` no meaning and never parses it
 
@@ -347,24 +359,32 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `item_id`, `text`, `by_declared` or `by_user_id` (who, when they said), `via` (the surface), `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `created_at`
   - `UNIQUE(withdraws)` refuses a second withdrawal. `id` is text in both dialects. The engine stores the text and never reads it
 
-- **`remote_agent_item_ends`** - Ends of an item: a statement that nothing more will happen on it, by an operator (`archon workflow end`) or by the engine when a run completes with an outcome its workflow lists in [`returns.ends`](/reference/workflow-language/#workflow-signature-inputs-returns-and-inputs) (`via` `engine`, `from_run_id` the run, `from_node_path` its `returns:` node, no `by_*`)
+- **`remote_agent_item_ends`** - Ends of an item: a statement that nothing more will happen on it, by an operator (`archon item end`) or by the engine when a run completes with an outcome its workflow lists in [`returns.ends`](/reference/workflow-language/#workflow-signature-inputs-returns-and-inputs) (`via` `engine`, `from_run_id` the run, `from_node_path` its `returns:` node, no `by_*`)
   - Append-only: no row is updated or deleted. `seq` is the recording order and `id` is text in both dialects
   - `item_id`, `reason`, `by_declared` or `by_user_id`, `via`, `from_run_id`, `from_node_path` and `created_at`, as for rulings
   - A binary that predates the table never reads it and shows the item as before
 - **`remote_agent_item_end_runs`** - The runs an end saw on its item's steps and below them, copied in the transaction that records the end; an end a finishing outcome records copies only the steps that started no later than its run
   - One row per run: `end_id`, `run_id` (no foreign key) and `execution_claim`, the run's metadata claim, which every resume writes fresh
   - An end holds while every step on its item, and every run below one, is one it saw and not resumed since, none of them is live, and no start of a step is queued on the item. A run that records `observes_item` is not a step and is not read, and a queued start whose prepared launch records it counts for nothing; a binding not yet prepared has no role and does not open the end. A new step or a resume, even from a transaction that overlapped the end's, opens the item while that run exists. The rule reads only the runs that exist, so deleting runs the end saw leaves it holding, and deleting the run that opened the item makes it hold again
-- **`remote_agent_item_merges`** - The merge of an item's change, as the forge reported it (`archon workflow merged`, a run's `pr.merge`, or a run's end that reads the forge for the item's change, `via` `engine`)
+- **`remote_agent_refused_start_runs`** - The runs a refused binding start saw on the items with its key and below their steps, copied in the transaction that records the refusal, as an end's are
+  - One row per run: `receipt_id` and `binding_id` (the refused binding row, deleted with it), `run_id` (no foreign key) and `execution_claim`
+  - The refusal still stops its item while every step there, and every run below one, is one it saw and not resumed since; a step started by the same receipt, or by the same engine event (the same `source_actor` and `delivery_id` on a run-ended, run-failed or asks-settled receipt; each failure of a run is its own delivery), is left out of that comparison. `runs_seen_recorded` on the binding row marks the copy made, since an empty copy is valid. NULL means an older binary recorded the refusal, before the table or after it beside a newer binary; such a refusal is read by the rule that binary listed it by, a step started on the item after its row was last written
+- **`remote_agent_item_merges`** - The merge of an item's change, as the forge reported it (`archon item merge-record`, a run's `pr.merge`, or a run's end that reads the forge for the item's change, `via` `engine`)
   - Append-only, one row per item: `item_id` is the primary key, so the fact is recorded once and a second report keeps the first
   - `change` (the forge's identity of the merged change, never parsed), `merge_commit` (nullable), `merged_at` (the forge's merge time), `via`, `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `created_at`
-- **`remote_agent_item_landings`** - The branch an item's change lands on (`archon workflow landing`)
+- **`remote_agent_item_landings`** - The branch an item's change lands on (`archon landing record`)
   - One row per item: `item_id` is the primary key, and recording again replaces the row
   - `branch`, `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `recorded_at`
-- **`remote_agent_item_changes`** - The change proposed for an item, such as its pull request URL (`archon workflow change`, or an applied `archon forge pr.create` on a run with the item)
+- **`remote_agent_item_run_configs`** - The [run config](/reference/cli/#workflow-config) an item carries: a fresh start on the item that names no config runs on it (`archon workflow config`, or a start that names a config)
+  - One row per item: `item_id` is the primary key, and recording again replaces the row. A run keeps the config it started with; only a later start reads the row
+  - `run_config` is the layer sealed as a run's `metadata.run_config` is (JSONB on PostgreSQL, text on SQLite), so env values are never stored in plaintext
+  - `by_declared` or `by_user_id`, `via`, `from_run_id`, `from_node_path` (the calling run and node, unverified, with no foreign key) and `created_at` record who set it, as for rulings
+  - The table is created once, and that upgrade copies each item's config from its latest run (`via` `upgrade`, `created_at` that run's start). A later schema apply copies nothing. A binary that predates the table never reads it
+- **`remote_agent_item_changes`** - The change proposed for an item, such as its pull request URL (`archon item change-record`, or an applied `archon forge pr.create` on a run with the item)
   - One row per item: `item_id` is the primary key, and recording again replaces the row
   - `change` (the forge's identity of the change, never parsed), `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `recorded_at`
   - When a run on the item ends and the item has no merge, the engine reads the change's merge from the forge and records one it reports in `remote_agent_item_merges`. A binary that predates the table never reads it
-- **`remote_agent_item_priorities`** - An item's own priority (`archon workflow priority`)
+- **`remote_agent_item_priorities`** - An item's own priority (`archon item priority-set`)
   - One row per item: `item_id` is the primary key, and the row existing means priority. Clearing deletes the row. An item `part_of` one with a row, through active links at any depth, has priority too; that is resolved on each read, never stored
   - `item_id` is its only column
   - Admission orders queued start requests by priority, then `queue_position`. No request column changes, so an older binary admits by `queue_position` alone
@@ -373,7 +393,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `pass_owner_host`, `pass_owner_pid`, `pass_owner_instance` and `pass_started_at` name the process running the destination's pass, all null when none runs; one pass runs at a time across the server and CLI processes. `pass_requested` is 1 when another process asked the holder for one more pass
   - What the tracker showed stays in its `attention_notice_sent` ledger rows, not here
 - **`remote_agent_item_links`** - Links between items: accepted, directed relations
-  - One row per link, read from `from_item_id` to `to_item_id`, with `kind` one of `depends_on`, `part_of` or `duplicate_of`. The engine acts on a link as the [CLI reference](/reference/cli/#workflow-link) describes; an active `part_of` carries the landing branch of the item it points at (`remote_agent_item_landings`). The kind is checked in code, not by a database constraint, so a later kind needs no schema change; a binary that reads a kind it does not know reports that link as unreadable and reads the rest of the item
+  - One row per link, read from `from_item_id` to `to_item_id`, with `kind` one of `depends_on`, `part_of` or `duplicate_of`. The engine acts on a link as the [CLI reference](/reference/cli/#link) describes; an active `part_of` carries the landing branch of the item it points at (`remote_agent_item_landings`). The kind is checked in code, not by a database constraint, so a later kind needs no schema change; a binary that reads a kind it does not know reports that link as unreadable and reads the rest of the item
   - `by_declared` or `by_user_id`, `via`, `from_run_id`, `from_node_path` and `created_at` record who recorded the link, as for rulings. They and the link itself are never updated
   - Ending a link writes the `ended_*` columns once (`ended_at`, `ended_via`, who, and the calling run); the row is kept, never deleted. `ended_at` and `ended_via` are set together
   - While `ended_at` is null, `(from_item_id, to_item_id, kind)` is unique (a partial unique index), so an active link is stored once. A link joins two different items. The schema allows the two items to be in different projects; the CLI records links within one
@@ -383,6 +403,15 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Opened in the write that completes the run; `run_id` is the run that left the ask and names its set, `workflow_name` the run's workflow, `position` its place in the set and `ask` the JSON the run left
   - Closes once: `closed_as` is `answered`, `withdrawn` or `replaced`, NULL while open. An answer or withdrawal sets `answer` (answers only), `closed_at`, `closed_via`, `closed_by_declared` or `closed_by_user_id`, and `closed_from_run_id` and `closed_from_node_path` (unverified); a replacement sets `closed_at` and `replaced_by_run_id`
   - `run_id` has no foreign key, so run cleanup keeps the record: the item read takes its asks, their answers and its settled sets from these rows. `ask` and `answer` are read tolerantly, since more than one binary reads them. The `ask_answered`, `ask_withdrawn` and `asks_settled` events on the run that left the set notify readers of the run's event tail, and go with that run
+- **`remote_agent_attention_claims`** - An operator's [claim](/reference/cli/#workflow-claim) on an attention item, keyed by the item's `ref`
+  - One row per claimed ref: an ask's, or one pause of a run. `by_declared` or `by_user_id` names the holder, as an ask's close names its answerer; both NULL names nobody (an operator that gives no name is recorded under the install operator's name)
+  - Held while `lease_ends_at` is after now. Nothing sweeps or marks a row: every read compares the lease with now, and a later claim write deletes lapsed rows. Releasing deletes the row
+  - The answer to an ask and to a `wait: attention` pause reads the claim inside its own transaction, so an answer and another operator's claim never both pass. No foreign key: a claim on an item that closed is simply moot
+  - The attention sequence (`remote_agent_attention_sequence`) is a value that triggers on every table the attention readers read advance on each write that changes a row, so attention waiters in any process wake instead of re-reading the list on a timer. A host's attention observer (below) advances it too, when what it observes changes. A one-row table on SQLite, advanced in the writer's transaction; a sequence on PostgreSQL, whose advance is announced with `NOTIFY archon_dashboard_event` (payload `attention`) when the writer commits. It carries no item content
+- **`remote_agent_attention_observers`** - Which process on a host probes the attention kinds no write opens (a run's owner gone, `no_waker`, trigger files that do not read), keyed by `host_id`, the install's trigger host
+  - `holder` names the process (its machine, pid and a random part); it holds the row while `lease_ends_at` is after now. A process contends only while it has an attention waiter: it takes a lapsed lease over, renews its own every probe, and sets `lease_ends_at` to the epoch before its last waiter returns. A process that is killed leaves its lease running; the next contender on the same machine takes it over once it finds the holder's pid gone. Nothing sweeps a row
+  - `observed` is a digest of the holder's last observation, never its content. A write that changes it advances the attention sequence in the same transaction, so waiters wake only when the result changes, also across a change of holder
+  - No attention reader reads it, so no trigger counts it. No foreign key
 - **`remote_agent_item_waits`** - What a completed run said its item waits for outside Archon ([`returns.waits`](/reference/workflow-language/#waits-what-an-item-waits-for-outside-archon))
   - Opened in the write that completes the run; `run_id` is the run that left the wait and names its set, `workflow_name` the run's workflow, `position` its place in the set, `event` and `about` what it waits for, `about_kind` the form of `about` (`commit`, the exact value an event carries, the default and what rows written before the column read as; or `branch`, when `about` is a branch name met the first time its head settles green), `subject_kind` and `subject_number` the issue or pull request it names (`pr` or `issue` and its number; NULL when it names none, and on rows written before the columns existed; `branch`, with no number, for a wait about a branch, which names no subject: an older binary ignores `about_kind` and matches `about` as text, but only ever a wait whose `subject_kind` is NULL, `pr` or `issue`, so it never meets a branch wait, and reads the unknown kind as no subject), and `deadline_at` when it falls due (`created_at` plus its `within_minutes`). A wake binding that maps no item matches a wait by its subject, and every wake compares `about` and `about_kind` together
   - A set closes once, all its rows together: `closed_as` is `met`, `replaced` or `withdrawn`, NULL while open, with `closed_at`. A met set records the receipt and binding the event started in `met_by_receipt_id` and `met_by_binding_id`, written in the transaction that records the event; a replaced one `replaced_by_run_id`
@@ -393,12 +422,13 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Tracks binding revision, host, intent, preparation status, owner, and error
   - `event_input_names` lists which of the intent's inputs came from the source event; preparation passes those only to a workflow that declares them
   - `start_limit` holds the binding's start limit (JSON) and `grants_limit` the name of the limit it grants; kept beside the intent, which older binaries parse strictly. A start refused at its limit is `rejected` with the reason in `preparation_error`
+  - `runs_seen_recorded` is set by the write that records a refusal once it has copied the runs the refusal saw into `remote_agent_refused_start_runs`; null on any other row, and on a refusal an older binary recorded, which no upgrade fills in
 
 - **`remote_agent_resource_slots`** - Keyed resource capacity
   - Stores capacity per `resource_key` for workflow and provider-attempt admission
 
-- **`remote_agent_install_hold`** - The install hold (`archon hold set|lift`)
-  - One row (`id = 'install'`) while the hold is set, with `set_by` (the CLI identity that set it), `set_at`, an optional `reason`, and `set_id`, a value new on each set, so a lift or an allow can name the set it means even when two sets share a `set_at`. A row an older binary set has no `set_id`; a lift that names a set keeps it. No row means no hold
+- **`remote_agent_install_hold`** - The install hold (`archon hold set|withdraw`)
+  - One row (`id = 'install'`) while the hold is set, with `set_by` (the CLI identity that set it), `set_at`, an optional `reason`, and `set_id`, a value new on each set, so a withdrawal or an allow can name the set it means even when two sets share a `set_at`. A row an older binary set has no `set_id`; a withdrawal that names a set keeps it. No row means no hold
   - Admission reads it under the admission lock and admits no new run while it is present, unless an allow excepts it. Binaries older than the table never read it
 
 - **`remote_agent_holds`** - Holds on one project or one item (`archon hold set --project|--item`)
@@ -406,7 +436,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Binaries older than the table do not read it and admit past these holds; they still honour the install hold
 
 - **`remote_agent_hold_allows`** - Allows (`archon hold allow`): an exception for a project or item to one broader hold
-  - Names the hold it excepts: `excepts_hold_id` for a project or item hold (deleted with it), or `excepts_install_at` and `excepts_install_set_id`, the `set_at` and `set_id` of the install hold it excepted, so an install hold set again is a different hold the allow does not except. An allow with an `excepts_install_set_id` matches the install hold by `set_id`; one without (an older binary wrote it, or it excepts an install hold an older binary set) matches by `set_at`. Lifting a hold deletes its allows in the same transaction
+  - Names the hold it excepts: `excepts_hold_id` for a project or item hold (deleted with it), or `excepts_install_at` and `excepts_install_set_id`, the `set_at` and `set_id` of the install hold it excepted, so an install hold set again is a different hold the allow does not except. An allow with an `excepts_install_set_id` matches the install hold by `set_id`; one without (an older binary wrote it, or it excepts an install hold an older binary set) matches by `set_at`. Withdrawing a hold deletes its allows in the same transaction
 
 - **`remote_agent_resource_slot_holders`** - Resource capacity holders
   - Tracks workflow runs and provider attempts occupying a slot
@@ -419,14 +449,31 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Nullable `item_id` references the item a start named, resolved when the binding is prepared, so a start that waits for capacity already has its item. The run takes it at admission
   - Nullable `start_limit` (JSON, read tolerantly since more than one binary reads it) and `grants_limit` (a limit name) record the start limit a binding start counted under and the limit it granted. A binding's start limit on an item is derived from these rows, their `status` and `queue_position`, at admission and in the item read; it is never kept as a counter. Rows are never deleted
 
+- **`remote_agent_host_drains`** - The last drain outcome of each host whose drain failed
+  - `host_id`, `outcome` (`failed` or `ok`), `cause` (the redacted failure, set only when `failed`) and `outcome_at` (when the current outcome began, so a host that keeps failing keeps its first failure time)
+  - Written by every drain of a host, and by a run end on a replaced engine that cannot start the installed engine's drain. A host that never failed has no row
+  - Read by the `drain_failed` attention item, listed while starts wait on a failed host, and by the `unreadable_start` item of a queued start on that host, which carries the failure in place of `drain_failed`
+
 - **`remote_agent_start_limit_resets`** - When a start limit on an item last reset
   - One row per run that completed on an item that has a start limit or a grant, written under the admission lock in the transaction that completes the run: `item_id`, the run's `workflow_name`, its completion as `reset_at` (for display), `after_position`, the highest request `queue_position` at that moment, and `queued_ids`, a JSON array of the item's limit requests still queued then
   - A limit whose `resetOn` names that workflow counts, from its latest row (highest `id`), only requests above `after_position` or listed in `queued_ids`. Event order, not time, so a start and a reset in the same second still order
   - Kept apart from the run row so run cleanup does not bring earlier rounds back. Rows are only inserted
 
+- **`remote_agent_start_grants`** - An operator's grant of one more start past the start limit that refused a start
+  - Written by `archon trigger retry --grant`, in the transaction that records the retry's receipt: the refusal it answers (`refusal_receipt_id`, the first receipt of the retry chain, and `binding_id`), the `item_id`, the retry's receipt (`retry_receipt_id`), the limit (`limit_name`) and who granted it, in the act columns a ruling has (`by_declared`, `by_user_id`, `by_proof`, `via`, `from_run_id`, `from_node_path`, `created_at`)
+  - One row per refusal (primary key `refusal_receipt_id`, `binding_id`), so a refusal is granted once, however often it is retried
+  - `request_id` is set by admission, in the transaction that writes the retry's request, when the limit is used up and the grant lets that start through. The item's `startLimits` then count the start as granted and used. A grant whose `request_id` is null is unused: its retry was refused before admission used it (the refusal no longer stood), or its queued request went back to preparation, which clears it. An unused grant moves to the next retry of the same refusal that is granted
+
 - **`remote_agent_auth_user` / `remote_agent_auth_session` / `remote_agent_auth_account` / `remote_agent_auth_verification`** - Better Auth tables for opt-in web login
   - **PostgreSQL only.** Always created on Postgres via the idempotent schema apply, but populated only when web auth is enabled (`DATABASE_URL` + `BETTER_AUTH_SECRET`)
-  - Owned and shaped by Better Auth (text ids, camelCase columns); Archon never queries them directly — a session maps to the canonical `users` row via `user_identities('web', <betterAuthUserId>)`
+  - Owned and shaped by Better Auth (text ids, camelCase columns). Archon reads them directly only to name the person of an OAuth grant (`remote_agent_auth_user.name`); a session maps to the canonical `users` row via `user_identities('web', <betterAuthUserId>)`
+
+- **`remote_agent_auth_oauth_client` / `remote_agent_auth_oauth_resource` / `remote_agent_auth_oauth_client_resource` / `remote_agent_auth_oauth_access_token` / `remote_agent_auth_oauth_refresh_token` / `remote_agent_auth_oauth_consent` / `remote_agent_auth_oauth_client_assertion`** - Better Auth OAuth-provider records for MCP OAuth sign-in
+  - **PostgreSQL only**, same treatment as the web-login tables. Populated only when `/mcp` offers OAuth (web login plus an `ARCHON_PUBLIC_URL` at the root of its host)
+  - Access and refresh tokens are opaque and stored only as hashes, with the resource and scopes they were granted for; the issued values (`archon_at_…`, `archon_rt_…`) are never stored
+  - Shaped by Better Auth, but read by Archon too: a grant is a (user, client) pair, and the grant store (`packages/core/src/db/oauth-grants.ts`) lists the pairs from their consent and live tokens, never selecting a `token` column, and ends one by deleting the pair's consent and tokens in one transaction (`archon operator oauth-grant`, and a client's own revocation of its refresh token)
+
+- **`remote_agent_auth_jwks`** - Better Auth JWT signing keys, written by no current build: MCP OAuth tokens are opaque, so no keys are made. The table stays, empty or with keys an earlier build wrote, because schema changes are additive-only
 
 ## Schema initialization and upgrades
 
@@ -461,10 +508,14 @@ savepoint rolls back trigger installation and leaves the completion fingerprint 
 Only trigger-install permission errors use this polling fallback. Version-row writes,
 fingerprint writes (including a missing version row), and other trigger errors abort initialization.
 Source checkouts all record the applied build as `dev`, so a
-checkout that predates the PostgreSQL fingerprint can converge against the same database
-without invalidating a newer checkout's fingerprint, and the newer checkout keeps the older
-function bodies. To force convergence in that case, clear it:
-`UPDATE remote_agent_schema_version SET schema_fingerprint = NULL WHERE id = 1`.
+source checkout from before 2026-10-28, when the PostgreSQL fingerprint was added, can converge
+against a database shared with a newer checkout without invalidating the newer checkout's
+fingerprint. The newer checkout then skips convergence and keeps the older function bodies.
+Released installs cannot reach this state, because each release records its own version as the
+applied build. Archon has no command to force convergence. To stop it happening again, update
+the old checkout or stop running it against that database. A database already in this state
+keeps the older function bodies until a build with a different fingerprint converges against
+it: a later checkout whose schema SQL changed, or a released build.
 
 ### Workflow origin compatibility
 
@@ -520,7 +571,11 @@ The engine-written records read this way:
 - the file store's request and receipt documents and the `origin` in its run documents,
   kept on write-back;
 - the top-level keys of `metadata.wait`. Its nested options, recommendation and answer
-  stay strict (see the table below).
+  stay strict (see the table below);
+- the refusal reason: the `reason` of each `refused` entry in `metadata.item_stopped` and
+  of a binding row's `refusal`. A reason code the reader does not know reads as that code,
+  shows as a reason this version does not know, quoting the code, and leaves the start
+  refused. The stop's entry is kept, with its code, when the stop is written back.
 
 Only the records marked above are held to keeping an unknown key on write-back. For any
 other record, do not rely on a key the reader does not know surviving a write. Two places
@@ -538,7 +593,7 @@ that mixes two variants. An in-place launch lane that names a branch is refused.
 `asks_checkout` record that carries `refused` is a refusal whatever else it carries, and
 one whose `refused` is not a reason is invalid, which also refuses the checkout. In the
 SQL stores, a queued launch the reader cannot read holds its queue, is listed in the
-attention queue, and is withdrawn with `archon trigger withdraw <request-id>`.
+attention queue, and is withdrawn with `archon trigger withdraw --request <request-id>`.
 
 So an optional field can be added to such a record without breaking an older reader,
 which acts as if the field were absent. A field that cannot go into the record this way,
@@ -598,12 +653,13 @@ initial runs and records written before this field existed have none. It does no
 holds a checkout: a run holds its own until it ends, whatever its timestamps. Both API run
 lists expose the nullable phase timestamp as ISO text.
 
-Workflow cleanup ages terminal runs by the later of `started_at` and
-`active_phase_started_at`, falling back to `started_at` when the phase is null, in
-PostgreSQL, SQLite and file stores. This also retains runs recently resumed by an
-older writer that advanced `started_at` without updating the phase timestamp. A run created
-10 days ago, resumed yesterday and finished today survives `archon workflow cleanup 7`.
-This preserves cleanup's active-phase age behavior.
+Workflow cleanup and run-file retention age terminal runs by `completed_at`, in PostgreSQL,
+SQLite and file stores. Every terminal write records it and every resume clears it, so it is
+never before the run's latest start. A run with none, one an older writer ended without
+recording it, is aged by its latest start, the later of `started_at` and
+`active_phase_started_at`. A run created 10 days ago that finished today survives
+`archon workflow cleanup --days 7 --yes`, whether it waited the whole time or was resumed
+yesterday.
 
 The upgrade adds a nullable column in SQLite and PostgreSQL; missing phase fields in file
 records read as null. Existing timestamps are retained without backfill. Creation times
@@ -627,18 +683,19 @@ its run id:
   as `store_key` in its `workflow_source` metadata. A run captured before the store existed
   holds its own copy.
 
-Deleting a run removes all three, through `archon workflow cleanup <days>`. [Run-file retention](/reference/configuration/#run-file-retention) removes
+Deleting a run removes all three, through `archon workflow cleanup --days <n> --yes`. [Run-file retention](/reference/configuration/#run-file-retention) removes
 all three from runs that ended more than `retention.days` days ago (default 14) and keeps
 the row:
 `archon serve` and `archon workflow wake --watch` run it every `CLEANUP_INTERVAL_HOURS`,
-and `archon workflow cleanup --retention` on demand. It first records the time on the
+and `archon workflow cleanup --retention --yes` on demand (without `--yes` it lists what it
+would free). It first records the time on the
 run's nullable `files_retired_at` column (a field of the file store's run record), and a
 run with it set is never resumed, recovered or adopted. If a removal fails part way, the
 row stays retired and the paths left are reported: retention keeps the row whatever
-happens to the files, unlike `cleanup <days>`, whose row stays deleted. On PostgreSQL,
+happens to the files, unlike `workflow cleanup --days <n> --yes`, whose row stays deleted. On PostgreSQL,
 which other Archon homes may share, retention marks no run and removes no files: it
 reports every run past the window as kept. Any other run keeps its files. A run that a run which has not ended
-continues from (`--adopt` or `--supersedes`) is not deleted: an adopter reads the source's
+continues from (`--adopt`, `--supersedes` or `workflow restart`) is not deleted: an adopter reads the source's
 artifacts as `$ADOPTED_RUN_DIR`. Removing a run's source link never removes the store
 entry it points to. Once no run's link names an entry, the same removal deletes the entry
 and counts it in `files.removedSourceEntries`, unless the entry is itself a link (a
@@ -646,8 +703,9 @@ capture moved elsewhere and linked back): that entry is left in place. Publishin
 entry take the store's lock, so a starting run never links an entry cleanup is removing.
 When a project's `workflow-source/runs/` exists but cannot be read (a relocated directory
 whose volume is offline), cleanup removes none of its entries and reports why.
-When `cleanup <days>` cannot remove a path it reports it
-with its error, and the run's row stays deleted. Archon removes a path only where it sits on disk under
+When `workflow cleanup --days <n> --yes` cannot remove a path, the rows stay deleted and
+the call is refused with `removal_incomplete` (exit 2), printing what was removed and each
+path it could not remove with the error. Archon removes a path only where it sits on disk under
 `$ARCHON_HOME/workspaces`: when a run directory such as `logs/` links outside it, the
 path is itself a link other than a run's frozen-source link into its project's source
 store, or it holds a link leading out of `$ARCHON_HOME/workspaces`, the path is reported
@@ -670,12 +728,13 @@ Run retention deletes the streamed provider events of the runs it covers, on SQL
 PostgreSQL alike. The freed space is reused by new rows. The database still grows with the
 events retention keeps and with the archive rows of runs deleted earlier.
 
-On SQLite the file keeps its size until it is rewritten. To shrink it once, stop every
-Archon process on the home, back up `archon.db`, and run `sqlite3 ~/.archon/archon.db
-'VACUUM;'`. `VACUUM` rewrites the whole file and needs free disk of about its size.
+On SQLite the file keeps its size until it is rewritten. To shrink it, stop the server and
+every waker for the home, take a backup with `archon home backup`, and run
+`archon home compact`. It refuses, and changes nothing, while a server, a waker, the install
+hold, a live or waiting run or another connection may use the store, or while the home's volume
+has less free space than the database; each refusal names what to stop or free. It reports the
+size before and after. See [`home compact`](/reference/cli/#home-compact).
 
-On PostgreSQL, autovacuum makes the space reusable, and a plain `VACUUM` of
-`remote_agent_workflow_events` and `remote_agent_workflow_event_archive` can also return
-empty pages at the end of a table to the operating system. Only when that does not reclaim
-enough is `VACUUM FULL` needed: it rewrites the tables and holds an exclusive lock on them
-while it runs. Archon runs none of these.
+On PostgreSQL, autovacuum makes the space reusable. Archon does not compact PostgreSQL:
+returning space to the operating system is up to your database tools or provider, and
+`archon home compact` refuses there.

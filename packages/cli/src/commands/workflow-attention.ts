@@ -1,9 +1,5 @@
-import {
-  splitAttentionRead,
-  scopeAttentionDegraded,
-  type AttentionDegraded,
-} from '@archon/workflows/schemas/attention-degraded';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { AttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
+import type { CliReaders } from '../utils/command-host';
 import type { AttentionWatch } from '@archon/workflows/engine-port';
 import { WorkflowEventCursorError, workflowEventCursor } from '@archon/workflows/store';
 import { attentionWatchReader, type AttentionWatchLevel } from '@archon/workflows/attention-needs';
@@ -12,28 +8,31 @@ import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-
 import {
   attentionProjectForCwd,
   projectRefForCodebase,
-  attentionQueueSource,
-  withNoWakerItem,
-  resolveAttentionProject,
+  operatorAttentionQueue,
+  type RegisteredProjectRef,
 } from '@archon/core/operations/attention-queue';
+import {
+  type ProjectTargetRefusal,
+  resolveTargetProject,
+} from '@archon/core/operations/run-target';
 import {
   countAttentionQueue,
   countAttentionWaitStarts,
   type AttentionQueueCounts,
 } from '@archon/workflows/attention-counts';
 import {
-  listAttentionQueue,
+  readAttentionList,
   readAttentionQueueItem,
   type AttentionQueueItem,
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import {
   parseAttentionQueueRequest,
-  selectAttentionQueue,
   type AttentionQueueScope,
 } from '@archon/workflows/attention-query';
 import { MetricsQueryError, resolveMetricsWindow } from '@archon/workflows/metrics';
 import { countWorkflowNotices, listWorkflowNotices } from '@archon/workflows/workflow-notice';
+import { claimHolderText } from '@archon/workflows/schemas/attention-claim';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import {
   describeHold,
@@ -49,6 +48,7 @@ import {
   noticeText,
 } from './workflow-attention-text';
 import { getLog, inheritedWorkflowCodebase, resolveRunIdArg } from './workflow-shared';
+import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
 
 export interface WorkflowAttentionOptions {
   json?: boolean;
@@ -86,7 +86,7 @@ export interface WorkflowAttentionOptions {
  * short run id still matches from a project subdirectory.
  */
 export async function resolveAttentionRunId(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   cwd: string
 ): Promise<string> {
@@ -94,9 +94,23 @@ export async function resolveAttentionRunId(
   return resolveRunIdArg(host, runId, undefined, 'pass-through', codebase?.id);
 }
 
+/** `--project` refused as the operations refuse it; `--json` prints the refusal and its code. */
+class AttentionProjectRefused extends Error {
+  constructor(readonly refusal: ProjectTargetRefusal) {
+    super(refusal.message);
+    this.name = 'AttentionProjectRefused';
+  }
+}
+
+async function requestedProject(host: CliReaders, spec: string): Promise<RegisteredProjectRef> {
+  const resolved = await resolveTargetProject(host.records.codebases, spec);
+  if (!resolved.ok) throw new AttentionProjectRefused(resolved.refusal);
+  return resolved.project;
+}
+
 /** Chat scope takes precedence over the CLI's explicit or working-directory scope. */
 export async function attentionScope(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   opts: Pick<WorkflowAttentionOptions, 'project' | 'all'>
 ): Promise<AttentionQueueScope> {
@@ -104,12 +118,8 @@ export async function attentionScope(
   if (inherited) {
     const project = projectRefForCodebase(inherited);
     if (opts.project !== undefined) {
-      const requested = await resolveAttentionProject(host.records.codebases, opts.project);
-      if (
-        requested.codebaseId !== null
-          ? requested.codebaseId !== inherited.id
-          : requested.key !== project.key
-      ) {
+      const requested = await requestedProject(host, opts.project);
+      if (requested.codebaseId !== inherited.id) {
         throw new Error('--project cannot override the selected chat project.');
       }
     }
@@ -119,7 +129,7 @@ export async function attentionScope(
   const project =
     opts.project === undefined
       ? await attentionProjectForCwd(host.records.codebases, cwd)
-      : await resolveAttentionProject(host.records.codebases, opts.project);
+      : await requestedProject(host, opts.project);
   return { kind: 'project', project };
 }
 
@@ -134,7 +144,7 @@ export async function attentionScope(
  * affects no run.
  */
 export async function workflowAttentionWatch(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   opts: WorkflowAttentionOptions
 ): Promise<number> {
@@ -215,10 +225,10 @@ export async function workflowAttentionWatch(
 /**
  * The attention queue as typed JSON for answerers outside Archon: the items in scope,
  * how many fall under each project or label value, or the one item a run stands for.
- * Read-only; answering goes through `answer`, `approve`, `reject` or `respond`.
+ * Read-only; answering goes through `answer`.
  */
 export async function workflowAttentionCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   runId: string | undefined,
   opts: WorkflowAttentionOptions
@@ -226,7 +236,8 @@ export async function workflowAttentionCommand(
   try {
     rejectConflictingAttentionOptions(runId, opts);
     if (opts.watch) return await workflowAttentionWatch(host, cwd, opts);
-    const source = withNoWakerItem(attentionQueueSource(host.deps.store, host.records.isolation));
+    // A CLI process wakes no runs, and cannot know whether a server runs `--no-wake`.
+    const source = operatorAttentionQueue(host.deps.store, host.records.isolation, 'wakes_none');
     if (runId !== undefined) return await attentionRunCommand(host, cwd, source, runId, opts.json);
 
     const { labels, order, countBy } = parseAttentionQueueRequest(opts);
@@ -246,20 +257,19 @@ export async function workflowAttentionCommand(
         'No attention waits opened in that window.'
       );
     }
-    const { values: items, degraded } = splitAttentionRead(await listAttentionQueue(source));
-    const reports = scopeAttentionDegraded(degraded, scope).degraded ?? [];
+    const { items, degraded } = await readAttentionList(source, { scope, labels, order });
     if (countBy !== undefined)
       return await renderAttentionCounts(
         countAttentionQueue(items, { scope, labels, countBy }),
         scope,
         opts.json,
-        reports
+        degraded
       );
     return await renderAttentionItems(
-      selectAttentionQueue(items, { scope, labels, order }),
+      items,
       scope,
       opts.json,
-      reports,
+      degraded,
       scopedHolds(await host.deps.store.listHolds(), scope)
     );
   } catch (error) {
@@ -277,7 +287,7 @@ function rejectFlagsWithoutTheirMode(opts: WorkflowAttentionOptions): void {
     needs('--notices', '--watch, or --since to list the notices of a window');
   if (opts.notices && opts.protocol)
     throw new Error('workflow attention --watch takes --notices or --protocol, not both');
-  if (opts.after !== undefined && !opts.protocol) needs('--after', '--watch --protocol');
+  if (opts.after !== undefined && !opts.protocol) needs('--after', '--wait, or --watch --protocol');
   if (opts.since !== undefined && opts.countBy === undefined && !opts.notices)
     needs('--since', '--count-by or --notices');
 }
@@ -287,7 +297,7 @@ function rejectFlagsWithoutTheirMode(opts: WorkflowAttentionOptions): void {
  * oldest first, or how many fall under each project or label value.
  */
 async function noticesCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   scope: AttentionQueueScope,
   labels: AttentionQueueItem['labels'],
   countBy: ReturnType<typeof parseAttentionQueueRequest>['countBy'],
@@ -342,7 +352,7 @@ function rejectConflictingAttentionOptions(
 
 /** `workflow attention <run-id>`: the one item the run stands for, null when it needs none. */
 async function attentionRunCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   source: AttentionQueueSource,
   runId: string,
@@ -415,9 +425,8 @@ function attentionCountRows(counts: AttentionQueueCounts): [AttentionCountEntry,
         entry,
         entry.answeredBy === null
           ? '(open, or answerer not recorded)'
-          : 'declared' in entry.answeredBy
-            ? `${entry.answeredBy.declared} (self-declared)`
-            : `user ${entry.answeredBy.userId}`,
+          : // A count groups answers by name, not by how the name was established.
+            claimHolderText(entry.answeredBy, null),
       ]);
   }
 }
@@ -492,6 +501,13 @@ async function attentionCommandFailure(
   runId: string | undefined,
   json: boolean | undefined
 ): Promise<number> {
+  if (error instanceof AttentionProjectRefused) {
+    const { refusal } = error;
+    if (json)
+      await writeJsonLine({ ok: false, action: 'attention', error: refusal.message, refusal });
+    else console.error(`Error: ${refusal.message}`);
+    return OPERATION_REFUSAL_EXIT;
+  }
   const err = error as Error;
   if (!(error instanceof MetricsQueryError))
     getLog().error({ err, runId }, 'cli.workflow_attention_failed');

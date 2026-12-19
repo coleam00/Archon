@@ -8,7 +8,13 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
-import type { AttentionEntry, ItemAsk, RunFailedEntry, StoppedEntry } from '../primitives/run';
+import type {
+  AttentionEntry,
+  ItemAsk,
+  RefusedStartEntry,
+  RunFailedEntry,
+  StoppedEntry,
+} from '../primitives/run';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -19,7 +25,7 @@ const { NeedsYouPage } = await import('./NeedsYouPage');
 
 function ask(ref: string, key: string): ItemAsk {
   return {
-    kind: 'attention',
+    kind: 'ask',
     ref,
     project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
     item: { id: `id-${key}`, projectKey: 'acme/web', key },
@@ -270,7 +276,13 @@ test("moving to another project's tab leaves the asks answered here behind", asy
 });
 
 /** A stopped item on `key`, with the lines the server sent for it. */
-function stopped(runId: string, key: string, workflow: string, lines: string[]): StoppedEntry {
+function stopped(
+  runId: string,
+  key: string,
+  workflow: string,
+  lines: string[],
+  restartable = false
+): StoppedEntry {
   return {
     ref: `stopped:${runId}`,
     kind: 'stopped',
@@ -279,6 +291,7 @@ function stopped(runId: string, key: string, workflow: string, lines: string[]):
     pausedAt: null,
     lines,
     stoppedIn: { runId, workflow },
+    restartable,
   };
 }
 
@@ -287,7 +300,8 @@ function runFailed(
   runId: string,
   workflow: string,
   resumable: boolean,
-  lines: string[]
+  lines: string[],
+  restart: RunFailedEntry['restart'] = 'record'
 ): RunFailedEntry {
   return {
     ref: `run-failed:${runId}`,
@@ -298,14 +312,21 @@ function runFailed(
     lines,
     failedIn: { runId, workflow },
     resumable,
+    restart,
   };
 }
 
 // The CLI's own lines (`attentionItemWithoutRunLines`), as the server sends them.
-const failed = stopped('run-1', 'issue-198', 'stage-build', [
-  'stage-build failed: provider stream ended before settled',
-  'start it again from its record, which closes this: archon workflow run --supersedes run-1',
-]);
+const failed = stopped(
+  'run-1',
+  'issue-198',
+  'stage-build',
+  [
+    'stage-build failed: provider stream ended before settled',
+    'start it again from its record, which closes this: archon workflow restart --run run-1',
+  ],
+  true
+);
 const refused = stopped('run-2', 'issue-300', 'link', [
   "link ended as 'waiting'; a start it caused was refused",
   'the start of attend (binding b-1) was refused before launch at 2026-12-01T10:00:00.000Z: no default AI provider is set',
@@ -347,6 +368,13 @@ test("a stopped item prints the server's lines as they came, links its run, and 
   expect(root.querySelector(`[data-attention-entry="${failed.ref}"]`)?.textContent).toContain(
     '#198'
   );
+  // Only the stop whose text offers a restart from its record has the button.
+  for (const entry of [failed, refused, unfollowed, limited, unknown])
+    expect(
+      [...root.querySelectorAll(`[data-attention-entry="${entry.ref}"] button`)].map(
+        button => button.textContent
+      )
+    ).toEqual(entry === failed ? ['Restart'] : []);
   // The badge counts what the tab draws: two asks and five stops.
   expect(root.querySelector('[data-needs-count]')?.textContent).toBe('7');
   expect(root.querySelector('[role="status"]')?.textContent).toMatch(/^7\b/);
@@ -356,11 +384,16 @@ test("a failed run prints the server's lines, links the run and offers what the 
   const resumable = runFailed('run-6', 'inspect', true, [
     "inspect failed: Bash node 'review' failed: the provider refused the request",
     'no stop on the item shows this failure, and no other step on it clears it',
-    'to clear this, start it again from its record: archon workflow run --supersedes run-6',
+    'to clear this, start it again from its record: archon workflow restart --run run-6',
   ]);
-  const retired = runFailed('run-7', 'review', false, [
-    'review failed: launch failed before the first node',
-  ]);
+  // A run on a pull request's head: its restart is from its binding, which no button takes.
+  const retired = runFailed(
+    'run-7',
+    'review',
+    false,
+    ['review failed: launch failed before the first node'],
+    'binding'
+  );
   const root = await mount('/console/p/web/needs-you', undefined, [resumable, retired]);
   const buttons = (entry: RunFailedEntry) =>
     [...(root.querySelectorAll(`[data-attention-entry="${entry.ref}"] button`) ?? [])].map(
@@ -372,7 +405,7 @@ test("a failed run prints the server's lines, links the run and offers what the 
       root.querySelector(`[data-attention-entry="${entry.ref}"] a`)?.getAttribute('href')
     ).toBe(`/console/p/web/r/${entry.failedIn.runId}`);
   }
-  expect(buttons(resumable)).toEqual(['Resume', 'Abandon']);
+  expect(buttons(resumable)).toEqual(['Resume', 'Restart', 'Abandon']);
   expect(buttons(retired)).toEqual(['Abandon']);
 });
 
@@ -401,7 +434,7 @@ test('the tab and its badge show what the server lists for the project, a key-on
     pausedAt: null,
     start: { requestId: 'request-1', resource: 'build', hostId: 'host-1', behind: 1 },
   };
-  const withdraw = 'withdraw it: archon trigger withdraw request-1';
+  const withdraw = 'withdraw it: archon trigger withdraw --request request-1';
   const originalFetch = globalThis.fetch;
   const asked: string[] = [];
   globalThis.fetch = Object.assign(
@@ -484,7 +517,9 @@ function serveStalledRun(run: object): { bodies: string[]; restore: () => void }
       const url = input instanceof Request ? input.url : String(input);
       if (url.endsWith('/end-turn')) {
         bodies.push(String(init?.body));
-        return Response.json({ success: true, message: 'Recorded for inspect, security.' });
+        return Response.json({
+          runs: [{ runId: 'run-9', workflowName: 'review', nodes: ['inspect', 'security'] }],
+        });
       }
       return Response.json({
         run: {
@@ -535,6 +570,7 @@ test("each stalled stream is a card with its open calls, and its action ends all
     await pressIn(inspect, 'Record end-turn request');
     expect(bodies.map(body => JSON.parse(body))).toEqual([
       {
+        run: 'run-9',
         stalls: STALLED_CALLS.map(({ streamId, toolCallId, raisedAt }) => ({
           streamId,
           toolCallId,
@@ -568,3 +604,167 @@ test.each([
     }
   }
 );
+
+/**
+ * The project's list as the server sends it, holding the stop `failed` draws, so the page's
+ * read after the restart keeps the card and its feedback in view.
+ */
+const listedStop = {
+  runs: [],
+  items: [
+    {
+      kind: 'stopped',
+      ref: failed.ref,
+      project: failed.project,
+      item: failed.item,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      stoppedIn: { runId: 'run-1', workflow: 'stage-build', outcome: null },
+      summary: null,
+      failed: { error: 'provider stream ended before settled' },
+      // The server marks a stop whose text offers the restart.
+      restartable: true,
+    },
+  ],
+  answerRefusals: {},
+  lines: { [failed.ref]: failed.lines },
+};
+
+/** Serve the restart route with `answer` and the attention read with `listed`. */
+function serveRestart(
+  answer: Response,
+  listed: object = listedStop
+): { posted: unknown[]; restore: () => void } {
+  const originalFetch = globalThis.fetch;
+  const posted: unknown[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path === '/api/run/restart') {
+        posted.push(JSON.parse(String(init?.body)));
+        return answer;
+      }
+      if (path.startsWith('/api/runs/attention')) return Response.json(listed);
+      return Response.json({});
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  return { posted, restore: () => (globalThis.fetch = originalFetch) };
+}
+
+const restartButton = (root: HTMLElement) =>
+  [...root.querySelectorAll(`[data-attention-entry="${failed.ref}"] button`)].find(
+    button => button.textContent === 'Restart'
+  );
+
+test("the Stopped card's Restart starts the run again from its record and links the new run", async () => {
+  const server = serveRestart(
+    Response.json({
+      runs: [
+        {
+          runId: 'run-1',
+          workflowName: 'stage-build',
+          receiptId: 'receipt-1',
+          newRunId: 'run-new-1',
+          start: { receiptId: 'receipt-1', outcome: 'matched', bindings: [] },
+        },
+      ],
+    })
+  );
+  try {
+    const root = await mount('/console/p/web/needs-you', [], [failed]);
+    await press(restartButton(root));
+    await settle();
+    expect(server.posted).toEqual([{ run: 'run-1' }]);
+    const card = root.querySelector(`[data-attention-entry="${failed.ref}"]`);
+    expect(card?.textContent).toContain('Restarted as run run-new-');
+    expect(
+      [...(card?.querySelectorAll('a') ?? [])].map(link => link.getAttribute('href'))
+    ).toContain('/console/r/run-new-1');
+    // One restart per card: a second click would start a second run.
+    expect(restartButton(root)).toBeUndefined();
+  } finally {
+    server.restore();
+  }
+});
+
+test("a refused restart shows the server's reason on the Stopped card", async () => {
+  const message = 'Run run-1 is a workflow: sub-run; restart its parent instead.';
+  const server = serveRestart(
+    Response.json({ error: message, refusal: { code: 'sub_run', message } }, { status: 409 })
+  );
+  try {
+    const root = await mount('/console/p/web/needs-you', [], [failed]);
+    await press(restartButton(root));
+    await settle();
+    expect(server.posted).toEqual([{ run: 'run-1' }]);
+    expect(root.querySelector(`[data-attention-entry="${failed.ref}"]`)?.textContent).toContain(
+      message
+    );
+  } finally {
+    server.restore();
+  }
+});
+
+test("a refused restart's card offers that restart again, shows its refusal, and another refused start's offers none", async () => {
+  const refusedStart = (receipt: string, restartOf: RefusedStartEntry['restartOf']) => ({
+    ref: `refused:${receipt}:restart`,
+    kind: 'refused_start' as const,
+    project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
+    item: { id: 'id-issue-303', projectKey: 'acme/web', key: 'issue-303' },
+    pausedAt: null,
+    lines: ['the restart was refused'],
+    restartOf,
+  });
+  const restart = refusedStart('receipt-8', { runId: 'run-8', workflow: 'stage-build' });
+  const fired = refusedStart('receipt-9', undefined);
+  const message = 'The restart of run run-8 was refused. The cause: the workflow is gone';
+  // Refused again: the read after it lists the restart under its new receipt.
+  const again = {
+    kind: 'refused_start',
+    ref: 'refused:receipt-10:restart',
+    project: restart.project,
+    item: restart.item,
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    start: {
+      receiptId: 'receipt-10',
+      bindingId: 'restart',
+      hostId: null,
+      workflow: 'stage-build',
+      itemKey: 'issue-303',
+      reason: 'launch_preparation_failed',
+      reasonText: 'preparing its launch failed',
+      restartOf: 'run-8',
+      retryable: false,
+    },
+  };
+  const server = serveRestart(
+    Response.json({ error: message, refusal: { code: 'refused', message } }, { status: 409 }),
+    { runs: [], items: [again], answerRefusals: {}, lines: { [again.ref]: restart.lines } }
+  );
+  try {
+    const root = await mount('/console/p/web/needs-you', [], [restart, fired]);
+    const buttons = (ref: string) => [
+      ...root.querySelectorAll(`[data-attention-entry="${ref}"] button`),
+    ];
+    expect(buttons(fired.ref)).toEqual([]);
+    await press(buttons(restart.ref).find(button => button.textContent === 'Restart'));
+    await settle();
+    expect(server.posted).toEqual([{ run: 'run-8' }]);
+    // The next read lists it under the new receipt; the card keeps the refusal in view.
+    await act(async () => {
+      invalidate(K.projectAttention('web'));
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(root.querySelector(`[data-attention-entry="${again.ref}"]`)?.textContent).toContain(
+      message
+    );
+  } finally {
+    server.restore();
+  }
+});

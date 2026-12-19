@@ -438,6 +438,7 @@ describe('executeDagWorkflow -- script nodes', () => {
         finalize: mock(async () => ({ requiresApproval: false })),
         applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
         discardChanges: mock(async () => undefined),
+        destroy: mock(async () => undefined),
       };
       mockDeps.store.releaseRunForUnreadableSource.mockImplementation(
         async (_id, _release, beforePublish) => {
@@ -1060,7 +1061,7 @@ describe('executeDagWorkflow -- script nodes', () => {
       event => event.event_type === 'node_failed' && event.step_name === 'report-denied-operation'
     );
     expect(failed?.data?.error).toBe(
-      "Script node 'report-denied-operation' failed [exit 7]: EACCES: script operation denied"
+      "Script node 'report-denied-operation' failed [exit 7] running 'bun': EACCES: script operation denied"
     );
   });
 

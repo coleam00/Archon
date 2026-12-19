@@ -116,7 +116,7 @@ describe('dry-run code execution', () => {
     expect(failureResult.outcome).toBe('failed');
     expect(failureResult.trace[0]).toMatchObject({
       state: 'failed',
-      reason: "Bash node 'code' failed [exit 7]: nope",
+      reason: `Bash node 'code' failed [exit 7] running '${git.resolveBashPath()}': nope`,
     });
   });
 
@@ -220,7 +220,7 @@ process.exit(9);`,
     expect(result.outcome).toBe('failed');
     expect(result.trace[0]).toMatchObject({
       state: 'failed',
-      reason: `${runtime === 'sh' ? 'Bash' : 'Script'} node 'code' failed [exit 7]: no diagnostic output`,
+      reason: `${runtime === 'sh' ? 'Bash' : 'Script'} node 'code' failed [exit 7] running '${runtime === 'sh' ? git.resolveBashPath() : runtime}': no diagnostic output`,
     });
   });
 
@@ -252,7 +252,7 @@ process.exit(9);`,
       });
       expect(result.outcome).toBe('failed');
       expect(result.trace[0]?.reason).toBe(
-        "Script node 'code' failed [exit 7]: no diagnostic output"
+        `Script node 'code' failed [exit 7] running '${runtime}': no diagnostic output`
       );
     }
   );
@@ -395,14 +395,18 @@ process.exit(9);`,
     expect(result.trace[0]?.state).toBe('failed');
     expect(result.trace[0]?.reason).toBe(
       process.platform === 'win32'
-        ? "Script node 'code' failed [exit 1]: no diagnostic output"
-        : "Script node 'code' failed: no diagnostic output [signal SIGTERM]"
+        ? "Script node 'code' failed [exit 1] running 'bun': no diagnostic output"
+        : "Script node 'code' failed running 'bun': no diagnostic output [signal SIGTERM]"
     );
   });
 
   test.each([
-    [null, 'SIGTERM', "Script node 'code' failed: no diagnostic output [signal SIGTERM]"],
-    [1, null, "Script node 'code' failed [exit 1]: no diagnostic output"],
+    [
+      null,
+      'SIGTERM',
+      "Script node 'code' failed running 'bun': no diagnostic output [signal SIGTERM]",
+    ],
+    [1, null, "Script node 'code' failed [exit 1] running 'bun': no diagnostic output"],
   ] as const)('reports termination code %s and signal %s', async (code, signal, reason) => {
     const script = 'process.kill(process.pid, "SIGTERM");';
     const spawn = spyOn(git, 'execFileAsync').mockRejectedValueOnce(
@@ -777,7 +781,7 @@ process.exit(9);`,
       nodes: [
         {
           id: 'code',
-          bash: `printf '%s|%s|%s|%s|%s|%s|%s' "$WORKFLOW_ID" "$BASE_BRANCH" "$ARGUMENTS" "$LOG_DIR" "$LOOP_PREV_OUTPUT" "$REJECTION_REASON" "$ARCHON_RUN_ENV_KEYS"`,
+          bash: `printf '%s|%s|%s|%s|%s|%s' "$WORKFLOW_ID" "$BASE_BRANCH" "$ARGUMENTS" "$LOG_DIR" "$LOOP_PREV_OUTPUT" "$ARCHON_RUN_ENV_KEYS"`,
         },
       ],
     });
@@ -792,8 +796,8 @@ process.exit(9);`,
     expect(fields.slice(0, 3)).toEqual(['dry-run', 'dry-run-base', 'hello']);
     expect(fields[3]).toContain(`${sep}dry-run-`);
     expect(fields[3]).toEndWith(`${sep}logs`);
-    expect(fields.slice(4, 6)).toEqual(['', '']);
-    expect(JSON.parse(fields[6] ?? 'null')).toEqual([...EXEC_NODE_ENVIRONMENT_NAMES]);
+    expect(fields[4]).toBe('');
+    expect(JSON.parse(fields[5] ?? 'null')).toEqual([...EXEC_NODE_ENVIRONMENT_NAMES]);
   });
 
   test('a dry run that executes nothing creates no temp directory', async () => {

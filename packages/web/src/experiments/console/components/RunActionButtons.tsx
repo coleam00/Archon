@@ -59,6 +59,19 @@ export function ResumeButton({ busy, onClick }: ActionButtonProps): ReactElement
   );
 }
 
+export function RestartButton({ busy, onClick }: ActionButtonProps): ReactElement {
+  return (
+    <button
+      type="button"
+      onClick={own(onClick)}
+      disabled={busy !== null}
+      className="rounded-lg border border-border-bright bg-surface-elevated px-4.5 py-2.5 text-console-13 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
+    >
+      {busy === 'restart' ? 'Restarting…' : 'Restart'}
+    </button>
+  );
+}
+
 export function AbandonButton({ busy, onClick }: ActionButtonProps): ReactElement {
   return (
     <button
@@ -76,7 +89,9 @@ export function ActionFeedback({
   notice,
   error,
   resumeRefused,
-}: Pick<RunActions, 'notice' | 'error' | 'resumeRefused'>): ReactElement | null {
+  restarted = null,
+}: Pick<RunActions, 'notice' | 'error' | 'resumeRefused'> &
+  Partial<Pick<RunActions, 'restarted'>>): ReactElement | null {
   if (error !== null) {
     const holder = resumeRefused?.holderRunId ?? null;
     return (
@@ -98,6 +113,25 @@ export function ActionFeedback({
       </span>
     );
   }
+  if (restarted !== null)
+    return (
+      <span role="status" className="ml-2 font-mono text-console-11 text-text-secondary">
+        {restarted.newRunId === null ? (
+          'Restart recorded; it starts once its host prepares it.'
+        ) : (
+          <>
+            Restarted as{' '}
+            <Link
+              to={runDetailPath({ id: restarted.newRunId, projectId: null })}
+              onClick={event => event.stopPropagation()}
+              className="underline hover:text-text-primary"
+            >
+              run {restarted.newRunId.slice(0, 8)}
+            </Link>
+          </>
+        )}
+      </span>
+    );
   return notice !== null ? (
     <span role="status" className="ml-2 font-mono text-console-11 text-text-secondary">
       {notice}

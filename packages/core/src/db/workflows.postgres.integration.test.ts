@@ -33,7 +33,6 @@ mock.module('@archon/paths', () => ({
     fatal() {},
   }),
   // Named imports of ./workflows; unused by the paths under test.
-  captureApprovalResolved: () => undefined,
   isTelemetryDisabled: () => true,
   captureWorkflowTerminal: () => undefined,
 }));
@@ -46,6 +45,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
   let db: import('./adapters/postgres').PostgresAdapter;
   let workflows: typeof import('./workflows');
   let conversationId: string;
+  let scratchUrl: string;
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
@@ -53,11 +53,12 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     // SCRATCH_DB is a compile-time constant, safe to inline as an identifier.
     await admin.query(`DROP DATABASE IF EXISTS "${SCRATCH_DB}" WITH (FORCE)`);
     await admin.query(`CREATE DATABASE "${SCRATCH_DB}"`);
-    const scratchUrl = new URL(baseUrl!);
-    scratchUrl.pathname = `/${SCRATCH_DB}`;
+    const scratch = new URL(baseUrl!);
+    scratch.pathname = `/${SCRATCH_DB}`;
+    scratchUrl = scratch.toString();
 
     const { PostgresAdapter, postgresDialect } = await import('./adapters/postgres');
-    db = new PostgresAdapter(scratchUrl.toString());
+    db = new PostgresAdapter(scratchUrl);
 
     mock.module('./connection', () => ({
       pool: db,
@@ -143,7 +144,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     }
   );
 
-  test('a durable attention notification wakes an attached waiter before its poll', async () => {
+  test('an attention write from another connection wakes an attached waiter through NOTIFY', async () => {
     const realRunLiveOwner = { ...(await import('../services/run-live-owner')) };
     mock.module('../services/run-live-owner', () => ({
       ...realRunLiveOwner,
@@ -151,21 +152,21 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
       watchRunLiveOwner: async () => ({ kind: 'attached', handle: { unsubscribe() {} } }),
     }));
     const { waitForRunAttention } = await import('../services/run-attention-watch');
-    const { WORKFLOW_EVENT_NOTIFY_CHANNEL } = await import('./adapters/types');
+    const { createAttentionSequenceWatcher } = await import('./attention-sequence');
+    const { PostgresAdapter } = await import('./adapters/postgres');
+    // The watcher listens on a pool of its own, as another process would.
+    const listening = new PostgresAdapter(scratchUrl);
+    // Never read on a timer: only the NOTIFY can wake the waiter before its deadline.
+    const subscribeAttention = createAttentionSequenceWatcher(
+      () => ({ db: listening, listener: listening }),
+      { readMs: 60_000 }
+    );
     const id = await seed('running', {});
     let attached: (() => void) | undefined;
     const ready = new Promise<void>(resolve => {
       attached = resolve;
     });
-    const waiting = waitForRunAttention(workflows, id, {
-      doorbell: (runId, onDoorbell) =>
-        db.listen(
-          WORKFLOW_EVENT_NOTIFY_CHANNEL,
-          payload => {
-            if (payload === runId) onDoorbell();
-          },
-          () => undefined
-        ),
+    const waiting = waitForRunAttention({ ...workflows, subscribeAttention }, id, {
       deadlineMs: 3000,
       pollIntervalMs: 60000,
       onAttached: () => {
@@ -173,6 +174,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
       },
     });
     await ready;
+    const writtenAt = Date.now();
     await workflows.setToolCallAttention(id, 's', [
       {
         streamId: 's',
@@ -190,6 +192,9 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
       kind: 'attention',
       attention: { kind: 'stalled_tool_calls', runId: id, status: 'running' },
     });
+    // Well inside the deadline: the NOTIFY woke it.
+    expect(Date.now() - writtenAt).toBeLessThan(1000);
+    await listening.close();
   });
 
   async function seed(status: string, metadata: Record<string, unknown>): Promise<string> {
@@ -210,32 +215,6 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     );
     return rows[0].metadata;
   }
-
-  test.each(['resolve', 'cancel'] as const)(
-    '%s checks the expected occurrence atomically',
-    async mode => {
-      const approval = { nodeId: 'later', pauseId: 'current', message: 'Choose', type: 'approval' };
-      const id = await seed('paused', { approval });
-      const resolve = (expectedNodeId: string | { nodeId: string; pauseId: string }) =>
-        mode === 'resolve'
-          ? workflows.resolveApprovalGate(
-              id,
-              { approval: { ...approval, resolved: 'approved' } },
-              [],
-              expectedNodeId
-            )
-          : workflows.resolveAndCancelApprovalGate(id, [], { step_name: 'later' }, expectedNodeId);
-      expect(await resolve('earlier')).toEqual({ resolved: false });
-      expect((await workflows.getWorkflowRun(id))?.metadata.approval).toEqual(approval);
-      expect((await workflows.getWorkflowRun(id))?.status).toBe('paused');
-      expect(await resolve('later')).toEqual({ resolved: false });
-      expect(await resolve({ nodeId: 'later', pauseId: 'old' })).toEqual({ resolved: false });
-      expect(await resolve({ nodeId: 'later', pauseId: 'current' })).toEqual({ resolved: true });
-      expect((await workflows.getWorkflowRun(id))?.status).toBe(
-        mode === 'resolve' ? 'paused' : 'cancelled'
-      );
-    }
-  );
 
   test('resuming an interrupted run removes its stop reason and error keys', async () => {
     const id = await seed('failed', {
@@ -261,35 +240,6 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
 
     expect(Object.keys(await storedMetadata(id))).not.toContain('writeback_apply_claimed');
     expect(await workflows.claimWriteback(id)).toEqual({ claimed: true });
-  });
-
-  test('concurrent gate pauses keep one owner', async () => {
-    const id = await seed('running', { unrelated: 'keep' });
-    const first = { nodeId: 'first', type: 'approval' as const, message: 'Review first' };
-    const second = { ...first, nodeId: 'second', message: 'Review second' };
-    const results = await Promise.allSettled([
-      ...[first, second].map(context =>
-        workflows.pauseWorkflowRun(id, context, undefined, {
-          workflow_run_id: id,
-          step_name: context.nodeId,
-          event_type: 'node_suspended',
-          data: { suspend_point: 'approval' },
-        })
-      ),
-    ]);
-    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
-    expect(results.filter(result => result.status === 'rejected')).toHaveLength(1);
-    const active = results[0].status === 'fulfilled' ? first : second;
-    expect((await workflows.getWorkflowRun(id))!.metadata.approval).toEqual(active);
-    const suspended = await db.query<{ step_name: string }>(
-      "SELECT step_name FROM remote_agent_workflow_events WHERE workflow_run_id = $1 AND event_type = 'node_suspended'",
-      [id]
-    );
-    expect(suspended.rows.map(row => row.step_name)).toEqual([active.nodeId]);
-    expect((await storedMetadata(id)).unrelated).toBe('keep');
-    expect(
-      await workflows.resolveApprovalGate(id, { approval: { ...active, resolved: 'approved' } }, [])
-    ).toEqual({ resolved: true });
   });
 
   test('unknown continuation prefixes produce typed refusals for both modes', async () => {
@@ -336,7 +286,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
         },
       },
       { run: 'abc12345' },
-      { applies: () => true, statePhrase: 'any' }
+      { applies: () => true, statePhrase: 'any', takesAll: true }
     );
     expect(target).toMatchObject({ ok: false, refusal: { code: 'unknown_run' } });
   });

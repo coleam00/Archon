@@ -23,6 +23,8 @@ type ViewHandler = (args: {
 
 export class StubSlack {
   posts: Post[] = [];
+  // Every postMessage call, including the ones failPost rejects before recording a post.
+  postAttempts = 0;
   updates: Update[] = [];
   ephemerals: Ephemeral[] = [];
   added: Reaction[] = [];
@@ -51,6 +53,7 @@ export class StubSlack {
   client = {
     chat: {
       postMessage: async (args: Post) => {
+        this.postAttempts += 1;
         if (this.failPost) {
           const error = this.failPost;
           this.failPost = undefined;
@@ -125,7 +128,7 @@ export class StubSlack {
     if (
       this.events.size !== 2 ||
       this.commands.size !== 2 ||
-      this.actions.length !== 3 ||
+      this.actions.length !== 2 ||
       this.views.size !== 1
     )
       throw new Error('handlers must register before start');

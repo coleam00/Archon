@@ -127,8 +127,8 @@ describe('the ref of an event wait', () => {
     expect(eventWaitRef(paused({ ...eventWait, pauseId: 'pause-1' }))).toBe('run-1:pause-1');
   });
 
-  test('names a wait from before pause identities by its step', () => {
-    expect(eventWaitRef(paused(eventWait))).toBe('run-1:legacy:checks');
+  test('gives no ref to a wait an older version recorded without a pause identity', () => {
+    expect(eventWaitRef(paused(eventWait))).toBeUndefined();
   });
 
   test('is undefined for a run not paused, or paused at another kind of wait', () => {
@@ -243,6 +243,7 @@ describe('a usage-limit wait', () => {
         getCodebase: async () => null,
         getItem: async () => null,
         getItemPriority: async () => null,
+        listAttentionClaims: async () => new Map(),
         listEventsForRuns: async () => new Map([['limited', events]]),
       },
       branchOf: async () => null,
@@ -312,6 +313,7 @@ describe('owner observations', () => {
         getCodebase: async () => null,
         getItem: async () => null,
         getItemPriority: async () => null,
+        listAttentionClaims: async () => new Map(),
         listEventsForRuns: async () => new Map(),
       },
       branchOf: async () => null,
@@ -390,6 +392,7 @@ describe('a continuation a host gave up on', () => {
       getCodebase: async () => null,
       getItem: async () => null,
       getItemPriority: async () => null,
+      listAttentionClaims: async () => new Map(),
       listEventsForRuns: async () => new Map(),
     },
     branchOf: async () => null,
@@ -401,7 +404,9 @@ describe('a continuation a host gave up on', () => {
       paused({ wait, continuation_given_up: givenUp(wait.resumeAt) })
     );
     expect(item).toMatchObject({ kind: 'unreadable', reason: 'continuation_given_up' });
-    expect(item && 'detail' in item ? item.detail : '').toContain('archon workflow resume parked');
+    expect(item && 'detail' in item ? item.detail : '').toContain(
+      'archon workflow resume --run parked'
+    );
   });
 
   test('is inert once the run waits at another continuation', async () => {
@@ -428,7 +433,7 @@ describe('a continuation a host gave up on', () => {
     expect(await goneDetail(null)).toContain('archon workflow abandon --run parked');
     const child = await goneDetail('parent-run');
     expect(child).toContain('archon workflow abandon --run parent-run');
-    expect(child).not.toContain('--supersedes parked');
+    expect(child).not.toContain('restart --run parked');
   });
 
   test('a run with nothing left to wait for reads the same in the list and on its own', async () => {

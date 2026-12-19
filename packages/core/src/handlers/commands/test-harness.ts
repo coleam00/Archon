@@ -20,7 +20,7 @@ import {
   WorktreeRemovalInProgressError,
 } from '@archon/isolation/types';
 import { createMockLogger } from '../../test/mocks/logger';
-import type { Codebase, Conversation, Session, WorkflowRequest } from '../../types';
+import type { Codebase, CommandResult, Conversation, Session, WorkflowRequest } from '../../types';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ListedWorkflowRun } from '../../schemas/workflow-run';
 import {
@@ -42,7 +42,6 @@ import type * as IsolationEnvironmentDb from '../../db/isolation-environments';
 import type * as SessionDb from '../../db/sessions';
 import type * as WorkflowDb from '../../db/workflows';
 import type * as WorkflowEventDb from '../../db/workflow-events';
-import type * as WorkflowNodeSessionDb from '../../db/workflow-node-sessions';
 import { DetachedRunOwnerUnavailableError as RealDetachedRunOwnerUnavailableError } from '../../services/run-owner-stop';
 
 export const operator: RunActor = { kind: 'operator' };
@@ -133,6 +132,12 @@ export function makeWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowR
 export function startRequest(request: WorkflowRequest | undefined): WorkflowRequest {
   expect(request?.kind).toBe('start');
   return request as WorkflowRequest;
+}
+
+/** The text of a command's reply; a workflow hand-off has none and fails the test. */
+export function replyText(result: CommandResult): string {
+  if (result.workflow !== undefined) throw new Error('expected a reply, got a workflow hand-off');
+  return result.message;
 }
 
 export const EMPTY_DASHBOARD_COUNTS = {
@@ -242,15 +247,6 @@ export const mockUpdateWorkflowRun = mock<typeof WorkflowDb.updateWorkflowRun>((
 // findChildRuns → pool.query → created and schema-initialised a real SQLite
 // database on disk, in a test that reads as fully mocked (#2240).
 export const mockFindChildRuns = mock<typeof WorkflowDb.findChildRuns>(() => Promise.resolve([]));
-// CAS gate resolvers (#2113) — approve/reject stamp the resolution atomically here
-// instead of via updateWorkflowRun. resolveAndCancelApprovalGate is the atomic
-// resolve+cancel for terminal reject outcomes. Default to "won the race".
-export const mockResolveApprovalGate = mock<typeof WorkflowDb.resolveApprovalGate>(() =>
-  Promise.resolve({ resolved: true })
-);
-export const mockResolveAndCancelApprovalGate = mock<
-  typeof WorkflowDb.resolveAndCancelApprovalGate
->(() => Promise.resolve({ resolved: true }));
 
 // Workflow events database mocks
 export const mockCreateWorkflowEvent = mock<typeof WorkflowEventDb.createWorkflowEvent>(() =>
@@ -281,7 +277,6 @@ export let spyDiscoverWorkflows: ReturnType<typeof spyOn>;
 // Mock database modules (safe - these don't have standalone tests that would be affected)
 mock.module('../../db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   updateConversation: mockUpdateConversation,
 }));
@@ -317,11 +312,10 @@ mock.module('../../db/workflows', () => ({
   resumeWorkflowRun: mockResumeWorkflowRun,
   failWorkflowRun: mockFailWorkflowRun,
   updateWorkflowRun: mockUpdateWorkflowRun,
-  resolveApprovalGate: mockResolveApprovalGate,
-  resolveAndCancelApprovalGate: mockResolveAndCancelApprovalGate,
 }));
 
 mock.module('../../db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -330,15 +324,11 @@ mock.module('../../db/workflow-events', () => ({
   createWorkflowEvent: mockCreateWorkflowEvent,
 }));
 
-// Mock the node-session DB layer so /workflow reset-sessions exercises the real
-// operation (resetWorkflowNodeSessions) without touching a database. Safe from
+// Mock the node-session DB layer so nothing the handlers load opens a database. Safe from
 // mock.module pollution because command-handler.test.ts runs as its own isolated
 // `bun test` invocation (declared by @archon-test-isolated).
-export const mockDeleteWorkflowNodeSessions = mock<
-  typeof WorkflowNodeSessionDb.deleteWorkflowNodeSessions
->(() => Promise.resolve({ deleted: 0 }));
 mock.module('../../db/workflow-node-sessions', () => ({
-  deleteWorkflowNodeSessions: mockDeleteWorkflowNodeSessions,
+  deleteWorkflowNodeSessions: mock(() => Promise.resolve({ deleted: 0 })),
   listWorkflowNodeSessions: mock(() => Promise.resolve([])),
   upsertWorkflowNodeSession: mock(() => Promise.resolve()),
 }));
@@ -401,19 +391,21 @@ export const mockIsolationDestroy = mock(
       worktreeRemoved: true,
       directoryClean: true,
       branchDeleted: null,
-      remoteBranchDeleted: null,
       warnings: [],
     })
 );
 
 const {
   generatedTaskBranch,
+  IsolationFailure,
   validateWorktreeConfig,
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
 } = await import('@archon/isolation');
 mock.module('@archon/isolation', () => ({
+  IsolationFailure,
   checkWorktreeStartable: mock(async () => undefined),
+  dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,
   validateWorktreeConfig,
@@ -494,10 +486,12 @@ mock.module('../../services/cleanup/run-lock', () => ({
   toUnpushedLock: mock(),
   countUnpushedCommits: mock(),
   readLiveRemoteTips: mock(),
+  readCleanupRemote: mock(),
   checkRemoval: mock(),
 }));
 mock.module('../../services/cleanup/run-worktree', () => ({
   reclaimRunWorktree: async () => ({ warnings: [] }),
+  isOwnedWorktreeReleased: async () => false,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
 }));
@@ -517,7 +511,6 @@ mock.module('../../services/cleanup/containers', () => ({
 // Mock logger to suppress noisy output during tests
 export const mockLogger = createMockLogger();
 mock.module('@archon/paths', () => ({
-  captureApprovalResolved: () => undefined,
   createLogger: mock(() => mockLogger),
   getArchonWorkspacesPath: mock(() => '/home/test/.archon/workspaces'),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
@@ -555,10 +548,7 @@ export function clearAllMocks(): void {
   mockResumeWorkflowRun.mockClear();
   mockFailWorkflowRun.mockClear();
   mockUpdateWorkflowRun.mockClear();
-  mockResolveApprovalGate.mockClear();
-  mockResolveAndCancelApprovalGate.mockClear();
   mockCreateWorkflowEvent.mockClear();
-  mockDeleteWorkflowNodeSessions.mockClear();
   // Isolation mocks
   mockIsolationCreate.mockClear();
   mockIsolationDestroy.mockClear();

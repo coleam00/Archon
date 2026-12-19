@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'fs/promis
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { restoreWrite } from '@archon/paths/writable-tree';
 import {
   makeRun,
   makeStore,
@@ -303,6 +304,8 @@ describe('a resumed run reads the capture it recorded', () => {
       await rm(root, { recursive: true, force: true });
     } else {
       await mkdir(join(backup, '..'), { recursive: true });
+      // A sealed directory cannot move to another parent; lift the seal to stage the copy.
+      await restoreWrite(entry);
       await rename(entry, backup);
       if (variant === 'a same-named copy outside the store') {
         await rm(root, { recursive: true, force: true });
@@ -324,6 +327,8 @@ describe('a resumed run reads the capture it recorded', () => {
 
   it('fails closed when the shared store entry it links to was altered', async () => {
     const { run, store, storeDir, storeKey } = await sourceRun(true, true);
+    // Entries are sealed read-only; the alteration is deliberate, so lift the seal first.
+    await restoreWrite(join(storeDir, storeKey ?? ''));
     await writeFile(join(storeDir, storeKey ?? '', 'source.txt'), 'altered');
     expect(await startWorkflow({ store, options: resumeOf(run) })).toMatchObject({
       success: false,

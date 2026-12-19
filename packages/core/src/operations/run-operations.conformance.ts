@@ -72,25 +72,25 @@ export function runOperationsConformance(host: ConformanceHost): void {
 
     test('a pending run is cancelled by its id before it starts', async () => {
       const runId = await pendingRun('build');
-      expect(await call('run_cancel', { run: runId })).toEqual({
+      expect(await call('runCancel', { run: runId })).toEqual({
         ok: true,
         result: { runs: [pendingCancelled(runId, 'build')] },
       });
       expect(await statusOf(runId)).toBe('cancelled');
       // It no longer is pending or running.
-      expect(await call('run_cancel', { run: runId })).toEqual(refused('not_running'));
+      expect(await call('runCancel', { run: runId })).toEqual(refused('not_running'));
     });
 
     test("an item's one pending run is cancelled, the project named by name or by id", async () => {
       const byName = newItem();
       const first = await pendingRun('build', byName);
-      expect(await call('run_cancel', { project: 'conformance', item: byName })).toEqual({
+      expect(await call('runCancel', { project: 'conformance', item: byName })).toEqual({
         ok: true,
         result: { runs: [pendingCancelled(first, 'build')] },
       });
       const byId = newItem();
       const second = await pendingRun('build', byId);
-      expect(await call('run_cancel', { project: host.codebaseId, item: byId })).toEqual({
+      expect(await call('runCancel', { project: host.codebaseId, item: byId })).toEqual({
         ok: true,
         result: { runs: [pendingCancelled(second, 'build')] },
       });
@@ -100,24 +100,26 @@ export function runOperationsConformance(host: ConformanceHost): void {
       const item = newItem();
       const first = await pendingRun('plan', item);
       const second = await pendingRun('build', item);
-      expect(await call('run_cancel', { project: 'conformance', item })).toEqual(
+      expect(await call('runCancel', { project: 'conformance', item })).toEqual(
         refused('several_runs', { runs: listed(first, second) })
       );
-      expect(await call('run_cancel', { project: 'conformance', item, all: true })).toEqual({
+      expect(await call('runCancel', { project: 'conformance', item, all: true })).toEqual({
         ok: true,
         result: { runs: [pendingCancelled(first, 'plan'), pendingCancelled(second, 'build')] },
       });
       // Now nothing on it is pending or running; its runs are listed to choose from.
-      expect(await call('run_cancel', { project: 'conformance', item })).toEqual(
-        refused('no_run', { runs: listed(first, second) })
+      const none = await call('runCancel', { project: 'conformance', item });
+      expect(none).toEqual(refused('no_run', { runs: listed(first, second) }));
+      expect(none.ok ? '' : none.refusal.message).toStartWith(
+        `No run on item '${item}' is pending or running, so there is nothing on it to act on.`
       );
     });
 
-    test('a running run no owner answers for is refused, and the refusal names abandon', async () => {
+    test('a running run no owner answers for is refused, with abandon as its next step', async () => {
       const runId = await ownerlessRun('build');
-      const outcome = await call('run_cancel', { run: runId });
-      expect(outcome).toEqual(refused('no_owner_answered'));
-      expect(!outcome.ok && outcome.refusal.message).toContain(`abandon --run ${runId}`);
+      expect(await call('runCancel', { run: runId })).toEqual(
+        refused('no_owner_answered', { runId, next: 'abandon' })
+      );
       expect(await statusOf(runId)).toBe('running');
     });
 
@@ -126,7 +128,9 @@ export function runOperationsConformance(host: ConformanceHost): void {
       await host.store.updateWorkflowRun(runId, {
         metadata: { [CONTAINER_ISOLATION_MARKER.key]: CONTAINER_ISOLATION_MARKER.value },
       });
-      expect(await call('run_cancel', { run: runId })).toEqual(refused('not_stopped'));
+      expect(await call('runCancel', { run: runId })).toEqual(
+        refused('not_stopped', { runId, next: 'abandon' })
+      );
       expect(await statusOf(runId)).toBe('running');
     });
 
@@ -134,7 +138,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
       const runId = await pendingRun('build');
       const owner = await startRunLiveOwner(runId);
       try {
-        expect(await call('run_cancel', { run: runId })).toEqual(refused('starting'));
+        expect(await call('runCancel', { run: runId })).toEqual(refused('starting'));
       } finally {
         await owner.close();
       }
@@ -144,15 +148,15 @@ export function runOperationsConformance(host: ConformanceHost): void {
     test('a completed run is refused not_running', async () => {
       const runId = await ownerlessRun('build');
       await host.store.completeWorkflowRun(runId, { duration_ms: 1 });
-      expect(await call('run_cancel', { run: runId })).toEqual(refused('not_running'));
+      expect(await call('runCancel', { run: runId })).toEqual(refused('not_running'));
     });
 
     test('a target that names nothing is refused for what it names', async () => {
-      expect(await call('run_cancel', { run: 'no-such-run' })).toEqual(refused('unknown_run'));
-      expect(await call('run_cancel', { project: 'no such project', item: 'x' })).toEqual(
+      expect(await call('runCancel', { run: 'no-such-run' })).toEqual(refused('unknown_run'));
+      expect(await call('runCancel', { project: 'no such project', item: 'x' })).toEqual(
         refused('unknown_project')
       );
-      expect(await call('run_cancel', { project: 'conformance', item: 'no-such-item' })).toEqual(
+      expect(await call('runCancel', { project: 'conformance', item: 'no-such-item' })).toEqual(
         refused('unknown_item')
       );
     });
@@ -162,13 +166,18 @@ export function runOperationsConformance(host: ConformanceHost): void {
       // The refused run starts first, so a cancel that stopped at a refusal would miss the other.
       const running = await ownerlessRun('build', item);
       const pending = await pendingRun('plan', item);
-      expect(await call('run_cancel', { project: 'conformance', item, all: true })).toEqual(
+      expect(await call('runCancel', { project: 'conformance', item, all: true })).toEqual(
         refused('some_refused', {
           cancelled: [pendingCancelled(pending, 'plan')],
           refused: [
             {
               runId: running,
-              refusal: { code: 'no_owner_answered', message: expect.any(String) },
+              refusal: {
+                code: 'no_owner_answered',
+                message: expect.any(String),
+                runId: running,
+                next: 'abandon',
+              },
             },
           ],
         })
@@ -177,7 +186,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
       expect(await statusOf(running)).toBe('running');
     });
 
-    test('a project name two codebases share is refused with their ids', async () => {
+    test('a project name two codebases share is refused with each project', async () => {
       // Registration refuses a second codebase of the same name; an install from before it can
       // still hold two, so the rows go in directly.
       const { getDatabase } = await import('../db/connection');
@@ -187,8 +196,10 @@ export function runOperationsConformance(host: ConformanceHost): void {
           "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'twin', $2)",
           [id, `${host.home}/${id}`]
         );
-      expect(await call('run_cancel', { project: 'twin', item: 'x' })).toEqual(
-        refused('project_ambiguous', { candidates: expect.arrayContaining(twins) })
+      expect(await call('runCancel', { project: 'twin', item: 'x' })).toEqual(
+        refused('project_ambiguous', {
+          candidates: expect.arrayContaining(twins.map(id => ({ id, name: 'twin' }))),
+        })
       );
     });
 
@@ -201,7 +212,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
         "UPDATE remote_agent_workflow_runs SET metadata = '{bad' WHERE id = $1",
         [lost]
       );
-      expect(await call('run_cancel', { project: 'conformance', item })).toEqual(
+      expect(await call('runCancel', { project: 'conformance', item })).toEqual(
         refused('item_unreadable', { runIds: [lost] })
       );
       expect(await statusOf(live)).toBe('pending');
@@ -222,7 +233,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
       // shares, and the real `cancelWorkflow` decides.
       const cancelAs = (userId: string) =>
         invokeOperation(
-          operatorOperations.run_cancel,
+          operatorOperations.runCancel,
           host.deps,
           { run: runId },
           { kind: 'user', userId },
@@ -248,7 +259,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
         throw new RunActionForbiddenError('cancel', 'someone-else');
       };
       try {
-        expect(await call('run_cancel', { run: runId })).toEqual(refused('not_permitted'));
+        expect(await call('runCancel', { run: runId })).toEqual(refused('not_permitted'));
       } finally {
         operations.cancelWorkflow = cancel;
       }
@@ -256,8 +267,9 @@ export function runOperationsConformance(host: ConformanceHost): void {
     });
 
     test('an input that is neither one run nor one item is refused input_invalid', async () => {
-      expect(await call('run_cancel', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
-      expect(await call('run_cancel', { project: 'conformance', item: 'y', all: false })).toEqual(
+      expect(await call('runCancel', {})).toEqual(refused('input_invalid'));
+      expect(await call('runCancel', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
+      expect(await call('runCancel', { project: 'conformance', item: 'y', all: false })).toEqual(
         refused('input_invalid')
       );
     });
@@ -278,7 +290,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
       await host.store.updateWorkflowRun(runId, {
         metadata: { execution_owner: { host: 'build-box', pid: 4242 } },
       });
-      expect(await call('run_abandon', { run: runId })).toEqual({
+      expect(await call('runAbandon', { run: runId })).toEqual({
         ok: true,
         result: {
           runs: [
@@ -292,18 +304,18 @@ export function runOperationsConformance(host: ConformanceHost): void {
       });
       expect(await statusOf(runId)).toBe('cancelled');
       // A cancelled run with no worktree to release is not abandoned again.
-      expect(await call('run_abandon', { run: runId })).toEqual(refused('not_running'));
+      expect(await call('runAbandon', { run: runId })).toEqual(refused('not_running'));
     });
 
     test('abandon takes a pending run, and a failed run, by its id', async () => {
       const pending = await pendingRun('build');
-      expect(await call('run_abandon', { run: pending })).toEqual({
+      expect(await call('runAbandon', { run: pending })).toEqual({
         ok: true,
         result: { runs: [abandonedNoOwner(pending, 'build')] },
       });
       const failed = await ownerlessRun('build');
       await host.store.failWorkflowRun(failed, 'failed');
-      expect(await call('run_abandon', { run: failed })).toEqual({
+      expect(await call('runAbandon', { run: failed })).toEqual({
         ok: true,
         result: { runs: [abandonedNoOwner(failed, 'build')] },
       });
@@ -315,18 +327,18 @@ export function runOperationsConformance(host: ConformanceHost): void {
       const failed = await ownerlessRun('plan', byName);
       await host.store.failWorkflowRun(failed, 'failed');
       const live = await ownerlessRun('build', byName);
-      expect(await call('run_abandon', { project: 'conformance', item: byName })).toEqual({
+      expect(await call('runAbandon', { project: 'conformance', item: byName })).toEqual({
         ok: true,
         result: { runs: [abandonedNoOwner(live, 'build')] },
       });
       expect(await statusOf(failed)).toBe('failed');
       // Only its failed and cancelled runs remain: nothing live to abandon by item.
-      expect(await call('run_abandon', { project: 'conformance', item: byName })).toEqual(
+      expect(await call('runAbandon', { project: 'conformance', item: byName })).toEqual(
         refused('no_run', { runs: listed(failed, live) })
       );
       const byId = newItem();
       const second = await pendingRun('build', byId);
-      expect(await call('run_abandon', { project: host.codebaseId, item: byId })).toEqual({
+      expect(await call('runAbandon', { project: host.codebaseId, item: byId })).toEqual({
         ok: true,
         result: { runs: [abandonedNoOwner(second, 'build')] },
       });
@@ -336,10 +348,10 @@ export function runOperationsConformance(host: ConformanceHost): void {
       const item = newItem();
       const first = await pendingRun('plan', item);
       const second = await ownerlessRun('build', item);
-      expect(await call('run_abandon', { project: 'conformance', item })).toEqual(
+      expect(await call('runAbandon', { project: 'conformance', item })).toEqual(
         refused('several_runs', { runs: listed(first, second) })
       );
-      expect(await call('run_abandon', { project: 'conformance', item, all: true })).toEqual({
+      expect(await call('runAbandon', { project: 'conformance', item, all: true })).toEqual({
         ok: true,
         result: {
           runs: [abandonedNoOwner(first, 'plan'), abandonedNoOwner(second, 'build')],
@@ -350,7 +362,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
     test('abandon refuses a completed run not_running', async () => {
       const runId = await ownerlessRun('build');
       await host.store.completeWorkflowRun(runId, { duration_ms: 1 });
-      expect(await call('run_abandon', { run: runId })).toEqual(refused('not_running'));
+      expect(await call('runAbandon', { run: runId })).toEqual(refused('not_running'));
       expect(await statusOf(runId)).toBe('completed');
     });
 
@@ -359,7 +371,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
       // An owner that is not detached (a foreground run) answers but cannot be stopped from here.
       const owner = await startRunLiveOwner(runId);
       try {
-        expect(await call('run_abandon', { run: runId })).toEqual(refused('not_stopped'));
+        expect(await call('runAbandon', { run: runId })).toEqual(refused('not_stopped'));
       } finally {
         await owner.close();
       }
@@ -367,11 +379,11 @@ export function runOperationsConformance(host: ConformanceHost): void {
     });
 
     test('abandon refuses a target that names nothing for what it names', async () => {
-      expect(await call('run_abandon', { run: 'no-such-run' })).toEqual(refused('unknown_run'));
-      expect(await call('run_abandon', { project: 'no such project', item: 'x' })).toEqual(
+      expect(await call('runAbandon', { run: 'no-such-run' })).toEqual(refused('unknown_run'));
+      expect(await call('runAbandon', { project: 'no such project', item: 'x' })).toEqual(
         refused('unknown_project')
       );
-      expect(await call('run_abandon', { project: 'conformance', item: 'no-such-item' })).toEqual(
+      expect(await call('runAbandon', { project: 'conformance', item: 'no-such-item' })).toEqual(
         refused('unknown_item')
       );
     });
@@ -382,7 +394,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
       const pending = await pendingRun('plan', item);
       const owner = await startRunLiveOwner(held);
       try {
-        expect(await call('run_abandon', { project: 'conformance', item, all: true })).toEqual(
+        expect(await call('runAbandon', { project: 'conformance', item, all: true })).toEqual(
           refused('some_refused', {
             abandoned: [abandonedNoOwner(pending, 'plan')],
             refused: [
@@ -410,7 +422,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
       });
       const abandonAs = (userId: string) =>
         invokeOperation(
-          operatorOperations.run_abandon,
+          operatorOperations.runAbandon,
           host.deps,
           { run: runId },
           { kind: 'user', userId },
@@ -426,7 +438,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
     });
 
     test('abandon refuses an input that is neither one run nor one item input_invalid', async () => {
-      expect(await call('run_abandon', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
+      expect(await call('runAbandon', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
     });
 
     describe('pause', () => {
@@ -459,12 +471,12 @@ export function runOperationsConformance(host: ConformanceHost): void {
 
       test('a running run whose owner answers has its pause requested, and a second request says it already was', async () => {
         const runId = await ownedRun('build');
-        const first = await call('run_pause', { run: runId });
+        const first = await call('runPause', { run: runId });
         expect(first).toEqual({ ok: true, result: { runs: [requested(runId, 'build')] } });
         // Only the request is recorded; the executor moves the run to `paused` itself.
         expect(await statusOf(runId)).toBe('running');
         expect((await pauseOf(runId))?.state).toBe('requested');
-        const second = await call('run_pause', { run: runId });
+        const second = await call('runPause', { run: runId });
         expect(second).toEqual({ ok: true, result: { runs: [requested(runId, 'build', true)] } });
         const at = (outcome: SurfaceOutcome) =>
           outcome.ok
@@ -476,13 +488,13 @@ export function runOperationsConformance(host: ConformanceHost): void {
       test("an item's one running run has its pause requested, the project named by name or by id", async () => {
         const byName = newItem();
         const first = await ownedRun('build', byName);
-        expect(await call('run_pause', { project: 'conformance', item: byName })).toEqual({
+        expect(await call('runPause', { project: 'conformance', item: byName })).toEqual({
           ok: true,
           result: { runs: [requested(first, 'build')] },
         });
         const byId = newItem();
         const second = await ownedRun('build', byId);
-        expect(await call('run_pause', { project: host.codebaseId, item: byId })).toEqual({
+        expect(await call('runPause', { project: host.codebaseId, item: byId })).toEqual({
           ok: true,
           result: { runs: [requested(second, 'build')] },
         });
@@ -492,10 +504,10 @@ export function runOperationsConformance(host: ConformanceHost): void {
         const item = newItem();
         const first = await ownedRun('plan', item);
         const second = await ownedRun('build', item);
-        expect(await call('run_pause', { project: 'conformance', item })).toEqual(
+        expect(await call('runPause', { project: 'conformance', item })).toEqual(
           refused('several_runs', { runs: listed(first, second) })
         );
-        expect(await call('run_pause', { project: 'conformance', item, all: true })).toEqual({
+        expect(await call('runPause', { project: 'conformance', item, all: true })).toEqual({
           ok: true,
           result: { runs: [requested(first, 'plan'), requested(second, 'build')] },
         });
@@ -504,17 +516,17 @@ export function runOperationsConformance(host: ConformanceHost): void {
       test('an item with no running run is refused no_run, its runs listed', async () => {
         const item = newItem();
         const pending = await pendingRun('build', item);
-        expect(await call('run_pause', { project: 'conformance', item })).toEqual(
+        expect(await call('runPause', { project: 'conformance', item })).toEqual(
           refused('no_run', { runs: listed(pending) })
         );
       });
 
       test('a pending or completed run is refused not_running, and is unchanged', async () => {
         const pending = await pendingRun('build');
-        expect(await call('run_pause', { run: pending })).toEqual(refused('not_running'));
+        expect(await call('runPause', { run: pending })).toEqual(refused('not_running'));
         const completed = await ownerlessRun('build');
         await host.store.completeWorkflowRun(completed, { duration_ms: 1 });
-        expect(await call('run_pause', { run: completed })).toEqual(refused('not_running'));
+        expect(await call('runPause', { run: completed })).toEqual(refused('not_running'));
         expect(await statusOf(pending)).toBe('pending');
         expect(await statusOf(completed)).toBe('completed');
       });
@@ -528,7 +540,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
           parent_run_id: root,
         });
         await host.store.claimPendingWorkflowRun(child.id);
-        const outcome = await call('run_pause', { run: child.id });
+        const outcome = await call('runPause', { run: child.id });
         expect(outcome).toEqual(refused('sub_run'));
         expect(!outcome.ok && outcome.refusal.message).toContain(root);
         expect(await pauseOf(child.id)).toBeNull();
@@ -536,7 +548,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
 
       test('a running run no owner answers for is refused no_owner_answered, and is unchanged', async () => {
         const runId = await ownerlessRun('build');
-        expect(await call('run_pause', { run: runId })).toEqual(refused('no_owner_answered'));
+        expect(await call('runPause', { run: runId })).toEqual(refused('no_owner_answered'));
         expect(await pauseOf(runId)).toBeNull();
         expect(await statusOf(runId)).toBe('running');
       });
@@ -546,7 +558,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
         await host.store.updateWorkflowRun(runId, {
           metadata: { [EXECUTION_OWNER_METADATA_KEY]: { host: `${hostname()}-elsewhere`, pid: 1 } },
         });
-        expect(await call('run_pause', { run: runId })).toEqual(refused('owner_unreachable'));
+        expect(await call('runPause', { run: runId })).toEqual(refused('owner_unreachable'));
         expect(await pauseOf(runId)).toBeNull();
       });
 
@@ -555,7 +567,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
         // The refused run starts first, so a pause that stopped at a refusal would miss the other.
         const ownerless = await ownerlessRun('build', item);
         const owned = await ownedRun('plan', item);
-        expect(await call('run_pause', { project: 'conformance', item, all: true })).toEqual(
+        expect(await call('runPause', { project: 'conformance', item, all: true })).toEqual(
           refused('some_refused', {
             requested: [requested(owned, 'plan')],
             refused: [
@@ -585,7 +597,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
         owners.push(await startRunLiveOwner(runId));
         const pauseAs = (userId: string) =>
           invokeOperation(
-            operatorOperations.run_pause,
+            operatorOperations.runPause,
             host.deps,
             { run: runId },
             { kind: 'user', userId },
@@ -603,14 +615,14 @@ export function runOperationsConformance(host: ConformanceHost): void {
       });
 
       test('a target that names nothing, or is neither one run nor one item, is refused for it', async () => {
-        expect(await call('run_pause', { run: 'no-such-run' })).toEqual(refused('unknown_run'));
-        expect(await call('run_pause', { project: 'no such project', item: 'x' })).toEqual(
+        expect(await call('runPause', { run: 'no-such-run' })).toEqual(refused('unknown_run'));
+        expect(await call('runPause', { project: 'no such project', item: 'x' })).toEqual(
           refused('unknown_project')
         );
-        expect(await call('run_pause', { project: 'conformance', item: 'no-such-item' })).toEqual(
+        expect(await call('runPause', { project: 'conformance', item: 'no-such-item' })).toEqual(
           refused('unknown_item')
         );
-        expect(await call('run_pause', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
+        expect(await call('runPause', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
       });
     });
   });

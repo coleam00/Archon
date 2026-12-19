@@ -161,7 +161,8 @@ export function ModelPickerField({
           >
             <option value="">effort</option>
             {effortOffered(effort.value, offered) ? null : (
-              // Said on screen: saving drops a level the model does not offer.
+              // A stored level the model does not offer stays as stored, shown as not offered:
+              // only a model pick clears it (`pick`), and saving does not change it.
               <option value={effort.value} disabled>
                 {effort.value} (not offered by this model)
               </option>

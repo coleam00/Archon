@@ -10,7 +10,8 @@
  *   moment it is in the env, whichever code loaded it.
  *
  * URL userinfo is masked structurally by `maskRemoteCredentials*` in `./git-remote`; text
- * shown to an operator gets both through `redactCredentialText`.
+ * shown to an operator gets both through `redactCredentialText`, and log lines get both
+ * through `redactLogLine`.
  */
 
 import { maskRemoteCredentialsInText } from './git-remote';
@@ -151,10 +152,22 @@ function unescapedRun(value: string): string {
 const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
 
 /**
- * One serialized JSON log line with its secrets masked and its JSON kept valid. A secret
- * is replaced inside each string, which is decoded first and encoded again only when it
- * changed, and a number that is exactly a secret becomes the string `"[REDACTED]"`. Replacing
- * in the raw line instead could land inside a number or an escape sequence and break it.
+ * `maskRemoteCredentialsInText` with no addresses changes only text holding one of these:
+ * its URL rule fires on `@` or `?`, its ssh-login rules need `@`, and its `host:path?query`
+ * rule needs `?` or `#`. JSON never escapes them, so testing the raw line is enough. A new
+ * rule there keyed on another character must be added here.
+ */
+const MAY_HOLD_REMOTE_CREDENTIAL = /[@?#]/;
+
+/**
+ * One serialized JSON log line with its secrets masked and its JSON kept valid. Each string
+ * is decoded, gets the same remote-credential mask operator text gets
+ * (`maskRemoteCredentialsInText`, before value replacement, as in `redactCredentialText`),
+ * then its secret values replaced, and is encoded again only when it changed. A number that
+ * is exactly a secret becomes the string `"[REDACTED]"`. Replacing in the raw line instead
+ * could land inside a number or an escape sequence and break it. The URL mask over-masks as
+ * it does for operator text: userinfo runs to the last `@`, a URL's `?query` becomes `?***`,
+ * and `login@host: ` becomes `***@host: `.
  */
 export function redactLogLine(line: string): string {
   const values = secretValues([], MIN_PROCESS_SECRET_LENGTH);
@@ -164,11 +177,11 @@ export function redactLogLine(line: string): string {
   const mayHoldSecret =
     line.search(GITHUB_INSTALLATION_TOKEN) >= 0 ||
     values.some(value => line.includes(unescapedRun(value)));
-  if (!mayHoldSecret) return line;
+  if (!mayHoldSecret && !MAY_HOLD_REMOTE_CREDENTIAL.test(line)) return line;
   return line.replace(JSON_TOKEN, token => {
     if (!token.startsWith('"')) return values.includes(token) ? `"${REDACTED}"` : token;
     const text = JSON.parse(token) as string;
-    const masked = replaceSecrets(text, values);
+    const masked = replaceSecrets(maskRemoteCredentialsInText(text), values);
     return masked === text ? token : JSON.stringify(masked);
   });
 }

@@ -1,4 +1,4 @@
-import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   mkdir,
@@ -160,7 +160,7 @@ async function onPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): 
 }
 import { workflowContinuationCommand } from './workflow-continuations';
 import { wakeAdmission } from '@archon/core/workflows/continuation-resume';
-import { followedWakeJob, lastPassRecorder, wakeJobChange } from './wake-job';
+import { envChange, followedWakeJob, lastPassRecorder } from './wake-job';
 import { loadCliEnv } from '../load-cli-env';
 import { setLogSink } from '@archon/paths';
 import {
@@ -169,6 +169,20 @@ import {
   workflowWakeScheduleTarget,
 } from './wake-schedule';
 import { isolationCleanupScheduleCommand } from './isolation-schedule';
+
+// Every pass drains the install's trigger host before the hosts it observed; pinned, so the
+// observation tests can leave it out of the drains they count.
+const INSTALL_HOST = 'install-host';
+const savedTriggerHost = process.env.ARCHON_TRIGGER_HOST;
+process.env.ARCHON_TRIGGER_HOST = INSTALL_HOST;
+afterAll(() => {
+  if (savedTriggerHost === undefined) delete process.env.ARCHON_TRIGGER_HOST;
+  else process.env.ARCHON_TRIGGER_HOST = savedTriggerHost;
+});
+
+/** The hosts drained other than the install's own, in order. */
+const observedDrains = (): string[] =>
+  drain.mock.calls.map(([drained]) => drained.hostId).filter(hostId => hostId !== INSTALL_HOST);
 
 beforeEach(() => {
   output.length = 0;
@@ -190,9 +204,9 @@ beforeEach(() => {
   // No launch key: a watch is started by hand unless a test says otherwise.
   process.env[SCHEDULE_KEY_ENV] = '';
   drain.mockReset();
-  // The real drain by default, so a pass's own drain of the install's hosts reaches the
-  // store; the observation tests stub it where they hand starts on.
-  drain.mockImplementation(realDrain);
+  // Every pass drains the install's trigger host, which this stub store cannot serve; the test
+  // of a real drain sets it.
+  drain.mockResolvedValue(undefined);
 });
 
 test('empty wake succeeds', async () => {
@@ -451,8 +465,8 @@ test('schedule status reports the installed interval and executable, and repairs
   }));
 
 test.each([
-  ['removed', 'job removed'],
-  ['removed and installed again before the next pass', 'job replaced'],
+  ['removed', 'job_removed'],
+  ['removed and installed again before the next pass', 'job_replaced'],
 ])('a watch following the wake job stops once the job is %s', async (what, reason) => {
   const directory = await mkdtemp(join(tmpdir(), 'archon-wake-job-'));
   try {
@@ -464,7 +478,7 @@ test.each([
     scan.mockImplementationOnce(async () => {
       await unlink(definition);
       // The same contents at the same path: only the file's identity tells them apart.
-      if (reason === 'job replaced') await writeFile(definition, 'job');
+      if (reason === 'job_replaced') await writeFile(definition, 'job');
       return [];
     });
     // Ends the loop if the check misses the change, so the failure is an assertion, not a hang.
@@ -481,7 +495,7 @@ test.each([
       ).toBe(0);
     });
     expect(scan, what).toHaveBeenCalledTimes(1);
-    expect(output.at(-1)).toEqual({ ok: true, action: 'wake', stop: reason, definition });
+    expect(output.at(-1)).toEqual({ ok: true, action: 'wake', stop: reason, path: definition });
   } finally {
     await removeTempTree(directory);
   }
@@ -1018,8 +1032,8 @@ test('a watch following the wake job stops when its sources file changes, and ex
     expect(output.at(-1)).toEqual({
       ok: true,
       action: 'wake',
-      stop: 'sources changed',
-      definition: sources,
+      stop: 'sources_changed',
+      path: sources,
     });
     const record = (await readdir(join(home, 'schedules'))).find(name =>
       name.endsWith('.last-pass.json')
@@ -1065,7 +1079,7 @@ test('watch exits 75 before its next pass when the installed engine changed', as
     expect(output.at(-1)).toEqual({
       ok: true,
       action: 'wake',
-      restart: 'engine changed',
+      restart: 'engine_changed',
       loaded: 'a',
       current: 'b',
     });
@@ -1286,7 +1300,7 @@ test('watch says what it observes, and starts what an observed wait admitted on 
     unserved: observed.unserved,
     unservedBindings: observed.unservedBindings,
   });
-  expect(drain.mock.calls.map(([drained]) => drained.hostId)).toEqual(['build-host']);
+  expect(observedDrains()).toEqual(['build-host']);
   expect(observed.dispatch).toHaveBeenCalledWith('request-1', 'build-host');
 });
 
@@ -1332,10 +1346,7 @@ test('a host whose drain failed is drained again on the next pass, with no new o
       error: "host 'build-host' drain failed: database unavailable",
       hint: 'A running watch retries it on its next pass; otherwise run archon trigger drain --host build-host.',
     });
-    expect(drain.mock.calls.map(([drained]) => drained.hostId)).toEqual([
-      'build-host',
-      'build-host',
-    ]);
+    expect(observedDrains()).toEqual(['build-host', 'build-host']);
   });
 });
 
@@ -1373,10 +1384,7 @@ test('a host whose start is still queued is drained again while its label is obs
         async () => observed.value
       )
     ).toBe(0);
-    expect(drain.mock.calls.map(([drained]) => drained.hostId)).toEqual([
-      'build-host',
-      'build-host',
-    ]);
+    expect(observedDrains()).toEqual(['build-host', 'build-host']);
     // The replay starts nothing new, so it is not counted as a start.
     expect(
       output
@@ -1462,7 +1470,7 @@ test('an engine update stops observation too, while a resumed run is still runni
     // No observation pass started on the old engine after the update was seen.
     expect(passes).toBe(2);
     expect(
-      output.filter(line => (line as { restart?: string }).restart === 'engine changed')
+      output.filter(line => (line as { restart?: string }).restart === 'engine_changed')
     ).toHaveLength(1);
   } finally {
     timer.mockRestore();
@@ -1509,9 +1517,13 @@ test('a pass drains the install hosts without waiting for a resumed run to finis
     ],
     allows: [],
   }));
+  drain.mockImplementation(realDrain);
   const drainingHost = {
     ...host,
-    deps: { store: { getWorkflowRun: getRun, listHolds: drained } },
+    // The held pass records that the host's drain did not fail.
+    deps: {
+      store: { getWorkflowRun: getRun, listHolds: drained, recordHostDrain: async () => undefined },
+    },
   } as unknown as typeof host;
   let finish: (result: { success: true; workflowRunId: string }) => void = () => undefined;
   resume.mockImplementationOnce(async () => ({
@@ -1635,8 +1647,8 @@ test('after the install env file rotates, the next run the wake job resumes gets
     expect(output.at(-1)).toEqual({
       ok: true,
       action: 'wake',
-      stop: 'env changed',
-      definition: env,
+      stop: 'env_changed',
+      path: env,
     });
     // The job starts the next watcher, whose resume gets the rotated token.
     expect(await watcher()).toBe(0);
@@ -1662,20 +1674,68 @@ test('after the install env file rotates, the next run the wake job resumes gets
 test('a repo-scope env file created after the watch started is a change', async () => {
   const root = await mkdtemp(join(tmpdir(), 'archon-wake-repo-env-'));
   try {
-    const definition = join(root, 'job.xml');
-    await writeFile(definition, 'job');
-    startedByJob(definition);
-    const followed = await withHome(root, undefined, async () => followedWakeJob(true, undefined));
-    if (followed === undefined) throw new Error('the job was not followed');
     // The watch's cwd had no `.archon/.env` when it started.
     const repoEnv = join(root, '.archon', '.env');
-    const job = { ...followed, env: [{ path: repoEnv, identity: undefined }] };
-    expect(wakeJobChange(job)).toBeUndefined();
+    const env = [{ path: repoEnv, identity: undefined }];
+    expect(envChange(env)).toBeUndefined();
     await mkdir(join(root, '.archon'));
     await writeFile(repoEnv, 'CLAUDE_CODE_OAUTH_TOKEN=x\n');
-    expect(wakeJobChange(job)).toEqual({ reason: 'env changed', definition: repoEnv });
+    expect(envChange(env)).toMatchObject({ path: repoEnv });
   } finally {
     await removeTempTree(root);
+  }
+});
+
+test('a watch no job started warns once when an env file it loaded changes, and keeps running', async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'archon-wake-env-by-hand-')));
+  const saved = { ...process.env };
+  const savedCwd = process.cwd();
+  process.chdir(home);
+  const printed: string[] = [];
+  const log = spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+    printed.push(args.map(String).join(' '));
+  });
+  try {
+    const env = join(home, '.env');
+    await writeFile(env, 'CLAUDE_CODE_OAUTH_TOKEN=old-token-value\n');
+    await utimes(env, new Date(0), new Date(0));
+    // The first pass rotates the token, the second sees the warning's baseline, the third ends.
+    let passes = 0;
+    scan.mockImplementation(async () => {
+      passes++;
+      if (passes === 1) await writeFile(env, 'CLAUDE_CODE_OAUTH_TOKEN=new-token-value\n');
+      if (passes === 3) process.emit('SIGTERM');
+      return [];
+    });
+    const watch = (json: boolean): Promise<number> =>
+      withoutSleeps(async () => {
+        replaceEnv({ ...saved, ARCHON_HOME: home, [SCHEDULE_KEY_ENV]: '' });
+        await loadCliEnv(home);
+        return workflowContinuationCommand(host, [], { json, watch: true });
+      });
+
+    expect(await watch(true)).toBe(0);
+    // Nothing restarts a watch started by hand, so it does not stop.
+    expect(scan).toHaveBeenCalledTimes(3);
+    // Both loops check before each pass, and one change warns once.
+    expect(output.filter(line => (line as { warning?: string }).warning !== undefined)).toEqual([
+      { ok: true, action: 'wake', warning: 'env_changed', path: env },
+    ]);
+    expect(output.some(line => (line as { stop?: string }).stop !== undefined)).toBe(false);
+    expect(JSON.stringify(output)).not.toContain('token-value');
+
+    passes = 0;
+    scan.mockClear();
+    expect(await watch(false)).toBe(0);
+    expect(scan).toHaveBeenCalledTimes(3);
+    const lines = printed.filter(line => line.includes(`env changed (${env})`));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain('token-value');
+  } finally {
+    process.chdir(savedCwd);
+    replaceEnv(saved);
+    log.mockRestore();
+    await removeTempTree(home);
   }
 });
 
@@ -1712,7 +1772,7 @@ test('a resumed run executing when the env file changes runs to its end before t
     let runEnded = false;
     let ticksAfterStop = 0;
     const finishAfterStop = setInterval(() => {
-      if (!output.some(line => (line as { stop?: string }).stop === 'env changed')) return;
+      if (!output.some(line => (line as { stop?: string }).stop === 'env_changed')) return;
       stopSeenWhileRunning = true;
       if (++ticksAfterStop < 20) return;
       clearInterval(finishAfterStop);
@@ -1737,7 +1797,7 @@ test('a resumed run executing when the env file changes runs to its end before t
     expect(stopSeenWhileRunning).toBe(true);
     expect(passes).toBe(1);
     expect(scan).toHaveBeenCalledTimes(1);
-    const stopAt = output.findIndex(line => (line as { stop?: string }).stop === 'env changed');
+    const stopAt = output.findIndex(line => (line as { stop?: string }).stop === 'env_changed');
     const doneAt = output.findIndex(
       line => (line as { action?: string }).action === 'wake' && 'outcomes' in (line as object)
     );

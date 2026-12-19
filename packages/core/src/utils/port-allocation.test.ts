@@ -120,7 +120,7 @@ describe('getPort', () => {
 
   it('should return PORT env var when explicitly set to valid number', async () => {
     process.env.PORT = '4000';
-    const port = await getPort();
+    const port = await getPort(HOSTNAME);
     expect(port).toBe(4000);
   });
 
@@ -132,14 +132,14 @@ describe('getPort', () => {
 
     // An explicit PORT is an instruction: probing must not move the operator off it.
     process.env.PORT = String(port);
-    expect(await getPort()).toBe(port);
+    expect(await getPort(HOSTNAME)).toBe(port);
   });
 
   it('should return a valid port when no PORT env is set', async () => {
     delete process.env.PORT;
     // Note: If running in a worktree, port will be auto-allocated (base 3090 + offset 100-999)
     // If running in main repo, port will be 3090
-    const port = await getPort();
+    const port = await getPort(HOSTNAME);
     const maxPort = BASE_PORT + 999;
     expect(port).toBeGreaterThanOrEqual(BASE_PORT);
     expect(port).toBeLessThanOrEqual(maxPort);
@@ -148,7 +148,7 @@ describe('getPort', () => {
   it('returns the same port twice when nothing is holding it', async () => {
     delete process.env.PORT;
     // The deterministic-port promise still holds in the common case.
-    expect(await getPort()).toBe(await getPort());
+    expect(await getPort(HOSTNAME)).toBe(await getPort(HOSTNAME));
   });
 });
 

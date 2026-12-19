@@ -22,7 +22,6 @@ export type TerminalWriters = Pick<
   | 'failWorkflowRun'
   | 'cancelWorkflowRun'
   | 'cancelFanOutRun'
-  | 'resolveAndCancelApprovalGate'
   | 'cancelResumableRunsForConversation'
   | 'answerItemAsk'
   | 'withdrawItemAsk'
@@ -33,7 +32,8 @@ export type TerminalWriters = Pick<
  * starts a completion or a failure wrote (none for any other end), and every close of an ask whose
  * settlement wrote starts followed by it, given those starts. The end is already durable when it
  * is called, so a failure there is logged with the run and never thrown: the caller's run
- * did end.
+ * did end. A host whose drain failed is also recorded by the drain itself
+ * (`drainResourceStartHost`), so attention lists it while starts wait there.
  */
 export function drainAfterRunEnds<S extends TerminalWriters>(
   store: S,
@@ -71,11 +71,6 @@ export function drainAfterRunEnds<S extends TerminalWriters>(
     cancelFanOutRun: async (id, ...rest) => {
       const result = await store.cancelFanOutRun(id, ...rest);
       if (result.cancelled) await after(id);
-      return result;
-    },
-    resolveAndCancelApprovalGate: async (id, ...rest) => {
-      const result = await store.resolveAndCancelApprovalGate(id, ...rest);
-      if (result.resolved) await after(id);
       return result;
     },
     cancelResumableRunsForConversation: async (...args) => {

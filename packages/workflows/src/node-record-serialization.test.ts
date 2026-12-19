@@ -143,6 +143,7 @@ describe('node record serializers', () => {
       failureKind: 'exec_failed',
       providerFailure: { class: 'rate_limited', evidence: 'slow down' },
       failureProvider: 'claude',
+      failureCredential: { vendor: 'anthropic', source: 'archon', name: 'work' },
     };
     // A field added to the failed variant but not populated above fails here, not in review.
     const failedShape = executionLifecycleSchema.options.find(
@@ -236,7 +237,8 @@ describe('node record serializers', () => {
       ['accounting', 'invocation', 'spend', 'tokens', 'cost_usd'].sort()
     );
     expect(readNodeRecordEvent(event)).toBeUndefined();
-    const withBaseline = serializeDeferredNodeUsage(source, source.spend);
+    // An older version carried a loop's spend across its interactive gate; that row still reads.
+    const withBaseline = { ...event, data: { ...event.data, loopBaseline: source.spend } };
     expect(
       readDeferredNodeUsageEvent({
         ...withBaseline,

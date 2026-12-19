@@ -10,9 +10,11 @@
  *    ANTHROPIC_API_KEY can override Claude subscription auth and incur API
  *    billing; other project keys can override Archon's defaults/environment.
  *    Install credentials belong in ~/.archon/.env, loaded after this strip.
- *    Exception: a detached child (--internal-detached-run-config) gets the six
- *    DETACHED_INSTALL_CONTEXT_KEYS restored afterwards from the trusted detached
- *    config, never from the project .env.
+ *    The exception is an install-only key (see INSTALL_ONLY_KEYS): it is never
+ *    removed, because its value here is the install env's. The boot refuses a
+ *    process in which Bun may have loaded it from these files
+ *    (see refuseAutoloadedInstallKeys), so deleting it could only drop the
+ *    operator's exported ARCHON_HOME, PATH or GitHub App identity.
  *
  * 2. Nested Claude Code session markers: When archon is launched from inside a
  *    Claude Code terminal, the parent shell exports CLAUDECODE=1 and several
@@ -24,11 +26,10 @@
  *    CLAUDE_CODE_USE_VERTEX) are kept.
  */
 import { config } from 'dotenv';
+import { existsSync, realpathSync } from 'fs';
 import { resolve } from 'path';
-import {
-  captureDetachedInstallContext,
-  restoreDetachedInstallContext,
-} from './detached-install-context';
+import { getArchonHome } from './archon-home';
+import { installOnlyKeysIn, namesHomeInput } from './install-only-keys';
 
 /** Project env filenames parsed for key-name isolation. */
 const BUN_AUTO_LOADED_ENV_FILES = ['.env', '.env.local', '.env.development', '.env.production'];
@@ -40,16 +41,23 @@ const CLAUDE_CODE_AUTH_VARS = new Set([
   'CLAUDE_CODE_USE_VERTEX',
 ]);
 
-/** The target repo env files and key names stripCwdEnv() removed. Names only, never values. */
-export interface CwdEnvStrip {
-  cwd: string;
+/** The key names the target repo env files in `cwd` name, split by what the boot does with them. Names only, never values. */
+export interface CwdEnvKeys {
   files: string[];
+  /** Removed from process.env by stripCwdEnv(), whatever their source. */
   keys: string[];
+  /** Install-only keys the files name; never removed, and never loaded from the files. */
+  installKeys: string[];
+}
+
+/** What stripCwdEnv() found in `cwd`. */
+export interface CwdEnvStrip extends CwdEnvKeys {
+  cwd: string;
 }
 
 /**
- * Strip every key named in CWD .env files, whatever its value or source
- * (detached children then restore DETACHED_INSTALL_CONTEXT_KEYS), and nested Claude Code session markers from process.env.
+ * Strip every key named in CWD .env files, whatever its value or source, except the
+ * install-only keys, and nested Claude Code session markers from process.env.
  * Keys in ~/.archon/.env (loaded afterward by each entry point) are unaffected.
  * Safe to call even when no CWD .env files exist.
  *
@@ -57,28 +65,14 @@ export interface CwdEnvStrip {
  * and `archon doctor` shows it.
  */
 export function stripCwdEnv(cwd: string = process.cwd()): CwdEnvStrip {
-  const preserveDetachedInstallContext = process.argv
-    .slice(2)
-    .includes('--internal-detached-run-config');
-  const inheritedInstallContext = preserveDetachedInstallContext
-    ? captureDetachedInstallContext()
-    : undefined;
-
-  const { files, keys } = readCwdEnvKeys(cwd);
-  for (const key of keys) {
+  const named = readCwdEnvKeys(cwd);
+  for (const key of named.keys) {
     Reflect.deleteProperty(process.env, key);
-  }
-
-  // A detached parent already sealed the run config with this install context.
-  // Bun's target-repo .env stripping must not delete it before CLI boot can
-  // protect it from the later Archon-owned env layers too.
-  if (inheritedInstallContext) {
-    restoreDetachedInstallContext(inheritedInstallContext);
   }
 
   stripNestedSessionMarkers();
   stripDebuggerEnv();
-  return { cwd, files, keys };
+  return { cwd, ...named };
 }
 
 function stripNestedSessionMarkers(): void {
@@ -113,11 +107,15 @@ function stripDebuggerEnv(): void {
 }
 
 /**
- * The env files in `cwd` that name keys, and the sorted key names; never values. The
- * single source for what the guard strips: stripCwdEnv() and loadArchonEnv's debug
- * record read it.
+ * The env files in `cwd` that name keys, and the sorted key names split into install-only
+ * keys and the rest; never values. The single source for what the guard strips:
+ * stripCwdEnv() and loadArchonEnv's debug record read it.
+ *
+ * When `cwd` is the Archon home (the OS schedules start their jobs there), its `.env` is
+ * the install env, which loadArchonEnv loads as Archon's own, not a target repo's file, so
+ * it is left out (see {@link isInstallEnvFile}).
  */
-export function readCwdEnvKeys(cwd: string): { files: string[]; keys: string[] } {
+export function readCwdEnvKeys(cwd: string): CwdEnvKeys {
   const keys = new Set<string>();
   const files: string[] = [];
   for (const filename of BUN_AUTO_LOADED_ENV_FILES) {
@@ -138,9 +136,24 @@ export function readCwdEnvKeys(cwd: string): { files: string[]; keys: string[] }
       continue;
     }
     const parsedKeys = Object.keys(result.parsed ?? {});
-    if (parsedKeys.length === 0) continue;
+    if (parsedKeys.length === 0 || isInstallEnvFile(cwd, filename, parsedKeys)) continue;
     files.push(filename);
     for (const key of parsedKeys) keys.add(key);
   }
-  return { files, keys: [...keys].sort() };
+  const all = [...keys].sort();
+  const installKeys = installOnlyKeysIn(all);
+  return { files, keys: all.filter(key => !installKeys.includes(key)), installKeys };
+}
+
+/**
+ * Whether `cwd`'s `filename` is the install env file, `ARCHON_HOME/.env`. Never when it names
+ * a key that decides the home: Bun may have loaded that key from this very file, so the home
+ * it points at could be the file's own choice, and the file stays a target repo's for the
+ * boot refusal to report.
+ */
+function isInstallEnvFile(cwd: string, filename: string, parsedKeys: string[]): boolean {
+  if (filename !== '.env' || namesHomeInput(parsedKeys)) return false;
+  // Compared by realpath: the home (macOS /tmp, a linked ~/.archon) may name the cwd through a link.
+  const home = getArchonHome();
+  return existsSync(home) && realpathSync(home) === realpathSync(cwd);
 }

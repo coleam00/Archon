@@ -5,6 +5,7 @@ export interface DatabaseDeps {
   pool: { query: (sql: string) => Promise<unknown> };
   getDatabaseType: () => string;
   getSchemaVersion: () => Promise<SchemaVersionInfo | null>;
+  getMissingTables: () => Promise<string[]>;
 }
 
 /**
@@ -51,10 +52,26 @@ export async function checkDatabase(
       doctorLog().warn({ err }, 'doctor.schema_version_read_failed');
     }
 
+    const reachable = `reachable (${dbType}); ${describeSchemaVersion(schemaInfo)}`;
+
+    // A table still missing here is one startup will not recreate: PostgreSQL skips
+    // convergence while its fingerprint matches, and SQLite just re-ran it on this open.
+    // Like the vintage, a failed catalog read degrades the message, not the status;
+    // the note is fixed text so no error detail (or connection string) is echoed.
+    let missing: string[];
+    try {
+      missing = await deps.getMissingTables();
+    } catch (err) {
+      doctorLog().warn({ err }, 'doctor.missing_tables_read_failed');
+      return { label, status: 'pass', message: `${reachable}; table check could not run` };
+    }
+    if (missing.length === 0) return { label, status: 'pass', message: reachable };
     return {
       label,
-      status: 'pass',
-      message: `reachable (${dbType}); ${describeSchemaVersion(schemaInfo)}`,
+      status: 'fail',
+      message:
+        `${reachable}; missing ${missing.length} engine table(s): ${missing.join(', ')}. ` +
+        'Starting Archon again does not recreate them; restore this database from a backup.',
     };
   } catch (err) {
     doctorLog().error({ err }, 'doctor.db_query_failed');
@@ -66,5 +83,14 @@ async function loadDatabaseDeps(): Promise<DatabaseDeps> {
   // Lazy import so doctor doesn't pull in the full @archon/core graph just to
   // print --help or run a different check.
   const { pool, getDatabaseType, getSchemaVersion } = await import('@archon/core');
-  return { pool, getDatabaseType, getSchemaVersion };
+  // From subpaths, not the barrel: every `mock.module('@archon/core')` factory must
+  // list each barrel export, and this reader has one caller.
+  const { getDatabase } = await import('@archon/core/db/connection');
+  const { findMissingTables } = await import('@archon/core/db/schema-tables');
+  return {
+    pool,
+    getDatabaseType,
+    getSchemaVersion,
+    getMissingTables: () => findMissingTables(getDatabase()),
+  };
 }

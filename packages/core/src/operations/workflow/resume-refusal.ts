@@ -1,4 +1,4 @@
-import type { Hold } from '@archon/workflows/schemas/hold';
+import { holdScopeFlags, type Hold } from '@archon/workflows/schemas/hold';
 import { RunFilesRetiredError } from '@archon/workflows/schemas/workflow-run';
 import {
   StartHeldError,
@@ -16,24 +16,26 @@ import {
 import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
 
 /**
- * Why a resume left the run unchanged. Each surface projects it with one exhaustive switch,
- * so a new kind fails type-check until every surface handles it. `message` is the reason as
- * an operator reads it; a surface adds only its own framing (a command spelling, an exit
- * code, a status code).
+ * Why a resume left the run unchanged, as the engine decides it. An operator reads it through
+ * the `runResume` operation, whose one exhaustive projection (`resumeStateRefusal`) gives it
+ * its refusal code and whether it is final; the engine's own paths (wake, chat, dispatch) read
+ * it here. `message` is the reason as an operator reads it.
  *
  * `not_resumable`: the run's status or record cannot continue. `restartCommand` is set when
  *   the refusal is final and the message ends with the command that starts the run again.
  * `awaiting_answer`: the run is paused at an attention wait that needs an answer.
- * `live_owner`: the process that executes the run answers on this host.
+ * `live_owner`: a process on this host holds the run's live-owner endpoint: it executes the
+ *   run, or it paused or stopped the run and has not exited yet, or it is another resume of
+ *   the run starting. Nothing tells those apart, so this resume did not continue the run.
  * `owner_unreachable`: nobody here can tell whether the owner is gone: it is recorded on
  *   another host or user, or its endpoint did not answer in time.
- * `already_continuing`: another process claimed the run first and is executing it.
+ * `already_continuing`: this resume lost the store's claim to a run that is now `running`.
  * `resource_busy`: the run's resource is full; `state` says what the run stays as.
  * `item_held`: another run of the same workflow holds the run's item.
  * `checkout_held`: another run took the run's checkout after it failed.
  * `run_limit_full`: the install's run limit is full.
  * `held`: holds keep the run (`holds`), and a failed run starts its work again only after they
- *   are lifted or an allow excepts them. A paused run, and a child, are never held.
+ *   are withdrawn or an allow excepts them. A paused run, and a child, are never held.
  * `run_files_retired`: retention retired the run's source snapshot, artifacts and log.
  * `checkout_released`: the run's worktree was removed (`gone`), or is being removed, which
  *   may still clear; once it is gone the run can only be restarted from its record.
@@ -102,7 +104,13 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
           lostClaim: { runId: error.runId, status: error.currentStatus },
         };
   }
-  if (error instanceof RunLiveOwnerAlreadyOwnedError) return alreadyContinuing(error.runId);
+  // The endpoint is held, but its holder may be an owner that paused the run and is exiting:
+  // only a claim lost to a `running` row proves another process is executing it.
+  if (error instanceof RunLiveOwnerAlreadyOwnedError)
+    return {
+      kind: 'live_owner',
+      message: `Run ${error.runId} was not continued: another process on this host still holds it. It may be pausing or exiting, or starting the run itself. If the run stays paused once that process has exited, resume it again.`,
+    };
   if (error instanceof WorkflowResourceBusyError)
     return {
       kind: 'resource_busy',
@@ -118,7 +126,7 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   if (error instanceof StartHeldError)
     return {
       kind: 'held',
-      message: `${error.message} The run stays failed; resume it once no hold keeps it (\`archon hold lift\` or \`archon hold allow\`).`,
+      message: `${error.message} The run stays failed; resume it once no hold keeps it: holdWithdraw or holdAllow (on the CLI: ${error.holds.map(hold => `\`archon hold withdraw ${holdScopeFlags(hold.target)}\``).join(', ')} or \`archon hold allow --project <p>\`).`,
       holds: error.holds,
     };
   if (error instanceof RunFilesRetiredError)
@@ -142,7 +150,7 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   return undefined;
 }
 
-/** The refusal for a run another process claimed first and is executing. */
+/** The refusal for a run whose claim another process won: the row is `running`. */
 export function alreadyContinuing(runId: string): ResumeRefusal {
   return {
     kind: 'already_continuing',

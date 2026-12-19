@@ -1,10 +1,9 @@
 // @archon-test-isolated
 import { describe, test, expect } from 'bun:test';
 import {
-  approvalContextSchema,
-  isApprovalContext,
   isWorkflowWaitContext,
   readWorkflowWaitContext,
+  validateWorkflowWaitMetadata,
   pausedAttentionWait,
   pausedUsageLimitWait,
   pendingWorkflowWaitDeadline,
@@ -38,33 +37,6 @@ describe('nodeOutputSchema', () => {
       expect(nodeOutputSchema.safeParse({ state: 'skipped', output: '', cause }).success).toBe(
         true
       );
-    }
-  });
-});
-
-describe('authored approval context', () => {
-  const base = { nodeId: 'review', message: 'Choose' };
-  test.each([
-    { decisions: undefined },
-    { decisions: [] },
-    { decisions: [{ label: 'Missing id' }] },
-  ])('refuses authored contexts without usable decisions (%j)', ({ decisions }) => {
-    const approval = { ...base, decisionsAuthored: true, decisions };
-    expect(approvalContextSchema.safeParse(approval).success).toBe(false);
-    expect(isApprovalContext(approval)).toBe(false);
-  });
-  test('round trips authored decisions and legacy contexts', () => {
-    for (const approval of [
-      base,
-      { ...base, decisionsAuthored: false as const },
-      {
-        ...base,
-        decisionsAuthored: true as const,
-        decisions: [{ id: 'accept', label: 'Accept plan' }, { id: 'revise' }],
-      },
-    ]) {
-      expect(approvalContextSchema.parse(approval)).toEqual(approval);
-      expect(isApprovalContext(approval)).toBe(true);
     }
   });
 });
@@ -112,13 +84,18 @@ describe('persisted workflow continuation schemas', () => {
       expect(future).toEqual({ ...known, futureField: true });
       expect(workflowWaitContextSchema.safeParse(future).success).toBe(false);
       const run = { status: 'paused' as const, metadata: { wait: future } };
+      const identified = 'pauseId' in known;
       if (known.kind === 'attention') {
         expect(pausedAttentionWait(run)).toEqual(known);
-        expect(runAttention({ id: 'future', ...run })).toMatchObject({ kind: 'attention' });
+        expect(runAttention({ id: 'future', ...run })).toMatchObject({
+          kind: identified ? 'attention' : 'unreadable',
+        });
       } else if (known.kind === 'quota') {
         expect(pausedUsageLimitWait(run)).toEqual(known);
       }
-      expect(pendingWorkflowWaitDeadline(run)).toEqual('resumeAt' in known ? known : undefined);
+      // An event wait without a pause id is an older version's, which nothing continues.
+      const continues = 'resumeAt' in known && (known.kind !== 'event' || identified);
+      expect(pendingWorkflowWaitDeadline(run)).toEqual(continues ? known : undefined);
     }
   });
 
@@ -140,6 +117,40 @@ describe('persisted workflow continuation schemas', () => {
       reaskedFrom: 'ask-1',
     } satisfies WorkflowWaitContext;
     expect(readWorkflowWaitContext({ ...known, futureField: true })).toEqual(known);
+  });
+
+  test('reads keys a newer binary added inside an answered wait, keeping the known ones', () => {
+    const answered = {
+      owner: 'node',
+      nodeId: 'ask',
+      kind: 'attention',
+      waitingSince: timeWait.waitingSince,
+      message: 'Fix CI',
+      pauseId: 'ask-1',
+      form: 'select',
+      options: [{ id: 'retry', label: 'Retry' }],
+      recommendation: { option: 'retry', why: 'flaky' },
+      answer: { decision: 'retry', text: '' },
+      answeredVia: 'api',
+      answeredBy: { declared: 'triage-agent' },
+      answeredByProof: 'token',
+      answeredAt: timeWait.waitingSince,
+    } satisfies WorkflowWaitContext;
+    const newer = {
+      ...answered,
+      options: [{ id: 'retry', label: 'Retry', futureOptionField: true }],
+      recommendation: { option: 'retry', why: 'flaky', futureField: 1 },
+      // `{decision, text}` must not read as the `{text}` variant and lose its decision.
+      answer: { decision: 'retry', text: '', futureAnswerField: 1 },
+      answeredBy: { declared: 'triage-agent', futureAnswererField: 1 },
+    };
+    expect(readWorkflowWaitContext(newer)).toEqual(answered);
+    // Writers stay strict, so this binary never writes a nested key an older reader refuses.
+    expect(workflowWaitContextSchema.safeParse(newer).success).toBe(false);
+    expect(() => validateWorkflowWaitMetadata({ wait: newer })).toThrow();
+    // A proof value this binary does not know reads as not said, not as an unreadable wait.
+    const { answeredByProof: _proof, ...unproved } = answered;
+    expect(readWorkflowWaitContext({ ...answered, answeredByProof: 'passkey' })).toEqual(unproved);
   });
 
   test('validates known fields and discriminators when reading future waits', () => {
@@ -164,15 +175,7 @@ describe('persisted workflow continuation schemas', () => {
         kind: 'attention',
         waitingSince: timeWait.waitingSince,
         message: 'Fix CI',
-        answer: { text: 'done', futureAnswerField: true },
-      },
-      {
-        owner: 'node',
-        nodeId: 'ask',
-        kind: 'attention',
-        waitingSince: timeWait.waitingSince,
-        message: 'Fix CI',
-        options: [{ id: 'retry', futureOptionField: true }],
+        answeredBy: { declared: 42 },
       },
     ]) {
       expect(readWorkflowWaitContext(invalid)).toBeUndefined();
@@ -182,27 +185,16 @@ describe('persisted workflow continuation schemas', () => {
     }
   });
 
-  test('round trips named owner cursors in approvals and every loop wait kind', () => {
+  test('round trips named owner cursors in every loop wait kind', () => {
     const bodySessionCursors = { owner: { sessionId: 'O', provider: 'pi' } };
     for (const cursors of [undefined, {}, bodySessionCursors]) {
-      const approval = {
-        nodeId: 'group',
-        message: 'Review',
-        ...(cursors
-          ? { bodySessionCursors: cursors, bodySessionCursorAncestry: { '["group",[]]': cursors } }
-          : {}),
-      };
-      expect(approvalContextSchema.parse(JSON.parse(JSON.stringify(approval)))).toEqual(approval);
       for (const condition of [
         { kind: 'time' as const, resumeAt: timeWait.resumeAt },
         { kind: 'event' as const, event: 'checks.complete', resumeAt: timeWait.resumeAt },
         {
           kind: 'attention' as const,
           message: 'Fix checks',
-          loopQuestionReferences: {
-            '$LOOP_PREV.work.output': '$other.output',
-            $LOOP_USER_INPUT: 'feedback',
-          },
+          loopQuestionReferences: { '$LOOP_PREV.work.output': '$other.output' },
         },
       ]) {
         const wait = {

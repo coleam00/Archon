@@ -1,7 +1,8 @@
 /**
  * How the isolation operations (`isolation list`, `isolation cleanup --days <n>`,
- * `isolation cleanup --merged`) read as CLI text. The commands themselves are the operator
- * table's (`./operator-operations`); a project's remote reaches here already masked.
+ * `isolation cleanup --merged`, `isolation complete`) read as CLI text. The commands
+ * themselves are the operator table's (`./operator-operations`); a project's remote reaches
+ * here already masked.
  */
 import type {
   CleanupMergedResult,
@@ -11,6 +12,7 @@ import type {
   StaleWorktreeCleanup,
   isolationOperationEntries,
 } from '@archon/core/operations/isolation-operations';
+import type { CompleteBranchResult } from '@archon/core/operations/isolation-complete';
 import type {
   ContainerCleanupReport,
   GoneCheckoutRelease,
@@ -18,11 +20,11 @@ import type {
 } from '@archon/core/services/cleanup/reports';
 import type { ResultOf } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { inputFlag } from '../args';
+import { kebab } from '@archon/core/operations/operation-names';
 import type { OperationText } from './operator-operations';
 
 type IsolationEntries = typeof isolationOperationEntries;
-type EnvironmentList = ResultOf<IsolationEntries['environments']>;
+type EnvironmentList = ResultOf<IsolationEntries['isolationList']>;
 
 function projectName(project: { repositoryUrl: string | null; path: string }): string {
   return project.repositoryUrl ?? project.path;
@@ -45,7 +47,7 @@ function containerRunText(c: EnvironmentList['containers'][number]): string {
   return c.runId ? `run ${c.runId.slice(0, 8)} (${String(c.runStatus)})` : 'no run (orphan)';
 }
 
-// A paused run's container shows here (awaiting approve/resume) and is never auto-pruned.
+// A paused run's container shows here (awaiting answer/resume) and is never auto-pruned.
 function listedContainerLines(containers: EnvironmentList['containers']): string[] {
   if (containers.length === 0) return [];
   return [
@@ -103,7 +105,7 @@ function containerCleanupLines({ removed, skipped, errors }: ContainerCleanupRep
 /** The command line of the release call a kept gone repository names, from its declaration. */
 function releaseCommand({ operation, input }: KeptGoneCheckouts['release']): string {
   const { command, modeFlag } = operatorDeclarations[operation].cli;
-  const flags = [modeFlag?.flag, ...Object.keys(input).map(inputFlag)].map(flag => `--${flag}`);
+  const flags = [modeFlag?.flag, ...Object.keys(input).map(kebab)].map(flag => `--${flag}`);
   return ['archon', ...command, ...flags].join(' ');
 }
 
@@ -175,6 +177,7 @@ function mergedProjectLines(project: MergedCleanupProject): string[] {
             `  Released failed run ${runId.slice(0, 8)} (${reason}): ${branchName}`
         ),
         ...result.warnings.map(({ branchName, message }) => `  Warning: ${branchName}: ${message}`),
+        ...result.notes.map(({ branchName, message }) => `  Note: ${branchName}: ${message}`),
         ...result.skipped.map(skip => `  Skipped: ${skip.branchName} (${skip.reason})`),
         ...result.errors.map(failure => `  Failed: ${failure.branchName} (${failure.error})`)
       );
@@ -203,11 +206,20 @@ function cleanupMergedText({ projects, totals }: CleanupMergedResult): string {
     .replace(/^\n/, '');
 }
 
+function completeText({ branch, warnings, notes }: CompleteBranchResult): string {
+  return [
+    ...notes.map(note => `Note: ${note}`),
+    ...warnings.map(warning => `Warning: ${warning}`),
+    `Completed: ${branch}`,
+  ].join('\n');
+}
+
 /** What each isolation operation prints. */
 export const ISOLATION_OPERATION_TEXT: {
   [Name in keyof IsolationEntries]: OperationText<IsolationEntries[Name]>;
 } = {
-  environments: { text: async result => environmentsText(result) },
-  cleanupStale: { text: async result => cleanupStaleText(result) },
-  cleanupMerged: { text: async result => cleanupMergedText(result) },
+  isolationList: { text: async result => environmentsText(result) },
+  isolationCleanupStale: { text: async result => cleanupStaleText(result) },
+  isolationCleanupMerged: { text: async result => cleanupMergedText(result) },
+  isolationComplete: { text: async result => completeText(result) },
 };

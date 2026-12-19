@@ -1554,10 +1554,12 @@ describe('bash and script nodes record one subprocess result the same way', () =
       if (data === undefined) return undefined;
       // Drop what differs by design: the run's ids and clock and the node's own kind
       // (`type`, `runtime`, which only a script record carries at its top level). Mask the
-      // 'Bash'/'Script' word in its label.
+      // 'Bash'/'Script' word in its label and the executable its error names.
       const masked = JSON.stringify(data, (key, value: unknown) =>
         NODE_IDENTITY_KEYS.has(key) ? undefined : value
-      ).replaceAll(/\b(Bash|Script) node\b/g, '<Kind> node');
+      )
+        .replaceAll(/\b(Bash|Script) node\b/g, '<Kind> node')
+        .replaceAll(/ running '[^']*'/g, " running '<command>'");
       return JSON.parse(masked) as Record<string, unknown>;
     };
     const outputFormat =

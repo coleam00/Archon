@@ -3,6 +3,7 @@ import {
   mockRunLiveOwnerClose,
   mockStartRunLiveOwner,
   mockFolderBackendDestroy,
+  mockFolderBackendPrepare,
   mockFolderBackendReleaseImages,
   testRunParents,
   commitTestEvent,
@@ -24,7 +25,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import { WorkflowExecutionHandoffError } from '@archon/workflows/engine-port';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
-import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { ProviderEvent } from '@archon/provider-contract';
 import { resolveWorkflow } from '@archon/workflows/graph-plan';
 import {
@@ -37,13 +38,57 @@ import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import type { NodeStateRecord } from '@archon/workflows/schemas/node-execution';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { usageEvents } from '../test-support/usage-fixtures';
-import { workflowRunCommand } from './workflow-run-owned';
+import { executeResumedRun } from './workflow-run-owned';
+import type { WorkflowRunOptions } from './workflow-shared';
+import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
 import { presentRunResult, workflowEventLine } from './workflow-run-output';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import { deadlineWaitCursor } from '@archon/workflows/store';
 import { resolveCliExitCode, WorkflowRunFailedError } from '../utils/workflow-exit-code';
 
 const trackTempRootsForOutput = trackTempRoots();
+
+/**
+ * Resume the failed run `test-run-id` in this process: the executor every rendering path here
+ * runs through. Its row records no checkout and no conversation, so it reports headless;
+ * `run` overrides the row.
+ */
+function runOwned(
+  host: ReturnType<typeof createTestWorkflowHost>,
+  cwd: string,
+  workflowName: string,
+  message: string,
+  options: Omit<WorkflowRunOptions, 'continuationRun'> = {},
+  run: Partial<WorkflowRun> = {}
+): Promise<void> {
+  return executeResumedRun(host, cwd, workflowName, message, {
+    continuationRun: makeContinuationRun({
+      id: 'test-run-id',
+      workflow_name: workflowName,
+      working_path: null,
+      conversation_id: null,
+      codebase_id: null,
+      status: 'failed',
+      ...run,
+    }),
+    ...options,
+  });
+}
+
+/** A folder project's container run, resumed over the container its row records. */
+const CONTAINER_RUN: Partial<WorkflowRun> = {
+  metadata: { isolation: 'container', isolation_env_id: 'container-env-1' },
+};
+
+/** The next container restart answers with a running container. */
+function restartsContainer(): void {
+  mockFolderBackendPrepare.mockResolvedValueOnce({
+    cwd: '/test/path',
+    execContext: { kind: 'container', containerId: 'container-1' },
+    envId: 'container-env-1',
+    overlayMode: 'fuse',
+  });
+}
 
 it('foreground output says when a node waits for a provider slot and when it takes one', () => {
   const row = (state: 'waiting' | 'admitted', iteration?: number): WorkflowEventRow => ({
@@ -160,12 +205,12 @@ async function recordedBuildRoot(runId: string): Promise<string> {
   return root;
 }
 
-describe('workflowRunCommand — progress rendering', () => {
+describe('executeResumedRun — progress rendering', () => {
   let consoleSpy: ReturnType<typeof spyOn>;
   let stderrSpy: ReturnType<typeof spyOn>;
 
   function setupWorkflowMocks(withAuthoredOutcome = false): void {
-    // These need to be set up for each test since workflowRunCommand has many dependencies
+    // The discovery and project a resume reads, queued for each test
     const discoverMock = require('@archon/workflows/workflow-discovery')
       .discoverWorkflowsWithConfig as ReturnType<typeof mock>;
     const workflow = withAuthoredOutcome
@@ -190,16 +235,6 @@ describe('workflowRunCommand — progress rendering', () => {
     discoverMock.mockResolvedValueOnce({
       workflows: [workflow],
       errors: [],
-    });
-
-    const conversationDb = require('@archon/core/db/conversations');
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-1',
-      platform: 'cli',
-      platform_conversation_id: 'cli-123',
-      title: null,
-      is_active: true,
-      codebase_id: null,
     });
 
     const codebaseDb = require('@archon/core/db/codebases');
@@ -236,7 +271,7 @@ describe('workflowRunCommand — progress rendering', () => {
     try {
       const host = createTestWorkflowHost();
       host.deps.releaseRunResources = undefined;
-      await workflowRunCommand(host, '/test/path', 'plan', 'hello', {});
+      await runOwned(host, '/test/path', 'plan', 'hello', {});
       return undefined;
     } catch (error) {
       return error;
@@ -266,7 +301,7 @@ describe('workflowRunCommand — progress rendering', () => {
         ? null
         : { ...mockWorkflowRun, id: 'run-ask', status: 'paused', metadata };
     };
-    await workflowRunCommand(host, '/test/path', 'plan', 'hello', {});
+    await runOwned(host, '/test/path', 'plan', 'hello', {});
     return consoleSpy.mock.calls.flat().join('\n');
   }
 
@@ -352,7 +387,7 @@ describe('workflowRunCommand — progress rendering', () => {
           { getWorkflowRun: async () => row },
           container ? (id, env) => realReleaseRunVerificationImages(id, env, runner) : undefined
         );
-        const error = await workflowRunCommand(host, '/test/path', 'plan', 'hello', {}).catch(
+        const error = await runOwned(host, '/test/path', 'plan', 'hello', {}).catch(
           (err: unknown) => err
         );
         const text = warning.mock.calls.flat().join(' ');
@@ -379,7 +414,7 @@ describe('workflowRunCommand — progress rendering', () => {
   );
 
   it.each([false, true])(
-    'uses the fresh container backend for foreground cleanup (failure=%s)',
+    'uses the run container backend for foreground cleanup (failure=%s)',
     async fails => {
       const { discoverWorkflowsWithConfig } = require('@archon/workflows/workflow-discovery');
       (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
@@ -436,9 +471,10 @@ describe('workflowRunCommand — progress rendering', () => {
         if (fails) throw failure;
       });
       try {
-        const error = await workflowRunCommand(host, '/test/path', 'assist', 'go', {
-          container: true,
-        }).catch((err: unknown) => err);
+        restartsContainer();
+        const error = await runOwned(host, '/test/path', 'assist', 'go', {}, CONTAINER_RUN).catch(
+          (err: unknown) => err
+        );
         if (fails) {
           expect(error).toMatchObject({ cause: failure });
           expect(resolveCliExitCode(error)).toBe(1);
@@ -472,7 +508,7 @@ describe('workflowRunCommand — progress rendering', () => {
       host.deps.releaseRunResources = release;
       const warning = spyOn(console, 'error').mockImplementation(() => {});
       try {
-        const execution = workflowRunCommand(host, '/test/path', 'plan', 'hello', {});
+        const execution = runOwned(host, '/test/path', 'plan', 'hello', {});
         if (fails) {
           const error = await execution.catch((err: unknown) => err);
           expect(error).toBeInstanceOf(Error);
@@ -509,7 +545,6 @@ describe('workflowRunCommand — progress rendering', () => {
         `\nWorkflow execution handed off. Observed status: ${observedStatus ?? 'run removed'}.`
       );
       const text = consoleSpy.mock.calls.map((args: unknown[]) => args.join(' ')).join('\n');
-      expect(text).not.toContain('Waiting for a response');
       expect(text).not.toContain('Workflow completed successfully');
       expect(text).not.toContain('Authored outcome:');
     }
@@ -555,7 +590,7 @@ describe('workflowRunCommand — progress rendering', () => {
 
     const host = createTestWorkflowHost();
     host.deps.releaseRunResources = undefined;
-    await workflowRunCommand(host, '/test/path', 'plan', 'hello', {});
+    await runOwned(host, '/test/path', 'plan', 'hello', {});
 
     expect(consoleSpy.mock.calls.flat().join('\n')).toContain('Authored outcome: unavailable');
   });
@@ -571,7 +606,7 @@ describe('workflowRunCommand — progress rendering', () => {
     try {
       const host = createTestWorkflowHost();
       host.deps.releaseRunResources = undefined;
-      await workflowRunCommand(host, '/test/path', 'plan', 'hello', {});
+      await runOwned(host, '/test/path', 'plan', 'hello', {});
     } catch (error) {
       thrown = error;
     }
@@ -585,50 +620,25 @@ describe('workflowRunCommand — progress rendering', () => {
     expect(text).toContain('Needs attention');
     expect(text).toContain('archon workflow attention run-ask');
     expect(text).toContain('archon workflow answer --ref run-ask:ask-1 --text <your answer>');
-    expect(text).not.toContain('Waiting for a response');
     expect(text).not.toContain('Usage');
     expect(text).not.toContain('Authored outcome');
   });
 
-  it.each([undefined, 'approval'] as const)('reports an approval gate (type=%s)', async type => {
-    const text = await runPauseFixture({
-      pause_cause: 'gate',
-      approval: { nodeId: 'review', message: 'Ready to proceed?', pauseId: 'gate-1', type },
-    });
-    expect(text).toContain("Waiting for a response at gate 'review': Ready to proceed?");
-    expect(text).toContain(
-      'approve: `archon workflow answer --ref run-ask:gate-1 --choose approve [--text <text>]`'
-    );
-    expect(text).toContain(
-      'reject: `archon workflow answer --ref run-ask:gate-1 --choose reject [--text <text>]`'
-    );
-    expect(text).toContain('Read the full question: archon workflow attention run-ask');
-  });
-
-  it('reports the recorded interactive-loop gate with its approve command', async () => {
-    const text = await runPauseFixture({
-      pause_cause: 'gate',
-      approval: {
-        nodeId: 'revise',
-        message: 'Give feedback for the next iteration',
-        pauseId: 'loop-1',
-        type: 'interactive_loop',
-        iteration: 2,
-        sessionId: null,
-        completionSignaled: false,
-        signaledOutput: null,
-        signaledStructuredOutput: null,
-        iterationOutput: 'Draft report',
-        signaledTokens: null,
-        signaledCostUsd: null,
-        commandSnapshot: 'Revise the report',
-      },
-    });
-    expect(text).toContain("Waiting for a response at gate 'revise'");
-    expect(text).toContain(
-      'archon workflow answer --ref run-ask:loop-1 --choose approve [--text <text>]'
-    );
-  });
+  it.each([
+    { pause_cause: 'gate', approval: { nodeId: 'review', message: 'Ready?', pauseId: 'gate-1' } },
+    { approval: { nodeId: 'review', message: 'Ready?', type: 'approval', resolved: 'approved' } },
+    { approval: { nodeId: 'sub', message: '', type: 'child_workflow', childRunId: 'child-1' } },
+    { approval: { nodeId: 'review' } },
+  ])(
+    'offers only abandon for a run an older version paused at an approval gate: %j',
+    async metadata => {
+      const text = await runPauseFixture(metadata);
+      expect(text).toContain('Needs the operator:');
+      expect(text).toContain('archon workflow abandon --run run-ask');
+      expect(text).not.toContain('resume');
+      expect(text).not.toContain('answer');
+    }
+  );
 
   it.each([
     {
@@ -653,15 +663,14 @@ describe('workflowRunCommand — progress rendering', () => {
     });
     expect(text).toContain('Needs attention');
     expect(text).toContain(command);
-    expect(text).not.toContain('Waiting for a response');
   });
 
-  it('gives legacy attention waits their usable resume command', async () => {
+  it('offers only abandon for an attention wait an older version recorded without a pause id', async () => {
     const { pauseId: _pauseId, form: _form, ...legacyWait } = attentionWait;
     const text = await runPauseFixture({ wait: legacyWait });
-    expect(text).toContain('Needs attention');
-    expect(text).toContain('archon workflow resume run-ask');
-    expect(text).not.toContain('archon workflow approve');
+    expect(text).toContain('Needs the operator:');
+    expect(text).toContain('archon workflow abandon --run run-ask');
+    expect(text).not.toContain('resume');
     expect(text).not.toContain('archon workflow answer');
   });
 
@@ -681,11 +690,10 @@ describe('workflowRunCommand — progress rendering', () => {
         wait: attentionWait,
         approval: { nodeId: 'old-review', message: 'Old gate', type: 'interactive_loop' },
       });
-      expect(text).not.toContain('Waiting for a response');
       expect(text).not.toContain('Needs attention');
       if (pauseCause === 'operator') {
         expect(text).toContain('Paused by an operator');
-        expect(text).toContain('archon workflow resume run-ask');
+        expect(text).toContain('archon workflow resume --run run-ask');
       } else expect(text).toContain('archon workflow get run-ask');
     }
   );
@@ -693,7 +701,7 @@ describe('workflowRunCommand — progress rendering', () => {
   it('preserves an explicit operator pause even when its row is unavailable', async () => {
     const text = await runPauseFixture(new Error('row must not be read'), true);
     expect(text).toContain('paused by an operator');
-    expect(text).toContain('archon workflow resume run-ask');
+    expect(text).toContain('archon workflow resume --run run-ask');
     expect(mockLogger.warn).not.toHaveBeenCalled();
   });
 
@@ -701,12 +709,7 @@ describe('workflowRunCommand — progress rendering', () => {
     { name: 'missing row', metadata: null },
     { name: 'read failure', metadata: new Error('pause read failed') },
     { name: 'missing metadata', metadata: {} },
-    { name: 'malformed gate', metadata: { approval: { nodeId: 'review' } } },
     { name: 'malformed wait', metadata: { wait: { kind: 'attention' } } },
-    {
-      name: 'unknown gate',
-      metadata: { approval: { nodeId: 'review', message: 'Unrecognized gate', type: 'future' } },
-    },
   ])('does not invent approval when pause metadata is $name', async ({ metadata }) => {
     const text = await runPauseFixture(metadata);
     expect(text).toContain('Workflow paused');
@@ -717,7 +720,6 @@ describe('workflowRunCommand — progress rendering', () => {
         : 'Needs a look:'
     );
     expect(text).not.toContain('approve');
-    expect(text).not.toContain('Waiting for a response');
     expect(text).not.toContain('Needs attention');
     if (metadata instanceof Error)
       expect(mockLogger.warn).toHaveBeenCalledWith(
@@ -726,21 +728,13 @@ describe('workflowRunCommand — progress rendering', () => {
       );
   });
 
-  it.each(['attention', 'approval'] as const)(
-    'does not ask again for an answered %s pause',
-    async kind => {
-      const text = await runPauseFixture(
-        kind === 'attention'
-          ? { wait: { ...attentionWait, answer: { text: 'Email' } } }
-          : { approval: { nodeId: 'review', message: 'Ready?', resolved: 'approved' } }
-      );
-      expect(text).not.toContain('Needs attention');
-      expect(text).not.toContain('Waiting for a response');
-      expect(text).toContain('archon workflow get run-ask');
-    }
-  );
+  it('does not ask again for an answered attention wait', async () => {
+    const text = await runPauseFixture({ wait: { ...attentionWait, answer: { text: 'Email' } } });
+    expect(text).not.toContain('Needs attention');
+    expect(text).toContain('archon workflow get run-ask');
+  });
 
-  it('keeps the durable wait cursor and its original destination', async () => {
+  it('keeps the durable wait cursor', async () => {
     const { mockWorkflowRun } = await import('../../../core/src/test/mocks/workflow-run');
     const { CLIAdapter } = await import('../adapters/cli-adapter');
     const wait = {
@@ -755,20 +749,17 @@ describe('workflowRunCommand — progress rendering', () => {
     const host = createTestWorkflowHost();
     host.deps.store.getWorkflowRun = mock(async () => run);
     const cursor = deadlineWaitCursor(wait);
-    const destination = { kind: 'headless' as const, correlationId: 'original-destination' };
     const continuation = await presentRunResult({
       host,
       workflow: resolveWorkflow({ name: 'delay', description: 'Wait', nodes: [] }),
       result: { success: true, workflowRunId: run.id, paused: true, waitCursor: cursor },
       adapter: new CLIAdapter(),
       conversationId: 'original-conversation',
-      destination,
       detachedProcessOwner: false,
     });
     expect(continuation).toEqual({
       run,
       wait: { stepName: 'delay', cursor, signaled: false },
-      destination,
     });
     expect(host.deps.store.getWorkflowRun).toHaveBeenCalledTimes(1);
     expect(consoleSpy.mock.calls.flat().join('\n')).toContain("waiting for 'delay' until");
@@ -827,7 +818,7 @@ describe('workflowRunCommand — progress rendering', () => {
       const readsBefore = lookup.mock.calls.length;
       const host = createTestWorkflowHost();
       host.deps.releaseRunResources = undefined;
-      await workflowRunCommand(host, '/test/path', 'plan', 'hello', {});
+      await runOwned(host, '/test/path', 'plan', 'hello', {});
       expect(lookup.mock.calls.length - readsBefore).toBe(1);
       expect(consoleSpy).toHaveBeenCalledWith('\nWorkflow completed successfully.');
       const text = consoleSpy.mock.calls.flat().join('\n');
@@ -854,7 +845,7 @@ describe('workflowRunCommand — progress rendering', () => {
       try {
         const host = createTestWorkflowHost();
         host.deps.releaseRunResources = undefined;
-        await workflowRunCommand(host, '/test/path', 'plan', 'hello', {});
+        await runOwned(host, '/test/path', 'plan', 'hello', {});
       } catch (error) {
         thrown = error;
       }
@@ -1007,12 +998,6 @@ describe('workflowRunCommand — progress rendering', () => {
     });
     commitTestEvent({
       workflow_run_id: OWNED_RUN,
-      event_type: 'approval_requested',
-      step_name: 'review',
-      data: { message: 'Please review the changes' },
-    });
-    commitTestEvent({
-      workflow_run_id: OWNED_RUN,
       event_type: 'pause_notice_undelivered',
       step_name: 'review',
       data: { nodeId: 'review', platform: 'cli' },
@@ -1051,19 +1036,10 @@ describe('workflowRunCommand — progress rendering', () => {
     '[deploy] Skipped (condition: $plan.output == deploy)',
     '[plan-cmd] Skipped (prior_success)',
     '[review] Completed (500ms)',
-    '[review] Waiting for approval: Please review the changes',
     '[review] Pause notice not delivered; the run is still waiting',
     '[container] stopped abcdef012345',
     '[container] writeback_requested',
   ];
-  const VERBOSE_TOOL_LINES = [
-    '[plan] tool: ls -la (started, call-1)',
-    '[build] tool: Read (started, call-1)',
-    '[plan] tool: ls -la (42ms, call-1, failed, exit 1)',
-    '[build] tool: Read (100ms, call-1, completed)',
-    '[plan] tool: call-2 (call-2, completed)',
-  ];
-
   const progressLines = (): string[] =>
     stderrSpy.mock.calls
       .map(([chunk]: [unknown]) => String(chunk))
@@ -1082,30 +1058,15 @@ describe('workflowRunCommand — progress rendering', () => {
     setupWorkflowMocks();
     executeCommitting(commitProgressRows);
 
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {});
+    await runOwned(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {});
 
     expect(progressLines()).toEqual(PLAIN_PROGRESS);
-  });
-
-  it('adds tool lines with --verbose', async () => {
-    setupWorkflowMocks();
-    executeCommitting(commitProgressRows);
-
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
-      verbose: true,
-    });
-
-    expect(progressLines()).toEqual([
-      ...PLAIN_PROGRESS.slice(0, 4),
-      ...VERBOSE_TOOL_LINES,
-      ...PLAIN_PROGRESS.slice(4),
-    ]);
   });
 
   it('suppresses progress but retains completion usage with --quiet', async () => {
     setupWorkflowMocks();
     executeCommitting(commitProgressRows);
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
+    await runOwned(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
       quiet: true,
     });
 
@@ -1139,7 +1100,6 @@ describe('workflowRunCommand — progress rendering', () => {
         result,
         adapter: new CLIAdapter(),
         conversationId: 'conversation',
-        destination: { kind: 'headless', correlationId: 'fixture' },
         detachedProcessOwner: false,
       });
       if (failure) await expect(promise).rejects.toBeInstanceOf(WorkflowRunFailedError);
@@ -1181,7 +1141,6 @@ describe('workflowRunCommand — progress rendering', () => {
       result: { success: true, workflowRunId: run.id, summary: 'Authored summary' },
       adapter,
       conversationId: 'conversation',
-      destination: { kind: 'headless', correlationId: 'fixture' },
       detachedProcessOwner: false,
     });
 
@@ -1202,14 +1161,14 @@ describe('workflowRunCommand — progress rendering', () => {
     });
 
     await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {})
+      runOwned(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {})
     ).rejects.toThrow('executor crashed');
 
     expect(progressLines()).toEqual(['[workflow] Transcript: /logs/test-run-id.jsonl']);
   });
 
   const trackSignalRoot = trackTempRoots();
-  type ContainerRunEnd = 'paused' | 'settled' | 'unresolved-writeback' | 'lookup-fails';
+  type ContainerRunEnd = 'paused' | 'settled' | 'unresolved-writeback';
 
   async function signalFailureWriter(
     initialStatus: WorkflowRunStatus | null
@@ -1245,18 +1204,15 @@ describe('workflowRunCommand — progress rendering', () => {
   }
 
   /**
-   * A container run that receives a signal during its final progress drain, or with
-   * `signalAt: 'lookup'` while the CLI reads the settled run's write-back state. Returns
-   * how many times the container was destroyed by the time the signal's cleanup settled.
+   * A container run that receives a signal during its final progress drain. Returns how
+   * many times the container was destroyed by the time the signal's cleanup settled.
    */
   async function signalDuringContainerDrain(
     end: ContainerRunEnd,
-    signalAt: 'drain' | 'lookup' = 'drain',
     handoffStatus?: WorkflowRunStatus | null,
     rejection?: 'published' | 'pre-publication',
     signal: 'SIGINT' | 'SIGTERM' = 'SIGTERM',
     settledStatus: 'completed' | 'failed' | 'cancelled' = 'completed',
-    destroyError?: Error,
     cleanupError?: Error
   ): Promise<number> {
     const { discoverWorkflowsWithConfig } = require('@archon/workflows/workflow-discovery');
@@ -1312,9 +1268,6 @@ describe('workflowRunCommand — progress rendering', () => {
     });
     const exitSpy = spyOn(process, 'exit').mockImplementation((() => exited()) as never);
     mockFolderBackendDestroy.mockClear();
-    mockFolderBackendDestroy.mockImplementation(async () => {
-      if (destroyError) throw destroyError;
-    });
     const signalBefore = process.listeners(signal);
     const host = createTestWorkflowHost();
     const { createRunResourceRelease } = await import(
@@ -1339,7 +1292,6 @@ describe('workflowRunCommand — progress rendering', () => {
     });
     const releaseRunResources = mock(async (id: string, owner?: ReleaseVerificationImages) => {
       expect(id).toBe(OWNED_RUN);
-      expect(mockFolderBackendDestroy.mock.calls.length).toBeGreaterThan(0);
       return release(id, owner);
     });
     host.deps.releaseRunResources = releaseRunResources;
@@ -1367,22 +1319,11 @@ describe('workflowRunCommand — progress rendering', () => {
         .listeners(signal)
         .filter(listener => !signalBefore.includes(listener));
       for (const listener of handlers) (listener as () => void)();
-      if (handlers.length > 0) {
-        await exitCalled;
-        if (
-          status === 'completed' &&
-          !destroyError &&
-          mockFolderBackendDestroy.mock.calls.length > 0
-        ) {
-          expect(mockFolderBackendReleaseImages).toHaveBeenCalledWith(OWNED_RUN, 'container-env-1');
-        }
-      }
+      if (handlers.length > 0) await exitCalled;
       destroyedAtSignal = mockFolderBackendDestroy.mock.calls.length;
     };
     const getRun = host.deps.store.getWorkflowRun.bind(host.deps.store);
     host.deps.store.getWorkflowRun = async id => {
-      if (signalAt === 'lookup') await signalOnce();
-      if (end === 'lookup-fails') throw new Error('store unavailable');
       if (!runSettled) return getRun(id);
       return {
         id,
@@ -1419,12 +1360,13 @@ describe('workflowRunCommand — progress rendering', () => {
     };
     const read = host.deps.store.readWorkflowEventsAfter.bind(host.deps.store);
     host.deps.store.readWorkflowEventsAfter = async (after, options) => {
-      if (signalAt === 'drain') await signalOnce();
+      await signalOnce();
       return read(after, options);
     };
 
     try {
-      const execution = workflowRunCommand(host, '/test/path', 'assist', 'go', { container: true });
+      restartsContainer();
+      const execution = runOwned(host, '/test/path', 'assist', 'go', {}, CONTAINER_RUN);
       await expectContainerExecution(
         execution,
         rejection ? failure : undefined,
@@ -1444,9 +1386,10 @@ describe('workflowRunCommand — progress rendering', () => {
       mockFolderBackendReleaseImages.mockResolvedValue(undefined);
     }
     expect(defaultRelease).not.toHaveBeenCalled();
-    expect(releaseRunResources.mock.calls.length).toBe(
-      destroyError ? 0 : mockFolderBackendDestroy.mock.calls.length
-    );
+    // A run handed on, or paused, leaves its resources to the execution that continues it.
+    const relinquished =
+      handoffStatus !== undefined || rejection === 'published' || end === 'paused';
+    expect(releaseRunResources.mock.calls.length).toBe(relinquished ? 0 : 1);
     if (!rejection && handoffStatus === undefined) expect(fail).not.toHaveBeenCalled();
     return destroyedAtSignal;
   }
@@ -1454,25 +1397,11 @@ describe('workflowRunCommand — progress rendering', () => {
   it('surfaces image cleanup failure after successful teardown', async () => {
     await signalDuringContainerDrain(
       'settled',
-      'drain',
       undefined,
       undefined,
       'SIGTERM',
       'completed',
-      undefined,
       new Error('Docker denied image removal')
-    );
-  });
-
-  it('retains images when container teardown fails after an execution error', async () => {
-    await signalDuringContainerDrain(
-      'settled',
-      'drain',
-      undefined,
-      'pre-publication',
-      'SIGTERM',
-      'completed',
-      new Error('container still present')
     );
   });
 
@@ -1484,7 +1413,6 @@ describe('workflowRunCommand — progress rendering', () => {
       expect(
         await signalDuringContainerDrain(
           exit === 'paused' ? 'paused' : 'settled',
-          'drain',
           exit === 'handoff' ? 'running' : undefined,
           exit === 'published' ? 'published' : undefined
         )
@@ -1492,46 +1420,23 @@ describe('workflowRunCommand — progress rendering', () => {
     }
   );
 
-  it.each(['published', 'pre-publication'] as const)(
-    'a signal retains cleanup ownership only before publication on a %s rejection',
-    async rejection => {
-      expect(await signalDuringContainerDrain('settled', 'drain', undefined, rejection)).toBe(
-        rejection === 'published' ? 0 : 1
-      );
-    }
-  );
-
   it.each(['completed', 'failed', null] as const)(
     'leaves container cleanup to the successor after handoff (status=%s), including on a signal',
     async status => {
-      expect(await signalDuringContainerDrain('settled', 'drain', status)).toBe(0);
+      expect(await signalDuringContainerDrain('settled', status)).toBe(0);
     }
   );
 
+  // Whether the container goes is the engine's `releaseRunContainer`, which reads the run.
   it('a signal during the final drain keeps the container of an unresolved write-back', async () => {
     expect(await signalDuringContainerDrain('unresolved-writeback')).toBe(0);
-  });
-
-  it('a signal during the final drain keeps the container when the write-back lookup fails', async () => {
-    expect(await signalDuringContainerDrain('lookup-fails')).toBe(0);
-  });
-
-  it('a signal during the write-back lookup keeps the container', async () => {
-    expect(await signalDuringContainerDrain('settled', 'lookup')).toBe(0);
   });
 
   it.each(['completed', 'failed', 'cancelled'] as const)(
     "a signal during final drain destroys the %s execution's container",
     async status => {
       expect(
-        await signalDuringContainerDrain(
-          'settled',
-          'drain',
-          undefined,
-          undefined,
-          'SIGTERM',
-          status
-        )
+        await signalDuringContainerDrain('settled', undefined, undefined, 'SIGTERM', status)
       ).toBe(1);
     }
   );
@@ -1542,7 +1447,7 @@ describe('workflowRunCommand — progress rendering', () => {
       setFailTestFeedReads(true);
     });
 
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {});
+    await runOwned(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {});
 
     expect(progressLines()).toEqual([
       '[workflow] Progress output may be incomplete: event feed unavailable',
@@ -1558,7 +1463,7 @@ describe('workflowRunCommand — progress rendering', () => {
       throw new Error('event feed unavailable');
     };
 
-    await workflowRunCommand(host, '/test/path', 'plan', 'hello', {});
+    await runOwned(host, '/test/path', 'plan', 'hello', {});
 
     expect(progressLines()).toEqual([
       '[workflow] Progress output unavailable: event feed unavailable',
@@ -1567,7 +1472,7 @@ describe('workflowRunCommand — progress rendering', () => {
   });
 });
 
-describe('workflowRunCommand — dispatch and result cards', () => {
+describe('executeResumedRun — dispatch and result cards', () => {
   type Mocked = ReturnType<typeof mock>;
   let consoleSpy: ReturnType<typeof spyOn>;
 
@@ -1579,7 +1484,7 @@ describe('workflowRunCommand — dispatch and result cards', () => {
     consoleSpy.mockRestore();
   });
 
-  /** Runs `assist` from an unregistered checkout, queuing `execution` as its result. */
+  /** Resumes `assist` in its registered checkout, queuing `execution` as its result. */
   async function runAssist(execution?: WorkflowExecutionResult): Promise<void> {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     const { executeWorkflow } = await import('@archon/workflows/executor');
@@ -1588,11 +1493,13 @@ describe('workflowRunCommand — dispatch and result cards', () => {
       workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
       errors: [],
     });
-    (codebaseDb.findCodebaseByDefaultCwd as Mocked).mockResolvedValueOnce(null);
-    if (execution) (executeWorkflow as Mocked).mockResolvedValueOnce(execution);
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
-      noWorktree: true,
+    (codebaseDb.findCodebaseByDefaultCwd as Mocked).mockResolvedValueOnce({
+      id: 'cb-1',
+      name: 'test-repo',
+      default_cwd: '/test/path',
     });
+    if (execution) (executeWorkflow as Mocked).mockResolvedValueOnce(execution);
+    await runOwned(createTestWorkflowHost(), '/test/path', 'assist', 'hello');
   }
 
   it('sends dispatch message before executeWorkflow with correct metadata', async () => {
@@ -1674,14 +1581,16 @@ describe('workflowRunCommand — dispatch and result cards', () => {
 
   it('does not throw and continues to executeWorkflow when dispatch sendMessage fails', async () => {
     const { executeWorkflow } = await import('@archon/workflows/executor');
-    const messagesDb = await import('@archon/core/db/messages');
+    const { CLIAdapter } = await import('../adapters/cli-adapter');
     (executeWorkflow as Mocked).mockClear();
-    // The user message persists; the dispatch message fails inside CLIAdapter.
-    (messagesDb.addMessage as Mocked)
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error('DB gone'));
-
-    await runAssist();
+    const sendMessage = spyOn(CLIAdapter.prototype, 'sendMessage').mockRejectedValueOnce(
+      new Error('DB gone')
+    );
+    try {
+      await runAssist();
+    } finally {
+      sendMessage.mockRestore();
+    }
     expect(executeWorkflow).toHaveBeenCalledTimes(1);
   });
 });

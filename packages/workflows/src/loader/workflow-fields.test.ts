@@ -779,7 +779,7 @@ describe('run budget (#2814)', () => {
     }
   });
 
-  it('loads a budgeted workflow of ordinary nodes, gates, waits and halts', () => {
+  it('loads a budgeted workflow of ordinary nodes, waits and halts', () => {
     const { workflow } = parseWorkflowYaml(
       budgeted(
         [
@@ -793,10 +793,8 @@ describe('run budget (#2814)', () => {
           '    runtime: bun',
           '    depends_on: [plan]',
           '  - id: review',
-          '    approval:',
-          '      message: ok?',
-          '      on_reject:',
-          '        prompt: fix it',
+          '    wait:',
+          '      attention: ok?',
           '    depends_on: [check, tool]',
           '  - id: pause',
           '    wait:',

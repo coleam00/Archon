@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createLogger } from '@archon/paths';
 import {
   attentionQueueItemsForRun,
+  withAttentionClaims,
   isHeldByRun,
   listAttentionQueue,
   runProject,
@@ -24,6 +25,7 @@ import {
   leftByRun,
 } from './attention-queue';
 import {
+  inQuery,
   isInAttentionScope,
   matchesAttentionLabels,
   selectAttentionQueue,
@@ -107,6 +109,8 @@ export type AttentionWatchStore = Pick<
   | 'getItemAsk'
   | 'listWorkflowRuns'
   | 'listEventsForRuns'
+  | 'listAttentionClaims'
+  | 'subscribeAttention'
 >;
 
 /** What the queue reports for one run now: its row, its own items, its project. */
@@ -225,8 +229,8 @@ export async function watchAttentionQueue(
     return delivery;
   }
 
-  const inQuery = (item: AttentionQueueItem): boolean =>
-    isInAttentionScope(item.project, scope) && matchesAttentionLabels(item, labels);
+  // The list's own rule (`inQuery`), so the install's own kinds show in every scope here too.
+  const inWatch = (item: AttentionQueueItem): boolean => inQuery(item, { scope, labels });
   const emitOpen = async (
     item: AttentionQueueItem,
     cursor: WorkflowEventCursor,
@@ -387,7 +391,10 @@ export async function watchAttentionQueue(
   ): Promise<RunView | null> => {
     const run = await store.getWorkflowRun(runId);
     if (run === null) return null;
-    const items = await attentionQueueItemsForRun(source, run, cache, isOwnerLost);
+    const items = await withAttentionClaims(
+      source,
+      await attentionQueueItemsForRun(source, run, cache, isOwnerLost)
+    );
     return { run, items, project: await runProject(source, run, cache) };
   };
   const viewOf = (runId: string): Promise<RunView | null> => {
@@ -530,7 +537,7 @@ export async function watchAttentionQueue(
     cursor: WorkflowEventCursor
   ): Promise<void> => {
     const items = view?.items ?? [];
-    const shown = items.filter(inQuery);
+    const shown = items.filter(inWatch);
     // What closed goes first: a new pause of the run has a new ref.
     for (const prev of heldBy(runId)) {
       if (shown.some(item => item.ref === prev.ref)) continue;
@@ -566,8 +573,8 @@ export async function watchAttentionQueue(
 
   /**
    * Items no run holds commit no event of their own to the feed, so they are read again
-   * each time the tail reaches the head and compared with the open set. An ask's answer
-   * or withdrawal writes an event on the run that left it, which brings the tail here.
+   * when the tail reaches the head after the attention signal moved or a page delivered runs
+   * not yet read (`readsAttention`), and compared with the open set.
    * Stopped items are read as `stoppedReadSchedule` scopes them; the scope names every open
    * stop and failed run that stopped no item (`scopedRunOf`), so either read can close any open item it no longer lists. Resolves to the number
    * of stopped items the read listed.
@@ -576,7 +583,7 @@ export async function watchAttentionQueue(
     if (source.itemsWithoutRun === undefined) return 0;
     const cursor = position();
     const read = splitAttentionRead(await source.itemsWithoutRun(scope));
-    const now = new Map(read.values.filter(inQuery).map(item => [item.ref, item]));
+    const now = new Map(read.values.filter(inWatch).map(item => [item.ref, item]));
     const unreadable = new Set(read.degraded.map(report => report.runId));
     if ([...unreadable].some(runId => !unreadableAskRuns.has(runId)))
       await emit({ type: 'degraded', reason: 'run_unreadable', cursor });
@@ -588,7 +595,7 @@ export async function watchAttentionQueue(
       if (!isHeldByRun(prev) && !now.has(prev.ref)) {
         // A degraded row names only its run, so any open ask of that run may be the one
         // that cannot be read: the watch cannot say it closed.
-        if (prev.kind === 'attention' && unreadable.has(prev.askedIn?.runId ?? '')) continue;
+        if (prev.kind === 'ask' && unreadable.has(prev.askedIn?.runId ?? '')) continue;
         await emit({
           type: 'resolved',
           cursor,
@@ -606,8 +613,8 @@ export async function watchAttentionQueue(
 
   /**
    * Setting or clearing an item's priority commits no event, so each paused run's open item
-   * on an item is read for its priority each time the tail reaches the head, and sent again
-   * when it changed. Items no run holds are read by `reconcileItemsWithoutRun`.
+   * on an item is read for its priority with `reconcileItemsWithoutRun`, and sent again when
+   * it changed. Items no run holds are read by `reconcileItemsWithoutRun`.
    */
   const refreshPriorities = async (): Promise<void> => {
     const cursor = position();
@@ -697,11 +704,39 @@ export async function watchAttentionQueue(
     if (view?.run.status === 'running' && inScope) arm(view.run, view.project);
   };
 
+  /**
+   * Whether the tail reaching the head reads what commits no event: first, then after the
+   * attention signal moved or while delivered runs are not yet read; on every tick for a store
+   * with no signal. The pending runs matter because a move can be consumed by a read that ran
+   * before the event that caused it committed: that read cannot see the run, and the next page
+   * delivers it with no move left. The flag clears before the read, so a move during it is kept
+   * for the next.
+   */
+  let attentionMoved = true;
+  const readsAttention = (): boolean => {
+    if (store.subscribeAttention !== undefined && !attentionMoved && !stoppedReads.pending())
+      return false;
+    attentionMoved = false;
+    return true;
+  };
+  // A move also ticks the tail, so the read runs without waiting for the next poll.
+  const doorbell = async (ring: () => void): Promise<() => void> => {
+    const unsubscribeEvents = await host.doorbell?.(ring);
+    const unsubscribeAttention = await store.subscribeAttention?.(() => {
+      attentionMoved = true;
+      ring();
+    });
+    return async () => {
+      unsubscribeEvents?.();
+      await unsubscribeAttention?.();
+    };
+  };
+
   try {
     await armUnfinished();
     follower = await followWorkflowEventFeed(store, start, handle, {
       pollIntervalMs,
-      ...(host.doorbell ? { doorbell: host.doorbell } : {}),
+      doorbell,
       beginPage: page => {
         // Here, not in `handle`, which returns early for some runs whose events still count.
         stoppedReads.noteEvents(page.events.map(({ event }) => event.workflow_run_id));
@@ -715,11 +750,13 @@ export async function watchAttentionQueue(
         // Owner-loss discovery must not wait on an unrelated read: the reconcile's failure
         // still reaches the follower, after the scan ran.
         try {
-          await stoppedReads.read(
-            [...open.values()].flatMap(scopedRunOf),
-            reconcileItemsWithoutRun
-          );
-          await refreshPriorities();
+          if (readsAttention()) {
+            await stoppedReads.read(
+              [...open.values()].flatMap(scopedRunOf),
+              reconcileItemsWithoutRun
+            );
+            await refreshPriorities();
+          }
           await closeLostStalls();
         } finally {
           await armUnfinished(true);

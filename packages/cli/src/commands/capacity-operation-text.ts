@@ -1,10 +1,10 @@
 /**
- * How the capacity operations (`capacity list`, `capacity set`) read as CLI text. The
+ * How the capacity operations (`capacity list`, `capacity set`, `capacity release`) read as CLI text. The
  * command itself is the operator table's (`./operator-operations`).
  */
 import type { capacityOperationEntries } from '@archon/core/operations/capacity-operations';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
-import { drainFailureAdvice } from './hold';
+import { drainFailureAdvice } from '../utils/install-hosts';
 import type { OperationText } from './operator-operations';
 
 const SOURCE_TEXT: Record<ResourceSlotInspection['source'], string> = {
@@ -30,28 +30,25 @@ export const CAPACITY_OPERATION_TEXT: {
         : resources.map(slotLine).join('\n'),
   },
   capacitySet: {
-    text: async ({ resource, limit, previous, drainedHosts, failures, slot }) => {
+    text: async ({ resource, limit, previous, drainedHosts, failures, slot, undrainedHosts }) => {
       const lines = [
         `Set ${resource} to ${String(limit)} runs at once in the install config (${previous === null ? 'it had no number there' : `was ${String(previous)}`}).`,
-        drainedHosts.length === 0
-          ? 'No trigger file on this install names a host to drain.'
-          : `Drained host(s) ${drainedHosts.join(', ')}.`,
       ];
+      // A failed host is in `failures`, not `drainedHosts`: its retry advice below covers it.
+      if (drainedHosts.length > 0) lines.push(`Drained host(s) ${drainedHosts.join(', ')}.`);
       if (slot !== null) {
         lines.push(slotLine(slot));
-        const elsewhere = [
-          ...new Set(
-            slot.queued.map(start => start.hostId).filter(host => !drainedHosts.includes(host))
-          ),
-        ];
-        if (elsewhere.length > 0)
+        if (undrainedHosts.length > 0)
           lines.push(
-            `Starts queued for host(s) ${elsewhere.join(', ')} wait for that host's drain.`
+            `Starts queued for host(s) ${undrainedHosts.join(', ')} wait for that host's drain.`
           );
       }
       for (const failure of failures)
         lines.push(drainFailureAdvice(failure, `${resource} is set to ${String(limit)}`));
       return lines.join('\n');
     },
+  },
+  capacityRelease: {
+    text: async ({ attempt }) => `Released provider attempt ${attempt}.`,
   },
 };

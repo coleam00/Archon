@@ -8,13 +8,11 @@ import { parseSlashCommand } from '../utils/command-args';
 import type { RunActor } from '../operations/run-authorization';
 import type { WorkflowOperations } from '../operations/workflow-operations';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { Conversation, CommandResult, IPlatformAdapter } from '../types';
+import type { Conversation, CommandReply, CommandResult, IPlatformAdapter } from '../types';
 import {
   handleDetachProject,
-  handleRegisterProject,
   handleRemoveProject,
   handleSetProject,
-  handleUpdateProject,
 } from '../orchestrator/project-commands';
 import { createSqlWorkflowOperations } from '../workflows/sql-host';
 import { helpCommand, listRegisteredCommands, type ChatCommandHelp } from './commands/help';
@@ -60,7 +58,7 @@ export type ChatCommandRoute = { readonly name: string } & (
     }
   | {
       readonly phase: 'before-conversation';
-      readonly handler: (input: PreConversationCommandInput) => Promise<CommandResult>;
+      readonly handler: (input: PreConversationCommandInput) => Promise<CommandReply>;
     }
 );
 
@@ -68,7 +66,7 @@ export type ChatCommandRoute = { readonly name: string } & (
 export type ChatCommand = ChatCommandHelp & ChatCommandRoute;
 
 /** A project command's reply; these report success and refusal alike as text. */
-async function projectReply(reply: Promise<string>): Promise<CommandResult> {
+async function projectReply(reply: Promise<string>): Promise<CommandReply> {
   return { success: true, message: await reply };
 }
 
@@ -84,24 +82,8 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: 'Run and drive workflows; the subcommands follow',
     group: 'workflows',
     phase: 'conversation',
-    handler: ({ operations, conversation, args, surface }) =>
-      handleWorkflowCommand(operations, conversation, args, surface),
-  },
-  {
-    name: 'register-project',
-    args: '<name> <path>',
-    summary: 'Register a local project',
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ message }) => projectReply(handleRegisterProject(message)),
-  },
-  {
-    name: 'update-project',
-    args: '<id|name> <new-path>',
-    summary: "Update a project's path",
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ message }) => projectReply(handleUpdateProject(message)),
+    handler: ({ conversation, args, surface }) =>
+      handleWorkflowCommand(conversation, args, surface),
   },
   {
     name: 'remove-project',
@@ -166,7 +148,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: 'Show this help message',
     group: 'session',
     phase: 'conversation',
-    handler: ({ surface }) => helpCommand(surface, CHAT_COMMANDS),
+    handler: ({ surface, conversation }) => helpCommand(surface, CHAT_COMMANDS, conversation.id),
   },
 ];
 
@@ -183,7 +165,8 @@ export function findChatCommand(command: string): ChatCommandRoute | undefined {
     removed && {
       name: removed.name,
       phase: 'conversation',
-      handler: () => removedCommandReply(`/${removed.name}`, removed),
+      handler: ({ conversation }) =>
+        removedCommandReply(`/${removed.name}`, removed, conversation.id),
     }
   );
 }

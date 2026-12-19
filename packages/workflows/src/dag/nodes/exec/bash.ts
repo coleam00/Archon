@@ -34,8 +34,6 @@ export async function executeBashNode(
     docsDir,
     issueContext,
     undefined,
-    undefined,
-    undefined,
     {
       shellSafe: true,
       stateDir,
@@ -57,9 +55,7 @@ export async function executeBashNode(
       workflowId: workflowRun.id,
       baseBranch,
       userMessage: workflowRun.user_message,
-      loopUserInput: ctx.bodyLoopUserInput ?? '',
       loopPrevOutput: '',
-      rejectionReason: '',
       issueContext,
       adoptedRunDir: currentAdoptedRunDir(),
       ...listings,

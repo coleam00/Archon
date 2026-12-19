@@ -39,6 +39,11 @@ import {
   type ItemMergeDegraded,
 } from './schemas/item-merge';
 import { itemLandingUnresolvedSchema, resolvedItemLandingSchema } from './schemas/item-landing';
+import {
+  itemRunConfigDegradedSchema,
+  itemRunConfigView,
+  itemRunConfigViewSchema,
+} from './schemas/item-run-config';
 import { observesItemRecorded, startMovesItem } from './schemas/item-role';
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
@@ -72,13 +77,23 @@ import {
 import { readCompletedRunResult, resultCommitOf } from './run-result';
 import { getTerminalRecord } from './terminal-record';
 import { changeSizeSchema } from './schemas/change-size';
-import { readItemStopped, triggerFileReportSchema } from './schemas/run-metadata';
+import {
+  readItemStopped,
+  stoppedLimitSchema,
+  storedStoppedRefusalSchema,
+  triggerFileReportSchema,
+} from './schemas/run-metadata';
 import { readChangeSize } from './change-size';
 import { runFields, runFieldsSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
 import { readParts } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
-import { askAnswers, itemAnswer, itemAnswerSchema } from './item-answers';
+import {
+  ITEM_ANSWER_EVENT_TYPES,
+  itemAnswerSchema,
+  itemAnswerTimeline,
+  itemRunTree,
+} from './item-answers';
 import { itemHeldBehindSchema, itemHolds, type ItemHeldBehind } from './item-held-behind';
 import { recordedSpendSchema } from './schemas/run-usage-report';
 import { readItemUsage } from './run-usage-read';
@@ -154,6 +169,19 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * (`item_stopped.handOffIncomplete`), kept here after a later step hides its stop.
    */
   handOffIncomplete: z.array(triggerFileReportSchema).optional(),
+  /**
+   * The starts the run's end caused that its stop (`item_stopped`) records as refused: at its
+   * start limit (`limit`) or before launch (`refused`). A record, not a standing: it stays while
+   * an open ask or wait holds the stop back and after a later step moves the item on (a grant
+   * leaves `limit` set). Whether a refusal still stops the item is the attention queue's
+   * `stopped` item. Absent when the stop records neither.
+   */
+  stopRecord: z
+    .object({
+      limit: stoppedLimitSchema.optional(),
+      refused: z.array(storedStoppedRefusalSchema).optional(),
+    })
+    .optional(),
 });
 export type WindowItemRun = z.infer<typeof windowItemRunSchema>;
 
@@ -216,7 +244,7 @@ export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
  * child is left to `workflow get` on its parent. `questions` and `answers` come from the whole run
  * tree, because a question is often asked inside a child; each names the run that holds it.
  * `queued` are the item's starts still waiting, which have no run yet; `archon trigger withdraw
- * <requestId>` withdraws one. `skipped` are its refused starts. `holds` are the holds that keep a
+ * --request <requestId>` withdraws one. `skipped` are its refused starts. `holds` are the holds that keep a
  * new start on the item now (`keepingHolds`): on the install, its project, the item or an item it
  * is `part_of`, that no allow excepts; empty when none does. `held` are the item's trigger starts
  * not yet prepared into `queued` or a run: kept by those holds, else waiting for their host's next
@@ -225,12 +253,15 @@ export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
  * not be read: one of the item's own runs, a paused run the queue could not read (`run_unreadable`,
  * by `runId`), a ruling (`ruling_unreadable`, by `rulingId`), a link (`link_unreadable`, by
  * `linkId`), or the merge (`merge_unreadable`), or where the item lands (`landing_unresolved`), or
- * a held start naming its key that could not be placed in a project (`held_start_unplaced`). The
+ * its run config, or a held start naming its key that could not be placed in a project
+ * (`held_start_unplaced`). The
  * rest still reads. `merged` is the merge the forge reported for the item's change, recorded once;
  * null while none is recorded or when its row could not be read. `landing` is the branch a fresh
  * run on the item is cut from and proposes against, and where it came from: the item's own record,
  * or the nearest item it is `part_of`. Null when neither records one, or when it cannot be
  * resolved. The read does not check that the branch is on the remote; a run does when it starts.
+ * `runConfig` is the run config the item carries (`schemas/item-run-config.ts`), null while it
+ * records none or its row does not read (`run_config_unreadable`).
  * `priority` says the item's queued starts go ahead of ordinary ones (`schemas/item-priority.ts`):
  * its own, or from the items it is `part_of`; null when it has none. `ended` is the operator's end
  * of the item while it holds (`schemas/item-end.ts`): the item is at rest until a run on it starts
@@ -262,6 +293,7 @@ export const windowItemSchema = z.object({
   links: z.array(itemReadLinkSchema),
   merged: itemMergeSchema.nullable(),
   landing: resolvedItemLandingSchema.nullable(),
+  runConfig: itemRunConfigViewSchema.nullable(),
   priority: itemPrioritySchema.nullable(),
   ended: itemEndSchema.nullable(),
   workOrder: workOrderSchema.nullable(),
@@ -273,6 +305,7 @@ export const windowItemSchema = z.object({
       itemMergeDegradedSchema,
       itemLinkDegradedSchema,
       itemLandingUnresolvedSchema,
+      itemRunConfigDegradedSchema,
       itemEndDegradedSchema,
       workOrderMemberUnreadableSchema,
       heldStartUnplacedSchema,
@@ -307,6 +340,7 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'listItemRulings'
       | 'getItemMerge'
       | 'getItemLanding'
+      | 'getItemRunConfig'
       | 'getItemPriority'
       | 'getHoldingItemEnd'
       | 'listItemLinks'
@@ -387,14 +421,17 @@ async function itemRun(
     // One run's unreadable record must not fail the whole item read; that run's own start
     // refuses on it (`readPrHead`).
     prHead: prHeadRunMetadataSchema.safeParse(run.metadata?.[PR_HEAD_METADATA_KEY]).data ?? null,
-    ...handOffIncompleteOf(run),
+    ...stopRecordOf(run),
   };
 }
 
-/** The incomplete hand-off a run recorded on its stop, when it recorded one. */
-function handOffIncompleteOf(run: WorkflowRun): Pick<WindowItemRun, 'handOffIncomplete'> {
-  const recorded = readItemStopped(run.metadata)?.handOffIncomplete;
-  return recorded === undefined ? {} : { handOffIncomplete: recorded };
+/** What the run's stop recorded about the starts its end caused; empty when it recorded none. */
+function stopRecordOf(run: WorkflowRun): Pick<WindowItemRun, 'stopRecord' | 'handOffIncomplete'> {
+  const { limit, refused, handOffIncomplete } = readItemStopped(run.metadata) ?? {};
+  return {
+    ...(limit || refused ? { stopRecord: { limit, refused } } : {}),
+    ...(handOffIncomplete ? { handOffIncomplete } : {}),
+  };
 }
 
 function readLink(itemId: string, link: ItemLink): ItemReadLink {
@@ -558,6 +595,7 @@ async function readItemFacts(
   const links = linkReads.flatMap(read => ('type' in read ? [] : [readLink(itemId, read)]));
   const unreadableMerge: ItemMergeDegraded[] = merge !== null && 'type' in merge ? [merge] : [];
   const landing = await readLanding(source, item);
+  const runConfig = await source.store.getItemRunConfig(itemId);
   // An unreadable end is reported, not thrown.
   const unreadableEnd = end !== null && 'type' in end ? [end] : [];
   const workOrder = await readWorkOrder(source.store, item, linkReads);
@@ -566,6 +604,7 @@ async function readItemFacts(
     links,
     merged: merge !== null && !('type' in merge) ? merge : null,
     landing: landing.landing,
+    runConfig: runConfig !== null && !('type' in runConfig) ? itemRunConfigView(runConfig) : null,
     priority: await source.store.getItemPriority(itemId),
     ended: end !== null && !('type' in end) ? end : null,
     workOrder: workOrder.workOrder,
@@ -575,6 +614,7 @@ async function readItemFacts(
       ...unreadableMerge,
       ...unreadableLinks,
       ...landing.degraded,
+      ...(runConfig !== null && 'type' in runConfig ? [runConfig] : []),
       ...unreadableEnd,
       ...workOrder.degraded,
     ],
@@ -637,11 +677,7 @@ export async function placeItem(
   if (placing === null) return null;
   const { waiting, found, merge, linkReads, end } = placing;
   const own = { values: found.runs, degraded: found.degraded };
-  const tree = new Set([
-    ...own.values.map(run => run.id),
-    ...own.degraded.map(report => report.runId),
-    ...found.descendantIds,
-  ]);
+  const tree = new Set(itemRunTree(found));
   const { values, degraded } = install.queue;
   // An ask no run holds belongs to the item it was left on.
   const questions = values
@@ -695,22 +731,21 @@ export async function placeItem(
     const events =
       tree.size === 0
         ? new Map<string, WorkflowEventRow[]>()
-        : await source.store.listEventsForRuns([...tree], ['wait_answered', 'approval_received']);
+        : await source.store.listEventsForRuns([...tree], ITEM_ANSWER_EVENT_TYPES);
     const {
       rulings,
       degraded: factsDegraded,
       ...facts
     } = await readItemFacts(source, found.item, merge, linkReads, end, dependsOn);
     const terminalEvents = await completionEvents(source, own.values);
-    const asks = splitAttentionRead(await source.store.listItemAsks(found.item.id));
-    const answers = [
-      ...[...events.values()].flat().map(itemAnswer),
-      ...rulings,
-      ...askAnswers(asks.values, new Set(asks.degraded.map(report => report.runId))),
-    ]
-      // Stable: ties keep store order (run append order, ruling order, last answer before settle).
-      // Core's `itemAnswers` gives bindings this list's asks and standing rulings in this order.
-      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const askReads = await source.store.listItemAsks(found.item.id);
+    const asks = splitAttentionRead(askReads);
+    // An unreadable ruling or ask is reported in `degraded`, so `unreadable` adds nothing here.
+    const { answers } = itemAnswerTimeline({
+      events: [...events.values()].flat(),
+      rulings,
+      asks: askReads,
+    });
     const holds = await itemHolds(source, found.item.id, own.values);
     const startLimits = await source.store.readItemStartLimits(found.item.id);
     const queued: ItemQueuedStart[] = [];

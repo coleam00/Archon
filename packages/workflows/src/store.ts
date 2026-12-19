@@ -14,13 +14,12 @@ import type { LinkedRunEndedStart, SourceReceiptAcceptance } from './schemas/res
 import type { CheckoutObservation } from './schemas/checkout-observation';
 import type { ProviderEventQuery, ProviderEventRecord } from './schemas/provider-event';
 import type { WorkflowEventRow } from './schemas/workflow-event';
-import type { ExpectedApprovalGate, LiveRunStatus } from './schemas/workflow-run';
+import type { LiveRunStatus } from './schemas/workflow-run';
 import type { ListDashboardRunsOptions, DashboardRunsResult } from './schemas/workflow-run-listing';
 import type {
   WorkflowRun,
   RunCompletedOutcome,
   WorkflowRunStatus,
-  ApprovalContext,
   WorkflowAttentionWaitContext,
   WorkflowWaitContext,
   WorkflowNodeSession,
@@ -40,9 +39,8 @@ import type { AttentionAnswerWrite, AttentionLabelWrite } from './store/attentio
 import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './store/checkout-claim';
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
+import type { AttentionClaim, IAttentionClaimStore } from './schemas/attention-claim';
 import type {
-  GatePauseEventInput,
-  GateResolutionEvent,
   NodeStateEventInput,
   ObservabilityEventInput,
   WorkflowEventInput,
@@ -164,6 +162,13 @@ export interface IWorkflowRunNodeSessionStore {
   }): Promise<void>;
 }
 
+/**
+ * Subscribe to the install's attention signal: `onMove` runs after a committed write that may
+ * have opened, changed or closed an attention item, from any process; a wake carries nothing.
+ * Resolves, once every later commit wakes it, to an unsubscribe done once all it started stops.
+ */
+export type AttentionSignal = (onMove: () => void) => Promise<() => Promise<void>>;
+
 export interface IWorkflowStore
   extends IRunTreeStore,
     IRunResumeStore,
@@ -173,26 +178,13 @@ export interface IWorkflowStore
     IResourceStartStore,
     IStateDocumentStore,
     IUsageHistoryStore,
-    IWorkflowEventFeed {
+    IWorkflowEventFeed,
+    IAttentionClaimStore {
   setToolCallAttention(
     runId: string,
     streamId: string,
     calls: import('./schemas/workflow-run').ToolCallAttention[]
   ): Promise<boolean>;
-  /** Resolve an open paused gate and commit its audit events atomically; a CAS loser writes nothing. */
-  resolveApprovalGate(
-    id: string,
-    metadata: Record<string, unknown>,
-    events: GateResolutionEvent[],
-    expectedGate?: ExpectedApprovalGate
-  ): Promise<{ resolved: boolean }>;
-  /** Resolve, cancel and commit gate plus terminal events atomically; reports telemetry after a winning commit. */
-  resolveAndCancelApprovalGate(
-    id: string,
-    events: GateResolutionEvent[],
-    cancellation: WorkflowCancellationEventDetails,
-    expectedGate?: ExpectedApprovalGate
-  ): Promise<{ resolved: boolean }>;
   /**
    * Atomically cancel resumable runs matching conversation_id or parent_conversation_id; return their pre-cancellation rows.
    * Invoke assertMayCancel on the locked snapshot before any write; a thrown refusal aborts the transaction.
@@ -243,15 +235,15 @@ export interface IWorkflowStore
    */
   recordItemRuling(
     input: { projectKey: string; key: string; text: string } & ItemAct
-  ): Promise<import('./schemas/item-ruling').ItemRuling>;
+  ): Promise<import('./schemas/item-ruling').ItemRulingWritten>;
   /**
    * Withdraw a ruling by appending a withdrawal; the ruling's own row is never changed.
    * Throws `ItemRulingNotFoundError` for an id that names no ruling and
    * `ItemRulingWithdrawnError` for one already withdrawn.
    */
   withdrawItemRuling(
-    input: { rulingId: string; projectKey?: string } & ItemAct
-  ): Promise<import('./schemas/item-ruling').ItemRuling>;
+    input: { rulingId: string } & ItemAct
+  ): Promise<import('./schemas/item-ruling').ItemRulingWritten>;
   /**
    * The newest end on an item while no step on it is live or started or resumed since, or
    * null. Runs only: readers call `readHoldingItemEnd`, which adds `listItemStarts`. An
@@ -313,6 +305,39 @@ export interface IWorkflowStore
   recordItemLanding(
     input: import('./schemas/item-landing').ItemLandingReport
   ): Promise<import('./schemas/item-landing').ItemLanding>;
+  /** The run config recorded on an item; null when none is. An unreadable row is reported, not thrown. */
+  getItemRunConfig(
+    itemId: string
+  ): Promise<
+    | import('./schemas/item-run-config').ItemRunConfig
+    | import('./schemas/item-run-config').ItemRunConfigDegraded
+    | null
+  >;
+  /**
+   * Record `config` on each item `items` names, in one transaction, writing an item on first
+   * use the way a start does. Recording again replaces an item's config. Returns each item's
+   * record as read back, in the order given.
+   */
+  recordItemRunConfigs(
+    input: {
+      items: readonly { projectKey: string; key: string }[];
+      config: import('./schemas/run-config').WorkflowRunConfigMetadata;
+    } & ItemAct
+  ): Promise<
+    {
+      item: import('./schemas/workflow-run').WorkflowItem;
+      record: import('./schemas/item-run-config').ItemRunConfig;
+    }[]
+  >;
+  /**
+   * Every item of a project, ordered by item id, after `afterItemId` when given. The id order
+   * is a resume key, not a ranking.
+   */
+  listProjectItems(query: {
+    projectKey: string;
+    afterItemId: string | null;
+    limit: number;
+  }): Promise<import('./schemas/workflow-run').WorkflowItem[]>;
   /** The change recorded on an item; null when none is. An unreadable row is reported, not thrown. */
   getItemChange(
     itemId: string
@@ -342,9 +367,9 @@ export interface IWorkflowStore
   ): Promise<import('./schemas/item-priority').ItemPriority>;
   /**
    * Remove the item's own priority and return what it still has through items it is
-   * `part_of`. Null when the project has no item under the key; clearing never creates one.
+   * `part_of`. Null when the project has no item under the key; withdrawing never creates one.
    */
-  clearItemPriority(
+  withdrawItemPriority(
     input: import('./schemas/item-priority').ItemPriorityTarget
   ): Promise<{ priority: import('./schemas/item-priority').ItemPriority | null } | null>;
   /**
@@ -374,7 +399,7 @@ export interface IWorkflowStore
    * Throws `ItemLinkNotFoundError`, `ItemLinkOutsideProjectError` with `projectKey`, or
    * `ItemLinkEndedError` for a link already ended.
    */
-  endItemLink(
+  withdrawItemLink(
     input: { linkId: string; projectKey?: string } & ItemAct
   ): Promise<import('./schemas/item-link').ItemLink>;
   /**
@@ -433,10 +458,9 @@ export interface IWorkflowStore
   /** `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
-  /**
-   * Runs that ended more than `olderThanDays` days ago whose files were never retired,
-   * split into those whose files may go and those its guards keep. Reads only.
-   */
+  /** The runs `deleteOldWorkflowRuns` would delete now, by its own rule. Reads only. */
+  listOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
+  /** Runs ended over `olderThanDays` days ago with unretired files: eligible, or kept. Reads only. */
   listRunFilesRetention(olderThanDays: number): Promise<RunFilesRetention>;
   /**
    * Record `files_retired_at` on each of `runIds` that `listRunFilesRetention` would still
@@ -541,7 +565,7 @@ export interface IWorkflowStore
   getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]>;
   /**
    * Return at most `limit` due continuations, defaulting to 25: time waits past their
-   * deadline, signaled event waits, due quota resumes, and answered gates and attention
+   * deadline, signaled event waits with a pause id, due quota resumes, answered attention
    * waits (`answeredPauseContinuation`), and runs released for an unreadable source
    * (`readSourceRelease`). Timed ones come earliest first, answered pauses after.
    */
@@ -556,9 +580,13 @@ export interface IWorkflowStore
    * Atomically add one answer to the stored attention wait (`answeredAttentionWait`) and
    * commit its `wait_answered` audit row (`waitAnsweredEvent`), without changing
    * lifecycle. Writes nothing, and returns `answered: false`, when the run is no longer
-   * paused at that unanswered wait.
+   * paused at that unanswered wait, or with `heldBy` when another operator's claim holds the
+   * pause (`IAttentionClaimStore`).
    */
-  answerAttentionWait(id: string, write: AttentionAnswerWrite): Promise<{ answered: boolean }>;
+  answerAttentionWait(
+    id: string,
+    write: AttentionAnswerWrite
+  ): Promise<{ answered: true } | { answered: false; heldBy?: AttentionClaim }>;
   /**
    * Atomically apply one label write to an open attention wait (`labeledAttentionWait`)
    * and commit its `attention_labeled` audit row (`attentionLabeledEvent`). Writes
@@ -571,6 +599,8 @@ export interface IWorkflowStore
   ): Promise<{ labeled: true; wait: WorkflowAttentionWaitContext } | { labeled: false }>;
   /** Point read for attention: unreadable rows become safe reports; query failures still reject. */
   getWorkflowRunForAttention(id: string): Promise<AttentionRead<WorkflowRun> | null>;
+  /** Absent where the store cannot tell; its waiters then read on their own interval. */
+  subscribeAttention?: AttentionSignal;
   /**
    * Every row the attention queue reads (`isAttentionQueueRow`), most recently started
    * first, with a degraded report for each unreadable row.
@@ -606,10 +636,10 @@ export interface IWorkflowStore
    * defeating the whole point of persisting it.
    *
    * `working_path` (#2872) is write-once for the same reason and exists for the
-   * same shape: a row created before its checkout was decided. `run --detach`
-   * creates the row in the launching process — so `Started` means a queryable
-   * run — and forks before any worktree exists, so the child fills the path in
-   * once it has one. Every other caller supplies it at creation.
+   * same shape: a row created before its checkout was decided. Admitting a start
+   * creates its row — so the start answers with a queryable run — before its
+   * executor has a worktree, so the executor fills the path in once it has one.
+   * Every other caller supplies it at creation.
    */
   updateWorkflowRun(
     id: string,
@@ -627,6 +657,11 @@ export interface IWorkflowStore
   updateWorkflowRunMetadataIfPending(
     id: string,
     metadata: WorkflowRun['metadata']
+  ): Promise<boolean>;
+  /** Record a pending run's worker conversation and its parent; false when no longer pending. */
+  recordPendingRunConversation(
+    id: string,
+    conversations: { conversationId: string; parentConversationId: string }
   ): Promise<boolean>;
   updateWorkflowActivity(id: string): Promise<void>;
   getWorkflowRunStatus(id: string): Promise<WorkflowRunStatus | null>;
@@ -700,18 +735,6 @@ export interface IWorkflowStore
     error: string,
     options?: WorkflowRunFailureOptions
   ): Promise<WorkflowRunFailure>;
-  /**
-   * Pause a running run for human review, stamping the approval context. Optional
-   * `extraMetadata` is folded into the SAME atomic metadata write. `event` is committed with the pause, so a decision
-   * cannot be followed by a stale node_suspended row and the pause reaches the event
-   * feed; every executor gate pause supplies one.
-   */
-  pauseWorkflowRun(
-    id: string,
-    approvalContext: ApprovalContext,
-    extraMetadata?: Record<string, unknown>,
-    event?: GatePauseEventInput
-  ): Promise<void>;
   /**
    * Claim-checked release from running to paused for unreadable source; status/claim losers write nothing.
    * Atomically writes source_release (store-minted releaseId/releasedAt), continuation_retry_at, and source_released.

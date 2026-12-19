@@ -2,7 +2,6 @@ import type { IPlatformAdapter, Conversation, Codebase, AttachedFile } from '../
 import { ConversationNotFoundError } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
-import { providerRegistry } from '@archon/providers';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { getDefaultRemote, syncWorkspace, toBranchName, toRepoPath } from '@archon/git';
 import type { WorkspaceSyncResult } from '@archon/git';
@@ -14,9 +13,13 @@ import type { MergedConfig } from '../config/config-types';
 import * as messageDb from '../db/messages';
 import { normalizeMetadata } from '../db/workflow-run-normalization';
 import * as workflowDb from '../db/workflows';
+import { listEventsForRuns } from '../db/workflow-events';
+import { readRunLimit, type LimitFailure } from '@archon/workflows/node-record-reader';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { formatPausedGateSection, formatWorkflowContextSection } from './prompt-builder';
 import type { WorkflowResultContext } from './prompt-builder';
 import { getLog } from './agent-log';
+import { chatWriters } from './chat-writers';
 
 /** Copy parent conversation's project context to child thread if missing */
 export async function inheritThreadContext(
@@ -34,11 +37,14 @@ export async function inheritThreadContext(
   if (!parentConversation?.codebase_id) return conversation;
 
   try {
-    await db.updateConversation(conversation.id, {
+    await chatWriters.updateConversation(conversation.id, {
       codebase_id: parentConversation.codebase_id,
       cwd: parentConversation.cwd,
     });
-    const refreshed = await db.getOrCreateConversation(platform.getPlatformType(), conversationId);
+    const refreshed = await chatWriters.getOrCreateConversation(
+      platform.getPlatformType(),
+      conversationId
+    );
     getLog().debug({ conversationId, parentConversationId }, 'thread_context_inherited');
     return refreshed;
   } catch (err) {
@@ -74,11 +80,7 @@ export async function discoverAllWorkflows(conversation: Conversation): Promise<
   try {
     // Home-scoped workflows at ~/.archon/workflows/ are discovered automatically
     // by discoverWorkflowsWithConfig — no option needed.
-    const result = await discoverWorkflowsWithConfig(
-      getArchonWorkspacesPath(),
-      loadConfig,
-      providerRegistry
-    );
+    const result = await discoverWorkflowsWithConfig(getArchonWorkspacesPath(), loadConfig);
     workflows = [...result.workflows];
     allErrors.push(...result.errors);
   } catch (error) {
@@ -108,7 +110,6 @@ export async function discoverAllWorkflows(conversation: Conversation): Promise<
       const repoResult = await discoverWorkflowsWithConfig(
         workflowCwd,
         () => Promise.resolve(loadedConfig),
-        providerRegistry,
         workflowSourceRoot === undefined ? undefined : liveSourceRoots(workflowSourceRoot)
       );
       const workflowMap = new Map(workflows.map(w => [w.workflow.name, w]));
@@ -236,13 +237,11 @@ export async function loadWorkflowResultContext(
   return workflowContext;
 }
 
-// A human gate paused in this conversation is CONTEXT for the agent, not a
-// branch in the router (#2565). Before #2565 any non-slash message here was
-// recorded as an approval — including an objection — so an interpretation
-// step never existed. Now the agent reads the gate alongside the message and
-// resolves it (or doesn't) through the attention tool's answer, which it
-// already has. Best-effort: getPausedWorkflowRun swallows DB errors and
-// returns null, and a missing section only means the agent isn't told.
+// A run paused in this conversation is CONTEXT for the agent, not a branch in
+// the router (#2565). The agent reads the pause alongside the message and answers
+// it (or doesn't) through the route it already has: the `attentionAnswer` operation tool, or
+// the CLI. Best-effort: getPausedWorkflowRun swallows DB errors and returns null, and a missing
+// section only means the agent isn't told.
 export async function loadPausedGateContext(
   platform: IPlatformAdapter,
   conversation: Conversation,
@@ -255,12 +254,8 @@ export async function loadPausedGateContext(
   const pausedGateContext = pausedGateRun
     ? formatPausedGateSection({
         run: pausedGateRun,
-        // The CLI-pointer section is gated on a scoped project; without one the
-        // section must not instruct the agent to use verbs it may not have. The
-        // `attention` tool reaches the gate in every native-tools chat, but the
-        // provider is not known yet here, so the section stays on the safe side.
-        agentCanResolve: conversation.codebase_id !== null,
         surface: platform,
+        limit: await readPausedGateLimit(pausedGateRun, conversationId),
       }) || undefined
     : undefined;
   if (pausedGateContext !== undefined) {
@@ -274,6 +269,25 @@ export async function loadPausedGateContext(
     );
   }
   return pausedGateContext;
+}
+
+/**
+ * What a paused run's usage-limit wait waits for. Best-effort like the rest of the context: a
+ * failed read is logged and the section names no credential, which offers no switch.
+ */
+async function readPausedGateLimit(
+  run: WorkflowRun,
+  conversationId: string
+): Promise<LimitFailure | undefined> {
+  try {
+    return await readRunLimit({ listEventsForRuns }, run);
+  } catch (error) {
+    getLog().warn(
+      { err: error as Error, conversationId, workflowRunId: run.id },
+      'orchestrator.paused_gate_limit_read_failed'
+    );
+    return undefined;
+  }
 }
 
 /** Build the user-facing prompt with message and optional contexts */

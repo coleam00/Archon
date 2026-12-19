@@ -1,4 +1,4 @@
-/** The references one loop_group iteration resolves in its body's text: `$LOOP_PREV.*` and `$LOOP_USER_INPUT`. */
+/** The references one loop_group iteration resolves in its body's text: `$LOOP_PREV.*`. */
 import { type DagNode, type NodeOutput, collectLoopBodyNodeIds } from '../schemas';
 import {
   type TemplateToken,
@@ -13,7 +13,7 @@ import {
 } from '../output-ref';
 import { getLog } from './log';
 import type { TextSurface } from './references';
-import { shellQuote, shellQuoteOrFile } from './shell-quote';
+import { shellQuoteOrFile } from './shell-quote';
 
 /**
  * The `$LOOP_PREV.<nodeId>.output[.field]` reference, resolved against one loop_group
@@ -110,39 +110,25 @@ function renderPriorOutput(
 }
 
 /**
- * One loop_group scope's references: `$LOOP_PREV.*` and, when the scope carries a reply,
- * `$LOOP_USER_INPUT`. A `shell` surface shell-quotes both (spilling large `$LOOP_PREV`
- * values to a file, as {@link nodeOutputRefToken} does). A `script` surface leaves
- * `$LOOP_USER_INPUT` literal: free text cannot be safely quoted into TS/Python source, so
- * the script reads it from its env (#2115). `$LOOP_PREV.*` stays raw there (bounded
- * producer contract).
+ * One loop_group scope's references: `$LOOP_PREV.*`. A `shell` surface shell-quotes them
+ * (spilling large values to a file, as {@link nodeOutputRefToken} does); a `script`
+ * surface leaves them raw (bounded producer contract).
  */
 export function loopScopeTokens(scope: LoopBodyScope, surface: TextSurface): TemplateToken[] {
-  const tokens = [loopPrevRefToken(scope, surface === 'shell')];
-  const { loopUserInput } = scope;
-  if (loopUserInput !== undefined && surface !== 'script') {
-    tokens.push(
-      templateToken(String.raw`\$LOOP_USER_INPUT`, () =>
-        surface === 'shell' ? shellQuote(loopUserInput) : loopUserInput
-      )
-    );
-  }
-  return tokens;
+  return [loopPrevRefToken(scope, surface === 'shell')];
 }
 
 /**
  * What one loop_group iteration resolves in its body's text: the prior-iteration outputs
- * `$LOOP_PREV.*` reads, the `$LOOP_USER_INPUT` reply, and the static id sets
+ * `$LOOP_PREV.*` reads, and the static id sets
  * {@link loopPrevRefToken} classifies absent refs with. Built once per iteration by
  * {@link loopBodyScope}. A body node resolves its templates against one scope per enclosing
  * group ({@link RunLayersContext.loopBodyScopes}) in the same pass as its workflow variables
- * and `$node.output` references, so a reply or a previous output is never read as template
+ * and `$node.output` references, so a previous output is never read as template
  * syntax (#4046).
  */
 export interface LoopBodyScope {
   loopPrevOutputs: Map<string, NodeOutput> | undefined;
-  /** Undefined leaves `$LOOP_USER_INPUT` to an enclosing scope or the run-level variable. */
-  loopUserInput?: string;
   outputFileDir?: string;
   knownBodyIds?: ReadonlySet<string>;
   directBodyIds?: ReadonlySet<string>;
@@ -157,12 +143,10 @@ export interface LoopBodyScope {
 export function loopBodyScope(
   bodyNodes: readonly DagNode[],
   loopPrevOutputs: Map<string, NodeOutput> | undefined,
-  loopUserInput: string,
   outputFileDir: string
 ): LoopBodyScope {
   return {
     loopPrevOutputs,
-    loopUserInput,
     outputFileDir,
     knownBodyIds: collectLoopBodyNodeIds(bodyNodes),
     directBodyIds: new Set(bodyNodes.map(n => n.id)),

@@ -271,7 +271,7 @@ describe('a refused continuation keeps the wake report kinds', () => {
         kind: 'checkout_released',
         gone: false,
         message: 'being removed',
-        restartCommand: 'archon workflow run --supersedes run-1',
+        restartCommand: 'archon workflow restart --run run-1',
       },
       'failed',
     ],
@@ -376,7 +376,7 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
         kind: 'checkout_missing',
         path: '/tmp/worktree',
         message: 'gone',
-        restartCommand: 'archon workflow run --supersedes elsewhere',
+        restartCommand: 'archon workflow restart --run elsewhere',
       },
     }));
     expect(outcome).toMatchObject({ runId: 'elsewhere', kind: 'unavailable', reason: 'gone' });
@@ -633,7 +633,7 @@ for (const failure of ['json', 'identity', 'record', 'workflow'] as const) {
       runId: candidate.id,
       path: failure === 'record' ? undefined : failure === 'json' ? manifestPath : root,
     });
-    expect(warnings[0]?.[1]).toContain(`archon workflow resume ${candidate.id}`);
+    expect(warnings[0]?.[1]).toContain(`archon workflow resume --run ${candidate.id}`);
     expect(warnings[0]?.[1]).toContain(`archon workflow abandon --run ${candidate.id}`);
     if (failure === 'record') expect(warnings[0]?.[1]).toContain('path unavailable');
     expect(candidate.status).toBe('paused');

@@ -8,16 +8,33 @@
  * own data.
  */
 import { attentionOperationEntries } from './attention-operations';
+import { attentionClaimOperationEntries } from './attention-claim-operations';
 import { eventWaitOperationEntries } from './event-wait-operations';
 import { projectOperationEntries } from './project-operations';
 import { capacityOperationEntries } from './capacity-operations';
 import { isolationOperationEntries } from './isolation-operations';
 import { homeBackupOperationEntries } from './home-backup';
 import { homeRestoreOperationEntries } from './home-restore';
+import { homeCompactOperationEntries } from './home-compact';
+import { itemConfigOperationEntries } from './item-config-operations';
+import { itemOperationEntries } from './item-operations';
+import { itemRecordOperationEntries } from './item-record-operations';
+import { itemEndOperationEntries } from './item-end-operations';
+import { rulingOperationEntries } from './ruling-operations';
+import { landingOperationEntries } from './landing-operations';
+import { linkOperationEntries } from './link-operations';
+import { holdOperationEntries } from './hold-operations';
+import { credentialOperationEntries } from './credential-operations';
+import { nodeSessionOperationEntries } from './node-session-operations';
+import { operatorTokenOperationEntries } from './operator-token-operations';
+import { oauthGrantOperationEntries } from './oauth-grant-operations';
+import { whoamiOperationEntries } from './whoami-operation';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
+import { trackerOperationEntries } from './tracker-operations';
 import { triggerOperationEntries } from './trigger-operations';
 import { runOperationEntries } from './run-operations';
+import { runCleanupOperationEntries } from './run-cleanup-operations';
 
 export type { OperatorOperationName } from './operator-declarations';
 
@@ -35,14 +52,31 @@ function operatorTable<
 
 export const operatorOperations = operatorTable({
   ...attentionOperationEntries,
+  ...attentionClaimOperationEntries,
   ...eventWaitOperationEntries,
   ...projectOperationEntries,
   ...triggerOperationEntries,
   ...runOperationEntries,
+  ...runCleanupOperationEntries,
+  ...nodeSessionOperationEntries,
+  ...itemConfigOperationEntries,
+  ...itemOperationEntries,
+  ...itemRecordOperationEntries,
+  ...itemEndOperationEntries,
+  ...rulingOperationEntries,
+  ...landingOperationEntries,
+  ...linkOperationEntries,
   ...capacityOperationEntries,
+  ...trackerOperationEntries,
   ...isolationOperationEntries,
   ...homeBackupOperationEntries,
   ...homeRestoreOperationEntries,
+  ...homeCompactOperationEntries,
+  ...holdOperationEntries,
+  ...credentialOperationEntries,
+  ...whoamiOperationEntries,
+  ...operatorTokenOperationEntries,
+  ...oauthGrantOperationEntries,
 });
 export type OperatorOperations = typeof operatorOperations;
 /** What the table's operations read, all together. */

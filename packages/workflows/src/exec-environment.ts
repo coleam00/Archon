@@ -19,9 +19,7 @@ export interface ExecNodeEnvironmentContext {
   workflowId: string;
   baseBranch: string;
   userMessage: string;
-  loopUserInput: string;
   loopPrevOutput: string;
-  rejectionReason: string;
   issueContext?: string;
   adoptedRunDir?: string | undefined;
   /**
@@ -102,14 +100,19 @@ function nodeExecutionEnvValue(execution: NodeExecutionIdentity): string {
  * ARCHON_INSTALL_HOME, so a shell slip on `$ARCHON_HOME` cannot name the install while
  * `archon` still reaches it. Bash and script nodes keep ARCHON_HOME: they act on the
  * install by design.
+ * `ARTIFACTS_DIR` is the same directory `$ARTIFACTS_DIR` substitutes in the node's prompt,
+ * so a provider (an out-of-process plugin included) can store its own per-run files there
+ * as bash and script nodes do.
  */
 export function buildAiNodeEnvironment(
   execution: NodeExecutionIdentity,
+  artifactsDir: string,
   cliEnv: Record<string, string>,
   homeEnv: AgentHomeEnv
 ): Record<string, string> {
   return {
     WORKFLOW_ID: execution.runId,
+    ARTIFACTS_DIR: artifactsDir,
     ARCHON_NODE_EXECUTION: nodeExecutionEnvValue(execution),
     ARCHON_AGENT_SHELL: '1',
     ...cliEnv,
@@ -154,9 +157,7 @@ export const EXEC_NODE_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set(
       workflowId: '',
       baseBranch: '',
       userMessage: '',
-      loopUserInput: '',
       loopPrevOutput: '',
-      rejectionReason: '',
       typedArtifactsFile: '',
       nodeOutcomesFile: '',
       nodeExecution: null,

@@ -258,7 +258,7 @@ async function readBlockingChildren(
 function isBlockReleased(current: WorkflowRun, children: readonly WorkflowRun[]): boolean {
   const block = readChildBlock(current);
   return (
-    block?.kind === 'block' &&
+    block !== undefined &&
     isChildBlockReleased(block, id => children.find(child => child.id === id)?.status)
   );
 }

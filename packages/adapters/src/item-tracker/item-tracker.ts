@@ -36,6 +36,7 @@ import {
   activateTrackerDestination,
   claimTrackerPass,
   finishTrackerPass,
+  itemTrackerDestinationId,
   listTrackerCandidateRuns,
   listTrackerItemsOwingComments,
   listTrackerLedger,
@@ -167,11 +168,6 @@ type Tracked = {
 export interface PassWrites {
   posted: TrackerPostedWrite[];
   notPosted: TrackerMissedWrite[];
-}
-
-/** The ledger's destination id for a tracked project. */
-export function itemTrackerDestinationId(projectKey: string): string {
-  return `tracker:${projectKey}`;
 }
 
 export class ItemTracker {
@@ -673,11 +669,11 @@ async function itemFacts(tracked: Tracked, itemKey: string): Promise<ItemFacts |
   };
 }
 
-/** The question each run paused at a gate or an attention wait asks. */
+/** The question each run paused at an attention wait asks. */
 function questionComments(runs: readonly WorkflowRun[]): OwedComment[] {
   return runs.flatMap(run => {
     const attention = runAttention(run);
-    if (attention?.kind !== 'awaiting_response' && attention?.kind !== 'attention') return [];
+    if (attention?.kind !== 'attention') return [];
     return [
       {
         comment: renderQuestion(run, attention),

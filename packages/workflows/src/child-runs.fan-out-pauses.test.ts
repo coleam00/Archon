@@ -7,7 +7,6 @@ import {
   fanChildCond,
 } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import type { InMemoryStoreEvent } from './test-utils';
 import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
@@ -33,7 +32,6 @@ describe('workflow: fan-out children that pause (#4044)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -53,7 +51,7 @@ describe('workflow: fan-out children that pause (#4044)', () => {
     else process.env.ARCHON_HOME = originalArchonHome;
   });
 
-  /** A fan-out child that pauses at an approval gate only for items where `item <op> askFor`. */
+  /** A fan-out child that pauses at an approval wait only for items where `item <op> askFor`. */
   const fanAskChild = (name: string, askFor: string, op: '==' | '!=' = '=='): string => `
 name: ${name}
 description: asks for review on one item only
@@ -62,8 +60,9 @@ nodes:
     bash: |
       printf '%s' "$ARGUMENTS"
   - id: ask
-    approval:
-      message: "review $echo.output"
+    wait:
+      attention: "review $echo.output"
+      form: approval
     depends_on: [echo]
     when: "$echo.output ${op} '${askFor}'"
   - id: done
@@ -95,7 +94,7 @@ ${fanOut}
     childId: string,
     childWorkflow: string
   ): Promise<void> {
-    store.approveGate(childId);
+    store.answerWait(childId);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(childId))!);
     expect(hydrated).not.toBeNull();
     await executeWorkflow(
@@ -361,7 +360,7 @@ ${fanOut}
       .map(call => (call as unknown[])[1] as string)
       .find(message => message.startsWith('⏸ **Waiting on sub-runs**'));
     expect(notice).toContain(`item 1: run ${b.id}`);
-    expect(notice).toContain('`archon workflow resume <sub-run-id>`');
+    expect(notice).toContain('`archon workflow resume --run <sub-run-id>`');
     expect(notice).not.toMatch(/approve|reject|respond|run id/);
   });
 
@@ -381,8 +380,9 @@ nodes:
     depends_on: [echo]
     when: "$echo.output == 'x'"
   - id: ask
-    approval:
-      message: "review $echo.output"
+    wait:
+      attention: "review $echo.output"
+      form: approval
     depends_on: [echo]
     when: "$echo.output == 'y'"
   - id: done
@@ -440,63 +440,6 @@ nodes:
     expect(aggregate[1]).toBe('did:y');
     expect((await store.getWorkflowRun(x.id))?.status).toBe('failed');
     expect(xExecution()).toHaveLength(xEventsAfterFirstDrive);
-  });
-
-  it('a fan-out parent paused on the gate an older build wrote still joins once its children finish', async () => {
-    await writeWorkflow('fan-ask-legacy', fanAskChild('fan-ask-legacy', 'c', '!='));
-    await writeWorkflow(
-      'fan-ask-legacy-parent',
-      fanAskParent(
-        'fan-ask-legacy-parent',
-        'fan-ask-legacy',
-        '["a","b","c"]',
-        '      max_parallel: 3'
-      )
-    );
-    const store = new InMemoryStore();
-    const deps = makeDeps(store);
-    const platform = makePlatform();
-    await executeWorkflow(
-      deps,
-      platform,
-      'conv-plat',
-      cwd,
-      await discover('fan-ask-legacy-parent'),
-      'goal',
-      { conversationId: 'conv-db' }
-    );
-    const children = childByItem(store, 'fan-ask-legacy');
-    const [a, b] = [children.get('a')!, children.get('b')!];
-    const parentRun = [...store.runs.values()].find(
-      r => r.workflow_name === 'fan-ask-legacy-parent'
-    )!;
-    const notice = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
-      .map(call => (call as unknown[])[1] as string)
-      .find(message => message.startsWith('⏸ **Waiting on sub-runs**'));
-    // It names every child once, and how to read one: no per-child command list.
-    expect(notice).toContain(`item 0: run ${a.id}, item 1: run ${b.id}`);
-    expect(notice).toContain('`archon workflow attention <sub-run-id>`');
-    expect(notice).not.toMatch(/approve|reject|respond|run id/);
-
-    // Rewrite the parent's pause into the gate an older build wrote.
-    const { wait: _wait, ...metadata } = parentRun.metadata;
-    parentRun.metadata = {
-      ...metadata,
-      pause_cause: 'child',
-      approval: {
-        type: 'fan_out',
-        nodeId: 'work',
-        message: 'waiting',
-        childRunIds: [a.id, b.id],
-        unspawnedItems: 0,
-        pauseId: 'legacy-pause',
-      },
-    };
-
-    await answerChild(deps, store, a.id, 'fan-ask-legacy');
-    expect((await store.getWorkflowRun(parentRun.id))?.status).toBe('paused');
-    await answerChild(deps, store, b.id, 'fan-ask-legacy');
-    expect((await store.getWorkflowRun(parentRun.id))?.status).toBe('completed');
   });
 
   it('a fan-out parent continues itself when its last held child finishes before the pause commits (#4044 D5)', async () => {
@@ -584,7 +527,7 @@ nodes:
         workflow_run_id: parentRun.id,
         event_type: 'node_failed',
         step_name: 'work',
-        data: { error: 'paused at an approval gate' },
+        data: { error: 'paused at an approval wait' },
       }
     );
     await store.failWorkflowRun(parentRun.id, 'fan-out gate rejected');

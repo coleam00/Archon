@@ -263,7 +263,8 @@ export type WorkflowExitReason =
   | 'process_terminated'
   | 'launch_failed'
   | 'run_not_created'
-  | 'outcome_unknown';
+  | 'outcome_unknown'
+  | 'checkout_off_branch';
 
 /** Why a run was cancelled — a fixed enum. Mirrored from `@archon/workflows`. */
 export type WorkflowCancelReason =

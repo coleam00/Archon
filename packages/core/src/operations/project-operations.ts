@@ -1,18 +1,35 @@
 /**
- * The project operations: set a registered project's base branch, and remove a project. Each
- * is the implementation of its declaration in `./operator-declarations` (name, CLI and HTTP
- * address) over the one core function that owns it: `setProjectBaseBranch` and
+ * The project operations: list the registered projects, register a project, rename it, move it
+ * to another path, set its base branch, and remove it. Each is the implementation of its
+ * declaration in `./operator-declarations` (name, CLI and HTTP address) over the core functions
+ * that own it:
+ * `cloneRepository` and `registerLocalProject`, `renameCodebase` (through deps),
+ * `decideLocalProject` and `moveCodebase` (through deps), `setProjectBaseBranch`, and
  * `deleteProject`. The operator table (`./operator-operations`) holds them, and every surface
  * reaches them through it.
  */
+import { existsSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { ConfiguredBaseBranchNotFoundError } from '@archon/git';
+import { expandTilde } from '@archon/paths';
+import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { z } from 'zod';
-import { ProjectRegistrationError } from '../handlers/clone';
-import type { Codebase } from '../schemas/codebase';
+import { cloneRepository, ProjectRegistrationError, type CloneOptions } from '../handlers/clone';
 import {
-  ambiguousProjectNameMessage,
-  resolveProjectReference,
-} from '../services/project-reference';
+  decideLocalProject,
+  ProjectKindDetectionError,
+  registerLocalProject,
+} from '../handlers/register-local-project';
+import {
+  CodebaseNameTakenError,
+  CodebaseNotFoundError,
+  CodebaseStorageIdentityChangeError,
+} from '../db/codebases';
+import type { Codebase } from '../schemas/codebase';
+import { resolveProjectReference } from '../services/project-reference';
+import { storedCheckoutProblem, storedCheckoutProblemSchema } from '../utils/codebase-path';
+import { shellWord } from '@archon/workflows/shell-word';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import {
   inputInvalidRefusalSchema,
@@ -23,24 +40,33 @@ import {
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { setProjectBaseBranch } from './project-base-branch';
-import { authorizeRunAction, UserLookupFailedError, type RunActor } from './run-authorization';
+import { notPermittedRefusalSchema } from './run-authorization';
+import {
+  projectAmbiguousRefusal,
+  projectAmbiguousRefusalSchema,
+  projectTargetRefusalKinds,
+  targetProjectSchema,
+  unknownProjectRefusal,
+  unknownProjectRefusalSchema,
+} from './run-target';
 import {
   projectRemovalRefusalOf,
   type deleteProject,
   type ProjectRemovalRefusal,
 } from './project-delete';
 
-/** What the project operations read: the install's projects, and how one is removed. */
+/** What the project operations read: the install's projects, and how one is renamed and removed. */
 export interface ProjectOperationDeps {
   projects: {
-    codebases: Pick<
-      IWorkflowHostStore['codebases'],
-      'listCodebaseClaims' | 'getCodebase' | 'updateCodebase'
-    >;
-    /** Who asks: their role decides whether they may change projects. */
-    users: Pick<IWorkflowHostStore['users'], 'getUserById'>;
+    codebases: IWorkflowHostStore['codebases'];
+    /** `renameCodebase`, or a refusal to run it where the store cannot (the file store). */
+    renameProject: (id: string, name: string) => Promise<Codebase>;
+    /** `moveCodebase`, or a refusal to run it where the store cannot (the file store). */
+    moveProject: (id: string, path: string) => Promise<void>;
     /** `deleteProject`, or a refusal to run it where the store cannot (the file store). */
     deleteProject: typeof deleteProject;
+    /** The GitHub App a clone authenticates with, where the host has one (the server). */
+    githubAppAuth?: CloneOptions['githubAppAuth'];
   };
 }
 
@@ -65,22 +91,32 @@ const REMOVAL_KINDS = {
 type RemovalCode = keyof typeof REMOVAL_KINDS;
 const REMOVAL_CODES = Object.keys(REMOVAL_KINDS) as [RemovalCode, ...RemovalCode[]];
 
-const projectSchema = z.object({ id: z.string(), name: z.string() });
-
 export const projectRefusalSchema = z.union([
-  /** Only the operator or an admin may change or remove a project. */
-  z.object({ code: z.literal('not_permitted'), message: z.string() }),
+  /** Only the operator or an admin may register, rename, change or remove a project. */
+  notPermittedRefusalSchema,
   /** No registered project has this ID or name. */
-  z.object({ code: z.literal('unknown_project'), message: z.string() }),
-  /** Several projects share this name; `candidates` are they, to pick one by ID. */
-  z.object({
-    code: z.literal('ambiguous_project'),
-    message: z.string(),
-    candidates: z.array(projectSchema),
-  }),
+  unknownProjectRefusalSchema,
+  projectAmbiguousRefusalSchema,
+  /** The path is in no git repository, and the request did not choose a folder project. */
+  z.object({ code: z.literal('not_a_repository'), message: z.string() }),
+  /** The path to move a project to does not exist. */
+  z.object({ code: z.literal('path_missing'), message: z.string() }),
+  /** Another project already holds the checkout a project would move to. */
+  z.object({ code: z.literal('path_held'), message: z.string() }),
+  /** Registration refused: the URL or path, the checkout there, or the project holding it. */
+  z.object({ code: z.literal('registration_refused'), message: z.string() }),
+  /** Git could not say whether the path is a repository; nothing was registered. */
+  z.object({ code: z.literal('kind_detection_failed'), message: z.string() }),
+  /** Another project already has the name. */
+  z.object({ code: z.literal('name_taken'), message: z.string() }),
+  /** The new name or path would move the project's storage (worktrees, state, logs, artifacts). */
+  z.object({ code: z.literal('storage_would_move'), message: z.string() }),
   /** A folder project has no base branch, or the name is not a valid branch name. */
   z.object({ code: z.literal('base_branch_invalid'), message: z.string() }),
-  /** The project's reachable remote does not advertise the branch. */
+  /**
+   * The project's reachable remote does not advertise the branch, or, with no remote, the
+   * repository has no local branch of that name.
+   */
   z.object({ code: z.literal('base_branch_not_found'), message: z.string() }),
   /** Removal refused, or removal done in part; `deleteProject`'s refusals, by their kind. */
   z.object({ code: z.enum(REMOVAL_CODES), message: z.string() }),
@@ -93,77 +129,77 @@ export const projectRefusals = refusalSet({
   schema: projectRefusalSchema,
   kinds: {
     not_permitted: 'forbidden',
-    unknown_project: 'unknown',
-    ambiguous_project: 'invalid',
+    ...projectTargetRefusalKinds,
+    not_a_repository: 'invalid',
+    path_missing: 'invalid',
+    path_held: 'conflict',
+    registration_refused: 'invalid',
+    kind_detection_failed: 'failed',
+    name_taken: 'conflict',
+    storage_would_move: 'conflict',
     base_branch_invalid: 'invalid',
     base_branch_not_found: 'invalid',
     ...REMOVAL_KINDS,
     input_invalid: 'invalid',
   },
   described: {
-    forbidden: 'Only the operator or an admin may change or remove a project',
+    forbidden:
+      'Only the operator or an admin may register, rename, move, change or remove a project',
     unknown: 'No registered project has this ID or name',
     invalid:
-      'The request does not fit: the project name is shared by several projects, or the base branch is refused',
+      'The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused',
     conflict:
-      'The project is kept: a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved',
+      'The project is kept: another project has the new name or holds the new path, or the new name or path would move its storage; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved',
     failed:
-      'Part of the removal was done, or could not be done, and the operator must act: Git refused to remove a worktree, or the managed clone stayed after the registration was deleted. The refusal says what was already removed',
+      'The operator must act: Git could not say whether the path to register is a repository, and nothing was registered; or part of a removal was done, or could not be done, because Git refused to remove a worktree or the managed clone stayed after the registration was deleted. The refusal says what was already removed',
   },
 });
 
 const operation = operationOver<ProjectOperationDeps>();
 const { refuse } = projectRefusals;
 
-/**
- * Whether `actor` may change or remove a project. A project has no starter, so the run rule
- * given none leaves the operator and an admin. Not knowing who asks is a failure to report,
- * never a refusal. The chat command that removes a project asks this too.
- */
-export async function mayChangeProjects(
-  users: ProjectOperationDeps['projects']['users'],
-  actor: RunActor
-): Promise<boolean> {
-  if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
-  const role = actor.kind === 'user' ? (await users.getUserById(actor.userId))?.role : undefined;
-  return authorizeRunAction(actor, null, role);
-}
-
-export const PROJECT_CHANGE_FORBIDDEN =
-  'Only the operator or an admin can change or remove a project. An operator can grant admin with `archon user role <user-id> admin`.';
-
 type Found =
   | { ok: true; project: Codebase }
-  | RefusedOutcome<
-      Extract<ProjectRefusal, { code: 'not_permitted' | 'unknown_project' | 'ambiguous_project' }>
-    >;
+  | RefusedOutcome<Extract<ProjectRefusal, { code: 'unknown_project' | 'project_ambiguous' }>>;
 
 /**
- * The registered project `selector` (ID or name) names, by the install-wide rule, once
- * `actor` is known to be allowed to change it: nothing is read before that.
+ * The row `selector` (ID or name) names, by the install-wide rule, as stored: its path may be
+ * one an older version stored relative, which only a move reads and repairs.
  */
-async function findProject(
-  { codebases, users }: ProjectOperationDeps['projects'],
-  selector: string,
-  actor: RunActor
+async function findClaim(
+  codebases: ProjectOperationDeps['projects']['codebases'],
+  selector: string
 ): Promise<Found> {
-  if (!(await mayChangeProjects(users, actor)))
-    return refuse({ code: 'not_permitted', message: PROJECT_CHANGE_FORBIDDEN });
   const reference = resolveProjectReference(await codebases.listCodebaseClaims(), selector);
   if (reference.kind === 'ambiguous')
-    return refuse({
-      code: 'ambiguous_project',
-      message: ambiguousProjectNameMessage(selector, reference.candidates),
-      candidates: reference.candidates.map(({ id, name }) => ({ id, name })),
-    });
-  const project =
-    reference.kind === 'found' ? await codebases.getCodebase(reference.project.id) : null;
-  if (project === null)
-    return refuse({
-      code: 'unknown_project',
-      message: `No project is registered as '${selector}'. archon project list shows them.`,
-    });
+    return refuse(projectAmbiguousRefusal(selector, reference.candidates));
+  if (reference.kind === 'not_found')
+    return refuse(unknownProjectRefusal(selector, { byKey: false }));
+  return { ok: true, project: reference.project };
+}
+
+/** The registered project `selector` (ID or name) names, its stored path validated. */
+async function findProject(
+  codebases: ProjectOperationDeps['projects']['codebases'],
+  selector: string
+): Promise<Found> {
+  const found = await findClaim(codebases, selector);
+  if (!found.ok) return found;
+  const project = await codebases.getCodebase(found.project.id);
+  if (project === null) return refuse(unknownProjectRefusal(selector, { byKey: false }));
   return { ok: true, project };
+}
+
+/**
+ * Registration's refusals of a local path, as the operator reads them, for an add and a move:
+ * the path, checkout or holder refused, or Git could not say whether it is a repository.
+ */
+function registrationRefusal(error: unknown) {
+  if (error instanceof ProjectRegistrationError)
+    return refuse({ code: 'registration_refused', message: error.message });
+  if (error instanceof ProjectKindDetectionError)
+    return refuse({ code: 'kind_detection_failed', message: error.message });
+  return undefined;
 }
 
 export const setBaseBranchInputSchema = z
@@ -180,7 +216,7 @@ export const setBaseBranchInputSchema = z
   });
 
 export const setBaseBranchResultSchema = z.object({
-  project: projectSchema,
+  project: targetProjectSchema,
   /** The stored base branch; null follows the remote's default branch. */
   baseBranch: z.string().nullable(),
 });
@@ -189,21 +225,15 @@ export const setBaseBranchResultSchema = z.object({
  * Pin a project's base branch, or clear it to follow the remote default, by the rule
  * registration applies (`setProjectBaseBranch`).
  */
-const setBaseBranch = operation(operatorDeclarations.setBaseBranch, {
+const projectSet = operation(operatorDeclarations.projectSet, {
   input: setBaseBranchInputSchema,
   result: setBaseBranchResultSchema,
   refusals: {
     set: projectRefusals,
-    codes: [
-      'not_permitted',
-      'unknown_project',
-      'ambiguous_project',
-      'base_branch_invalid',
-      'base_branch_not_found',
-    ],
+    codes: ['unknown_project', 'project_ambiguous', 'base_branch_invalid', 'base_branch_not_found'],
   },
-  run: async ({ projects }, input, actor) => {
-    const found = await findProject(projects, input.project, actor);
+  run: async ({ projects }, input) => {
+    const found = await findProject(projects.codebases, input.project);
     if (!found.ok) return found;
     const { project } = found;
     try {
@@ -222,8 +252,17 @@ const setBaseBranch = operation(operatorDeclarations.setBaseBranch, {
     } catch (error) {
       if (error instanceof ProjectRegistrationError)
         return refuse({ code: 'base_branch_invalid', message: error.message });
-      if (error instanceof ConfiguredBaseBranchNotFoundError)
-        return refuse({ code: 'base_branch_not_found', message: error.message });
+      if (error instanceof ConfiguredBaseBranchNotFoundError) {
+        const set = `archon ${operatorDeclarations.projectSet.cli.command.join(' ')} --project ${shellWord(input.project)}`;
+        const fix =
+          error.remote === null
+            ? "Set a branch the repository has with baseBranch, or use the branch checked out in the project's checkout with clearBaseBranch"
+            : "Set a branch the remote has with baseBranch, or follow the remote's default branch with clearBaseBranch";
+        return refuse({
+          code: 'base_branch_not_found',
+          message: `${error.message} ${fix} (on the CLI: \`${set} --base-branch <branch>\` or \`${set} --clear-base-branch\`).`,
+        });
+      }
       throw error;
     }
   },
@@ -240,18 +279,18 @@ export const removeProjectInputSchema = z.strictObject({
   force: z.literal(true).optional(),
 });
 
-export const removeProjectResultSchema = z.object({ removed: projectSchema });
+export const removeProjectResultSchema = z.object({ removed: targetProjectSchema });
 
 /** Remove a project through `deleteProject`, the one owner of removal and its refusals. */
-const removeProject = operation(operatorDeclarations.removeProject, {
+const projectRemove = operation(operatorDeclarations.projectRemove, {
   input: removeProjectInputSchema,
   result: removeProjectResultSchema,
   refusals: {
     set: projectRefusals,
-    codes: ['not_permitted', 'unknown_project', 'ambiguous_project', ...REMOVAL_CODES],
+    codes: ['unknown_project', 'project_ambiguous', ...REMOVAL_CODES],
   },
-  run: async ({ projects }, input, actor) => {
-    const found = await findProject(projects, input.project, actor);
+  run: async ({ projects }, input) => {
+    const found = await findProject(projects.codebases, input.project);
     if (!found.ok) return found;
     const { project } = found;
     try {
@@ -265,5 +304,298 @@ const removeProject = operation(operatorDeclarations.removeProject, {
   },
 });
 
+/**
+ * A local directory: absolute, or starting with `~`, which the host expands. A relative path
+ * would resolve against whichever process runs the operation, so it is refused.
+ */
+const localPathSchema = z
+  .string()
+  .min(1)
+  .refine(path => isAbsolute(expandTilde(path)), {
+    message: 'path must be absolute, or start with ~',
+  });
+
+export const addProjectInputSchema = z
+  .strictObject({
+    /** A repository URL to clone as a managed checkout. */
+    url: z.string().min(1).optional(),
+    /** A local directory to register in place. */
+    path: localPathSchema.optional(),
+    /** Register `path`, with or without git, as a folder project that runs in place. */
+    folder: z.literal(true).optional(),
+    /** The branch its worktrees start from; omitted, it follows the remote's default branch. */
+    baseBranch: z.string().trim().min(1).optional(),
+    /** The project's name, for `path`; a clone is named after its owner and repository. */
+    name: z.string().trim().min(1).max(255).optional(),
+  })
+  .refine(input => (input.url === undefined) !== (input.path === undefined), {
+    message: 'Give exactly one of url or path',
+  })
+  .refine(input => input.url === undefined || (input.folder === undefined && !input.name), {
+    message: 'folder and name apply only to path',
+  });
+
+/** One registered project as an operator reads it, the row `projectList` and `projectAdd` return. */
+export const projectRowSchema = targetProjectSchema.extend({
+  kind: z.enum(['repo', 'folder']),
+  /** The project key, which the hold, attention and state operations take beside its id and name. */
+  key: z.string(),
+  /** Its checkout: the managed clone, or the registered directory. */
+  path: z.string(),
+  /** The branch its worktrees start from, as `projectSet` pins it; null follows the remote's default. */
+  baseBranch: z.string().nullable(),
+});
+
+/** A codebase as its project row. The repository URL stays out: naming a project never needs it. */
+function projectRow(codebase: Codebase): z.infer<typeof projectRowSchema> {
+  return {
+    id: codebase.id,
+    name: codebase.name,
+    kind: codebase.kind,
+    key: projectKeyForCodebase(codebase, codebase.default_cwd),
+    path: codebase.default_cwd,
+    baseBranch: codebase.default_branch,
+  };
+}
+
+/** A listed project: its row, and what is wrong with it when the stored row cannot be used as is. */
+const projectListRowSchema = projectRowSchema.extend({
+  /** Present only when the row's checkout cannot be used: what is wrong, and the `projectMove` that repairs it. */
+  problem: storedCheckoutProblemSchema.optional(),
+});
+
+/**
+ * Every registered project, each row as stored; anyone may read them, as anyone reads the holds
+ * and attention naming them. A row whose checkout cannot be used (a relative path older versions
+ * wrote, or a directory that no longer exists) is listed and marked with its `problem`, not
+ * allowed to hide the rest, since this list is how an operator finds the project to repair.
+ * Listing writes nothing.
+ */
+const projectList = operation(operatorDeclarations.projectList, {
+  input: z.strictObject({}),
+  result: z.object({ projects: z.array(projectListRowSchema) }),
+  refusals: { set: projectRefusals, codes: [] },
+  run: async ({ projects }) => ({
+    ok: true,
+    result: {
+      projects: await Promise.all(
+        (await projects.codebases.listCodebaseClaims()).map(async claim => {
+          const problem = await storedCheckoutProblem(claim.default_cwd, claim.name);
+          // A clean row carries no `problem` key, so it reads exactly as `projectAdd` returns it.
+          return problem ? { ...projectRow(claim), problem } : projectRow(claim);
+        })
+      ),
+    },
+  }),
+});
+
+export const addProjectResultSchema = z.object({
+  project: projectRowSchema,
+  /** False when the URL or path was already registered and nothing changed. */
+  registered: z.boolean(),
+});
+
+/**
+ * Register a project: clone `url` (`cloneRepository`), or register `path` in place
+ * (`registerLocalProject`, the one rule for a local path). A repeat changes nothing.
+ */
+const projectAdd = operation(operatorDeclarations.projectAdd, {
+  input: addProjectInputSchema,
+  result: addProjectResultSchema,
+  refusals: {
+    set: projectRefusals,
+    codes: [
+      'not_a_repository',
+      'registration_refused',
+      'kind_detection_failed',
+      'base_branch_not_found',
+    ],
+  },
+  run: async ({ projects }, input) => {
+    const { codebases } = projects;
+    let registered;
+    try {
+      if (input.url !== undefined)
+        registered = await cloneRepository(codebases, input.url, {
+          baseBranch: input.baseBranch,
+          githubAppAuth: projects.githubAppAuth,
+        });
+      else {
+        const local = await registerLocalProject(codebases, {
+          path: input.path ?? '',
+          folder: input.folder,
+          name: input.name,
+          baseBranch: input.baseBranch,
+        });
+        if (local.status === 'not_a_repository')
+          return refuse({
+            code: 'not_a_repository',
+            message: `Not a git repository: ${local.path}. Set folder to register it as a folder project.`,
+          });
+        registered = local.result;
+      }
+    } catch (error) {
+      if (error instanceof ConfiguredBaseBranchNotFoundError) {
+        const fix =
+          error.remote === null
+            ? 'Give a branch the repository has as baseBranch, or leave it out to use the checked-out branch'
+            : "Give a branch the remote has as baseBranch, or leave it out to follow the remote's default branch";
+        return refuse({
+          code: 'base_branch_not_found',
+          message: `${error.message} ${fix} (on the CLI: the \`--base-branch\` flag of \`archon ${operatorDeclarations.projectAdd.cli.command.join(' ')}\`).`,
+        });
+      }
+      const refused = registrationRefusal(error);
+      if (refused) return refused;
+      throw error;
+    }
+    const row = await codebases.getCodebase(registered.codebaseId);
+    if (row === null)
+      throw new Error(`Registered project ${registered.codebaseId} could not be read back`);
+    return {
+      ok: true,
+      result: {
+        project: projectRow(row),
+        registered: !registered.alreadyExisted,
+      },
+    };
+  },
+});
+
+export const renameProjectInputSchema = z.strictObject({
+  /** The project's ID or exact name. */
+  project: z.string().min(1),
+  /** Its new name. */
+  name: z.string().trim().min(1).max(255),
+});
+
+export const renameProjectResultSchema = z.object({ project: targetProjectSchema });
+
+/** Rename a project through `renameCodebase`, which refuses a taken name or a storage move. */
+const projectRename = operation(operatorDeclarations.projectRename, {
+  input: renameProjectInputSchema,
+  result: renameProjectResultSchema,
+  refusals: {
+    set: projectRefusals,
+    codes: ['unknown_project', 'project_ambiguous', 'name_taken', 'storage_would_move'],
+  },
+  run: async ({ projects }, input) => {
+    const found = await findProject(projects.codebases, input.project);
+    if (!found.ok) return found;
+    try {
+      const renamed = await projects.renameProject(found.project.id, input.name);
+      return { ok: true, result: { project: { id: renamed.id, name: renamed.name } } };
+    } catch (error) {
+      if (error instanceof CodebaseNameTakenError)
+        return refuse({ code: 'name_taken', message: error.message });
+      if (error instanceof CodebaseStorageIdentityChangeError)
+        return refuse({ code: 'storage_would_move', message: error.message });
+      // Removed after it was found.
+      if (error instanceof CodebaseNotFoundError)
+        return refuse(unknownProjectRefusal(input.project, { byKey: false }));
+      throw error;
+    }
+  },
+});
+
+export const moveProjectInputSchema = z.strictObject({
+  /** The project's ID or exact name. */
+  project: z.string().min(1),
+  /** The directory to move it to; a path in a git repository moves a repository project to its root. */
+  path: localPathSchema,
+});
+
+export const moveProjectResultSchema = z.object({
+  project: targetProjectSchema.extend({
+    /** Its checkout after the move. */
+    path: z.string(),
+  }),
+  /** The path it was registered at, as stored (an older version may have stored it relative). */
+  previousPath: z.string(),
+  /** False when it already was at the path and nothing changed. */
+  moved: z.boolean(),
+});
+
+/**
+ * Move a project to another checkout path, keeping its kind. Where the path lands, and which
+ * project already holds it, is registration's decision (`decideLocalProject`), so a move never
+ * puts a second project on a checkout; the write (`moveCodebase`) refuses a move of its storage
+ * or worktrees. It also repairs a row an older version stored with a relative path.
+ */
+const projectMove = operation(operatorDeclarations.projectMove, {
+  input: moveProjectInputSchema,
+  result: moveProjectResultSchema,
+  refusals: {
+    set: projectRefusals,
+    codes: [
+      'unknown_project',
+      'project_ambiguous',
+      'path_missing',
+      'path_held',
+      'not_a_repository',
+      'registration_refused',
+      'kind_detection_failed',
+      'storage_would_move',
+    ],
+  },
+  run: async ({ projects }, input) => {
+    const found = await findClaim(projects.codebases, input.project);
+    if (!found.ok) return found;
+    const { project } = found;
+    const canonical = await canonicalPath(input.path);
+    if (!existsSync(canonical))
+      return refuse({
+        code: 'path_missing',
+        message: `Path does not exist: ${canonical}. "${project.name}" was not moved.`,
+      });
+    try {
+      const decision = await decideLocalProject(projects.codebases, canonical, {
+        folder: project.kind === 'folder',
+        mode: 'write',
+      });
+      if (decision.kind === 'not_a_repository')
+        return refuse({
+          code: 'not_a_repository',
+          message: `Not a git repository: ${decision.path}. "${project.name}" is a repository project, so it moves only to a checkout; nothing was changed.`,
+        });
+      if (decision.kind === 'held' && decision.codebase.id !== project.id)
+        return refuse({
+          code: 'path_held',
+          message:
+            `Project "${decision.codebase.name}" already holds ${decision.codebase.default_cwd}, so "${project.name}" was not moved there. ` +
+            `Remove one of the two projects, or move "${project.name}" to a path no project holds.`,
+        });
+      // The decision was made for the project's own kind, so the destination keeps it.
+      const path = decision.kind === 'held' ? decision.path : decision.target.path;
+      const moved = path !== project.default_cwd;
+      if (moved) await projects.moveProject(project.id, path);
+      return {
+        ok: true,
+        result: {
+          project: { id: project.id, name: project.name, path },
+          previousPath: project.default_cwd,
+          moved,
+        },
+      };
+    } catch (error) {
+      if (error instanceof CodebaseStorageIdentityChangeError)
+        return refuse({ code: 'storage_would_move', message: error.message });
+      const refused = registrationRefusal(error);
+      if (refused) return refused;
+      // Removed after it was found.
+      if (error instanceof CodebaseNotFoundError)
+        return refuse(unknownProjectRefusal(input.project, { byKey: false }));
+      throw error;
+    }
+  },
+});
+
 /** The project operations, keyed by their declared names. */
-export const projectOperationEntries = { setBaseBranch, removeProject } as const;
+export const projectOperationEntries = {
+  projectList,
+  projectAdd,
+  projectRename,
+  projectMove,
+  projectSet,
+  projectRemove,
+} as const;

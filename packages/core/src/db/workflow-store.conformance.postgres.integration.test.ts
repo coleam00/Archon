@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { pauseAtAttention } from '../test/pause-at-attention';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
@@ -17,6 +18,7 @@ import {
 import { describeInstallHoldResumeConformance } from './install-hold-resume.conformance';
 import { describeRunItemListingConformance } from './workflow-run-listing.conformance-harness';
 import { describeItemLandingConformance } from './item-landings.conformance-harness';
+import { describeItemRunConfigConformance } from './item-run-configs.conformance-harness';
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
 import { describeHoldConformance } from './holds.conformance-harness';
@@ -29,6 +31,9 @@ import {
 } from './linked-starts.conformance-harness';
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
 import { describeSqlItemAskConformance } from './item-asks.conformance';
+import { describeSqlAttentionClaimConformance } from './attention-claims.conformance';
+import { describeSqlAttentionObserverConformance } from './attention-observers.conformance';
+import { describeSqlAttentionSequenceConformance } from './attention-sequence.conformance';
 import {
   describeSqlRunEventRetentionConformance,
   replyChunk,
@@ -38,6 +43,8 @@ import {
   expectHandedOnOnce,
   incompleteHandOff,
 } from './item-stops.conformance';
+import { describeSqlItemStopHandOffConformance } from './item-stop-handoff.conformance';
+import { describeSqlRefusedRestartStopConformance } from './refused-restart-stops.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
@@ -51,6 +58,7 @@ import {
   describeSqlItemEndConformance,
 } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
+import { describeRefusalStandingConformance } from './refused-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
 import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
 import { describeEngineResumeCheckoutConformance } from '../workflows/engine-resume-checkout.conformance';
@@ -361,6 +369,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeRunItemListingConformance(makeHarness);
   describeItemLinkConformance(makeHarness);
   describeItemLandingConformance(makeHarness);
+  describeItemRunConfigConformance(makeHarness);
   describeItemChangeConformance(makeHarness);
   describeItemPriorityConformance(makeHarness);
   describeHoldConformance(makeHarness);
@@ -396,9 +405,11 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       interception.mockRestore();
       interception = undefined;
       let ended = false;
-      unlink = store.endItemLink({ linkId, via: 'cli', by: null, fromRun: null }).then(() => {
-        ended = true;
-      });
+      unlink = store
+        .withdrawItemLink({ linkId, via: 'cli', by: null, byProof: null, fromRun: null })
+        .then(() => {
+          ended = true;
+        });
       let waiting = false;
       for (let attempt = 0; attempt < 200 && !waiting && !ended; attempt++) {
         const result = await db.query<{ waiting: boolean }>(
@@ -428,8 +439,13 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   });
   describeSqlItemAskConformance(makeHarness);
+  describeSqlAttentionClaimConformance(makeHarness);
+  describeSqlAttentionObserverConformance(makeHarness);
+  describeSqlAttentionSequenceConformance(makeHarness);
   describeSqlItemWaitConformance(makeHarness);
   describeSqlItemStopConformance(makeHarness);
+  describeSqlItemStopHandOffConformance(makeHarness);
+  describeSqlRefusedRestartStopConformance(makeHarness);
   describeSqlDerivedItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
@@ -440,6 +456,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlRunEventRetentionConformance(makeHarness);
   describeSqlUsageHistoryConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
+  describeRefusalStandingConformance(makeHarness);
   test('a hand start release counts from its commit: a poll during it reads the last commit', async () => {
     const harness = await makeHarness();
     const other = new Pool({ connectionString: harness.url, max: 1 });
@@ -890,7 +907,19 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       for (const id of [valid.id, bad.id]) {
         await db.query(
           "UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $1 WHERE id = $2",
-          [JSON.stringify({ approval: { nodeId: 'review', message: 'Approve?' } }), id]
+          [
+            JSON.stringify({
+              wait: {
+                owner: 'node',
+                nodeId: 'review',
+                kind: 'attention',
+                pauseId: 'review-1',
+                waitingSince: '2026-01-01T00:00:00.000Z',
+                message: 'Approve?',
+              },
+            }),
+            id,
+          ]
         );
       }
       const snapshot = async () => ({
@@ -922,11 +951,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         let run = await store.createWorkflowRun({ workflow_name: 'source-lock', user_message: '' });
         await store.claimPendingWorkflowRun(run.id);
         if (resumed) {
-          await store.pauseWorkflowRun(run.id, {
-            nodeId: 'gate',
-            type: 'approval',
-            message: 'Review',
-          });
+          await pauseAtAttention(store, run.id);
           run = await store.resumeWorkflowRun(run.id);
         }
         const order: string[] = [];
@@ -1212,12 +1237,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         origin: { conversationId: CONFORMANCE_CONVERSATION_ID },
       });
       await store.claimPendingWorkflowRun(paused.id);
-      await store.pauseWorkflowRun(paused.id, {
-        nodeId: 'review',
-        message: 'Choose',
-        type: 'approval',
-        pauseId: 'first',
-      });
+      await pauseAtAttention(store, paused.id, { pauseId: 'first' });
       const failed = await store.createWorkflowRun({
         workflow_name: 'reset',
         user_message: 'test',

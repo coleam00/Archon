@@ -7,12 +7,10 @@ export type {
   WorktreeCreationEnvironment,
   DestroyResult,
   IIsolationProvider,
-  IsolationHints,
   IsolationEnvironmentRow,
   WorktreeCreateConfig,
   WorktreeStatusBreakdown,
   CreateEnvironmentParams,
-  ResolvedIsolation,
   ExecutionContext,
   PreparedEnv,
   ContainerBackendConfig,
@@ -44,6 +42,8 @@ export { ContainerBackend } from './backends/container';
 
 // --- Container backend primitives (docker CLI wrapper) ---
 export type { DockerRunner } from './container/docker-exec';
+/** Whether this host can run the configured container; a start refuses before it takes a slot. */
+export { dockerPreflight } from './container/docker-exec';
 
 // --- Store ---
 export type { IIsolationStore } from './store';
@@ -51,7 +51,7 @@ export { recordWorktreeAdoption, registerWorktree } from './store';
 
 // --- Errors ---
 export {
-  IsolationBlockedError,
+  IsolationFailure,
   MissingProjectDirectoryError,
   WorktreeLeftoverError,
   WorktreeUncommittedChangesError,
@@ -60,9 +60,6 @@ export {
 
 // --- Factory ---
 export { getIsolationProvider, configureIsolation, checkWorktreeStartable } from './factory';
-
-// --- Resolver ---
-export { IsolationResolver } from './resolver';
 
 // --- Provider ---
 export { WorktreeProvider, resolveRepoLocalOverride } from './providers/worktree';

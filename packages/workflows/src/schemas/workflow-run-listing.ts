@@ -27,7 +27,7 @@ export const dashboardWorkflowRunSchema = workflowRunSchema.extend({
    */
   item_key: z.string().nullable(),
   /**
-   * What that item is called, as whoever knows it recorded it (`archon workflow title`).
+   * What that item is called, as whoever knows it recorded it (`archon item title-set`).
    * Null for a run on no item and for an item nobody titled. Shown as recorded: the
    * engine never derives it from the key or reads a forge for it.
    */

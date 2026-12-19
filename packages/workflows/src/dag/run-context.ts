@@ -2,12 +2,17 @@ import type { createProviderLimitDeadlineResolver } from '../executor-shared';
 import { nodeInvocationKey } from '../node-record-reader';
 import type { ContainerPauseBoundary } from './pause';
 import type { InteractionAdmission } from '../interaction-admission';
-import { newNodeInvocation, startNodeExecution } from '../node-execution';
+import { newNodeInvocation, nodeCredentialOf, startNodeExecution } from '../node-execution';
 import { observeCheckout } from '../checkout-observation';
 import { buildAiNodeEnvironment, hostCliEnvironment } from '../exec-environment';
 import { agentArchonHomeEnv } from '@archon/paths/archon-paths';
 import type { NodeExecutionResult } from '../node-record-serialization';
-import type { FanOutFrame, NodeExecutionRecord, NodeInvocation } from '../schemas/node-execution';
+import type {
+  FanOutFrame,
+  NodeCredential,
+  NodeExecutionRecord,
+  NodeInvocation,
+} from '../schemas/node-execution';
 import type { CheckoutObservation } from '../schemas/checkout-observation';
 import type { ReturnsCheckout } from '../run-result';
 import type { createRunToolCallAttention } from '../tool-call-attention';
@@ -224,9 +229,7 @@ export interface RunLayersContext extends RunInputs, RunDerived {
    * layer runs sequentially. Set per layer; never inherited.
    */
   guardedLayerSnapshots?: Set<string>;
-  bodyGateOwner?: { nodeId: string; bodyGateId: string; iteration: number };
   unfinishedInvocations?: DagResumeSnapshot['unfinishedInvocations'];
-  loopUsageBaselines?: DagResumeSnapshot['loopUsageBaselines'];
   /** Each workflow path dispatches once per segment; prior events are the fixed accounting baseline. */
   reportedChildUsage?: DagResumeSnapshot['reportedChildUsage'];
   unattributedChildUsagePaths?: DagResumeSnapshot['unattributedChildUsagePaths'];
@@ -296,21 +299,10 @@ export interface RunLayersContext extends RunInputs, RunDerived {
   fanOutPath: readonly FanOutFrame[];
   /**
    * One {@link LoopBodyScope} per enclosing loop_group iteration, outermost first; empty
-   * outside a loop_group body. Every body node template resolves its `$LOOP_PREV.*` and
-   * `$LOOP_USER_INPUT` references against these, in the same pass as its other references.
+   * outside a loop_group body. Every body node template resolves its `$LOOP_PREV.*`
+   * references against these, in the same pass as its other references.
    */
   loopBodyScopes: readonly LoopBodyScope[];
-  /**
-   * Per-iteration `$LOOP_USER_INPUT` free-text for loop_group body `exec:` nodes, delivered
-   * into the subprocess as an env var (#2115, #2725). `script:` nodes never splice this into
-   * source (unsafe for TS/Python) and rely on this env var exclusively. `bash:` nodes get it
-   * as a second channel alongside the loop scope's shell-quoted splice of the literal
-   * `$LOOP_USER_INPUT` token — this env var is what covers an indirect
-   * read (`${LOOP_USER_INPUT}`, `printenv`, `env`) that splice can't reach. Only non-empty on
-   * the first resumed iteration of an interactive group; undefined for the top-level DAG
-   * (top-level exec nodes have no loop user input).
-   */
-  bodyLoopUserInput?: string;
 }
 
 /**
@@ -338,15 +330,37 @@ export function beginExecution(
     invocation = { ...invocation, checkoutStart: options.checkoutStart };
   }
   ctx.nodeInvocation = invocation;
+  const credential =
+    options.provider === undefined
+      ? undefined
+      : spentCredential(ctx, options.provider, options.model);
   const execution = startNodeExecution({
     runId: ctx.workflowRun.id,
     path: ctx.stepNamePrefix + node.id,
     node,
     invocation,
     ...options,
+    ...(credential !== undefined ? { credential } : {}),
   });
   ctx.currentExecution = execution;
   return execution;
+}
+
+/**
+ * The credential `provider` spends for the vendor `model` names, as this execution's preflight
+ * chose it (`WorkflowConfig.credentialSources`). None when the provider names no vendor.
+ */
+function spentCredential(
+  ctx: Pick<RunLayersContext, 'deps' | 'config'>,
+  provider: string,
+  model: string | undefined
+): NodeCredential | undefined {
+  const vendor = ctx.deps.providers.get(provider)?.credentials.vendorFor(model);
+  if (vendor === undefined) return undefined;
+  const source = ctx.config.credentialSources?.find(
+    entry => entry.provider === provider && entry.vendor === vendor
+  );
+  return source && nodeCredentialOf(source);
 }
 
 /** A new invocation of a node in this walk, naming the loop frames and instances it runs in. */
@@ -379,6 +393,7 @@ export function aiNodeEnvironment(
 ): Record<string, string> {
   return buildAiNodeEnvironment(
     execution,
+    ctx.artifactsDir,
     hostCliEnvironment(ctx.execContext, ctx.config.envVars ?? {}),
     // The engine's own home: project env cannot move the install a node acts on.
     agentArchonHomeEnv()

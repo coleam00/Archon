@@ -10,6 +10,8 @@ import {
   mockEmitter,
   mockExecuteDagWorkflow,
   mockLogger,
+  mocked,
+  recordedEvents,
   resetExecutorMocks,
   resumeOf,
   startWorkflow,
@@ -30,7 +32,7 @@ import { hydrateResumableRun } from './run-resume';
 import { noExecutorCanWrite } from './run-scratch';
 import type { ReleaseVerificationImages } from './deps';
 import type { ContainerPauseReceipt } from './dag/pause';
-import type { WorkflowRunNodeSession } from './schemas';
+import type { WorkflowRunNodeSession, WorkflowWaitContext } from './schemas';
 import type { DagResumeSnapshot, IWorkflowStore } from './store';
 import {
   workflowRunStatusSchema,
@@ -178,17 +180,35 @@ it.each(['This is the workflow summary', undefined])(
   }
 );
 
+/** An approval wait at `review` with occurrence `pauseId`. */
+const review = (pauseId: string): WorkflowWaitContext => ({
+  owner: 'node',
+  nodeId: 'review',
+  kind: 'attention',
+  form: 'approval',
+  pauseId,
+  waitingSince: '2026-01-01T00:00:00.000Z',
+  message: 'Review?',
+});
+
+/** A parent's wait on its sub-runs at `nodeId`. */
+const childrenWait = (nodeId: string, childRunIds: string[]): WorkflowWaitContext => ({
+  owner: 'node',
+  nodeId,
+  kind: 'children',
+  pauseId: `${nodeId}-1`,
+  waitingSince: '2026-01-01T00:00:00.000Z',
+  childRunIds,
+  unspawnedItems: 0,
+});
+
 describe('paused exit', () => {
-  const pausedAt = (approval: Record<string, unknown>) =>
-    makeRun({ status: 'paused', metadata: { approval } });
+  const pausedAt = (wait: WorkflowWaitContext) => makeRun({ status: 'paused', metadata: { wait } });
   const run = (store: IWorkflowStore) => startWorkflow({ store });
 
   const receipt: ContainerPauseReceipt = {
     kind: 'container_pause',
-    pause: {
-      kind: 'gate',
-      context: { type: 'approval', nodeId: 'review', message: '', pauseId: 'old-pause' },
-    },
+    pause: { kind: 'wait', context: review('old-pause') },
   };
 
   it.each([...workflowRunStatusSchema.options, null])(
@@ -204,14 +224,7 @@ describe('paused exit', () => {
             ? null
             : makeRun({
                 status,
-                metadata: {
-                  approval: {
-                    type: 'approval',
-                    nodeId: 'review',
-                    message: '',
-                    pauseId: 'successor-pause',
-                  },
-                },
+                metadata: { wait: review('successor-pause') },
               })
         ),
         getWorkflowRunStatus: mock(async () => status),
@@ -299,7 +312,7 @@ describe('paused exit', () => {
     it(`gives back the resource slot of a pause the host continues (${kind})`, async () => {
       const paused =
         kind === 'approval'
-          ? pausedAt({ type: 'approval', nodeId: 'review', message: '', pauseId: 'p1' })
+          ? pausedAt(review('p1'))
           : makeRun({
               status: 'paused',
               metadata: {
@@ -378,19 +391,13 @@ describe('paused exit', () => {
     const releasePausedRunSlot = mock<IWorkflowStore['releasePausedRunSlot']>(async () => ({
       released: true,
     }));
-    const paused = pausedAt({
-      type: 'child_workflow',
-      nodeId: 'child',
-      message: '',
-      pauseId: 'p1',
-      childRunId: 'child-run',
-    });
+    const paused = pausedAt(childrenWait('child', ['child-run']));
     await run(makeStore({ getWorkflowRun: mock(async () => paused), releasePausedRunSlot }));
     expect(releasePausedRunSlot).not.toHaveBeenCalled();
   });
 
   it('still reports the pause when the release fails', async () => {
-    const paused = pausedAt({ type: 'approval', nodeId: 'review', message: '', pauseId: 'p1' });
+    const paused = pausedAt(review('p1'));
     const result = await run(
       makeStore({
         getWorkflowRun: mock(async () => paused),
@@ -569,14 +576,7 @@ describe('finally backstop', () => {
     const parent = makeRun({
       status: 'paused',
       working_path: '/project',
-      metadata: {
-        approval: {
-          type: 'fan_out',
-          nodeId: 'children',
-          message: '',
-          childRunIds: ['child'],
-        },
-      },
+      metadata: { wait: childrenWait('children', ['child']) },
     });
     const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
       workflow: makeWorkflow(),
@@ -600,20 +600,9 @@ describe('finally backstop', () => {
     mockExecuteDagWorkflow.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => {
       parent.metadata = {
         execution_claim: 'successor',
-        approval: { type: 'approval', nodeId: 'review', message: '', pauseId: 'next' },
+        wait: review('next'),
       };
-      return {
-        kind: 'container_pause',
-        pause: {
-          kind: 'gate',
-          context: {
-            type: 'approval',
-            nodeId: 'review',
-            message: '',
-            pauseId: 'next',
-          },
-        },
-      };
+      return { kind: 'container_pause', pause: { kind: 'wait', context: review('next') } };
     });
     try {
       const result = await startWorkflow({ store });
@@ -932,6 +921,7 @@ it('forwards backend image release only after executor writer shutdown', async (
   await startWorkflow({
     deps: { ...makeDeps(store), releaseRunResources },
     options: {
+      preCreatedRun: makeRun({ status: 'pending' }),
       execContext: { kind: 'container', containerId: 'owned-container' },
       container: {
         envId: 'env-owned',
@@ -998,5 +988,84 @@ describe("the merge of the item's change at the run's end", () => {
     await startWorkflow({ store });
     expect(dagCall()?.observeItemMerge).toBeUndefined();
     expect(store.getItemChange).not.toHaveBeenCalled();
+  });
+});
+
+// A container run is drained by whichever process holds it: here an engine that did not
+// create the run executes its pre-created row, as the start drain and a resume do.
+describe("a container run's container when the run ends", () => {
+  function drained(metadata: Record<string, unknown> = {}) {
+    const calls: string[] = [];
+    const row = makeRun({
+      id: 'boxed-run',
+      metadata: { isolation: 'container', isolation_env_id: 'env-boxed', ...metadata },
+    });
+    const ended = (verb: string, status: 'completed' | 'failed') => async (id: string) => {
+      calls.push(`${verb}:${id}`);
+      if (id === row.id) row.status = status;
+    };
+    const store = makeStore({
+      getWorkflowRun: mock(async (id: string) => (id === row.id ? { ...row } : null)),
+      getWorkflowRunStatus: mock(async () => row.status),
+      completeWorkflowRun: mock(async (id: string) => {
+        await ended('complete', 'completed')(id);
+        return { startReceipts: [] };
+      }),
+      failWorkflowRun: mock(async (id: string) => {
+        await ended('fail', 'failed')(id);
+        return { failed: true };
+      }),
+    });
+    const backend = containerBackend();
+    mocked(backend.destroy).mockImplementation(async () => {
+      calls.push(`destroy while ${row.status}`);
+    });
+    const execute = () =>
+      startWorkflow({
+        store,
+        options: {
+          ...resumeOf(structuredClone(row)),
+          execContext: { kind: 'container', containerId: 'boxed' },
+          container: { envId: 'env-boxed', writeBack: 'approve', backend },
+        },
+      });
+    return { row, store, backend, calls, execute };
+  }
+
+  it('is removed before the run is written completed, once, and a child run passes through', async () => {
+    const { store, backend, calls, execute } = drained();
+    mockExecuteDagWorkflow.mockImplementationOnce(async ({ deps, workflowRun }) => {
+      await deps.store.completeWorkflowRun('child-run', { duration_ms: 1 });
+      await deps.store.completeWorkflowRun(workflowRun.id, { duration_ms: 1 });
+      return undefined;
+    });
+    expect(await execute()).toMatchObject({ success: true });
+    expect(calls).toEqual(['complete:child-run', 'destroy while running', 'complete:boxed-run']);
+    expect(backend.destroy).toHaveBeenCalledWith('env-boxed');
+    expect(recordedEvents(store, 'container_destroyed')).toHaveLength(1);
+  });
+
+  it('is kept when the run fails with its write-back unresolved', async () => {
+    const { backend, calls, execute } = drained({ pending_writeback: { envId: 'env-boxed' } });
+    mockExecuteDagWorkflow.mockImplementationOnce(async ({ deps, workflowRun }) => {
+      await deps.store.failWorkflowRun(workflowRun.id, 'apply failed');
+      return undefined;
+    });
+    await execute();
+    expect(calls).toEqual(['fail:boxed-run']);
+    expect(backend.destroy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['cancelled', 1],
+    ['paused', 0],
+  ] as const)('is released on exit only once another writer ended it (%s)', async (status, n) => {
+    const { row, backend, execute } = drained();
+    mockExecuteDagWorkflow.mockImplementationOnce(async () => {
+      row.status = status;
+      return undefined;
+    });
+    await execute();
+    expect(backend.destroy).toHaveBeenCalledTimes(n);
   });
 });

@@ -1,27 +1,21 @@
+import { operationEntry } from './options';
 import type { HelpGroup } from './types';
 
 export const worktreeHelp: HelpGroup = {
   entries: [
-    {
-      command: 'isolation',
-      subcommand: 'list',
-      spec: 'isolation list [--json]',
-      description: 'List all active worktrees/environments',
-    },
-    {
-      command: 'isolation',
-      subcommand: 'cleanup',
-      spec: 'isolation cleanup --days <n> [--json]',
-      description:
-        'Remove eligible worktrees inactive for n+ days, and containers created n+ days ago',
-    },
-    {
-      command: 'isolation',
-      subcommand: 'cleanup',
-      spec: 'isolation cleanup --merged [--json]',
-      description:
-        "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
-    },
+    operationEntry('isolationList', 'List all active worktrees/environments'),
+    operationEntry(
+      'isolationCleanupStale',
+      'Remove eligible worktrees inactive for n+ days, and containers created n+ days ago'
+    ),
+    operationEntry(
+      'isolationCleanupMerged',
+      "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote"
+    ),
+    operationEntry(
+      'isolationComplete',
+      "Remove a branch's worktree and local branch; keep its remote branch"
+    ),
     {
       command: 'isolation',
       subcommand: 'cleanup schedule',
@@ -33,11 +27,6 @@ export const worktreeHelp: HelpGroup = {
           description: 'Timer interval (positive integer, default: 21600)',
         },
       ],
-    },
-    {
-      command: 'complete',
-      spec: 'complete <branch> [...]',
-      description: 'Remove worktree and local branch; retain remote branch',
     },
   ],
 };

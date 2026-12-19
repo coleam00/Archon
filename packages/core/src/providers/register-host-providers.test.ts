@@ -64,7 +64,7 @@ await serveProvider({
         )
       ).rejects.toEqual(
         new Error(
-          `Archon's source changed under this run (built-in provider ${id}); the run can continue with archon workflow resume ${runId}`
+          `Archon's source changed under this run (built-in provider ${id}); the run can continue with archon workflow resume --run ${runId}`
         )
       );
       expect(existsSync(session)).toBe(false);

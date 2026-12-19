@@ -40,7 +40,7 @@ export const K = {
   /** The forge's numbers for the pull requests some runs named. */
   forgeChanges: (projectId: string, changes: readonly { run: string; url: string }[]): string =>
     `forge-changes:${projectId}:${changes.map(c => `${c.run}@${encodeURIComponent(c.url)}`).join(',')}`,
-  /** Every resource's limit, holders and queue (`GET /api/capacity`), install-wide. */
+  /** Every resource's limit, holders and queue (`GET /api/capacity/list`), install-wide. */
   capacity: 'capacity',
   packGraph: (projectId: string, pack: string): string =>
     `pack-graph:${projectId}:${encodeURIComponent(pack)}`,
@@ -66,6 +66,8 @@ export const K = {
   updateCheck: 'update-check' as const,
   githubConnection: 'github-connection' as const,
   providerConnections: 'provider-connections' as const,
+  /** The stored credentials and defaults; under `provider-connections` so one invalidation refreshes both. */
+  storedCredentials: 'provider-connections:stored' as const,
   userAiPrefs: 'user-ai-prefs' as const,
   /**
    * A provider's model listing for a Settings scope; under `provider-connections`, so

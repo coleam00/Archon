@@ -1,5 +1,4 @@
 const attentionBodies = {
-  gate: 'Waiting for your decision',
   attention: 'Needs attention',
   terminal: 'Run finished',
   stalled: ({ nodeId, tools }) => `No progress at ${nodeId}: ${tools.join(', ')} still open`,

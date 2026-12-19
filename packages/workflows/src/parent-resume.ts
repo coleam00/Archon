@@ -3,7 +3,7 @@ import { createLogger } from '@archon/paths';
 import { isWorkflowExecutionInterruption } from './execution-interruption';
 import type { ChildIsolationResolver } from './child-isolation';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
-import { spellWorkflowCommand } from './deps';
+import { spellRunCommand } from './deps';
 import { executeWorkflow, type ExecuteWorkflowOptions } from './executor';
 import { WorkflowExecutionHandoffError } from './engine-port';
 import { safeSendMessage } from './platform-messages';
@@ -77,7 +77,7 @@ export async function maybeResumeParentRun(
       conversationId,
       `⚠️ Sub-run \`${childRun.id.slice(0, 8)}\` finished, but its parent run ` +
         `\`${parentRunId.slice(0, 8)}\` couldn't auto-resume (${reason}). ` +
-        `Resume it manually: \`${spellWorkflowCommand(platform, `resume ${parentRunId}`)}\``
+        `Resume it manually: \`${spellRunCommand(platform, 'resume', parentRunId)}\``
     );
   };
 
@@ -97,14 +97,6 @@ export async function maybeResumeParentRun(
   // "Parent blocked on THIS child" has one reader (readChildBlock), shared with the
   // abandon-strand detector (isRunBlockedOnChild) so the two can't drift.
   const block = readChildBlock(parent);
-  if (block?.kind === 'malformed') {
-    // A legacy gate that names no child would wedge the parent forever; make it loud.
-    getLog().error(
-      { parentRunId, childRunId: childRun.id },
-      'workflow.parent_resume_malformed_gate_missing_child_run_id'
-    );
-    return;
-  }
   // Paused on something else, or blocked on other children: not this hook's to continue.
   if (block === undefined || !block.childRunIds.includes(childRun.id)) return;
 
@@ -147,7 +139,7 @@ export async function isChildBlockReleasedNow(
   run: WorkflowRun
 ): Promise<boolean> {
   const block = readChildBlock(run);
-  if (block?.kind !== 'block') return false;
+  if (block === undefined) return false;
   const statusById = new Map(
     (await deps.store.findChildRuns(run.id)).map(child => [child.id, child.status])
   );
@@ -291,13 +283,9 @@ async function resolveParentResumeWorkflow(
   const continuation = await resolveContinuationWorkflow(deps, parent, cwd);
   if (continuation) return continuation.workflow;
   // Only runs predating source capture may resolve from the live checkout.
-  const { workflows } = await discoverWorkflowsWithConfig(
-    cwd,
-    deps.loadConfig,
-    deps.providers,
-    undefined,
-    { admittedRun: true }
-  );
+  const { workflows } = await discoverWorkflowsWithConfig(cwd, deps.loadConfig, undefined, {
+    admittedRun: true,
+  });
   return resolveWorkflowName(
     parent.workflow_name,
     workflows.map(entry => entry.workflow)
