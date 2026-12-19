@@ -23,6 +23,95 @@ import {
 import { executeDagWorkflow } from '../../../../dag-executor';
 import type { DagNode } from '../../../../schemas';
 
+/** The issue's reply, cut between two findings, and the schema-valid object jsonrepair makes of it. */
+const CUT_OFF_REPLY =
+  '{"done":true,"verdict":"approve","findings":[{"line":"a","severity":"minor"},';
+const CUT_OFF_REPAIRED = {
+  done: true,
+  verdict: 'approve',
+  findings: [{ line: 'a', severity: 'minor' }],
+};
+
+/** A review as an agent node or a one-iteration loop (ending on `done`), and a merge gated on its approval. */
+function cutOffReviewNodes(kind: 'agent' | 'loop'): DagNode[] {
+  const output_format = {
+    type: 'object',
+    properties: {
+      verdict: { type: 'string', enum: ['approve', 'reject'] },
+      findings: { type: 'array', items: { type: 'object' } },
+      done: { type: 'boolean' },
+    },
+    required: ['verdict', 'findings', 'done'],
+  };
+  const review: DagNode =
+    kind === 'agent'
+      ? { id: 'review', kind, source: { kind: 'inline', prompt: 'Review.' }, output_format }
+      : {
+          id: 'review',
+          kind,
+          output_format,
+          loop: { prompt: 'Review.', fresh_context: false, max_iterations: 1, until_field: 'done' },
+        };
+  return [
+    review,
+    {
+      id: 'merge',
+      kind: 'agent',
+      source: { kind: 'inline', prompt: 'Merge.' },
+      depends_on: ['review'],
+      when: "$review.output.verdict == 'approve'",
+    },
+  ];
+}
+
+// A reply cut off at the output-token limit can repair into a schema-valid, shorter answer:
+// the issue's cut between two findings parses as an approval with the second finding gone.
+// The gate refuses it on the stop reason, without a reask; the same payload from a reply
+// that ended normally is accepted, so the refusal is the stop reason's, not the payload's.
+// Accepted: review, then merge on the approval. Refused: one pass, no reask, no merge.
+const refused = { calls: 1, failureKind: 'schema_unmet', error: 'output-token limit' };
+const CUT_OFF_ENDINGS = [
+  { ending: 'max_tokens', payload: CUT_OFF_REPAIRED, ...refused },
+  { ending: 'max_tokens', payload: undefined, ...refused },
+  { ending: 'end_turn', payload: CUT_OFF_REPAIRED, calls: 2, failureKind: undefined, error: '' },
+] as const;
+const CUT_OFF_CASES = (['agent', 'loop'] as const).flatMap(kind =>
+  CUT_OFF_ENDINGS.map(expected => ({ kind, expected }))
+);
+
+async function runCutOffCase(
+  kind: 'agent' | 'loop',
+  expected: (typeof CUT_OFF_ENDINGS)[number],
+  cwd: string
+): Promise<void> {
+  mockSendQueryDag.mockImplementation(async function* () {
+    yield {
+      type: 'result',
+      sessionId: 'cut',
+      stopReason: expected.ending,
+      text: CUT_OFF_REPLY,
+      structuredOutput: expected.payload,
+    };
+  });
+  const store = createMockStore();
+  await executeDagWorkflow(
+    dagOptions({
+      deps: createMockDeps(store),
+      cwd,
+      workflow: { name: 'cut-off-review', nodes: cutOffReviewNodes(kind) },
+      workflowRun: makeWorkflowRun('cut-off-review-run'),
+      workflowProvider: 'pi',
+      config: { ...minimalConfig, assistant: 'pi' },
+    })
+  );
+  const failed = persistedEvents(store).find(
+    event => event.event_type === 'node_failed' && event.step_name === 'review'
+  );
+  expect(mockSendQueryDag.mock.calls.length).toBe(expected.calls);
+  expect(failed?.data?.failure_kind).toBe(expected.failureKind);
+  expect(String(failed?.data?.error ?? '')).toContain(expected.error);
+}
+
 export function registerStructuredOutputTests() {
   describe('executeDagWorkflow -- output_format structured output', () => {
     let testDir: string;
@@ -286,6 +375,11 @@ export function registerStructuredOutputTests() {
           expect(snapshot.costUsd).toBeCloseTo(0.3);
         });
       }
+    }
+
+    for (const { kind, expected } of CUT_OFF_CASES) {
+      it(`judges a ${kind} reply that stopped at ${expected.ending} (payload: ${String(!!expected.payload)})`, () =>
+        runCutOffCase(kind, expected, testDir));
     }
 
     it('uses structuredOutput from result when output_format is set', async () => {
