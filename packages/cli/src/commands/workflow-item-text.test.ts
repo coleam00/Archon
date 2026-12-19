@@ -740,9 +740,9 @@ test("a run's refused starts print under it as its record, at its start limit an
   expect(text).toContain("its start of review was refused at start limit 'reviews'");
   expect(text).toContain('archon trigger inspect receipt-limit');
   expect(text).toContain('archon trigger inspect receipt-refused');
-  // A refusal reads as everywhere else, with its fix and the retry its refusal recorded; the
-  // limit names no grant, which a later step can make stale.
+  // Each refusal reads as everywhere else: a refusal with its fix and the retry its refusal
+  // recorded, a limit with its grant, as attention prints them.
   expect(text).toContain('set one: archon ai default <provider>');
   expect(text).toContain('archon trigger retry --receipt receipt-refused --binding land');
-  expect(text).not.toContain('--grant');
+  expect(text).toContain('archon trigger retry --receipt receipt-limit --binding review --grant');
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, spyOn } from 'bun:test';
-import { existsSync, readFileSync, mkdtempSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs';
 import { join, dirname, relative, resolve } from 'path';
 import { homedir } from 'os';
 import { generateKeyPairSync } from 'node:crypto';
@@ -279,6 +279,22 @@ describe('GitHub setup wizard', () => {
       expect(fixture.output.join('\n')).toContain(`${projectPath} sets GITHUB_APP_SLUG`);
     }
   );
+
+  it('writes the App at a repo path whose .archon/.env is the install env, reached through a link', async () => {
+    // The loader reads that file once, as the install's, so setup refuses nothing there.
+    const linkedRoot = join(fixture.root, 'linked-root');
+    symlinkSync(fixture.root, linkedRoot, 'junction');
+    process.env.ARCHON_HOME = join(linkedRoot, '.archon');
+    fixture.target = join(fixture.root, '.archon', '.env');
+    writeFileSync(
+      fixture.target,
+      `GITHUB_APP_ID=999\nGITHUB_APP_PRIVATE_KEY_PATH=${fixture.keyPath}\nCUSTOM_KEY=keep\n`
+    );
+    expect(await fixture.run()).toBe(0);
+    const env = fixture.read();
+    expect(env.GITHUB_APP_ID).toBe('999');
+    expect(env.CUSTOM_KEY).toBe('keep');
+  });
 
   it('project scope collects a PAT without offering App mode', async () => {
     fixture.scope = 'project';

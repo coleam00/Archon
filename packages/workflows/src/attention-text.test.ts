@@ -496,6 +496,24 @@ test("a run's stop record says a start may be missing when only a trigger file d
   expect(lines.slice(1).every(line => line.startsWith('  '))).toBe(true);
 });
 
+test("a run's stop record shows the way past its limit, as attention does", () => {
+  const limit = {
+    name: 'reviews',
+    starts: 1,
+    granted: 0,
+    used: 1,
+    bindingId: 'b-1',
+    workflow: 'review',
+  };
+  const recorded = runStopRecordLines(ID, { limit: { ...limit, receiptId: 'r-1' } }).join('\n');
+  expect(recorded).toContain('archon trigger inspect r-1');
+  expect(recorded).toContain('archon trigger retry --receipt r-1 --binding b-1 --grant');
+  // An older stop names no receipt to retry: the by-hand route instead.
+  const older = runStopRecordLines(ID, { limit }).join('\n');
+  expect(older).toContain('or a start of review by hand');
+  expect(older).not.toContain('--grant');
+});
+
 describe('a start its source rejected, listed on its item', () => {
   const linesFor = (
     route?: Extract<AttentionQueueItem, { kind: 'refused_start' }>['start']['route']

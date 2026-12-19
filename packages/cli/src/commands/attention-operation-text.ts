@@ -5,6 +5,7 @@
  * of an item that takes no answer, and what a settling close started. The command itself is
  * the operator table's (`./operator-operations`).
  */
+import type { AnswerContinuation } from '@archon/core/operations/answer-continuation';
 import type {
   AttentionRefusal,
   AttentionStart,
@@ -19,6 +20,7 @@ import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import { retryLine } from '@archon/workflows/trigger-commands';
 import { attentionItemLines } from './workflow-attention-text';
 import { admittedByText } from './workflow-item-text';
+import { wakerElsewhereText } from './continuation-text';
 import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
 import type { OperationText, OperationTextStore } from './operator-operations';
 
@@ -29,6 +31,18 @@ export function settlementText(
 ): string {
   if (result.settled !== true) return starts;
   return ` That was the last open ask of its set; the set is settled.${result.nothingStarted === true ? ` ${NOTHING_STARTED}` : ''}${starts}`;
+}
+
+/** Who continues an answered run. The CLI never reports `scheduled`; a server does. */
+function answerContinuationText(continuation: AnswerContinuation): string {
+  switch (continuation.kind) {
+    case 'scheduled':
+      return "This host's next wake pass continues the run.";
+    case 'not_scheduled':
+      return `This host wakes no runs; ${wakerElsewhereText(continuation.wakeWith)}. Without one, ${continuation.resumeCommand} continues it.`;
+    case 'not_continuable':
+      return `Continue it with ${continuation.resumeCommand}.`;
+  }
 }
 
 /** An item that takes no answer says what does move it. */
@@ -53,11 +67,7 @@ export const ATTENTION_OPERATION_TEXT: {
         return result.unchanged
           ? `${result.ref} already has this answer; nothing changed.`
           : `Answered ${result.ref}.${settlementText(result, await startsText(result, store, () => drainedHosts(store)))}`;
-      const after =
-        result.resumeCommand !== undefined
-          ? ` Continue it with ${result.resumeCommand}.`
-          : ' The run continues on its own while an Archon server is running.';
-      return `Answered ${result.ref} (run ${result.runId}).${after}`;
+      return `Answered ${result.ref} (run ${result.runId}). ${answerContinuationText(result.continuation)}`;
     },
     refusal: refusalText,
   },

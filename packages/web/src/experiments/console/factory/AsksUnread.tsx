@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { ReadFailure } from './ReadFailure';
+import { ReadFailure } from '../components/ReadFailure';
 
 /**
  * The one place a page says what waits could not be read (rule 6, #258): while the attention list

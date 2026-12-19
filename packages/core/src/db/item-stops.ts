@@ -16,12 +16,12 @@ import {
   ITEM_STOPPED_METADATA_KEY,
   readableStoppedRefusalSchema,
   readItemStopped,
+  stoppedLimitSchema,
   RUN_STOP_REASON_METADATA_KEY,
   triggerFileReportSchema,
   type ItemStopped,
   type StoppedLimit,
   type StoppedRefusal,
-  type StoredStoppedRefusal,
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { isRecord } from '@archon/paths/record';
@@ -455,9 +455,10 @@ export async function recordRunRefusedStart(
 }
 
 /**
- * Inside the write that accepts a retry (`archon trigger retry`), take the refusal of the
- * binding it retries off the causing run's stop: the retry either starts the start or is
- * refused again, which records its own refusal there. The refused receipt keeps its row.
+ * Inside the write that accepts a retry (`archon trigger retry`, `--grant` included), take the
+ * refusal of the binding it retries, at its limit or before launch, off the causing run's stop:
+ * the retry either starts the start or is refused again, which records its own refusal there.
+ * The refused receipt keeps its row.
  */
 export async function dropRetriedRefusal(
   query: Query,
@@ -484,11 +485,11 @@ export async function dropRestartRefusals(query: Query, runId: string): Promise<
   await dropRefusals(query, runId, entry => entry.bindingId === RESTART_BINDING_ID);
 }
 
-/** Take the refused starts `drops` matches off the stop of `runId`. */
+/** Take the refused starts `drops` matches off the stop of `runId`, its limit included. */
 async function dropRefusals(
   query: Query,
   runId: string,
-  drops: (entry: StoredStoppedRefusal) => boolean
+  drops: (entry: Pick<StoppedLimit, 'receiptId' | 'bindingId'>) => boolean
 ): Promise<void> {
   await changeRefusalStop(query, runId, stored => {
     // A run that recorded no stop shows no refusal; writing one would make it stop its item.
@@ -500,9 +501,16 @@ async function dropRefusals(
       const read = readableStoppedRefusalSchema.safeParse(entry);
       return !read.success || !drops(read.data);
     });
-    if (kept.length === refused.length) return undefined;
+    // The limit the same receipt and binding recorded goes with them.
+    const limit = stoppedLimitSchema.safeParse(stored.limit);
+    const dropsLimit = limit.success && drops(limit.data);
+    if (kept.length === refused.length && !dropsLimit) return undefined;
     const { refused: _dropped, ...rest } = stored;
     const patch: StopPatch = kept.length > 0 ? { refused: kept } : {};
+    if (dropsLimit) {
+      const { limit: _droppedLimit, ...withoutLimit } = rest;
+      return { ...withoutLimit, ...patch };
+    }
     return { ...rest, ...patch };
   });
 }

@@ -148,7 +148,7 @@ export const mockFindConversationByPlatformId = mock(
     }
 );
 export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(
-  async () => {}
+  async () => 'answered'
 );
 export const mockAddMessage = mock(async () => ({
   id: 'msg-1',

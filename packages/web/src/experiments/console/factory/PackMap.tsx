@@ -23,7 +23,7 @@ import type { AskRead } from './lib/item-asks';
 import { stageLive, type MapLive, type Unread } from './lib/map-live';
 import { CuratedMap } from './map/CuratedMap';
 import { useMapStructure, usePackGraph } from './map-structure';
-import { ReadFailure } from './ReadFailure';
+import { ReadFailure } from '../components/ReadFailure';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { DocumentProblems } from './DocumentProblems';
 

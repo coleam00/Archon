@@ -67,6 +67,7 @@ function deps(storeKind: 'sqlite' | 'postgresql' = 'sqlite'): HomeBackupDeps & P
       engineVersion: '9.9.9',
       storeKind: async () => storeKind,
       now: () => new Date(Date.UTC(2026, 11, 11) + 1000 * tick++),
+      freeBytes: async () => Number.MAX_SAFE_INTEGER,
     },
   };
 }

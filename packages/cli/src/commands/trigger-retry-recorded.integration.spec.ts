@@ -6,10 +6,11 @@
  * it hands off run in this process.
  */
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
+import { shellWord } from '@archon/workflows/shell-word';
 import { route } from '../test-support/cli-route';
 import { queuedStarts } from '../test-support/in-process-executor';
 import {
@@ -181,6 +182,47 @@ describe('a fire refused before launch, retried', () => {
       plan: 'p4',
       issue: 'i4',
     });
+  });
+
+  // The retry carries the file its refused start was fired from, so a retry refused again
+  // names that file and its fix, as the first refusal did.
+  test('from a file that is not registered is refused again naming the file and its fix', async () => {
+    const fixture = await makeFixture(track, 'fired-retry-source');
+    const config = fixture.fireConfig('one', 'missing-stage', 'r');
+    await fixture.attempt(route.trigger, [
+      ...['trigger', 'fire', '--binding', config, '--item', 'issue-1'],
+    ]);
+    const receipts = () =>
+      fixture.rows<{ id: string; retries: string | null; refusal: string | null }>(
+        `SELECT r.id, r.retries_receipt_id AS retries, b.refusal
+           FROM remote_agent_start_receipts r
+           JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id ORDER BY r.rowid`
+      );
+    const [fired] = receipts();
+    const file = realpathSync(config);
+    const report = {
+      file,
+      reason: expect.stringContaining('missing-stage'),
+      fix: `fix ${file}, then fire it again: archon trigger fire --binding ${shellWord(file)}`,
+    };
+    expect(JSON.parse(fired?.refusal ?? '{}').binding).toMatchObject(report);
+
+    const again = await fixture.attempt(route.retry, [
+      ...['trigger', 'retry', '--receipt', fired?.id ?? ''],
+    ]);
+    expect(again.exitCode, again.stderr).toBe(2);
+    const second = receipts()[1];
+    expect(second?.retries).toBe(fired?.id ?? '');
+    expect(JSON.parse(second?.refusal ?? '{}').binding).toMatchObject(report);
+    // The operator reads it where they read every refusal.
+    const attention = JSON.parse(
+      await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
+    ) as { items: { kind: string; start?: { receiptId: string; binding?: unknown } }[] };
+    expect(
+      attention.items.find(
+        item => item.kind === 'refused_start' && item.start?.receiptId === second?.id
+      )?.start
+    ).toMatchObject({ binding: report });
   });
 });
 

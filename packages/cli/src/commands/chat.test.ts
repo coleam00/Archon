@@ -23,7 +23,7 @@ mock.module('@archon/paths', () => ({
 }));
 
 // Mock handleMessage from @archon/core
-const mockHandleMessage = mock<typeof handleMessage>(() => Promise.resolve());
+const mockHandleMessage = mock<typeof handleMessage>(() => Promise.resolve('answered' as const));
 
 mock.module('@archon/core', () => ({
   handleMessage: mockHandleMessage,
@@ -58,7 +58,7 @@ const started: RunStarted = {
 describe('chatCommand', () => {
   beforeEach(() => {
     mockHandleMessage.mockReset();
-    mockHandleMessage.mockResolvedValue(undefined);
+    mockHandleMessage.mockResolvedValue('answered');
     mockFollowStartedRun.mockReset();
     mockFollowStartedRun.mockResolvedValue(0);
   });
@@ -86,6 +86,7 @@ describe('chatCommand', () => {
     );
     mockHandleMessage.mockImplementationOnce(async (_adapter, _id, _message, context) => {
       context.onRunStarted?.(started);
+      return 'answered';
     });
     let returned: number | undefined;
     const chat = chatCommand('run the workflow', host, unusedOperatorDeps, '/repo').then(code => {
@@ -105,6 +106,7 @@ describe('chatCommand', () => {
     try {
       mockHandleMessage.mockImplementationOnce(async (_adapter, _id, _message, context) => {
         context.onRunStarted?.({ ...started, status: 'queued' });
+        return 'answered';
       });
       mockFollowStartedRun.mockImplementationOnce(async (_host, _start, _cwd, onAdmitted) => {
         // A queued start is announced when the follow sees it admitted.
@@ -123,11 +125,20 @@ describe('chatCommand', () => {
     }
   });
 
-  test('should propagate errors thrown by handleMessage', async () => {
-    mockHandleMessage.mockRejectedValueOnce(new Error('Orchestrator unavailable'));
+  test('exits 1 when the message failed', async () => {
+    mockHandleMessage.mockResolvedValueOnce('failed');
 
-    await expect(chatCommand('will fail', host, unusedOperatorDeps, '/repo')).rejects.toThrow(
-      'Orchestrator unavailable'
-    );
+    expect(await chatCommand('will fail', host, unusedOperatorDeps, '/repo')).toBe(1);
+    expect(mockFollowStartedRun).not.toHaveBeenCalled();
+  });
+
+  test('still follows a run a failed message started, and exits 1 though the run succeeded', async () => {
+    mockHandleMessage.mockImplementationOnce(async (_adapter, _id, _message, context) => {
+      context.onRunStarted?.(started);
+      return 'failed';
+    });
+
+    expect(await chatCommand('run then fail', host, unusedOperatorDeps, '/repo')).toBe(1);
+    expect(mockFollowStartedRun).toHaveBeenCalledTimes(1);
   });
 });
