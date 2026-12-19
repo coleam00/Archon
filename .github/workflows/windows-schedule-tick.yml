@@ -7,16 +7,19 @@
 # the terminal each time, and fails unless the scheduled tick's run succeeds. Its summary
 # names the first hop that broke.
 #
-# It runs on dispatch, on pull requests that touch a file the tick runs through (the
-# `paths:` list below), and daily on dev. A pull request's Windows suite waits for the push,
-# so this job is the only place a change to the tick is run on Windows before it lands. The
-# list is kept by hand; the daily run catches a change to a file it misses within a day.
+# It runs on dispatch and on pull requests that touch a file the tick runs through (the
+# `paths:` list below). A pull request's Windows suite waits for the push, so this job is the
+# only place a change to the tick is run on Windows before it lands. test.yml also calls it
+# wherever it runs the scheduled-only checks (`run-scheduled-tests`): daily on dev, on a push
+# to main, on a pull request whose change runs every job, and on a dispatch with
+# `scheduled-tests`. The `paths:` list is kept by hand; that daily run is its backstop, and a
+# failure there reaches the scheduled failure issue through test.yml's
+# `report-scheduled-failure`.
 name: Windows schedule tick
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '43 4 * * *'
+  workflow_call:
   pull_request:
     branches: [main, dev]
     paths:
@@ -41,8 +44,11 @@ on:
 env:
   BUN_VERSION: '1.4.5'
 
+# Called from test.yml, `github.workflow` and `github.ref` are the caller's, so the caller's own
+# group would match and GitHub would cancel the call as a deadlock; the prefix keeps them apart.
+# A pull request's newer push still replaces its older run; any other run gets its own group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: windows-schedule-tick-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
