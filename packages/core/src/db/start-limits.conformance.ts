@@ -20,6 +20,7 @@ import { listAttentionQueue } from '@archon/workflows/attention-queue';
 import { attentionQueueSource } from '../operations/attention-queue';
 import { ask, deleteByAge, type Harness } from './item-asks.conformance';
 import { checks, HEAD } from './item-waits.conformance';
+import { dropRetriedRefusal } from './item-stops';
 import { listStoredRefusedStarts } from './refused-starts';
 import {
   CONFORMANCE_CODEBASE_ID,
@@ -253,6 +254,51 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
           receiptId: refused.receiptId,
         },
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a granted retry takes its limit off the stop; one refused again records its own', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const { start, admitted } = starts(harness);
+      const limit = { name: 'check', starts: 1 };
+      const ended = await admitted('gs', { limit });
+      // The retry carries its refusal's source actor, as `archon trigger retry` writes it.
+      const cause = { source: RUN_ENDED_SOURCE_ACTOR, id: ended };
+      const refused = await start('gs', { limit }, cause);
+      expect(refused.result?.status).toBe('refused');
+      const run = await store.getWorkflowRun(ended);
+      const stopped = async () =>
+        readItemStopped((await store.getWorkflowRun(ended))?.metadata ?? {});
+      const grant: StartGrant = {
+        itemId: run?.item_id ?? '',
+        limitName: 'check',
+        act: { via: 'cli', by: { declared: 'maintainer' }, byProof: 'declared', fromRun: null },
+      };
+
+      // A live run of the workflow holds the grant back: the retry is refused again, and the
+      // stop names that refusal, never none.
+      const live = await store.createWorkflowRun({
+        workflow_name: 'w',
+        user_message: '',
+        codebase_id: CONFORMANCE_CODEBASE_ID,
+        item_key: 'gs',
+      });
+      const held = await start('gs', { limit }, cause, { refused: refused.receiptId, grant });
+      expect(held.result?.status).toBe('refused');
+      expect((await stopped())?.limit?.receiptId).toBe(held.receiptId);
+      await store.cancelWorkflowRun(live.id);
+      // A retry of another binding of that receipt is not its retry.
+      const query = harness.db.query.bind(harness.db);
+      await dropRetriedRefusal(query, { receiptId: held.receiptId, bindingId: 'other' });
+      expect((await stopped())?.limit?.receiptId).toBe(held.receiptId);
+
+      const granted = await start('gs', { limit }, cause, { refused: held.receiptId, grant });
+      expect(granted.result?.status).toBe('admitted');
+      expect(await stopped()).toEqual({ summary: null });
     } finally {
       await harness.close();
     }
