@@ -164,6 +164,50 @@ test('plugin metadata may state how the forge is displayed, with a base64 icon',
     ).toBe(false);
 });
 
+const aliasMetadata = {
+  protocol: 1,
+  name: 'test',
+  version: '1',
+  forge: 'test',
+  hosts: ['forge.example'],
+  capabilities: [],
+};
+
+test.each(['ssh.forge.example', 'SSH.Forge.Example', 'ssh.forge.example:443', '[::1]:22'])(
+  'plugin metadata accepts the plain host[:port] remote alias key %s',
+  key => {
+    expect(
+      pluginMetadataSchema.safeParse({
+        ...aliasMetadata,
+        remoteAliases: { [key]: 'forge.example' },
+      }).success
+    ).toBe(true);
+  }
+);
+
+test.each([
+  'ssh://alternate.test',
+  'https://alternate.test:443',
+  'git@alternate.test',
+  'alternate.test/team/repo',
+  'alternate.test\\team/repo',
+  'alternate.test:',
+  'alternate.test:ssh',
+  'alternate.test:443:8443',
+  'alternate.test:0443',
+  'alternate.test:65536',
+  '[::1',
+  '[not:ipv6]',
+  ' alternate.test',
+])('plugin metadata refuses the remote alias key %s, which is not a plain host[:port]', key => {
+  expect(
+    pluginMetadataSchema.safeParse({
+      ...aliasMetadata,
+      remoteAliases: { [key]: 'forge.example' },
+    }).success
+  ).toBe(false);
+});
+
 test('plugin metadata refuses a name outside the plugin name rule', () => {
   const metadata = { protocol: 1, version: '1', forge: 'test', hosts: [], capabilities: [] };
   expect(pluginMetadataSchema.safeParse({ ...metadata, name: 'test-1' }).success).toBe(true);
