@@ -15,8 +15,8 @@
  *   H3  the task's action, read from its XML     adds conhost --headless
  *   H4  schtasks /Run                            adds Task Scheduler and its principal
  *
- * The verdict is H4. When Task Scheduler never starts the task (no interactive session for
- * an InteractiveToken principal), the verdict falls back to H3 and the summary says so.
+ * The verdict is H4: Task Scheduler starting the task is part of what this proves, so when
+ * `schtasks /Run` starts no run by the deadline, the verdict is a failure on H4.
  * Writes evidence.json and summary.md into the work dir, and the summary to
  * GITHUB_STEP_SUMMARY when set.
  */
@@ -285,12 +285,13 @@ const environment = {
 const passed = (hop: HopResult | undefined) => hop?.run?.status === 'completed';
 const byId = (id: string) => results.find(r => r.id === id);
 const h4 = byId('H4');
-const verdictHop = h4?.run === undefined ? byId('H3') : h4;
 const verdict = !passed(byId('H0'))
   ? 'harness broken: H0, trigger fire from the step, did not succeed'
-  : passed(verdictHop)
-    ? `passed on ${verdictHop?.id ?? '?'}`
-    : `failed on ${verdictHop?.id ?? '?'}`;
+  : h4?.run === undefined
+    ? 'failed on H4: schtasks /Run started no run'
+    : passed(h4)
+      ? 'passed on H4'
+      : 'failed on H4';
 
 const cell = (value: unknown) =>
   (typeof value === 'string' ? value : JSON.stringify(value))
@@ -299,7 +300,7 @@ const cell = (value: unknown) =>
 const summary = [
   '## Windows schedule tick, hop by hop (#6735)',
   '',
-  `Verdict: **${verdict}**${h4?.run === undefined ? ' (H4 started no run, so H3 is the verdict; Task Scheduler itself is unproven)' : ''}`,
+  `Verdict: **${verdict}**`,
   '',
   '| Hop | What | Command exit | Run | Run error | Checkout |',
   '|---|---|---|---|---|---|',
