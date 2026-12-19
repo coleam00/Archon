@@ -342,10 +342,15 @@ function foldPassUsage(nodeId: string, state: AgentAttemptState, total: AttemptU
 /**
  * Gates a pass's structured output: valid with its canonical text, a miss a reask may
  * correct, or a rejected turn. Validates for EVERY provider — SDK-enforced ones still bypass
- * grammar-constrained decoding on a refusal / max_tokens truncation. An uncompilable schema
- * FAILS the turn (#2453): the loader compiles every declared `output_format`, so reaching it
- * here means a definition bypassed the loader — continuing would let a declared contract
- * cross the boundary unenforced, after the turn was already paid for.
+ * grammar-constrained decoding on a refusal. A pass the provider reports stopped at its
+ * output-token limit is refused whatever its payload, and not asked again: a repaired cut-off
+ * reply can be schema-valid with its tail dropped (a shorter findings list, a bare approval),
+ * and a reask of the same prompt either hits the same limit or invites the model to drop
+ * findings to fit. A provider that reports no stop reason is not covered by that check.
+ * An uncompilable schema FAILS the turn (#2453): the loader compiles every declared
+ * `output_format`, so reaching it here means a definition bypassed the loader — continuing
+ * would let a declared contract cross the boundary unenforced, after the turn was already
+ * paid for.
  */
 function acceptStructuredOutput(
   pc: AgentPassContext,
@@ -356,6 +361,13 @@ function acceptStructuredOutput(
   | RejectedTurn {
   const log = { ...turnLog(pc), workflowRunId: pc.ctx.workflowRun.id };
   const payload = state.structuredOutput;
+  if (state.stopReason === 'max_tokens') {
+    getLog().warn({ ...log, hadPayload: payload !== undefined }, 'dag.structured_output_cut_off');
+    return rejectedTurn(
+      'schema_unmet',
+      `${turnSubject(pc)}: the provider stopped the reply at its output-token limit (stop reason max_tokens), so the reply is incomplete and its structured output was not accepted. Raise the model's output-token limit or narrow the task so the answer fits.`
+    );
+  }
   if (payload === undefined) {
     // No structured output at all (prose / refusal / parse miss / timeout).
     getLog().warn(log, 'dag.structured_output_missing');

@@ -3,7 +3,9 @@ import {
   StartHeldError,
   ResumeCheckoutHeldError,
   WorkflowItemHeldError,
+  WorkflowNotResumableError,
 } from '@archon/workflows/store';
+import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
 import { wakeAdmission } from '../../workflows/continuation-resume';
 import { resumeRefusalOf } from './resume-refusal';
 
@@ -25,6 +27,7 @@ test('a hold refuses a resume until it is withdrawn, and a wake pass tries again
     setBy: 'operator',
     setAt: '2026-12-08T09:00:00.000Z',
     reason: null,
+    setId: 'set-1',
   };
   const refusal = resumeRefusalOf(new StartHeldError([hold]));
   expect(refusal).toEqual({
@@ -34,5 +37,17 @@ test('a hold refuses a resume until it is withdrawn, and a wake pass tries again
   });
   if (refusal === undefined) throw new Error('Expected a refusal');
   expect(refusal.message).toContain('set by operator');
+  // A bare `archon hold withdraw` is refused: the command names the hold's scope.
+  expect(refusal.message).toContain('`archon hold withdraw --install`');
   expect(wakeAdmission({ kind: 'refused', refusal })).toEqual({ kind: 'not-accepted' });
+});
+
+test('a held endpoint is not proof the run continues; only a claim lost to a running row is', () => {
+  // The holder may be an owner that paused the run and has not exited yet (#7638).
+  const collision = resumeRefusalOf(new RunLiveOwnerAlreadyOwnedError('run-1', '/run.sock'));
+  expect(collision?.kind).toBe('live_owner');
+  expect(collision?.message).toContain('Run run-1 was not continued');
+  expect(resumeRefusalOf(new WorkflowNotResumableError('run-1', 'running'))?.kind).toBe(
+    'already_continuing'
+  );
 });

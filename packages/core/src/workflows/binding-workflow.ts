@@ -5,7 +5,10 @@
  */
 import { basename, dirname, join, resolve } from 'node:path';
 import type { JsonValue } from '@archon/workflows/output-ref';
+import { resolveRunStartValues } from '@archon/workflows/pack-settings';
 import { resolveWorkflowName } from '@archon/workflows/router';
+import { unsuppliedItemInputs } from '@archon/workflows/run-result';
+import { itemlessStartRefusal } from '@archon/workflows/start-refusal';
 import { resolveInvocationInputs } from '@archon/workflows/utils/workflow-requirements';
 import { WorkflowInputContractError } from '@archon/workflows/workflow-inputs';
 import {
@@ -50,7 +53,7 @@ export function selectStartedWorkflow(
       (failedToLoad ? `; ${failedToLoad}` : '') +
       (checkout === undefined
         ? ''
-        : `; launch.discoveryCwd takes the checkout root, did you mean ${checkout}?`),
+        : `; a workflow source is a checkout root, did you mean ${checkout}?`),
   };
 }
 
@@ -92,6 +95,33 @@ export class BindingMissingInputsError extends Error {
       `Workflow '${workflowName}' requires input${missing.length === 1 ? '' : 's'} ${quotedList(missing)}.`
     );
   }
+}
+
+/**
+ * A start with no item of a workflow that runs on one; its text is the engine's own
+ * (`itemlessStartRefusal`), naming `--item <key>`.
+ */
+export class BindingNeedsItemError extends Error {
+  override name = 'BindingNeedsItemError';
+}
+
+/**
+ * A top-level start with no item, of a workflow that runs on one, is refused in preparation,
+ * before admission, so no run is created and none reads as cancelled. A `workflow:` child
+ * skips preparation; its claim decides it. Pack settings are read only when an item input is
+ * still unsupplied, so a missing `required` setting keeps failing where the run starts.
+ */
+export async function assertItemNotNeeded(
+  cwd: string,
+  workflow: ResolvedWorkflow,
+  supplied: Record<string, JsonValue> | undefined
+): Promise<void> {
+  const startInputs =
+    unsuppliedItemInputs(workflow, supplied).size === 0
+      ? supplied
+      : (await resolveRunStartValues(cwd, workflow, supplied)).inputs;
+  const refused = itemlessStartRefusal(workflow, { child: false, hasItem: false }, startInputs);
+  if (refused) throw new BindingNeedsItemError(refused.text);
 }
 
 /**

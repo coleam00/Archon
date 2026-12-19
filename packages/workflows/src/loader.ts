@@ -1,7 +1,6 @@
 /**
  * Workflow loader - parses and validates a workflow YAML file
  */
-import type { ProviderRegistry } from '@archon/provider-contract';
 import type { WorkflowDefinition, WorkflowLoadError, DagNode, IncludeDirective } from './schemas';
 import type { WorkflowPack } from './schemas/pack-settings';
 import { sandboxSettingsSchema } from './schemas/dag-node';
@@ -127,18 +126,15 @@ function nodeGraphError(
 }
 
 /**
- * Parse and validate a workflow YAML file.
+ * Parse and validate a workflow YAML file. Whether a node's provider is installed is not a
+ * load concern: `archon validate` warns about it and a run start refuses it.
  *
- * @param _providers unused: whether a provider is installed is decided when the workflow is
- *   validated and when a run starts, never at load. Removing the parameter from every
- *   caller is a separate change.
  * @param pack the pack the file was loaded from, set by discovery for a packaged workflow.
  *   Its settings count as declared inputs for the checks that need every input name.
  */
 export function parseWorkflow(
   content: string,
   filename: string,
-  _providers: ProviderRegistry,
   configuredEnvNames?: ReadonlySet<string>,
   pack?: PackParseContext
 ): ParseResult {
@@ -177,7 +173,8 @@ function parseWorkflowDocument(
   if (typeof header === 'string') return reject(header);
 
   // The HTTP routes address a workflow by this rule, so a name they would refuse does not
-  // load. The error carries the name so `workflow run <name>` finds it instead of "not found".
+  // load. The error carries the name so `workflow run --workflow <name>` finds it instead of
+  // "not found".
   // An installed pack's workflow is addressed as `owner/pack:<manifest key>`, which the
   // manifest schema keeps valid; its `name:` only names it inside the pack.
   if (pack?.pack.source !== 'installed' && !isValidWorkflowName(header.name)) {

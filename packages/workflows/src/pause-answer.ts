@@ -3,9 +3,11 @@
  * for an attention wait (run detail, notices, the attention list, the chat
  * prompt, the item tracker, chat plugins). Every pause is answered by its ref,
  * `<runId>:<occurrence>` of the run that holds it (a sub-run's or fan-out child's own id),
- * with exactly the choices the pause accepts. A surface adds headings and markup; it never
- * builds an answer command or a choice list itself.
+ * with exactly the choices the pause accepts, and its full question and every choice are
+ * listed by `workflow attention <runId>` of that run. A surface adds headings and markup; it
+ * never builds an answer command, a choice list or that pointer itself.
  */
+import { oneLine } from './one-line';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
 import type { RunAttentionQueueItem } from './attention-queue';
 import { describeAttentionRecommendation, type RunAttention } from './schemas/run-attention';
@@ -22,10 +24,10 @@ export type AnswerablePause = Pick<
 
 /** The pause a paused run's queue item holds, for a surface that reads the queue. */
 export function queueItemPause(
-  item: Extract<RunAttentionQueueItem, { kind: 'attention' }>
+  item: Extract<RunAttentionQueueItem, { kind: 'ask' }>
 ): AnswerablePause {
   return {
-    kind: item.kind,
+    kind: 'attention',
     runId: item.run.id,
     occurrence: item.run.occurrence,
     ref: item.ref,
@@ -45,7 +47,6 @@ export interface PauseAnswerChoice {
 }
 
 /** Text on one line, so one choice stays one line. */
-const oneLine = (text: string): string => text.split(/\s+/u).join(' ').trim();
 
 const optionName = (option: { id: string; label?: string }): string =>
   option.label === undefined ? option.id : `${option.label} (${option.id})`;
@@ -107,6 +108,26 @@ export function pauseAnswerCommands(
     ...choice,
     command: spellWorkflowCommand(surface, choice.command),
   }));
+}
+
+/**
+ * How to answer a pause from one surface: the answer command by its ref, the command that
+ * lists the full question and every choice, and each choice with its whole command. A
+ * surface that cannot show every choice shows `command` and `see` and summarises the rest.
+ */
+export interface PauseAnswer {
+  command: string;
+  see: string;
+  choices: PauseAnswerChoice[];
+}
+
+/** How to answer `pause`, every command spelled for `surface`. */
+export function pauseAnswer(surface: WorkflowCommandSurface, pause: AnswerablePause): PauseAnswer {
+  return {
+    command: spellWorkflowCommand(surface, `answer --ref ${pause.ref}`),
+    see: spellWorkflowCommand(surface, `attention ${pause.runId}`),
+    choices: pauseAnswerCommands(surface, pause),
+  };
 }
 
 /**

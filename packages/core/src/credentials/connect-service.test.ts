@@ -10,15 +10,22 @@ process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
 registerBuiltinProviders();
 registerCommunityProviders();
 
-// Mirror the store test harness: mock the DB connection so saveUserProviderKey
+// Mirror the store test harness: mock the DB connection so saveCredential
 // runs for real (encrypting the key) against an inspectable query mock.
 const mockQuery = createMockQuery();
 mock.module('../db/connection', () => ({
   pool: { query: mockQuery },
   getDialect: () => mockPostgresDialect,
+  getDatabase: () => {
+    throw new Error('getDatabase is not used by a credential save');
+  },
 }));
 
-import { persistProviderApiKey, persistProviderOAuth } from './connect-service';
+import {
+  InvalidProviderKeyError,
+  persistProviderApiKey,
+  persistProviderOAuth,
+} from './connect-service';
 
 describe('persistProviderApiKey', () => {
   beforeEach(() => {
@@ -26,47 +33,48 @@ describe('persistProviderApiKey', () => {
   });
 
   test('rejects a blank API key before any DB write', async () => {
-    await expect(persistProviderApiKey('user-1', 'claude', '   ')).rejects.toThrow(
+    await expect(persistProviderApiKey('claude', 'work', '   ')).rejects.toThrow(
       /API key must not be empty/
     );
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
   test('rejects an unknown provider with an actionable message (no DB write)', async () => {
-    await expect(persistProviderApiKey('user-1', 'bogus', 'sk-x')).rejects.toThrow(
+    await expect(persistProviderApiKey('bogus', 'work', 'sk-x')).rejects.toThrow(
       /Unknown provider 'bogus'\. Known: /
     );
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
-  test('stores a trimmed, encrypted key and returns secret-free metadata', async () => {
-    const result = await persistProviderApiKey(
-      'user-1',
-      'openrouter',
-      '  sk-or-plaintext  ',
-      'Personal'
-    );
-    expect(result).toEqual({ provider: 'openrouter', kind: 'api_key', label: 'Personal' });
+  test('rejects a name the CLI could not quote back (no DB write)', async () => {
+    for (const name of ['', 'Work', 'my key', '-work', 'a'.repeat(65)]) {
+      await expect(persistProviderApiKey('openrouter', name, 'sk-x')).rejects.toBeInstanceOf(
+        InvalidProviderKeyError
+      );
+    }
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test('stores a trimmed, encrypted key under its name and returns secret-free metadata', async () => {
+    const result = await persistProviderApiKey('openrouter', 'personal', '  sk-or-plaintext  ');
+    expect(result).toEqual({ vendor: 'openrouter', name: 'personal', kind: 'api_key' });
     expect(mockQuery).toHaveBeenCalledTimes(1);
-    // params: [userId, provider, kind, api_key_encrypted, oauth_creds_encrypted, label]
+    // params: [vendor, name, kind, api_key_encrypted, oauth_creds_encrypted]
     const params = mockQuery.mock.calls[0]?.[1] as unknown[];
-    expect(params[0]).toBe('user-1');
-    expect(params[1]).toBe('openrouter');
+    expect(params[0]).toBe('openrouter');
+    expect(params[1]).toBe('personal');
     expect(params[2]).toBe('api_key');
     expect(typeof params[3]).toBe('string');
     expect(params[3]).not.toBe('sk-or-plaintext'); // ciphertext, not plaintext
     expect(params[3]).not.toBe('  sk-or-plaintext  ');
     expect(params[4]).toBeNull(); // no oauth blob
-    expect(params[5]).toBe('Personal');
   });
 
-  test('normalizes a blank label to null and a legacy id to its vendor id', async () => {
-    const result = await persistProviderApiKey('user-1', 'claude', 'sk-ant', '   ');
-    expect(result.label).toBeNull();
-    expect(result.provider).toBe('anthropic'); // legacy 'claude' stored vendor-keyed (#1955)
+  test('stores a legacy id under its vendor id', async () => {
+    const result = await persistProviderApiKey('claude', 'work', 'sk-ant');
+    expect(result.vendor).toBe('anthropic'); // legacy 'claude' stored vendor-keyed (#1955)
     const params = mockQuery.mock.calls[0]?.[1] as unknown[];
-    expect(params[1]).toBe('anthropic');
-    expect(params[5]).toBeNull();
+    expect(params[0]).toBe('anthropic');
   });
 });
 
@@ -76,22 +84,31 @@ describe('persistProviderOAuth', () => {
   });
 
   test('rejects a non-subscription provider (no DB write)', async () => {
-    await expect(persistProviderOAuth('user-1', 'openrouter', { access: 'x' })).rejects.toThrow(
+    await expect(persistProviderOAuth('openrouter', 'work', { access: 'x' })).rejects.toThrow(
       /does not support subscription login/
     );
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
+  test('rejects an invalid name (no DB write)', async () => {
+    await expect(persistProviderOAuth('claude', 'Work Account', { access: 'x' })).rejects.toThrow(
+      /Credential name 'Work Account' is not valid/
+    );
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
   test('stores an encrypted oauth blob for a subscription provider (vendor-keyed)', async () => {
-    const result = await persistProviderOAuth('user-1', 'claude', {
+    const result = await persistProviderOAuth('claude', 'work', {
       access: 'a',
       refresh: 'r',
       expires: 123,
     });
-    expect(result).toEqual({ provider: 'anthropic', kind: 'oauth' });
+    expect(result).toEqual({ vendor: 'anthropic', name: 'work', kind: 'oauth' });
     expect(mockQuery).toHaveBeenCalledTimes(1);
-    // params: [userId, provider, kind, api_key_encrypted, oauth_creds_encrypted, label]
+    // params: [vendor, name, kind, api_key_encrypted, oauth_creds_encrypted]
     const params = mockQuery.mock.calls[0]?.[1] as unknown[];
+    expect(params[0]).toBe('anthropic');
+    expect(params[1]).toBe('work');
     expect(params[2]).toBe('oauth');
     expect(params[3]).toBeNull(); // no api key
     expect(typeof params[4]).toBe('string'); // encrypted oauth blob

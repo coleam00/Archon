@@ -13,7 +13,7 @@ description: |
   `$node.output`. This is the by-reference-vs-by-value experiment (#2123, #1848) run
   as a workflow: if in-and-out alone is sufficient here, that is evidence.
 
-  Usage: archon workflow run t1-fix-issue "<issue-number>"
+  Usage: archon workflow run --workflow t1-fix-issue --project <project> --message "<issue-number>"
 model: '@mini'
 
 nodes:

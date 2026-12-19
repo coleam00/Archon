@@ -7,3 +7,6 @@ export const REF_SCOPE =
 /** Why `--chat-project-id` does not apply to an operation on a run target. */
 export const RUN_TARGET_SCOPE =
   'a run target: it names its run, or its project, itself, and project scope on run targets comes in a later change.';
+
+/** Why `--chat-project-id` does not apply to an operation over the whole install. */
+export const INSTALL_SCOPE = 'this command: it covers every project registered in the install.';

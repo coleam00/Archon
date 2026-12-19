@@ -4,18 +4,19 @@ import type {
   AgentCredentialStatus,
   AgentCredentials,
   CredentialStatus,
-  ProviderKeyConnection,
+  StoredCredentialList,
 } from '../skills';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import {
   agentReadiness,
-  connectionLabel,
   filterCredentials,
   nativeCheckVerdict,
   splitPiCredentials,
   unconsumedConnectionNote,
+  vendorCredentials,
   type AgentReadinessState,
+  type VendorCredentials,
 } from '../lib/agent-status';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { SubscriptionLoginFlow } from './SubscriptionLoginFlow';
@@ -54,57 +55,65 @@ function ambientSource(vendor: string): string {
   return 'env';
 }
 
+/** The inline flow open on a card: add an API key or a subscription login for one vendor. */
+interface AddFlow {
+  vendor: string;
+  mode: 'key' | 'login';
+}
+
 /**
  * One agent card for the Settings → Agents panel (#1956). Renders the agent's
- * credential surface from the grouped GET /api/auth/providers matrix:
+ * credential surface from the grouped GET /api/auth/providers matrix, with the
+ * install's named credentials (GET /api/credential/list) under each vendor:
  * - static single-credential agents (Claude/Codex): all rows inline;
- * - Pi: connected/install-env rows + a searchable "Add backend…" picker over
- *   the rest, ambient chains as status-only rows at the bottom;
+ * - Pi: rows for backends with a stored credential or install env + a searchable
+ *   "Add backend…" picker over the rest, ambient chains as status-only rows at the bottom;
  * - dynamic agents: no rows; the agent resolves its credentials at runtime.
  *
- * `connectEnabled` is false when the caller has no signed-in identity (`enabled: false`
- * from GET /api/auth/providers) — cards stay visible as status display, but every
- * connect/disconnect/login affordance hides.
+ * Credentials belong to the install, keyed by vendor, so two agents of one vendor (Claude
+ * and Pi's Anthropic row) show the same list. `manage` is false unless the caller is the
+ * operator or an admin: the cards then show status only, and every add, remove and
+ * default control hides.
  */
 export function AgentCredentialCard({
   agent,
-  connections,
-  connectEnabled,
+  stored,
+  manage,
   piModelCounts,
 }: {
   agent: AgentCredentials;
-  connections: ProviderKeyConnection[];
-  connectEnabled: boolean;
+  stored: StoredCredentialList;
+  manage: boolean;
   piModelCounts: Map<string, number>;
 }): ReactElement {
   const [message, setMessage] = useState<string | null>(null);
-  // At most one inline flow open per card: an API-key form or a login flow.
-  const [keyVendor, setKeyVendor] = useState<string | null>(null);
-  const [loginVendor, setLoginVendor] = useState<string | null>(null);
-  const [disconnecting, setDisconnecting] = useState<string | null>(null);
+  // At most one inline add flow open per card.
+  const [adding, setAdding] = useState<AddFlow | null>(null);
+  // `vendor/name` of the stored credential whose action is in flight.
+  const [busy, setBusy] = useState<string | null>(null);
   // The agent's own login check, run on request; the listing never runs it.
   const [checking, setChecking] = useState(false);
   const [verdict, setVerdict] = useState<CredentialStatus | null>(null);
 
-  // Guards only the card's own async actions (disconnect, check). KeyConnectForm
-  // carries its own ref — its lifetime is shorter than the card's (it
-  // unmounts when the inline flow closes).
+  // Guards only the card's own async actions. AddKeyForm carries its own ref — its
+  // lifetime is shorter than the card's (it unmounts when the inline flow closes).
   const cancelledRef = useCancelledRef();
 
-  const disconnect = async (vendor: string): Promise<void> => {
-    setDisconnecting(vendor);
+  /** Run one stored-credential action, then refetch the matrix and the list. */
+  const act = async (id: string, action: () => Promise<unknown>): Promise<void> => {
+    setBusy(id);
     setMessage(null);
     try {
-      await skill.deleteProviderKey(vendor);
+      await action();
       // Invalidation only touches the cache Map (no React state), so it is
       // unmount-safe — never gate it behind the cancelled guard, or a
-      // mid-flight unmount leaves stale connection state in the cache (I1).
+      // mid-flight unmount leaves stale credential state in the cache (I1).
       invalidate(K.providerConnections);
     } catch (e: unknown) {
       if (cancelledRef.current) return;
-      setMessage(e instanceof Error ? e.message : 'Disconnect failed.');
+      setMessage(e instanceof Error ? e.message : 'The change failed.');
     } finally {
-      if (!cancelledRef.current) setDisconnecting(null);
+      if (!cancelledRef.current) setBusy(null);
     }
   };
 
@@ -127,39 +136,36 @@ export function AgentCredentialCard({
 
   const readiness = agentReadiness(agent);
   const isMultiBackend = agent.catalog === 'static' && agent.credentials.length > 1;
-  const groups = isMultiBackend ? splitPiCredentials(agent) : null;
+  const groups = isMultiBackend
+    ? splitPiCredentials(agent, new Set(stored.credentials.map(c => c.vendor)))
+    : null;
   const inlineRows = groups ? groups.active : agent.credentials;
-  // The picker-selected backend (not yet connected) whose key form is open.
+  // The picker-selected backend (no stored credential yet) whose add flow is open.
   const pickedAddable =
-    groups && keyVendor !== null ? groups.addable.find(c => c.vendor === keyVendor) : undefined;
+    groups && adding !== null ? groups.addable.find(c => c.vendor === adding.vendor) : undefined;
 
   const row = (cred: AgentCredentialStatus): ReactElement => (
     <CredentialRow
       key={cred.vendor}
       cred={cred}
-      label={connectionLabel(connections, cred.vendor)}
-      connectEnabled={connectEnabled}
-      keyFormOpen={keyVendor === cred.vendor}
-      loginOpen={loginVendor === cred.vendor}
-      busy={disconnecting === cred.vendor}
+      vendor={vendorCredentials(stored, cred.vendor)}
+      manage={manage}
+      adding={adding?.vendor === cred.vendor ? adding.mode : null}
+      busy={busy}
       // Model counts come from the Pi catalog — only meaningful on the
       // multi-backend (Pi) card, not for e.g. the Claude card's 'anthropic' row.
       modelCount={isMultiBackend ? piModelCounts.get(cred.vendor) : undefined}
-      onOpenKeyForm={() => {
-        setKeyVendor(cred.vendor);
-        setLoginVendor(null);
+      onAdd={mode => {
+        setAdding(mode === null ? null : { vendor: cred.vendor, mode });
       }}
-      onCloseKeyForm={() => {
-        setKeyVendor(null);
-      }}
-      onOpenLogin={() => {
-        setLoginVendor(cred.vendor);
-        setKeyVendor(null);
-      }}
-      onCloseLogin={() => {
-        setLoginVendor(null);
-      }}
-      onDisconnect={() => void disconnect(cred.vendor)}
+      onUse={name =>
+        void act(`${cred.vendor}/${name ?? ''}`, () =>
+          skill.setInstallCredentialDefault(cred.vendor, name)
+        )
+      }
+      onRemove={name =>
+        void act(`${cred.vendor}/${name}`, () => skill.deleteProviderKey(cred.vendor, name))
+      }
     />
   );
 
@@ -171,13 +177,12 @@ export function AgentCredentialCard({
         <p className="text-console-12 text-text-tertiary">No backends connected yet.</p>
       ) : null}
 
-      {groups && connectEnabled ? (
+      {groups && manage ? (
         <BackendPicker
           addable={groups.addable}
           modelCounts={piModelCounts}
           onPick={vendor => {
-            setKeyVendor(vendor);
-            setLoginVendor(null);
+            setAdding({ vendor, mode: 'key' });
           }}
         />
       ) : null}
@@ -257,40 +262,69 @@ export function AgentCredentialCard({
 }
 
 /**
- * One credential row: display name + muted vendor id, connection/env status,
- * and (when `connectEnabled`) the connect-key / subscription-login /
- * disconnect affordances. The inline key form and login flow render below the
- * row so the row itself stays scannable.
+ * One vendor row: display name + muted vendor id and what the install spends for it, the
+ * add-key / login affordances, then the vendor's stored credentials by name and the
+ * inline add flow.
  */
 interface CredentialRowProps {
   cred: AgentCredentialStatus;
-  label: string | null;
-  connectEnabled: boolean;
-  keyFormOpen: boolean;
-  loginOpen: boolean;
-  busy: boolean;
+  vendor: VendorCredentials;
+  manage: boolean;
+  /** The add flow open on this row, or null. */
+  adding: AddFlow['mode'] | null;
+  /** `vendor/name` of the stored credential whose action is in flight. */
+  busy: string | null;
   modelCount: number | undefined;
-  onOpenKeyForm: () => void;
-  onCloseKeyForm: () => void;
-  onOpenLogin: () => void;
-  onCloseLogin: () => void;
-  onDisconnect: () => void;
+  onAdd: (mode: AddFlow['mode'] | null) => void;
+  /** Set the install default to `name`, or clear it with null. */
+  onUse: (name: string | null) => void;
+  onRemove: (name: string) => void;
 }
 
 function CredentialRow(props: CredentialRowProps): ReactElement {
-  const { cred, label, modelCount, keyFormOpen, loginOpen, onCloseKeyForm, onCloseLogin } = props;
+  const { cred, vendor, manage, adding, onAdd } = props;
+  // Deliberate gating asymmetry: adding a key derives from the declared `kinds`, but login
+  // uses `subscriptionAvailable` — the server-evaluated runtime gate (it can disable a
+  // declared 'subscription' kind, as it did for Codex until #1924).
+  const canAddKey = manage && cred.kinds.includes('api_key');
+  const canLogin = manage && cred.subscriptionAvailable;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-border bg-surface-inset px-3 py-2 text-console-12">
-        <CredentialIdentity cred={cred} label={label} modelCount={modelCount} />
-        <CredentialActions {...props} />
+        <CredentialIdentity cred={cred} vendor={vendor} modelCount={props.modelCount} />
+        <span className="flex shrink-0 items-center gap-2">
+          {canLogin ? (
+            <button
+              type="button"
+              onClick={() => {
+                onAdd(adding === 'login' ? null : 'login');
+              }}
+              className={BRAND_BUTTON}
+            >
+              {adding === 'login' ? 'Cancel' : 'Login'}
+            </button>
+          ) : null}
+          {canAddKey ? (
+            <button
+              type="button"
+              onClick={() => {
+                onAdd(adding === 'key' ? null : 'key');
+              }}
+              className={GHOST_BUTTON}
+            >
+              {adding === 'key' ? 'Cancel' : 'Add key'}
+            </button>
+          ) : null}
+        </span>
       </div>
-      {keyFormOpen ? <KeyConnectForm cred={cred} onDone={onCloseKeyForm} /> : null}
-      {loginOpen ? (
-        <SubscriptionLoginFlow
-          provider={cred.vendor}
-          displayName={cred.displayName}
-          onDone={onCloseLogin}
+      <StoredCredentials {...props} />
+      {adding !== null ? (
+        <AddCredentialForm
+          cred={cred}
+          mode={adding}
+          onDone={() => {
+            onAdd(null);
+          }}
         />
       ) : null}
     </div>
@@ -299,22 +333,23 @@ function CredentialRow(props: CredentialRowProps): ReactElement {
 
 function CredentialIdentity({
   cred,
-  label,
+  vendor,
   modelCount,
-}: Pick<CredentialRowProps, 'cred' | 'label' | 'modelCount'>): ReactElement {
+}: Pick<CredentialRowProps, 'cred' | 'vendor' | 'modelCount'>): ReactElement {
   const unconsumedNote = unconsumedConnectionNote(cred);
+  const spends = vendor.installDefault;
   return (
     <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
       <span className="font-medium text-text-primary">{cred.displayName}</span>
       <span className="font-mono text-console-10 text-text-tertiary">{cred.vendor}</span>
-      {unconsumedNote !== null ? (
+      {vendor.refusal !== null ? (
+        <span className="font-mono text-console-11 text-warning">{vendor.refusal}</span>
+      ) : unconsumedNote !== null ? (
         <span className="font-mono text-console-11 text-text-tertiary">{unconsumedNote}</span>
-      ) : cred.connected === 'api_key' ? (
+      ) : spends !== null ? (
         <span className="font-mono text-console-11 text-success">
-          API key connected{label ? ` · ${label}` : ''}
+          spends &apos;{spends.name}&apos; (install default)
         </span>
-      ) : cred.connected === 'oauth' ? (
-        <span className="font-mono text-console-11 text-success">subscription connected</span>
       ) : null}
       {cred.installEnv ? (
         <span className="rounded-full border border-border px-2 py-px font-mono text-console-10 text-text-tertiary">
@@ -330,87 +365,146 @@ function CredentialIdentity({
   );
 }
 
-function CredentialActions({
+/**
+ * A vendor's stored credentials by name, the install default marked, and the project
+ * defaults read-only (they are set with `archon credential use --project`).
+ */
+function StoredCredentials({
   cred,
-  connectEnabled,
-  keyFormOpen,
-  loginOpen,
+  vendor,
+  manage,
   busy,
-  onOpenKeyForm,
-  onCloseKeyForm,
-  onOpenLogin,
-  onDisconnect,
+  onUse,
+  onRemove,
 }: Pick<
   CredentialRowProps,
-  | 'cred'
-  | 'connectEnabled'
-  | 'keyFormOpen'
-  | 'loginOpen'
-  | 'busy'
-  | 'onOpenKeyForm'
-  | 'onCloseKeyForm'
-  | 'onOpenLogin'
-  | 'onDisconnect'
->): ReactElement {
-  // Deliberate gating asymmetry: key connect derives from the declared
-  // `kinds`, but login uses `subscriptionAvailable` — the server-evaluated
-  // runtime gate (it can disable a declared 'subscription' kind, as it did
-  // for Codex until #1924). Don't "fix" login to follow the `kinds` pattern.
-  const canConnectKey = connectEnabled && cred.kinds.includes('api_key') && cred.connected === null;
-  const canLogin = connectEnabled && cred.subscriptionAvailable && cred.connected !== 'oauth';
-  // An unconsumed connection (a Claude subscription on Pi's Anthropic row) belongs to the
-  // agent that uses it; disconnecting it here would remove that agent's credential.
-  const canDisconnect = connectEnabled && cred.connectionConsumed;
-
+  'cred' | 'vendor' | 'manage' | 'busy' | 'onUse' | 'onRemove'
+>): ReactElement | null {
+  if (vendor.credentials.length === 0 && vendor.projectDefaults.length === 0) return null;
+  const installName = vendor.installDefault?.name;
   return (
-    <span className="flex shrink-0 items-center gap-2">
-      {canLogin ? (
-        <button type="button" onClick={onOpenLogin} disabled={loginOpen} className={BRAND_BUTTON}>
-          Login
-        </button>
+    <div className="flex flex-col gap-1 pl-3 text-console-12">
+      {vendor.credentials.map(c => {
+        const isDefault = c.name === installName;
+        const pending = busy === `${cred.vendor}/${c.name}`;
+        return (
+          <div key={c.name} className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-baseline gap-2">
+              <span className="font-mono text-text-primary">{c.name}</span>
+              <span className="font-mono text-console-10 text-text-tertiary">
+                {c.kind === 'oauth' ? 'subscription' : 'API key'}
+              </span>
+              {isDefault ? (
+                <span className="rounded-full border border-border px-2 py-px font-mono text-console-10 text-success">
+                  install default
+                </span>
+              ) : null}
+            </span>
+            {manage ? (
+              <span className="flex shrink-0 items-center gap-2">
+                {isDefault ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUse(null);
+                    }}
+                    disabled={busy !== null}
+                    className={GHOST_BUTTON}
+                  >
+                    Clear default
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUse(c.name);
+                    }}
+                    disabled={busy !== null}
+                    className={GHOST_BUTTON}
+                  >
+                    Use as default
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRemove(c.name);
+                  }}
+                  disabled={busy !== null}
+                  className={GHOST_BUTTON}
+                >
+                  {pending ? 'Removing…' : 'Remove'}
+                </button>
+              </span>
+            ) : null}
+          </div>
+        );
+      })}
+      {vendor.installDefault?.missing === true && manage ? (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => {
+              onUse(null);
+            }}
+            disabled={busy !== null}
+            className={GHOST_BUTTON}
+          >
+            Clear default
+          </button>
+        </div>
       ) : null}
-      {canConnectKey ? (
-        <button
-          type="button"
-          onClick={keyFormOpen ? onCloseKeyForm : onOpenKeyForm}
-          className={GHOST_BUTTON}
-        >
-          {keyFormOpen ? 'Cancel' : 'Connect key'}
-        </button>
-      ) : null}
-      {canDisconnect ? (
-        <button type="button" onClick={onDisconnect} disabled={busy} className={GHOST_BUTTON}>
-          {busy ? 'Disconnecting…' : 'Disconnect'}
-        </button>
-      ) : null}
-    </span>
+      {vendor.projectDefaults.map(d => (
+        <p key={d.projectKey} className="font-mono text-console-11 text-text-tertiary">
+          project {d.projectName ?? d.projectKey} spends &apos;{d.name}&apos;
+          {d.missing ? ' · removed: its runs refuse' : ''}
+        </p>
+      ))}
+    </div>
   );
 }
 
-/** Inline API-key connect form for one vendor (PUT /api/auth/providers/:vendor). */
-function KeyConnectForm({
+/**
+ * Inline flow that stores a new credential for one vendor under a name: an API key
+ * (PUT /api/auth/providers/:vendor/:name), or a subscription login once the name is given.
+ * The server validates the name and reports a bad one.
+ */
+function AddCredentialForm({
   cred,
+  mode,
   onDone,
 }: {
   cred: AgentCredentialStatus;
+  mode: AddFlow['mode'];
   onDone: () => void;
 }): ReactElement {
+  const [name, setName] = useState('');
   const [apiKey, setApiKey] = useState('');
-  const [label, setLabel] = useState('');
+  const [loginName, setLoginName] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const cancelledRef = useCancelledRef();
 
-  const save = async (): Promise<void> => {
-    if (apiKey.trim() === '') return;
+  if (loginName !== null) {
+    return (
+      <SubscriptionLoginFlow
+        provider={cred.vendor}
+        name={loginName}
+        displayName={cred.displayName}
+        onDone={onDone}
+      />
+    );
+  }
+
+  const saveKey = async (): Promise<void> => {
     setSaving(true);
     setError(null);
     try {
-      await skill.setProviderKey(cred.vendor, apiKey.trim(), label.trim() || undefined);
+      await skill.setProviderKey(cred.vendor, name.trim(), apiKey.trim());
       // Invalidation only touches the cache Map (no React state), so it is
       // unmount-safe — run it BEFORE the cancelled guard, or a mid-save
-      // unmount leaves a stored key rendered as "not connected" (I1).
+      // unmount leaves a stored key unlisted (I1).
       invalidate(K.providerConnections);
       if (cancelledRef.current) return;
       onDone();
@@ -421,28 +515,33 @@ function KeyConnectForm({
     }
   };
 
+  const ready = name.trim() !== '' && (mode === 'login' || apiKey.trim() !== '');
   return (
     <div className="flex flex-col gap-2 rounded border border-border bg-surface-inset p-3">
       <div className="flex flex-col gap-2 sm:flex-row">
         <input
-          type="password"
-          value={apiKey}
-          onChange={e => {
-            setApiKey(e.target.value);
-          }}
-          placeholder={`Paste ${cred.displayName} API key`}
-          autoComplete="off"
-          className={INPUT_CLASS}
-        />
-        <input
           type="text"
-          value={label}
+          value={name}
           onChange={e => {
-            setLabel(e.target.value);
+            setName(e.target.value);
           }}
-          placeholder="Label (optional)"
+          placeholder="Name, e.g. work"
+          aria-label="Credential name"
+          autoComplete="off"
           className={`${INPUT_CLASS} sm:max-w-40`}
         />
+        {mode === 'key' ? (
+          <input
+            type="password"
+            value={apiKey}
+            onChange={e => {
+              setApiKey(e.target.value);
+            }}
+            placeholder={`Paste ${cred.displayName} API key`}
+            autoComplete="off"
+            className={INPUT_CLASS}
+          />
+        ) : null}
       </div>
       <div className="flex items-center justify-between gap-3">
         {error !== null ? (
@@ -452,11 +551,14 @@ function KeyConnectForm({
         )}
         <button
           type="button"
-          onClick={() => void save()}
-          disabled={saving || apiKey.trim() === ''}
+          onClick={() => {
+            if (mode === 'login') setLoginName(name.trim());
+            else void saveKey();
+          }}
+          disabled={saving || !ready}
           className={BRAND_BUTTON}
         >
-          {saving ? 'Saving…' : 'Connect'}
+          {mode === 'login' ? 'Start login' : saving ? 'Saving…' : 'Save key'}
         </button>
       </div>
     </div>

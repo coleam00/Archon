@@ -47,7 +47,7 @@ nodes:
 ```
 
 ```bash
-archon workflow run count-commits
+archon workflow run --workflow count-commits --project my-app
 archon metrics repo.commits --since 7d
 ```
 
@@ -72,7 +72,9 @@ nodes:
 
 Codex structured output requires every declared property to be required, so it refuses
 this schema's optional fields. On Codex, have the prompt node return its own verdict
-shape and map the verdict to records in a script node that follows it.
+shape and map the verdict to records in a script node that follows it. The example also
+names `allowed_tools`, which Codex cannot apply, so a Codex run refuses the node before
+any node starts; drop the field from a node that must run on Codex.
 
 ## The record schema
 
@@ -307,7 +309,7 @@ extends still counts.
   that fails before its judge node, leaves it unchanged. A record without `instrument_node`
   has an empty `measured_by`.
 - **Records live with their runs.** Deleting a run, for example with
-  `archon workflow cleanup`, deletes its records.
+  `archon workflow cleanup --yes`, deletes its records.
 
 ## Intervals and spend
 

@@ -360,11 +360,11 @@ export interface ListRunsOptions {
 type AttentionResponse = components['schemas']['RunsNeedingAttentionResponse'];
 type AttentionQueueItem = components['schemas']['AttentionQueueItem'];
 
-/** An ask a completed run left on its item: an attention item no run holds. */
-export type ItemAsk = Extract<AttentionQueueItem, { kind: 'attention' }> & { run?: undefined };
+/** An ask a completed run left on its item: an ask no run holds. */
+export type ItemAsk = Extract<AttentionQueueItem, { kind: 'ask' }> & { run?: undefined };
 
 export function isItemAsk(item: AttentionQueueItem): item is ItemAsk {
-  return item.kind === 'attention' && item.run === undefined;
+  return item.kind === 'ask' && item.run === undefined;
 }
 
 /**
@@ -458,12 +458,10 @@ type RunFailedItem = Extract<AttentionQueueItem, { kind: 'run_failed' }>;
  * stopped no item, a refused or lost start, an overdue wait, an unreadable queued start, or due continuations no waker resumes. No
  * answer form fits it.
  */
-type EntryItem =
-  | Exclude<AttentionQueueItem, { run: unknown } | { kind: 'attention' }>
-  | StalledItem;
+type EntryItem = Exclude<AttentionQueueItem, { run: unknown } | { kind: 'ask' }> | StalledItem;
 
 function isEntryItem(item: AttentionQueueItem): item is EntryItem {
-  return item.kind === 'stalled' || (item.kind !== 'attention' && !('run' in item));
+  return item.kind === 'stalled' || (item.kind !== 'ask' && !('run' in item));
 }
 
 interface EntryFacts {
@@ -495,8 +493,8 @@ export interface StoppedEntry extends EntryFacts {
   lines: string[];
   stoppedIn: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'>;
   /**
-   * The run failed with a known outcome, the stop whose text names `archon workflow restart`
-   * (`failedLines`); an unknown outcome is resumed or abandoned instead.
+   * The stop offers restarting its run (`restartable` on the item): it failed with a known
+   * outcome, or a restart of it was refused. Its text names `archon workflow restart` then.
    */
   restartable: boolean;
 }
@@ -566,13 +564,12 @@ export function toAttentionEntries(
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);
     if (item.kind === 'stopped') {
       const { runId, workflow } = item.stoppedIn;
-      const restartable = item.failed !== undefined && item.failed.outcomeUnknown === undefined;
       return {
         ...entry,
         kind: item.kind,
         lines: text,
         stoppedIn: { runId, workflow },
-        restartable,
+        restartable: item.restartable === true,
       };
     }
     if (item.kind === 'run_failed') {

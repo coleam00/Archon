@@ -391,6 +391,7 @@ describe('GET /api/workflows/runs', () => {
       at: NOW_DATE.toISOString(),
       via: 'api',
       by: { declared: 'maintainer' },
+      byProof: 'declared',
       fromRun: null,
     });
 

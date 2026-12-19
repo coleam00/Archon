@@ -1,6 +1,23 @@
 import * as hostPath from 'node:path';
 import type { PlatformPath } from 'node:path';
+import { shellWord } from '@archon/workflows/shell-word';
+import { z } from 'zod';
+import { operatorDeclarations } from '../operations/operator-declarations';
+import { checkoutExists } from '../services/cleanup/checkout-presence';
 import { quoteCommandArg } from '../utils/command-args';
+
+/**
+ * How an operator is told to move a project to another checkout path: the `projectMove`
+ * operation, by its name and input keys, with the CLI spelling beside it. Every refusal and
+ * warning that offers a move names it through here.
+ */
+export function moveProjectRemedy(project = '<id|name>', path = '<absolute-path>'): string {
+  const { name, cli } = operatorDeclarations.projectMove;
+  return (
+    `${name} with project ${quoteCommandArg(project)} and path ${quoteCommandArg(path)} ` +
+    `(on the CLI: \`archon ${cli.command.join(' ')} --project ${shellWord(project)} --path ${shellWord(path)}\`)`
+  );
+}
 
 export class InvalidCodebaseDefaultCwdError extends Error {
   constructor(
@@ -9,15 +26,60 @@ export class InvalidCodebaseDefaultCwdError extends Error {
   ) {
     super(
       `Project ${quoteCommandArg(project)} has a stored default_cwd that is not absolute: ${defaultCwd}. ` +
-        `Re-register it in Archon chat with /register-project ${quoteCommandArg(project)} <absolute-path>.`
+        `Repair it by moving the project to its checkout: ${moveProjectRemedy(project)}.`
     );
     this.name = 'InvalidCodebaseDefaultCwdError';
   }
 }
 
+/**
+ * What is wrong with a stored `default_cwd`, or null when it is usable. Older versions could
+ * store a relative path; a reader that must keep going past such a row (listing) reports this,
+ * and one that needs the path throws it through `assertAbsoluteDefaultCwd`.
+ */
+export function defaultCwdProblem(
+  defaultCwd: string,
+  project: string
+): InvalidCodebaseDefaultCwdError | null {
+  return hostPath.isAbsolute(defaultCwd)
+    ? null
+    : new InvalidCodebaseDefaultCwdError(project, defaultCwd);
+}
+
 export function assertAbsoluteDefaultCwd(defaultCwd: string, project: string): void {
-  if (!hostPath.isAbsolute(defaultCwd))
-    throw new InvalidCodebaseDefaultCwdError(project, defaultCwd);
+  const problem = defaultCwdProblem(defaultCwd, project);
+  if (problem) throw problem;
+}
+
+/** How an operator is told a registered project's checkout directory is gone, and how to repair it. */
+export function missingCheckoutMessage(project: string, path: string): string {
+  return `Project ${quoteCommandArg(project)} checkout is missing at ${path}. Restore that checkout, or move the project: ${moveProjectRemedy(project)}.`;
+}
+
+/** Why a stored checkout cannot be used: `kind` for a reader that acts on it, `message` for one that reads it. */
+export const storedCheckoutProblemSchema = z.object({
+  /** `relative_path`: the stored path is not absolute; `missing_checkout`: nothing is at it. */
+  kind: z.enum(['relative_path', 'missing_checkout']),
+  /** What is wrong, with the `projectMove` that repairs it. */
+  message: z.string(),
+});
+
+export type StoredCheckoutProblem = z.infer<typeof storedCheckoutProblemSchema>;
+
+/**
+ * What is wrong with a stored checkout as it stands now, or null when it can be used: a path
+ * that is not absolute (`defaultCwdProblem`), or nothing at the path (`checkoutExists`, which
+ * cleanup reads too; any other failure to read the path is thrown, not reported as missing).
+ */
+export async function storedCheckoutProblem(
+  defaultCwd: string,
+  project: string
+): Promise<StoredCheckoutProblem | null> {
+  const invalid = defaultCwdProblem(defaultCwd, project);
+  if (invalid) return { kind: 'relative_path', message: invalid.message };
+  return (await checkoutExists(defaultCwd))
+    ? null
+    : { kind: 'missing_checkout', message: missingCheckoutMessage(project, defaultCwd) };
 }
 
 type DefaultCwdPathApi = Pick<PlatformPath, 'normalize' | 'parse' | 'sep'>;

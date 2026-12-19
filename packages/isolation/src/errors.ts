@@ -1,4 +1,10 @@
-import { GitFailure, ConfiguredBaseBranchNotFoundError, type GitFailureKind } from '@archon/git';
+import {
+  GitFailure,
+  ConfiguredBaseBranchNotFoundError,
+  removalWorkReason,
+  type GitFailureKind,
+  type RemovalWork,
+} from '@archon/git';
 import type { WorktreeSetupFailureKind } from '@archon/workflows/schemas/worktree-setup';
 
 export class WorktreePostCreateError extends Error {
@@ -16,8 +22,6 @@ export class WorktreePostCreateError extends Error {
     this.name = 'WorktreePostCreateError';
   }
 }
-
-import type { IsolationBlockReason } from './types';
 
 export class MissingProjectDirectoryError extends Error {
   constructor(repoPath: string, project: string) {
@@ -45,8 +49,11 @@ export class ExistingBranchDivergedError extends Error {
 }
 
 export class WorktreeUncommittedChangesError extends Error {
-  constructor(readonly path: string) {
-    super(`Worktree at ${path} has uncommitted changes.`);
+  constructor(
+    readonly path: string,
+    readonly work: Exclude<RemovalWork, 'none'>
+  ) {
+    super(`Worktree at ${path} ${removalWorkReason(work)}.`);
     this.name = 'WorktreeUncommittedChangesError';
   }
 }
@@ -67,22 +74,6 @@ export class WorktreeLeftoverError extends Error {
       { cause }
     );
     this.name = 'WorktreeLeftoverError';
-  }
-}
-
-/**
- * Error thrown when isolation is required but cannot be provided.
- * This error signals that ALL message handling should stop - not just workflows.
- * The user has already been notified of the specific reason (worktree limit reached,
- * isolation creation failure, etc.) before this error is thrown.
- */
-export class IsolationBlockedError extends Error {
-  readonly reason: IsolationBlockReason;
-
-  constructor(message: string, reason: IsolationBlockReason) {
-    super(message);
-    this.name = 'IsolationBlockedError';
-    this.reason = reason;
   }
 }
 

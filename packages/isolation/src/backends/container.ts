@@ -38,6 +38,7 @@ import type {
   PreparedEnv,
 } from '../types';
 import { CONTAINER_LABELS } from '../types';
+import type { ContainerEnvMetadata } from '../container-metadata';
 import type { IIsolationStore } from '../store';
 import {
   dockerCli,
@@ -46,7 +47,11 @@ import {
   type DockerRunner,
   type DockerExecOptions,
 } from '../container/docker-exec';
-import { summarizeOverlayChanges, applyOverlayChanges, applyOwner } from '../container/overlay';
+import {
+  summarizeOverlayChanges,
+  applyOverlayChanges,
+  daemonWriteOwner,
+} from '../container/overlay';
 import {
   assertMountableHostMounts,
   startContainerWithOverlay,
@@ -86,38 +91,6 @@ export function currentHostIdentity(): HostIdentity | undefined {
   }
   return { uid: process.getuid(), gid: process.getgid() };
 }
-
-/**
- * Metadata persisted on the `isolation_environments` row for a container env.
- * `resourceId` is the stable handle used for container/volume names + the
- * `env-id` label; `destroy()` reads `containerId`/`volume` back off the row.
- */
-type ContainerEnvMetadata = {
-  containerId: string;
-  containerName: string;
-  volume: string;
-  image: string;
-  resourceId: string;
-  workspacePath: string;
-  /** Overlay mode that actually mounted (`fuse` = unprivileged; `native` = CAP_SYS_ADMIN). */
-  overlayMode: OverlayMode;
-  /**
-   * Host path of the run's frozen workflow source, bind-mounted read-only at the SAME
-   * absolute path inside the container.
-   *
-   * Persisted because `resumeEnv` may have to recreate a container over the surviving
-   * volume, and a recreated container without this mount would resolve nothing: every
-   * named script would be missing at a path the run's own metadata says is fine.
-   */
-  sourceMount?: string;
-  /**
-   * Host path of the run's artifacts directory, bind-mounted read-write at the SAME
-   * absolute path. Persisted for the same reason as `sourceMount`, and so the ownership
-   * hand-back on suspend and destroy knows which host tree the container wrote into, and
-   * destroy which run's scratch to remove.
-   */
-  artifactsMount?: string;
-};
 
 export class ContainerBackend implements IIsolationBackend {
   readonly id = 'container' as const;
@@ -210,6 +183,7 @@ export class ContainerBackend implements IIsolationBackend {
       workspacePath: hostRoot,
       ...(mounts.source !== undefined ? { sourceMount: mounts.source } : {}),
       ...(mounts.artifacts !== undefined ? { artifactsMount: mounts.artifacts } : {}),
+      ...(req.runId !== undefined ? { runId: req.runId } : {}),
     };
     let row;
     try {
@@ -280,7 +254,7 @@ export class ContainerBackend implements IIsolationBackend {
     // container itself, and a pre-check that could not tell would otherwise skip the
     // hand-back silently.
     if (containerName && meta.artifactsMount !== undefined) {
-      await this.restoreHostOwnership(envId, containerName, meta.artifactsMount);
+      await this.restoreHostOwnership(envId, containerName, meta.artifactsMount, meta.image);
     }
 
     const failures: string[] = [];
@@ -295,11 +269,17 @@ export class ContainerBackend implements IIsolationBackend {
 
     if (failures.length > 0) {
       // Real docker failure — the resources may still exist, so leave the row
-      // `active` (a cleanup/resume can retry) and throw so the caller is loud.
+      // `active` (a cleanup/resume can retry), record the failure on it for attention,
+      // and throw so the caller is loud.
       log.error({ envId, failures }, 'isolation.container_destroy_failed');
-      throw new Error(
+      const error = new Error(
         `Failed to remove the isolation container/volume for env '${envId}': ` + failures.join('; ')
       );
+      const teardownFailure = { error: error.message, at: new Date().toISOString() };
+      await this.store.updateMetadata(envId, { teardownFailure }).catch((recordErr: unknown) => {
+        log.error({ err: recordErr, envId }, 'isolation.container_destroy_failure_record_failed');
+      });
+      throw error;
     }
 
     // Scratch and tagged caches wait until the container is gone: code in it can
@@ -344,7 +324,7 @@ export class ContainerBackend implements IIsolationBackend {
         return;
       }
       if (meta.artifactsMount !== undefined) {
-        await this.restoreHostOwnership(envId, handle, meta.artifactsMount, {
+        await this.restoreHostOwnership(envId, handle, meta.artifactsMount, meta.image, {
           timeout: dockerTimeoutMs,
         });
       }
@@ -579,7 +559,15 @@ export class ContainerBackend implements IIsolationBackend {
           'workspace path / image.'
       );
     }
-    const owner = await applyOwner(this.docker, image, currentHostIdentity());
+    let owner: HostIdentity | undefined;
+    try {
+      owner = await daemonWriteOwner(this.docker, image, currentHostIdentity());
+    } catch (err) {
+      throw new Error(
+        `Write-back apply refused before writing: ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err }
+      );
+    }
     const summary = await applyOverlayChanges(
       this.docker,
       { volume, hostRoot: workspacePath, image },
@@ -604,20 +592,34 @@ export class ContainerBackend implements IIsolationBackend {
   /**
    * Give the host user back the files the container wrote into the artifacts bind.
    *
-   * In-container work runs as root. On Docker Desktop and rootless daemons that maps to
-   * the host user already; on a rootful Linux daemon it leaves root-owned files under
-   * `~/.archon` that the operator cannot later remove. Best-effort by design: the files
-   * are the run's real output either way, so a failed hand-back is logged, never fatal.
-   * Skipped when the host user is root or the platform has no uid (Windows).
+   * In-container work runs as root. Whether those writes need handing back is asked of
+   * the daemon through `daemonWriteOwner`, the same probe the apply uses, not guessed:
+   * on a rootful Linux daemon the files are root's and get `chown`ed to the host user;
+   * on Docker Desktop, rootless daemons, with Archon running as root, or where the host
+   * has no uids (Windows), nothing runs. Best-effort by design: the files are the run's
+   * real output either way, so a failed probe or a failed `chown` is logged and skips
+   * the hand-back, never failing suspend or destroy.
    */
   private async restoreHostOwnership(
     envId: string,
     handle: string,
     artifactsMount: string,
+    image: string | undefined,
     options?: DockerExecOptions
   ): Promise<void> {
-    const identity = currentHostIdentity();
-    if (identity === undefined || identity.uid === 0) return;
+    let identity: HostIdentity | undefined;
+    try {
+      if (image === undefined) throw new Error('tracking row has no image');
+      identity = await daemonWriteOwner(this.docker, image, currentHostIdentity(), options);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      log.warn(
+        { envId, handle, artifactsMount, detail },
+        'isolation.container_artifacts_owner_probe_failed'
+      );
+      return;
+    }
+    if (identity === undefined) return;
     const owner = `${String(identity.uid)}:${String(identity.gid)}`;
     try {
       await this.docker(['exec', handle, 'chown', '-R', owner, artifactsMount], options);

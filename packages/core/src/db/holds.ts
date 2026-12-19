@@ -11,6 +11,7 @@
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   describeHoldTarget,
+  holdScopeFlags,
   INSTALL_HOLD_ID,
   keepingHolds,
   type AllowTarget,
@@ -60,21 +61,6 @@ const scopedColumns = (alias: string) =>
    i.title AS item_title, ${alias}.set_by, ${alias}.set_at, ${alias}.reason`;
 
 /**
- * The `set_id` of the install hold set now: undefined when none is set, null when an older
- * binary set it. Each set of the install hold writes a new one, so it names that set, where
- * the row's id is always `install` and `set_at` can repeat within a clock tick.
- */
-async function installSetId(query: TransactionQuery): Promise<string | null | undefined> {
-  const row = (
-    await query<{ set_id: string | null }>(
-      'SELECT set_id FROM remote_agent_install_hold WHERE id = $1',
-      [INSTALL_HOLD_ID]
-    )
-  ).rows[0];
-  return row === undefined ? undefined : row.set_id;
-}
-
-/**
  * Every hold and every allow. An allow of the install hold counts only while the install hold
  * it excepted is the one set: by `set_id` when the allow recorded one. An allow without one (an
  * older binary wrote it) matches by `set_at`, and only an install hold that has no `set_id`
@@ -82,10 +68,14 @@ async function installSetId(query: TransactionQuery): Promise<string | null | un
  */
 export async function readHolds(query: TransactionQuery): Promise<Holds> {
   const install = (
-    await query<{ set_by: string; set_at: string | Date; reason: string | null }>(
-      'SELECT set_by, set_at, reason FROM remote_agent_install_hold WHERE id = $1',
-      [INSTALL_HOLD_ID]
-    )
+    await query<{
+      set_by: string;
+      set_at: string | Date;
+      reason: string | null;
+      set_id: string | null;
+    }>('SELECT set_by, set_at, reason, set_id FROM remote_agent_install_hold WHERE id = $1', [
+      INSTALL_HOLD_ID,
+    ])
   ).rows[0];
   const scoped = await query<ScopedRow>(
     `SELECT ${scopedColumns('h')} FROM remote_agent_holds h
@@ -101,15 +91,18 @@ export async function readHolds(query: TransactionQuery): Promise<Holds> {
             setBy: install.set_by,
             setAt: toIsoTimestamp(install.set_at),
             reason: install.reason,
+            setId: install.set_id,
           },
         ]
       : []),
+    // A scoped hold's id is new on each set, so it is its set id.
     ...scoped.rows.map(row => ({
       id: String(row.id),
       target: scopeOf(row),
       setBy: row.set_by,
       setAt: toIsoTimestamp(row.set_at),
       reason: row.reason,
+      setId: String(row.id),
     })),
   ];
   const byId = new Map(holds.map(hold => [hold.id, hold]));
@@ -266,7 +259,7 @@ export async function setHold(input: {
   target: HoldTarget;
   setBy: string;
   reason: string | null;
-}): Promise<{ hold: Hold; alreadySet: boolean; setId: string | null }> {
+}): Promise<{ hold: Hold; alreadySet: boolean }> {
   return getDatabase().withTransaction(async query => {
     await lockAdmission(query);
     const { target } = input;
@@ -277,22 +270,17 @@ export async function setHold(input: {
       );
       const hold = (await readHolds(query)).holds.find(entry => entry.id === INSTALL_HOLD_ID);
       if (!hold) throw new Error('The install hold was not recorded.');
-      return {
-        hold,
-        alreadySet: inserted.rowCount !== 1,
-        setId: (await installSetId(query)) ?? null,
-      };
+      return { hold, alreadySet: inserted.rowCount !== 1 };
     }
     const scope = await resolveTarget(query, target, true);
     if (scope === null) throw new Error(`The ${describeHoldTarget(target)} was not written.`);
     const before = await readHolds(query);
     const existing = before.holds.find(hold => sameScope(hold.target, scope));
-    // A scoped hold's id is new on each set, so it is its set id.
-    if (existing) return { hold: existing, alreadySet: true, setId: existing.id };
+    if (existing) return { hold: existing, alreadySet: true };
     if (before.allows.some(allow => sameScope(allow.target, scope)))
       throw new HoldRefusedError(
         'allowed',
-        `${describeHoldTarget(target)} is allowed through a broader hold; withdraw the allow first with holdWithdraw (on the CLI: \`archon hold withdraw ${holdFlag(target)}\`)`
+        `${describeHoldTarget(target)} is allowed through a broader hold; withdraw the allow first with holdWithdraw (on the CLI: \`archon hold withdraw ${holdScopeFlags(target)}\`)`
       );
     const id = crypto.randomUUID();
     await query(
@@ -302,16 +290,8 @@ export async function setHold(input: {
     );
     const hold = (await readHolds(query)).holds.find(entry => entry.id === id);
     if (!hold) throw new Error(`The hold on ${describeHoldTarget(target)} was not recorded.`);
-    return { hold, alreadySet: false, setId: id };
+    return { hold, alreadySet: false };
   });
-}
-
-/** The CLI flags that name `target`, for a message that says what to run. */
-function holdFlag(target: HoldTarget): string {
-  if (target.scope === 'install') return '';
-  return target.scope === 'project'
-    ? `--project ${target.projectKey}`
-    : `--project ${target.projectKey} --item ${target.key}`;
 }
 
 /** See `IResourceStartStore.allowHold`. */
@@ -330,7 +310,7 @@ export async function allowHold(input: {
     if (holds.some(hold => sameScope(hold.target, scope)))
       throw new HoldRefusedError(
         'held',
-        `${describeHoldTarget(target)} is held itself; withdraw its hold instead with holdWithdraw (on the CLI: \`archon hold withdraw ${holdFlag(target)}\`)`
+        `${describeHoldTarget(target)} is held itself; withdraw its hold instead with holdWithdraw (on the CLI: \`archon hold withdraw ${holdScopeFlags(target)}\`)`
       );
     // What keeps the scope from above: its chain without itself, and without its own allows.
     const own = allows.filter(allow => sameScope(allow.target, scope));
@@ -389,8 +369,7 @@ export async function withdrawHold(
     if (target.scope === 'install') {
       const hold = holds.find(entry => entry.id === INSTALL_HOLD_ID);
       // A row an older binary set has no set id, so it is never the expected set: it stays.
-      if (!hold || (expected && (await installSetId(query)) !== expected.setId))
-        return { withdrawn: null };
+      if (!hold || (expected && hold.setId !== expected.setId)) return { withdrawn: null };
       // Every allow of an install hold, also one an older binary's withdrawal left behind.
       await query('DELETE FROM remote_agent_hold_allows WHERE excepts_install_at IS NOT NULL');
       await query('DELETE FROM remote_agent_install_hold WHERE id = $1', [INSTALL_HOLD_ID]);
@@ -403,7 +382,7 @@ export async function withdrawHold(
     const scope = await resolveTarget(query, target, false);
     if (scope === null) return { withdrawn: null };
     const hold = holds.find(entry => sameScope(entry.target, scope));
-    if (expected && hold?.id !== expected.setId) return { withdrawn: null };
+    if (expected && hold?.setId !== expected.setId) return { withdrawn: null };
     if (hold) {
       // The allows go with the hold they except, so a hold set later covers their scopes again.
       await query('DELETE FROM remote_agent_hold_allows WHERE excepts_hold_id = $1', [hold.id]);

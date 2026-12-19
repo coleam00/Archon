@@ -28,6 +28,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { routeWriters } from '../services/route-writers';
 import { toApiMessage } from './api-serializers';
 import {
   cancelConversationBodySchema,
@@ -399,7 +400,7 @@ async function persistUserMessage(
       ? { files: savedFiles.map(f => ({ name: f.name, mimeType: f.mimeType, size: f.size })) }
       : undefined;
   try {
-    await messageDb.addMessage(conv.id, 'user', message, meta, userId);
+    await routeWriters.addMessage(conv.id, 'user', message, meta, userId);
     return undefined;
   } catch (e: unknown) {
     getLog().error({ err: e, conversationId: conv.id }, 'message_persistence_failed');

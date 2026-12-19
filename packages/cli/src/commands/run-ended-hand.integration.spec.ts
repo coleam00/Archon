@@ -11,6 +11,8 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
+import { OPERATOR_START_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
+import { shellWord } from '@archon/workflows/shell-word';
 import { route } from '../test-support/cli-route';
 import { failNextHandOff, queuedStarts } from '../test-support/in-process-executor';
 import {
@@ -28,14 +30,20 @@ import {
 const track = trackTempRoots();
 
 describe('the end of a hand run', () => {
-  test('a hand run with no trigger host starts the stage its end caused, with no other command', async () => {
+  test('a hand run starts the stage its end caused on the binding host, with no other command', async () => {
     const fixture = await makeFixture(track, 'hand');
     fixture.bind('build-after-plan', RUN_ENDED);
     await fixture.cli(route.run, runOn('stage-a', 'issue-1'));
-    // The hand run's end handed B to an executor of the binding's host.
-    expect(queuedStarts()).toEqual([{ requestId: expect.any(String), hostId: HOST }]);
+    // The hand start handed A alone to an executor.
+    expect(queuedStarts()).toHaveLength(1);
     await fixture.settle();
     expect(completedRuns(fixture, 2).map(run => run.workflow_name)).toEqual(['stage-a', 'stage-b']);
+    // A's end handed B to an executor of the binding's host.
+    expect(
+      fixture.rows<{ host_id: string }>(
+        "SELECT host_id FROM remote_agent_start_receipt_bindings WHERE binding_id = 'build-after-plan'"
+      )
+    ).toEqual([{ host_id: HOST }]);
   });
 
   test('the end of a step that starts only an observing stage stops its item; one that starts a step does not', async () => {
@@ -243,8 +251,9 @@ bindings:
     fixture.bind('build-after-plan', RUN_ENDED);
     // The ending process admits B, then its executor never starts: the state a process
     // killed between admission and spawn leaves.
-    failNextHandOff(new Error('spawn failed'));
     await fixture.cli(route.run, runOn('stage-a', 'issue-1'));
+    failNextHandOff(new Error('spawn failed'));
+    await fixture.settle();
     const stageB = () =>
       fixture.rows<RunRow>(RUNS_SQL).filter(run => run.workflow_name === 'stage-b');
     const [stranded] = stageB();
@@ -294,7 +303,7 @@ bindings:
     ]);
   });
 
-  test('a result pointer that does not resolve is reported where the run ends and in trigger list', async () => {
+  test('a result pointer that does not resolve is reported on the run that ended and in trigger list', async () => {
     const fixture = await makeFixture(track, 'pointer');
     fixture.bind('build-after-plan', {
       runEnded: {
@@ -302,15 +311,20 @@ bindings:
         inputs: { plan: { result: '/missing' }, issue: { input: 'issue' } },
       },
     });
-    const ended = await fixture.cli(route.run, runOn('stage-a', 'issue-1'));
+    await fixture.cli(route.run, runOn('stage-a', 'issue-1'));
+    await fixture.settle();
+    const [planned] = fixture.rows<RunRow>(RUNS_SQL);
+    const ended = await fixture.cli(route.get, ['workflow', 'get', planned?.id ?? '']);
     expect(ended).toContain('/missing');
-    expect(ended).toContain('not started');
-    const [receipt, ...rest] = JSON.parse(
-      await fixture.cli(route.trigger, ['trigger', 'list'])
-    ) as {
-      outcome: string;
-      reason: string | null;
-    }[];
+    expect(ended).toContain('Its next stage was refused:');
+    // The hand start's own receipt aside, the end's is the one receipt.
+    const [receipt, ...rest] = (
+      JSON.parse(await fixture.cli(route.trigger, ['trigger', 'list'])) as {
+        sourceInstanceId: string;
+        outcome: string;
+        reason: string | null;
+      }[]
+    ).filter(listed => listed.sourceInstanceId !== OPERATOR_START_SOURCE_ACTOR);
     expect(rest).toEqual([]);
     expect(receipt?.outcome).toBe('unmatched');
     expect(receipt?.reason).toContain('/missing');
@@ -382,7 +396,7 @@ bindings:
       kind: 'refused_start',
       start: {
         bindingId: 'gone-after-plan',
-        reason: 'launch_preparation_failed',
+        reason: 'workflow_unknown',
         causedBy: { runId: runs[0]?.id, workflow: 'stage-a' },
         binding: diagnostic,
       },
@@ -390,9 +404,7 @@ bindings:
     const stop = {
       kind: 'stopped',
       stoppedIn: { runId: runs[0]?.id },
-      refused: [
-        { bindingId: 'gone-after-plan', reason: 'launch_preparation_failed', binding: diagnostic },
-      ],
+      refused: [{ bindingId: 'gone-after-plan', reason: 'workflow_unknown', binding: diagnostic }],
     };
     const attention = JSON.parse(
       await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
@@ -437,7 +449,7 @@ bindings:
       kind: 'refused_start',
       start: {
         bindingId: 'gone-after-plan',
-        reason: 'launch_preparation_failed',
+        reason: 'workflow_unknown',
         causedBy: { runId: planRun?.id, workflow: 'stage-a' },
       },
     };
@@ -474,8 +486,13 @@ bindings:
     writeFileSync(join(other, '.archon', 'workflows', 'stage-b.yaml'), STAGE_B);
     expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: other }).exitCode).toBe(0);
     fixture.bind('build-in-other', RUN_ENDED, { cwd: other });
+    await fixture.register(other);
 
-    await fixture.cli(route.run, [...runOn('stage-a', 'issue-1'), '--cwd', other]);
+    await fixture.cli(route.run, [
+      ...['workflow', 'run', '--workflow', 'stage-a', '--project', 'other', '--no-worktree'],
+      ...['--item', 'issue-1', '--input', 'plan=p1', '--input', 'issue=i1'],
+    ]);
+    await fixture.settle();
     await fixture.cli(route.run, runOn('stage-a', 'issue-1'));
     await fixture.settle();
     const runs = completedRuns(fixture, 3);
@@ -547,7 +564,7 @@ bindings:
     const fix = `fix ${external}, then fire it again: archon trigger fire --binding ${external}`;
     expect(refused?.start).toMatchObject({
       bindingId: 'one',
-      reason: 'launch_preparation_failed',
+      reason: 'workflow_unknown',
       binding: { file: external, reason: expect.stringContaining('missing-stage'), fix },
     });
     expect(String(refused?.start?.binding && JSON.stringify(refused.start.binding))).not.toContain(
@@ -555,5 +572,54 @@ bindings:
     );
     expect(healthy).toBe(join(fixture.archonHome, 'triggers', 'one.json'));
     expect(readdirSync(join(fixture.archonHome, 'triggers'))).toEqual(['one.json']);
+  });
+
+  // The fire stores its file with the receipt, so a start the fire leaves pending (here under
+  // an install hold) and another command drains still names it. A replayed delivery fired from
+  // another file names the file of its first fire, and no receipt names another's file.
+  test('a fired start another command drains names its own file, also on a replay', async () => {
+    const fixture = await makeFixture(track, 'fired-drained-later');
+    const outside = join(fixture.root, 'my bindings');
+    mkdirSync(outside);
+    const place = (from: string, name: string): string => {
+      const path = join(outside, name);
+      copyFileSync(from, path);
+      return path;
+    };
+    const first = place(fixture.fireConfig('one', 'missing-stage', 'r'), 'one.json');
+    const replayed = place(first, 'one copy.json');
+    const second = place(fixture.fireConfig('two', 'missing-stage', 'r'), 'two.json');
+    await fixture.cli(route.hold, ['hold', 'set', '--install']);
+    const fire = (file: string, ...more: string[]) =>
+      fixture.cli(route.trigger, ['trigger', 'fire', '--binding', file, ...more]);
+    for (const file of [first, replayed])
+      await fire(file, '--delivery-id', 'd', '--item', 'issue-1');
+    await fire(second, '--item', 'issue-2');
+    expect(
+      fixture.rows<{ preparation_status: string }>(
+        'SELECT preparation_status FROM remote_agent_start_receipt_bindings'
+      )
+    ).toEqual([{ preparation_status: 'pending' }, { preparation_status: 'pending' }]);
+
+    await fixture.cli(route.hold, ['hold', 'withdraw', '--install']);
+    const drained = await fixture.attempt(route.trigger, ['trigger', 'drain', '--host', HOST]);
+    expect(drained.stderr).toContain("workflow 'missing-stage' is not in this project");
+    const attention = JSON.parse(
+      await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
+    ) as { items: { kind: string; start?: { bindingId: string; binding?: unknown } }[] };
+    const refused = attention.items
+      .filter(item => item.kind === 'refused_start')
+      .map(item => item.start)
+      .sort((a, b) => (a?.bindingId ?? '').localeCompare(b?.bindingId ?? ''));
+    const report = (file: string) => ({
+      file,
+      reason: expect.stringContaining('missing-stage'),
+      fix: `fix ${file}, then fire it again: archon trigger fire --binding ${shellWord(file)}`,
+    });
+    expect(refused).toMatchObject([
+      { bindingId: 'one', binding: report(first) },
+      { bindingId: 'two', binding: report(second) },
+    ]);
+    expect(JSON.stringify(refused)).not.toContain('one copy');
   });
 });

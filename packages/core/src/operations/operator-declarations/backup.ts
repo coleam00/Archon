@@ -7,6 +7,7 @@ export const backupDeclarations = declareOperations({
     action: 'create',
     // A backup copies the install's secrets; a list reads any directory on the server's machine.
     permission: 'admin',
+    readOnly: false,
     cli: {
       command: ['home', 'backup'],
       input: {
@@ -32,6 +33,7 @@ export const backupDeclarations = declareOperations({
     resource: 'backup',
     action: 'list',
     permission: 'admin',
+    readOnly: true,
     cli: {
       command: ['home', 'backups'],
       input: {
@@ -53,6 +55,7 @@ export const backupDeclarations = declareOperations({
     resource: 'backup',
     action: 'restore',
     permission: 'admin',
+    readOnly: false,
     cli: {
       takesAs: true,
       command: ['home', 'restore'],
@@ -71,6 +74,20 @@ export const backupDeclarations = declareOperations({
       method: 'post',
       summary: 'Restore the install from a backup (refused while a server holds the store)',
       failure: 'Failed to restore the install',
+    },
+  },
+  backupCompact: {
+    resource: 'backup',
+    action: 'compact',
+    permission: 'admin',
+    readOnly: false,
+    cli: { takesAs: true, command: ['home', 'compact'], input: {} },
+    // A server holds the store open, so over HTTP compact always refuses and names the server.
+    // The route exists so an HTTP caller gets that typed refusal, not a missing route.
+    http: {
+      method: 'post',
+      summary: 'Compact the SQLite store (refused while a server holds the store)',
+      failure: 'Failed to compact the store',
     },
   },
 });

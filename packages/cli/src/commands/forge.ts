@@ -37,13 +37,14 @@ import { readCallingNode } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import type { recordRunChange, recordRunMerge, RunMergeFacts } from './forge-merge-record';
+import type { CliCommandHost } from '../utils/command-host';
 
 /** The operation's audit event on the run, through the store the install selects (database or `store: files`). */
 async function persistAudit(audit: ForgeOperationAudit, runId: string): Promise<void> {
-  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { createCliCommandHost } = await import('../utils/command-host');
   const { closeDatabase } = await import('@archon/core/db/connection');
   try {
-    await (await createCliWorkflowHost()).deps.store.persistWorkflowEvent({
+    await (await createCliCommandHost()).writers.persistWorkflowEvent({
       workflow_run_id: runId,
       event_type: 'integration_operation',
       data: { integration: 'forge', ...audit },
@@ -55,13 +56,12 @@ async function persistAudit(audit: ForgeOperationAudit, runId: string): Promise<
 
 /** A notice for the run, as `archon workflow notice` records it: through the store the install selects. */
 async function emitRunNotice(
-  input: Parameters<typeof import('@archon/workflows/workflow-notice').emitWorkflowNotice>[1]
+  input: Parameters<CliCommandHost['writers']['emitWorkflowNotice']>[0]
 ): Promise<void> {
-  const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const { emitWorkflowNotice } = await import('@archon/workflows/workflow-notice');
+  const { createCliCommandHost } = await import('../utils/command-host');
   const { closeDatabase } = await import('@archon/core/db/connection');
   try {
-    await emitWorkflowNotice((await createCliWorkflowHost()).deps.store, input);
+    await (await createCliCommandHost()).writers.emitWorkflowNotice(input);
   } finally {
     await closeDatabase();
   }

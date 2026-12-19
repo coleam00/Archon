@@ -102,7 +102,7 @@ export interface AgentCredentialStatus {
   vendor: string;
   displayName: string;
   kinds: CredentialKind[];
-  /** The calling user's stored connection for this vendor, or null. */
+  /** The kind of the stored credential the install spends for this vendor, or null. */
   connected: StoredCredentialKind | null;
   /**
    * Whether this agent uses `connected`. A stored Claude subscription is shown on Pi's
@@ -145,9 +145,9 @@ export type AgentCredentialMatrixEntry =
 /**
  * Build the per-agent credential matrix. This is the one place that decides whether
  * an agent has a credential Archon can see: GET /api/auth/providers renders it and
- * the server's boot check warns from it. `connections` is the calling user's stored
- * credential metadata (no secrets); pass [] when per-user keys are disabled or at
- * boot. `env` is the environment the install credentials and ambient chains are
+ * the server's boot check warns from it. `connections` are the kinds of the stored
+ * credentials the install spends (`installCredentialKinds`, no secrets); pass [] at boot.
+ * `env` is the environment the install credentials and ambient chains are
  * read from.
  */
 export function buildAgentCredentialMatrix(

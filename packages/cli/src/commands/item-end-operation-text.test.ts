@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 
-const store = { getWorkflowRun: async () => null };
+const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
 const end = {
   kind: 'ended' as const,
   id: 'end-1',
@@ -9,6 +9,7 @@ const end = {
   at: '2026-12-15T10:00:00.000Z',
   via: 'cli' as const,
   by: { declared: 'ops' },
+  byProof: 'declared' as const,
   fromRun: null,
 };
 const item = { projectKey: 'acme/widgets', key: 'issue-1' };

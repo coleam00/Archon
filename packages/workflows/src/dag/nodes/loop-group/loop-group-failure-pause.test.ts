@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { resolveBashPath } from '@archon/git';
 import { expect, spyOn, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -90,7 +91,9 @@ for (const failed of [true, false]) {
         event => event.event_type === 'node_failed' && event.step_name === 'cycle'
       );
       if (failed) {
-        expect(bodyError).toBe("Bash node 'broken' failed [exit 7]: no diagnostic output");
+        expect(bodyError).toBe(
+          `Bash node 'broken' failed [exit 7] running '${resolveBashPath()}': no diagnostic output`
+        );
         expect(groupFailure?.data.error).toBe(
           `Loop-group node 'cycle' failed at iteration 1: 'broken': ${String(bodyError)}`
         );
@@ -251,7 +254,7 @@ test('included cleanup failure fails the run and group before included attention
       events.find(event => event.event_type === 'node_failed' && event.step_name === 'cycle')?.data
         .error
     ).toBe(
-      "Loop-group node 'cycle' failed at iteration 1: 'stage__prune-scratch': Bash node 'stage__prune-scratch' failed [exit 7]: no diagnostic output"
+      `Loop-group node 'cycle' failed at iteration 1: 'stage__prune-scratch': Bash node 'stage__prune-scratch' failed [exit 7] running '${resolveBashPath()}': no diagnostic output`
     );
     expect(events.find(event => event.step_name === 'cycle.attend__ask')?.event_type).toBe(
       'node_skipped'

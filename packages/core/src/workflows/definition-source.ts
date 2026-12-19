@@ -305,7 +305,7 @@ async function readMergeBase(
     throw new DefinitionSourceError(
       `The checkout at ${checkout} (${short(head)}) shares no history with ${ref} (${short(commit)}), ` +
         "so its uncommitted changes cannot be laid on the base branch. Name it as the run's " +
-        'source with --workflow-source or launch.discoveryCwd to run it as it is.',
+        'source to run it as it is: archon workflow try --source <checkout>, or launch.discoveryCwd.',
       { cause: error }
     );
   }
@@ -362,7 +362,7 @@ function refuseConflicts(
       `Bring the checkout up to date with ${at.ref} and reapply the change, or discard it, then ` +
       'start again. Committing it does not help: only uncommitted files are laid on the base ' +
       "branch. To run the checkout as it is, name it as the run's source with " +
-      '--workflow-source or launch.discoveryCwd.'
+      'archon workflow try --source <checkout>, or launch.discoveryCwd.'
   );
 }
 
@@ -419,7 +419,7 @@ export function bindingDefinitionsPlan(
   };
 }
 
-export interface BindingDefinitionsDeps extends Pick<WorkflowDeps, 'loadConfig' | 'providers'> {
+export interface BindingDefinitionsDeps extends Pick<WorkflowDeps, 'loadConfig'> {
   /** The registered project at a launch path, or null when none is registered there. */
   projectOf: (cwd: string) => Promise<DefinitionsProject | null>;
   /**
@@ -480,7 +480,7 @@ export async function discoverBindingWorkflows(
 ): Promise<{ discovered: WorkflowLoadResult } | { refused: string }> {
   const discover = async (root: string): Promise<WorkflowLoadResult> => {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    return discoverWorkflowsWithConfig(root, deps.loadConfig, deps.providers);
+    return discoverWorkflowsWithConfig(root, deps.loadConfig);
   };
   const discoverOnce = (root: string): Promise<WorkflowLoadResult> =>
     readOnce(deps, `directory:${root}`, () => discover(root));

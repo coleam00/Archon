@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { DEV_SERVER_PORT_ENV, getPort } from '@archon/core/utils/port-allocation';
+import { resolveBindHost } from '../packages/server/src/bind-host';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 
@@ -16,7 +17,7 @@ export function createDevEnvironment(
 }
 
 async function main(): Promise<number> {
-  const port = await getPort();
+  const port = await getPort(resolveBindHost().hostname);
   const child = Bun.spawn(['bun', '--filter', '*', 'dev'], {
     cwd: REPO_ROOT,
     env: createDevEnvironment(port),

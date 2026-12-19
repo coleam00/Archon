@@ -3,15 +3,41 @@ import { afterEach, expect, mock, test } from 'bun:test';
 import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
 import { createMockLogger } from '../test/mocks/logger';
 import { encryptToken, decryptToken, getEncryptionKey } from '../utils/token-crypto';
-import type { UserProviderKeyRow } from './user-provider-key-store';
 
 process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
 const paths = await import('@archon/paths');
 const logger = createMockLogger();
 mock.module('@archon/paths', () => ({ ...paths, createLogger: () => logger }));
 const query = createMockQuery();
-mock.module('./connection', () => ({ pool: { query }, getDialect: () => mockPostgresDialect }));
-const { getDecryptedProviderCredential } = await import('./user-provider-key-store');
+mock.module('./connection', () => ({
+  pool: { query },
+  getDialect: () => mockPostgresDialect,
+  getDatabase: () => {
+    throw new Error('getDatabase is not used by a credential read');
+  },
+}));
+const { readCredential } = await import('./named-credentials');
+
+/** A `remote_agent_credentials` row as the store selects it. */
+interface CredentialRow {
+  id: string;
+  vendor: string;
+  name: string;
+  kind: 'oauth';
+  api_key_encrypted: null;
+  oauth_creds_encrypted: string;
+}
+
+function oauthRow(vendor: string, oauthCredsEncrypted: string): CredentialRow {
+  return {
+    id: 'row',
+    vendor,
+    name: 'work',
+    kind: 'oauth',
+    api_key_encrypted: null,
+    oauth_creds_encrypted: oauthCredsEncrypted,
+  };
+}
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
@@ -27,17 +53,7 @@ for (const provider of ['anthropic', 'github-copilot']) {
       expires: 1,
       extra: 'keep-me',
     };
-    const row: UserProviderKeyRow = {
-      id: 'row',
-      user_id: 'u',
-      provider,
-      kind: 'oauth',
-      api_key_encrypted: null,
-      oauth_creds_encrypted: encryptToken(JSON.stringify(legacy), key),
-      label: null,
-      created_at: 'now',
-      updated_at: 'now',
-    };
+    const row = oauthRow(provider, encryptToken(JSON.stringify(legacy), key));
     query.mockResolvedValueOnce(createQueryResult([row]));
     query.mockResolvedValueOnce(createQueryResult([], 1));
     globalThis.fetch = Object.assign(
@@ -51,7 +67,7 @@ for (const provider of ['anthropic', 'github-copilot']) {
       },
       { preconnect: realFetch.preconnect }
     );
-    const result = await getDecryptedProviderCredential('u', provider);
+    const result = await readCredential('row');
     expect(result).toMatchObject({
       state: 'usable',
       credential: { oauthApiKey: 'rotated-access', rawCreds: { extra: 'keep-me' } },
@@ -71,20 +87,13 @@ for (const provider of ['anthropic', 'github-copilot']) {
 }
 
 test('a model catalog rejection leaves Copilot credential health unknown', async () => {
-  const row: UserProviderKeyRow = {
-    id: 'row',
-    user_id: 'u',
-    provider: 'github-copilot',
-    kind: 'oauth',
-    api_key_encrypted: null,
-    oauth_creds_encrypted: encryptToken(
+  const row = oauthRow(
+    'github-copilot',
+    encryptToken(
       JSON.stringify({ access: 'old', refresh: 'github', expires: 1 }),
       getEncryptionKey()
-    ),
-    label: null,
-    created_at: 'now',
-    updated_at: 'now',
-  };
+    )
+  );
   query.mockResolvedValueOnce(createQueryResult([row]));
   globalThis.fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0]) =>
@@ -93,25 +102,18 @@ test('a model catalog rejection leaves Copilot credential health unknown', async
         : Response.json({ token: 'current', expires_at: 2000000000 }),
     { preconnect: realFetch.preconnect }
   );
-  expect(await getDecryptedProviderCredential('u', 'github-copilot')).toMatchObject({
+  expect(await readCredential('row')).toMatchObject({
     state: 'check_failed',
   });
 });
 
 test('invalid decrypted JSON never reaches logs as a parser error', async () => {
-  const row: UserProviderKeyRow = {
-    id: 'row',
-    user_id: 'u',
-    provider: 'anthropic',
-    kind: 'oauth',
-    api_key_encrypted: null,
-    oauth_creds_encrypted: encryptToken('secret-credential-invalid-json', getEncryptionKey()),
-    label: null,
-    created_at: 'now',
-    updated_at: 'now',
-  };
+  const row = oauthRow(
+    'anthropic',
+    encryptToken('secret-credential-invalid-json', getEncryptionKey())
+  );
   query.mockResolvedValueOnce(createQueryResult([row]));
-  expect(await getDecryptedProviderCredential('u', 'anthropic')).toMatchObject({
+  expect(await readCredential('row')).toMatchObject({
     state: 'unusable',
   });
   expect(JSON.stringify(logger.error.mock.calls)).not.toContain('secret-credential');

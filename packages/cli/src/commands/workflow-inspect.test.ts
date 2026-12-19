@@ -235,7 +235,7 @@ describe('workflowStatusCommand', () => {
       const printed = consoleSpy.mock.calls.flat().join(' ');
       expect(printed).toContain('Tool calls need attention; work remains running.');
       expect(printed).toContain('bun test');
-      expect(printed).toContain('archon workflow end-turn live');
+      expect(printed).toContain('archon workflow end-turn --run live');
       expect(printed).toContain(
         'Engine: [implement] engine sent the stalled session a message (2 of 2)'
       );
@@ -2124,6 +2124,58 @@ describe('workflowGetCommand', () => {
     expect(consoleSpy).toHaveBeenCalledWith(
       '  Resume: scheduled for 2026-08-25T11:00:00.000Z (attempt 1/2)'
     );
+  });
+
+  it('names the credential a usage limit ran out on, and the switch, from its failure', async () => {
+    await queueRun({
+      id: 'run-limit-credential',
+      workflow_name: 'deliver',
+      status: 'paused',
+      working_path: '/tmp/wt',
+      started_at: new Date(),
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'implement',
+          kind: 'quota',
+          pauseId: 'limit-1',
+          waitingSince: '2026-08-24T10:00:00.000Z',
+          resumeAt: '2026-08-25T12:00:00.000Z',
+        },
+      },
+    });
+    const host = createTestWorkflowHost();
+    const credential = { vendor: 'anthropic', source: 'archon', name: 'work' };
+    host.deps.store.listEventsForRuns = async (runIds, types) =>
+      new Map(
+        runIds.map(id => [
+          id,
+          types.includes('node_failed')
+            ? [
+                {
+                  id: 'failed-1',
+                  workflow_run_id: id,
+                  event_type: 'node_failed',
+                  step_index: null,
+                  step_name: 'implement',
+                  data: { provider: 'claude', binding: { provider: 'claude', credential } },
+                  created_at: new Date().toISOString(),
+                },
+              ]
+            : [],
+        ])
+      );
+
+    await workflowGetCommand(host, 'run-limit-credential');
+
+    const printed = consoleSpy.mock.calls.flat().join('\n');
+    expect(printed).toContain(
+      "  Waiting out the claude usage or rate limit on anthropic credential 'work' at 'implement'"
+    );
+    expect(printed).toContain(
+      '  credentialUse (on the CLI: `archon credential use --vendor anthropic'
+    );
+    expect(printed).toContain('archon workflow resume --run run-limit-credential');
   });
 
   it('names a wait recorded without a pause identity, and offers only abandon', async (): Promise<void> => {

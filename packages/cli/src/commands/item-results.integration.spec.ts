@@ -10,16 +10,21 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
-import { route } from '../test-support/cli-route';
+import { loadWorkflowCommands } from '../routes/workflow';
+import { runResumeOwner } from '../routes/workflow-run';
+import { type CliRoute, route } from '../test-support/cli-route';
 import { detail, itemRuns, makeFixture, run } from '../test-support/item-results-fixture';
 
 const track = trackTempRoots();
 
+// The detached owner a resume hands its run to, as the CLI's dispatch routes it.
+const resumeOwner: CliRoute = async ctx => await runResumeOwner(await loadWorkflowCommands(ctx));
+
 test('a reader gets the latest result of the workflow it names, from the database alone', async () => {
   const fixture = await makeFixture(track, 'latest');
-  await fixture.cli(route.run, run('stage-a', 'tag=r1'));
-  await fixture.cli(route.run, run('stage-b'));
-  await fixture.cli(route.run, run('stage-a', 'tag=r2', 'size=40000'));
+  await fixture.start(run('stage-a', 'tag=r1'));
+  await fixture.start(run('stage-b'));
+  await fixture.start(run('stage-a', 'tag=r2', 'size=40000'));
   const [, , secondA] = await itemRuns(fixture);
   // The reader has no access to the run's artifacts directory, as on a second host.
   const { artifacts } = (await detail(fixture, secondA?.id)).terminal_record;
@@ -27,7 +32,7 @@ test('a reader gets the latest result of the workflow it names, from the databas
   rmSync(String(artifacts.root), { recursive: true, force: true });
   expect(existsSync(String(artifacts.root))).toBe(false);
 
-  const output = await fixture.cli(route.run, run('stage-c'));
+  const output = await fixture.start(run('stage-c'));
   expect(output).toContain(`result of \`stage-a\` run \`${String(secondA?.id)}\``);
   const runs = await itemRuns(fixture);
   expect(runs.map(read => [read.workflow, read.hasResult])).toEqual([
@@ -42,13 +47,13 @@ test('a reader gets the latest result of the workflow it names, from the databas
 
 test('a history reader gets every completed run of its workflow since the reset, oldest first', async () => {
   const fixture = await makeFixture(track, 'history');
-  await fixture.cli(route.run, run('stage-a', 'tag=r1'));
-  await fixture.cli(route.run, run('stage-b'));
-  await fixture.cli(route.run, run('stage-a', 'tag=r2'));
-  await fixture.cli(route.run, run('stage-a', 'tag=r3'));
+  await fixture.start(run('stage-a', 'tag=r1'));
+  await fixture.start(run('stage-b'));
+  await fixture.start(run('stage-a', 'tag=r2'));
+  await fixture.start(run('stage-a', 'tag=r3'));
   const [, reset, second, third] = await itemRuns(fixture);
 
-  const output = await fixture.cli(route.run, run('stage-d'));
+  const output = await fixture.start(run('stage-d'));
   expect(output).toContain(
     `2 completed runs of \`stage-a\` since \`stage-b\` last completed (run \`${String(reset?.id)}\`)`
   );
@@ -65,8 +70,8 @@ test('a history reader gets every completed run of its workflow since the reset,
 
 test('a run that failed after its returns node completed has no result for a reader', async () => {
   const fixture = await makeFixture(track, 'failed');
-  expect((await fixture.attempt(route.run, run('fails-late'))).exitCode).not.toBe(0);
-  const output = await fixture.cli(route.run, run('reads-failed'));
+  expect((await fixture.attemptStart(run('fails-late'))).exitCode).not.toBe(0);
+  const output = await fixture.start(run('reads-failed'));
   expect(output).toContain('no completed run of `fails-late` on the item');
   const runs = await itemRuns(fixture);
   expect(runs.map(read => [read.workflow, read.status, read.hasResult])).toEqual([
@@ -80,9 +85,9 @@ test('a run that failed after its returns node completed has no result for a rea
 
 test('a resumed run preserves a result_of input that resolved to null at start (#5939)', async () => {
   const fixture = await makeFixture(track, 'resume-null');
-  expect((await fixture.attempt(route.run, run('fails-late'))).exitCode).not.toBe(0);
-  const started = await fixture.attempt(route.run, run('resumes-null'));
-  expect(started.stdout).toContain('Needs attention: please approve');
+  expect((await fixture.attemptStart(run('fails-late'))).exitCode).not.toBe(0);
+  const started = await fixture.attemptStart(run('resumes-null'));
+  expect(started.stdout).toContain('needs attention**\n\nplease approve');
   const [, pausedRun] = await itemRuns(fixture);
   expect(pausedRun?.status).toBe('paused');
   const row = fixture.rows().find(candidate => candidate.id === pausedRun?.id);
@@ -100,7 +105,12 @@ test('a resumed run preserves a result_of input that resolved to null at start (
     '--choose',
     'approve',
   ]);
-  await fixture.cli(route.run, ['workflow', 'run', '--internal-resume-run', String(pausedRun?.id)]);
+  await fixture.cli(resumeOwner, [
+    'workflow',
+    'run',
+    '--internal-resume-run',
+    String(pausedRun?.id),
+  ]);
   const runs = await itemRuns(fixture);
   expect(runs.map(read => [read.workflow, read.status, read.hasResult])).toEqual([
     ['fails-late', 'failed', false],
@@ -113,10 +123,10 @@ test('a resumed run preserves a result_of input that resolved to null at start (
 
 test('an unreadable terminal record fails the reader instead of reading as no result', async () => {
   const fixture = await makeFixture(track, 'unreadable');
-  await fixture.cli(route.run, run('stage-a', 'tag=r1'));
+  await fixture.start(run('stage-a', 'tag=r1'));
   const [written] = fixture.rows();
   fixture.corruptTerminalEvent(String(written?.id), '{not json');
-  const failed = await fixture.attempt(route.run, run('stage-c'));
+  const failed = await fixture.attemptStart(run('stage-c'));
   expect(failed.exitCode).not.toBe(0);
   expect(`${failed.stdout}${failed.stderr}`).toContain(
     'Unable to read the earlier runs its item inputs name'
@@ -126,10 +136,10 @@ test('an unreadable terminal record fails the reader instead of reading as no re
 
 test('an unreadable terminal record in a history window fails the reader instead of reading as a null result', async () => {
   const fixture = await makeFixture(track, 'unreadable-window');
-  await fixture.cli(route.run, run('stage-a', 'tag=r1'));
+  await fixture.start(run('stage-a', 'tag=r1'));
   const [written] = fixture.rows();
   fixture.corruptTerminalEvent(String(written?.id), '{not json');
-  const failed = await fixture.attempt(route.run, run('stage-d'));
+  const failed = await fixture.attemptStart(run('stage-d'));
   expect(failed.exitCode).not.toBe(0);
   expect(`${failed.stdout}${failed.stderr}`).toContain(
     'Unable to read the earlier runs its item inputs name'
@@ -139,16 +149,16 @@ test('an unreadable terminal record in a history window fails the reader instead
 
 test('a damaged record of a run that is only ordered does not stop a reader', async () => {
   const fixture = await makeFixture(track, 'damaged-older');
-  await fixture.cli(route.run, run('stage-a', 'tag=r1'));
-  await fixture.cli(route.run, run('stage-b'));
-  await fixture.cli(route.run, run('stage-a', 'tag=r2'));
+  await fixture.start(run('stage-a', 'tag=r1'));
+  await fixture.start(run('stage-b'));
+  await fixture.start(run('stage-a', 'tag=r2'));
   const [superseded, reset, latest] = fixture.rows();
   // The superseded round and the reset run are ordered, not read.
   fixture.corruptTerminalEvent(String(superseded?.id), '{not json');
   fixture.corruptTerminalEvent(String(reset?.id), '{not json');
 
-  await fixture.cli(route.run, run('stage-c'));
-  await fixture.cli(route.run, run('stage-d'));
+  await fixture.start(run('stage-c'));
+  await fixture.start(run('stage-d'));
   const runs = await itemRuns(fixture);
   expect((await detail(fixture, runs[3]?.id)).terminal_record.returns.value).toEqual({
     read: { tag: 'r2', pad: '' },
@@ -161,8 +171,8 @@ test('a damaged record of a run that is only ordered does not stop a reader', as
 
 test('a stage reads the latest result of its own workflow on the item', async () => {
   const fixture = await makeFixture(track, 'again');
-  await fixture.cli(route.run, run('again'));
-  await fixture.cli(route.run, run('again'));
+  await fixture.start(run('again'));
+  await fixture.start(run('again'));
   const runs = await itemRuns(fixture);
   expect((await detail(fixture, runs[0]?.id)).terminal_record.returns.value).toEqual({ round: 1 });
   expect((await detail(fixture, runs[1]?.id)).terminal_record.returns.value).toEqual({ round: 2 });
@@ -214,11 +224,11 @@ test("a script reads another run's result and outcome by id, only in its own pro
     quiet: QUIET,
     'read-result': READ_RESULT,
   });
-  await fixture.cli(route.run, run('give'));
-  await fixture.cli(route.run, run('quiet'));
+  await fixture.start(run('give'));
+  await fixture.start(run('quiet'));
   const [given, quiet] = await itemRuns(fixture);
   const reads = async (id: string | undefined) => {
-    await fixture.cli(route.run, run('read-result', `run=${String(id)}`));
+    await fixture.start(run('read-result', `run=${String(id)}`));
     const reader = (await itemRuns(fixture)).at(-1);
     const value = (await detail(fixture, reader?.id)).terminal_record.returns.value;
     return value as { read: Record<string, unknown>; self: Record<string, unknown> };
@@ -247,10 +257,10 @@ test("a script reads another run's result and outcome by id, only in its own pro
   mkdirSync(join(other, '.archon', 'workflows'), { recursive: true });
   writeFileSync(join(other, '.archon', 'workflows', 'quiet.yaml'), QUIET);
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: other }).exitCode).toBe(0);
-  const elsewhere = await fixture.attempt(
-    route.run,
-    ['workflow', 'run', 'quiet', '--no-worktree'],
-    {},
+  await fixture.register(other, 'other');
+  const elsewhere = await fixture.attemptStart(
+    ['workflow', 'run', '--workflow', 'quiet', '--no-worktree'],
+    'other',
     other
   );
   expect(elsewhere.exitCode).toBe(0);

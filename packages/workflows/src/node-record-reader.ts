@@ -1,11 +1,14 @@
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import { modelCallUsageSchema } from '@archon/provider-contract';
-import { NODE_STATE_EVENT_TYPES } from './store';
+import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
+import { pausedUsageLimitWait } from './schemas/run-wait';
+import type { WorkflowRun } from './schemas/workflow-run';
 import {
   nodeExecutionMetadataSchema,
   nodeExecutionMetadataPayloadSchema,
   nodeInvocationSchema,
+  type NodeCredential,
   type NodeExecutionMetadata,
   type NodeInvocation,
 } from './schemas/node-execution';
@@ -118,25 +121,58 @@ export function readableRequestEvidence(
 
 const recordUsageKeys = { tokens: ['tokens'], spend: ['spend', 'loopBaseline'] };
 
+/** What a usage-limit wait waits for: the provider, and the credential it spent when recorded. */
+export interface LimitFailure {
+  provider: string;
+  /** Absent on a failure recorded before nodes named their credential, or with no vendor. */
+  credential?: NodeCredential;
+}
+
 /**
- * The provider a usage-limit wait on `nodeId` waits for, from the node's latest `node_failed`
- * record: the provider a loop group recorded for the body failure it forwarded
- * (`failure_provider`), else the provider the node was bound to. A composed fan-out records
- * neither, so its wait names no provider rather than a guessed one.
+ * What a usage-limit wait on `nodeId` waits for, from the node's latest `node_failed` record:
+ * the provider and credential a loop group recorded for the body failure it forwarded
+ * (`failure_provider`, `failure_credential`), else the ones the node was bound to. Each pair is
+ * read from one place, so a credential never names another provider's. A composed fan-out
+ * records neither, so its wait names no provider rather than a guessed one.
  */
-export function limitFailureProvider(
+export function limitFailure(
   events: ReadonlyMap<
     string,
     readonly { step_name: string | null; data: Record<string, unknown> }[]
   >,
   runId: string,
   nodeId: string
-): string | undefined {
-  const latest = (events.get(runId) ?? []).filter(event => event.step_name === nodeId).at(-1);
-  const { failure_provider: forwarded, provider: bound } = serializedNodeDataSchema.shape;
-  return (
-    forwarded.safeParse(latest?.data.failure_provider).data ??
-    bound.safeParse(latest?.data.provider).data
+): LimitFailure | undefined {
+  const data = (events.get(runId) ?? []).filter(event => event.step_name === nodeId).at(-1)?.data;
+  if (data === undefined) return undefined;
+  const shape = serializedNodeDataSchema.shape;
+  const forwarded = shape.failure_provider.safeParse(data.failure_provider).data;
+  const [provider, credential] =
+    forwarded !== undefined
+      ? [forwarded, shape.failure_credential.safeParse(data.failure_credential).data]
+      : [
+          shape.provider.safeParse(data.provider).data,
+          shape.binding.safeParse(data.binding).data?.credential,
+        ];
+  if (provider === undefined) return undefined;
+  return credential === undefined ? { provider } : { provider, credential };
+}
+
+/**
+ * What `run`'s usage-limit wait waits for, read from the store; undefined, without a read,
+ * when the run sits at no usage-limit wait. The wait itself stores no provider or credential,
+ * so a binary that reads it strictly still reads it: the failure record owns them.
+ */
+export async function readRunLimit(
+  store: Pick<IWorkflowStore, 'listEventsForRuns'>,
+  run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'>
+): Promise<LimitFailure | undefined> {
+  const wait = pausedUsageLimitWait(run);
+  if (wait === undefined) return undefined;
+  return limitFailure(
+    await store.listEventsForRuns([run.id], ['node_failed']),
+    run.id,
+    wait.nodeId
   );
 }
 
@@ -296,6 +332,9 @@ function failedLifecycle(
         ...(data.failure_kind !== undefined ? { failureKind: data.failure_kind } : {}),
         ...(data.provider_failure !== undefined ? { providerFailure: data.provider_failure } : {}),
         ...(data.failure_provider !== undefined ? { failureProvider: data.failure_provider } : {}),
+        ...(data.failure_credential !== undefined
+          ? { failureCredential: data.failure_credential }
+          : {}),
       }
     : undefined;
 }

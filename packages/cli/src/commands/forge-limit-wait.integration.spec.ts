@@ -108,7 +108,9 @@ ${node.replaceAll('ROOT', root)}`
     return { code, stdout, stderr };
   };
 
-  const started = await run(['workflow', 'run', 'limited', '--folder']);
+  const added = await run(['project', 'add', '--path', project, '--folder', '--name', 'project']);
+  expect(added.code, added.stdout + added.stderr).toBe(0);
+  const started = await run(['workflow', 'run', '--workflow', 'limited', '--project', 'project']);
   expect(started.code, started.stdout + started.stderr).toBe(0);
   const runs = await run(['workflow', 'runs', '--json']);
   expect(runs.code, runs.stderr).toBe(0);

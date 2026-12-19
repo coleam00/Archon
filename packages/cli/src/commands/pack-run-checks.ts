@@ -14,7 +14,6 @@ import type {
   RunEndedBinding,
 } from '@archon/core/workflows/run-ended';
 import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
-import { providerRegistry } from '@archon/providers';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { runEndedBindingProblem } from '@archon/workflows/pack-binding-rule';
 
@@ -46,7 +45,6 @@ async function assertRunEndedChecks(
     // of an installed file, or one in another checkout, is left to `archon trigger check`.
     withOneDefinitionsRead({
       loadConfig: readConfig,
-      providers: providerRegistry,
       projectKeyOf: async () => null,
       // The base is the one a start reads: the binding's, else the registered default.
       projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),
@@ -76,7 +74,6 @@ async function assertAsksSettledChecks(
     // As for run-ended bindings, a duplicate among installed files is left to `trigger check`.
     withOneDefinitionsRead({
       loadConfig: readConfig,
-      providers: providerRegistry,
       projectKeyOf: async () => null,
       // The base is the one a start reads: the binding's, else the registered default.
       projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),
