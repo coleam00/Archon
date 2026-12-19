@@ -534,20 +534,26 @@ async function renderAttentionItems(
   return 0;
 }
 
+async function writeAttentionFailureJson(
+  runId: string | undefined,
+  message: string
+): Promise<number> {
+  await writeJsonLine({
+    ok: false,
+    ...(runId ? { runId } : {}),
+    action: 'attention',
+    error: message,
+  });
+  return 1;
+}
+
 async function attentionOptionFailure(
   error: unknown,
   runId: string | undefined,
   json: boolean | undefined
 ): Promise<number> {
   if (!json) throw error;
-  const err = error as Error;
-  await writeJsonLine({
-    ok: false,
-    ...(runId ? { runId } : {}),
-    action: 'attention',
-    error: err.message,
-  });
-  return 1;
+  return writeAttentionFailureJson(runId, (error as Error).message);
 }
 
 async function attentionCommandFailure(
@@ -565,11 +571,5 @@ async function attentionCommandFailure(
   const err = error as Error;
   getLog().error({ err, runId }, 'cli.workflow_attention_failed');
   if (!json) throw new Error(`Failed to read the attention queue: ${err.message}`, { cause: err });
-  await writeJsonLine({
-    ok: false,
-    ...(runId ? { runId } : {}),
-    action: 'attention',
-    error: err.message,
-  });
-  return 1;
+  return writeAttentionFailureJson(runId, err.message);
 }
