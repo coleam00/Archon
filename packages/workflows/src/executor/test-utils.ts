@@ -106,6 +106,7 @@ export const mockChooseRemote = mock(
 );
 mock.module('@archon/git', () => ({
   removeSafeDirectory: mock(async () => undefined),
+  fetchBranch: mock(async () => undefined),
   getDefaultBranch: mockGetDefaultBranch,
   chooseRemote: mockChooseRemote,
   toRepoPath: mock((p: string) => p),

@@ -31,6 +31,7 @@ const mockExecFileAsync = mock(
     Promise.resolve({ stdout: '', stderr: '' })
 );
 mock.module('@archon/git', () => ({
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   execFileAsync: mockExecFileAsync,
   toRepoPath: (p: string) => p,
