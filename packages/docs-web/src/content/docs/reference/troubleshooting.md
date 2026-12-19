@@ -155,7 +155,10 @@ The adapter does not start, and the `/webhooks/gitea` and `/webhooks/gitlab` rou
 **Check database health:**
 ```bash
 archon doctor
-# The database check reports whether the database is reachable
+# The Database check reports whether the database is reachable, its schema vintage,
+# and every table the engine expects that is missing. A missing table fails the check
+# and is named. Starting Archon again does not recreate it; restore the database from
+# a backup.
 ```
 
 **For SQLite (default):**
@@ -166,19 +169,9 @@ SQLite requires no setup. The database is created automatically at `~/.archon/ar
 ```bash
 # Verify DATABASE_URL
 echo $DATABASE_URL
-
-# Test connection directly
-psql $DATABASE_URL -c "SELECT 1"
 ```
 
-**Verify tables exist (PostgreSQL):**
-```bash
-psql $DATABASE_URL -c "\dt"
-
-# Should show: remote_agent_codebases, remote_agent_conversations, remote_agent_sessions,
-# remote_agent_isolation_environments, remote_agent_workflow_runs, remote_agent_workflow_events,
-# remote_agent_messages
-```
+`archon doctor` connects with the same settings the server uses, so a database it reports as reachable is one Archon can reach.
 
 ## Clone Command Fails
 
@@ -354,17 +347,14 @@ docker compose --profile with-db ps postgres
 # Check postgres logs
 docker compose logs -f postgres
 
-# Test direct connection
-docker compose exec postgres psql -U postgres -c "SELECT 1"
+# Check reachability and missing tables, as the app sees them
+docker compose exec -u appuser app bun run cli doctor
 ```
 
-**Verify tables exist (Docker PostgreSQL):**
-```bash
-docker compose exec postgres psql -U postgres -d remote_coding_agent -c "\dt"
+If the `app` container cannot start, check whether the postgres server accepts connections. This is a read-only diagnostic probe; it changes nothing:
 
-# Should show: remote_agent_codebases, remote_agent_conversations, remote_agent_sessions,
-# remote_agent_isolation_environments, remote_agent_workflow_runs, remote_agent_workflow_events,
-# remote_agent_messages
+```bash
+docker compose exec postgres pg_isready -U postgres
 ```
 
 ### Docker Clone Issues

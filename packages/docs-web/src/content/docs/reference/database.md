@@ -202,12 +202,10 @@ The app converges the schema automatically on startup (see the note above for re
 **Health check:**
 ```bash
 archon doctor
-# The database check reports whether the database is reachable
-```
-
-**List tables (PostgreSQL):**
-```bash
-psql $DATABASE_URL -c "\dt"
+# The Database check reports whether the database is reachable, its schema vintage,
+# and every table the engine expects that is missing. A missing table fails the check
+# and is named. Starting Archon again does not recreate it; restore the database from
+# a backup.
 ```
 
 ## Schema Overview

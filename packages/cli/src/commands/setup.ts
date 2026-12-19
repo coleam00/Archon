@@ -40,7 +40,7 @@ import { parseConfigMapping } from '@archon/core/config/config-file';
 import { yamlTextReadsAs } from '@archon/core/config';
 import { cliWriters } from '../utils/cli-writers';
 import { getArchonConfigPath } from '@archon/paths';
-import { repoScopeRefusal } from '@archon/paths/env-loader';
+import { archonEnvFiles, repoScopeRefusal } from '@archon/paths/env-loader';
 import { parse as parseDotenv } from 'dotenv';
 import { copyArchonSkill } from './skill';
 import {
@@ -247,8 +247,9 @@ function reportLegacyRepoEnv(repoPath: string): void {
  * for a project Archon then cannot start in.
  */
 function refuseUnloadableProjectEnv(repoPath: string): void {
-  const projectEnvPath = resolveScopedEnvPath('project', repoPath);
-  if (!existsSync(projectEnvPath)) return;
+  // The loader's repo-scope file: none when the project's .archon/.env is the install's own.
+  const projectEnvPath = archonEnvFiles(repoPath).repo;
+  if (projectEnvPath === undefined || !existsSync(projectEnvPath)) return;
   const refusal = repoScopeRefusal(
     projectEnvPath,
     parseDotenv(readFileSync(projectEnvPath, 'utf8'))

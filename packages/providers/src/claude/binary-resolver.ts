@@ -19,11 +19,10 @@
  * undefined so the caller omits `pathToClaudeCodeExecutable` entirely and
  * the SDK resolves via its normal node_modules lookup.
  */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { BUNDLED_IS_BINARY, createLogger } from '@archon/paths';
 import {
   classifyBinaryPath,
+  findInstalledBinary,
   resolvePinnedBinary,
   type BinaryPathKind,
   type BinaryPinSource,
@@ -52,21 +51,6 @@ export function pathKind(path: string): PathKind {
   return classifyBinaryPath(path, error => {
     getLog().warn({ err: error, path, code: error.code }, 'claude.path_stat_failed');
   });
-}
-
-/**
- * The native installer path, else `claude` on PATH. Both must be a file: a directory
- * or other non-file would ENOENT inside the SDK's spawn. On Windows the lookup is for
- * `claude.exe` only, so an npm `.cmd` shim, which the SDK cannot spawn, is never picked.
- */
-function findUnpinnedBinary(): ClaudeBinaryResolution | undefined {
-  const nativeInstallerPath = join(homedir(), '.local', 'bin', CLAUDE_BINARY_NAME);
-  if (pathKind(nativeInstallerPath) === 'file') {
-    return { path: nativeInstallerPath, source: 'autodetect' };
-  }
-  const onPath = Bun.which(CLAUDE_BINARY_NAME, { PATH: process.env.PATH });
-  if (onPath && pathKind(onPath) === 'file') return { path: onPath, source: 'path' };
-  return undefined;
 }
 
 /** Lazy-initialized logger */
@@ -108,7 +92,7 @@ const CLAUDE_PIN: PinnedBinarySpec = {
   provider: 'claude',
   // Late-bound so a spy on this module's pathKind export applies.
   pathKind: path => pathKind(path),
-  findUnpinnedCandidate: () => findUnpinnedBinary()?.path,
+  findUnpinnedCandidate: () => findInstalledBinary(CLAUDE_PIN)?.path,
 };
 
 /** A resolved Claude binary path plus the tier that produced it. */
@@ -156,7 +140,7 @@ export async function resolveClaudeBinaryWithSource(
   // (Homebrew, npm global) is found on PATH.
   const resolved =
     resolvePinnedBinary(CLAUDE_PIN, configClaudeBinaryPath) ??
-    (BUNDLED_IS_BINARY ? findUnpinnedBinary() : undefined);
+    (BUNDLED_IS_BINARY ? findInstalledBinary(CLAUDE_PIN) : undefined);
   if (resolved) {
     getLog().info({ binaryPath: resolved.path, source: resolved.source }, 'claude.binary_resolved');
     return resolved;

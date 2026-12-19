@@ -72,7 +72,8 @@ export function watchedEnv(watch: boolean): WatchedEnvFile[] {
   if (!watch) return [];
   const { user, repo } = archonEnvFiles();
   // A file absent at boot has no identity, so creating it later is a change too.
-  return [user, repo].map(path => ({ path, identity: fileIdentity(path) }));
+  const paths = repo === undefined ? [user] : [user, repo];
+  return paths.map(path => ({ path, identity: fileIdentity(path) }));
 }
 
 /**

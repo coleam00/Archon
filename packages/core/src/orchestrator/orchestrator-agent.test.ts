@@ -627,18 +627,19 @@ describe('typed chat tools', () => {
     const results: string[] = [];
     const start = launchStarts();
     agentInvokes([launch, { ...launch, prompt: 'something else' }], results);
-    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+    const outcome = await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
       operatorDeps: start.deps,
       actor: operator,
     });
 
+    expect(outcome).toBe('answered');
     expect(results[1]).toContain('Only one workflow launch per reply');
     expect(start.written).toHaveLength(1);
     expect(start.written[0]?.bindings[0]?.startOverrides?.message).toBe(task);
   });
 
   test.each(['stream', 'batch'] as const)(
-    'a turn that ends in an error result drops its queued launch (%s)',
+    'a turn that ends in an error result fails its message and drops its queued launch (%s)',
     async mode => {
       mockSendQuery.mockImplementationOnce(async function* () {
         const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
@@ -648,11 +649,12 @@ describe('typed chat tools', () => {
       const start = launchStarts();
       const platform = makePlatform();
       platform.getStreamingMode.mockReturnValue(mode);
-      await handleMessage(platform, 'conv-1', 'fix the login bug', {
+      const outcome = await handleMessage(platform, 'conv-1', 'fix the login bug', {
         operatorDeps: start.deps,
         actor: operator,
       });
 
+      expect(outcome).toBe('failed');
       expect(start.written).toHaveLength(0);
     }
   );
@@ -683,12 +685,14 @@ describe('typed chat tools', () => {
       throw new Error('Query aborted');
     });
     const start = launchStarts();
-    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+    const outcome = await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
       operatorDeps: start.deps,
       actor: operator,
       abortSignal: controller.signal,
     });
 
+    // The operator chose to stop it: not a failure.
+    expect(outcome).toBe('answered');
     expect(start.written).toHaveLength(0);
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "archon",
-  "version": "0.20.1",
+  "version": "0.20.2",
   "private": true,
   "workspaces": [
     "packages/*"
