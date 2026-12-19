@@ -2,6 +2,8 @@ import { describe, expect, test, beforeAll, afterAll } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SettingsManager } from '@earendil-works/pi-coding-agent';
+import { trackTempRoots } from '@archon/paths/test-utils';
 
 import { PI_SHELL_TIMEOUT_MAX_MS } from './config';
 import { resolvePiSkills, resolvePiThinkingLevel, resolvePiTools } from './options-translator';
@@ -55,6 +57,8 @@ function activeState(tools: ReturnType<typeof resolvePiTools>['tools']): [string
     (tool as { defaultActive?: boolean }).defaultActive !== false,
   ]);
 }
+
+const trackTempRoot = trackTempRoots();
 
 describe('resolvePiTools', () => {
   const cwd = '/tmp/test-cwd';
@@ -246,7 +250,10 @@ describe('resolvePiTools', () => {
   test.skipIf(process.platform === 'win32')(
     'a configured shell path reaches the shell the tool spawns',
     async () => {
-      const shell = join(mkdtempSync(join(tmpdir(), 'archon-pi-shell-')), 'test-shell');
+      const shell = join(
+        trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-pi-shell-'))),
+        'test-shell'
+      );
       writeFileSync(shell, '#!/bin/sh\nprintf "spawned-by-the-configured-shell"\n', {
         mode: 0o755,
       });
@@ -254,7 +261,7 @@ describe('resolvePiTools', () => {
         tmpdir(),
         undefined,
         { KEEP: '1' },
-        { shellPath: shell }
+        { settings: SettingsManager.inMemory({ shellPath: shell }) }
       ).tools?.find(t => t.name === 'bash');
       if (!bash) throw new Error('expected a bash tool');
       const result = await bash.execute('call-1', { command: 'printf "the-default-shell"' });
@@ -270,7 +277,7 @@ describe('resolvePiTools', () => {
       tmpdir(),
       undefined,
       { KEEP: '1' },
-      { shellCommandPrefix: prefix }
+      { settings: SettingsManager.inMemory({ shellCommandPrefix: prefix }) }
     ).tools?.find(t => t.name === 'bash');
     if (!bash) throw new Error('expected a bash tool');
     const result = await bash.execute('call-1', { command: 'printf "%s" "$PRELOADED"' });
@@ -307,7 +314,9 @@ describe('resolvePiTools', () => {
         tmpdir(),
         restricted ? { allowed_tools: ['read'] } : undefined,
         { LATE_SHELL_MARKER: 'from-the-run' },
-        restricted ? { timeoutMs: 1_000 } : { timeoutMs: 1_000, defaultToolNames: ['read'] }
+        restricted
+          ? { timeoutMs: 1_000 }
+          : { timeoutMs: 1_000, settings: SettingsManager.inMemory({ defaultTools: ['read'] }) }
       );
       expect(result.builtinsSuppressed).toBe(true);
       expect(activeState(result.tools)).toEqual([

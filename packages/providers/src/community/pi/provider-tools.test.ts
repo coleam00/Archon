@@ -489,6 +489,35 @@ describe('PiProvider tools', () => {
     ]);
   });
 
+  // Without a deadline Archon leaves Pi's set alone; with only a deadline it adds two inactive
+  // shells over it. Either way Pi activates its own defaults, so a declaration that shadows one of
+  // them is refused the same: an install-wide deadline must not change which tools a node may
+  // declare.
+  test.each([
+    ['bash', 'no deadline', undefined],
+    ['bash', 'a deadline', 1_800_000],
+    ['read', 'no deadline', undefined],
+    ['read', 'a deadline', 1_800_000],
+  ] as const)(
+    'a declared tool named %s is refused alongside Pi’s own set with %s',
+    async (name, _label, shellTimeoutMs) => {
+      process.env.GEMINI_API_KEY = 'sk-test';
+      resetScript(scriptedAgentEnd());
+      mockCreateAgentSession.mockClear();
+
+      const { failure } = await consume(
+        new PiProvider().sendQuery('hi', '/tmp', undefined, {
+          model: 'google/gemini-2.5-pro',
+          ...(shellTimeoutMs === undefined ? {} : { assistantConfig: { shellTimeoutMs } }),
+          nativeTools: [{ ...declaredBash, name }],
+        })
+      );
+
+      expect(failure?.class).toBe('misconfigured');
+      expect(mockCreateAgentSession).not.toHaveBeenCalled();
+    }
+  );
+
   test('a declared tool named like a selected shell is still refused', async () => {
     process.env.GEMINI_API_KEY = 'sk-test';
     resetScript(scriptedAgentEnd());

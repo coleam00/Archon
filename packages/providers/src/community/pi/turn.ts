@@ -223,16 +223,10 @@ async function* streamSession(
   const { cwd, resumeSessionId, requestOptions, parsed } = turn;
   const nodeConfig = requestOptions?.nodeConfig;
   const settingsManager = modules.sessionSetup.seedPiSettings(modules.pi, cwd);
-  // A tool Archon builds is not Pi's own, so Pi's shell settings would not reach it: carry them.
-  // The install's shell deadline rides along the same way (`assistants.pi.shellTimeoutMs`).
-  const defaultToolNames = settingsManager.getDefaultTools();
-  const shellPath = settingsManager.getShellPath();
-  const shellCommandPrefix = settingsManager.getShellCommandPrefix();
+  // A tool Archon builds is not Pi's own, so it reads Pi's settings as Pi would. The install's
+  // shell deadline rides along (`assistants.pi.shellTimeoutMs`).
   const toolSettings: PiToolSettings = {
-    ...(defaultToolNames === undefined ? {} : { defaultToolNames }),
-    ...(shellPath === undefined ? {} : { shellPath }),
-    ...(shellCommandPrefix === undefined ? {} : { shellCommandPrefix }),
-    imageAutoResize: settingsManager.getImageAutoResize(),
+    settings: settingsManager,
     ...(turn.piConfig.shellTimeoutMs === undefined
       ? {}
       : { timeoutMs: turn.piConfig.shellTimeoutMs }),
@@ -483,10 +477,12 @@ function piCustomTools(
       ? nativeTools.buildPiNativeToolDefinitions(requestOptions.nativeTools)
       : [];
   const addedTools = [...declaredTools, ...(structuredOutputTool ? [structuredOutputTool] : [])];
+  // Where Pi keeps its own set, only the shell overlay is Archon's; Pi still activates its defaults.
+  const piKeepsItsSet = filteredTools !== undefined && !builtinsSuppressed;
   const declaredNames = new Set(declaredTools.map(tool => tool.name));
   // A shell registered inactive only stands in for Pi's own on a later activation. A tool the node
   // declares under that name replaces Pi's anyway, so the inactive shell steps aside rather than
-  // clash; a built-in the node selected still clashes below.
+  // clash; a built-in the node starts with still clashes below.
   const baseTools = (
     filteredTools ??
     (addedTools.length > 0
@@ -496,13 +492,15 @@ function piCustomTools(
     tool =>
       !('defaultActive' in tool && tool.defaultActive === false && declaredNames.has(tool.name))
   );
-  // Pi resolves a call by name alone, so a declared tool that shares a name with a
-  // built-in or the structured-output tool would silently run the wrong one.
-  const takenNames = new Set(
-    [...(baseTools ?? []), ...(structuredOutputTool ? [structuredOutputTool] : [])].map(
+  // Pi resolves a call by name alone, so a declared tool that shares a name with a built-in the
+  // node starts with or the structured-output tool would silently run the wrong one. The built-ins
+  // Pi activates itself count too, so setting the deadline does not change what is refused.
+  const takenNames = new Set([
+    ...[...(baseTools ?? []), ...(structuredOutputTool ? [structuredOutputTool] : [])].map(
       tool => tool.name
-    )
-  );
+    ),
+    ...(piKeepsItsSet ? optionsTranslator.piDefaultBuiltinNames(toolSettings.settings) : []),
+  ]);
   const clash = declaredTools.find(tool => takenNames.has(tool.name));
   if (clash) {
     throw new ClassifiedProviderError(
@@ -514,6 +512,6 @@ function piCustomTools(
   // Nothing came from Pi's set when Archon built the replacement, so Pi must not activate its own.
   return {
     tools: [...baseTools, ...addedTools],
-    suppressBuiltinTools: filteredTools === undefined || builtinsSuppressed,
+    suppressBuiltinTools: !piKeepsItsSet,
   };
 }

@@ -16,6 +16,8 @@ import {
   type AgentSession,
   type BashSpawnHook,
   type PowerShellToolOptions,
+  type ReadToolOptions,
+  type SettingsManager,
 } from '@earendil-works/pi-coding-agent';
 import { delimiter } from 'node:path';
 import { envPathKey } from '@archon/paths/env-path';
@@ -139,27 +141,46 @@ function buildBashSpawnHook(env: Record<string, string> | undefined): BashSpawnH
 }
 
 /**
- * What Archon supplies to Pi's shell tools, beyond the run's env: the settings Pi reads when it
- * builds them itself, and an optional default deadline.
- *
- * `shellPath` is Pi's own `settings.json` setting. A tool Archon builds has to carry it, because
- * Pi reads the setting only into its own local operations and the tool would otherwise spawn the
- * default shell.
+ * The getters of Pi's own settings that Pi reads when it builds its tools (`AgentSession`'s
+ * `_buildRuntime`): a tool Archon builds instead of Pi has to read the same ones, or a setting the
+ * operator made in Pi's `settings.json` is lost on that node. Pi does not export that mapping, so
+ * `piSettingsToolOptions` restates it, and the tests run each setting through a real tool.
+ */
+export type PiToolSettingsSource = Pick<
+  SettingsManager,
+  'getDefaultTools' | 'getShellPath' | 'getShellCommandPrefix' | 'getImageAutoResize'
+>;
+
+/**
+ * What Archon supplies to Pi's tools beyond the run's env: Pi's own settings, and an optional
+ * default deadline for its shells.
  *
  * `timeoutMs` is a default, not a cap: a command that names its own `timeout` keeps it, so an
  * agent that knows it needs longer still can.
  */
 export interface PiToolSettings {
-  /** Pi's `defaultTools` setting; Pi's own four when unset. */
-  defaultToolNames?: readonly string[];
-  /** Pi's `shellPath` setting, so a tool Archon builds spawns the shell Pi would. */
-  shellPath?: string;
-  /** Pi's `shellCommandPrefix` setting, which Pi puts in front of every command. */
-  shellCommandPrefix?: string;
-  /** Pi's `images.autoResize` setting, which its `read` tool is built with. */
-  imageAutoResize?: boolean;
+  /** Pi's settings for this session; unset is Pi's defaults. */
+  settings?: PiToolSettingsSource;
   /** A deadline, in ms, for a shell command that names none. Unset leaves Pi's behaviour. */
   timeoutMs?: number;
+}
+
+/**
+ * The tool options Pi derives from its settings when it builds its own tools, read once.
+ *
+ * `shellPath` reaches only the operations Pi builds itself, so a bash tool Archon supplies
+ * operations to has to carry the path in them or it spawns the default shell.
+ */
+function piSettingsToolOptions(settings: PiToolSettingsSource | undefined): {
+  shellPath: string | undefined;
+  commandPrefix: BashToolOptions['commandPrefix'];
+  autoResizeImages: ReadToolOptions['autoResizeImages'];
+} {
+  return {
+    shellPath: settings?.getShellPath(),
+    commandPrefix: settings?.getShellCommandPrefix(),
+    autoResizeImages: settings?.getImageAutoResize(),
+  };
 }
 
 /**
@@ -174,16 +195,12 @@ function withDefaultTimeout(inner: BashOperations, timeoutMs: number | undefined
   };
 }
 
-/**
- * What to pass Pi's bash tool, or `undefined` to leave the tool entirely to Pi.
- *
- * Pi reads its `shellPath` setting only when it builds the operations itself, so a tool Archon
- * supplies operations to has to carry the path in them or it spawns the default shell.
- */
+/** What to pass Pi's bash tool, or `undefined` to leave the tool entirely to Pi. */
 function bashToolOptions(
   spawnHook: BashSpawnHook | undefined,
-  { shellPath, shellCommandPrefix, timeoutMs }: PiToolSettings
+  { settings, timeoutMs }: PiToolSettings
 ): BashToolOptions | undefined {
+  const { shellPath, commandPrefix } = piSettingsToolOptions(settings);
   const operations =
     shellPath === undefined && timeoutMs === undefined
       ? undefined
@@ -193,7 +210,7 @@ function bashToolOptions(
         );
   const options: BashToolOptions = {
     ...(spawnHook === undefined ? {} : { spawnHook }),
-    ...(shellCommandPrefix === undefined ? {} : { commandPrefix: shellCommandPrefix }),
+    ...(commandPrefix === undefined ? {} : { commandPrefix }),
     ...(operations === undefined ? {} : { operations }),
   };
   return Object.keys(options).length === 0 ? undefined : options;
@@ -222,13 +239,8 @@ function buildPiTool(
 ): PiTool {
   switch (name) {
     case 'read': {
-      // Pi builds its own `read` with this setting; a tool Archon builds has to carry it too, or
-      // an operator who turned image resizing off would get it back on this node.
-      const { imageAutoResize } = toolSettings;
-      return createReadTool(
-        cwd,
-        imageAutoResize === undefined ? {} : { autoResizeImages: imageAutoResize }
-      );
+      const { autoResizeImages } = piSettingsToolOptions(toolSettings.settings);
+      return createReadTool(cwd, autoResizeImages === undefined ? {} : { autoResizeImages });
     }
     case 'bash': {
       const options = bashToolOptions(spawnHook, toolSettings);
@@ -304,6 +316,16 @@ function isPiBuiltinToolName(name: string): name is PiBuiltinToolName {
 }
 
 /**
+ * The built-ins Pi activates itself when nothing replaces its set: its `defaultTools` setting, or
+ * its default four. Other names in the setting are extension tools.
+ */
+export function piDefaultBuiltinNames(
+  settings: PiToolSettingsSource | undefined
+): PiBuiltinToolName[] {
+  return (settings?.getDefaultTools() ?? PI_DEFAULT_TOOL_NAMES).filter(isPiBuiltinToolName);
+}
+
+/**
  * The default tools of a fresh Pi session, rebuilt with managed-env injection:
  * the user's `defaultTools` setting (`SettingsManager.getDefaultTools()`), or
  * Pi's default four when no settings layer sets it. Setting `customTools`
@@ -317,9 +339,7 @@ export function buildDefaultPiTools(
   toolSettings: PiToolSettings = {}
 ): PiTool[] {
   const spawnHook = buildBashSpawnHook(env);
-  const names = (toolSettings.defaultToolNames ?? PI_DEFAULT_TOOL_NAMES).filter(
-    isPiBuiltinToolName
-  );
+  const names = piDefaultBuiltinNames(toolSettings.settings);
   return [
     ...names.map(name => buildPiTool(name, cwd, spawnHook, toolSettings)),
     ...lateShellTools(cwd, names, spawnHook, toolSettings),
@@ -373,7 +393,7 @@ export function freshPiToolNames(
  * a `BashSpawnHook`, matching Claude's `options.env` and Codex's constructor
  * `env` behavior so codebase-scoped env vars reach tool subprocesses.
  *
- * `toolSettings` carries Pi's own shell and image settings and the optional deadline. Pi applies
+ * `toolSettings` carries Pi's own settings and the optional deadline. Pi applies
  * its own settings when it builds the tools, but its bash tool is pre-constructed with no timeout,
  * so a deadline reaches only a tool Archon supplies — and supplying that tool over Pi's own, rather
  * than in place of the whole set, is what keeps Pi's settings and any extension tool in play.
