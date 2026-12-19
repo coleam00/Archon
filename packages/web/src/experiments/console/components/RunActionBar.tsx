@@ -1,9 +1,10 @@
 import type { ReactElement } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { continuePath, rerunPath } from '../lib/rerun';
+import { shortRunId } from '../lib/format';
 import { workflowEnding } from '../lib/run-status';
 import { useRunActions } from '../lib/use-run-actions';
-import type { Run } from '../primitives/run';
+import { runDetailPath, type Run } from '../primitives/run';
 import {
   AbandonButton,
   ActionFeedback,
@@ -20,6 +21,23 @@ interface RunActionBarProps {
 function offersRunningAbandon(run: Run, cancelOffersAbandon: boolean): boolean {
   return (
     run.status === 'running' && (cancelOffersAbandon || run.ownerObservation === 'unreachable')
+  );
+}
+
+function SubRunPauseHint({ run, parentRunId }: { run: Run; parentRunId: string }): ReactElement {
+  const target = run.rootRun ?? { id: parentRunId, projectId: run.projectId };
+  const relation = run.rootRun ? 'root' : 'parent';
+  return (
+    <span className="text-console-12 text-text-tertiary">
+      Pause is available from the root run.{' '}
+      <Link
+        to={runDetailPath(target)}
+        title={target.id}
+        className="underline hover:text-text-primary"
+      >
+        Open {relation} run {shortRunId(target.id)}
+      </Link>
+    </span>
   );
 }
 
@@ -51,7 +69,11 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
     <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
       <div className="flex flex-wrap items-center gap-2.75">
         {run.status === 'running' && run.operatorPause?.state !== 'requested' ? (
-          <PauseButton busy={busy} onClick={() => void call('pause')} />
+          run.operatorActions?.pause !== false ? (
+            <PauseButton busy={busy} onClick={() => void call('pause')} />
+          ) : run.parentRunId ? (
+            <SubRunPauseHint run={run} parentRunId={run.parentRunId} />
+          ) : null
         ) : null}
 
         {run.status === 'running' ? (

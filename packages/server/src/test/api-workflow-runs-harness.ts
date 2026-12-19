@@ -364,6 +364,7 @@ mock.module('@archon/core/db/isolation-environments', () => ({
 export const mockUpdateWorkflowRun = mock(async (_id: string, _update: unknown) => {});
 export const mockFindChildRuns = mock(async (_parentRunId: string): Promise<unknown[]> => []);
 export const mockFindAdoptingRuns = mock(async (_runId: string): Promise<WorkflowRun[]> => []);
+export const mockGetRunAncestry = mock(async (_runId: string): Promise<MockWorkflowRun[]> => []);
 export const mockSignalWorkflowWait = mock(
   async (_id: string, _wait: unknown, _payload?: unknown) => ({
     signaled: true,
@@ -383,6 +384,7 @@ mock.module('@archon/core/db/workflows', () => ({
   listDashboardRuns: mockListDashboardRuns,
   listAttentionQueueRows: mockListAttentionQueueRows,
   getWorkflowRun: mockGetWorkflowRun,
+  getRunAncestry: mockGetRunAncestry,
   findWorkflowRunsByIdPrefix: mockFindWorkflowRunsByIdPrefix,
   getWorkflowRunForAttention: mockGetWorkflowRun,
   updateWorkflowRunMetadataIfRunning: mockUpdateWorkflowRunMetadataIfRunning,

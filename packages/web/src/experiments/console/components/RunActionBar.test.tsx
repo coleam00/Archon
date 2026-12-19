@@ -235,3 +235,98 @@ test('a run ended by its own cancel node, with no project to re-run in, says the
     'This run was ended by the workflow. Choose a project to start a new run.'
   );
 });
+
+test('a running root run still offers Pause', () => {
+  const run = toRun({
+    id: 'root-run',
+    workflow_name: 'implement',
+    codebase_id: null,
+    status: 'running',
+    started_at: '2026-12-14T10:00:00.000Z',
+  });
+  const document = new Window().document;
+  document.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter>
+      <RunActionBar run={run} />
+    </MemoryRouter>
+  );
+  const labels = [...document.body.querySelectorAll('button')].map(button => button.textContent);
+  expect(labels).toContain('Pause');
+});
+
+test.each([
+  { parent: '4f035b1e-1111-4111-8111-111111111111', rootProject: null },
+  { parent: 'intermediate-run', rootProject: 'root project' },
+])('a running sub-run with parent $parent links to the root run', ({ parent, rootProject }) => {
+  const root = '4f035b1e-1111-4111-8111-111111111111';
+  const run = toRun({
+    id: 'sub-run',
+    workflow_name: 'implement',
+    codebase_id: null,
+    status: 'running',
+    started_at: '2026-12-14T10:00:00.000Z',
+    parent_run_id: parent,
+    operator_actions: { pause: false },
+    root_run: { id: root, codebase_id: rootProject },
+  });
+  const document = new Window().document;
+  document.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter>
+      <RunActionBar run={run} />
+    </MemoryRouter>
+  );
+  const labels = [...document.body.querySelectorAll('button')].map(button => button.textContent);
+  expect(labels).not.toContain('Pause');
+  expect(labels).toContain('Cancel');
+  const link = document.body.querySelector('a');
+  expect(link?.getAttribute('href')).toBe(
+    rootProject ? `/console/p/root%20project/r/${root}` : `/console/r/${root}`
+  );
+  expect(link?.getAttribute('title')).toBe(root);
+  expect(link?.textContent).toBe('Open root run 4f035b1e');
+  expect(document.body.textContent).toContain('Pause is available from the root run');
+});
+
+test('a sub-run labels the immediate parent when the root is unavailable', () => {
+  const run = toRun({
+    id: 'sub-run',
+    workflow_name: 'implement',
+    codebase_id: null,
+    status: 'running',
+    started_at: '2026-12-14T10:00:00.000Z',
+    parent_run_id: 'intermediate-run',
+    operator_actions: { pause: false },
+    root_run: null,
+  });
+  const document = new Window().document;
+  document.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter>
+      <RunActionBar run={run} />
+    </MemoryRouter>
+  );
+  const link = document.body.querySelector('a');
+  expect(link?.getAttribute('href')).toBe('/console/r/intermediate-run');
+  expect(link?.textContent).toMatch(/^Open parent run /);
+});
+
+test('renders the pause action the server projects, even when the run has a parent', () => {
+  const run = toRun({
+    id: 'sub-run',
+    workflow_name: 'implement',
+    codebase_id: null,
+    status: 'running',
+    started_at: '2026-12-14T10:00:00.000Z',
+    parent_run_id: 'parent-run',
+    operator_actions: { pause: true },
+  });
+  const document = new Window().document;
+  document.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter>
+      <RunActionBar run={run} />
+    </MemoryRouter>
+  );
+  expect([...document.body.querySelectorAll('button')].map(button => button.textContent)).toContain(
+    'Pause'
+  );
+  expect(document.body.querySelector('a')).toBeNull();
+});

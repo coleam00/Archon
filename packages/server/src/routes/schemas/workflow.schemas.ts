@@ -134,6 +134,15 @@ const operatorPauseFieldSchema = operatorPauseSchema.nullable().openapi({
     "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
 });
 
+const workflowRunActionsSchema = z
+  .object({
+    pause: z.boolean().openapi({
+      description:
+        'Whether the run currently accepts an operator pause request by its lifecycle and run-tree state. The pause operation still checks current ownership and permission.',
+    }),
+  })
+  .openapi('WorkflowRunActions');
+
 /** A workflow run record (wire shape with ISO string dates). */
 export const workflowRunSchema = engineWorkflowRunSchema
   .extend({
@@ -142,6 +151,7 @@ export const workflowRunSchema = engineWorkflowRunSchema
     supplied_inputs: suppliedInputsFieldSchema,
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
+    operator_actions: workflowRunActionsSchema,
     event_wait_ref: eventWaitRefFieldSchema,
     started_at: z.string(),
     active_phase_started_at: z.string().nullable(),
@@ -234,6 +244,13 @@ export const workflowRunDetailSchema = z
       conversation_platform_id: z.string().nullable(),
       owner_observation: ownerObservationSchema,
       terminal_record: terminalRecordSchema.nullable(),
+      root_run: z
+        .object({ id: z.string(), codebase_id: z.string().nullable() })
+        .nullable()
+        .openapi({
+          description:
+            "The root of a sub-run's parent chain, with its own project ID. Null for a root run or an incomplete chain.",
+        }),
       continued_from_run_id: z.string().nullable().openapi({
         description:
           'The predecessor when this run explicitly adopted a run in the same project. Null for supersession, a missing predecessor, or another project.',
@@ -319,6 +336,7 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     supplied_inputs: suppliedInputsFieldSchema,
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
+    operator_actions: workflowRunActionsSchema,
     event_wait_ref: eventWaitRefFieldSchema,
     owner_observation: ownerObservationSchema,
     /**
