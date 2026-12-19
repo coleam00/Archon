@@ -14,7 +14,6 @@ import {
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
-import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
   attentionLabelKeySchema,
@@ -71,6 +70,11 @@ import {
 } from './run-target';
 import { AttentionAnswerInvalidError, type AttentionAnswerRequest } from './workflow-operations';
 import { DEFAULT_ATTENTION_POLL_INTERVAL_MS } from '../services/run-attention-watch';
+import {
+  answerContinuation,
+  answerContinuationSchema,
+  type AnswerDeps,
+} from './answer-continuation';
 
 const refSchema = z.string().min(1);
 // Every input schema is strict: a key an operation does not take is refused as
@@ -160,6 +164,7 @@ export const attentionRefusals = refusalSet({
 });
 
 const operation = operationOver<AttentionItemDeps>();
+
 const { refuse } = attentionRefusals;
 
 /** A close that changed the item: whether it settled its set, and the starts it wrote. */
@@ -374,11 +379,8 @@ const closeFields = {
 
 /**
  * An answer's result, by what it answered. `ask`: an ask a completed run left, with what
- * its close did. `run`: the pause a run holds, named by `runId`, with `continues` (a
- * continuation host continues it). When it does not, nothing continues the run until the
- * operator does: `resumeCommand` is the
- * CLI command that does, which every surface prints as it is. `item` is the item answered,
- * as it was read.
+ * its close did. `run`: the pause a run holds, named by `runId`, with who continues the run
+ * (`continuation`). `item` is the item answered, as it was read.
  */
 export const answerAttentionItemResultSchema = z.discriminatedUnion('answered', [
   z.object({
@@ -393,8 +395,7 @@ export const answerAttentionItemResultSchema = z.discriminatedUnion('answered', 
     action: z.literal('answer'),
     item: attentionQueueItemVariants.ask,
     runId: z.string(),
-    continues: z.boolean(),
-    resumeCommand: z.string().optional(),
+    continuation: answerContinuationSchema,
   }),
 ]);
 export type AnswerAttentionItemResult = z.infer<typeof answerAttentionItemResultSchema>;
@@ -419,7 +420,7 @@ const ANSWER_REFUSALS = [
 ] as const;
 
 async function answerOutcome(
-  deps: AttentionItemDeps,
+  deps: AnswerDeps,
   ref: string,
   result: AttentionItemAnswerResult
 ): Promise<
@@ -448,12 +449,7 @@ async function answerOutcome(
           answered: 'run',
           item: result.item,
           runId: result.item.run.id,
-          continues: result.continues,
-          ...(result.continues
-            ? {}
-            : {
-                resumeCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', result.item.run.id),
-              }),
+          continuation: await answerContinuation(deps, result.item.run.id, result.continues),
         },
       };
     case 'unknown':
@@ -479,7 +475,7 @@ async function answerOutcome(
 }
 
 /** Answer the item a ref names, pinned to the pause the ref was handed out at. */
-const attentionAnswer = operation(operatorDeclarations.attentionAnswer, {
+const attentionAnswer = operationOver<AnswerDeps>()(operatorDeclarations.attentionAnswer, {
   input: answerAttentionItemInputSchema,
   result: answerAttentionItemResultSchema,
   refusals: { set: attentionRefusals, codes: ANSWER_REFUSALS },

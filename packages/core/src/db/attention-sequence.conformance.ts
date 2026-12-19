@@ -277,7 +277,11 @@ export function describeSqliteAttentionReadTablesConformance(
       ).rows;
       if (main === undefined) throw new Error('no main database file');
 
-      const source = operatorAttentionQueue(harness.store, createWorkflowHostStore().isolation);
+      const source = operatorAttentionQueue(
+        harness.store,
+        createWorkflowHostStore().isolation,
+        'wakes_none'
+      );
       const statements = await recorded(harness, async () => {
         await readAttentionList(source, {
           scope: { kind: 'all' },

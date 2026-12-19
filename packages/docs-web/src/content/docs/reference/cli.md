@@ -43,7 +43,7 @@ After you pick the default assistant, the wizard offers an optional default chat
 
 ### `doctor`
 
-Verify your Archon setup. Runs a checklist of common failure points: installed provider versions and unavailable-plugin reasons, diagnostics for each provider in use, the configured assistant's native login, database reachability, how Archon was installed (a source checkout, Homebrew, the quick installer or Docker, which decides how it is [updated](#update)), workspace writability, bundled defaults, the project a run from this directory would use (a folder project with its contained repos, or a repository not registered yet), the target repo `.env` keys kept out of runs, the script runtimes discovered workflows need, telemetry state, AI credentials connected in Archon, adapter token pings (Slack, best-effort), and whether `ARCHON_PUBLIC_URL` is set, valid, and answers `/mcp` with Archon's own `Bearer` challenge (see [Public URL for hosted AI clients](/deployment/public-url/)). Doctor exits 1 when any check fails and 0 when every check passes or is skipped. A warning does not change the exit code; the summary line counts warnings instead of reporting that all checks passed. Adapter pings report `skip` on network errors, so a flaky connection does not fail the run. `archon setup` offers to run doctor when it finishes.
+Verify your Archon setup. Runs a checklist of common failure points: installed provider versions and unavailable-plugin reasons, diagnostics for each provider in use, the configured assistant's native login, database reachability and any missing engine tables, how Archon was installed (a source checkout, Homebrew, the quick installer or Docker, which decides how it is [updated](#update)), workspace writability, bundled defaults, the project a run from this directory would use (a folder project with its contained repos, or a repository not registered yet), the target repo `.env` keys kept out of runs, the script runtimes discovered workflows need, telemetry state, AI credentials connected in Archon, adapter token pings (Slack, best-effort), and whether `ARCHON_PUBLIC_URL` is set, valid, and answers `/mcp` with Archon's own `Bearer` challenge (see [Public URL for hosted AI clients](/deployment/public-url/)). Doctor exits 1 when any check fails and 0 when every check passes or is skipped. A warning does not change the exit code; the summary line counts warnings instead of reporting that all checks passed. Adapter pings report `skip` on network errors, so a flaky connection does not fail the run. `archon setup` offers to run doctor when it finishes.
 
 ```bash
 archon doctor
@@ -296,6 +296,38 @@ the store open comes last, and it changes neither `archon.db` nor its write-ahea
 | `store_unreadable` | The home's database does not open, so restore cannot read its runs: move `archon.db`, `archon.db-wal` and `archon.db-shm` aside yourself, then run again |
 | `input_invalid` | `--backup` is missing, empty or relative |
 
+### `home compact`
+
+Shrink the SQLite database file. Run retention deletes rows, but SQLite keeps the file at its
+size until it is rewritten; compact rewrites it. Stop `archon serve` and remove the wake job
+first, and take a backup with `archon home backup` before you start.
+
+```bash
+archon home compact
+archon home compact --json
+```
+
+Compact checks that nothing uses the store, with the same checks and refusals as
+[`home restore`](#home-restore), and that the home's volume has free space of about the
+database's size, which the rewrite needs. It then sets the install hold, checks again, rewrites
+the file with SQLite's `VACUUM`, checks it with `PRAGMA quick_check`, and withdraws its hold.
+SQLite rolls back a rewrite that fails, so the store stays as it was. It never marks a run.
+`--json` prints `{ ok: true, database, before: { bytes }, after: { bytes }, quickCheck }`: the
+size of `archon.db` and its write-ahead log before and after.
+
+Over HTTP (`POST /api/backup/compact`) compact runs inside the server, which holds the store open,
+so it always refuses there, as restore does.
+
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`.
+Every refusal is decided before anything is written:
+
+| Code | When |
+|---|---|
+| `store_not_compactable` | The install uses PostgreSQL, which Archon does not compact (its `VACUUM` belongs to your database tools or provider), or the file store; `store` says which |
+| `store_absent` | The home has no database yet |
+| `disk_insufficient` | The home's volume has less free space (`freeBytes`) than the database and its write-ahead log take (`neededBytes`) |
+| `server_running`, `waker_may_run`, `install_held`, `runs_live`, `store_in_use`, `store_unreadable` | As for [`home restore`](#home-restore): something may still use the store, or it does not open |
+
 ### `home backup-schedule`
 
 Install, inspect and remove the OS timer that backs up the install on an interval and keeps
@@ -515,7 +547,7 @@ archon serve --download-only
 archon serve --no-wake
 ```
 
-By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A run then continues where it was answered (an answer in a terminal continues the run in place), or through [`workflow wake`](#workflow-wake), `workflow wake --watch` or the installed wake job. An answer given through this server's API or Web UI is recorded, and its response names those wakers instead of saying the run continues on its own. A signal sent to this server's [`POST /api/wait/signal`](/reference/api/#attention-queue) is recorded the same way, and its response reports `continuation.kind: "not_scheduled"`. A run you start or resume through the server still runs in the server. Trigger starts and webhook-source observation still run.
+By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A paused run then continues through [`workflow wake`](#workflow-wake), `workflow wake --watch`, the installed wake job, or [`workflow resume --run <run-id>`](#workflow-resume) by hand. [`workflow signal`](#workflow-signal) continues its run in the terminal; an answer, from any surface, does not. An answer given through this server's API, Web UI or chat, and a signal sent to its [`POST /api/wait/signal`](/reference/api/#attention-queue), is recorded, and its response reports `continuation.kind: "not_scheduled"` with `wakeWith`, the commands that start a waker; `archon serve` is not among them, since this server is the install's server. A run you start or resume through the server still runs in the server. Trigger starts and webhook-source observation still run.
 
 The server starts [trigger bindings](/guides/workflow-triggers/) for [the install's trigger host](/guides/workflow-triggers/#the-installs-trigger-host), kept in `ARCHON_HOME/trigger-host.json` (`ARCHON_TRIGGER_HOST` overrides it), and for the host IDs that file adopted; it is the same host [`pack bindings`](#pack-bindings) writes by default. So an answer given in the Web UI starts the next stage of a default setup with nothing to configure. At start it logs `resource_start_host_enabled` with the host, where it came from and the adopted IDs; it reads them at start, so restart it after you change the file. When several machines share one database, give each its own host.
 
@@ -997,7 +1029,7 @@ A run freezes what an install of the folder would hold: in a git checkout, its t
 
 A pack folder that also holds `.archon/workflows/<name>/` has two copies of one pack, and neither loads. A `defaults` or `fixtures` directory there is project data, not a copy, so a pack with either name still loads from its folder. An invalid manifest fails the same way. Either is reported as that pack's load error, and the project's other workflows still run. A manifest of another kind (provider, forge) does not make its directory a pack folder.
 
-The capture lives at `~/.archon/workspaces/<project>/workflow-source/runs/<run-id>/`, beside the run's artifacts, and is kept as long as the run's other output. That path is a link into `workflow-source/store/<key>/`, which holds one copy of each capture for every run of the project that froze the same files, directories, permission bits and source-resolution settings, from whichever checkout. The run row records the key, and a resume reads the entry it names through the run's link. A missing entry or link fails the run with `source_unavailable`: the link is never recreated, and a copy outside the store never stands in, nor does a link placed at `store/<key>` itself. A link to anything but that entry, or an entry whose files, directories or permissions changed, is refused the same way. A run captured before the store existed holds its own copy. Each entry is stored read-only, so a node that writes into its run's source fails at that write rather than changing the entry other runs share; Archon running as root on Linux or macOS, or a new file on Windows, is not stopped that way. A damaged entry fails every run that links to it, and a new run of the same source refuses to start; give it write back and remove it (`chmod -R u+w` then `rm -rf` on `workflow-source/store/<key>/`) and the next run stores the capture again. It is not inside `$ARTIFACTS_DIR`, which is the run's output channel. Its manifest records a content digest and the source-resolution settings, and the run row stores both too. Archon hashes the full capture during discovery, on resume and before every later command, named script or composed-source read, and refuses the read, and any container dispatch, when the capture changed. Start a fresh run to execute the current workflow.
+The capture lives at `~/.archon/workspaces/<project>/workflow-source/runs/<run-id>/`, beside the run's artifacts, and is kept as long as the run's other output. That path is a link into `workflow-source/store/<key>/`, which holds one copy of each capture for every run of the project that froze the same files, directories, permission bits and source-resolution settings, from whichever checkout. The run row records the key, and a resume reads the entry it names through the run's link. A missing entry or link fails the run with `source_unavailable`: the link is never recreated, and a copy outside the store never stands in, nor does a link placed at `store/<key>` itself. A link to anything but that entry, or an entry whose files, directories or permissions changed, is refused the same way. A run captured before the store existed holds its own copy. Each entry is stored read-only, so a node that writes into its run's source fails at that write rather than changing the entry other runs share; Archon running as root on Linux or macOS, or a new file on Windows, is not stopped that way. A home or project workspace that holds an entry is deleted the same way; see [deleting a home](/reference/archon-directories/#deleting-a-home). A damaged entry fails every run that links to it, and a new run of the same source refuses to start; give it write back and remove it (`chmod -R u+w` then `rm -rf` on `workflow-source/store/<key>/`) and the next run stores the capture again. It is not inside `$ARTIFACTS_DIR`, which is the run's output channel. Its manifest records a content digest and the source-resolution settings, and the run row stores both too. Archon hashes the full capture during discovery, on resume and before every later command, named script or composed-source read, and refuses the read, and any container dispatch, when the capture changed. Start a fresh run to execute the current workflow.
 
 When this host cannot read the capture, or a capture with its own directory is missing here, the run never falls back to live source. (A shared store entry or run link that is missing fails the run, as above.) After admission, Archon releases the run so a host that can read the capture continues it (see [`workflow wake`](#workflow-wake)); if recording that release fails, the run is recorded as failed. Before admission, execution is refused until the capture is readable. A run that started before Archon captured source resumes against the current source with a warning. An older capture without stored source-resolution settings is verified against its digest, and its settings are copied from the manifest to the run row on first resume.
 
@@ -2613,7 +2645,9 @@ depend on it.
 The command records the answer and does not continue the run itself. An answered pause is a
 due continuation: a running `archon serve` (unless started with `--no-wake`) or
 [`workflow wake`](#workflow-wake) continues it, and `workflow resume --run <run-id>` continues it by
-hand. A container run is only continued by hand; the result names the `resume` command for it.
+hand. The reply names the commands that start a waker and the `resume` command, since the CLI
+cannot tell whether a waker runs. A container run is only continued by hand; the result names
+only the `resume` command for it.
 
 **Sub-runs:** when a `workflow:` sub-run pauses, its parent pauses on a `children` wait (`.metadata.wait.childRunIds` in `archon workflow get <parentRunId> --json`). The parent has no decision of its own: each sub-run is its own [attention](#workflow-attention) item, answered by its own ref. `archon workflow attention <child-run-id>` prints that ref with the choices the sub-run's pause accepts, and `workflow wait` on the parent wakes with the first sub-run, in item order, that needs someone. A sub-run still running needs nothing; if its process stopped, its attention item says so and names `workflow resume --run <child-run-id>`. The parent continues by itself when its sub-runs finish. A child inside a `fan_out:` expansion pauses the same way, and the parent waits on every unfinished child.  A parent an older version paused on its `child_workflow` or `fan_out` gate is not continued: attention lists it as `unreadable` and names `workflow abandon`.
 
@@ -2688,11 +2722,14 @@ the starts on its own install's hosts before it returns; a server prepares only 
 trigger host, so through the API a start on another host reads `pending`. `unread` holds the
 error when a start was written but where it stands could not be read back; the answer still
 stands, and `archon trigger inspect <receipt>` shows it. For the pause a run holds,
-`answered: "run"` with `{ ref, action: "answer", item, runId, continues, resumeCommand? }`:
-`continues` when a continuation host
-continues the run by itself, and `resumeCommand` when neither holds: the command that
-continues the run (`archon workflow resume --run <run-id>`, from the CLI in the run's project), as
-for a container run. The text names, for each start
+`answered: "run"` with `{ ref, action: "answer", item, runId, continuation }`, where
+`continuation` says who continues the run. The CLI wakes no runs, so it reports
+`{ kind: "not_scheduled", wakeWith, resumeCommand }`: a waker running on the install
+continues the run, `wakeWith` lists the commands that start one, and `resumeCommand`
+(`archon workflow resume --run <run-id>`, from the CLI in the run's project) continues it
+when none runs. A run no waker continues, such as a container run, reports
+`{ kind: "not_continuable", resumeCommand }`. A server that wakes runs reports
+`{ kind: "scheduled" }` through its API and chat. The text names, for each start
 waiting on a host, whether this install drains that host, and for each one not
 started, how to start the stage by hand.
 
@@ -4757,6 +4794,8 @@ archon chat "What does the orchestrator do?"
 ```
 
 Chat prints text; `--json` is not supported.
+
+It exits 0 when the message was answered and every run it started succeeded, and 1 when handling the message failed, for example when no provider is configured or the assistant's turn ended in an error; the error is still printed as the reply. Otherwise it exits with the code of the run that ended worst. A reply that refuses or asks a question, such as which project a `/workflow run` should use, exits 0; `archon workflow run` reports a start's own status.
 
 ### `trigger`
 

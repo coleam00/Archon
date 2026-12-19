@@ -212,8 +212,8 @@ test('a captured bundled workflow rediscovers its shared command and schema in b
 test('a bundled sub-run may target a bundled block that names a shared schema', async () => {
   const { validateWorkflowResources } = await import('./validator');
   const { providerRegistry } = await import('@archon/providers');
-  const { makeTestWorkflow } = await import('./test-utils');
-  const parent = makeTestWorkflow({
+  const { makeTestResolvedWorkflow } = await import('./test-utils');
+  const parent = makeTestResolvedWorkflow({
     name: 'fake-parent',
     nodes: [{ id: 'child', workflow: 'fake-shared-block' }],
   });

@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { IsolationFailure } from '@archon/isolation';
+import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
+import { refusalFixLines } from '@archon/workflows/attention-text';
 import { PrHeadUnavailableError } from '@archon/workflows/pr-head-start';
+import { descriptor as processFixture } from '../providers/fixtures/process-provider-data';
+import { processProviderRegistration } from '../providers/process-registration';
 import { BindingStartsNothingError } from './binding-workflow';
 import { preparationRefusal } from './preparation-refusal';
 
@@ -38,4 +42,19 @@ test('a container this host cannot run is refused as container_unavailable, nami
     refusal: 'container_unavailable',
     problem: "No such image: 'archon-runner:latest'. Build the runner image first.",
   });
+});
+
+test('a start with no provider installed is refused as an install; one with providers as a default', () => {
+  const none: ProviderRegistry = { get: () => undefined, list: () => [] };
+  expect(preparationRefusal(new NoDefaultProviderError(none), 'launch_preparation')).toEqual({
+    refusal: 'no_provider_installed',
+  });
+  const installed = processProviderRegistration(processFixture, [process.execPath, 'fixture.ts']);
+  const one: ProviderRegistry = { get: () => undefined, list: () => [installed] };
+  expect(preparationRefusal(new NoDefaultProviderError(one), 'launch_preparation')).toEqual({
+    refusal: 'no_default_provider',
+  });
+  expect(refusalFixLines({ reason: 'no_provider_installed' })).toEqual([
+    'install one: archon provider add <claude|codex|pi>',
+  ]);
 });

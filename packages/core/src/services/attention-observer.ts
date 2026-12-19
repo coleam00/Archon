@@ -72,7 +72,10 @@ export async function observeHostAttention(store: ObservedStore): Promise<string
         ? []
         : [[run.id, executionClaim(run.metadata), owner.start?.requestId ?? null]];
     }),
-    noWaker: await installNoWakerItems(store),
+    // The digest only detects change, and the item's commands are fixed for an install. The
+    // observer lease moves between processes (CLI and server) on the install's trigger host,
+    // so a fixed host fact keeps a change of holder from reading as a change.
+    noWaker: await installNoWakerItems(store, 'wakes_none'),
     unread: await unreadTriggerFiles(),
   };
   return createHash('sha256').update(JSON.stringify(observation)).digest('hex');

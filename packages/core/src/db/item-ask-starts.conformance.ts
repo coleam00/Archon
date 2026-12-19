@@ -414,16 +414,6 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
         step_name: 'gate',
         data: { decision: 'approved', comment: 'Ship it.' },
       });
-      // SQLite stamps an event to the second: give each its own instant, in answer order.
-      for (const [runId, type, at] of [
-        [host, 'wait_answered', '2026-01-01T00:00:01.000Z'],
-        [child, 'wait_answered', '2026-01-01T00:00:02.000Z'],
-        [host, 'approval_received', '2026-01-01T00:00:03.000Z'],
-      ])
-        await harness.db.query(
-          'UPDATE remote_agent_workflow_events SET created_at = $1 WHERE workflow_run_id = $2 AND event_type = $3',
-          [at, runId, type]
-        );
       await store.recordItemRuling({ ...on, text: 'Land only with a permission check.' });
       await Bun.sleep(5);
       await withdrawAttentionItem(deps, rename ?? '', operator, 'cli');
@@ -507,6 +497,46 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       );
     } finally {
       await removeTempTree(directory);
+      await harness.close();
+    }
+  });
+
+  test("a wait answer and a ruling recorded in one second keep that order in the item read and the item's answers", async () => {
+    const harness = await makeHarness();
+    try {
+      const first = await waitingRun(harness, { item_key: 'issue-1' });
+      const run = await harness.store.getWorkflowRun(first);
+      const item = await harness.store.getItem(String(run?.item_id));
+      const act = { via: 'cli' as const, by: null, byProof: null, fromRun: null };
+      const on = { projectKey: String(item?.projectKey), key: 'issue-1', ...act };
+      // Each pair lands in one second, so a whole-second event time would misorder it.
+      const inOneSecond = async (): Promise<void> => {
+        while (Date.now() % 1000 >= 800) await Bun.sleep(5);
+      };
+      await inOneSecond();
+      await harness.store.answerAttentionWait(first, waitAnswer('use-main'));
+      await Bun.sleep(2);
+      const { ruling: after } = await harness.store.recordItemRuling({ ...on, text: 'After.' });
+      // The item is held by the first run: the second waits in a run below it.
+      const second = await waitingRun(harness, { parent_run_id: first });
+      await inOneSecond();
+      const { ruling: before } = await harness.store.recordItemRuling({ ...on, text: 'Before.' });
+      await Bun.sleep(2);
+      await harness.store.answerAttentionWait(second, waitAnswer('use-dev'));
+
+      // Wait answers by run id, rulings by ruling id; ask entries carry neither kind.
+      const order = (entries: readonly unknown[]) =>
+        entries.flatMap(entry => {
+          const e = entry as { kind?: string; runId?: string; id?: string };
+          return e.kind === 'attention' ? [e.runId] : e.kind === 'ruling' ? [e.id] : [];
+        });
+      const recorded = [first, after.id, before.id, second];
+      const { readItemAnswers } = await import('../workflows/item-answers');
+      const answers = await readItemAnswers(harness.store, item?.id ?? '');
+      expect('entries' in answers ? order(answers.entries) : answers).toEqual(recorded);
+      const read = await readIssue(harness.store, on.projectKey);
+      expect(order(read?.answers ?? [])).toEqual(recorded);
+    } finally {
       await harness.close();
     }
   });

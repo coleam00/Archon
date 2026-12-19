@@ -2003,7 +2003,9 @@ describe('runFixtures exec-code isolation (#2851)', () => {
     });
     expect(report.results[0].pass).toBe(true);
     for (const output of [formatFixtureReport(report), JSON.stringify(report)]) {
-      expect(output).toContain("Script node 'code' failed [exit 7]: no diagnostic output");
+      expect(output).toContain(
+        "Script node 'code' failed [exit 7] running 'bun': no diagnostic output"
+      );
       expect(output).not.toContain('private-inline-body-marker');
       expect(output).not.toContain('Command [REDACTED]');
     }

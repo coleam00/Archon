@@ -33,11 +33,11 @@ In chat, Claude, Codex and Pi launch runs through the native `invoke_workflow` t
 
 ## Structured output guarantees
 
-When a node sets `output_format`, the parsed output is validated against the schema before downstream nodes see it. A node that produces no schema-valid output fails. A correction never uses up a loop iteration, its usage counts in the node's usage, and an answer cut off by a timeout or an abort is not asked again. How hard the provider works to produce valid output depends on its tier, which `GET /api/providers` reports as `capabilities.structuredOutput`. Whether Archon asks again after a miss is a separate fact, reported as `capabilities.structuredOutputCorrection`:
+When a node sets `output_format`, the parsed output is validated against the schema before downstream nodes see it. A node that produces no schema-valid output fails. A correction never uses up a loop iteration, its usage counts in the node's usage, and an answer cut off by a timeout or an abort is not asked again. An answer the provider stopped at its output-token limit is never accepted and never asked again, even when what was cut off still parses and fits the schema: the node fails as `schema_unmet` with the output limit named, and is retried only under `retry.on_error: schema_unmet` or `all`. This needs a provider that reports why a turn stopped; Codex does not yet, and reports an incomplete response as an error instead. How hard the provider works to produce valid output depends on its tier, which `GET /api/providers` reports as `capabilities.structuredOutput`. Whether Archon asks again after a miss is a separate fact, reported as `capabilities.structuredOutputCorrection`:
 
 | Provider | Tier | How it works | On a validation miss |
 |---|---|---|---|
-| Claude | enforced | The SDK constrains decoding to the schema. A refusal or `max_tokens` truncation can still bypass the constraint, which is why the output is validated anyway. | The Claude SDK retries an invalid answer itself; if it gives up, the node fails. |
+| Claude | enforced | The SDK constrains decoding to the schema. A refusal or `max_tokens` truncation can still bypass the constraint, which is why the output is validated anyway and a `max_tokens` answer is refused. | The Claude SDK retries an invalid answer itself; if it gives up, the node fails. |
 | Codex | enforced | The turn's output schema constrains decoding. The output is validated anyway, for the same reason. | The executor asks the same Codex thread to correct it with the schema errors, up to 3 times, then fails the node. The correction sends only the errors, and the agent's work in the thread is kept. |
 | Pi | best-effort | The schema, which must have `type: object` at its root, becomes the parameters of a `structured_output` tool the prompt asks the model to call. Pi validates each call and returns errors to the model in the same session; after 3 invalid calls the turn ends without output. A model that answers in text instead has JSON extracted from the reply, never from its thinking. The tool call cannot be forced, so the tier stays best-effort. | The executor asks again in a fresh session with the original prompt and the schema errors, up to 3 times, then fails the node. |
 
@@ -122,7 +122,11 @@ A compiled Archon finds Codex in this order:
 1. `CODEX_BIN_PATH` in the environment.
 2. `assistants.codex.codexBinaryPath` in config.
 3. A binary you place at `~/.archon/vendor/codex/codex` (`codex.exe` on Windows).
-4. Common npm global locations: `~/.npm-global/bin/codex`, `/opt/homebrew/bin/codex` and `/usr/local/bin/codex`, or `%APPDATA%\npm\codex.cmd` and `%USERPROFILE%\.npm-global\codex.cmd` on Windows. For any other npm prefix, set the path explicitly.
+4. npm's default global install locations: `~/.npm-global/bin/codex`, `/opt/homebrew/bin/codex` and `/usr/local/bin/codex`, or `%APPDATA%\npm\codex.cmd` and `%USERPROFILE%\.npm-global\codex.cmd` on Windows.
+5. `~/.local/bin/codex`, where Codex's standalone installer puts it (`codex.exe` on Windows).
+6. `codex` on `PATH` (`codex.exe` on Windows).
+
+For a binary in none of these places, set the path explicitly, to the native `codex` binary itself. The `codex` an npm global install puts on `PATH` is a Node launcher; its native binary is `vendor/<target>/bin/codex` inside the package's `@openai/codex-<platform>` dependency.
 
 A source install runs the binary from the `@openai/codex` package Archon depends on, unless you set a path.
 
