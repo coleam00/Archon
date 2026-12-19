@@ -1,9 +1,9 @@
 import type { ReactElement, ReactNode } from 'react';
 
 /**
- * A failed read on a Factory page: what could not be read and why (`children`), and a Retry
- * that reads it again, so a failure never dead-ends (owner change of 2026-11-19, point 5).
- * Whatever else the page drew stays drawn.
+ * A failed console read: what could not be read and why (`children`), and a Retry that reads
+ * it again, so a failure never dead-ends (owner change of 2026-11-19, point 5). Whatever else
+ * the view drew stays drawn.
  */
 export function ReadFailure({
   retry,
