@@ -607,7 +607,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(cancelled).toContain('build was cancelled; no step followed it');
   expect(cancelled).toContain(`archon item end --project acme/web --item ${release}`);
 
-  // A failed run: its error, and the restart from its record that closes it.
+  // A failed run: its error, the restart from its record that closes it, and the item's end.
   const failed = attentionItemLines(
     {
       ...stopped,
@@ -621,6 +621,9 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(failed).toContain('archon workflow restart --run run-9');
   expect(failed).toContain(
     'archon workflow run --workflow check --project <project> --supersedes run-9 --input'
+  );
+  expect(failed).toContain(
+    "or end the item, which closes this: archon item end --project acme/web --item 'release 1' --reason <why> --as <name>"
   );
   // One that failed with an unknown outcome names the nodes and is resumed or abandoned: a
   // restart would not close it, and with no item there is no item to read.
