@@ -5,41 +5,21 @@
 
 import { join, normalize, resolve, sep, relative, isAbsolute, parse } from 'path';
 import type { PlatformPath } from 'path';
-import { homedir } from 'os';
 import { mkdir } from 'fs/promises';
 import { readFileSync } from 'fs';
 import { createLogger } from './logger';
 
-// The keys that decide the home live in a module with no imports; see there for why.
+// The keys that decide the home, and the function that reads them, live in modules that load
+// no logger; see there for why.
 export { ARCHON_HOME_INPUT_KEYS } from './home-input-keys';
+export { expandTilde, getArchonHome, isDocker } from './archon-home';
+import { getArchonHome } from './archon-home';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('archon-paths');
   return cachedLog;
-}
-
-/**
- * Expand ~ to home directory
- */
-export function expandTilde(path: string): string {
-  if (path.startsWith('~')) {
-    const pathAfterTilde = path.slice(1).replace(/^[/\\]/, '');
-    return join(homedir(), pathAfterTilde);
-  }
-  return path;
-}
-
-/**
- * Detect if running in Docker container
- */
-export function isDocker(env: NodeJS.ProcessEnv = process.env): boolean {
-  return (
-    env.WORKSPACE_PATH === '/workspace' ||
-    (env.HOME === '/root' && Boolean(env.WORKSPACE_PATH)) ||
-    env.ARCHON_DOCKER === 'true'
-  );
 }
 
 /**
@@ -81,37 +61,6 @@ export function isWSL(): boolean {
  */
 export function getWSLDistroName(): string | undefined {
   return process.env.WSL_DISTRO_NAME ?? undefined;
-}
-
-/**
- * Get the Archon home directory
- * - Docker: /.archon
- * - Local: ARCHON_HOME, else ARCHON_INSTALL_HOME (see agentArchonHomeEnv), else ~/.archon
- *
- * Always absolute: a relative ARCHON_HOME is resolved against this process's cwd, so the
- * value keeps its meaning when it is handed to a child that runs in another cwd.
- */
-export function getArchonHome(env: NodeJS.ProcessEnv = process.env): string {
-  if (isDocker(env)) {
-    return '/.archon';
-  }
-
-  const envHome = env.ARCHON_HOME;
-  if (envHome) {
-    if (envHome === 'undefined') {
-      throw new Error(
-        'ARCHON_HOME is set to the literal string "undefined". ' +
-          'This indicates a bug where an undefined value was coerced to a string. ' +
-          'Unset ARCHON_HOME or provide a valid path.'
-      );
-    }
-    return resolve(expandTilde(envHome));
-  }
-
-  // An agent node's env: ARCHON_HOME blank, the install's home carried here.
-  if (env.ARCHON_INSTALL_HOME) return resolve(expandTilde(env.ARCHON_INSTALL_HOME));
-
-  return join(homedir(), '.archon');
 }
 
 /**

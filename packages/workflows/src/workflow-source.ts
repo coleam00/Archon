@@ -88,6 +88,7 @@ export {
 } from './workflow-source/source-pack';
 export { captureWorkflowSource } from './workflow-source/capture';
 export {
+  assertWithdrawable,
   publishCapture,
   unreferencedEntries,
   withdrawUnreferencedEntries,

@@ -142,7 +142,10 @@ export type AttentionItemAnswerResult =
   | {
       kind: 'answered';
       item: Answerable;
-      /** True when a continuation host continues the run from this answer by itself. */
+      /**
+       * True when the run is eligible for a continuation host (`continuablePause`). Whether a
+       * host runs that continues it is the host's to say (`HostWaking` in `./answer-continuation`).
+       */
       continues: boolean;
     };
 

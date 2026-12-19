@@ -42,7 +42,6 @@ function standing(
     /** The queue holds a stop for a failed run of the item. */
     failed?: boolean;
     refused?: boolean;
-    refusedAtLimit?: boolean;
     /** The queue lists a start of the item queued on a host this install does not drain. */
     undrained?: boolean;
   } = {}
@@ -70,23 +69,6 @@ function standing(
         : []),
       ...(facts.refused === true ? [{ kind: 'refused_start' as const }] : []),
       ...(facts.undrained === true ? [{ kind: 'undrained_start' as const }] : []),
-      ...(facts.refusedAtLimit === true
-        ? [
-            {
-              kind: 'refused_start' as const,
-              start: {
-                reason: 'start_limit',
-                reasonText: 'it reached its start limit',
-                receiptId: 'r1',
-                bindingId: 'build',
-                hostId: null,
-                workflow: 'build',
-                itemKey: 'order-1',
-                retryable: true,
-              },
-            },
-          ]
-        : []),
     ],
     merged: facts.merged ?? false,
     ended: facts.ended ?? null,
@@ -240,18 +222,18 @@ describe('where an item stands', () => {
     expect(standing(split, { stopped: true }).state).toBe('stopped');
   });
 
-  test('an item that split into parts never needs a decision of its own while they go on', () => {
+  test('an item that split into parts rests unless attention lists a stop for it', () => {
     const parts = [{ done: true }, { done: false }];
     // Live 199: its split ended 'split' and nothing followed; its work goes on in its parts.
     const split = [run('r1', 'completed', { outcome: 'split' })];
     expect(standing(split, { parts }).state).toBe('resting');
-    expect(standing(split, { parts, stopped: true }).state).toBe('resting');
-    expect(standing([run('r1', 'failed')], { parts, failed: true }).state).toBe('resting');
-    expect(standing([run('r1', 'running')], { parts }).state).toBe('running');
-    // Except a start refused on it: its parts go on, but nothing starts its next stage.
+    // Attention hides a quiet stop on an item with parts (`goesOnElsewhere`); a stop it lists
+    // (a failure, a limit, a refused start, an incomplete hand-off) places the item as any
+    // item. That is the stop list's rule, not standing's: standing follows what it lists.
+    expect(standing(split, { parts, stopped: true }).state).toBe('stopped');
+    expect(standing([run('r1', 'failed')], { parts, failed: true }).state).toBe('failed');
     expect(standing(split, { parts, refused: true }).state).toBe('stopped');
-    // A start refused at its limit is the item's own decision made: it stays at rest.
-    expect(standing(split, { parts, refusedAtLimit: true }).state).toBe('resting');
+    expect(standing([run('r1', 'running')], { parts }).state).toBe('running');
     expect(standing(split, { parts, refused: true, merged: true }).state).toBe('done');
   });
 

@@ -96,6 +96,7 @@ describe('a start refused before launch', () => {
             workflow: 'stage-ai',
             reason: 'no_default_provider',
             refusedAt: expect.any(String),
+            retryable: true,
           },
         ],
       }),
@@ -359,10 +360,28 @@ describe('a start refused before launch', () => {
     const [, receiptId] = String(onOrder?.ref).split(':');
     for (const text of [ended, await cli(route.attention, ['workflow', 'attention', '--all'])])
       expect(text).not.toContain(`archon trigger retry --receipt ${receiptId ?? ''}`);
+    // Its binding keeps the template intent to place it, so `trigger list` must not read that
+    // intent as a recorded start and offer the retry.
+    const receipts = JSON.parse(await cli(route.trigger, ['trigger', 'list'])) as {
+      id: string;
+      refusedBindings: unknown[];
+    }[];
+    expect(receipts.find(receipt => receipt.id === receiptId)?.refusedBindings).toEqual([
+      expect.objectContaining({
+        status: 'rejected',
+        refusal: expect.objectContaining({ reason: 'inputs_unmapped' }),
+        retry: null,
+      }),
+    ]);
     // The retry agrees with the offer: mapping the same frozen result again refuses again.
-    const retried = await attempt(route.retry, ['trigger', 'retry', '--receipt', receiptId ?? '']);
-    expect(retried.exitCode).toBe(2);
-    expect(retried.stderr).toContain('recorded no start');
+    const retried = await attempt(route.retry, [
+      ...['trigger', 'retry', '--receipt', receiptId ?? '', '--json'],
+    ]);
+    expect(retried.exitCode, retried.stderr).toBe(2);
+    expect(JSON.parse(retried.stdout)).toMatchObject({
+      ok: false,
+      refusal: { code: 'not_retryable' },
+    });
     const order = itemReadSchema.parse(
       JSON.parse(await cli(route.runs, ['workflow', 'runs', '--item', 'order-1', '--json']))
     );

@@ -28,3 +28,16 @@ describe("a signal's continuation that did not succeed", () => {
     expect(line).not.toContain('retries');
   });
 });
+
+describe('a signal on a host that wakes no runs', () => {
+  test("names the install's wakers from the result, not a list of its own", () => {
+    const line = signalContinuationText({
+      runId,
+      kind: 'not_scheduled',
+      wakeWith: ['archon workflow wake schedule install'],
+    });
+    expect(line).toContain('this host wakes no runs');
+    expect(line).toContain('archon workflow wake schedule install');
+    expect(line).not.toContain('or a server');
+  });
+});

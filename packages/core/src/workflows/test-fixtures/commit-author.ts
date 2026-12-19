@@ -134,12 +134,7 @@ await import(${JSON.stringify(resolve(import.meta.dir, '../../../../cli/src/cli.
     if (await child.exited) throw new Error('CLI workflow failed');
   } else {
     const source = await prepareWorkflowSource(deps, { sourceRoot: project });
-    const discovery = await discoverWorkflowsWithConfig(
-      project,
-      loadConfig,
-      deps.providers,
-      source.roots
-    );
+    const discovery = await discoverWorkflowsWithConfig(project, loadConfig, source.roots);
     const workflow = discovery.workflows.find(entry => entry.workflow.name === 'author')?.workflow;
     if (!workflow) throw new Error(JSON.stringify(discovery.errors));
     // A drained start, as every start is: in place, or in a worktree of its own.

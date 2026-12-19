@@ -1,11 +1,11 @@
 import { userAiPrefsRefusals } from '../run-preflight';
-import type { DagNode } from '../schemas';
+import type { DagNode, ResolvedWorkflow } from '../schemas';
 import { isWorkflowScoped, readComposedMeta } from '../compiled-command';
 import { readAuthoredWorkflowModel } from '../node-model-resolution';
 import { buildBaseAiProfile, UserAiPrefsError } from '../base-ai-profile';
 import { isAliasRef, resolveModelRef } from '../model-validation';
 import type { ResolvedAiProfile } from '../model-validation';
-import type { ResourceValidation, ValidatedWorkflow } from './context';
+import type { ResourceValidation } from './context';
 import type { ValidationConfig, ValidationIssue } from './types';
 
 const MODEL_CONFIG_HINT =
@@ -40,7 +40,7 @@ export function buildValidationAiProfile(
  */
 export function validateUserAiPrefs(
   { config, defaultProvider, aiProfile, issues }: ResourceValidation,
-  workflow: ValidatedWorkflow
+  workflow: ResolvedWorkflow
 ): void {
   if (!aiProfile) return;
   const refusals = userAiPrefsRefusals(
@@ -107,7 +107,7 @@ function validateModelRef(
 /** Check the workflow-level model ref as the author wrote it, once, at workflow level. */
 export function validateWorkflowModel(
   validation: ResourceValidation,
-  workflow: ValidatedWorkflow
+  workflow: ResolvedWorkflow
 ): void {
   const { model } = readAuthoredWorkflowModel(workflow);
   if (model) validateModelRef(validation, model, { workflow: workflow.name });

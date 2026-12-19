@@ -77,13 +77,23 @@ import {
 import { readCompletedRunResult, resultCommitOf } from './run-result';
 import { getTerminalRecord } from './terminal-record';
 import { changeSizeSchema } from './schemas/change-size';
-import { readItemStopped, triggerFileReportSchema } from './schemas/run-metadata';
+import {
+  readItemStopped,
+  stoppedLimitSchema,
+  storedStoppedRefusalSchema,
+  triggerFileReportSchema,
+} from './schemas/run-metadata';
 import { readChangeSize } from './change-size';
 import { runFields, runFieldsSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
 import { readParts } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
-import { askAnswers, itemAnswer, itemAnswerSchema } from './item-answers';
+import {
+  ITEM_ANSWER_EVENT_TYPES,
+  itemAnswerSchema,
+  itemAnswerTimeline,
+  itemRunTree,
+} from './item-answers';
 import { itemHeldBehindSchema, itemHolds, type ItemHeldBehind } from './item-held-behind';
 import { recordedSpendSchema } from './schemas/run-usage-report';
 import { readItemUsage } from './run-usage-read';
@@ -159,6 +169,19 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * (`item_stopped.handOffIncomplete`), kept here after a later step hides its stop.
    */
   handOffIncomplete: z.array(triggerFileReportSchema).optional(),
+  /**
+   * The starts the run's end caused that its stop (`item_stopped`) records as refused: at its
+   * start limit (`limit`) or before launch (`refused`). A record, not a standing: it stays while
+   * an open ask or wait holds the stop back and after a later step moves the item on (a grant
+   * leaves `limit` set). Whether a refusal still stops the item is the attention queue's
+   * `stopped` item. Absent when the stop records neither.
+   */
+  stopRecord: z
+    .object({
+      limit: stoppedLimitSchema.optional(),
+      refused: z.array(storedStoppedRefusalSchema).optional(),
+    })
+    .optional(),
 });
 export type WindowItemRun = z.infer<typeof windowItemRunSchema>;
 
@@ -398,14 +421,17 @@ async function itemRun(
     // One run's unreadable record must not fail the whole item read; that run's own start
     // refuses on it (`readPrHead`).
     prHead: prHeadRunMetadataSchema.safeParse(run.metadata?.[PR_HEAD_METADATA_KEY]).data ?? null,
-    ...handOffIncompleteOf(run),
+    ...stopRecordOf(run),
   };
 }
 
-/** The incomplete hand-off a run recorded on its stop, when it recorded one. */
-function handOffIncompleteOf(run: WorkflowRun): Pick<WindowItemRun, 'handOffIncomplete'> {
-  const recorded = readItemStopped(run.metadata)?.handOffIncomplete;
-  return recorded === undefined ? {} : { handOffIncomplete: recorded };
+/** What the run's stop recorded about the starts its end caused; empty when it recorded none. */
+function stopRecordOf(run: WorkflowRun): Pick<WindowItemRun, 'stopRecord' | 'handOffIncomplete'> {
+  const { limit, refused, handOffIncomplete } = readItemStopped(run.metadata) ?? {};
+  return {
+    ...(limit || refused ? { stopRecord: { limit, refused } } : {}),
+    ...(handOffIncomplete ? { handOffIncomplete } : {}),
+  };
 }
 
 function readLink(itemId: string, link: ItemLink): ItemReadLink {
@@ -651,11 +677,7 @@ export async function placeItem(
   if (placing === null) return null;
   const { waiting, found, merge, linkReads, end } = placing;
   const own = { values: found.runs, degraded: found.degraded };
-  const tree = new Set([
-    ...own.values.map(run => run.id),
-    ...own.degraded.map(report => report.runId),
-    ...found.descendantIds,
-  ]);
+  const tree = new Set(itemRunTree(found));
   const { values, degraded } = install.queue;
   // An ask no run holds belongs to the item it was left on.
   const questions = values
@@ -709,22 +731,21 @@ export async function placeItem(
     const events =
       tree.size === 0
         ? new Map<string, WorkflowEventRow[]>()
-        : await source.store.listEventsForRuns([...tree], ['wait_answered', 'approval_received']);
+        : await source.store.listEventsForRuns([...tree], ITEM_ANSWER_EVENT_TYPES);
     const {
       rulings,
       degraded: factsDegraded,
       ...facts
     } = await readItemFacts(source, found.item, merge, linkReads, end, dependsOn);
     const terminalEvents = await completionEvents(source, own.values);
-    const asks = splitAttentionRead(await source.store.listItemAsks(found.item.id));
-    const answers = [
-      ...[...events.values()].flat().map(itemAnswer),
-      ...rulings,
-      ...askAnswers(asks.values, new Set(asks.degraded.map(report => report.runId))),
-    ]
-      // Stable: ties keep store order (run append order, ruling order, last answer before settle).
-      // Core's `itemAnswers` gives bindings this list's asks and standing rulings in this order.
-      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const askReads = await source.store.listItemAsks(found.item.id);
+    const asks = splitAttentionRead(askReads);
+    // An unreadable ruling or ask is reported in `degraded`, so `unreadable` adds nothing here.
+    const { answers } = itemAnswerTimeline({
+      events: [...events.values()].flat(),
+      rulings,
+      asks: askReads,
+    });
     const holds = await itemHolds(source, found.item.id, own.values);
     const startLimits = await source.store.readItemStartLimits(found.item.id);
     const queued: ItemQueuedStart[] = [];

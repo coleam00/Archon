@@ -839,6 +839,7 @@ export class SqliteAdapter implements IDatabase {
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         item_key TEXT,
         retries_receipt_id TEXT,
+        fired_source TEXT,
         UNIQUE(source_instance_id, delivery_id)
       );
 
@@ -872,6 +873,27 @@ export class SqliteAdapter implements IDatabase {
         execution_claim TEXT,
         PRIMARY KEY (receipt_id, binding_id, run_id),
         FOREIGN KEY (receipt_id, binding_id)
+          REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
+      );
+
+      -- An operator's grant of one more start past a start limit; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_start_grants (
+        refusal_receipt_id TEXT NOT NULL,
+        binding_id TEXT NOT NULL,
+        item_id TEXT NOT NULL REFERENCES remote_agent_items(id),
+        retry_receipt_id TEXT NOT NULL,
+        limit_name TEXT NOT NULL,
+        request_id TEXT UNIQUE,
+        by_declared TEXT,
+        by_user_id TEXT,
+        by_proof TEXT,
+        via TEXT NOT NULL,
+        from_run_id TEXT,
+        from_node_path TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (refusal_receipt_id, binding_id),
+        UNIQUE (retry_receipt_id, binding_id),
+        FOREIGN KEY (retry_receipt_id, binding_id)
           REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
       );
 
@@ -1090,6 +1112,10 @@ export const sqliteDialect: SqlDialect = {
 
   now(): string {
     return "datetime('now')";
+  },
+
+  timestamp(at: Date): string {
+    return at.toISOString().replace('T', ' ').replace('Z', '');
   },
 
   jsonMerge(column: string, paramIndex: number): string {

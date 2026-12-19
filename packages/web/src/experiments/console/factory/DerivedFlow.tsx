@@ -31,7 +31,7 @@ import { toneOfKind, type ColumnTone } from './lib/map-columns';
 import { MapLegend } from './map/MapLegend';
 import { LIVE_FITTING, useMapCamera, type Fitting } from './map/useMapCamera';
 import { usePackGraph } from './map-structure';
-import { ReadFailure } from './ReadFailure';
+import { ReadFailure } from '../components/ReadFailure';
 import { cardTone, TONES, type Tone } from './tones';
 import { groupsOf } from './lib/view-groups';
 import { stageLabel } from './lib/stage-words';

@@ -233,6 +233,21 @@ export async function verifyMcpAccessToken(
   }
 }
 
+/**
+ * The name and email a web person signed up with, by their Better Auth id: what the OAuth bearer
+ * path names their canonical user with, since a person can sign up and consent inside a hosted
+ * client's connect flow without any request that maps them as a session does. Null without web
+ * login or for an unknown id. Neither value is logged.
+ */
+export async function webPersonOf(
+  betterAuthUserId: string
+): Promise<{ name: string; email: string } | null> {
+  const auth = getAuth();
+  if (!auth) return null;
+  const person = await (await auth.$context).internalAdapter.findUserById(betterAuthUserId);
+  return person && { name: person.name, email: person.email };
+}
+
 // Better Auth makes Auth<Options> invariant, so an explicit broad return type
 // loses this instance's concrete options and is not assignable to cached.
 function buildAuth(env: NodeJS.ProcessEnv) {

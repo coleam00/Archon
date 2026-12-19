@@ -17,7 +17,12 @@ import { runAttention } from '@archon/workflows/schemas/workflow-run';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { spellRunCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { childBlockLines, unreadableRunLines } from '@archon/workflows/attention-text';
+import {
+  childBlockLines,
+  runAttentionLines,
+  unreadableRunLines,
+} from '@archon/workflows/attention-text';
+import type { LimitFailure } from '@archon/workflows/node-record-reader';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 
@@ -117,6 +122,11 @@ export interface PausedGateContext {
    * agent may tell the user to type. Omitted means the CLI's `archon workflow <command>`.
    */
   surface?: WorkflowCommandSurface;
+  /**
+   * What the run's usage-limit wait waits for (`readRunLimit`): it names the credential that
+   * ran out and how to switch it. Absent when unread or not recorded; nothing is then offered.
+   */
+  limit?: LimitFailure;
 }
 
 const PAUSED_RUN_HEADER = '## Paused run\n\n';
@@ -162,14 +172,16 @@ export function formatPausedGateSection(gate: PausedGateContext): string {
         childBlockLines(attention).join('\n')
       );
     case 'usage_limit':
+      // The lines are the run view's own, so chat names the credential and the switch as
+      // `workflow get` does; the prose around them says when to use which.
       return (
         PAUSED_RUN_HEADER +
         `Run \`${runId}\` (**${workflowName}**) is paused on a provider usage or rate limit and ` +
-        `tries again on its own at ${attention.resumeAt}; if the limit persists, it pauses ` +
-        `again. It has nothing you can answer. If the user wants it to go on another account, ` +
-        `set the credential default with credentialUse: it goes again on the next pass, on the new one. ` +
-        `Resume it only if the user wants to try sooner: \`${spellRunCommand(surface, 'resume', runId)}\`. ` +
-        `Abandon it only if the user wants it stopped: \`${spellRunCommand(surface, 'abandon', runId)}\`.`
+        'tries again on its own; if the limit persists, it pauses again. It has nothing you can ' +
+        'answer. Of the steps below, offer a credential switch, when one is listed, only if the ' +
+        'user wants it to go on another account; a resume only if they want to try sooner; and ' +
+        'abandon only if they want it stopped:\n' +
+        runAttentionLines(surface, gate.run, gate.limit).join('\n')
       );
     case 'attention':
       return (
@@ -516,7 +528,7 @@ ${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` t
 - \`archon workflow get <run-id> [--json]\` — one run's status/error (add \`--verbose\` for per-node detail)
 - \`archon workflow status [--json]\` — active runs only (running/paused) for this project
 - \`archon workflow run --workflow <workflow> --project <project> --message "<message>" --no-follow\` — start a run in the background (returns once it is admitted or queued). It takes \`--project\`, never \`--${CHAT_PROJECT_ID_ARG}\`: name this project
-- \`archon workflow answer --ref <ref> --choose <decision> [--text <text>]\` — answer a paused run's question. The paused-run section of this prompt, or \`archon workflow attention <run-id>\`, gives the exact ref and the choices it accepts; use one of those commands as given. Pass the user's own words as the text, never a summary: the next node reads the text as the wait's output. The command says whether the run continues on its own; when it says to resume, run \`archon workflow resume --run <run-id>\` or the run stays stranded.
+- \`archon workflow answer --ref <ref> --choose <decision> [--text <text>]\` — answer a paused run's question. The paused-run section of this prompt, or \`archon workflow attention <run-id>\`, gives the exact ref and the choices it accepts; use one of those commands as given. Pass the user's own words as the text, never a summary: the next node reads the text as the wait's output. With \`--json\`, its \`continuation.kind\` says who continues the run: on \`not_scheduled\` (this process wakes no runs) or \`not_continuable\` (no waker takes the run up), run its \`continuation.resumeCommand\` or the run may stay stranded; on \`scheduled\` a waker continues it, so do not resume.
 - \`archon workflow resume --run <run-id> [--json]\` — continue a failed or paused run, skipping completed nodes: it hands the run to a background process and returns once that process has claimed it; follow it with \`archon workflow logs <run-id> --follow\` or \`archon workflow wait <run-id>\`. A refusal carries a \`code\`, and \`final: true\` means resuming again cannot work until something else changes the run. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
 - \`archon workflow cancel --run <run-id> [--json]\` — stop a pending or running run: a run another process owns has that process stopped first; a sub-run with no owner of its own stops at its root's next status check when the root's owner answers; it refuses (pointing at abandon) when no owner answers. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
 - \`archon workflow abandon --run <run-id> [--json]\` — discard a run whose owner is gone: it stops a live detached owner first, and when no owner answers it records \`cancelled\` and prints the host and pid the run recorded. Like cancel, it takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`

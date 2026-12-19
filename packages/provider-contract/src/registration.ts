@@ -64,16 +64,27 @@ export function knownMissingProviderMessage(
 export const NO_DEFAULT_PROVIDER_MESSAGE =
   "No default provider: set 'defaultAssistant' in ~/.archon/config.yaml or run archon setup";
 
+/** The command that installs any maintained provider. */
+export const PROVIDER_INSTALL_COMMAND = `archon provider add <${MAINTAINED_PROVIDER_IDS.join('|')}>`;
+
 export function noDefaultProviderMessage(registry: ProviderRegistry): string {
   return registry.list().length === 0
-    ? `No providers installed. Run: archon provider add <${MAINTAINED_PROVIDER_IDS.join('|')}>`
+    ? `No providers installed. Run: ${PROVIDER_INSTALL_COMMAND}`
     : NO_DEFAULT_PROVIDER_MESSAGE;
 }
 
 export class NoDefaultProviderError extends Error {
+  /**
+   * True when the registry it was raised with holds no provider, so the fix is an install
+   * rather than a default. False without a registry: the pure resolvers raise it that way and
+   * preflight raises it again with one.
+   */
+  readonly noneInstalled: boolean;
+
   constructor(registry?: ProviderRegistry) {
     super(registry ? noDefaultProviderMessage(registry) : NO_DEFAULT_PROVIDER_MESSAGE);
     this.name = 'NoDefaultProviderError';
+    this.noneInstalled = registry !== undefined && registry.list().length === 0;
   }
 }
 

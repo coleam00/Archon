@@ -18,6 +18,8 @@ import {
   unknownRef,
 } from './attention-operations';
 import { readAttentionItem, type AttentionItemDeps } from './attention-items';
+import type { HostWakingDeps } from './answer-continuation';
+import { installWakerCommands } from './attention-queue';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { settledOutcomeSchema } from '../workflows/continuation-outcome';
@@ -30,17 +32,29 @@ import type { WorkflowOperations } from './workflow-operations';
  * - `scheduled`: this host's next wake pass takes the run up, since a signalled wait is due at
  *   once. It says who continues the run, not that the continuation succeeds: the pass can
  *   still refuse it, for capacity or a platform it cannot deliver to.
- * - `not_scheduled`: this host wakes no runs, so the install's waker (`archon serve` without
- *   `--no-wake`, or `archon workflow wake`) continues it.
+ * - `not_scheduled`: this host wakes no runs, so a waker running on the install continues it.
+ *   `wakeWith` lists the commands that start one.
  */
 export const signalContinuationSchema = z.union([
   ...settledOutcomeSchema.options,
   z.object({ runId: z.string(), kind: z.literal('scheduled') }),
-  z.object({ runId: z.string(), kind: z.literal('not_scheduled') }),
+  z.object({
+    runId: z.string(),
+    kind: z.literal('not_scheduled'),
+    wakeWith: z.array(z.string()).min(1),
+  }),
 ]);
 export type SignalContinuation = z.infer<typeof signalContinuationSchema>;
 
-export interface SignalDeps {
+/**
+ * A continuation as the host reports it: `not_scheduled` without `wakeWith`, which core adds
+ * from the install's waker list, so no host restates it.
+ */
+type HostSignalContinuation =
+  | Exclude<SignalContinuation, { kind: 'not_scheduled' }>
+  | { runId: string; kind: 'not_scheduled' };
+
+export interface SignalDeps extends HostWakingDeps {
   queue: AttentionItemDeps['queue'] & { store: Pick<IWorkflowStore, 'signalWorkflowWait'> };
   operations: Pick<WorkflowOperations, 'assertRunActionAllowed'>;
   /**
@@ -48,7 +62,7 @@ export interface SignalDeps {
    * signalled. It never throws: the signal stands whatever it reports, so a continuation that
    * failed is result data, not a refusal.
    */
-  continueSignaledWait(ref: string, runId: string): Promise<SignalContinuation>;
+  continueSignaledWait(ref: string, runId: string): Promise<HostSignalContinuation>;
 }
 
 export const signalEventWaitInputSchema = z.strictObject({
@@ -85,6 +99,18 @@ async function signalRefusedFor(deps: SignalDeps, run: WorkflowRun, actor: RunAc
   }
 }
 
+/** How the run continues, as the host reports it, with the install's wakers where none is. */
+async function signalContinuation(
+  deps: SignalDeps,
+  ref: string,
+  runId: string
+): Promise<SignalContinuation> {
+  const continuation = await deps.continueSignaledWait(ref, runId);
+  return continuation.kind === 'not_scheduled'
+    ? { ...continuation, wakeWith: await installWakerCommands(deps.hostWaking) }
+    : continuation;
+}
+
 /** Signal `wait`, the event wait `run` sits at and `ref` names. */
 async function signalWait(
   deps: SignalDeps,
@@ -106,7 +132,7 @@ async function signalWait(
         action: 'signal' as const,
         runId: run.id,
         event: wait.event,
-        continuation: await deps.continueSignaledWait(ref, run.id),
+        continuation: await signalContinuation(deps, ref, run.id),
       },
     };
   // The store pins the exact wait, so the run changed since the read: say how.

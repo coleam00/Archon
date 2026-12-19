@@ -1,6 +1,6 @@
 {
   "name": "@archon/paths",
-  "version": "0.19.0",
+  "version": "0.20.1",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -16,6 +16,7 @@
     "./source-tree-paths": "./src/source-tree-paths.ts",
     "./archon-paths": "./src/archon-paths.ts",
     "./path-bytes": "./src/path-bytes.ts",
+    "./writable-tree": "./src/writable-tree.ts",
     "./missing-path": "./src/missing-path.ts",
     "./record": "./src/record.ts",
     "./credential-redaction": "./src/credential-redaction.ts",

@@ -3,12 +3,13 @@ import { describe, test, expect, beforeEach } from 'bun:test';
 import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
 import {
   makeEnvironment,
-  mockHasUncommittedChanges,
+  mockReadRemovalWork,
   mockWorktreeExists,
   mockDestroy,
   mockMarkDestroyed,
   mockGetById,
   mockLiveRunOwner,
+  mockLogger,
   selectedEnvironment,
   resetCleanupMocks,
 } from './test-harness';
@@ -70,7 +71,6 @@ describe('removeEnvironment', () => {
     mockDestroy.mockResolvedValueOnce({
       worktreeRemoved: true,
       branchDeleted: false,
-      remoteBranchDeleted: null,
       directoryClean: true,
       warnings: [warning],
     });
@@ -84,23 +84,30 @@ describe('removeEnvironment', () => {
       warnings: [warning],
     });
     expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-1' }));
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      { envId: 'env-1', warnings: [warning] },
+      'env_partial_cleanup'
+    );
   });
 
   test.each([false, true])(
-    'retains remote refs without ownership proof (force=%s)',
+    'deleteLocalBranch deletes an adopted local branch and a clean removal warns nothing (force=%s)',
     async force => {
-      mockGetById.mockResolvedValue(makeEnvironment());
+      mockGetById.mockResolvedValue(
+        makeEnvironment({ branch_name: 'adopted', metadata: { worktree_branch_created: false } })
+      );
       const result = await removeEnvironment(await selectedEnvironment(), {
         discardUncommittedWork: force,
         overrideHolders: force,
-        deleteRemoteBranch: true,
+        deleteLocalBranch: true,
       });
-      expect(result.worktreeRemoved).toBe(true);
-      expect(result.warnings.join(' ')).toContain('Remote branch retained');
-      expect(mockDestroy).not.toHaveBeenCalledWith(
+      expect(result.outcome).toEqual({ kind: 'removed' });
+      expect(result.warnings).toEqual([]);
+      expect(mockDestroy).toHaveBeenCalledWith(
         expect.any(String),
-        expect.objectContaining({ deleteRemoteBranch: true })
+        expect.objectContaining({ branchName: 'adopted' })
       );
+      expect(mockLogger.warn).not.toHaveBeenCalledWith(expect.anything(), 'env_partial_cleanup');
       expect(mockMarkDestroyed).toHaveBeenCalled();
     }
   );
@@ -132,14 +139,14 @@ describe('removeEnvironment', () => {
   test('refuses when the worktree has uncommitted changes without force', async () => {
     mockGetById.mockResolvedValue(makeEnvironment());
     mockWorktreeExists.mockResolvedValue(true);
-    mockHasUncommittedChanges.mockResolvedValue(true);
+    mockReadRemovalWork.mockResolvedValue('status');
 
     const result = await removeEnvironment(await selectedEnvironment());
 
     expect(mockDestroy).not.toHaveBeenCalled();
     expect(mockMarkDestroyed).not.toHaveBeenCalled();
     expect(result).toEqual({
-      outcome: { kind: 'refused', reason: 'has uncommitted changes' },
+      outcome: { kind: 'refused', work: 'status', reason: 'has uncommitted changes' },
       worktreeRemoved: false,
       branchDeleted: false,
       warnings: [],
@@ -150,7 +157,7 @@ describe('removeEnvironment', () => {
     mockGetById.mockResolvedValue(makeEnvironment());
     mockWorktreeExists.mockResolvedValue(true);
     const failure = new Error('status unavailable');
-    mockHasUncommittedChanges.mockRejectedValueOnce(failure);
+    mockReadRemovalWork.mockRejectedValueOnce(failure);
 
     await expect(removeEnvironment(await selectedEnvironment())).rejects.toBe(failure);
     expect(mockDestroy).not.toHaveBeenCalled();
@@ -158,9 +165,12 @@ describe('removeEnvironment', () => {
   });
 
   test('a refusal reason is a closed vocabulary callers can branch on', () => {
-    // Callers compare refusal reasons, so an unlisted one must fail type-check
-    // instead of silently missing those branches.
-    type RefusalReason = Extract<RemoveEnvironmentResult['outcome'], { kind: 'refused' }>['reason'];
+    // Callers compare the reasons of a refusal not for work (kept work they tell apart by
+    // `work`), so an unlisted one must fail type-check instead of silently missing those branches.
+    type RefusalReason = Exclude<
+      Extract<RemoveEnvironmentResult['outcome'], { kind: 'refused' }>,
+      { work: unknown }
+    >['reason'];
     // @ts-expect-error -- not a reason removeEnvironment produces
     const unknown: RefusalReason = 'already removed';
     expect(unknown).toBeDefined();
@@ -188,7 +198,6 @@ describe('removeEnvironment', () => {
         worktreeRemoved: true,
         directoryClean: true,
         branchDeleted: null,
-        remoteBranchDeleted: null,
         warnings: [],
         [field]: false,
       });

@@ -74,7 +74,7 @@ export async function findUserByPlatformIdentity(
  *
  * Behavior:
  *  - If the identity exists AND the user row exists, return the user. If
- *    `displayName` is provided and the stored values are NULL/empty,
+ *    `displayName` or `email` is provided and the stored values are NULL/empty,
  *    opportunistically backfill them (cheap UX win). Backfill failures are
  *    logged and swallowed — they must not block user resolution.
  *  - If the identity exists but the user row is missing (rare orphan case),
@@ -85,7 +85,8 @@ export async function findUserByPlatformIdentity(
 export async function findOrCreateUserByPlatformIdentity(
   platform: IdentityPlatform,
   platformUserId: string,
-  displayName?: string
+  displayName?: string,
+  email?: string
 ): Promise<User> {
   identityPlatformSchema.parse(platform);
   getLog().debug({ platform }, 'user.create_started');
@@ -95,9 +96,7 @@ export async function findOrCreateUserByPlatformIdentity(
   if (existing) {
     const user = await getUserById(existing.user_id);
     if (user) {
-      if (displayName) {
-        await backfillDisplayName(existing, user, displayName);
-      }
+      await backfillProfile(existing, user, displayName, email);
       return user;
     }
     getLog().warn({ identityId: existing.id, platform }, 'user.identity_orphan_repair_started');
@@ -108,8 +107,8 @@ export async function findOrCreateUserByPlatformIdentity(
   try {
     return await db.withTransaction(async q => {
       const userResult = await q<User>(
-        'INSERT INTO remote_agent_users (display_name, role) VALUES ($1, $2) RETURNING *',
-        [displayName ?? null, userRoleSchema.enum.member]
+        'INSERT INTO remote_agent_users (display_name, email, role) VALUES ($1, $2, $3) RETURNING *',
+        [displayName ?? null, email ?? null, userRoleSchema.enum.member]
       );
       const user = userResult.rows[0];
       if (!user) {
@@ -150,30 +149,39 @@ export async function findOrCreateUserByPlatformIdentity(
 }
 
 /**
- * Opportunistically backfill display_name on existing identity + user rows.
+ * Opportunistically backfill display_name and email on existing identity + user rows.
  * Wrapped in try/catch because failure here must NOT block user resolution —
- * the caller has the resolved user row already; a stale display_name is a
- * recoverable UX glitch, not an attribution failure.
+ * the caller has the resolved user row already; a stale name or email is a
+ * recoverable UX glitch, not an attribution failure. Neither value is logged.
+ * The email's `IS NULL` guard is in the statement, so an email already there (a
+ * GitHub profile's) is never overwritten, even by a concurrent writer.
  */
-async function backfillDisplayName(
+async function backfillProfile(
   identity: UserIdentity,
   user: User,
-  displayName: string
+  displayName: string | undefined,
+  email: string | undefined
 ): Promise<void> {
   try {
-    if (!identity.platform_display_name) {
+    if (displayName && !identity.platform_display_name) {
       await pool.query(
         'UPDATE remote_agent_user_identities SET platform_display_name = $1 WHERE id = $2',
         [displayName, identity.id]
       );
     }
-    if (!user.display_name) {
+    if (displayName && !user.display_name) {
       await updateUserDisplayName(user.id, displayName);
+    }
+    if (email && !user.email) {
+      await pool.query(
+        `UPDATE remote_agent_users SET email = $1, updated_at = ${getDialect().now()} WHERE id = $2 AND email IS NULL`,
+        [email, user.id]
+      );
     }
   } catch (err) {
     getLog().warn(
       { err, userId: user.id, identityId: identity.id },
-      'user.display_name_backfill_failed'
+      'user.profile_backfill_failed'
     );
   }
 }

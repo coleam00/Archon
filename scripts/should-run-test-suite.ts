@@ -24,6 +24,8 @@ const DOCS_DIRECTORY = 'packages/docs-web/';
  *     `docker-verification-label.test.ts` against the cleanup ownership label.
  *   - The brand guide holds the console token table that `check-console-tokens.ts` (`lint`)
  *     compares against the theme in `packages/web/src/index.css`.
+ *   - The chat commands reference's command cells are checked against the chat command tables
+ *     by `commands-reference.docs.test.ts` in `@archon/core`.
  *   - Directory-qualified tracked Markdown paths named by tests are checked against this gate by
  *     `markdownTestInputs` in `should-run-test-suite.test.ts`.
  */
@@ -36,6 +38,7 @@ const BUILD_INPUTS = [
   'packages/docs-web/src/content/docs/reference/database.md',
   'packages/docs-web/src/content/docs/reference/variables.md',
   'packages/docs-web/src/content/docs/reference/api.md',
+  'packages/docs-web/src/content/docs/reference/commands.md',
   'packages/docs-web/src/content/docs/reference/node-execution.md',
   'packages/docs-web/src/content/docs/deployment/docker.md',
   'packages/docs-web/src/content/docs/deployment/reverse-proxy.md',
@@ -310,8 +313,8 @@ export function shouldRunEveryJob(
  *     these.
  *   - `docker-build`: the image recipe, its entrypoint, and the scripts the build and its
  *     upgrade test run. The image also copies every package, which is why the push builds it.
- *   - `serve-binary`: the script that compiles the release binaries and the smoke tests the job
- *     runs against them.
+ *   - `serve-binary`: the script that compiles the release binaries, and the release smoke entry
+ *     point the job runs against them with the smoke scripts it calls.
  */
 const PUSH_ONLY_MODES = {
   'full-matrix': [],
@@ -326,8 +329,10 @@ const PUSH_ONLY_MODES = {
   'serve-binary': [
     'scripts/build-binaries.sh',
     'scripts/plugin-companion-sources.ts',
+    'scripts/smoke-release-binaries.ts',
     'scripts/smoke-serve.ts',
     'packages/core/src/test/provider-plugin-smoke.ts',
+    'packages/chat-slack/src/test/smoke.ts',
   ],
 } as const satisfies Record<string, readonly string[]>;
 type PushOnlyMode = keyof typeof PUSH_ONLY_MODES;

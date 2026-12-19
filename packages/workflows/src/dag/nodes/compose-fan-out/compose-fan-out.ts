@@ -93,7 +93,6 @@ export async function resolveFanOutChildDefinition(
     const { workflows, support, errors } = await discoverWorkflowsWithConfig(
       cwd,
       deps.loadConfig,
-      deps.providers,
       sourceRoots,
       { admittedRun: true }
     );

@@ -1,6 +1,6 @@
 {
   "name": "@archon/cli",
-  "version": "0.19.0",
+  "version": "0.20.1",
   "type": "module",
   "main": "./src/cli.ts",
   "bin": {
@@ -167,6 +167,9 @@
     ],
     [
       "src/commands/validate.test.ts"
+    ],
+    [
+      "src/commands/validate-config.test.ts"
     ],
     [
       "src/commands/metrics.test.ts"

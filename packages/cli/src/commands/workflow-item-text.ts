@@ -23,7 +23,7 @@ import { describeOperatorPause } from '@archon/workflows/schemas/operator-pause'
 import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schemas/item-held-start';
 import { landingSourceText } from '@archon/workflows/item-landing';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
-import { handOffIncompleteLines } from '@archon/workflows/attention-text';
+import { runStopRecordLines } from '@archon/workflows/attention-text';
 import { recoverPreparationCommand, withdrawCommand } from '@archon/workflows/trigger-commands';
 import type { ItemRunConfigView } from '@archon/workflows/schemas/item-run-config';
 import type { ItemPriority } from '@archon/workflows/schemas/item-priority';
@@ -180,10 +180,8 @@ function runStandingLines(run: ItemRun | WindowItemRun): string[] {
         run.heldBehind
       )
     );
-  if (run.handOffIncomplete)
-    lines.push(
-      ...handOffIncompleteLines(run.id, run.handOffIncomplete).map(line => `            ${line}`)
-    );
+  const record = { ...run.stopRecord, handOffIncomplete: run.handOffIncomplete };
+  lines.push(...runStopRecordLines(run.id, record).map(line => `            ${line}`));
   return lines;
 }
 

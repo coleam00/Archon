@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { hasUncommittedChangesStrict, readIndexHiding } from './branch';
+import { readIndexHiding, readRemovalWork, type RemovalWork } from './branch';
 import { readUncommittedWork, recordUntrackedCopies } from './copy-record';
 import { removeWorktree } from './worktree';
 import * as exec from './exec';
@@ -83,7 +83,7 @@ describe('the copy record', () => {
 
     expect(await read(fixture)).toBe('untouched-copies');
     // Every other remover keeps the strict rule.
-    expect(await hasUncommittedChangesStrict(toWorktreePath(fixture.worktree))).toBe(true);
+    expect(await readRemovalWork(toWorktreePath(fixture.worktree))).toBe('status');
   });
 
   test.each<[string, (fixture: Fixture) => void]>([
@@ -109,7 +109,7 @@ describe('the copy record', () => {
     const fixture = await record(copiedWorktree());
     change(fixture);
 
-    expect(await read(fixture)).toBe('work');
+    expect(await read(fixture)).toBe('status');
   });
 
   test('a destination written as an absolute or ./ path is recorded as the copy made it', async () => {
@@ -130,7 +130,7 @@ describe('the copy record', () => {
 
     await record(fixture);
 
-    expect(await read(fixture)).toBe('work');
+    expect(await read(fixture)).toBe('status');
   });
 
   test('an ignored copy is not recorded', async () => {
@@ -145,7 +145,7 @@ describe('the copy record', () => {
   });
 
   test('without a record, an untracked copy is work', async () => {
-    expect(await read(copiedWorktree())).toBe('work');
+    expect(await read(copiedWorktree())).toBe('status');
   });
 
   test('a record with keys it does not know is still read', async () => {
@@ -173,7 +173,7 @@ describe('the copy record', () => {
     // Removing the copies takes one --force, which would also pass what the index hides.
     git(fixture.worktree, 'update-index', '--skip-worktree', 'README.md');
 
-    expect(await read(fixture)).toBe('work');
+    expect(await read(fixture)).toBe('flagged_file');
   });
 
   test('a copy of a symlinked source is recorded: the copy reads through the link', async () => {
@@ -219,7 +219,7 @@ describe('readIndexHiding', () => {
     expect(git(worktree, 'status', '--porcelain')).toBe('');
     const path = toWorktreePath(worktree);
 
-    expect(await hasUncommittedChangesStrict(path)).toBe(false);
+    expect(await readRemovalWork(path)).toBe('none');
     expect(await readUncommittedWork(path)).toBe('none');
     await removeWorktree(toRepoPath(repo), path);
     expect(existsSync(worktree)).toBe(false);
@@ -235,7 +235,7 @@ describe('readIndexHiding', () => {
     const path = toWorktreePath(worktree);
 
     expect((await readIndexHiding(path)).submodule).toBe(true);
-    expect(await hasUncommittedChangesStrict(path)).toBe(false);
+    expect(await readRemovalWork(path)).toBe('none');
     expect(await readUncommittedWork(path)).toBe('none');
   });
 
@@ -250,10 +250,48 @@ describe('readIndexHiding', () => {
       rmSync(join(worktree, 'settings.json'));
       rmSync(join(worktree, 'conf'), { recursive: true });
       const path = toWorktreePath(worktree);
-      await expect(hasUncommittedChangesStrict(path)).rejects.toBe(failure);
+      await expect(readRemovalWork(path)).rejects.toBe(failure);
       await expect(readUncommittedWork(path)).rejects.toBe(failure);
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('readRemovalWork', () => {
+  test.each<[string, string[], boolean, RemovalWork]>([
+    ['a clean checkout holds nothing', [], false, 'none'],
+    ['an ordinary edit is status work', [], true, 'status'],
+    [
+      'an edit to an assume-unchanged file is flagged-file work',
+      ['--assume-unchanged'],
+      false,
+      'flagged_file',
+    ],
+    [
+      'an edit to a skip-worktree file is flagged-file work',
+      ['--skip-worktree'],
+      false,
+      'flagged_file',
+    ],
+    // Forcing past a status refusal would discard the hidden edits too.
+    [
+      'a flagged file beside an ordinary edit is flagged-file work',
+      ['--skip-worktree'],
+      true,
+      'flagged_file',
+    ],
+  ])('%s', async (_name, flag, ordinaryEdit, expected) => {
+    const { worktree } = copiedWorktree();
+    rmSync(join(worktree, 'settings.json'));
+    rmSync(join(worktree, 'conf'), { recursive: true });
+    if (flag.length > 0) {
+      git(worktree, 'update-index', ...flag, 'README.md');
+      writeFileSync(join(worktree, 'README.md'), 'hidden edit\n');
+      expect(git(worktree, 'status', '--porcelain')).toBe('');
+    }
+    if (ordinaryEdit) writeFileSync(join(worktree, 'new-file'), 'visible\n');
+
+    expect(await readRemovalWork(toWorktreePath(worktree))).toBe(expected);
   });
 });

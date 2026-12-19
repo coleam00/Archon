@@ -10,7 +10,6 @@ import { mkdir, readFile, realpath, stat, writeFile } from 'fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import * as archonPaths from '@archon/paths';
 import { isPathInside } from '@archon/paths';
-import type { ProviderRegistry } from '@archon/provider-contract';
 import {
   convertOutputSchema,
   indent,
@@ -52,7 +51,6 @@ export interface OutputTypesOptions {
   readonly out?: string;
   /** Compare instead of writing. */
   readonly check: boolean;
-  readonly providers: ProviderRegistry;
   /** Names (never values) from the project config's `env:` section. */
   readonly envVarNames?: readonly string[];
 }
@@ -328,12 +326,7 @@ async function selectFile(
     );
   }
   const content = await readFile(filePath, 'utf-8');
-  const parsed = parseWorkflow(
-    content,
-    basename(filePath),
-    context.providers,
-    context.configuredEnvNames
-  );
+  const parsed = parseWorkflow(content, basename(filePath), context.configuredEnvNames);
   if (!parsed.workflow)
     throw new Error(`Workflow file '${filePath}' does not load: ${parsed.error.error}`);
   return { target, workflows: [parsed.workflow] };
@@ -451,7 +444,6 @@ async function select(options: OutputTypesOptions, cwd: string): Promise<Selecti
   const workflowsRoot = join(cwd, workflowFolder);
   const context: WorkflowParseContext = {
     files: liveFiles,
-    providers: options.providers,
     configuredEnvNames: new Set([
       ...archonPaths.getArchonEnvNames(cwd),
       ...(options.envVarNames ?? []),

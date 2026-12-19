@@ -4,6 +4,7 @@
  * `force`, and remove it through `removeEnvironment`. The entry, and the refusal set these
  * refusals belong to, are in `./isolation-operations`.
  */
+import { toRepoPath } from '@archon/git';
 import { IsolationFailure } from '@archon/isolation';
 import { z } from 'zod';
 import { getCodebase } from '../db/codebases';
@@ -14,6 +15,7 @@ import {
   type CompletionEnvironment,
 } from '../services/cleanup/completion-checks';
 import {
+  readRetainedRemoteBranch,
   removeEnvironment,
   type RemoveEnvironmentResult,
 } from '../services/cleanup/remove-environment';
@@ -25,9 +27,12 @@ export const completeBranchResultSchema = z.object({
   workingPath: z.string(),
   /** Whether the local branch was deleted; null when deletion was not attempted. */
   branchDeleted: z.boolean().nullable(),
-  /** What the removal warned about, such as the remote branch it kept. */
+  /** What the removal left for the operator to inspect. */
   warnings: z.array(z.string()),
-  /** What the checks let through and why, such as a missing remote branch already on base. */
+  /**
+   * What the checks let through and why, such as a missing remote branch already on base,
+   * and the remote branch Archon kept, when it is on the remote.
+   */
   notes: z.array(z.string()),
 });
 export type CompleteBranchResult = z.infer<typeof completeBranchResultSchema>;
@@ -106,7 +111,8 @@ function incompleteMessage(branch: string, removal: RemoveEnvironmentResult): st
  * `force`, and remove its worktree and local branch through `removeEnvironment`. `force`
  * skips the checks and overrides uncommitted work and holders, never the ownership checks: a
  * checkout whose ownership the provider cannot prove is kept and refused `not_removable`.
- * The remote branch is kept. Any other removal that throws stays a throw.
+ * The remote branch is never deleted; when it is on the remote, a note says so. Any other
+ * removal that throws stays a throw.
  */
 export async function completeBranch(input: {
   branch: string;
@@ -125,7 +131,7 @@ export async function completeBranch(input: {
     removal = await removeEnvironment(env, {
       discardUncommittedWork: force,
       overrideHolders: force,
-      deleteRemoteBranch: true,
+      deleteLocalBranch: true,
     });
   } catch (error) {
     if (!(error instanceof IsolationFailure && error.kind === 'ownership_unverified')) throw error;
@@ -133,7 +139,8 @@ export async function completeBranch(input: {
   }
   const { outcome } = removal;
   switch (outcome.kind) {
-    case 'removed':
+    case 'removed': {
+      const retained = await readRetainedRemoteBranch(toRepoPath(env.codebase_default_cwd), branch);
       return {
         ok: true,
         result: {
@@ -142,14 +149,17 @@ export async function completeBranch(input: {
           workingPath: env.working_path,
           branchDeleted: removal.branchDeleted,
           warnings: removal.warnings,
-          notes: check.notes,
+          notes: retained ? [...check.notes, retained] : check.notes,
         },
       };
+    }
     case 'held':
       return blocked(branch, [{ reason: 'held', message: outcome.reason }]);
     case 'refused':
-      if (outcome.reason === 'has uncommitted changes')
-        return blocked(branch, [{ reason: 'uncommitted_work', message: outcome.reason }]);
+      if ('work' in outcome)
+        return blocked(branch, [
+          { reason: 'uncommitted_work', message: `worktree ${outcome.reason}` },
+        ]);
       if (outcome.reason === 'already destroyed')
         return refuse({
           code: 'unknown_branch',
