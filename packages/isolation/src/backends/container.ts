@@ -27,6 +27,7 @@ import { createLogger } from '@archon/paths';
 import {
   OVERLAY_MODES,
   type OverlayMode,
+  type OverlayChangeSummary,
   type WriteBackFinalizeResult,
   type WriteBackApplySummary,
 } from '@archon/workflows/container-context';
@@ -48,9 +49,10 @@ import {
   type DockerExecOptions,
 } from '../container/docker-exec';
 import {
-  summarizeOverlayChanges,
+  inspectOverlayChanges,
   applyOverlayChanges,
   daemonWriteOwner,
+  type OverlayHelperTarget,
 } from '../container/overlay';
 import {
   assertMountableHostMounts,
@@ -520,6 +522,25 @@ export class ContainerBackend implements IIsolationBackend {
    * skipped → `requiresApproval: false` so the engine completes without a gate.
    */
   async finalize(envId: string): Promise<WriteBackFinalizeResult> {
+    const target = await this.overlayTarget(envId);
+    const { summary } = await inspectOverlayChanges(this.docker, target, false);
+    return this.writeBackResult(envId, summary);
+  }
+
+  /** As `finalize`, also digesting the state a write-back approval is bound to. */
+  async finalizeForApproval(
+    envId: string
+  ): Promise<WriteBackFinalizeResult & { reviewDigest: string }> {
+    const target = await this.overlayTarget(envId);
+    const inspected = await inspectOverlayChanges(this.docker, target, true);
+    return {
+      ...this.writeBackResult(envId, inspected.summary),
+      reviewDigest: inspected.reviewDigest,
+    };
+  }
+
+  /** Where the finished run's overlay and live root are. */
+  private async overlayTarget(envId: string): Promise<OverlayHelperTarget> {
     const meta = await this.loadMetadata(envId);
     const { volume, workspacePath, image } = meta;
     if (!volume || !workspacePath || !image) {
@@ -528,16 +549,21 @@ export class ContainerBackend implements IIsolationBackend {
           'workspace path / image.'
       );
     }
-    const changeSummary = await summarizeOverlayChanges(this.docker, {
-      volume,
-      hostRoot: workspacePath,
-      image,
-    });
+    return { volume, hostRoot: workspacePath, image };
+  }
+
+  /**
+   * The gate's answer for one summary. A skip-only overlay still raises the gate, so the
+   * approver sees what will not land.
+   */
+  private writeBackResult(
+    envId: string,
+    changeSummary: OverlayChangeSummary
+  ): WriteBackFinalizeResult {
     log.info(
       { envId, totalCount: changeSummary.totalCount, truncated: changeSummary.truncated },
       'isolation.container_finalized'
     );
-    // A skip-only overlay still raises the gate, so the approver sees what will not land.
     return {
       requiresApproval: changeSummary.totalCount > 0 || changeSummary.skipped.length > 0,
       changeSummary,
@@ -550,7 +576,7 @@ export class ContainerBackend implements IIsolationBackend {
    * NOT tear the environment down; the caller destroys the container + volume after
    * the run completes.
    */
-  async applyChanges(envId: string): Promise<WriteBackApplySummary> {
+  async applyChanges(envId: string, expectedReviewDigest?: string): Promise<WriteBackApplySummary> {
     const meta = await this.loadMetadata(envId);
     const { volume, workspacePath, image } = meta;
     if (!volume || !workspacePath || !image) {
@@ -571,7 +597,8 @@ export class ContainerBackend implements IIsolationBackend {
     const summary = await applyOverlayChanges(
       this.docker,
       { volume, hostRoot: workspacePath, image },
-      owner
+      owner,
+      expectedReviewDigest
     );
     log.info(
       { envId, filesApplied: summary.filesApplied, filesDeleted: summary.filesDeleted },

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getArchonTempPath } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { summarizeOverlayChanges, applyOverlayChanges, daemonWriteOwner } from './overlay';
+import { inspectOverlayChanges, applyOverlayChanges, daemonWriteOwner } from './overlay';
 import { extractDockerError, type DockerRunner, type DockerExecResult } from './docker-exec';
 import { IsolationFailure, isKnownIsolationError } from '../errors';
 
@@ -29,10 +29,10 @@ function records(...recs: [string, string][]): string {
   return recs.map(([tag, path]) => `${tag}\t${path}`).join('\0') + (recs.length ? '\0' : '');
 }
 
-describe('summarizeOverlayChanges', () => {
+describe('inspectOverlayChanges', () => {
   test('mounts the volume + host root read-only, runs bash, and is capability-hardened', async () => {
     const docker = fakeDocker({ stdout: '', stderr: '' });
-    await summarizeOverlayChanges(docker, TARGET);
+    await inspectOverlayChanges(docker, TARGET, false);
     const joined = docker.calls[0]?.join(' ') ?? '';
     expect(joined).toContain('run --rm');
     expect(joined).toContain('archon-x-upper:/upper:ro');
@@ -45,7 +45,7 @@ describe('summarizeOverlayChanges', () => {
     const recs: [string, string][] = [];
     for (let i = 0; i < 250; i++) recs.push(['A', `f${i}.txt`]);
     const docker = fakeDocker({ stdout: records(...recs), stderr: '' });
-    const summary = await summarizeOverlayChanges(docker, TARGET);
+    const { summary } = await inspectOverlayChanges(docker, TARGET, false);
     expect(summary.added.length).toBe(200);
     expect(summary.totalCount).toBe(250);
     expect(summary.truncated).toBe(true);
@@ -60,7 +60,9 @@ describe('summarizeOverlayChanges', () => {
     const docker = fakeDocker(() => {
       throw failure;
     });
-    const error = await summarizeOverlayChanges(docker, TARGET).catch((error: unknown) => error);
+    const error = await inspectOverlayChanges(docker, TARGET, false).catch(
+      (error: unknown) => error
+    );
     expect(error).toBeInstanceOf(Error);
     if (!(error instanceof Error)) throw new Error('expected inspection failure');
     expect(error.message).toContain(cause.stderr);
@@ -143,7 +145,7 @@ function hardening(argv: string[], image = TARGET.image): Record<string, string[
 test.each([
   [
     'summary',
-    (docker: DockerRunner) => summarizeOverlayChanges(docker, TARGET),
+    (docker: DockerRunner) => inspectOverlayChanges(docker, TARGET, false),
     ['DAC_READ_SEARCH'],
   ],
   [
@@ -165,7 +167,7 @@ test.each([
 });
 
 test.each([
-  ['summary', (docker: DockerRunner) => summarizeOverlayChanges(docker, TARGET)],
+  ['summary', (docker: DockerRunner) => inspectOverlayChanges(docker, TARGET, false)],
   ['apply', (docker: DockerRunner) => applyOverlayChanges(docker, TARGET, undefined)],
 ] as const)(
   'the %s helper propagates unexpected runner failures unchanged',
