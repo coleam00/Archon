@@ -4,7 +4,8 @@ import { echoOperations } from '../operations/operation.test-fixture';
 import { modelMayCall } from '../operations/model-surfaces';
 import { operationNames } from '../operations/operation';
 import { operatorOperations, type OperatorDeps } from '../operations/operator-operations';
-import { operationTools } from './operation-tools';
+import { UserLookupFailedError } from '../operations/run-authorization';
+import { invokeOperationTool, operationTools } from './operation-tools';
 import { CLI_TEXT } from './operation-tools.test-fixture';
 
 const operator = { kind: 'operator' } as const;
@@ -85,6 +86,37 @@ describe('operationTools', () => {
         properties: { run: { type: 'string' }, project: {}, item: {}, all: {} },
         additionalProperties: false,
       },
+    });
+  });
+
+  test('a batch interrupted by a caller lookup failure replies with its structured outcomes', async () => {
+    const outcomes = [
+      { runId: 'run-1', outcome: 'applied' as const, result: { runId: 'run-1' } },
+      { runId: 'run-2', outcome: 'not_attempted' as const },
+    ];
+    const failing = {
+      ...echoOperations.testEcho,
+      run: async (_deps: object) => {
+        throw new UserLookupFailedError(
+          new Error('database down'),
+          'Archon could not verify the caller for every run.',
+          outcomes
+        );
+      },
+    };
+    expect(
+      await invokeOperationTool(
+        { testEcho: failing },
+        {},
+        'testEcho',
+        { value: 'x' },
+        operator,
+        'mcp'
+      )
+    ).toEqual({
+      ok: false,
+      error: 'Archon could not verify the caller for every run.',
+      outcomes,
     });
   });
 });

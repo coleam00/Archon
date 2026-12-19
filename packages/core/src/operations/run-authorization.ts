@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { ConversationVisibility } from '../db/conversation-visibility';
 import { userRoleSchema, type User, type UserRole } from '../schemas/user';
+import { toError } from '../utils/error';
 import { installOperatorName } from './operator-identity';
 
 /**
@@ -30,18 +31,42 @@ export type RunActor =
  */
 export type StartActor = Exclude<RunActor, { kind: 'unresolved' }>;
 
-/** The user a start would run as could not be looked up. The message is shown as is. */
+/**
+ * One target run's outcome when a batch stopped because a later caller lookup failed, in
+ * start order: the run was applied (with its result), refused (with its refusal), or never
+ * attempted. Surfaces hand it on as structured data instead of leaving callers to parse
+ * the error text.
+ */
+export const userLookupBatchOutcomeSchema = z.discriminatedUnion('outcome', [
+  z.object({
+    runId: z.string(),
+    outcome: z.literal('applied'),
+    result: z.looseObject({ runId: z.string() }),
+  }),
+  z.object({
+    runId: z.string(),
+    outcome: z.literal('refused'),
+    refusal: z.looseObject({ code: z.string(), message: z.string() }),
+  }),
+  z.object({ runId: z.string(), outcome: z.literal('not_attempted') }),
+]);
+export type UserLookupBatchOutcome = z.infer<typeof userLookupBatchOutcomeSchema>;
+
+/** An unavailable identity or role lookup. The message is shown as is. */
 export class UserLookupFailedError extends Error {
-  constructor(cause: Error) {
-    super(
-      'Archon could not identify the user this would run as, so nothing was started. ' +
-        'Check the database with `archon doctor`, then try again.',
-      { cause }
-    );
+  constructor(
+    cause: Error,
+    message = 'Archon could not identify the user this would run as, so nothing was started. ' +
+      'Check the database with `archon doctor`, then try again.',
+    /** For a batch that stopped partway: one outcome per target run, in start order. */
+    readonly outcomes?: readonly UserLookupBatchOutcome[]
+  ) {
+    super(message, { cause });
     this.name = 'UserLookupFailedError';
   }
 }
 
+/** An unavailable user lookup is a failure, never a permission refusal. */
 export function requireStartActor(actor: RunActor): StartActor {
   if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
   return actor;
@@ -114,6 +139,9 @@ export function authorizeRunAction(
   );
 }
 
+/** A signed-in user's role; undefined when they have none. */
+export type RoleOf = (userId: string) => Promise<UserRole | undefined>;
+
 /**
  * A signed-in user's own row, as far as an operation reads it: the role it acts in and the name
  * and email it is known by. Null when the user has no row.
@@ -121,6 +149,20 @@ export function authorizeRunAction(
 export type UserOf = (
   userId: string
 ) => Promise<Pick<User, 'role' | 'display_name' | 'email'> | null>;
+
+/** Read a known actor's role without mistaking an unavailable lookup for an absent role. */
+export async function resolveRunActorRole(
+  actor: RunActor,
+  roleOf: RoleOf
+): Promise<UserRole | undefined> {
+  const known = requireStartActor(actor);
+  if (known.kind !== 'user') return undefined;
+  try {
+    return await roleOf(known.userId);
+  } catch (error) {
+    throw new UserLookupFailedError(toError(error));
+  }
+}
 
 /**
  * Whether `actor` may act on what has no starter: the rule with no starter leaves the
@@ -134,7 +176,12 @@ export async function adminMay(actor: RunActor, userOf: UserOf): Promise<boolean
 
 /** A known actor's user role: a signed-in user's, else undefined. */
 async function userRoleOf(known: StartActor, userOf: UserOf): Promise<UserRole | undefined> {
-  return known.kind === 'user' ? (await userOf(known.userId))?.role : undefined;
+  if (known.kind !== 'user') return undefined;
+  try {
+    return (await userOf(known.userId))?.role;
+  } catch (error) {
+    throw new UserLookupFailedError(toError(error));
+  }
 }
 
 /**

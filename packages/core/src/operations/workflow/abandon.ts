@@ -11,7 +11,7 @@ import {
   type ReleasedWorktree,
   type RunWorktreeRelease,
 } from '../../services/cleanup/run-worktree';
-import type { RunActor } from '../run-authorization';
+import { resolveRunActorRole, type RunActor } from '../run-authorization';
 import { getLog, releaseRunResources, type OperationContext } from './context';
 import {
   cancelRunAndCleanup,
@@ -376,7 +376,7 @@ export async function abandonResumableRunsForConversation(
   conversationId: string,
   actor: RunActor
 ): Promise<AbandonConversationRunsResult> {
-  const role = actor.kind === 'user' ? await ctx.getUserRole(actor.userId) : undefined;
+  const role = await resolveRunActorRole(actor, ctx.getUserRole);
   const runs = await ctx.store.cancelResumableRunsForConversation(conversationId, runs => {
     for (const run of runs) ctx.assertAuthorized(run, actor, 'abandon', role);
   });
