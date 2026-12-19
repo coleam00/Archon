@@ -21,9 +21,10 @@ import { usageLimitHolder, type UsageLimits, type UsageLimit } from './provider-
 import type { RunLimitState } from './schemas/run-limit';
 import type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
 export type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
-import type { StartRefusalReason, TriggerFileReport } from './schemas/run-metadata';
+import type { CheckoutHeld } from './schemas/checkout-held';
+import type { BindingSource, StartRefusalReason, TriggerFileReport } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
-import type { BindingRefusal, CheckoutHeld, RefusalCause } from './schemas/binding-refusal';
+import type { BindingRefusal, RefusalCause } from './schemas/binding-refusal';
 import type { z } from 'zod';
 import type {
   AllowTarget,
@@ -138,6 +139,8 @@ export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema
   disposition: ResourceStartDisposition | null;
   /** Why a `rejected` binding was refused, as its row records it (`bindingRefusalSchema`). */
   refusal?: BindingRefusal;
+  /** The receipt that retried this binding's refusal (`trigger retry`), or null. Not stored. */
+  retriedBy: string | null;
 };
 
 export interface StartReceiptInspection {
@@ -151,6 +154,8 @@ export interface StartReceiptInspection {
   itemKey: string | null;
   /** The refused receipt this one retries (`archon trigger retry`), or null. */
   retries: string | null;
+  /** The file `archon trigger fire --binding` fired for this receipt, or null. */
+  firedSource: BindingSource | null;
   outcome: SourceReceiptAcceptance['outcome'];
   reason: string | null;
   bindings: StartBindingInspection[];
@@ -753,9 +758,8 @@ export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
     /** A refusal for the pack's forge needs, with the failures it names. */
     forgeRefusal?: ForgeRefusal;
     /**
-     * Why a rejected start was refused. When the start was caused by a run's end or settled
-     * asks, the SQL store records it as a stop on that run in the same write, so the run, its
-     * item and attention show it; the file store records no stop.
+     * Why a rejected start was refused. The SQL store records it in the same write on the stop
+     * of the run that caused it, when that stop shows refusals (`refusalStopRun`).
      */
     refusal?: StartRefusalReason;
     /** The setting a `file_setting_missing` refusal is about, recorded with it on the binding and the stop. */

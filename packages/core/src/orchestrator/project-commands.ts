@@ -43,7 +43,7 @@ export async function handleRemoveProject(message: string, actor: RunActor): Pro
     return 'Usage: /remove-project <id|name>';
   }
   try {
-    if (!(await adminMay(actor, async id => (await userDb.getUserById(id))?.role)))
+    if (!(await adminMay(actor, userDb.getUserById)))
       return adminOnlyRefusal(operatorDeclarations.projectRemove).message;
   } catch (error) {
     if (error instanceof UserLookupFailedError) {

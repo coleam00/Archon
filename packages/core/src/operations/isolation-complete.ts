@@ -156,8 +156,10 @@ export async function completeBranch(input: {
     case 'held':
       return blocked(branch, [{ reason: 'held', message: outcome.reason }]);
     case 'refused':
-      if (outcome.reason === 'has uncommitted changes')
-        return blocked(branch, [{ reason: 'uncommitted_work', message: outcome.reason }]);
+      if ('work' in outcome)
+        return blocked(branch, [
+          { reason: 'uncommitted_work', message: `worktree ${outcome.reason}` },
+        ]);
       if (outcome.reason === 'already destroyed')
         return refuse({
           code: 'unknown_branch',

@@ -34,7 +34,7 @@ external tools, is [Per-Node MCP Servers](/guides/mcp-servers/).
 | `attention_claim` | Claims an item, so nobody else works or answers it | |
 | `attention_answer` | Answers an item; an answer cannot be taken back | destructive |
 | `attention_release` | Gives a claim back | |
-| `whoami` | Who your calls act as: the name every claim and answer records, and your role, which decides the operations you may use. ChatGPT reads it as the account's profile (`_meta["openai/profile"]`) | read-only |
+| `whoami` | Who your calls act as: the name every claim and answer records, and your role, which decides the operations you may use. For a signed-in person it also returns `person`, their own name and email, so the model can say who it acts as. ChatGPT reads it as the account's profile (`_meta["openai/profile"]`) | read-only |
 | `operate_read` | Runs an [operator operation](/reference/security/#who-can-use-each-operator-operation) that changes nothing and has no tool of its own, by name with its input | read-only |
 | `operate_write` | Runs any other operator operation without a tool of its own, by name with its input | destructive |
 
@@ -44,7 +44,8 @@ the operation's own declaration, so a client that asks before a write, as ChatGP
 the read tools without asking. An operation with a tool of its own, such as `attentionFeed`, is
 run only by that tool, and an operation called on a tool that does not run it is refused naming
 the tool that does. Every reply is `{"ok":true,...}` or
-`{"ok":false,"refusal":{"code","message"}}`.
+`{"ok":false,"refusal":{"code","message"}}`; when a caller lookup fails partway through an
+item-wide batch it is `{"ok":false,"error","outcomes":[...]}` instead.
 
 `tools/list` lists the attention tools in the order a client calls them, and each
 description names the tool before and after it, so a client that shows the skill below only
@@ -99,7 +100,7 @@ The client sends the person to Archon's login page, then to a consent page that 
 client and says what it may do. Once they allow it, the client gets an access token
 (`archon_at_…`) and a refresh token (`archon_rt_…`). Archon stores both only as hashes, and
 they are valid only for `<public URL>/mcp`. A call with the access token acts as that person,
-with their role, and `whoami` answers their user id. What the token may call depends on its
+with their role, and `whoami` answers their user id, with their name and email as `person`. What the token may call depends on its
 scopes: `operator:read` covers every operation that changes nothing, and `operator:write` every
 other one, reads included. The consent page lists the scopes the client asks for. A call that
 needs a scope the token lacks is refused with **403** and

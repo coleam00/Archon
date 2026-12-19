@@ -2,12 +2,13 @@
  * Shared timestamp reading for database rows. `toHydratedTimestamp` serves readers that
  * return a `Date`; `toIsoTimestamp` serves readers that return a string.
  *
- * SQLite stores every timestamp as TEXT written by `datetime('now')` — UTC,
- * "YYYY-MM-DD HH:MM:SS", no zone marker — which JavaScript parses as LOCAL
- * time, so re-anchor it to UTC before converting. Postgres rows arrive as real
- * Date objects, which pass through untouched so a reader that only knows a
- * column as `Date | string` can call this without branching on dialect. The regex trusts an already-zoned
- * string and leaves its offset intact.
+ * SQLite stores a timestamp as TEXT. A column default writes it by `datetime('now')`
+ * (UTC "YYYY-MM-DD HH:MM:SS", no zone marker), a writer that stamps through
+ * `SqlDialect.timestamp` the same with ".SSS", and other code-stamped columns ISO 8601
+ * with `Z`. JavaScript parses a zone-less string as LOCAL time, so re-anchor it to UTC
+ * before converting. Postgres rows arrive as real Date objects, which pass through
+ * untouched so a reader that only knows a column as `Date | string` can call this without
+ * branching on dialect. The regex trusts an already-zoned string and leaves its offset intact.
  *
  * A constant local offset cancels out of `end - start`, so the local-time
  * misread only shows in a duration when the offset changes between the two

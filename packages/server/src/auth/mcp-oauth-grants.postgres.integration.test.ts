@@ -75,7 +75,7 @@ describe.skipIf(!postgresUrl)('OAuth grants on PostgreSQL', () => {
     if (!auth) throw new Error('auth was not built');
 
     const deps = operatorDepsWith({
-      roleOf: async userId => (await users.getUserById(userId))?.role,
+      userOf: users.getUserById,
       operatorTokens,
       oauthGrants,
     });

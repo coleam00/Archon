@@ -57,7 +57,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--base-branch <name>',
     description:
-      "Initial repository registration, or 'project set' on a registered project; omit at registration\nto follow the remote default. Use --base for a run's override.",
+      "Initial repository registration, or 'project set' on a registered project; omit at registration\nto follow the remote default. It must exist on the selected remote, or as a local branch when the\nrepository has no remote. Use --base for a run's override.",
     owners: [
       { command: 'project', subcommand: 'add' },
       { command: 'project', subcommand: 'set' },

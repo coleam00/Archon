@@ -354,11 +354,22 @@ describe('reading items over a window', () => {
         byProof: null,
         fromRun: null,
       };
+      const itemLinks: ItemLink[] = links.map(([from, to, kind = 'part_of'], index) => ({
+        id: `link-${String(index)}`,
+        kind: kind === 'ended' ? 'part_of' : kind,
+        from: byKey(from),
+        to: byKey(to),
+        ...act,
+        ended: kind === 'ended' ? act : null,
+      }));
+      const hasParts = (id: string): boolean =>
+        itemLinks.some(link => link.kind === 'part_of' && link.ended === null && link.to.id === id);
       const read = source({
         items,
         // Each item's one run ended with an outcome, nothing followed, and the engine
-        // recorded the stop.
-        stoppedOn: items.map(item => item.id),
+        // recorded the stop. Attention does not list that quiet stop on an item with parts
+        // (`goesOnElsewhere`).
+        stoppedOn: items.filter(item => !hasParts(item.id)).map(item => item.id),
         runsByItem: new Map(
           items.map(item => [
             item.id,
@@ -367,14 +378,7 @@ describe('reading items over a window', () => {
         ),
         mergedIds: merged.map(key => `item-${key}`),
         queuedOn: queuedOn.map(key => `item-${key}`),
-        links: links.map(([from, to, kind = 'part_of'], index) => ({
-          id: `link-${String(index)}`,
-          kind: kind === 'ended' ? 'part_of' : kind,
-          from: byKey(from),
-          to: byKey(to),
-          ...act,
-          ended: kind === 'ended' ? act : null,
-        })),
+        links: itemLinks,
       });
       return (await readItemWindow(read, PROJECT, wide)).items.map(item => [
         item.item.key,

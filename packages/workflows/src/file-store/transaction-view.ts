@@ -166,6 +166,9 @@ const lastStart = (run: WorkflowRun): number =>
  * it ended, however long ago it started. Every terminal write records `completed_at` and a
  * resume clears it, so an ended run's `completed_at` is never before its latest start; a run
  * with none (one that has not ended, or an older writer's) is measured from its latest start.
+ * The database store states the same rule in SQL (`RUN_ENDED_AT` in `@archon/core`); the store
+ * conformance case 'cleanup ages %s runs by when they ended, and older writers by their latest
+ * start' holds the two together.
  */
 const endedAt = (run: WorkflowRun): number => run.completed_at?.getTime() ?? lastStart(run);
 

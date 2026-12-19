@@ -19,7 +19,10 @@ import {
   type TableDeps,
 } from '@archon/core/operations/operation';
 import { operatorOperations, type OperatorDeps } from '@archon/core/operations/operator-operations';
-import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
+import {
+  UserLookupFailedError,
+  userLookupBatchOutcomeSchema,
+} from '@archon/core/operations/run-authorization';
 import { resolveRunActor } from './api-request-auth';
 import {
   apiError,
@@ -37,27 +40,13 @@ function refusalStatus(operation: AnyOperation, code: string): RefusalStatus {
 
 const errorSchemas = new WeakMap<RefusalSet<Refusal>, z.ZodType>();
 
-/** The per-run outcomes a batch carries when a later caller lookup failed (see UserLookupFailedError). */
-const batchOutcomeSchema = z.discriminatedUnion('outcome', [
-  z.object({
-    runId: z.string(),
-    outcome: z.literal('applied'),
-    result: z.record(z.string(), z.unknown()),
-  }),
-  z.object({
-    runId: z.string(),
-    outcome: z.literal('refused'),
-    refusal: z.record(z.string(), z.unknown()),
-  }),
-  z.object({ runId: z.string(), outcome: z.literal('not_attempted') }),
-]);
-
 /** A 503 from a lookup failure: `error` is the message; `outcomes` is present when a batch stopped partway. */
 const lookupFailedErrorSchema = z
   .object({
     error: z.string(),
-    detail: z.string().optional(),
-    outcomes: z.array(batchOutcomeSchema).optional(),
+    outcomes: z
+      .array(userLookupBatchOutcomeSchema.meta({ id: 'UserLookupBatchOutcome' }))
+      .optional(),
   })
   .openapi('UserLookupFailure');
 

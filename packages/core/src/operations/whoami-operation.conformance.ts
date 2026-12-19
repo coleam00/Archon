@@ -1,6 +1,7 @@
 /**
  * `operatorWhoami`'s conformance fixtures: every surface answers who its caller acts as, the
- * name or user id its writes record (`answererOf`), and the role it acts in (`actorRole`).
+ * name or user id its writes record (`answererOf`), the role it acts in (`actorRole`), and for a
+ * signed-in person, their own name and email.
  */
 import { describe, expect, test } from 'bun:test';
 import type { UserRole } from '../schemas/user';
@@ -34,14 +35,21 @@ export function whoamiConformance(host: ConformanceHost): void {
 
     if (host.signsIn)
       for (const role of ['member', 'admin'] as const satisfies readonly UserRole[])
-        test(`a signed-in ${role} is answered by its user id and its role`, async () => {
+        test(`a signed-in ${role} is answered by its user id, its role, and its name and email`, async () => {
           const { signedIn } = await import('./operator-permissions.conformance');
           const identity = await signedIn(host, role);
+          const answer = await host.callAs(identity, 'operatorWhoami', {});
+          // Read after the call: a surface's sign-in may fill the row's name.
           const user = await host.users.findUserByPlatformIdentity('web', identity);
           if (user === null) throw new Error('the user was not created');
-          expect(await host.callAs(identity, 'operatorWhoami', {})).toEqual({
+          expect(answer).toEqual({
             ok: true,
-            result: { by: { userId: user.id }, byProof: null, role },
+            result: {
+              by: { userId: user.id },
+              byProof: null,
+              role,
+              person: { name: user.display_name, email: user.email },
+            },
           });
         });
   });

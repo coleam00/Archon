@@ -28,7 +28,8 @@ import {
 } from '../db/codebases';
 import type { Codebase } from '../schemas/codebase';
 import { resolveProjectReference } from '../services/project-reference';
-import { quoteCommandArg } from '../utils/command-args';
+import { storedCheckoutProblem, storedCheckoutProblemSchema } from '../utils/codebase-path';
+import { shellWord } from '@archon/workflows/shell-word';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import {
   inputInvalidRefusalSchema,
@@ -112,7 +113,10 @@ export const projectRefusalSchema = z.union([
   z.object({ code: z.literal('storage_would_move'), message: z.string() }),
   /** A folder project has no base branch, or the name is not a valid branch name. */
   z.object({ code: z.literal('base_branch_invalid'), message: z.string() }),
-  /** The project's reachable remote does not advertise the branch. */
+  /**
+   * The project's reachable remote does not advertise the branch, or, with no remote, the
+   * repository has no local branch of that name.
+   */
   z.object({ code: z.literal('base_branch_not_found'), message: z.string() }),
   /** Removal refused, or removal done in part; `deleteProject`'s refusals, by their kind. */
   z.object({ code: z.enum(REMOVAL_CODES), message: z.string() }),
@@ -249,10 +253,14 @@ const projectSet = operation(operatorDeclarations.projectSet, {
       if (error instanceof ProjectRegistrationError)
         return refuse({ code: 'base_branch_invalid', message: error.message });
       if (error instanceof ConfiguredBaseBranchNotFoundError) {
-        const set = `archon ${operatorDeclarations.projectSet.cli.command.join(' ')} --project ${quoteCommandArg(input.project)}`;
+        const set = `archon ${operatorDeclarations.projectSet.cli.command.join(' ')} --project ${shellWord(input.project)}`;
+        const fix =
+          error.remote === null
+            ? "Set a branch the repository has with baseBranch, or use the branch checked out in the project's checkout with clearBaseBranch"
+            : "Set a branch the remote has with baseBranch, or follow the remote's default branch with clearBaseBranch";
         return refuse({
           code: 'base_branch_not_found',
-          message: `${error.message} Set a branch the remote has with baseBranch, or follow the remote's default branch with clearBaseBranch (on the CLI: \`${set} --base-branch <branch>\` or \`${set} --clear-base-branch\`).`,
+          message: `${error.message} ${fix} (on the CLI: \`${set} --base-branch <branch>\` or \`${set} --clear-base-branch\`).`,
         });
       }
       throw error;
@@ -350,14 +358,34 @@ function projectRow(codebase: Codebase): z.infer<typeof projectRowSchema> {
   };
 }
 
-/** Every registered project; anyone may read them, as anyone reads the holds and attention naming them. */
+/** A listed project: its row, and what is wrong with it when the stored row cannot be used as is. */
+const projectListRowSchema = projectRowSchema.extend({
+  /** Present only when the row's checkout cannot be used: what is wrong, and the `projectMove` that repairs it. */
+  problem: storedCheckoutProblemSchema.optional(),
+});
+
+/**
+ * Every registered project, each row as stored; anyone may read them, as anyone reads the holds
+ * and attention naming them. A row whose checkout cannot be used (a relative path older versions
+ * wrote, or a directory that no longer exists) is listed and marked with its `problem`, not
+ * allowed to hide the rest, since this list is how an operator finds the project to repair.
+ * Listing writes nothing.
+ */
 const projectList = operation(operatorDeclarations.projectList, {
   input: z.strictObject({}),
-  result: z.object({ projects: z.array(projectRowSchema) }),
+  result: z.object({ projects: z.array(projectListRowSchema) }),
   refusals: { set: projectRefusals, codes: [] },
   run: async ({ projects }) => ({
     ok: true,
-    result: { projects: (await projects.codebases.listCodebases()).map(projectRow) },
+    result: {
+      projects: await Promise.all(
+        (await projects.codebases.listCodebaseClaims()).map(async claim => {
+          const problem = await storedCheckoutProblem(claim.default_cwd, claim.name);
+          // A clean row carries no `problem` key, so it reads exactly as `projectAdd` returns it.
+          return problem ? { ...projectRow(claim), problem } : projectRow(claim);
+        })
+      ),
+    },
   }),
 });
 
@@ -407,11 +435,16 @@ const projectAdd = operation(operatorDeclarations.projectAdd, {
         registered = local.result;
       }
     } catch (error) {
-      if (error instanceof ConfiguredBaseBranchNotFoundError)
+      if (error instanceof ConfiguredBaseBranchNotFoundError) {
+        const fix =
+          error.remote === null
+            ? 'Give a branch the repository has as baseBranch, or leave it out to use the checked-out branch'
+            : "Give a branch the remote has as baseBranch, or leave it out to follow the remote's default branch";
         return refuse({
           code: 'base_branch_not_found',
-          message: `${error.message} Give a branch the remote has as baseBranch, or leave it out to follow the remote's default branch (on the CLI: the \`--base-branch\` flag of \`archon ${operatorDeclarations.projectAdd.cli.command.join(' ')}\`).`,
+          message: `${error.message} ${fix} (on the CLI: the \`--base-branch\` flag of \`archon ${operatorDeclarations.projectAdd.cli.command.join(' ')}\`).`,
         });
+      }
       const refused = registrationRefusal(error);
       if (refused) return refused;
       throw error;

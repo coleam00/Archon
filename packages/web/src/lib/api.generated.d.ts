@@ -2585,7 +2585,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch */
+    /** Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch. A row whose stored path is not absolute, or whose checkout no longer exists, is still listed and carries a problem: its kind (relative_path or missing_checkout) and a message naming its repair */
     get: {
       parameters: {
         query?: never;
@@ -6506,7 +6506,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up, list or restore the install */
+        /** @description Only the operator or an admin may back up, list, restore or compact the install */
         403: {
           headers: {
             [name: string]: unknown;
@@ -6515,7 +6515,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
+        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store; for a compact, also: the store is not SQLite, or the disk has too little free space */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6598,7 +6598,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up, list or restore the install */
+        /** @description Only the operator or an admin may back up, list, restore or compact the install */
         403: {
           headers: {
             [name: string]: unknown;
@@ -6685,7 +6685,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up, list or restore the install */
+        /** @description Only the operator or an admin may back up, list, restore or compact the install */
         403: {
           headers: {
             [name: string]: unknown;
@@ -6703,7 +6703,7 @@ export interface paths {
             'application/json': components['schemas']['BackupRefusalError'];
           };
         };
-        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
+        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store; for a compact, also: the store is not SQLite, or the disk has too little free space */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6730,6 +6730,100 @@ export interface paths {
             'application/json':
               | components['schemas']['BackupRefusalError']
               | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/backup/compact': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Compact the SQLite store (refused while a server holds the store) */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['BackupCompactInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupCompactResult'];
+          };
+        };
+        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may back up, list, restore or compact the install */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupRefusalError'];
+          };
+        };
+        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store; for a compact, also: the store is not SQLite, or the disk has too little free space */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
         /** @description The caller could not be looked up */
@@ -11866,11 +11960,40 @@ export interface components {
           /** @enum {string} */
           origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
         };
+        checkoutHeld?: {
+          runId: string;
+          /** @enum {string} */
+          waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+          itemKey?: string;
+          requestId?: string;
+        };
+        problem?: string;
         binding?: {
           file: string;
           reason: string;
           fix: string;
         };
+        route?:
+          | {
+              /** @enum {string} */
+              kind: 'redeliver';
+              deliveryId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'resend';
+              messageId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'readd_label';
+              label: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'wake';
+            };
+        retryable?: boolean;
       }[];
       handOffIncomplete?: {
         file: string;
@@ -11886,6 +12009,8 @@ export interface components {
       };
       /** @enum {boolean} */
       cancelled?: true;
+      /** @enum {boolean} */
+      restartable?: true;
     };
     /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. A later run of its workflow in the same place, its resume (`runResume`) or abandon (`runAbandon`), or the item's end or merge closes it. */
     AttentionQueueRunFailedItem: {
@@ -12002,6 +12127,10 @@ export interface components {
               /** @enum {string} */
               kind: 'readd_label';
               label: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'wake';
             };
         problem?: string;
         inputs?: string[];
@@ -12529,6 +12658,10 @@ export interface components {
                       /** @enum {string} */
                       kind: 'readd_label';
                       label: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'wake';
                     };
                 problem?: string;
                 inputs?: string[];
@@ -12598,36 +12731,54 @@ export interface components {
           action: 'answer';
           item: components['schemas']['AttentionQueueAskItem'];
           runId: string;
-          continues: boolean;
-          resumeCommand?: string;
+          continuation:
+            | {
+                /** @enum {string} */
+                kind: 'scheduled';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'not_scheduled';
+                wakeWith: string[];
+                resumeCommand: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'not_continuable';
+                resumeCommand: string;
+              };
         };
     UserLookupFailure: {
       error: string;
-      detail?: string;
-      outcomes?: (
-        | {
-            runId: string;
-            /** @enum {string} */
-            outcome: 'applied';
-            result: {
-              [key: string]: unknown;
-            };
-          }
-        | {
-            runId: string;
-            /** @enum {string} */
-            outcome: 'refused';
-            refusal: {
-              [key: string]: unknown;
-            };
-          }
-        | {
-            runId: string;
-            /** @enum {string} */
-            outcome: 'not_attempted';
-          }
-      )[];
+      outcomes?: components['schemas']['UserLookupBatchOutcome'][];
     };
+    UserLookupBatchOutcome:
+      | {
+          runId: string;
+          /** @enum {string} */
+          outcome: 'applied';
+          result: {
+            runId: string;
+          } & {
+            [key: string]: unknown;
+          };
+        }
+      | {
+          runId: string;
+          /** @enum {string} */
+          outcome: 'refused';
+          refusal: {
+            code: string;
+            message: string;
+          } & {
+            [key: string]: unknown;
+          };
+        }
+      | {
+          runId: string;
+          /** @enum {string} */
+          outcome: 'not_attempted';
+        };
     AttentionAnswerInput: {
       ref: string;
       /** @description The option ids to choose: one, or several at a multi_select item; omit for a message form */
@@ -12702,6 +12853,10 @@ export interface components {
                   /** @enum {string} */
                   kind: 'readd_label';
                   label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
                 };
             problem?: string;
             inputs?: string[];
@@ -13003,6 +13158,7 @@ export interface components {
             runId: string;
             /** @enum {string} */
             kind: 'not_scheduled';
+            wakeWith: string[];
           };
     };
     WaitSignalInput: {
@@ -13020,6 +13176,11 @@ export interface components {
         key: string;
         path: string;
         baseBranch: string | null;
+        problem?: {
+          /** @enum {string} */
+          kind: 'relative_path' | 'missing_checkout';
+          message: string;
+        };
       }[];
     };
     ProjectRefusalError: {
@@ -13242,6 +13403,10 @@ export interface components {
                       /** @enum {string} */
                       kind: 'readd_label';
                       label: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'wake';
                     };
                 problem?: string;
                 inputs?: string[];
@@ -13369,6 +13534,10 @@ export interface components {
                             /** @enum {string} */
                             kind: 'readd_label';
                             label: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: 'wake';
                           };
                       problem?: string;
                       inputs?: string[];
@@ -13521,6 +13690,10 @@ export interface components {
                   /** @enum {string} */
                   kind: 'readd_label';
                   label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
                 };
             problem?: string;
             inputs?: string[];
@@ -14662,6 +14835,10 @@ export interface components {
                     /** @enum {string} */
                     kind: 'readd_label';
                     label: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'wake';
                   };
               problem?: string;
               inputs?: string[];
@@ -14866,6 +15043,10 @@ export interface components {
                   /** @enum {string} */
                   kind: 'readd_label';
                   label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
                 };
             problem?: string;
             inputs?: string[];
@@ -14949,6 +15130,10 @@ export interface components {
                   /** @enum {string} */
                   kind: 'readd_label';
                   label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
                 };
             problem?: string;
             inputs?: string[];
@@ -15102,6 +15287,10 @@ export interface components {
                   /** @enum {string} */
                   kind: 'readd_label';
                   label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
                 };
             problem?: string;
             inputs?: string[];
@@ -17196,6 +17385,20 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'store_not_compactable';
+          message: string;
+          /** @enum {string} */
+          store: 'postgresql' | 'files';
+        }
+      | {
+          /** @enum {string} */
+          code: 'disk_insufficient';
+          message: string;
+          freeBytes: number;
+          neededBytes: number;
+        }
+      | {
+          /** @enum {string} */
           code: 'input_invalid';
           message: string;
         };
@@ -17278,6 +17481,18 @@ export interface components {
       /** @description The absolute path of a backup directory, as the backup list names it */
       backup: string;
     };
+    BackupCompactResult: {
+      database: string;
+      before: {
+        bytes: number;
+      };
+      after: {
+        bytes: number;
+      };
+      /** @enum {string} */
+      quickCheck: 'ok';
+    };
+    BackupCompactInput: Record<string, never>;
     HoldSetResult: {
       hold: {
         id: string;
@@ -18005,6 +18220,10 @@ export interface components {
       byProof: 'token' | 'declared' | null;
       /** @enum {string|null} */
       role: 'operator' | 'admin' | 'member' | null;
+      person?: {
+        name: string | null;
+        email: string | null;
+      };
     };
     OperatorWhoamiRefusalError: {
       error: string;
@@ -18356,6 +18575,64 @@ export interface components {
           reason: string;
           fix: string;
         }[];
+        stopRecord?: {
+          limit?: {
+            name: string;
+            starts: number;
+            granted: number;
+            used: number;
+            bindingId: string;
+            workflow: string;
+            receiptId?: string;
+          };
+          refused?: {
+            receiptId: string;
+            bindingId: string;
+            workflow: string;
+            reason: string;
+            refusedAt: string;
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            problem?: string;
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            retryable?: boolean;
+          }[];
+        };
       }[];
       queued: {
         requestId: string;
@@ -19202,6 +19479,64 @@ export interface components {
           reason: string;
           fix: string;
         }[];
+        stopRecord?: {
+          limit?: {
+            name: string;
+            starts: number;
+            granted: number;
+            used: number;
+            bindingId: string;
+            workflow: string;
+            receiptId?: string;
+          };
+          refused?: {
+            receiptId: string;
+            bindingId: string;
+            workflow: string;
+            reason: string;
+            refusedAt: string;
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            problem?: string;
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            retryable?: boolean;
+          }[];
+        };
       }[];
       queued: {
         requestId: string;

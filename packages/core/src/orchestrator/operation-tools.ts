@@ -48,7 +48,7 @@ const MAY_USE: { readonly [P in OperationPermission]: string } = {
 
 /** The reply every operation tool gives: the envelope `--json` prints. */
 const REPLY =
-  'The reply is JSON: {"ok":true,...result} when it did what was asked, or {"ok":false,"refusal":{"code","message",...}} when it refused, with the same codes as the CLI and HTTP API.';
+  'The reply is JSON: {"ok":true,...result} when it did what was asked, {"ok":false,"refusal":{"code","message",...}} when it refused, or {"ok":false,"error","outcomes":[...]} when a caller lookup failed partway through an item-wide batch, with the same codes as the CLI and HTTP API.';
 
 type JsonSchema = Record<string, unknown>;
 
@@ -124,7 +124,10 @@ export function modelOperationNames<T extends OperationTable>(table: T): (keyof 
   return operationNames(table).filter(name => modelMayCall(table[name]));
 }
 
-/** The reply every operation tool gives, on every tool surface: the envelope `--json` prints. */
+/**
+ * The reply every operation tool gives, on every tool surface: the envelope `--json` prints,
+ * a refusal, or a batch stopped partway by a caller lookup failure with its per-run outcomes.
+ */
 export type OperationToolReply =
   | { readonly ok: true; readonly [key: string]: unknown }
   | { readonly ok: false; readonly refusal: Refusal }

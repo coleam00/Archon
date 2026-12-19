@@ -381,6 +381,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
             workflow: 'w',
             reason: 'no_default_provider',
             refusedAt: expect.any(String),
+            retryable: true,
           },
         ],
       });

@@ -21,7 +21,6 @@ import {
   type StartGrant,
 } from '@archon/workflows/schemas/start-grant';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
-import { refusalRouteLine } from '@archon/workflows/attention-text';
 import { retryCommand } from '@archon/workflows/trigger-commands';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowHost } from './host-store';
@@ -37,7 +36,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import {
   refusalRedelivers,
-  refusalRoute,
+  refusalRouteLine,
   refusedStartRetryable,
 } from '@archon/workflows/schemas/binding-refusal';
 import { askingCheckoutNow, recordedCheckout } from './asks-settled';
@@ -231,16 +230,17 @@ function noStartRecorded(
   { bindingId, error, refusal }: Pick<StartBindingInspection, 'bindingId' | 'error' | 'refusal'>
 ): string {
   const said = error === null ? '' : ` (${error})`;
-  return `Binding ${bindingId} of receipt ${receiptId} recorded no start to retry${said}: ${refusalRouteLine(refusalRoute(refusal))}.`;
+  return `Binding ${bindingId} of receipt ${receiptId} recorded no start to retry${said}: ${refusalRouteLine(refusal)}.`;
 }
 
 /**
  * The receipt that starts binding `bindingId` of the refused receipt `refused` again, linked to
  * it by `retries`: by `archon trigger retry`, or by a redelivery of the event a source refused
- * while mapping it (`redeliverMappingRefusals`).
+ * while mapping it (`redeliverMappingRefusals`). It keeps the file the refused start was fired
+ * from (`firedSource`), so a refusal of the retry names that file and its fix, as the first did.
  */
 function retryReceipt(
-  refused: Pick<StartReceiptInspection, 'id' | 'sourceInstanceId'>,
+  refused: Pick<StartReceiptInspection, 'id' | 'sourceInstanceId' | 'firedSource'>,
   bindingId: string,
   from: Pick<SourceReceiptInput, 'sourceActor' | 'itemKey'>
 ): SourceReceiptInput {
@@ -257,6 +257,7 @@ function retryReceipt(
       .digest('hex'),
     receivedAt: new Date().toISOString(),
     occurredAt: null,
+    ...(refused.firedSource === null ? {} : { firedSource: refused.firedSource }),
     ...from,
     retries: refused.id,
   };

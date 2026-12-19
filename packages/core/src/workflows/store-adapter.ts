@@ -200,8 +200,9 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
 /**
  * The runs that stopped their item (`itemStopsDb.listStoppedItemRuns`), less those held back.
  * A stop that names a refused start on its item stands by the standing of each
- * (`outstandingStop`): one that no longer stops the item leaves the stop, a stop whose every
- * refusal did so is held back, and while one still stands nothing else holds the stop back.
+ * (`outstandingStop`): one that no longer stops the item leaves the stop, a completed run's
+ * stop whose every refusal did so is held back, and while one still stands nothing else holds
+ * the stop back.
  * Any other stop is held back by a start on the item, whoever caused it: the item waits for
  * that start, not for a decision, as its standing (`queued`) says. One that is no failure is
  * held back too while an item it depends on holds it (`dependencyHold`), the rule a refusal
@@ -265,8 +266,9 @@ async function listStoppedItemRuns(
  * (its limit's refusal, a start refused before launch) by its own standing (`refusalStanding`).
  * One held by work on the item, or moved on from, leaves the stop; the rest stay, so one
  * refusal held by an unrelated run never hides another that still asks for a decision. `run`
- * is null when the stop named such refusals and none still stops the item; `refused` says
- * whether one still does. The recorded stop is left as it was written. A linked start refused
+ * is null when a completed run's stop named such refusals and none still stops the item: what
+ * it recorded is what made it a stop. A cancelled or failed run is a stop by its status, so it
+ * stays, without the answered refusals. `refused` says whether one still does. The recorded stop is left as it was written. A linked start refused
  * on another item stands there, listed as its own: it stays on the stop and decides nothing.
  */
 async function outstandingStop(
@@ -297,7 +299,8 @@ async function outstandingStop(
     ...(kept.length === 0 ? {} : { refused: kept }),
     ...(handOffIncomplete === undefined ? {} : { handOffIncomplete }),
   };
-  if (Object.keys(remaining).length === 0) return { run: null, refused };
+  if (Object.keys(remaining).length === 0 && run.status === 'completed')
+    return { run: null, refused };
   const metadata = { ...run.metadata, ...itemStoppedMetadata(stop.summary, remaining) };
   return { run: { ...run, metadata }, refused };
 }

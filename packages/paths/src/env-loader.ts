@@ -8,7 +8,10 @@
  * Load order (later sources win because `override: true`):
  *   1. ~/.archon/.env         — user-scope defaults, apply everywhere
  *   2. <cwd>/.archon/.env     — repo-scope overrides for this project, except the keys
- *                                in INSTALL_ONLY_KEYS, which only the install env sets
+ *                                in INSTALL_ONLY_KEYS, which only the install env sets.
+ *                                When it is the install's own file (cwd is the directory
+ *                                holding ARCHON_HOME), there is no repo scope: it loads once,
+ *                                as step 1.
  *
  * `<cwd>/.env` is intentionally NOT loaded — it belongs to the user's target
  * repo and is stripped by stripCwdEnv() (see #1302 / #1303 three-path model).
@@ -16,8 +19,8 @@
  *
  * Logging rules:
  *   - Once both archon-owned files load, `env.cwd_keys_stripped` is logged at debug with
- *     the target repo's env files and key names that stripCwdEnv() removed (names only),
- *     when there is at least one. A failed load exits before it. Nothing prints on stderr
+ *     the target repo's env files, the key names stripCwdEnv() removed, and the install-only
+ *     key names it left to the install env (names only), when there is at least one. A failed load exits before it. Nothing prints on stderr
  *     for it; `archon doctor` is where an operator reads it.
  *   - Each `[archon] loaded N keys from …` line prints only when N > 0 AND
  *     the operator has opted into verbose boot output via `ARCHON_VERBOSE_BOOT=1`
@@ -30,7 +33,7 @@
  *     output.
  */
 import { config, parse } from 'dotenv';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, readFileSync, realpathSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
 import { getArchonEnvPath, getArchonHome, getRepoArchonEnvPath } from './home-paths';
@@ -71,12 +74,25 @@ export function getPluginsPath(archonHome: string = getArchonHome()): string {
  * The files that make up the install's env, in load order: the user scope
  * (`ARCHON_HOME/.env`) and the repo scope (`<cwd>/.archon/.env`). Every reader of
  * which files the install env comes from takes them from here.
+ *
+ * `repo` is undefined when `<cwd>/.archon/.env` is the install's own file, as it is
+ * when the command runs in the directory holding ARCHON_HOME (the user's home, by
+ * default): that file is the install's, so it loads once as user scope and the
+ * repo-scope refusal never reads it.
  */
 export function archonEnvFiles(
   cwd: string = process.cwd(),
   env: NodeJS.ProcessEnv = process.env
-): { user: string; repo: string } {
-  return { user: getArchonEnvPath(env), repo: getRepoArchonEnvPath(cwd) };
+): { user: string; repo: string | undefined } {
+  const user = getArchonEnvPath(env);
+  const repo = getRepoArchonEnvPath(cwd);
+  return { user, repo: sameFile(user, repo) ? undefined : repo };
+}
+
+// Compared by realpath: the home (macOS /var vs /private/var, a linked ~/.archon) may
+// name the file through a link. A missing file is not the other one: it loads nothing.
+function sameFile(a: string, b: string): boolean {
+  return existsSync(a) && existsSync(b) && realpathSync(a) === realpathSync(b);
 }
 
 /**
@@ -115,15 +131,17 @@ export function loadArchonEnv(
 
   options.afterUserLoad?.();
 
-  loadRepoEnv(repoPath, homePath, env);
+  if (repoPath !== undefined) loadRepoEnv(repoPath, homePath, env);
 
   // The logger fixed its level before these files loaded; hand it a LOG_LEVEL they set.
   if (process.env.LOG_LEVEL !== logLevelBefore) applyEnvLogLevel();
 
   // What stripCwdEnv() removed, on every boot that gets this far. Logged here, after the level is final,
   // because the strip runs before the logger may load (LOG_LEVEL can be a stripped key).
-  const { files, keys } = readCwdEnvKeys(cwd);
-  if (keys.length > 0) createLogger('env').debug({ cwd, files, keys }, 'env.cwd_keys_stripped');
+  const { files, keys, installKeys } = readCwdEnvKeys(cwd);
+  if (keys.length > 0 || installKeys.length > 0) {
+    createLogger('env').debug({ cwd, files, keys, installKeys }, 'env.cwd_keys_stripped');
+  }
 }
 
 /**
@@ -210,5 +228,5 @@ function envFileKeyNames(path: string): string[] {
  */
 export function getArchonEnvNames(cwd: string = process.cwd()): ReadonlySet<string> {
   const { user, repo } = archonEnvFiles(cwd);
-  return new Set([...envFileKeyNames(user), ...envFileKeyNames(repo)]);
+  return new Set([...envFileKeyNames(user), ...(repo ? envFileKeyNames(repo) : [])]);
 }

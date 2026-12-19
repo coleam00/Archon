@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import type { AttentionStart } from '@archon/core/operations/attention-operations';
+import type {
+  AnswerAttentionItemResult,
+  AttentionStart,
+} from '@archon/core/operations/attention-operations';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
-import { settlementText, startsText } from './attention-operation-text';
+import type { OperationTextStore } from './operator-operations';
+import { ATTENTION_OPERATION_TEXT, settlementText, startsText } from './attention-operation-text';
 
 const ITEM = {
   kind: 'ask',
@@ -146,5 +150,43 @@ describe('a settling close that starts nothing', () => {
       'nothing was started'
     );
     expect(settlementText({ settled: true }, '')).not.toContain('nothing was started');
+  });
+});
+
+describe("an answer to a run's pause", () => {
+  const answered = (
+    continuation: Extract<AnswerAttentionItemResult, { answered: 'run' }>['continuation']
+  ) =>
+    ATTENTION_OPERATION_TEXT.attentionAnswer.text(
+      {
+        ref: 'ask:w1',
+        answered: 'run',
+        action: 'answer',
+        item: ITEM as Extract<AnswerAttentionItemResult, { answered: 'run' }>['item'],
+        runId: 'run-1',
+        continuation,
+      },
+      store as unknown as OperationTextStore
+    );
+
+  test('from a host that wakes no runs names each waker and the resume, not a server that may not run', async () => {
+    const text = await answered({
+      kind: 'not_scheduled',
+      wakeWith: ['archon workflow wake schedule install', 'archon serve'],
+      resumeCommand: 'archon workflow resume --run run-1',
+    });
+    expect(text).toContain('archon workflow wake schedule install');
+    expect(text).toContain('archon serve');
+    expect(text).toContain('archon workflow resume --run run-1');
+    expect(text).not.toContain('while an Archon server is running');
+  });
+
+  test('of a run no waker continues names only the resume', async () => {
+    expect(
+      await answered({
+        kind: 'not_continuable',
+        resumeCommand: 'archon workflow resume --run run-1',
+      })
+    ).toBe('Answered ask:w1 (run run-1). Continue it with archon workflow resume --run run-1.');
   });
 });

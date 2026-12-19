@@ -839,6 +839,7 @@ export class SqliteAdapter implements IDatabase {
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         item_key TEXT,
         retries_receipt_id TEXT,
+        fired_source TEXT,
         UNIQUE(source_instance_id, delivery_id)
       );
 
@@ -1111,6 +1112,10 @@ export const sqliteDialect: SqlDialect = {
 
   now(): string {
     return "datetime('now')";
+  },
+
+  timestamp(at: Date): string {
+    return at.toISOString().replace('T', ' ').replace('Z', '');
   },
 
   jsonMerge(column: string, paramIndex: number): string {

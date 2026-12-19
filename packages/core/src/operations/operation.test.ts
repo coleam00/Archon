@@ -218,9 +218,10 @@ test('an admin entry checks its caller before it reads the input, and run never 
     },
   });
   const deps = {
-    roleOf: async (userId: string) => {
+    userOf: async (userId: string) => {
       roles.push(userId);
-      return userId === 'admin' ? ('admin' as const) : ('member' as const);
+      const role = userId === 'admin' ? ('admin' as const) : ('member' as const);
+      return { role, display_name: null, email: null };
     },
   };
   const as = (actor: RunActor, raw: unknown = { value: 'v' }) =>

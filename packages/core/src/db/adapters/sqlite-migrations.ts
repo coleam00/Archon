@@ -253,6 +253,12 @@ const sqliteMigrations: readonly Migration[] = [
     failureEvent: 'db.sqlite_migration_turn_credential_columns_failed',
     apply: addTurnCredentialColumns,
   },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_fired_source_column_failed',
+    apply: addFiredSourceColumn,
+  },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
   // Last: its triggers name the columns earlier steps may have added.
   {
@@ -811,6 +817,13 @@ function addInstallHoldReasonColumn(db: Database): void {
 function addRetriesReceiptColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_start_receipts').has('retries_receipt_id')) {
     db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN retries_receipt_id TEXT');
+  }
+}
+
+// The file a `trigger fire` fired, kept with its receipt; see migrations/000_combined.sql.
+function addFiredSourceColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_start_receipts').has('fired_source')) {
+    db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN fired_source TEXT');
   }
 }
 

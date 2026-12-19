@@ -4,7 +4,7 @@ import type { AttentionAnsweringRun } from '@archon/workflows/schemas/workflow-r
 import { z } from 'zod';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { ConversationVisibility } from '../db/conversation-visibility';
-import { userRoleSchema, type UserRole } from '../schemas/user';
+import { userRoleSchema, type User, type UserRole } from '../schemas/user';
 import { toError } from '../utils/error';
 import { installOperatorName } from './operator-identity';
 
@@ -37,14 +37,20 @@ export type StartActor = Exclude<RunActor, { kind: 'unresolved' }>;
  * attempted. Surfaces hand it on as structured data instead of leaving callers to parse
  * the error text.
  */
-export type UserLookupBatchOutcome =
-  | { readonly runId: string; readonly outcome: 'applied'; readonly result: unknown }
-  | {
-      readonly runId: string;
-      readonly outcome: 'refused';
-      readonly refusal: { readonly code: string; readonly message: string };
-    }
-  | { readonly runId: string; readonly outcome: 'not_attempted' };
+export const userLookupBatchOutcomeSchema = z.discriminatedUnion('outcome', [
+  z.object({
+    runId: z.string(),
+    outcome: z.literal('applied'),
+    result: z.looseObject({ runId: z.string() }),
+  }),
+  z.object({
+    runId: z.string(),
+    outcome: z.literal('refused'),
+    refusal: z.looseObject({ code: z.string(), message: z.string() }),
+  }),
+  z.object({ runId: z.string(), outcome: z.literal('not_attempted') }),
+]);
+export type UserLookupBatchOutcome = z.infer<typeof userLookupBatchOutcomeSchema>;
 
 /** An unavailable identity or role lookup. The message is shown as is. */
 export class UserLookupFailedError extends Error {
@@ -136,6 +142,14 @@ export function authorizeRunAction(
 /** A signed-in user's role; undefined when they have none. */
 export type RoleOf = (userId: string) => Promise<UserRole | undefined>;
 
+/**
+ * A signed-in user's own row, as far as an operation reads it: the role it acts in and the name
+ * and email it is known by. Null when the user has no row.
+ */
+export type UserOf = (
+  userId: string
+) => Promise<Pick<User, 'role' | 'display_name' | 'email'> | null>;
+
 /** Read a known actor's role without mistaking an unavailable lookup for an absent role. */
 export async function resolveRunActorRole(
   actor: RunActor,
@@ -155,9 +169,19 @@ export async function resolveRunActorRole(
  * operator and an admin. Not knowing who asks throws `UserLookupFailedError`: a failure to
  * report, never a refusal.
  */
-export async function adminMay(actor: RunActor, roleOf: RoleOf): Promise<boolean> {
-  const role = await resolveRunActorRole(actor, roleOf);
-  return authorizeRunAction(actor, null, role);
+export async function adminMay(actor: RunActor, userOf: UserOf): Promise<boolean> {
+  const known = requireStartActor(actor);
+  return authorizeRunAction(known, null, await userRoleOf(known, userOf));
+}
+
+/** A known actor's user role: a signed-in user's, else undefined. */
+async function userRoleOf(known: StartActor, userOf: UserOf): Promise<UserRole | undefined> {
+  if (known.kind !== 'user') return undefined;
+  try {
+    return (await userOf(known.userId))?.role;
+  } catch (error) {
+    throw new UserLookupFailedError(toError(error));
+  }
 }
 
 /**
@@ -169,10 +193,9 @@ export const actorRoleSchema = z.enum(['operator', ...userRoleSchema.options]);
 export type ActorRole = z.infer<typeof actorRoleSchema>;
 
 /** `actor`'s role. Not knowing who asks throws `UserLookupFailedError`, as {@link adminMay} does. */
-export async function actorRole(actor: RunActor, roleOf: RoleOf): Promise<ActorRole | undefined> {
+export async function actorRole(actor: RunActor, userOf: UserOf): Promise<ActorRole | undefined> {
   const known = requireStartActor(actor);
-  if (known.kind === 'operator') return 'operator';
-  return await resolveRunActorRole(known, roleOf);
+  return known.kind === 'operator' ? 'operator' : await userRoleOf(known, userOf);
 }
 
 /** How a refused caller gets admin; every `not_permitted` refusal for want of it ends with this. */

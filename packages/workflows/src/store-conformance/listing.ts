@@ -552,8 +552,17 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
           active_phase_started_at: daysAgo(1),
           completed_at: null,
         });
+        // An older writer's row whose recorded resume start is earlier than its start: its
+        // latest start is still inside the window.
+        const invertedLegacy = await running(store, { workflow_name: 'invertedLegacy' });
+        await finish(invertedLegacy.id);
+        await harness.backdate(invertedLegacy.id, {
+          started_at: daysAgo(1),
+          active_phase_started_at: daysAgo(10),
+          completed_at: null,
+        });
 
-        const retained = [endedNow, resumed, recentLegacy];
+        const retained = [endedNow, resumed, recentLegacy, invertedLegacy];
         const before = await Promise.all(
           retained.map(async run => ({
             run: await store.getWorkflowRun(run.id),
