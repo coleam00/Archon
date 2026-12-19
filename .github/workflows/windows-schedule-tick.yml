@@ -7,13 +7,16 @@
 # the terminal each time, and fails unless the scheduled tick's run succeeds. Its summary
 # names the first hop that broke.
 #
-# It runs on dispatch and on pull requests that touch a file the tick runs through (the
-# `paths:` list below). A pull request's Windows suite waits for the push, so this job is
-# the only place a change to the tick is run on Windows before it lands.
+# It runs on dispatch, on pull requests that touch a file the tick runs through (the
+# `paths:` list below), and daily on dev. A pull request's Windows suite waits for the push,
+# so this job is the only place a change to the tick is run on Windows before it lands. The
+# list is kept by hand; the daily run catches a change to a file it misses within a day.
 name: Windows schedule tick
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '43 4 * * *'
   pull_request:
     branches: [main, dev]
     paths:
@@ -33,6 +36,7 @@ on:
       - packages/cli/src/utils/detached-run-control*
       - packages/cli/src/utils/workflow-host*
       - packages/cli/src/utils/cli-program-arguments*
+      - packages/core/src/services/windows-run-job*
 
 env:
   BUN_VERSION: '1.4.5'
