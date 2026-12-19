@@ -43,6 +43,7 @@ import {
   expectHandedOnOnce,
   incompleteHandOff,
 } from './item-stops.conformance';
+import { describeSqlItemStopPreservationConformance } from './item-stop-preservation.conformance';
 import { describeSqlItemStopHandOffConformance } from './item-stop-handoff.conformance';
 import { describeSqlRefusedRestartStopConformance } from './refused-restart-stops.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
@@ -444,6 +445,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlAttentionSequenceConformance(makeHarness);
   describeSqlItemWaitConformance(makeHarness);
   describeSqlItemStopConformance(makeHarness);
+  describeSqlItemStopPreservationConformance(makeHarness);
   describeSqlItemStopHandOffConformance(makeHarness);
   describeSqlRefusedRestartStopConformance(makeHarness);
   describeSqlDerivedItemStopConformance(makeHarness);
