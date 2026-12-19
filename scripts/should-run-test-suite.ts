@@ -490,8 +490,8 @@ const OPT_IN_MODES: ReadonlySet<Mode> = new Set([
 ]);
 
 /**
- * The modes a push runs only on `main`: the whole suite on Windows, and the scheduled-only test
- * files (`// @archon-test-scheduled`) on Linux. A push to `dev` runs the Windows set
+ * The modes a push runs only on `main`: the whole suite on Windows, and the scheduled-only checks
+ * (the `// @archon-test-scheduled` files on Linux and the Windows schedule tick). A push to `dev` runs the Windows set
  * (`full-matrix`) instead of the first, because on a slow runner the whole suite failed mostly on
  * timing, not on Windows behaviour (#5926), and skips the second, which is too slow for every
  * merge. `main` keeps both because a release has no scheduled run of its own. `dev` gets both
