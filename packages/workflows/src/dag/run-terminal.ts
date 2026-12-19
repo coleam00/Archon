@@ -621,7 +621,7 @@ function wouldBeLost(
 ): string | undefined {
   switch (disposition.reason) {
     case 'uncommitted_changes':
-      return 'it has uncommitted changes';
+      return `it ${disposition.detail ?? 'has uncommitted changes'}`;
     case 'unpushed_commits':
       return `it has ${disposition.detail ?? 'commits on no remote'}`;
     case 'in_use':

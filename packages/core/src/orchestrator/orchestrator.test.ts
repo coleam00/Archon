@@ -1039,10 +1039,12 @@ describe('orchestrator-agent handleMessage', () => {
     test('sends classified error message on failure', async () => {
       mockGetOrCreateConversation.mockRejectedValue(new Error('Database error'));
 
-      await handleMessage(platform, 'chat-456', 'hello', {
-        operatorDeps: unusedOperatorDeps,
-        actor: operator,
-      });
+      expect(
+        await handleMessage(platform, 'chat-456', 'hello', {
+          operatorDeps: unusedOperatorDeps,
+          actor: operator,
+        })
+      ).toBe('failed');
 
       expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', '⚠️ Error: Database error');
     });

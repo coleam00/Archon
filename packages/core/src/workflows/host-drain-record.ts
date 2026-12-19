@@ -5,8 +5,8 @@
  * run-end hand-off to an installed engine records here too when it cannot start that drain.
  */
 import type { IResourceStartStore } from '@archon/workflows/resource-start-store';
+import { storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import { drainFailureReasons } from '../operations/queued-start-drain';
-import { storedProblem } from './preparation-refusal';
 
 /**
  * The cause a failed drain of a host records, from the error it threw: worded as an operation

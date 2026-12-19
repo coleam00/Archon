@@ -8,6 +8,7 @@
  * Not `home backup schedule`: `home backup` is an operator operation, which would take the
  * words after it as its own positionals.
  */
+import { shellWord } from '@archon/workflows/shell-word';
 import { createHash } from 'node:crypto';
 import { unlink } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
@@ -25,7 +26,6 @@ import {
   inspectInstalledSchedule,
   installNativeSchedule,
   removeNativeSchedule,
-  shellQuote,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
   type NativeScheduleTarget,
@@ -109,7 +109,7 @@ export function homeBackupScheduleConfig(
     output: 'log',
     keyed: true,
     removeCommand: REMOVE_COMMAND,
-    installCommand: `archon home backup-schedule install --to ${shellQuote(settings.to)} --keep ${String(settings.keep)}${settings.insideHome ? ' --inside-home' : ''} --interval ${String(intervalSeconds)}`,
+    installCommand: `archon home backup-schedule install --to ${shellWord(settings.to)} --keep ${String(settings.keep)}${settings.insideHome ? ' --inside-home' : ''} --interval ${String(intervalSeconds)}`,
   };
 }
 

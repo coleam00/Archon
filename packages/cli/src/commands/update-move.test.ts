@@ -129,7 +129,7 @@ describe('showOperation', () => {
         '& {',
         "  $ErrorActionPreference = 'Stop'",
         "  Push-Location -LiteralPath 'C:\\it''s'; try { & 'C:\\Program Files\\archon.exe' doctor; if ($LASTEXITCODE -ne 0) { throw ('C:\\Program Files\\archon.exe exited ' + $LASTEXITCODE) } } finally { Pop-Location }",
-        "  Push-Location -LiteralPath 'C:\\p'; try { & archon 'it''s' 'a,b' '@x'; if ($LASTEXITCODE -ne 0) { throw ('archon exited ' + $LASTEXITCODE) } } finally { Pop-Location }",
+        "  Push-Location -LiteralPath C:\\p; try { & archon 'it''s' 'a,b' '@x'; if ($LASTEXITCODE -ne 0) { throw ('archon exited ' + $LASTEXITCODE) } } finally { Pop-Location }",
         '}',
       ].join('\n')
     );

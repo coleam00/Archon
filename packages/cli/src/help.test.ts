@@ -683,6 +683,8 @@ Commands:
                              List the backups in <dir>: when, by which install and version, and what each holds
   home restore --backup <path> [--data-file <path|->] [--as <name>] [--json]
                              Put a backup back, with the server and every waker stopped; what it replaces is kept under restores/
+  home compact [--data-file <path|->] [--as <name>] [--json]
+                             Shrink the SQLite database file, with the server and every waker stopped
   home backup-schedule install|remove|status
                              Manage the OS timer that backs up the install to a directory and keeps its newest backups there
   tracker sync               Bring every tracked project's item tracker up to date in one pass (no server needed)
@@ -963,7 +965,8 @@ Options:
                              since its scope is its input
   --cwd <path>               Override working directory (default: current directory)
   --base-branch <name>       Initial repository registration, or 'project set' on a registered project; omit at registration
-                             to follow the remote default. Use --base for a run's override.
+                             to follow the remote default. It must exist on the selected remote, or as a local branch when the
+                             repository has no remote. Use --base for a run's override.
   --folder                   Register the directory (for project add, its --path), with or without git, as a folder project
   --input <name>=<value>     Supply a declared workflow input; for 'trigger fire': set one event input as text; repeat per input
   --input-file <name>=<path> Supply a declared workflow input from a file's contents; repeat per input

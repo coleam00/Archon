@@ -715,7 +715,7 @@ describe('run-ended starts', () => {
       noCheckout,
       async itemId => {
         reads.push(itemId);
-        return itemAnswers({ asks: rows, rulings: [] });
+        return itemAnswers({ events: [], asks: rows, rulings: [] });
       }
     );
     const { receipts } = await starts(facts());
@@ -777,6 +777,7 @@ describe('run-ended starts', () => {
       noCheckout,
       async () =>
         itemAnswers({
+          events: [],
           asks: [{ type: 'degraded', reason: 'run_unreadable', runId: 'old-run' }],
           rulings: [],
         })

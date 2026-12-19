@@ -12,7 +12,7 @@ Common issues and their solutions when running Archon.
 
 For credential checks below, trace the value Archon actually uses rather than checking only one file:
 
-- **Source server:** Start with the environment inherited by the server. Boot strips every key named in the CWD's `.env`, `.env.local`, `.env.development` and `.env.production`, including shell values. Archon's checkout-root `.env` then fills missing values without overriding those that remain. Next, `~/.archon/.env` overrides those values, and finally `<cwd>/.archon/.env` overrides user scope. Check all three files in that order; a key defined in either `.archon/.env` file wins over earlier sources, even if empty. CWD means the server's working directory, which may differ from the checkout.
+- **Source server:** Start with the environment inherited by the server. Boot strips every key named in the CWD's `.env`, `.env.local`, `.env.development` and `.env.production`, including shell values, except the install-only keys such as `ARCHON_HOME`, `PATH` and the GitHub App keys, which keep their inherited value. Archon's checkout-root `.env` then fills missing values without overriding those that remain. Next, `~/.archon/.env` overrides those values, and finally `<cwd>/.archon/.env` overrides user scope. Check all three files in that order; a key defined in either `.archon/.env` file wins over earlier sources, even if empty. CWD means the server's working directory, which may differ from the checkout.
 - **CLI or compiled server:** Skip the checkout-root file. Check the inherited environment after CWD key stripping, then `~/.archon/.env` and `<cwd>/.archon/.env`. See [environment file locations and load order](/reference/configuration/#env-file-locations) for CLI workflow credential exceptions.
 - **Docker:** Check the Compose `.env` and the container environment, then the container's Archon env files in the same user/repo order. See [Docker configuration](/deployment/docker/#configure-env).
 
@@ -155,7 +155,10 @@ The adapter does not start, and the `/webhooks/gitea` and `/webhooks/gitlab` rou
 **Check database health:**
 ```bash
 archon doctor
-# The database check reports whether the database is reachable
+# The Database check reports whether the database is reachable, its schema vintage,
+# and every table the engine expects that is missing. A missing table fails the check
+# and is named. Starting Archon again does not recreate it; restore the database from
+# a backup.
 ```
 
 **For SQLite (default):**
@@ -166,19 +169,9 @@ SQLite requires no setup. The database is created automatically at `~/.archon/ar
 ```bash
 # Verify DATABASE_URL
 echo $DATABASE_URL
-
-# Test connection directly
-psql $DATABASE_URL -c "SELECT 1"
 ```
 
-**Verify tables exist (PostgreSQL):**
-```bash
-psql $DATABASE_URL -c "\dt"
-
-# Should show: remote_agent_codebases, remote_agent_conversations, remote_agent_sessions,
-# remote_agent_isolation_environments, remote_agent_workflow_runs, remote_agent_workflow_events,
-# remote_agent_messages
-```
+`archon doctor` connects with the same settings the server uses, so a database it reports as reachable is one Archon can reach.
 
 ## Clone Command Fails
 
@@ -354,17 +347,14 @@ docker compose --profile with-db ps postgres
 # Check postgres logs
 docker compose logs -f postgres
 
-# Test direct connection
-docker compose exec postgres psql -U postgres -c "SELECT 1"
+# Check reachability and missing tables, as the app sees them
+docker compose exec -u appuser app bun run cli doctor
 ```
 
-**Verify tables exist (Docker PostgreSQL):**
-```bash
-docker compose exec postgres psql -U postgres -d remote_coding_agent -c "\dt"
+If the `app` container cannot start, check whether the postgres server accepts connections. This is a read-only diagnostic probe; it changes nothing:
 
-# Should show: remote_agent_codebases, remote_agent_conversations, remote_agent_sessions,
-# remote_agent_isolation_environments, remote_agent_workflow_runs, remote_agent_workflow_events,
-# remote_agent_messages
+```bash
+docker compose exec postgres pg_isready -U postgres
 ```
 
 ### Docker Clone Issues

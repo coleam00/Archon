@@ -250,10 +250,14 @@ test('the next attention deadline is the earliest of a wait, a claim and a usage
 
 /** The operator feed every surface runs, over the production store and its signal. */
 function operatorFeed(store: ReturnType<typeof createWorkflowStore>) {
-  const queue = operatorAttentionQueue(store, {
-    findLatestByCodebaseAndWorkingPath: async () => null,
-    listActive: async () => [],
-  });
+  const queue = operatorAttentionQueue(
+    store,
+    {
+      findLatestByCodebaseAndWorkingPath: async () => null,
+      listActive: async () => [],
+    },
+    'wakes_none'
+  );
   const deps = { queue, runTargets: { codebases: createWorkflowHostStore().codebases } };
   return (input: Record<string, unknown>) =>
     invokeOperation(attentionOperationEntries.attentionFeed, deps, input, operator, 'cli');

@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { HeldStart, Hold } from '@archon/workflows/schemas/hold';
 import { holdOperationEntries, openedBy, type HoldDeps } from './hold-operations';
-import { invokeOperation } from './operation';
+import { invokeOperation, type PermissionDeps } from './operation';
 import type { RunActor } from './run-authorization';
 
 const NOW = '2026-12-11T00:00:00.000Z';
@@ -62,11 +62,11 @@ describe('openedBy', () => {
 describe('who a hold records as its setter', () => {
   const set = holdOperationEntries.holdSet;
 
-  function deps(): HoldDeps & { written: string[]; roleOf: () => Promise<'admin'> } {
+  function deps(): HoldDeps & PermissionDeps & { written: string[] } {
     const written: string[] = [];
     return {
       written,
-      roleOf: async () => 'admin',
+      userOf: async () => ({ role: 'admin', display_name: null, email: null }),
       holds: {
         codebases: { listCodebases: async () => [] },
         store: {
@@ -112,13 +112,11 @@ describe('a withdrawal drains the queued starts after the write', () => {
   const withdraw = holdOperationEntries.holdWithdraw;
   const install = hold('install');
 
-  function deps(
-    withdrawn: boolean
-  ): HoldDeps & { calls: string[]; roleOf: () => Promise<undefined> } {
+  function deps(withdrawn: boolean): HoldDeps & PermissionDeps & { calls: string[] } {
     const calls: string[] = [];
     return {
       calls,
-      roleOf: async () => undefined,
+      userOf: async () => null,
       holds: {
         codebases: { listCodebases: async () => [] },
         store: {

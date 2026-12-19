@@ -315,6 +315,7 @@ mock.module('../../db/workflows', () => ({
 }));
 
 mock.module('../../db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -490,6 +491,7 @@ mock.module('../../services/cleanup/run-lock', () => ({
 }));
 mock.module('../../services/cleanup/run-worktree', () => ({
   reclaimRunWorktree: async () => ({ warnings: [] }),
+  isOwnedWorktreeReleased: async () => false,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
 }));

@@ -371,7 +371,9 @@ test('a row that does not read or decode fails neither the due scan nor the rest
     expect(served.map(item => heldRunOf(item)?.id)).toContain(gate);
     // Every operator surface adds it; no waker record exists in this home.
     const { values } = splitAttentionRead(
-      await listAttentionQueue(operatorAttentionQueue(createWorkflowStore(), isolation))
+      await listAttentionQueue(
+        operatorAttentionQueue(createWorkflowStore(), isolation, 'wakes_none')
+      )
     );
     expect(values.map(item => heldRunOf(item)?.id)).toContain(gate);
     // The due scan skips the unreadable row and still finds the due wait. Earlier tests in

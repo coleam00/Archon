@@ -105,6 +105,26 @@ describe('formatSubprocessFailure', () => {
     );
   });
 
+  it('names the executable it ran next to its diagnostic', () => {
+    const bash = 'C:\\Program Files\\Git\\bin\\bash.exe';
+    const silent = formatSubprocessFailure(
+      { stdout: '', stderr: '', code: 66, commandFailed: true },
+      "Bash node 'report'",
+      bash
+    );
+    expect(silent.userMessage).toContain('[exit 66]');
+    expect(silent.userMessage).toContain(bash);
+    expect(silent.logFields.command).toBe(bash);
+
+    const withStderr = formatSubprocessFailure(
+      { stdout: '', stderr: 'bash: cannot start', code: 66, commandFailed: true },
+      "Bash node 'report'",
+      bash
+    );
+    expect(withStderr.userMessage).toContain(bash);
+    expect(withStderr.userMessage).toContain('bash: cannot start');
+  });
+
   it('retains useful spawn diagnostics without presenting errno as an exit', () => {
     const err = redactSubprocessError(
       Object.assign(new Error('spawn bun ENOENT'), { code: 'ENOENT' }),

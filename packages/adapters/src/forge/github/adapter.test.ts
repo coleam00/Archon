@@ -208,7 +208,7 @@ let handleMessageSpy: ReturnType<typeof spyOn<typeof core, 'handleMessage'>>;
 let setupAppRepositorySpy: ReturnType<typeof spyOn<typeof clone, 'setupAppRepository'>>;
 
 beforeAll(() => {
-  handleMessageSpy = spyOn(core, 'handleMessage').mockImplementation(async () => {});
+  handleMessageSpy = spyOn(core, 'handleMessage').mockImplementation(async () => 'answered');
   setupAppRepositorySpy = spyOn(clone, 'setupAppRepository').mockResolvedValue(undefined);
 });
 
@@ -1354,6 +1354,7 @@ describe('GitHubAdapter', () => {
       // The turn replies while it handles the comment, as the orchestrator does.
       handleMessageSpy.mockImplementation(async (platform, conversationId) => {
         await platform.sendMessage(conversationId, 'reply');
+        return 'answered';
       });
       try {
         await comment('known');
@@ -1371,7 +1372,7 @@ describe('GitHubAdapter', () => {
         expect(createComment).toHaveBeenCalledTimes(3);
         expect(postedAsUser).toHaveBeenCalledTimes(1);
       } finally {
-        handleMessageSpy.mockImplementation(async () => {});
+        handleMessageSpy.mockImplementation(async () => 'answered');
         postedAsUser.mockRestore();
       }
     });

@@ -2677,6 +2677,54 @@ declare module 'archon:script' {
         readonly reason: string;
         readonly fix: string;
       }>;
+      readonly stopRecord?: {
+        readonly limit?: {
+          readonly name: string;
+          readonly starts: number;
+          readonly granted: number;
+          readonly used: number;
+          readonly bindingId: string;
+          readonly workflow: string;
+          readonly receiptId?: string;
+        };
+        readonly refused?: ReadonlyArray<{
+          readonly receiptId: string;
+          readonly bindingId: string;
+          readonly workflow: string;
+          readonly reason: string;
+          readonly refusedAt: string;
+          readonly fileSetting?: {
+            readonly setting: string;
+            readonly path: string;
+            readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          };
+          readonly checkoutHeld?: {
+            readonly runId: string;
+            readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+            readonly itemKey?: string;
+            readonly requestId?: string;
+          };
+          readonly problem?: string;
+          readonly binding?: {
+            readonly file: string;
+            readonly reason: string;
+            readonly fix: string;
+          };
+          readonly route?: {
+            readonly kind: 'redeliver';
+            readonly deliveryId: string;
+          } | {
+            readonly kind: 'resend';
+            readonly messageId: string;
+          } | {
+            readonly kind: 'readd_label';
+            readonly label: string;
+          } | {
+            readonly kind: 'wake';
+          };
+          readonly retryable?: boolean;
+        }>;
+      };
     }>;
     readonly queued: ReadonlyArray<{
       readonly requestId: string;
@@ -3103,6 +3151,19 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         };
+        readonly route?: {
+          readonly kind: 'redeliver';
+          readonly deliveryId: string;
+        } | {
+          readonly kind: 'resend';
+          readonly messageId: string;
+        } | {
+          readonly kind: 'readd_label';
+          readonly label: string;
+        } | {
+          readonly kind: 'wake';
+        };
+        readonly retryable?: boolean;
       }>;
       readonly handOffIncomplete?: ReadonlyArray<{
         readonly file: string;
@@ -3205,6 +3266,8 @@ declare module 'archon:script' {
         } | {
           readonly kind: 'readd_label';
           readonly label: string;
+        } | {
+          readonly kind: 'wake';
         };
         readonly problem?: string;
         readonly inputs?: ReadonlyArray<string>;
@@ -3904,6 +3967,54 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         }>;
+        readonly stopRecord?: {
+          readonly limit?: {
+            readonly name: string;
+            readonly starts: number;
+            readonly granted: number;
+            readonly used: number;
+            readonly bindingId: string;
+            readonly workflow: string;
+            readonly receiptId?: string;
+          };
+          readonly refused?: ReadonlyArray<{
+            readonly receiptId: string;
+            readonly bindingId: string;
+            readonly workflow: string;
+            readonly reason: string;
+            readonly refusedAt: string;
+            readonly fileSetting?: {
+              readonly setting: string;
+              readonly path: string;
+              readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            };
+            readonly checkoutHeld?: {
+              readonly runId: string;
+              readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              readonly itemKey?: string;
+              readonly requestId?: string;
+            };
+            readonly problem?: string;
+            readonly binding?: {
+              readonly file: string;
+              readonly reason: string;
+              readonly fix: string;
+            };
+            readonly route?: {
+              readonly kind: 'redeliver';
+              readonly deliveryId: string;
+            } | {
+              readonly kind: 'resend';
+              readonly messageId: string;
+            } | {
+              readonly kind: 'readd_label';
+              readonly label: string;
+            } | {
+              readonly kind: 'wake';
+            };
+            readonly retryable?: boolean;
+          }>;
+        };
       }>;
       readonly queued: ReadonlyArray<{
         readonly requestId: string;
@@ -4330,6 +4441,19 @@ declare module 'archon:script' {
             readonly reason: string;
             readonly fix: string;
           };
+          readonly route?: {
+            readonly kind: 'redeliver';
+            readonly deliveryId: string;
+          } | {
+            readonly kind: 'resend';
+            readonly messageId: string;
+          } | {
+            readonly kind: 'readd_label';
+            readonly label: string;
+          } | {
+            readonly kind: 'wake';
+          };
+          readonly retryable?: boolean;
         }>;
         readonly handOffIncomplete?: ReadonlyArray<{
           readonly file: string;
@@ -4432,6 +4556,8 @@ declare module 'archon:script' {
           } | {
             readonly kind: 'readd_label';
             readonly label: string;
+          } | {
+            readonly kind: 'wake';
           };
           readonly problem?: string;
           readonly inputs?: ReadonlyArray<string>;

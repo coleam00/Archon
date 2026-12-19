@@ -272,7 +272,8 @@ export async function workflowAttentionCommand(
   }
   try {
     if (plan.kind === 'watch') return await workflowAttentionWatch(host, cwd, opts, plan.labels);
-    const source = operatorAttentionQueue(host.deps.store, host.records.isolation);
+    // A CLI process wakes no runs, and cannot know whether a server runs `--no-wake`.
+    const source = operatorAttentionQueue(host.deps.store, host.records.isolation, 'wakes_none');
     if (plan.kind === 'run')
       return await attentionRunCommand(host, cwd, source, plan.runId, opts.json);
 

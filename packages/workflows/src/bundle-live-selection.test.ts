@@ -8,6 +8,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { setLogSink } from '@archon/paths';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { WorkflowDeps } from './deps';
+import { makeTestComposedWorkflow } from './test-utils';
 
 const root = await mkdtemp(join(tmpdir(), 'archon-live-bundle-'));
 let app = join(root, 'app');
@@ -137,7 +138,8 @@ test('live validation rejects an unindexed bundled command owner', async () => {
     'check.yaml'
   );
   if (!parsed.workflow) throw new Error('Invalid test workflow');
-  const issues = await validateWorkflowResources(parsed.workflow, project, providerRegistry);
+  const workflow = makeTestComposedWorkflow([parsed.workflow], 'check');
+  const issues = await validateWorkflowResources(workflow, project, providerRegistry);
   expect(issues.some(issue => issue.level === 'error' && issue.field === 'command')).toBe(true);
 });
 

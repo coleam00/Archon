@@ -161,8 +161,8 @@ async function markedCandidates(
 /**
  * Why GitHub would create the issue without the labels it was asked for, checked before the
  * write so the create is refused rather than leaving an unlabelled issue behind. GitHub drops
- * every label from a token without push access, and any name the repository lacks, and
- * reports neither.
+ * every label from a user token without push access (an App labels with its Issues
+ * permission), and any name the repository lacks, and reports neither.
  */
 async function labelledCreateRefusal(
   fetchImpl: Fetch,
@@ -171,7 +171,7 @@ async function labelledCreateRefusal(
   wanted: readonly string[]
 ): Promise<ForgeError | undefined> {
   if (wanted.length === 0) return undefined;
-  if ((await readRepository(fetchImpl, token, repo)).permissions?.push === false)
+  if ((await readRepository(fetchImpl, token, repo)).pushes === false)
     return {
       kind: 'authorization',
       message: `the token cannot push to ${repo.path}; GitHub creates the issue without its labels for such a token`,

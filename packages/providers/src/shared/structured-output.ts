@@ -10,8 +10,8 @@ import { isObjectSchemaNode, visitJsonSchema } from '@archon/provider-contract';
  *  - prose preamble followed by a single trailing JSON object — pattern
  *    observed on Minimax M2.7 reasoning models that "think out loud" before
  *    emitting structured output despite explicit JSON-only prompts
- *  - structural corruption (trailing commas, single quotes, unquoted keys, a
- *    `max_tokens`-truncated tail) repaired via jsonrepair (tier 3)
+ *  - structural corruption (trailing commas, single quotes, unquoted keys, an
+ *    unterminated structure) repaired via jsonrepair (tier 3)
  *
  * The contract is a JSON OBJECT: top-level arrays/primitives return `undefined`
  * (`output_format` is an object schema). Returns the parsed object on success, `undefined` on any failure.
@@ -47,8 +47,11 @@ export function tryParseStructuredOutput(text: string): unknown {
 
   // Tier 3: structural repair (jsonrepair) of the object region. Fixes the
   // failure modes the earlier tiers can't — trailing commas, single quotes,
-  // unquoted keys, and the truncated tail of a `max_tokens`-cut response,
-  // including a prose preamble before the object.
+  // unquoted keys, and an unterminated structure, including a prose preamble
+  // before the object. Closing an unterminated structure cannot tell a sloppy
+  // complete reply from one cut off at the output-token limit, so it is not a
+  // truncation repair: the engine's structured-output gate refuses any payload
+  // from a turn whose stop reason is `max_tokens`.
   //
   // Gated to a slice that starts at the first `{` AND contains a `:` (i.e.
   // something shaped like a key/value object). jsonrepair is aggressive enough

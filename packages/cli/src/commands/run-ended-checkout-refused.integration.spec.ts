@@ -114,6 +114,8 @@ nodes:
         workflow: 'check',
         reason: 'checkout_refused',
         refusedAt: expect.any(String),
+        // Refused at the hand-off after its start was recorded, so a retry can start it.
+        retryable: true,
       },
     ];
     const read = JSON.parse(

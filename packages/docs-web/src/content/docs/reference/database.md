@@ -202,12 +202,10 @@ The app converges the schema automatically on startup (see the note above for re
 **Health check:**
 ```bash
 archon doctor
-# The database check reports whether the database is reachable
-```
-
-**List tables (PostgreSQL):**
-```bash
-psql $DATABASE_URL -c "\dt"
+# The Database check reports whether the database is reachable, its schema vintage,
+# and every table the engine expects that is missing. A missing table fails the check
+# and is named. Starting Archon again does not recreate it; restore the database from
+# a backup.
 ```
 
 ## Schema Overview
@@ -510,10 +508,14 @@ savepoint rolls back trigger installation and leaves the completion fingerprint 
 Only trigger-install permission errors use this polling fallback. Version-row writes,
 fingerprint writes (including a missing version row), and other trigger errors abort initialization.
 Source checkouts all record the applied build as `dev`, so a
-checkout that predates the PostgreSQL fingerprint can converge against the same database
-without invalidating a newer checkout's fingerprint, and the newer checkout keeps the older
-function bodies. To force convergence in that case, clear it:
-`UPDATE remote_agent_schema_version SET schema_fingerprint = NULL WHERE id = 1`.
+source checkout from before 2026-10-28, when the PostgreSQL fingerprint was added, can converge
+against a database shared with a newer checkout without invalidating the newer checkout's
+fingerprint. The newer checkout then skips convergence and keeps the older function bodies.
+Released installs cannot reach this state, because each release records its own version as the
+applied build. Archon has no command to force convergence. To stop it happening again, update
+the old checkout or stop running it against that database. A database already in this state
+keeps the older function bodies until a build with a different fingerprint converges against
+it: a later checkout whose schema SQL changed, or a released build.
 
 ### Workflow origin compatibility
 
@@ -654,9 +656,10 @@ lists expose the nullable phase timestamp as ISO text.
 Workflow cleanup and run-file retention age terminal runs by `completed_at`, in PostgreSQL,
 SQLite and file stores. Every terminal write records it and every resume clears it, so it is
 never before the run's latest start. A run with none, one an older writer ended without
-recording it, is aged by its latest start (`active_phase_started_at`, else `started_at`). A run
-created 10 days ago that finished today survives `archon workflow cleanup --days 7 --yes`,
-whether it waited the whole time or was resumed yesterday.
+recording it, is aged by its latest start, the later of `started_at` and
+`active_phase_started_at`. A run created 10 days ago that finished today survives
+`archon workflow cleanup --days 7 --yes`, whether it waited the whole time or was resumed
+yesterday.
 
 The upgrade adds a nullable column in SQLite and PostgreSQL; missing phase fields in file
 records read as null. Existing timestamps are retained without backfill. Creation times
@@ -725,12 +728,13 @@ Run retention deletes the streamed provider events of the runs it covers, on SQL
 PostgreSQL alike. The freed space is reused by new rows. The database still grows with the
 events retention keeps and with the archive rows of runs deleted earlier.
 
-On SQLite the file keeps its size until it is rewritten. To shrink it once, stop every
-Archon process on the home, back up `archon.db`, and run `sqlite3 ~/.archon/archon.db
-'VACUUM;'`. `VACUUM` rewrites the whole file and needs free disk of about its size.
+On SQLite the file keeps its size until it is rewritten. To shrink it, stop the server and
+every waker for the home, take a backup with `archon home backup`, and run
+`archon home compact`. It refuses, and changes nothing, while a server, a waker, the install
+hold, a live or waiting run or another connection may use the store, or while the home's volume
+has less free space than the database; each refusal names what to stop or free. It reports the
+size before and after. See [`home compact`](/reference/cli/#home-compact).
 
-On PostgreSQL, autovacuum makes the space reusable, and a plain `VACUUM` of
-`remote_agent_workflow_events` and `remote_agent_workflow_event_archive` can also return
-empty pages at the end of a table to the operating system. Only when that does not reclaim
-enough is `VACUUM FULL` needed: it rewrites the tables and holds an exclusive lock on them
-while it runs. Archon runs none of these.
+On PostgreSQL, autovacuum makes the space reusable. Archon does not compact PostgreSQL:
+returning space to the operating system is up to your database tools or provider, and
+`archon home compact` refuses there.

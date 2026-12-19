@@ -132,12 +132,12 @@ gh release view vX.Y.Z
 ```
 
 > **Note:** With `TARGET` and `OUTFILE` unset, `scripts/build-binaries.sh` cross-compiles
-> the CLI and server executables for every target in its local `TARGETS` list into
+> the CLI, server and plugin executables for every target in its local `TARGETS` list into
 > `dist/binaries/`. That list has no Windows target.
 >
 > A manual release is therefore incomplete. It lacks the assets only the CI release
-> builds: the Windows binaries, the plugin executables (`archon plugin add`
-> downloads these), and `archon-web.tar.gz` (`archon serve` downloads it). The `files:`
+> builds: the Windows binaries and `archon-web.tar.gz` (`archon serve` downloads it). It
+> also skips the release smoke tests (`scripts/smoke-release-binaries.ts`). The `files:`
 > list of the release step in `.github/workflows/release.yml` is the full set CI publishes.
 
 ## Manual Build (for Testing)

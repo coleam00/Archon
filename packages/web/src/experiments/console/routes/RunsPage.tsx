@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { EmptyState } from '../components/EmptyState';
+import { ReadFailure } from '../components/ReadFailure';
 import { FilterChips, FILTER_ORDER, type Filter } from '../components/FilterChips';
 import { RUNS_VIEWS, RunsFeed, type RunsFeedProps } from '../components/RunsFeed';
 import { RunsViewControls } from '../components/RunsViewControls';
@@ -72,7 +73,7 @@ export function RunsPage(): ReactElement {
   );
   const searchRef = useRef<HTMLInputElement | null>(null);
 
-  const { data, loading, error } = useEntity<FeedData>(K.runs(scope), () =>
+  const { data, loading, error, refetch } = useEntity<FeedData>(K.runs(scope), () =>
     skill.listRuns(scope === 'all' ? {} : { codebaseId: scope })
   );
 
@@ -149,6 +150,7 @@ export function RunsPage(): ReactElement {
         />
         <RunsFeedBody
           feedError={error}
+          retryFeed={refetch}
           loading={loading}
           filter={filter}
           scope={scope}
@@ -416,6 +418,8 @@ function WaitingLink(): ReactElement {
 interface RunsFeedBodyProps extends Omit<RunsFeedProps, 'showProject' | 'recentLabel' | 'notice'> {
   /** The feed's load error, if it failed. */
   feedError: Error | undefined;
+  /** Reads the feed again after a failure. */
+  retryFeed: () => void;
   loading: boolean;
   filter: Filter;
   scope: Scope;
@@ -423,6 +427,7 @@ interface RunsFeedBodyProps extends Omit<RunsFeedProps, 'showProject' | 'recentL
 
 function RunsFeedBody({
   feedError,
+  retryFeed,
   loading,
   filter,
   scope,
@@ -434,7 +439,7 @@ function RunsFeedBody({
 }: RunsFeedBodyProps): ReactElement {
   const notice =
     feedError !== undefined ? (
-      <EmptyState title="Could not load runs." hint={feedError.message} />
+      <ReadFailure retry={retryFeed}>Could not load runs. {feedError.message}</ReadFailure>
     ) : loading ? (
       <EmptyState title="Loading…" />
     ) : null;

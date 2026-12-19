@@ -151,7 +151,7 @@ function call<N extends 'runDeleteOld' | 'runRemoveOrphanFiles' | 'runRetireFile
 ) {
   return invokeOperation(
     operatorOperations[name],
-    { runCleanup: { store }, roleOf: async () => undefined },
+    { runCleanup: { store }, userOf: async () => null },
     input,
     OPERATOR,
     'test'

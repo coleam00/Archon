@@ -16,6 +16,7 @@ import { runStopReasonSchema, type RunStopReason } from './run-terminal-reason';
 import { workflowSourceSchema } from './workflow';
 import { fileSettingRefusalSchema } from './pack-settings';
 import { checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
+import { recordedRouteSchema } from './refusal-route';
 
 /**
  * Keys the sub-run machinery writes into a child run's untyped `metadata` JSONB, and the
@@ -263,8 +264,8 @@ export type StoppedLimit = z.infer<typeof stoppedLimitSchema>;
  * the checkout could not be handed on (`checkout_refused`), a mapped input named nothing
  * (`inputs_unmapped`), or the items it links to could not be read or hold no such link
  * (`link_refused`). In preparation: the cause when the engine types it (`no_default_provider`,
- * `file_setting_missing`, `workflow_unknown`, `inputs_missing`, `item_missing`,
- * `container_unavailable`), else the stage that failed, as the binding's `error` stores it.
+ * `no_provider_installed`, `file_setting_missing`, `workflow_unknown`, `inputs_missing`,
+ * `item_missing`, `container_unavailable`), else the stage that failed, as the binding's `error` stores it.
  * Never the exception text, which can hold secret values.
  */
 export const startRefusalReasonSchema = z.enum([
@@ -272,6 +273,7 @@ export const startRefusalReasonSchema = z.enum([
   'inputs_unmapped',
   'link_refused',
   'no_default_provider',
+  'no_provider_installed',
   'file_setting_missing',
   'workflow_unknown',
   'inputs_missing',
@@ -303,6 +305,13 @@ export const triggerFileReportSchema = z.object({
 export type TriggerFileReport = z.infer<typeof triggerFileReportSchema>;
 
 /**
+ * The file that made a start and the command that fixes it: a refusal of that start reports
+ * this file and never another.
+ */
+export const bindingSourceSchema = triggerFileReportSchema.omit({ reason: true });
+export type BindingSource = z.infer<typeof bindingSourceSchema>;
+
+/**
  * A binding a run's end or settled asks refused at the hand-off: the workflow it would have
  * started and why, carried on the evaluated binding for the stop on that run. Not stored.
  */
@@ -311,13 +320,16 @@ export const handoffRefusalSchema = z.object({
   reason: startRefusalReasonSchema,
   /** Set when the binding itself cannot start, such as one reading an undeclared input. */
   binding: triggerFileReportSchema.optional(),
+  /** Set for a wake refused while it mapped: what moves it on (`recordedRouteSchema`). */
+  route: recordedRouteSchema.optional(),
 });
 
 /**
  * A start refused before launch: its receipt and binding (`archon trigger inspect`), the
  * workflow it was for, why, and when, with the detail its binding row records: `fileSetting`
  * with `file_setting_missing`, `checkoutHeld` with a held checkout, `problem` for what failed,
- * and `binding` when the binding itself cannot start, naming its file, why and the fix.
+ * `binding` when the binding itself cannot start, `route` as its binding row records it, and
+ * `retryable`: `refusedStartRetryable` on what that row stores (none from older binaries).
  */
 export const storedStoppedRefusalSchema = z.object({
   receiptId: z.string(),
@@ -329,14 +341,20 @@ export const storedStoppedRefusalSchema = z.object({
   checkoutHeld: checkoutHeldSchema.optional(),
   problem: z.string().optional(),
   binding: triggerFileReportSchema.optional(),
+  route: recordedRouteSchema.optional(),
+  retryable: z.boolean().optional(),
 });
 export type StoredStoppedRefusal = z.infer<typeof storedStoppedRefusalSchema>;
-// As a newer binary may have written it: a checkout wait this one does not know reads as absent.
+// As a newer binary may have written it: a checkout wait or route this one does not know reads as absent.
 const readableStoppedRefusalSchema = storedStoppedRefusalSchema.extend({
   checkoutHeld: storedCheckoutHeldSchema.optional(),
+  route: recordedRouteSchema.optional().catch(undefined),
 });
-/** A refused start as a writer records it: only with a reason this binary knows. */
-export type StoppedRefusal = StoredStoppedRefusal & { reason: StartRefusalReason };
+/** A refused start as a writer records it: with a reason this binary knows, and `retryable`. */
+export type StoppedRefusal = StoredStoppedRefusal & {
+  reason: StartRefusalReason;
+  retryable: boolean;
+};
 
 /** A recorded stop: why the run stopped its item, and the starts its end caused that were refused. */
 export interface ItemStopped {

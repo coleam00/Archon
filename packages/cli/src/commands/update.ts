@@ -24,9 +24,10 @@ import type { OperationOutcome } from '@archon/core/operations/operation';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import type { Release } from '../utils/github-release';
 import {
-  defaultWakeIntervalSeconds,
   describeWakeJobHealth,
+  wakeJobInstallArgs,
   wakeJobPassesOn,
+  wakeJobRepair,
   type WakeJob,
 } from './wake-schedule';
 import { CheckoutMove } from './update-checkout';
@@ -373,7 +374,7 @@ class Update {
     if (this.wake.installed && this.wake.installation !== deps.installation())
       this.steps.fail(
         'preflight',
-        `the wake job of this home runs ${this.wake.installation ?? `a command that does not resolve (${this.wake.path})`}, not the archon this update replaces (${deps.installation() ?? 'unknown'}), so its restart would not run the new code: install it from this archon with:\n\n${showOperation([move.command(['workflow', 'wake', 'schedule', 'remove'], this.cwd), move.command(['workflow', 'wake', 'schedule', 'install'], this.cwd)])}\n\nthen run the update again`
+        `the wake job of this home runs ${this.wake.installation ?? `a command that does not resolve (${this.wake.path})`}, not the archon this update replaces (${deps.installation() ?? 'unknown'}), so its restart would not run the new code: install it from this archon with:\n\n${showOperation(wakeJobRepair(this.wake).map(args => move.command(args, this.cwd)))}\n\nthen run the update again`
       );
     this.sources = await this.readSources();
     await move.ready();
@@ -586,13 +587,13 @@ class Update {
   /**
    * The new code's `wake schedule install`, when the installed definition has no launch key:
    * an earlier version installed it, its watch can never write the job's record, and only the
-   * new code knows how to add the key. Its own interval, so the schedule does not change.
+   * new code knows how to add the key. Its own interval, so the schedule does not change, or
+   * none when it is unreadable, so the new code's default applies.
    */
   private wakeDefinitionArgs(): string[] | undefined {
     const { wake } = this;
     if (!wake.installed || wake.key !== undefined) return undefined;
-    const interval = wake.intervalSeconds ?? defaultWakeIntervalSeconds();
-    return ['workflow', 'wake', 'schedule', 'install', '--interval', String(interval)];
+    return wakeJobInstallArgs(wake);
   }
 
   /**

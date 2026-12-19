@@ -110,7 +110,7 @@ test('a retry its preparation refuses again names what failed, masked as trigger
 
   const outcome = await invokeOperation(
     triggerOperationEntries.triggerRetry,
-    { ...deps, roleOf: async () => undefined },
+    { ...deps, userOf: async () => null },
     { receipt: refusedId },
     { kind: 'operator' },
     'test'

@@ -78,6 +78,7 @@ mock.module('../auth', () => ({
   isArchonOwnedAuthPath: () => true,
   getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
   verifyMcpAccessToken: async () => null,
+  webPersonOf: async () => null,
 }));
 export function makeUser(id: string): User {
   return {
@@ -147,7 +148,7 @@ export const mockFindConversationByPlatformId = mock(
     }
 );
 export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(
-  async () => {}
+  async () => 'answered'
 );
 export const mockAddMessage = mock(async () => ({
   id: 'msg-1',
@@ -517,6 +518,7 @@ mock.module('@archon/core/db/item-asks', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listRunNodeActivity: mock(async () => new Map()),
   listWorkflowEvents: mockListWorkflowEvents,
   listEventsForRuns: mockListEventsForRuns,
@@ -549,6 +551,7 @@ export { RealDetachedRunOwnerUnavailableError };
 export const mockReclaimContainerEnv = mock(async () => {});
 mock.module('@archon/core/services/cleanup/run-worktree', () => ({
   reclaimRunWorktree: async () => ({ warnings: [] }),
+  isOwnedWorktreeReleased: async () => false,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
 }));

@@ -147,6 +147,7 @@ function wakeJobOf(
     key?: string | undefined;
     installation?: string | undefined;
     executableMissing?: boolean;
+    intervalSeconds?: number | null;
   } = {}
 ): WakeJob {
   return withPass(
@@ -1311,28 +1312,35 @@ describe('archon update on a quick-installer install', () => {
   });
 
   it.each([
-    ['another installation', '/elsewhere/archon'],
-    ['a command that does not resolve', undefined],
-  ])('refuses a wake job that runs %s, before holding anything', async (_, installation) => {
-    const wake = wakeJobOf(true, { installation });
-    const { calls, dir, executable, deps } = fakeRelease({}, { wake });
-    const report = await update(deps, executable);
-    expect(report.steps).toEqual([
-      expect.objectContaining({
-        name: 'preflight',
-        status: 'failed',
-        summary: expect.stringContaining(`not the archon this update replaces (${INSTALLATION})`),
-      }),
-    ]);
-    expect(report.steps[0]?.summary).toContain(
-      `install it from this archon with:\n\n${showOperation([
-        { argv: [executable, 'workflow', 'wake', 'schedule', 'remove'], cwd: '/projects/site' },
-        { argv: [executable, 'workflow', 'wake', 'schedule', 'install'], cwd: '/projects/site' },
-      ])}\n\n`
-    );
-    expect(calls).not.toContain('openForWrites');
-    untouched(dir, executable);
-  });
+    ['another installation', '/elsewhere/archon', 60, ['--interval', '60']],
+    ['a command that does not resolve', undefined, 60, ['--interval', '60']],
+    ['another installation at an unreadable interval', '/elsewhere/archon', null, []],
+  ])(
+    'refuses a wake job that runs %s, before holding anything',
+    async (_, installation, intervalSeconds, interval) => {
+      const wake = wakeJobOf(true, { installation, intervalSeconds });
+      const { calls, dir, executable, deps } = fakeRelease({}, { wake });
+      const report = await update(deps, executable);
+      expect(report.steps).toEqual([
+        expect.objectContaining({
+          name: 'preflight',
+          status: 'failed',
+          summary: expect.stringContaining(`not the archon this update replaces (${INSTALLATION})`),
+        }),
+      ]);
+      expect(report.steps[0]?.summary).toContain(
+        `install it from this archon with:\n\n${showOperation([
+          { argv: [executable, 'workflow', 'wake', 'schedule', 'remove'], cwd: '/projects/site' },
+          {
+            argv: [executable, 'workflow', 'wake', 'schedule', 'install', ...interval],
+            cwd: '/projects/site',
+          },
+        ])}\n\n`
+      );
+      expect(calls).not.toContain('openForWrites');
+      untouched(dir, executable);
+    }
+  );
 
   it.skipIf(process.platform === 'win32')(
     'names a failed check as the command sh runs with the same argv and directory',
@@ -1853,7 +1861,7 @@ describe('archon update on a Homebrew install', () => {
     expect(report.steps[0]?.summary).toContain(
       showOperation([
         cli('workflow', 'wake', 'schedule', 'remove'),
-        cli('workflow', 'wake', 'schedule', 'install'),
+        cli('workflow', 'wake', 'schedule', 'install', '--interval', '60'),
       ])
     );
     expect(calls).not.toContain('openForWrites');

@@ -432,10 +432,11 @@ async function isItemDone(store: ItemDoneStore, itemId: string | null): Promise<
 }
 
 /**
- * Whether `run` stops an item whose work goes on in its parts, so it is not listed. Standing
- * rests an item with parts for a quiet stop (completed or cancelled, naming no refused start,
- * limit or incomplete hand-off); one that names one is still listed. An item it depends on is
- * the store's to read (`listStoppedItemRuns`), by the rule a refused start is held by.
+ * Whether `run` stops an item whose work goes on in its parts, so it is not listed: a quiet
+ * stop (completed or cancelled, naming no refused start, limit or incomplete hand-off); a
+ * failure or a stop that names one is still listed. Standing rests an item with parts exactly
+ * when this list holds no stop for it (`itemStanding`). An item it depends on is the store's
+ * to read (`listStoppedItemRuns`), by the rule a refused start is held by.
  */
 async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
   if (run.status === 'failed' || run.item_id === null) return false;
@@ -695,10 +696,17 @@ export const WAKE_SCHEDULE_INSTALL_COMMAND = 'archon workflow wake schedule inst
 
 /**
  * The commands that start a waker on a store of `kind`: the wake watcher job, or a server's
- * scheduler, which runs on the database store only (the server refuses `store: files`).
+ * scheduler, which runs on the database store only (the server refuses `store: files`). The
+ * one list every surface names a waker from: the `no_waker` item's `wakeWith`, and an
+ * answer's or signal's `not_scheduled` continuation. Asked by a server running with
+ * `--no-wake` (`noWakeServer`), it leaves `archon serve` out: that server is the install's
+ * server, and it is the one that wakes no runs.
  */
-function wakerCommands(kind: WorkflowStoreKind): string[] {
-  return kind === 'files'
+export function wakerCommands(
+  kind: WorkflowStoreKind,
+  { noWakeServer = false }: { noWakeServer?: boolean } = {}
+): string[] {
+  return kind === 'files' || noWakeServer
     ? [WAKE_SCHEDULE_INSTALL_COMMAND]
     : [WAKE_SCHEDULE_INSTALL_COMMAND, 'archon serve'];
 }
@@ -742,8 +750,11 @@ export interface NoWakerSource {
   absence(now: Date): Promise<WakerAbsence | undefined>;
   /** Every due continuation a wake pass would take, in its order: the pass's own rule. */
   due(now: Date): Promise<WorkflowRun[]>;
-  /** The store this install runs, which decides the commands that start a waker. */
-  storeKind(): Promise<WorkflowStoreKind>;
+  /**
+   * The commands that start a waker, as this host names them (`wakerCommands` for its store
+   * and host). Read only once no waker passes.
+   */
+  wakeWith(): Promise<string[]>;
 }
 
 /** The install's due continuations no waker passes, as one queue item. */
@@ -782,7 +793,7 @@ export async function noWakerItems(
       pausedAt: null,
       continuations,
       lastPass: absent.lastPass,
-      wakeWith: wakerCommands(await source.storeKind()),
+      wakeWith: await source.wakeWith(),
     },
   ];
 }
