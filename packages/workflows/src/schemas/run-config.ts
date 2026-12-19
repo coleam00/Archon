@@ -12,7 +12,8 @@ const providerDefaultsSchema = z.record(z.string(), z.unknown());
  * Settings of the scheduled quota continuation that a usage-limit wait replaced, removed
  * from the authoring surface: a config file or launch config that sets one fails to load
  * with `retiredQuotaPolicyError`. A sealed run config written before the removal may still
- * carry them; `workflowRunConfigLayerRecordSchema` drops them on read.
+ * carry them; `workflowRunConfigLayerRecordSchema` drops them on read, as it drops any other
+ * key the run layer does not declare.
  */
 const RETIRED_QUOTA_POLICY_KEYS = [
   'quotaFallbackDelayMs',
@@ -20,56 +21,64 @@ const RETIRED_QUOTA_POLICY_KEYS = [
   'quotaDeadlineMs',
 ] as const;
 
-export const workflowRunContinuationConfigSchema = z
-  .object({
-    toolCallAttentionMs: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
-    autoResumeOnQuotaReset: z.boolean().optional(),
-  })
-  .strict();
+const runConfigContinuationShape = {
+  toolCallAttentionMs: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  autoResumeOnQuotaReset: z.boolean().optional(),
+};
+
+export const workflowRunContinuationConfigSchema = z.object(runConfigContinuationShape).strict();
+
+/**
+ * A sealed run layer's `workflows:` block as recorded: keys a newer binary added are
+ * dropped, never trusted. The strict schema above stays the operator-facing one.
+ */
+export const workflowRunContinuationConfigRecordSchema = z.object(runConfigContinuationShape);
 
 /**
  * The `workflows:` block of install and repository config: the run-layer keys plus keys a
- * run layer cannot set. A run layer is sealed into the run's metadata, and an older binary
- * reads it with its own strict run-layer schema, which refuses a key it does not know. A
- * key added only here never enters that payload, so older binaries keep reading it.
+ * run layer cannot set. A run layer is sealed into the run's metadata, so an install-only
+ * key stays out of that payload. A recorded run layer reads unknown keys tolerantly
+ * (`workflowRunConfigLayerRecordSchema`), so adding a run-layer key does not refuse an
+ * older binary that reads this way.
  */
 export const workflowInstallContinuationConfigSchema = workflowRunContinuationConfigSchema.extend({
   stallMessageLimit: z.number().int().nonnegative().max(10).optional(),
 });
 
+const runConfigLayerShape = {
+  assistant: z.string().trim().min(1).optional(),
+  assistants: z.record(z.string(), providerDefaultsSchema).optional(),
+  aliases: runAliasesConfigSchema.optional(),
+  tiers: runTiersConfigSchema.optional(),
+  workflows: workflowRunContinuationConfigSchema.optional(),
+  docsPath: z.string().trim().min(1).optional(),
+  envVars: z.record(z.string(), z.string()).optional(),
+};
+
 /** Sparse configuration values whose consumers still run after dispatch. */
-export const workflowRunConfigLayerSchema = z
-  .object({
-    assistant: z.string().trim().min(1).optional(),
-    assistants: z.record(z.string(), providerDefaultsSchema).optional(),
-    aliases: runAliasesConfigSchema.optional(),
-    tiers: runTiersConfigSchema.optional(),
-    workflows: workflowRunContinuationConfigSchema.optional(),
-    docsPath: z.string().trim().min(1).optional(),
-    envVars: z.record(z.string(), z.string()).optional(),
-  })
-  .strict();
+export const workflowRunConfigLayerSchema = z.object(runConfigLayerShape).strict();
 
 export type WorkflowRunConfigLayer = z.infer<typeof workflowRunConfigLayerSchema>;
 
 /**
- * The run layer as a recorded run holds it. A layer sealed before the quota keys were
- * removed may still carry them, and a recorded run must stay resumable, so they are
- * dropped here rather than refused.
+ * The run layer as a recorded run holds it: unknown top-level keys and unknown keys in its
+ * `workflows:` block (including retired quota keys) are dropped, never trusted. A run
+ * recorded by a newer binary stays readable here, while the strict schema above still
+ * refuses operator input.
  */
-export const workflowRunConfigLayerRecordSchema = z.preprocess(value => {
-  if (!isRecord(value) || !isRecord(value.workflows)) return value;
-  const workflows = { ...value.workflows };
-  for (const key of RETIRED_QUOTA_POLICY_KEYS) delete workflows[key];
-  return { ...value, workflows };
-}, workflowRunConfigLayerSchema);
+export const workflowRunConfigLayerRecordSchema = z.object({
+  ...runConfigLayerShape,
+  workflows: workflowRunContinuationConfigRecordSchema.optional(),
+});
 
-export const workflowRunConfigSourceSchema = z
-  .object({
-    kind: z.enum(['cli', 'http']),
-    label: z.string().min(1),
-  })
-  .strict();
+const runConfigSourceShape = {
+  kind: z.enum(['cli', 'http']),
+  label: z.string().min(1),
+};
+
+export const workflowRunConfigSourceSchema = z.object(runConfigSourceShape).strict();
+
+const workflowRunConfigSourceRecordSchema = z.object(runConfigSourceShape);
 
 export type WorkflowRunConfigSource = z.infer<typeof workflowRunConfigSourceSchema>;
 
@@ -82,14 +91,24 @@ export const workflowRunConfigInputSchema = z
 
 export type WorkflowRunConfigInput = z.infer<typeof workflowRunConfigInputSchema>;
 
-export const workflowRunConfigMetadataSchema = z
-  .object({
-    version: z.literal(1),
-    ciphertext: z.string().min(1),
-    source: workflowRunConfigSourceSchema,
-    keys: z.array(z.string().min(1)),
-  })
-  .strict();
+const runConfigMetadataShape = {
+  version: z.literal(1),
+  ciphertext: z.string().min(1),
+  source: workflowRunConfigSourceSchema,
+  keys: z.array(z.string().min(1)),
+};
+
+export const workflowRunConfigMetadataSchema = z.object(runConfigMetadataShape).strict();
+
+/**
+ * A sealed run config envelope as recorded: unknown envelope and source keys a newer binary
+ * added are dropped, never trusted. `version` stays 1 and the strict schema above stays the
+ * writer and operator contract.
+ */
+export const workflowRunConfigMetadataRecordSchema = z.object({
+  ...runConfigMetadataShape,
+  source: workflowRunConfigSourceRecordSchema,
+});
 
 export type WorkflowRunConfigMetadata = z.infer<typeof workflowRunConfigMetadataSchema>;
 

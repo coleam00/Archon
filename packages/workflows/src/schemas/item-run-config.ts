@@ -7,14 +7,15 @@
  */
 import { z } from 'zod';
 import { itemActFields } from './item-act';
-import { workflowRunConfigMetadataSchema, workflowRunConfigSourceSchema } from './run-config';
+import { workflowRunConfigMetadataRecordSchema, workflowRunConfigSourceSchema } from './run-config';
 
 /**
  * The recorded config, sealed as a run's `metadata.run_config` is (a layer may carry env
- * values), with who recorded it, through which surface and when.
+ * values), with who recorded it, through which surface and when. A stored envelope a newer
+ * binary added keys to reads here by dropping them.
  */
 export const itemRunConfigSchema = z.object({
-  config: workflowRunConfigMetadataSchema,
+  config: workflowRunConfigMetadataRecordSchema,
   ...itemActFields,
 });
 export type ItemRunConfig = z.infer<typeof itemRunConfigSchema>;

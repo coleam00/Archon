@@ -6,6 +6,12 @@ import {
   readWorkflowRunConfigMetadata,
   WORKFLOW_RUN_CONFIG_METADATA_KEY,
 } from './run-config';
+import {
+  workflowRunConfigLayerRecordSchema,
+  workflowRunConfigLayerSchema,
+  workflowRunConfigMetadataRecordSchema,
+  workflowRunConfigMetadataSchema,
+} from './schemas/run-config';
 
 function baseConfig(): WorkflowConfig {
   return {
@@ -72,10 +78,63 @@ describe('readWorkflowRunConfigMetadata', () => {
     expect(readWorkflowRunConfigMetadata({ [WORKFLOW_RUN_CONFIG_METADATA_KEY]: valid })).toEqual(
       valid
     );
+    expect(
+      readWorkflowRunConfigMetadata({
+        [WORKFLOW_RUN_CONFIG_METADATA_KEY]: {
+          ...valid,
+          laterEnvelope: { added: true },
+          source: { ...valid.source, laterSource: 'added' },
+        },
+      })
+    ).toEqual(valid);
     expect(() =>
       readWorkflowRunConfigMetadata({
         [WORKFLOW_RUN_CONFIG_METADATA_KEY]: { ...valid, version: 2 },
       })
     ).toThrow('invalid run_config metadata');
+  });
+});
+
+describe('sealed run config record schemas', () => {
+  const layer = {
+    assistant: 'claude',
+    assistants: { claude: { model: 'sonnet' } },
+    docsPath: 'docs',
+    envVars: { TOKEN: 'secret' },
+    workflows: { toolCallAttentionMs: 60000, autoResumeOnQuotaReset: false },
+  };
+
+  it('drops keys a newer binary added to the layer and its workflows block', () => {
+    const newer = {
+      ...layer,
+      laterLayerKey: { added: true },
+      workflows: {
+        ...layer.workflows,
+        quotaDeadlineMs: 60000,
+        laterPolicyKey: true,
+      },
+    };
+    expect(workflowRunConfigLayerRecordSchema.parse(newer)).toEqual(layer);
+    expect(workflowRunConfigLayerSchema.safeParse(newer).success).toBe(false);
+    expect(workflowRunConfigLayerSchema.safeParse(layer).success).toBe(true);
+  });
+
+  it('accepts an extended envelope while the strict schema still refuses it', () => {
+    const valid = {
+      version: 1 as const,
+      ciphertext: 'opaque',
+      source: { kind: 'http' as const, label: 'inline' },
+      keys: ['tiers.large'],
+    };
+    const newer = {
+      ...valid,
+      laterEnvelope: true,
+      source: { ...valid.source, laterSource: true },
+    };
+    expect(workflowRunConfigMetadataRecordSchema.parse(newer)).toEqual(valid);
+    expect(workflowRunConfigMetadataSchema.safeParse(newer).success).toBe(false);
+    expect(workflowRunConfigMetadataRecordSchema.safeParse({ ...valid, version: 2 }).success).toBe(
+      false
+    );
   });
 });

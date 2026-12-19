@@ -5,7 +5,12 @@ import {
   registerCommunityProviders,
   registerProvider,
 } from '@archon/providers/in-process';
-import { getRegistration } from '@archon/providers';
+import { getRegistration, providerRegistry } from '@archon/providers';
+import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
+import { prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
+import { removeTempTree } from '@archon/paths/test-utils';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,7 +23,7 @@ import {
   workflowRunConfigKeys,
 } from './run-config';
 import { workflowRunConfigLayerSchema } from '@archon/workflows/schemas/run-config';
-import { encryptToken, getEncryptionKey } from '../utils/token-crypto';
+import { decryptToken, encryptToken, getEncryptionKey } from '../utils/token-crypto';
 
 const TEST_KEY = 'ab'.repeat(32);
 let previousKey: string | undefined;
@@ -362,6 +367,113 @@ describe('workflow run config', () => {
     expect(workflowRunConfigFromRun({ id: 'r2', metadata: {} })).toBeUndefined();
   });
 
+  it('reads a sealed record a newer binary extended, ignoring keys this binary does not know', () => {
+    const layer = {
+      docsPath: 'handbook',
+      workflows: { toolCallAttentionMs: 60000 },
+    };
+    const clean = sealWorkflowRunConfig(layer, { kind: 'cli', label: 'config.yaml' });
+    const newer = {
+      ...clean,
+      laterEnvelope: { added: true },
+      source: { ...clean.source, laterSource: 'added' },
+      ciphertext: encryptToken(
+        JSON.stringify({
+          ...layer,
+          laterLayerKey: { added: true },
+          workflows: { ...layer.workflows, laterPolicy: true },
+        }),
+        getEncryptionKey()
+      ),
+    };
+    expect(unsealWorkflowRunConfig(newer)).toEqual(layer);
+    expect(workflowRunConfigFromRun({ id: 'r1', metadata: { run_config: newer } })).toEqual({
+      layer,
+      source: { kind: 'cli', label: 'run r1 (config.yaml)' },
+    });
+    // Sealing a restored layer writes only the keys this binary declares.
+    const resealed = sealWorkflowRunConfig(unsealWorkflowRunConfig(newer), clean.source);
+    expect(JSON.parse(decryptToken(resealed.ciphertext, getEncryptionKey()))).toEqual(layer);
+  });
+
+  it('resumes a run whose sealed config and envelope carry keys a newer binary added', async () => {
+    const layer = {
+      docsPath: 'handbook',
+      envVars: { BENCH_TOKEN: 'top-secret' },
+      workflows: { toolCallAttentionMs: 60000 },
+    };
+    const clean = sealWorkflowRunConfig(layer, { kind: 'cli', label: 'config.yaml' });
+    const newer = {
+      ...clean,
+      laterEnvelope: { added: true },
+      source: { ...clean.source, laterSource: 'added' },
+      ciphertext: encryptToken(
+        JSON.stringify({
+          ...layer,
+          laterLayerKey: { added: true },
+          workflows: { ...layer.workflows, laterPolicy: true },
+        }),
+        getEncryptionKey()
+      ),
+    };
+    const savedRun = (metadata: Record<string, unknown>): WorkflowRun => ({
+      origin: {},
+      id: 'resume-run',
+      workflow_name: 'resume-check',
+      conversation_id: 'conversation-1',
+      parent_conversation_id: null,
+      codebase_id: null,
+      status: 'running',
+      outcome: null,
+      completed_outcome: null,
+      user_message: '',
+      metadata,
+      active_phase_started_at: null,
+      started_at: new Date(),
+      completed_at: null,
+      last_activity_at: null,
+      working_path: null,
+      user_id: null,
+      parent_run_id: null,
+      adopted_from_run_id: null,
+      output_root: null,
+      checkout_baseline: null,
+      files_retired_at: null,
+      item_id: null,
+    });
+    const workflow = makeTestResolvedWorkflow({
+      name: 'resume-check',
+      nodes: [{ id: 'work', bash: 'true' }],
+    });
+    const deps = {
+      providers: providerRegistry,
+      loadConfig: async () => ({
+        assistant: 'claude',
+        assistants: { claude: {}, codex: {}, pi: {} },
+        commands: {},
+        workflows: { autoResumeOnQuotaReset: true },
+      }),
+      getAgentProvider: () => {
+        throw new Error('unexpected provider lookup');
+      },
+      readRecordedProviderDefaults: readRecordedRunDefaults,
+      store: { getCodebaseEnvVars: async () => ({}) },
+      sealRunConfig: sealWorkflowRunConfig,
+      unsealRunConfig: unsealWorkflowRunConfig,
+    };
+    const cleanResumed = await prepareRunAiConfiguration(deps, workflow, '/p', {
+      continuationRun: savedRun({ run_config: clean }),
+    });
+    const newerResumed = await prepareRunAiConfiguration(deps, workflow, '/p', {
+      continuationRun: savedRun({ run_config: newer }),
+    });
+    expect(newerResumed.effectiveRunConfig).toEqual(cleanResumed.effectiveRunConfig);
+    expect(newerResumed.effectiveRunConfig?.layer).toEqual(layer);
+    expect(newerResumed.config).toEqual(cleanResumed.config);
+    expect(newerResumed.aiProfile).toEqual(cleanResumed.aiProfile);
+    expect(JSON.stringify(newerResumed)).not.toContain('later');
+  });
+
   it('fails explicitly when persisted ciphertext is tampered with', () => {
     const input = parseWorkflowRunConfig(
       { env: { TOKEN: 'env-secret' } },
@@ -418,6 +530,23 @@ describe('workflow run config', () => {
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses an unknown key in a CLI YAML file with the strict parser message', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'archon-run-config-'));
+    const fixture = join(dir, 'config.yaml');
+    try {
+      await writeFile(fixture, 'mystery: true\ndocs:\n  path: handbook\n');
+      await expect(loadWorkflowRunConfigFile(fixture)).rejects.toThrow(
+        "Unknown run config key 'mystery'."
+      );
+      await writeFile(fixture, 'workflows:\n  laterPolicy: true\n');
+      await expect(loadWorkflowRunConfigFile(fixture)).rejects.toThrow(
+        "Invalid run config at 'workflows'"
+      );
+    } finally {
+      await removeTempTree(dir);
     }
   });
 });
