@@ -107,7 +107,6 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
     },
     conversations: {
       getConversationById: unsupported,
-      updateConversation: unsupported,
       bindConversationCheckout: unsupported,
     },
     messages: { addMessage: unsupported },

@@ -103,7 +103,7 @@ export const runDeclarations = declareOperations({
           kind: 'string',
           value: '<id>',
           description:
-            'An Archon conversation, by record id, that the run is recorded on and streams into; one you cannot reach is refused',
+            "An Archon conversation, by record id, that records the run's messages, and its result card on a hosted chat platform (streaming live when a server drains it); one you cannot reach is refused",
         },
       },
       switches: {

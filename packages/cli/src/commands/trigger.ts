@@ -1,5 +1,6 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { toPersistedMessageMetadata } from '@archon/core/types';
+import { createLogger } from '@archon/paths';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -8,6 +9,11 @@ import {
   findOrRegisterCodebase,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
+import {
+  deliverSettled,
+  runConversationDestinations,
+  type Delivered,
+} from '@archon/core/workflows/run-settled-delivery';
 import { firedSource } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { hostDrainCause } from '@archon/core/workflows/host-drain-record';
@@ -440,19 +446,40 @@ async function triggerExecute(
     await claimDetachedRunProcessOwner();
   }
   const { deps } = host;
-  const result = await startAdmittedResourceStart({
+  let delivered: Delivered | undefined;
+  const settled = startAdmittedResourceStart({
     requestId: args[0],
     hostId: options.host,
     host,
     // The CLI's own drain prints to the terminal and keeps the run's messages in the
     // conversation it names, whatever platform that conversation is on.
-    createDelivery: async (run, conversationId) => {
-      const conversationDbId = run.conversation_id;
+    createDelivery: async (run, fallbackConversationId) => {
+      const resultOwnerId = run.parent_conversation_id ?? run.conversation_id;
+      let resultPlatformType: string | undefined;
+      if (resultOwnerId) {
+        try {
+          const resultOwner = await host.records.conversations.getConversationById(resultOwnerId);
+          resultPlatformType = resultOwner?.platform_type;
+        } catch (error) {
+          createLogger('cli.trigger').warn(
+            { err: error as Error, runId: run.id, conversationId: resultOwnerId },
+            'cli.trigger.conversation_lookup_failed'
+          );
+          console.warn(
+            `Warning: could not look up conversation ${resultOwnerId}; ` +
+              `continuing run ${run.id} without posting a terminal result card.`
+          );
+        }
+      }
+      const { executionConversationId, resultConversationId } = runConversationDestinations(
+        run,
+        resultPlatformType
+      );
       const platform = new CLIAdapter({
-        recordMessage: conversationDbId
-          ? async (_id, message, metadata): Promise<void> => {
+        recordMessage: executionConversationId
+          ? async (targetConversationId, message, metadata): Promise<void> => {
               await host.records.messages.addMessage(
-                conversationDbId,
+                targetConversationId,
                 'assistant',
                 message,
                 toPersistedMessageMetadata(metadata)
@@ -460,7 +487,13 @@ async function triggerExecute(
             }
           : undefined,
       });
-      return { platform, conversationId, run };
+      if (resultConversationId) {
+        delivered = {
+          run,
+          destination: { platform, resultConversationId },
+        };
+      }
+      return { platform, conversationId: executionConversationId ?? fallbackConversationId, run };
     },
     guardOwnedRun: owned =>
       registerOwnedRunTermination({
@@ -471,6 +504,7 @@ async function triggerExecute(
       }),
     ...(detachedProcessOwner ? { detachedProcessPid: process.pid } : {}),
   });
+  const result = await deliverSettled(deps.store, settled, () => delivered);
   if (!result.success) throw new Error(`Run ${args[0]} did not complete: ${result.error}`);
 }
 

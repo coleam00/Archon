@@ -32,6 +32,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
+import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { registerFolder, registerRepository } from '@archon/core';
 import {
@@ -301,7 +302,7 @@ beforeEach(async () => {
   await mkdir(process.env.ARCHON_HOME);
   await writeFile(join(process.env.ARCHON_HOME, 'config.yaml'), 'defaultAssistant: claude\n');
   delete process.env.DATABASE_URL;
-  setPlatformPolicies([]);
+  setPlatformPolicies(defaultPlatformPolicies);
   resetDatabase();
   await getDatabase().query(
     `INSERT INTO remote_agent_users (id, display_name) VALUES ($1, 'Trigger actor')`,
@@ -1476,6 +1477,13 @@ describe('where a drained start streams', () => {
       codebase_id: other.id,
       cwd: null,
     });
+    // Hosted non-web threads receive their terminal workflow_result card, matching CLI delivery.
+    const card = await until(() =>
+      slack.sent.find(
+        message => message.to === 'C1:111.0' && message.metadata?.category === 'workflow_result'
+      )
+    );
+    expect(card.metadata).toMatchObject({ workflowResult: { runId: id } });
   });
 
   test('a start naming a conversation on a platform this server does not host fails visibly, creating nothing', async () => {
