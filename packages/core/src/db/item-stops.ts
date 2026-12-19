@@ -469,10 +469,7 @@ export async function dropRestartRefusals(query: Query, runId: string): Promise<
   await dropRefusals(query, runId, entry => entry.bindingId === RESTART_BINDING_ID);
 }
 
-/**
- * Take the refused starts `drops` matches off the stop of `runId`, its limit included. A key
- * this binary does not know is kept.
- */
+/** Take the refused starts `drops` matches off the stop of `runId`, its limit included. */
 async function dropRefusals(
   query: Query,
   runId: string,
