@@ -20,7 +20,7 @@ import {
   WorktreeRemovalInProgressError,
 } from '@archon/isolation/types';
 import { createMockLogger } from '../../test/mocks/logger';
-import type { Codebase, Conversation, Session, WorkflowRequest } from '../../types';
+import type { Codebase, CommandResult, Conversation, Session, WorkflowRequest } from '../../types';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ListedWorkflowRun } from '../../schemas/workflow-run';
 import {
@@ -132,6 +132,12 @@ export function makeWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowR
 export function startRequest(request: WorkflowRequest | undefined): WorkflowRequest {
   expect(request?.kind).toBe('start');
   return request as WorkflowRequest;
+}
+
+/** The text of a command's reply; a workflow hand-off has none and fails the test. */
+export function replyText(result: CommandResult): string {
+  if (result.workflow !== undefined) throw new Error('expected a reply, got a workflow hand-off');
+  return result.message;
 }
 
 export const EMPTY_DASHBOARD_COUNTS = {
@@ -271,7 +277,6 @@ export let spyDiscoverWorkflows: ReturnType<typeof spyOn>;
 // Mock database modules (safe - these don't have standalone tests that would be affected)
 mock.module('../../db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   updateConversation: mockUpdateConversation,
 }));
@@ -310,6 +315,7 @@ mock.module('../../db/workflows', () => ({
 }));
 
 mock.module('../../db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -385,7 +391,6 @@ export const mockIsolationDestroy = mock(
       worktreeRemoved: true,
       directoryClean: true,
       branchDeleted: null,
-      remoteBranchDeleted: null,
       warnings: [],
     })
 );
@@ -481,10 +486,12 @@ mock.module('../../services/cleanup/run-lock', () => ({
   toUnpushedLock: mock(),
   countUnpushedCommits: mock(),
   readLiveRemoteTips: mock(),
+  readCleanupRemote: mock(),
   checkRemoval: mock(),
 }));
 mock.module('../../services/cleanup/run-worktree', () => ({
   reclaimRunWorktree: async () => ({ warnings: [] }),
+  isOwnedWorktreeReleased: async () => false,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
 }));

@@ -211,7 +211,7 @@ describe('the attention queue over HTTP', () => {
       // A paused run's item is answered through its run, so it carries no lines.
       expect(body.lines).toEqual({});
       expect(body.items[0]).toMatchObject({
-        kind: 'attention',
+        kind: 'ask',
         ref: 'run-other:pause-run-other',
         form: 'approval',
         labels: { ci: 'other' },
@@ -311,7 +311,7 @@ describe('the attention queue over HTTP', () => {
         }))
       );
       for (const item of items) {
-        expect(item.kind).toBe('attention');
+        expect(item.kind).toBe('ask');
         // Each child reads by its own ref, the one read of a single item.
         const read = await app.request(`/api/attention/get?ref=${encodeURIComponent(item.ref)}`);
         expect(read.status).toBe(200);
@@ -712,7 +712,7 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
     closed: {
       as: 'answered',
       answer: { decision: 'keep', text: '' },
-      act: { at: '2026-11-16T11:00:00.000Z', via: 'api', by: null, fromRun: null },
+      act: { at: '2026-11-16T11:00:00.000Z', via: 'api', by: null, byProof: null, fromRun: null },
     },
   };
   const post = (path: string, body: object) =>
@@ -846,7 +846,13 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
         ...open,
         closed: {
           as: 'withdrawn',
-          act: { at: '2026-11-16T11:00:00.000Z', via: 'api', by: null, fromRun: null },
+          act: {
+            at: '2026-11-16T11:00:00.000Z',
+            via: 'api',
+            by: null,
+            byProof: null,
+            fromRun: null,
+          },
         },
       },
       settled: false,
@@ -948,6 +954,7 @@ test('a linked refused start keeps the run that caused it in the body and its li
       refusal: { reason: 'no_default_provider' },
       refusedAt: '2026-12-01T10:00:00.000Z',
       causedBy: { runId: 'run-member', workflow: 'stage-a' },
+      causeCodebaseId: null,
       restartOf: null,
       retryable: true,
     },
@@ -987,6 +994,7 @@ test("a refused start's reasonText names the file setting it could not use, not 
       },
       refusedAt: '2026-12-01T10:00:00.000Z',
       causedBy: null,
+      causeCodebaseId: null,
       restartOf: null,
       retryable: true,
     },

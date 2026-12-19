@@ -639,7 +639,7 @@ describe('PostgresAdapter', () => {
     describe.each([
       ['schema_current', '08006'],
       ['schema_current', '42P01'],
-      ['notify_trigger', '42501'],
+      ['push_triggers', '42501'],
     ])('%s failure %s', (savepoint, code) => {
       test.each(['ROLLBACK TO', 'RELEASE'])(
         'preserves the original error when %s SAVEPOINT fails',
@@ -653,7 +653,7 @@ describe('PostgresAdapter', () => {
               issued.push(sql);
               if (
                 (savepoint === 'schema_current' && sql.includes('AS current')) ||
-                (savepoint === 'notify_trigger' && sql.includes('archon_notify_workflow_event'))
+                (savepoint === 'push_triggers' && sql.includes('archon_notify_workflow_event'))
               )
                 throw original;
               if (sql === `${operation} SAVEPOINT ${savepoint}`) throw cleanup;

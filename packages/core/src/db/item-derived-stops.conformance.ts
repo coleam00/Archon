@@ -44,6 +44,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
           reason: 'Not needed.',
           via: 'cli',
           by: { declared: 'maintainer' },
+          byProof: 'declared',
           fromRun: null,
         });
       };
@@ -135,6 +136,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
         kind: 'part_of',
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       const order = await createOnItem(harness, 'split', 'order');
@@ -147,6 +149,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
         kind: 'depends_on',
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       const dependent = await completeWithAsks(harness, [ask('Wait for it?')], {
@@ -220,6 +223,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
           kind: 'depends_on',
           via: 'cli',
           by: { declared: 'maintainer' },
+          byProof: 'declared',
           fromRun: null,
         });
         const run = await cancelOnItem(from);
@@ -247,6 +251,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
         reason: 'Not needed.',
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       expect(await reads(ended)).toEqual({
@@ -263,6 +268,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
         kind: 'depends_on',
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       const refused = await createOnItem(harness, 'review', 'refused');

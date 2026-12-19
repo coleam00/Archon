@@ -682,11 +682,7 @@ test('a Pi node with no model adds no check that run preflight would not make', 
 
     // The run's side, on the same fixture and the production dependencies.
     const deps = createWorkflowDeps();
-    const { workflows } = await discoverWorkflowsWithConfig(
-      project,
-      () => loadConfig(project),
-      providerRegistry
-    );
+    const { workflows } = await discoverWorkflowsWithConfig(project, () => loadConfig(project));
     const probe = workflows.find(({ workflow }) => workflow.name === 'probe');
     if (!probe) throw new Error('probe did not load');
     const prepared = await prepareRunAiConfiguration(deps, probe.workflow, project, {

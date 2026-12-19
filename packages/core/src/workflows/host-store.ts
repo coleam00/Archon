@@ -1,4 +1,3 @@
-import type { RunDoorbell } from '../services/run-attention-watch';
 import type { IIsolationStore, IsolationEnvironmentRow } from '@archon/isolation';
 import type { Codebase, CreateCodebaseInput, UpdateCodebaseInput } from '../schemas/codebase';
 import type { User, IdentityPlatform } from '../schemas/user';
@@ -68,6 +67,11 @@ export interface IWorkflowHostStore {
   };
   isolation: IIsolationStore & {
     listByCodebase(codebaseId: string): Promise<readonly IsolationEnvironmentRow[]>;
+    /** The active environment on `branch` in the codebase, whichever workflow type created it. */
+    findActiveByBranchName(
+      codebaseId: string,
+      branch: string
+    ): Promise<IsolationEnvironmentRow | null>;
     findLatestByCodebaseAndWorkingPath(
       codebaseId: string,
       workingPath: string,
@@ -102,6 +106,7 @@ export interface WorkflowHostRecordsReader {
     | 'listByCodebase'
     | 'findLatestByCodebaseAndWorkingPath'
     | 'findActiveByWorkflow'
+    | 'findActiveByBranchName'
     | 'readCheckoutHolder'
   >;
 }
@@ -112,5 +117,4 @@ export interface WorkflowHost {
   records: IWorkflowHostStore;
   engine: IWorkflowEngine;
   operations: WorkflowOperations;
-  doorbell?: RunDoorbell;
 }

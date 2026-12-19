@@ -88,7 +88,7 @@ const operatorTokenRevoke = operation(operatorDeclarations.operatorTokenRevoke, 
       ? { ok: true, result: { id } }
       : refuse({
           code: 'unknown_token',
-          message: `No live operator token has the id ${id}; the token list shows the live ones (on the CLI: \`archon operator-token list\`).`,
+          message: `No live operator token has the id ${id}; the token list shows the live ones (on the CLI: \`archon ${operatorDeclarations.operatorTokenList.cli.command.join(' ')}\`).`,
         }),
 });
 

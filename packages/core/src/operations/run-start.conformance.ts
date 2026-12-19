@@ -30,11 +30,23 @@ nodes:
     wait: { attention: hold, form: approval }
 `;
 
+/** A workflow that leaves asks on its run's item, so it runs on an item. */
+const ASKS = (name: string) => `name: ${name}
+description: start probe that runs on an item
+returns: { node: decide, asks: asks }
+nodes:
+  - id: decide
+    bash: echo '{}'
+    output_format: { type: object, properties: {} }
+`;
+
 const PROJECT = 'start-conformance';
 /** A workflow that declares no `resource:`, as no bundled workflow does. */
 const WORKFLOW = 'start-probe';
 /** A workflow whose starts share the slot its `resource:` names. */
 const SLOTTED = 'start-slotted';
+/** A workflow that runs on an item. */
+const ON_ITEM = 'start-on-item';
 
 /** The start operation's fixtures, over the install `host` opens. */
 export function runStartConformance(host: ConformanceHost): void {
@@ -56,6 +68,7 @@ export function runStartConformance(host: ConformanceHost): void {
           join(workflows, `${SLOTTED}.yaml`),
           PROBE(SLOTTED, 'resource: start-slot\n')
         );
+        await writeFile(join(workflows, `${ON_ITEM}.yaml`), ASKS(ON_ITEM));
         const git = (...args: string[]) =>
           execFileSync('git', [
             '-C',
@@ -228,6 +241,29 @@ export function runStartConformance(host: ConformanceHost): void {
       expect(await call('runStart', { workflow, project: PROJECT })).toEqual(
         refused('missing_inputs', { receiptId: expect.any(String), inputs: ['note'] })
       );
+    });
+
+    test('a start with no item of a workflow that runs on one is refused item_missing, and no run exists', async () => {
+      await project();
+      expect(await call('runStart', { workflow: ON_ITEM, project: PROJECT })).toEqual(
+        refused('refused', {
+          receiptId: expect.any(String),
+          // The next step is the start as given, never a partial command; the cause comes last.
+          message: expect.stringMatching(
+            /start it again with runStart and the same input \(on the CLI: `archon workflow run` with the same flags\)\. The cause: .*Workflow 'start-on-item' declares/
+          ),
+          reason: expect.stringContaining(
+            `Workflow '${ON_ITEM}' declares returns.asks 'asks', so it runs on an item: start it on an item (on the CLI: \`--item <key>\`)`
+          ),
+          refusal: expect.objectContaining({ reason: 'item_missing' }),
+        })
+      );
+      const { getDatabase } = await import('../db/connection');
+      const runs = await getDatabase().query(
+        'SELECT id FROM remote_agent_workflow_runs WHERE workflow_name = $1',
+        [ON_ITEM]
+      );
+      expect(runs.rows).toEqual([]);
     });
 
     test('a project that names nothing, or several, is refused before anything is written', async () => {

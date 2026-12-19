@@ -5,16 +5,14 @@ import {
   makeDispatchConversation,
   makePlatform,
   makeResumableRun,
-  mockLaunchRun,
-  mockExecuteWorkflow,
   mockListResumableRunsByParentConversation,
   mockGetCodebase,
   mockGetOrCreateConversation,
   mockHandleCommand,
-  mockValidateAndResolveIsolation,
   operator,
 } from '../../test/orchestrator-agent-harness';
 import { resumeOperatorDeps } from '../../test/resume-operator-deps';
+import { startOperatorDeps } from '../../test/start-operator-deps';
 import { handleMessage } from '../orchestrator-agent';
 import type { setupRoutingTests } from './workflow-dispatch-routing';
 export function registerResumeInputTests(fixture: ReturnType<typeof setupRoutingTests>) {
@@ -91,7 +89,6 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(refusal).toContain('raced-run-1');
     expect(refusal).toContain('Also note:');
     expect(refusal).toContain("does not declare input 'stlye'");
-    expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 
   test('stays quiet about the deferred error on a refused resume when nothing was supplied', async () => {
@@ -106,7 +103,6 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(sent).toContain('raced-run-1');
     expect(sent).not.toContain('--input');
     expect(sent).not.toContain("requires input 'diff'");
-    expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 
   test("a resume the run's state refuses shows the table's refusal and starts no fresh run", async () => {
@@ -123,61 +119,6 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     // Exactly the sentence every other resume surface shows for this run.
     expect(platform.sendMessage).toHaveBeenLastCalledWith('conv-1', resumeRefusalOf(busy)?.message);
     expect(resume.continueRun).toHaveBeenCalledTimes(1);
-    expect(mockLaunchRun).not.toHaveBeenCalled();
-    expect(mockValidateAndResolveIsolation).not.toHaveBeenCalled();
-  });
-
-  test('refuses immediately when the resumable run is not a continuation candidate', async () => {
-    // A FAILED (non-paused) prior run is not continued — the user gets a
-    // resume/abandon/force menu. Deferring the gate for that case swallowed the input
-    // error entirely: the caller saw a generic menu and was never told which input was
-    // wrong. Such an invocation must be refused up front, before isolation resolution.
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockHandleCommand.mockReturnValueOnce(
-      Promise.resolve(fixture.makeWorkflowResult({ inputs: { diff: { required: true } } }))
-    );
-    mockListResumableRunsByParentConversation.mockReturnValueOnce(
-      Promise.resolve([
-        makeResumableRun({
-          id: 'failed-prior-1',
-          working_path: '/repos/test-repo/worktrees/failed',
-          status: 'failed',
-        }),
-      ])
-    );
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-    });
-
-    const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
-    expect(sent).toContain("requires input 'diff'");
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    // Refused at the gate, so the resume menu never rendered and no isolation ran.
-    expect(mockValidateAndResolveIsolation).not.toHaveBeenCalled();
-  });
-
-  test('a start on another chat platform launches in its thread', async () => {
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
-
-    const platform = {
-      ...makePlatform(),
-      capabilities: { messagePersistence: 'core' } as const,
-      getPlatformType: mock(() => 'slack' as const),
-    };
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-    });
-
-    expect(mockExecuteWorkflow).toHaveBeenCalled();
-    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
-    expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('conv-1');
   });
 
   test('chat resume: a start on a chat platform resumes its paused run through runResume instead of launching', async () => {
@@ -208,8 +149,6 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
 
     expect(resume.continueRun).toHaveBeenCalledTimes(1);
     expect(resume.continueRun).toHaveBeenCalledWith(run, operator);
-    expect(mockLaunchRun).not.toHaveBeenCalled();
-    expect(mockValidateAndResolveIsolation).not.toHaveBeenCalled();
   });
 
   test('scopes resume query to (workflow, conversation, codebase)', async () => {
@@ -238,11 +177,12 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     );
   });
 
-  test('starts fresh run when no resumable run exists on chat platform', async () => {
+  test('starts a fresh run when no resumable run exists on a chat platform', async () => {
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
     // Default mock returns null — no resumable run
+    const start = startOperatorDeps(makeCodebase(), makeDispatchConversation());
 
     const platform = {
       ...makePlatform(),
@@ -250,23 +190,11 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       getPlatformType: mock(() => 'discord' as const),
     };
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: start.deps,
       actor: operator,
     });
 
-    expect(mockExecuteWorkflow).toHaveBeenCalled();
-    const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
-    // cwd comes from validateAndResolveIsolation (default '/test/cwd'), not a prior worktree
-    expect(callArgs[3]).toBe('/test/cwd');
-    const opts = callArgs[callArgs.length - 1] as {
-      preCreatedRun?: unknown;
-      priorCompletedNodes?: unknown;
-    };
-    expect(opts.preCreatedRun).toMatchObject({
-      id: 'prepared-run-id',
-      status: 'pending',
-      working_path: null,
-    });
-    expect(opts.priorCompletedNodes).toBeUndefined();
+    expect(start.written).toHaveLength(1);
+    expect(start.written[0]?.bindings[0]?.startOverrides?.continuation).toBeUndefined();
   });
 }

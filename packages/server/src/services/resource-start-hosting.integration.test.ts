@@ -252,7 +252,7 @@ async function fixture(
 
   const engine = recordingEngine();
   const workflowHost = { ...createSqlWorkflowHost(), engine };
-  const host = createServerResourceStartHost(HOST_ID, workflowHost, new Map());
+  const host = createServerResourceStartHost([HOST_ID], workflowHost, new Map());
   const app = new OpenAPIHono();
   registerWebhookSourceRoutes(
     app,
@@ -320,14 +320,14 @@ afterEach(async () => {
 });
 
 describe('server resource-start host', () => {
-  test('a drain a capacity change waits on names this host, and reports its failure as a failure, not as drained', async () => {
+  test('a drain a capacity change waits on names its hosts, and reports a failed one as a failure while the next still drains', async () => {
     const sqlHost = createSqlWorkflowHost();
-    expect(await createServerResourceStartHost(HOST_ID, sqlHost, new Map()).drain()).toEqual({
+    expect(await createServerResourceStartHost([HOST_ID], sqlHost, new Map()).drain()).toEqual({
       hostIds: [HOST_ID],
       failures: [],
     });
     const broken = createServerResourceStartHost(
-      HOST_ID,
+      [HOST_ID, 'adopted-host'],
       {
         ...sqlHost,
         deps: {
@@ -336,16 +336,17 @@ describe('server resource-start host', () => {
             ...sqlHost.deps.store,
             // A damaged receipt is collected into the pass's ResourceStartDrainError, whose own
             // message is only a count: the report gives the reason inside it, as the CLI does.
-            listPendingStartBindings: async () => [
-              { document: 'receipt-1', error: new Error('receipt receipt-1 does not parse') },
-            ],
+            listPendingStartBindings: async options =>
+              options.hostId === HOST_ID
+                ? [{ document: 'receipt-1', error: new Error('receipt receipt-1 does not parse') }]
+                : sqlHost.deps.store.listPendingStartBindings(options),
           },
         },
       },
       new Map()
     );
     expect(await broken.drain()).toEqual({
-      hostIds: [],
+      hostIds: ['adopted-host'],
       failures: [{ hostId: HOST_ID, error: 'receipt receipt-1 does not parse' }],
     });
   });
@@ -394,7 +395,7 @@ describe('server resource-start host', () => {
     const engine = recordingEngine();
     let delivered = false;
     const host = createServerResourceStartHost(
-      HOST_ID,
+      [HOST_ID],
       {
         ...sqlHost,
         engine: {
@@ -416,14 +417,14 @@ describe('server resource-start host', () => {
     await host.requestDrain();
     await until(() => (delivered ? true : undefined));
     expect(engine.claimed).toEqual([id]);
+    // The start's announcement, then the run's own output.
     const messages = await listMessages(conversation.id);
-    expect(messages).toHaveLength(1);
-    expect(messages[0]).toMatchObject({
-      conversation_id: conversation.id,
-      role: 'assistant',
-      content: 'Legacy output',
-    });
-    expect(JSON.parse(messages[0].metadata)).toEqual({ category: 'workflow_status' });
+    expect(messages.map(message => message.content)).toEqual([
+      expect.stringContaining(id),
+      'Legacy output',
+    ]);
+    expect(messages[1]).toMatchObject({ conversation_id: conversation.id, role: 'assistant' });
+    expect(JSON.parse(messages[1].metadata)).toEqual({ category: 'workflow_status' });
   });
 
   test('a webhook receipt is prepared, admitted and started through the engine port', async () => {
@@ -922,7 +923,7 @@ describe('server resource-start host', () => {
         operatorOperations.credentialUse,
         {
           credentials: { store: namedCredentials, codebases: workflowHost.records.codebases },
-          roleOf: async () => undefined,
+          userOf: async () => null,
         },
         { vendor: 'anthropic', name: 'personal' },
         { kind: 'operator' },
@@ -1313,7 +1314,7 @@ describe('server resource-start host', () => {
     const { deliver } = await fixture(false);
     expect((await deliver('first', 'queue')).status).toBe(200);
     const host = createServerResourceStartHost(
-      HOST_ID,
+      [HOST_ID],
       {
         ...createSqlWorkflowHost(),
         engine: {
@@ -1409,7 +1410,7 @@ async function drainStartNaming(
   await sqlHost.deps.store.claimPendingWorkflowRun(blockerId);
   await sqlHost.deps.store.completeWorkflowRun(blockerId, { duration_ms: 1 });
   const engine = recordingEngine();
-  await createServerResourceStartHost(HOST_ID, { ...sqlHost, engine }, platforms).requestDrain();
+  await createServerResourceStartHost([HOST_ID], { ...sqlHost, engine }, platforms).requestDrain();
   return { id, engine };
 }
 
@@ -1436,11 +1437,19 @@ describe('where a drained start streams', () => {
         parentConversationId: 'web-chat-1',
       },
     ]);
-    const card = await until(() => web.sent.find(message => message.to === 'web-chat-1'));
-    expect(card.metadata).toMatchObject({
-      category: 'workflow_result',
-      workflowResult: { runId: id },
+    // The chat is told the run started, with the worker it runs in, before its result card.
+    const [announced] = web.sent.filter(message => message.to === 'web-chat-1');
+    expect(announced?.text).toContain(id);
+    expect(announced?.metadata).toMatchObject({
+      category: 'workflow_dispatch_status',
+      workflowDispatch: { workerConversationId: worker.platform_conversation_id },
     });
+    const card = await until(() =>
+      web.sent.find(
+        message => message.to === 'web-chat-1' && message.metadata?.category === 'workflow_result'
+      )
+    );
+    expect(card.metadata).toMatchObject({ workflowResult: { runId: id } });
     await until(() => (web.finished() === 1 ? true : undefined));
   });
 
@@ -1453,6 +1462,11 @@ describe('where a drained start streams', () => {
     const submitted = await until(() => engine.submitted[0]);
     expect(submitted.platform).toBe(slack.platform);
     expect(submitted.conversationId).toBe('C1:111.0');
+    // Announced in the thread itself, naming no worker.
+    const announced = slack.sent.find(message => message.to === 'C1:111.0');
+    expect(announced?.text).toContain(id);
+    expect(announced?.metadata?.category).toBe('workflow_dispatch_status');
+    expect(announced?.metadata?.workflowDispatch).toBeUndefined();
     expect(await getWorkflowRun(id)).toMatchObject({
       conversation_id: thread.id,
       parent_conversation_id: null,

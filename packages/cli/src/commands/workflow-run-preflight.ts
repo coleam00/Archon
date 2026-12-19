@@ -26,15 +26,15 @@ import { getLog } from './workflow-shared';
 /**
  * Capability gate for a run the CLI resumes in-process.
  *
- * Mirrors the orchestrator's `requires: [github]` enforcement
- * (workflow-dispatch.ts `dispatchOrchestratorWorkflow`) so a workflow that
+ * Mirrors the start drain's `requires: [github]` enforcement
+ * (`assertBindingRequirements` in core's resource-start-host.ts) so a workflow that
  * declares `requires: [github]` is hard-blocked BEFORE any container restart or AI
  * cost when the acting CLI user hasn't connected their GitHub identity. Throws WorkflowRequirementError, surfaced by
  * the CLI top-level handler (cli.ts) as a clean, actionable `Error: ...` line.
  *
  * No-op on solo PAT installs: `host.deps.isPerUserGitHubEnabled?.()` is false unless the
  * GitHub App + TOKEN_ENCRYPTION_KEY are both configured — identical semantics
- * to the orchestrator gate.
+ * to the drain's gate.
  */
 export async function assertCliWorkflowRequirementsMet(
   host: CliReaders,

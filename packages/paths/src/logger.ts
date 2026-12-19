@@ -25,7 +25,8 @@
  *   Newline-delimited JSON otherwise (piped, redirected, or production)
  *
  * Every line is masked by `redactLogLine` before it is written, so a registered
- * token or a secret env value never reaches a log, whatever the calling code logged.
+ * token, a secret env value or a URL's credentials never reach a log, whatever the calling
+ * code logged.
  */
 
 import pino from 'pino';

@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 
-const store = { getWorkflowRun: async () => null };
-const act = { via: 'cli' as const, by: null, fromRun: null };
+const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
+const act = { via: 'cli' as const, by: null, byProof: null, fromRun: null };
 const ruling = {
   kind: 'ruling' as const,
   id: 'ruling-1',

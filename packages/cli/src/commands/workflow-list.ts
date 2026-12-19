@@ -1,7 +1,6 @@
 import { getPluginsPath } from '@archon/paths';
 import { scanReceipts } from '@archon/plugin-manifest/store';
 import { loadConfig } from '@archon/core/config/config-loader';
-import { providerRegistry } from '@archon/providers';
 import { formatFixtureReport, runFixtures } from '@archon/workflows/fixture-runner';
 import { resolveWorkflowName, suggestWorkflowNames } from '@archon/workflows/router';
 import { workflowSourceConfigFrom } from '@archon/workflows/run-source';
@@ -31,7 +30,7 @@ export async function loadWorkflows(
   try {
     // Home-scoped workflows at ~/.archon/workflows/ are discovered automatically —
     // no option needed since the discovery helper reads them unconditionally.
-    return await discoverWorkflowsWithConfig(cwd, config, providerRegistry);
+    return await discoverWorkflowsWithConfig(cwd, config);
   } catch (error) {
     const err = error as Error;
     throw new Error(

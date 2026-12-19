@@ -4,7 +4,6 @@
  * when the user could not be looked up. Real core and real SQLite, so the failure is the
  * store's and what was written is what the store holds.
  */
-import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { RunTriggers } from './chat-host/run-triggers';
 import { existsSync } from 'node:fs';
@@ -30,6 +29,8 @@ import { registerApiRoutes } from './routes/api';
 import { descriptor } from './chat-host/fixtures/descriptor';
 import { registerChatInbound } from './chat-host/inbound';
 import { ChatPluginPlatform } from './chat-host/platform';
+import { drainingOperatorDeps } from './test/chat-start-harness';
+import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 
 const saved = {
   home: process.env.ARCHON_HOME,
@@ -40,6 +41,7 @@ let root: string;
 let inbound: Parameters<ConnectedChat['onInbound']>[0];
 let sent: string[];
 let lock: ConversationLockManager;
+let submitted: Promise<WorkflowExecutionResult>[];
 
 beforeEach(async () => {
   registerBuiltinProviders();
@@ -98,18 +100,22 @@ beforeEach(async () => {
     {}
   );
   lock = new ConversationLockManager();
+  // A chat start goes through runStart, which this server's host drains at once.
+  const draining = drainingOperatorDeps(new Map([[descriptor.id, platform]]));
+  submitted = draining.submitted;
   registerChatInbound(
     connection,
     descriptor,
     parseAllowlist(undefined),
     platform,
     lock,
-    unusedOperatorDeps,
+    draining.operatorDeps,
     new RunTriggers()
   );
 });
 
 afterEach(async () => {
+  await Promise.all(submitted);
   await closeDatabase();
   for (const [key, value] of [
     ['ARCHON_HOME', saved.home],
@@ -159,14 +165,17 @@ test('a message is refused when its sender cannot be looked up, and nothing is c
   }
 }, 30_000);
 
-test('a known sender starts a run as themselves, and a message without a sender as nobody', async () => {
+test('a known sender starts a run as themselves, and a message without a sender starts none', async () => {
   const { id } = await findOrCreateUserByPlatformIdentity(descriptor.id, 'sender');
   expect(await runsAfter('/workflow run proof', 'sender')).toEqual([
     { status: 'completed', user_id: id },
   ]);
-  const runs = await runsAfter('/workflow run proof', '');
-  expect(runs).toHaveLength(2);
-  expect(runs).toContainEqual({ status: 'completed', user_id: null });
+  // runStart needs a user to run as, so an unidentified sender's start is refused.
+  const before = sent.length;
+  expect(await runsAfter('/workflow run proof', '')).toEqual([
+    { status: 'completed', user_id: id },
+  ]);
+  expect(sent.slice(before).join('\n')).toContain('A run needs a user to run as');
 }, 30_000);
 
 test('the web routes that can start work answer 503 and leave no row and no upload', async () => {

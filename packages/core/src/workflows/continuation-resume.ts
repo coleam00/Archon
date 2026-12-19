@@ -13,6 +13,7 @@ import {
   type IWorkflowStore,
   type ResumeRefusedState,
 } from '@archon/workflows/store';
+import { operatorDeclarations } from '../operations/operator-declarations';
 import { startRunLiveOwner } from '../services/run-live-owner';
 import {
   alreadyContinuing,
@@ -65,7 +66,7 @@ export function unverifiableSourceGuidance(
   runId: string,
   error: runSource.WorkflowSourceIntegrityError
 ): string {
-  return `frozen workflow source cannot be verified (${error.path ?? 'path unavailable: invalid recorded source metadata'}). Resume on the owning host with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or abandon with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}.`;
+  return `frozen workflow source cannot be verified (${error.path ?? 'path unavailable: invalid recorded source metadata'}). Resume on the owning host with ${operatorDeclarations.runResume.name} (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`), or abandon with ${operatorDeclarations.runAbandon.name} (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\`).`;
 }
 /**
  * A continuation's admission: accepted, refused with the run unchanged, or unavailable on

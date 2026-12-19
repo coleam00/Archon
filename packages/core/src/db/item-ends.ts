@@ -4,16 +4,13 @@
  * facts, never updated or deleted. An end is an operator's act (`archon item end`) or a
  * finishing outcome a workflow declares (`returns.ends`), which the engine records in the
  * write that completes the run. An end holds until work starts on the item again
- * (`schemas/item-end.ts`): a step in the item's tree the end did not see, a run resumed since
- * (its execution claim changed), or a live run, read here (`getHoldingItemEnd`), or a start of
- * a step that has no run yet, read with the item's other starts (`listItemStarts`,
- * `readHoldingItemEnd`). A run that observes the item (`stepRun`) is not in that tree, so it
- * neither opens an end nor keeps one from holding; nor does a queued start of one. The
- * rule reads the runs that exist now and compares run identities and claims, never clocks, so
- * a run whose transaction overlapped the end's, a run row id reused after cleanup, or two
- * resumes in one second still open the item. Deleting runs leaves no trace: deleting runs the
- * end saw keeps it holding, and deleting the run that opened the item makes the end hold
- * again, as the operator left it.
+ * (`schemas/item-end.ts`), by the runs-seen model refused starts share (`item-runs-seen.ts`):
+ * a step in the item's tree the end did not see, a run resumed since, or a live run, read here
+ * (`getHoldingItemEnd`), or a start of a step that has no run yet, read with the item's other
+ * starts (`listItemStarts`, `readHoldingItemEnd`). A run that observes the item (`stepRun`)
+ * neither opens an end nor keeps one from holding; nor does a queued start of one. A run row
+ * id reused after cleanup still opens the item, and deleting the run that opened it makes the
+ * end hold again, as the operator left it.
  */
 import {
   itemEndBlockerSchema,
@@ -25,10 +22,10 @@ import {
 } from '@archon/workflows/schemas/item-end';
 import { askItemRef } from '@archon/workflows/attention-item-refs';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
-import { EXECUTION_CLAIM_METADATA_KEY } from '@archon/workflows/store';
-import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
-import { actColumns, actRead, type ActColumns } from './item-act';
-import { queuedItemStarts, stepRun } from './item-step';
+import { getDatabase, pool } from './connection';
+import { ACT_COLUMNS, actColumns, actRead, type ActColumns } from './item-act';
+import { copySeenRunsSql, runTree, unseenRuns } from './item-runs-seen';
+import { queuedItemStarts } from './item-step';
 import type { TransactionQuery } from './resource-slots';
 import { liveRunCondition } from './workflow-run-reads';
 import { getLog } from './workflow-run-shared';
@@ -51,45 +48,15 @@ function endRead(row: EndRow): ItemEnd | ItemEndDegraded {
   return { type: 'degraded', reason: 'end_unreadable', endId: row.id };
 }
 
-/** The execution claim in run `alias`'s metadata, as text. */
-function claim(alias: string): string {
-  return getDialect().jsonText(`${alias}.metadata`, EXECUTION_CLAIM_METADATA_KEY);
-}
-
-/**
- * The steps of item `itemId` (SQL) and every run below them, as a recursive `tree(id)`. With
- * `through` (SQL naming a run), only the steps that started no later than that run, in the
- * order `listStoppedItemRuns` reads them.
- */
-function runTree(itemId: string, through?: string): string {
-  const tie = getDialect().rowOrderTieBreaker;
-  const notAfter =
-    through === undefined
-      ? ''
-      : ` AND NOT EXISTS (SELECT 1 FROM remote_agent_workflow_runs f WHERE f.id = ${through}
-            AND (s.started_at > f.started_at OR (s.started_at = f.started_at AND s.${tie} > f.${tie})))`;
-  return `WITH RECURSIVE tree(id) AS (
-      SELECT s.id FROM remote_agent_workflow_runs s
-       WHERE s.item_id = ${itemId} AND ${stepRun('s')}${notAfter}
-      UNION SELECT c.id FROM remote_agent_workflow_runs c JOIN tree t ON c.parent_run_id = t.id
-    )`;
-}
-
 /**
  * SQL true while a run in the tree of end `e`'s item is one the end did not see, or was
- * resumed since: every resume writes a fresh execution claim into the run's metadata.
+ * resumed since.
  */
 function opened(): string {
-  const same = getDatabaseType() === 'sqlite' ? 'IS' : 'IS NOT DISTINCT FROM';
-  return `EXISTS (
-      ${runTree('e.item_id')}
-      SELECT 1 FROM remote_agent_workflow_runs n JOIN tree t ON t.id = n.id
-      WHERE NOT EXISTS (
-        SELECT 1 FROM remote_agent_item_end_runs k
-        WHERE k.end_id = e.id AND k.run_id = CAST(n.id AS TEXT)
-          AND k.execution_claim ${same} ${claim('n')}
-      )
-    )`;
+  return `EXISTS (${unseenRuns(
+    { table: 'remote_agent_item_end_runs', of: 'k.end_id = e.id' },
+    runTree('e.item_id')
+  )})`;
 }
 
 /**
@@ -110,7 +77,10 @@ function holdsOverRuns(): string {
  * one of its steps, a queued start of a step (`queuedItemStarts`), an open ask, an open wait.
  * Null when there is none. A binding not yet prepared has no role, so it blocks nothing.
  */
-async function blockerOf(query: TransactionQuery, itemId: string): Promise<ItemEndBlocker | null> {
+export async function blockerOf(
+  query: TransactionQuery,
+  itemId: string
+): Promise<ItemEndBlocker | null> {
   const run = await query<{ id: string; status: string }>(
     `${runTree('$1')}
      SELECT CAST(r.id AS TEXT) AS id, r.status FROM remote_agent_workflow_runs r
@@ -146,21 +116,18 @@ async function insertItemEnd(
   through?: string
 ): Promise<EndRow> {
   const result = await query<EndRow>(
-    `INSERT INTO remote_agent_item_ends
-       (item_id, reason, by_declared, by_user_id, via, from_run_id, from_node_path, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `INSERT INTO remote_agent_item_ends (item_id, reason, ${ACT_COLUMNS})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      RETURNING *`,
     [input.itemId, input.reason, ...actColumns(input)]
   );
   const row = result.rows[0];
   if (row === undefined) throw new Error('The end was not written');
-  // Copied in SQL, so each time compares exactly with the column it came from.
   await query(
-    `${runTree('$2', through === undefined ? undefined : '$3')}
-     INSERT INTO remote_agent_item_end_runs
-       (end_id, run_id, execution_claim)
-     SELECT $1, CAST(r.id AS TEXT), ${claim('r')}
-     FROM remote_agent_workflow_runs r JOIN tree t ON t.id = r.id`,
+    copySeenRunsSql(
+      'remote_agent_item_end_runs',
+      runTree('$2', through === undefined ? {} : { through: '$3' })
+    ),
     through === undefined ? [row.id, input.itemId] : [row.id, input.itemId, through]
   );
   return row;
@@ -188,7 +155,14 @@ export async function recordCompletedRunEnd(
     throw new Error(`Run '${runId}' ended its item but has no item; an end belongs to an item`);
   await insertItemEnd(
     query,
-    { itemId, reason: end.reason, via: 'engine', by: null, fromRun: { runId, nodePath: end.node } },
+    {
+      itemId,
+      reason: end.reason,
+      via: 'engine',
+      by: null,
+      byProof: null,
+      fromRun: { runId, nodePath: end.node },
+    },
     runId
   );
 }
@@ -220,7 +194,15 @@ export async function recordItemEnd(
  * have no run yet are read with the item's other starts (`readHoldingItemEnd`).
  */
 export async function getHoldingItemEnd(itemId: string): Promise<ItemEnd | ItemEndDegraded | null> {
-  const result = await pool.query<EndRow>(
+  return holdingItemEnd(pool.query, itemId);
+}
+
+/** `getHoldingItemEnd` through `query`, so a caller's transaction can read it. */
+export async function holdingItemEnd(
+  query: TransactionQuery,
+  itemId: string
+): Promise<ItemEnd | ItemEndDegraded | null> {
+  const result = await query<EndRow>(
     `SELECT e.* FROM remote_agent_item_ends e
      WHERE e.item_id = $1 AND ${holdsOverRuns()}
      ORDER BY e.seq DESC LIMIT 1`,

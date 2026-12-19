@@ -6,9 +6,14 @@ import { canonicalPath } from '@archon/paths/canonical-path';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
 import { type AttentionQueueSource } from '@archon/workflows/attention-queue';
+import type { OwnerObserver } from '@archon/workflows/owner-observation';
 import { projectRef, type ProjectRef } from '@archon/workflows/project-ref';
+// Type-only: answer-continuation imports this file at runtime.
+import type { HostWaking } from './answer-continuation';
 import {
   noWakerItems,
+  wakerCommands,
+  type NoWakerQueueItem,
   overdueWaitItems,
   type WaitItemStore,
   openAskItems,
@@ -27,11 +32,25 @@ import {
   type UsageLimitedStartItemStore,
   unreadTriggerFilesItems,
 } from '@archon/workflows/queue-items-without-run';
+import {
+  undrainedStartItems,
+  type UndrainedStartItemStore,
+} from '@archon/workflows/undrained-start-items';
+import { drainFailedItems, type DrainFailedItemStore } from '@archon/workflows/drain-failed-items';
+import {
+  containerLeakedItems,
+  type ContainerLeakedItemStore,
+} from '@archon/workflows/container-leaked-item';
+import { readContainerTeardownFailure } from '@archon/isolation/container-metadata';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { Codebase } from '../schemas/codebase';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
 import { resolveProjectReference } from '../services/project-reference';
-import { observeRunOwner, observeStartExecutor } from '../services/run-attention-watch';
+import {
+  observeRunOwner,
+  observeStartExecutor,
+  type RunExecutorReadStore,
+} from '../services/run-attention-watch';
 import {
   awaitingExecution,
   type StartExecutorObserver,
@@ -39,6 +58,7 @@ import {
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { getTriggersPath, readOnBindings } from '../workflows/run-ended';
+import { drainedHosts } from '../workflows/trigger-host';
 import { wakerAbsence } from '../workflows/wake-last-pass';
 import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
 
@@ -51,10 +71,19 @@ type QueueStore = AttentionQueueSource['store'] &
   PreparingItemStore &
   RefusedStartItemStore &
   UnreadableStartItemStore &
+  UndrainedStartItemStore &
+  DrainFailedItemStore &
   UsageLimitedStartItemStore &
-  Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns'>;
+  ContainerLeakedItemStore &
+  Pick<
+    IWorkflowStore,
+    'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns' | 'listFailedHostDrains'
+  >;
 
-type QueueIsolation = Pick<IWorkflowHostStore['isolation'], 'findLatestByCodebaseAndWorkingPath'>;
+type QueueIsolation = Pick<
+  IWorkflowHostStore['isolation'],
+  'findLatestByCodebaseAndWorkingPath' | 'listActive'
+>;
 
 /** A host's queue source: the queue's, keeping the store's type, with what item reads add. */
 type HostQueueSource<Store> = AttentionQueueSource & {
@@ -79,17 +108,29 @@ export function attentionQueueSource<Store extends QueueStore>(
 ): HostQueueSource<Store> {
   return {
     store,
-    itemsWithoutRun: async (scope, reads) => [
-      ...(await openAskItems(store)),
-      ...(await overdueWaitItems(store)),
-      ...(await stoppedItems(store, scope)),
-      ...(await runFailedItems(store, scope)),
-      ...(await refusedStartItems(store)),
-      ...(await preparationLostItems(store, reads?.preparing)),
-      ...(await unreadableStartItems(store)),
-      ...(await usageLimitedStartItems(store)),
-      ...unreadTriggerFilesItems(await unreadTriggerFiles()),
-    ],
+    itemsWithoutRun: async (scope, reads) => {
+      // One read of the failed drains: an unreadable start carries its host's, and
+      // `drainFailedItems` lists only the hosts no such item carries.
+      const failedDrains = await store.listFailedHostDrains();
+      const unreadable = await unreadableStartItems(store, failedDrains);
+      return [
+        ...(await openAskItems(store)),
+        ...(await overdueWaitItems(store)),
+        ...(await stoppedItems(store, scope)),
+        ...(await runFailedItems(store, scope)),
+        ...(await refusedStartItems(store)),
+        ...(await preparationLostItems(store, reads?.preparing)),
+        ...unreadable,
+        ...(await undrainedStartItems(store, await drainedHosts(store))),
+        ...(await drainFailedItems(store, failedDrains, unreadable)),
+        ...(await usageLimitedStartItems(store)),
+        ...unreadTriggerFilesItems(await unreadTriggerFiles()),
+        ...(await containerLeakedItems(
+          store,
+          (await isolation.listActive()).flatMap(row => readContainerTeardownFailure(row) ?? [])
+        )),
+      ];
+    },
     branchOf: async run =>
       run.codebase_id === null || run.working_path === null
         ? null
@@ -100,14 +141,7 @@ export function attentionQueueSource<Store extends QueueStore>(
               new Date()
             )
           )?.branch_name ?? null),
-    ownerLost: {
-      runs: () => store.listUnfinishedRuns(),
-      observe: run => observeRunOwner(store, run),
-      awaitingExecution: async run =>
-        awaitingExecution(await store.getResourceStartRequest(run.id), run, {
-          observe: pending => observeStartExecutor(store, pending),
-        }),
-    },
+    ownerLost: hostOwnerObserver(store),
     startExecutor: { observe: run => observeStartExecutor(store, run) },
     // A trigger file that does not read names no limit; the unread_trigger_files item reports it.
     limitBindings: async () =>
@@ -130,11 +164,29 @@ export function attentionQueueSource<Store extends QueueStore>(
 }
 
 /**
+ * What this process observes about each unfinished run's owner, for the queue's `owner_lost`
+ * items and the host's attention observer (`services/attention-observer.ts`).
+ */
+export function hostOwnerObserver(
+  store: Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest'> &
+    RunExecutorReadStore
+): OwnerObserver {
+  return {
+    runs: () => store.listUnfinishedRuns(),
+    observe: run => observeRunOwner(store, run),
+    awaitingExecution: async run =>
+      awaitingExecution(await store.getResourceStartRequest(run.id), run, {
+        observe: pending => observeStartExecutor(store, pending),
+      }),
+  };
+}
+
+/**
  * The install's trigger files with `on` that do not read, for its `unread_trigger_files`
  * item. A triggers directory that cannot be listed is itself the one entry: every run end
  * fails on it, and the rest of the queue still reads.
  */
-async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
+export async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
   const directory = getTriggersPath();
   try {
     return (await readOnBindings(directory)).unread.map(({ file, reason, fix }) => ({
@@ -160,28 +212,61 @@ async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
  * no run holds: the due continuations a wake pass would take, while the wakers' records
  * prove none can pass (`wakerAbsence`). So a ref one surface lists, every other reads. The
  * attention stream (`--watch`) reads `attentionQueueSource` and carries no `no_waker`.
+ * The item names wakers as `hostWaking` does, the same list an answer on this host reports.
  */
 export function operatorAttentionQueue<
   Store extends QueueStore & Pick<IWorkflowStore, 'listDueWorkflowContinuations'>,
->(store: Store, isolation: QueueIsolation): HostQueueSource<Store> {
+>(store: Store, isolation: QueueIsolation, hostWaking: HostWaking): HostQueueSource<Store> {
   const source = attentionQueueSource(store, isolation);
   const { itemsWithoutRun } = source;
   return {
     ...source,
     itemsWithoutRun: async (scope, reads) => [
       ...((await itemsWithoutRun?.(scope, reads)) ?? []),
-      ...(await noWakerItems(store, {
-        absence: async now => {
-          const verdict = await wakerAbsence(now);
-          return verdict.absent ? { lastPass: verdict.lastPass } : undefined;
-        },
-        // Every due run, not one pass's batch, so each reader can find their own among them.
-        due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
-        // Loaded only once no waker passes, so an ordinary read pays nothing for it.
-        storeKind: async () => (await import('../config/store-selection')).loadStoreSelection(),
-      })),
+      ...(await installNoWakerItems(store, hostWaking)),
     ],
   };
+}
+
+/**
+ * The install's `no_waker` item, when it has one: the due continuations a wake pass would
+ * take, while the wakers' records prove none can pass (`wakerAbsence`).
+ */
+export function installNoWakerItems(
+  store: Pick<IWorkflowStore, 'getCodebase' | 'listDueWorkflowContinuations'>,
+  hostWaking: HostWaking
+): Promise<NoWakerQueueItem[]> {
+  return noWakerItems(store, {
+    absence: async now => {
+      const verdict = await wakerAbsence(now);
+      return verdict.absent ? { lastPass: verdict.lastPass } : undefined;
+    },
+    // Every due run, not one pass's batch, so each reader can find their own among them.
+    due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
+    // Loaded only once no waker passes, so an ordinary read pays nothing for it.
+    wakeWith: () => installWakerCommands(hostWaking),
+  });
+}
+
+/**
+ * The install's store kind, loaded lazily: reading it reads the install config, which an
+ * ordinary queue read or answer never needs.
+ */
+async function installStoreKind() {
+  return (await import('../config/store-selection')).loadStoreSelection();
+}
+
+/**
+ * The commands that start a waker on this install, as host `hostWaking` names them
+ * (`wakerCommands` for the install's store). The one place a host fact becomes commands: the
+ * `no_waker` item and an answer's or signal's `not_scheduled` continuation all read it, so
+ * on one host they cannot disagree. It reads the install config, so call it only once the
+ * commands are needed.
+ */
+export async function installWakerCommands(hostWaking: HostWaking): Promise<string[]> {
+  return wakerCommands(await installStoreKind(), {
+    noWakeServer: hostWaking === 'no_wake_server',
+  });
 }
 
 /** What the attention watch takes from a host's queue source: everything but the store. */

@@ -6,11 +6,13 @@
  */
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as namedCredentials from '@archon/core/db/named-credentials';
+import * as oauthGrants from '@archon/core/db/oauth-grants';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { findOrCreateUserByPlatformIdentity, getUserById } from '@archon/core/db/users';
+import type { HostWaking } from '@archon/core/operations/answer-continuation';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { homeBackupInstall } from '@archon/core/operations/home-backup-install';
-import { installOperatorId } from '@archon/core/operations/operator-identity';
+import { installOperatorName } from '@archon/core/operations/operator-identity';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
@@ -22,7 +24,6 @@ import {
   createWorkflowHostStore,
 } from '@archon/core/workflows/sql-host';
 import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { CloneOptions } from '@archon/core/handlers/clone';
 import type { WebAdapter } from '../adapters/web';
 import { installHasDistinctUsers } from '../auth';
@@ -40,6 +41,11 @@ export interface ServerOperatorHost {
    * API-types generator) drains nothing and says so.
    */
   drainQueuedStarts: () => Promise<QueuedStartDrain>;
+  /**
+   * The install's trigger host (`installTriggerHost`), which `drainQueuedStarts` drains:
+   * a restart or start from this server is recorded on it.
+   */
+  triggerHostId: string;
   /** Whether this server's continuation scheduler wakes due runs (false under `--no-wake`). */
   wakes: boolean;
   appVersion: string;
@@ -48,14 +54,17 @@ export interface ServerOperatorHost {
 }
 
 export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
-  const { drainQueuedStarts, wakes } = host;
+  const { drainQueuedStarts, triggerHostId, wakes } = host;
   const store = createWorkflowStore();
   const records = createWorkflowHostStore();
+  // An answered pause is continued by this server's scheduler, when it wakes. The queue's
+  // `no_waker` item and an answer name wakers from this one fact, so they cannot disagree.
+  const hostWaking: HostWaking = wakes ? 'wakes' : 'no_wake_server';
   return {
-    queue: operatorAttentionQueue(store, records.isolation),
+    queue: operatorAttentionQueue(store, records.isolation, hostWaking),
     operations: createSqlWorkflowOperations(),
     // The one role lookup the table reads to check an admin-only operation's caller.
-    roleOf: async userId => (await getUserById(userId))?.role,
+    userOf: getUserById,
     projects: {
       codebases: codebaseDb,
       renameProject: codebaseDb.renameCodebase,
@@ -66,13 +75,12 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     // A retry's start is prepared by its host's drain, as an answer's starts are: on this
     // server's trigger host at its next continuation tick, or by another host's drain.
     ...triggerRetryDeps({ deps: createWorkflowDeps(), records }),
-    // A restart is recorded for this server's trigger host (`createResourceStarts`, the
-    // install's default host), whose drain prepares and admits it before the operation reads
-    // it back, so the answer names the new run.
+    // A restart is recorded on the install's trigger host, whose drain prepares and admits
+    // it before the operation reads it back, so the answer names the new run.
     ...runRestartDeps(
       { deps: createWorkflowDeps(), records },
       {
-        hostId: defaultTriggerHost().hostId,
+        hostId: async () => triggerHostId,
         started: async () => {
           await drainQueuedStarts();
         },
@@ -85,12 +93,12 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     ...runStartDeps(
       { deps: createWorkflowDeps(), records },
       {
-        hostId: defaultTriggerHost().hostId,
+        hostId: async () => triggerHostId,
         started: async () => {
           await drainQueuedStarts();
         },
         runAs: async () => {
-          const id = installOperatorId(process.env) ?? 'operator';
+          const id = installOperatorName(process.env);
           return (await findOrCreateUserByPlatformIdentity('cli', id, id)).id;
         },
         distinctUsers: () => installHasDistinctUsers(),
@@ -110,6 +118,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
       runId,
       kind: wakes ? 'scheduled' : 'not_scheduled',
     }),
+    hostWaking,
     drainQueuedStarts,
     capacity: { store },
     runCleanup: { store },
@@ -125,5 +134,6 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     credentials: { store: namedCredentials, codebases: records.codebases },
     install: homeBackupInstall(host.appVersion),
     operatorTokens,
+    oauthGrants,
   };
 }

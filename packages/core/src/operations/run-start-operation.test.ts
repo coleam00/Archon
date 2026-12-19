@@ -45,6 +45,20 @@ describe('the runStart input', () => {
     expect(refusal({ ...start, noWorktree: true, container: true })).toBeUndefined();
   });
 
+  test('refuses a pull request beside any other checkout choice', () => {
+    const pullRequest = { repo: { host: 'github.com', path: 'acme/app' }, number: 7 };
+    for (const choice of [
+      { branch: 'b' },
+      { from: 'abc' },
+      { noWorktree: true },
+      { container: false },
+      { adopt: 'a' },
+    ])
+      expect(refusal({ ...start, pullRequest, ...choice })).toContain('pullRequest');
+    expect(refusal({ ...start, pullRequest })).toBeUndefined();
+    expect(refusal({ ...start, pullRequest: { ...pullRequest, number: 0 } })).toBeDefined();
+  });
+
   test("refuses a config layer and a model binding by their parsers' rules", () => {
     expect(refusal({ ...start, config: { configPath: '/etc/x' } })).toBeDefined();
     expect(refusal({ ...start, model: { large: '' } })).toBeDefined();
@@ -74,6 +88,7 @@ const written = operatorStart({
   isolation: { kind: 'worktree', branch: 'archon/task-1' },
   itemKey: 'issue-1',
   checkoutFrom: { runId: 'run-0', branch: 'archon/task-1', commit: 'a'.repeat(40) },
+  checkoutPr: undefined,
   startOverrides: {
     message: 'go',
     continuation: { runId: 'run-0', mode: 'adopt' },
@@ -102,6 +117,28 @@ describe('an operator start read by a binary that predates it', () => {
       models: { tiers: { large: 'claude/opus' } },
     });
   });
+});
+
+test("a start's pull request is stored in its own column, as a pr-head binding's is", () => {
+  const pr = { repo: { host: 'github.com', path: 'acme/app' }, number: 7 };
+  const { bindings } = operatorStart({
+    hostId: 'host-1',
+    runAsUserId: 'user-1',
+    cwd: '/repo',
+    discoveryCwd: undefined,
+    workflowName: 'build',
+    inputs: {},
+    isolation: { kind: 'default' },
+    itemKey: undefined,
+    checkoutFrom: undefined,
+    checkoutPr: pr,
+    startOverrides: { message: '' },
+  });
+  const [binding] = bindings;
+  if (binding === undefined) throw new Error('The start wrote no binding');
+  const [intent, , , checkoutPr] = storableIntent(binding);
+  expect(JSON.parse(intent)).not.toHaveProperty('checkoutPr');
+  expect(JSON.parse(checkoutPr ?? 'null')).toEqual(pr);
 });
 
 test('the run list reads an operator start receipt as an operator start', () => {

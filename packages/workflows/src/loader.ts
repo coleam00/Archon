@@ -1,7 +1,6 @@
 /**
  * Workflow loader - parses and validates a workflow YAML file
  */
-import type { ProviderRegistry } from '@archon/provider-contract';
 import type { WorkflowDefinition, WorkflowLoadError, DagNode, IncludeDirective } from './schemas';
 import type { WorkflowPack } from './schemas/pack-settings';
 import { sandboxSettingsSchema } from './schemas/dag-node';
@@ -127,18 +126,15 @@ function nodeGraphError(
 }
 
 /**
- * Parse and validate a workflow YAML file.
+ * Parse and validate a workflow YAML file. Whether a node's provider is installed is not a
+ * load concern: `archon validate` warns about it and a run start refuses it.
  *
- * @param _providers unused: whether a provider is installed is decided when the workflow is
- *   validated and when a run starts, never at load. Removing the parameter from every
- *   caller is a separate change.
  * @param pack the pack the file was loaded from, set by discovery for a packaged workflow.
  *   Its settings count as declared inputs for the checks that need every input name.
  */
 export function parseWorkflow(
   content: string,
   filename: string,
-  _providers: ProviderRegistry,
   configuredEnvNames?: ReadonlySet<string>,
   pack?: PackParseContext
 ): ParseResult {

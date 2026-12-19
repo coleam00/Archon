@@ -1,8 +1,14 @@
 import { expect, test } from 'bun:test';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
 
-const store = { getWorkflowRun: async () => null };
-const act = { at: '2026-12-15T10:00:00.000Z', via: 'cli' as const, by: null, fromRun: null };
+const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
+const act = {
+  at: '2026-12-15T10:00:00.000Z',
+  via: 'cli' as const,
+  by: null,
+  byProof: null,
+  fromRun: null,
+};
 const item = (key: string) => ({
   id: `id-${key}`,
   projectKey: 'acme/widgets',

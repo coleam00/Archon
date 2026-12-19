@@ -11,7 +11,7 @@ import { createMockLogger } from '../../test/mocks/logger';
 const git = await import('@archon/git');
 const { GitFailure } = git;
 const mockExecFileAsync = mock<typeof Git.execFileAsync>();
-const mockHasUncommittedChanges = mock<typeof Git.hasUncommittedChangesStrict>();
+const mockReadRemovalWork = mock<typeof Git.readRemovalWork>();
 const mockWorktreeExists = mock<typeof Git.worktreeExists>();
 const mockGetUniqueCommitCount = mock<typeof Git.getUniqueCommitCount>();
 const mockGetDefaultBranch = mock<typeof Git.getDefaultBranch>();
@@ -19,7 +19,7 @@ const mockIsPatchEquivalent = mock<typeof Git.isPatchEquivalent>();
 mock.module('@archon/git', () => ({
   ...git,
   execFileAsync: mockExecFileAsync,
-  hasUncommittedChangesStrict: mockHasUncommittedChanges,
+  readRemovalWork: mockReadRemovalWork,
   worktreeExists: mockWorktreeExists,
   getUniqueCommitCount: mockGetUniqueCommitCount,
   getDefaultBranch: mockGetDefaultBranch,
@@ -97,7 +97,7 @@ async function messages(): Promise<string[]> {
 
 beforeEach(() => {
   mockExecFileAsync.mockReset().mockResolvedValue({ stdout: '', stderr: '' });
-  mockHasUncommittedChanges.mockReset().mockResolvedValue(false);
+  mockReadRemovalWork.mockReset().mockResolvedValue('none');
   mockWorktreeExists.mockReset().mockResolvedValue(true);
   mockGetUniqueCommitCount.mockReset().mockResolvedValue(0);
   mockGetDefaultBranch.mockReset().mockResolvedValue(git.toBranchName('dev'));
@@ -125,13 +125,13 @@ describe('readCompletionBlockers', () => {
   it('does not query status for an absent checkout', async () => {
     mockWorktreeExists.mockResolvedValueOnce(false);
     expect(await reasons()).toEqual([]);
-    expect(mockHasUncommittedChanges).not.toHaveBeenCalled();
+    expect(mockReadRemovalWork).not.toHaveBeenCalled();
   });
 
   it('refuses uncommitted work, and a status query that fails without calling it work', async () => {
-    mockHasUncommittedChanges.mockResolvedValueOnce(true);
-    expect(await messages()).toEqual(['uncommitted changes in worktree']);
-    mockHasUncommittedChanges.mockRejectedValueOnce(new Error('status unavailable'));
+    mockReadRemovalWork.mockResolvedValueOnce('status');
+    expect(await messages()).toEqual(['worktree has uncommitted changes']);
+    mockReadRemovalWork.mockRejectedValueOnce(new Error('status unavailable'));
     expect(await reasons()).toEqual(['uncommitted_unverified']);
   });
 
@@ -283,7 +283,7 @@ describe('readCompletionBlockers', () => {
   });
 
   it('runs every check, in order, when each one refuses', async () => {
-    mockHasUncommittedChanges.mockResolvedValue(true);
+    mockReadRemovalWork.mockResolvedValue('status');
     mockReadCheckoutHolders.mockResolvedValueOnce({
       holder: { reason: 'live_run', display: 'run r is failed', runId: 'r', runStatus: 'failed' },
       releasedRun: null,

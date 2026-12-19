@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'fs';
+import { writeFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
+  archonEnvFiles,
   getArchonEnvNames,
   getPluginsPath,
   loadArchonEnv,
@@ -271,6 +272,21 @@ describe('loadArchonEnv', () => {
     loadArchonEnv(repoDir);
 
     for (const key of GITHUB_APP_KEYS) expect(process.env[key]).toBe(`from-home-${key}`);
+  });
+
+  it('loads the install env once, and refuses nothing, when cwd is the directory holding ARCHON_HOME', () => {
+    // The home reached through a link, as macOS /var -> /private/var or a linked ~/.archon do.
+    const homeDir = join(tmpRoot, 'user-home');
+    const linkedHome = join(tmpRoot, 'linked-home');
+    mkdirSync(join(homeDir, '.archon'), { recursive: true });
+    symlinkSync(homeDir, linkedHome, 'junction');
+    process.env.ARCHON_HOME = join(linkedHome, '.archon');
+    writeFileSync(join(homeDir, '.archon', '.env'), 'GITHUB_APP_ID=from-install\n');
+
+    expect(archonEnvFiles(homeDir).repo).toBeUndefined();
+    loadArchonEnv(homeDir);
+
+    expect(process.env.GITHUB_APP_ID).toBe('from-install');
   });
 
   it('keeps GitHub App keys from the process environment when no env file exists', () => {

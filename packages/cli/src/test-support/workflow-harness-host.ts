@@ -98,6 +98,8 @@ export function createTestWorkflowHost(): import('@archon/core/workflows/host-st
   host.deps.store.pruneStateRevisions = mock(async () => ({ count: 0 }));
   host.deps.store.listHolds = async () => ({ holds: [], allows: [] });
   host.deps.store.readCheckoutRefusal = async () => undefined;
+  // No database to watch: waits fall back to their own poll over the faked rows.
+  host.deps.store.subscribeAttention = undefined;
   host.deps.store.createWorkflowEvent = mockCreateWorkflowEvent;
   host.deps.store.persistWorkflowEvent = mockPersistWorkflowEvent;
   host.deps.store.getWorkflowEventHead = async () => testFeedCursor(committedTestEvents.length);

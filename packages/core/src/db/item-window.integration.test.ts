@@ -89,6 +89,7 @@ test("a grandchild run's open question places its item as waiting on the board's
   const projectKey = String(item?.projectKey);
   const source = attentionQueueSource(store, {
     findLatestByCodebaseAndWorkingPath: async () => null,
+    listActive: async () => [],
   });
   const board = await readItemWindow(source, projectKey, {
     since: '1970-01-01',

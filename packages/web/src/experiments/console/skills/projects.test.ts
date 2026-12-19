@@ -40,6 +40,7 @@ test('registration posts to the add operation, omitting a default branch, and re
     kind: 'repo',
     key: 'owner/repo',
     path: '/repo',
+    baseBranch: null,
   };
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     requests.push({

@@ -9,7 +9,7 @@
  */
 import {
   isHeldByRun,
-  limitCredentialLabel,
+  usageLimitName,
   type AttentionQueueItem,
   type AttentionQueueItemWithoutRun,
   type RunAttentionQueueItem,
@@ -20,7 +20,7 @@ import {
   stalledLines,
   unreadableRunLines,
 } from '@archon/workflows/attention-text';
-import { credentialUseCommand, storeCredentialLine } from '@archon/workflows/credential-switch';
+import { limitCredentialLines } from '@archon/workflows/credential-switch';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { formatAge } from '@archon/paths/duration';
 import {
@@ -28,9 +28,12 @@ import {
   spellWorkflowCommand,
   spellRunCommand,
 } from '@archon/workflows/deps';
-import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
-import type { AttentionAnswerer } from '@archon/workflows/schemas/workflow-run';
-import { claimText } from '@archon/workflows/schemas/attention-claim';
+import { pauseAnswer, pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
+import type {
+  AttentionAnswerer,
+  AttentionAnswererProof,
+} from '@archon/workflows/schemas/workflow-run';
+import { claimHolderText, claimText } from '@archon/workflows/schemas/attention-claim';
 import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
 
 /**
@@ -62,13 +65,16 @@ const question = (message: string, detail: AttentionItemDetail): string =>
  * the occurrence the reader saw.
  */
 function pauseLines(
-  item: Extract<RunAttentionQueueItem, { kind: 'attention' }>,
+  item: Extract<RunAttentionQueueItem, { kind: 'ask' }>,
   detail: AttentionItemDetail
 ): string[] {
+  const pause = queueItemPause(item);
   return [
     `${item.run.node}: ${question(item.message, detail)}`,
-    ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, queueItemPause(item)),
-    ...(detail === 'brief' ? [`full question: ${command(`attention ${item.run.id}`)}`] : []),
+    ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, pause),
+    ...(detail === 'brief'
+      ? [`full question: ${pauseAnswer(CLI_WORKFLOW_SURFACE, pause).see}`]
+      : []),
   ];
 }
 
@@ -76,7 +82,7 @@ function pauseLines(
 function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): string[] {
   const { run } = item;
   switch (item.kind) {
-    case 'attention':
+    case 'ask':
       return pauseLines(item, detail);
     case 'usage_limit':
       return [
@@ -146,18 +152,21 @@ function headingLine(item: AttentionQueueItem): string {
 
 /** What the heading of an item no run holds calls it, and the event its time is of. */
 const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, string]> = {
-  attention: ['open ask', 'opened'],
+  ask: ['open ask', 'opened'],
   overdue_wait: ['overdue wait', 'opened'],
   stopped: ['stopped', 'ended'],
   run_failed: ['run failed', 'ended'],
   refused_start: ['refused start', 'refused'],
   preparation_lost: ['preparer gone', 'claimed'],
   unreadable_start: ['unreadable start', 'queued'],
+  undrained_start: ['undrained start', 'queued'],
+  drain_failed: ['drain failed', 'queued'],
   usage_limited_start: ['start held for a usage limit', 'queued'],
   // Its time is the last wake pass, not when it opened.
   no_waker: ['no waker', 'opened'],
   // It records no time: nothing records when a file stopped reading.
   unread_trigger_files: ['unread trigger files', 'opened'],
+  container_leaked: ['container left behind', 'failed to remove'],
 };
 
 /** An item's heading line, then what its run is part of, its labels, and who holds it. */
@@ -171,8 +180,7 @@ function headLines(item: AttentionQueueItem): string[] {
   const labels = Object.entries(item.labels);
   if (labels.length > 0)
     lines.push(`    labels: ${labels.map(([key, value]) => `${key}=${value}`).join(', ')}`);
-  if (item.kind === 'attention' && item.claim !== undefined)
-    lines.push(`    ${claimText(item.claim)}`);
+  if (item.kind === 'ask' && item.claim !== undefined) lines.push(`    ${claimText(item.claim)}`);
   return lines;
 }
 
@@ -195,21 +203,11 @@ type UsageLimitItem = Extract<AttentionQueueItem, { kind: 'usage_limit' }>;
 const limitName = (item: UsageLimitItem): string =>
   item.provider === undefined
     ? 'usage or rate limit (provider not recorded)'
-    : `${item.provider} usage or rate limit${item.credential === undefined ? '' : ` on ${limitCredentialLabel(item.credential)}`}`;
+    : usageLimitName({ ...item, provider: item.provider });
 
-/**
- * How to switch the limited credential's default, spelled for the CLI (`switchWith`), after
- * storing a credential first when the limit ran out on the provider's own login.
- */
+/** How to move off the credential that ran out, when the failure recorded one. */
 const limitSwitchLines = (item: UsageLimitItem): string[] =>
-  item.switchWith === undefined
-    ? []
-    : [
-        ...(item.credential?.source === 'native'
-          ? [storeCredentialLine(item.credential.vendor)]
-          : []),
-        `switch to a credential with usage left: ${credentialUseCommand(item.switchWith.vendor)} (a project's default: add --project); it goes again on the next wake pass`,
-      ];
+  limitCredentialLines(item.credential, 'it goes again on the next wake pass');
 
 /** The key of the one limit an item waits on: its provider and the credential that ran out. */
 const limitKey = (item: UsageLimitItem): string | undefined =>
@@ -299,12 +297,12 @@ function terminalText(line: Extract<AttentionStreamLine, { type: 'terminal' }>):
   return `Run ${line.runId} ${line.status}${outcome}${cause}.${runContextText(line)}${more}`;
 }
 
-/** Who answered, as a trailing clause: a declared name is marked as the claim it is. */
-export function answererText(answeredBy: AttentionAnswerer | null): string {
-  if (answeredBy === null) return '';
-  return 'declared' in answeredBy
-    ? ` by ${answeredBy.declared} (self-declared)`
-    : ` by user ${answeredBy.userId}`;
+/** Who answered and how their name was established, as a trailing clause. */
+export function answererText(
+  answeredBy: AttentionAnswerer | null,
+  byProof: AttentionAnswererProof | null
+): string {
+  return answeredBy === null ? '' : ` by ${claimHolderText(answeredBy, byProof)}`;
 }
 
 /** A notice as one line short enough to read aloud: when, what it said, its labels. */
@@ -319,7 +317,7 @@ export function noticeText(notice: Pick<WorkflowNotice, 'at' | 'labels' | 'text'
 function closedText(line: Extract<AttentionStreamLine, { type: 'resolved' }>): string {
   switch (line.reason) {
     case 'answered':
-      return `was answered${line.answeredVia === null ? '' : ` via ${line.answeredVia}`}${answererText(line.answeredBy)}${line.answeredFromRun === null ? '' : ` from run ${line.answeredFromRun.runId} (node ${line.answeredFromRun.nodePath})`}.`;
+      return `was answered${line.answeredVia === null ? '' : ` via ${line.answeredVia}`}${answererText(line.answeredBy, line.answeredByProof)}${line.answeredFromRun === null ? '' : ` from run ${line.answeredFromRun.runId} (node ${line.answeredFromRun.nodePath})`}.`;
     case 'withdrawn':
       // A run can hold another item still: a second stall, or the owner that was lost.
       return line.runId === undefined

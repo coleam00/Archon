@@ -35,7 +35,8 @@ A command that takes `<id|name>` accepts a project id or its exact, case-sensiti
 
 | Command | Description |
 |---------|-------------|
-| `/workflow list` (or `ls`) | Show available workflows |
+| `/workflow <subcommand>` | Run and drive workflows; the subcommands follow |
+| `/workflow list` or `/workflow ls` | Show available workflows |
 | `/workflow reload` | Reload workflow definitions |
 | `/workflow run <name> [message]` | Run a workflow directly |
 
@@ -55,6 +56,7 @@ Chat commands do not operate runs, worktrees or saved sessions. Check, cancel, r
 | Start a stopped run again from its record | [`archon workflow restart --run <run-id>`](/reference/cli/#workflow-restart) |
 | Discard a run | `archon workflow abandon --run <run-id>` |
 | End a running run's stalled turn | [`archon workflow end-turn --run <run-id>`](/reference/cli/#workflow-end-turn) |
+| Remove a container an ended run left behind (`container_leaked` in attention) | [`archon workflow release-container --run <run-id>`](/reference/cli/#workflow-release-container) |
 | Clear a workflow's saved sessions for this conversation | [`archon workflow reset-sessions --workflow <name> --scope <conversation-id>`](/reference/cli/#workflow-reset-sessions); `/help` and `/workflow reset-sessions` print it with this conversation's id |
 | Answer a gate or attention wait | `archon workflow attention <run-id>` for its ref, then `archon workflow answer --ref <ref> --choose <decision> [--text <text>]` |
 | List or clean up worktrees | `archon isolation list`, `archon isolation cleanup --days <n>`, `archon isolation cleanup --merged` |

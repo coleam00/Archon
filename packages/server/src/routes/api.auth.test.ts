@@ -1,7 +1,9 @@
 import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { Hono, type Context } from 'hono';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, User } from '@archon/core';
+import type { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { SSEStreamingApi } from 'hono/streaming';
 import { WebAdapter } from '../adapters/web';
 import { MessagePersistence } from '../adapters/web/persistence';
@@ -49,11 +51,16 @@ mock.module('../auth', () => ({
   getSignupMode: () => signupMode,
   isApiGateEnabled: () => apiGateEnabled,
   installHasDistinctUsers: () => distinctUsers,
+  // OAuth discovery has its own suite (auth/mcp-oauth.conformance.test.ts).
+  getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
+  verifyMcpAccessToken: async () => null,
+  webPersonOf: async () => null,
 }));
 
 // --- Identity resolution ---
-const mockFindOrCreateUser = mock(
-  async (_platform: string, platformUserId: string, _displayName?: string): Promise<User> => ({
+// Typed from the owner, so the mock cannot drift from its signature.
+const mockFindOrCreateUser = mock<typeof findOrCreateUserByPlatformIdentity>(
+  async (_platform, platformUserId): Promise<User> => ({
     id: `user-from-${platformUserId}`,
     display_name: null,
     email: null,
@@ -73,6 +80,12 @@ mock.module('@archon/core/db/operator-tokens', () => ({
   listOperatorTokens: mock(async () => []),
   revokeOperatorToken: mock(async () => false),
   operatorTokenName: async (token: string) => operatorTokens.get(token) ?? null,
+  TURN_CREDENTIAL_PREFIX: 'archon_turn_',
+  mintTurnCredential: mock(async () => {
+    throw new Error('not used here');
+  }),
+  turnCredentialActor: mock(async () => null),
+  revokeTurnCredential: mock(async () => undefined),
 }));
 
 mock.module('@archon/core/db/users', () => ({
@@ -103,7 +116,7 @@ mock.module('@archon/core', () => ({
   generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   isPerUserGitHubEnabled: () => false,
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   createLogger: () => mockLogger,
 }));
 
@@ -117,8 +130,8 @@ mock.module('@archon/paths', () => ({
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
-  getArchonHome: () => '/tmp/.archon',
+  getArchonWorkspacesPath,
+  getArchonHome,
 }));
 
 mockAllWorkflowModules();
@@ -132,7 +145,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   listConversations: mockListConversations,
   findConversationByPlatformId: mock(async () => null),
@@ -167,6 +179,7 @@ mock.module('@archon/core/db/workflows', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -419,7 +432,7 @@ describe('runs ?mine filter — non-enforcing', () => {
       headers: { 'X-Archon-User': 'alice' },
     });
     expect(res.status).toBe(200);
-    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'alice', 'alice');
+    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'alice', 'alice', undefined);
     expect(mockListWorkflowRuns.mock.calls[0]?.[0]?.userId).toBe('user-from-alice');
   });
 
@@ -436,7 +449,7 @@ describe('runs ?mine filter — non-enforcing', () => {
       headers: { 'X-Archon-User': 'header-user' },
     });
     expect(res.status).toBe(200);
-    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'sess-1', 'Sessioned');
+    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'sess-1', 'Sessioned', 's@x.io');
     expect(mockListWorkflowRuns.mock.calls[0]?.[0]?.userId).toBe('user-from-sess-1');
   });
 
@@ -490,7 +503,12 @@ describe('runs ?mine filter — non-enforcing', () => {
       headers: { 'X-Archon-User': 'fallback-user' },
     });
     expect(res.status).toBe(200);
-    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'fallback-user', 'fallback-user');
+    expect(mockFindOrCreateUser).toHaveBeenCalledWith(
+      'web',
+      'fallback-user',
+      'fallback-user',
+      undefined
+    );
     expect(mockListWorkflowRuns.mock.calls[0]?.[0]?.userId).toBe('user-from-fallback-user');
   });
 });
@@ -548,7 +566,9 @@ describe('per-request auth helpers', () => {
       const c = await request();
       expect(await resolveAuthContext(c)).toBeUndefined();
       expect(await resolveWebUserId(c)).toBeUndefined();
-      expect(await resolveRunActor(c)).toEqual({ kind: enabled ? 'unidentified' : 'operator' });
+      expect(await resolveRunActor(c)).toEqual(
+        enabled ? { kind: 'unidentified' } : { kind: 'operator' }
+      );
       const result = await requireWebUser(c, 'Login to manage keys');
       expect(result).toHaveProperty('error');
       if (!('error' in result)) throw new Error('Expected authentication refusal');
@@ -571,9 +591,9 @@ describe('per-request auth helpers', () => {
     expect(await requireWebUser(c)).toEqual(expected);
     expect(getSession).toHaveBeenCalledWith({ headers: c.req.raw.headers });
     expect(mockFindOrCreateUser.mock.calls).toEqual([
-      ['web', 'session-user', 'Session Name'],
-      ['web', 'session-user', 'Session Name'],
-      ['web', 'session-user', 'Session Name'],
+      ['web', 'session-user', 'Session Name', 'session@example.test'],
+      ['web', 'session-user', 'Session Name', 'session@example.test'],
+      ['web', 'session-user', 'Session Name', 'session@example.test'],
     ]);
   });
 
@@ -584,7 +604,7 @@ describe('per-request auth helpers', () => {
     expect(await resolveAuthContext(c)).toEqual(expected);
     expect(await resolveWebUserId(c)).toBe(expected.userId);
     expect(await requireWebUser(c)).toEqual(expected);
-    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'proxy-user', 'proxy-user');
+    expect(mockFindOrCreateUser).toHaveBeenCalledWith('web', 'proxy-user', 'proxy-user', undefined);
     expect(await resolveAuthContext(await request({ 'X-Trusted-User': '   ' }))).toBeUndefined();
   });
 
@@ -621,9 +641,9 @@ describe('per-request auth helpers', () => {
     expect(getSession).toHaveBeenCalledTimes(3);
     expect(getSession).toHaveBeenCalledWith({ headers: c.req.raw.headers });
     expect(mockFindOrCreateUser.mock.calls).toEqual([
-      ['web', 'proxy-user', 'proxy-user'],
-      ['web', 'proxy-user', 'proxy-user'],
-      ['web', 'proxy-user', 'proxy-user'],
+      ['web', 'proxy-user', 'proxy-user', undefined],
+      ['web', 'proxy-user', 'proxy-user', undefined],
+      ['web', 'proxy-user', 'proxy-user', undefined],
     ]);
   });
 

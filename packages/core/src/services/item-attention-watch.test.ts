@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, jest } from 'bun:test';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunLiveOwnerWatchResult } from './run-live-owner';
 
@@ -64,6 +64,86 @@ beforeEach(() => {
 });
 
 describe('waitForItemAttention', () => {
+  test('a move of the attention signal rereads the item at once; no poll rereads it meanwhile', async () => {
+    const paused = {
+      status: 'paused' as const,
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'hold',
+          kind: 'time',
+          waitingSince: '2026-11-16T10:00:00.000Z',
+          resumeAt: '2026-11-16T11:00:00.000Z',
+        },
+      },
+    };
+    putRun('first', paused);
+    let move: () => void = () => undefined;
+    let rereads = 0;
+    const waiting = waitForItemAttention(
+      {
+        ...store,
+        subscribeAttention: async onMove => {
+          move = onMove;
+          return async () => undefined;
+        },
+      },
+      [rows.get('first') as WorkflowRun],
+      () => {
+        rereads += 1;
+        return reread();
+      },
+      { pollIntervalMs: 5, deadlineMs: 3000 }
+    );
+    await Bun.sleep(50);
+    expect(rereads).toBe(0);
+    putRun('second', { status: 'failed', completed_at: new Date() });
+    const movedAt = Date.now();
+    move();
+    const results = await waiting;
+    expect(Date.now() - movedAt).toBeLessThan(500);
+    expect(rereads).toBe(1);
+    expect(results.map(result => result.runId)).toContain('second');
+  });
+
+  test('with a signal that never moves, an idle wait never rereads the item, only its deadline ends it', async () => {
+    putRun('first', {
+      status: 'paused',
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'hold',
+          kind: 'time',
+          waitingSince: '2026-11-16T10:00:00.000Z',
+          resumeAt: '2026-11-16T11:00:00.000Z',
+        },
+      },
+    });
+    let rereads = 0;
+    jest.useFakeTimers();
+    try {
+      const waiting = waitForItemAttention(
+        { ...store, subscribeAttention: async () => async () => undefined },
+        [rows.get('first') as WorkflowRun],
+        () => {
+          rereads += 1;
+          return reread();
+        },
+        { deadlineMs: 60_000 }
+      );
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+      // Far past any interval a waiter used to reread on.
+      jest.advanceTimersByTime(30_000);
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+      expect(rereads).toBe(0);
+      jest.advanceTimersByTime(30_001);
+      expect((await waiting).map(wait => wait.result.kind)).toEqual(['deadline']);
+      expect(rereads).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('a run that ended before the call is history; the wait returns when a live run ends', async () => {
     putRun('old', { status: 'completed', completed_at: new Date() });
     const live = putRun('live');

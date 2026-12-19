@@ -23,7 +23,7 @@ import {
 function discoveries(spy: ReturnType<typeof mock>): { cwd: unknown; admitted: boolean }[] {
   return spy.mock.calls.map(call => ({
     cwd: call[0],
-    admitted: (call[4] as { admittedRun?: boolean } | undefined)?.admittedRun === true,
+    admitted: (call[3] as { admittedRun?: boolean } | undefined)?.admittedRun === true,
   }));
 }
 

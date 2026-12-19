@@ -12,7 +12,7 @@ import {
 } from './attention-query';
 import { projectRefSchema } from './project-ref';
 import { attentionLabelsSchema } from './schemas/wait-node';
-import { attentionAnswererSchema, type AttentionAnswerer } from './schemas/workflow-run';
+import { storedAttentionAnswererSchema, type AttentionAnswerer } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { IWorkflowStore } from './store';
 import { attentionAnswerRecordSchema, attentionAskRecordSchema } from './store/attention-writes';
@@ -72,7 +72,7 @@ export const attentionQueueCountsSchema = z.discriminatedUnion('by', [
     by: z.literal('answerer'),
     /** `answeredBy` is null for waits still open and for answers that recorded nobody. */
     counts: z.array(
-      z.object({ answeredBy: attentionAnswererSchema.nullable(), ...groupCountFields })
+      z.object({ answeredBy: storedAttentionAnswererSchema.nullable(), ...groupCountFields })
     ),
   }),
 ]);
