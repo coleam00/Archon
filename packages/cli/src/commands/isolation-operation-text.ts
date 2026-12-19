@@ -177,6 +177,7 @@ function mergedProjectLines(project: MergedCleanupProject): string[] {
             `  Released failed run ${runId.slice(0, 8)} (${reason}): ${branchName}`
         ),
         ...result.warnings.map(({ branchName, message }) => `  Warning: ${branchName}: ${message}`),
+        ...result.notes.map(({ branchName, message }) => `  Note: ${branchName}: ${message}`),
         ...result.skipped.map(skip => `  Skipped: ${skip.branchName} (${skip.reason})`),
         ...result.errors.map(failure => `  Failed: ${failure.branchName} (${failure.error})`)
       );

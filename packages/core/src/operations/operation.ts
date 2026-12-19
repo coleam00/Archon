@@ -15,7 +15,7 @@ import {
   ADMIN_GRANT,
   adminMay,
   type NotPermittedRefusal,
-  type RoleOf,
+  type UserOf,
   type RunActor,
 } from './run-authorization';
 
@@ -276,7 +276,7 @@ export type OperationPermission =
 
 /** What the table reads to check an `admin` entry's caller; `operationOver` adds it to its deps. */
 export interface PermissionDeps {
-  roleOf: RoleOf;
+  userOf: UserOf;
 }
 
 /**
@@ -387,7 +387,7 @@ const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
   conversationAccess: async () => undefined,
   // A caller who cannot be looked up throws `UserLookupFailedError`: a failure, not a refusal.
   admin: async (deps, actor, declaration) =>
-    (await adminMay(actor, deps.roleOf)) ? undefined : adminOnlyRefusal(declaration),
+    (await adminMay(actor, deps.userOf)) ? undefined : adminOnlyRefusal(declaration),
 };
 
 /**
@@ -450,7 +450,7 @@ type SecretRefusals<D extends OperationDeclaration, R extends Refusal> = D exten
  * declaration's CLI address is checked against the implementation's input, its permission
  * against the codes `run` returns, and the entry keeps the declaration's own type, so a
  * table can require the declaration it was given. An `admin` entry's deps gain the
- * `roleOf` the table reads. Curried, since `Deps` is given and the rest inferred.
+ * `userOf` the table reads. Curried, since `Deps` is given and the rest inferred.
  */
 export function operationOver<Deps>() {
   return <

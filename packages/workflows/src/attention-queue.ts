@@ -41,7 +41,7 @@ import type { IWorkflowStore } from './store';
 import type { PreparingStart } from './resource-start-store';
 import type { AttentionScope } from './attention-scope';
 import { isItemWithoutRunRef } from './attention-item-refs';
-import { limitFailure } from './node-record-reader';
+import { readRunLimit } from './node-record-reader';
 import { heldRun, toAttentionQueueItems, type AttentionQueueItemSources } from './run-queue-items';
 import { runIdOfRef, runItemRef } from './schemas/run-item-ref';
 import type { AttentionClaim } from './schemas/attention-claim';
@@ -54,7 +54,7 @@ export {
   attentionQueueContextSchema,
   attentionQueueItemVariants,
   attentionQueueItemSchema,
-  limitCredentialLabel,
+  usageLimitName,
   type FanOutPosition,
   type AttentionQueueItem,
 } from './attention-queue-item';
@@ -273,17 +273,7 @@ async function itemsFor(
       source.store,
       (await readRootRun(readableRuns(source.store), run))?.item_id ?? null
     )),
-    // The wait stores no provider or credential, so a binary that reads it strictly still
-    // reads it.
-    ...(attention.kind === 'usage_limit'
-      ? {
-          limit: limitFailure(
-            await source.store.listEventsForRuns([run.id], ['node_failed']),
-            run.id,
-            attention.nodeId
-          ),
-        }
-      : {}),
+    ...(attention.kind === 'usage_limit' ? { limit: await readRunLimit(source.store, run) } : {}),
   });
 }
 

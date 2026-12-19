@@ -205,6 +205,58 @@ test('the filter tabs show no count when the first runs read fails', async () =>
   }
 });
 
+test('Retry reads a failed runs feed again, and the error stays until a read succeeds', async () => {
+  let healthy = false;
+  const restore = serveRunsFeed(async () =>
+    healthy
+      ? Response.json({
+          runs: [
+            {
+              id: 'recovered-run',
+              workflow_name: 'implement',
+              codebase_id: null,
+              status: 'running',
+              started_at: '2026-10-12T00:00:00.000Z',
+            },
+          ],
+          total: 1,
+          counts: {
+            all: 1,
+            running: 1,
+            paused: 0,
+            failed: 0,
+            cancelled: 0,
+            completed: 0,
+            pending: 0,
+          },
+        })
+      : new Response('', { status: 500 })
+  );
+  const alert = (root: HTMLElement): HTMLElement | null =>
+    root.querySelector<HTMLElement>('[role="alert"]');
+  const retry = (root: HTMLElement): HTMLElement | undefined =>
+    [...(alert(root)?.querySelectorAll<HTMLElement>('button') ?? [])].find(
+      button => button.textContent === 'Retry'
+    );
+  try {
+    const root = await mountBeforeFeed();
+    await settle();
+    expect(alert(root)?.textContent).toContain('Could not load runs.');
+
+    await press(retry(root));
+    await settle();
+    expect(alert(root)?.textContent).toContain('Could not load runs.');
+
+    healthy = true;
+    await press(retry(root));
+    await settle();
+    expect(root.textContent).not.toContain('Could not load runs.');
+    expect(root.querySelector('[data-run-id="recovered-run"]')).not.toBeNull();
+  } finally {
+    restore();
+  }
+});
+
 test('an incomplete attention read with nothing in it does not read as nothing needing you', async () => {
   set(K.railAttention, {
     runs: [],

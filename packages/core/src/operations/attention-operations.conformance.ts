@@ -261,7 +261,7 @@ export function attentionConformance(host: ConformanceHost): void {
           action: 'answer',
           item: expect.objectContaining({ ref, kind: 'ask' }),
           runId,
-          continues: true,
+          continuation: { kind: 'scheduled' },
         },
       });
       expect(await call('attentionGet', { ref })).toEqual(refused('item_closed'));
@@ -282,8 +282,10 @@ export function attentionConformance(host: ConformanceHost): void {
           action: 'answer',
           item: expect.objectContaining({ ref, kind: 'ask' }),
           runId,
-          continues: false,
-          resumeCommand: `archon workflow resume --run ${runId}`,
+          continuation: {
+            kind: 'not_continuable',
+            resumeCommand: `archon workflow resume --run ${runId}`,
+          },
         },
       });
       // The wait records the answer in its form, for the next node to read.

@@ -47,7 +47,11 @@ import {
   type DockerRunner,
   type DockerExecOptions,
 } from '../container/docker-exec';
-import { summarizeOverlayChanges, applyOverlayChanges, applyOwner } from '../container/overlay';
+import {
+  summarizeOverlayChanges,
+  applyOverlayChanges,
+  daemonWriteOwner,
+} from '../container/overlay';
 import {
   assertMountableHostMounts,
   startContainerWithOverlay,
@@ -250,7 +254,7 @@ export class ContainerBackend implements IIsolationBackend {
     // container itself, and a pre-check that could not tell would otherwise skip the
     // hand-back silently.
     if (containerName && meta.artifactsMount !== undefined) {
-      await this.restoreHostOwnership(envId, containerName, meta.artifactsMount);
+      await this.restoreHostOwnership(envId, containerName, meta.artifactsMount, meta.image);
     }
 
     const failures: string[] = [];
@@ -320,7 +324,7 @@ export class ContainerBackend implements IIsolationBackend {
         return;
       }
       if (meta.artifactsMount !== undefined) {
-        await this.restoreHostOwnership(envId, handle, meta.artifactsMount, {
+        await this.restoreHostOwnership(envId, handle, meta.artifactsMount, meta.image, {
           timeout: dockerTimeoutMs,
         });
       }
@@ -555,7 +559,15 @@ export class ContainerBackend implements IIsolationBackend {
           'workspace path / image.'
       );
     }
-    const owner = await applyOwner(this.docker, image, currentHostIdentity());
+    let owner: HostIdentity | undefined;
+    try {
+      owner = await daemonWriteOwner(this.docker, image, currentHostIdentity());
+    } catch (err) {
+      throw new Error(
+        `Write-back apply refused before writing: ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err }
+      );
+    }
     const summary = await applyOverlayChanges(
       this.docker,
       { volume, hostRoot: workspacePath, image },
@@ -580,20 +592,34 @@ export class ContainerBackend implements IIsolationBackend {
   /**
    * Give the host user back the files the container wrote into the artifacts bind.
    *
-   * In-container work runs as root. On Docker Desktop and rootless daemons that maps to
-   * the host user already; on a rootful Linux daemon it leaves root-owned files under
-   * `~/.archon` that the operator cannot later remove. Best-effort by design: the files
-   * are the run's real output either way, so a failed hand-back is logged, never fatal.
-   * Skipped when the host user is root or the platform has no uid (Windows).
+   * In-container work runs as root. Whether those writes need handing back is asked of
+   * the daemon through `daemonWriteOwner`, the same probe the apply uses, not guessed:
+   * on a rootful Linux daemon the files are root's and get `chown`ed to the host user;
+   * on Docker Desktop, rootless daemons, with Archon running as root, or where the host
+   * has no uids (Windows), nothing runs. Best-effort by design: the files are the run's
+   * real output either way, so a failed probe or a failed `chown` is logged and skips
+   * the hand-back, never failing suspend or destroy.
    */
   private async restoreHostOwnership(
     envId: string,
     handle: string,
     artifactsMount: string,
+    image: string | undefined,
     options?: DockerExecOptions
   ): Promise<void> {
-    const identity = currentHostIdentity();
-    if (identity === undefined || identity.uid === 0) return;
+    let identity: HostIdentity | undefined;
+    try {
+      if (image === undefined) throw new Error('tracking row has no image');
+      identity = await daemonWriteOwner(this.docker, image, currentHostIdentity(), options);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      log.warn(
+        { envId, handle, artifactsMount, detail },
+        'isolation.container_artifacts_owner_probe_failed'
+      );
+      return;
+    }
+    if (identity === undefined) return;
     const owner = `${String(identity.uid)}:${String(identity.gid)}`;
     try {
       await this.docker(['exec', handle, 'chown', '-R', owner, artifactsMount], options);

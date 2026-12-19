@@ -29,6 +29,14 @@ export function describeOutcome(outcome: SettledOutcome): string {
   return `${outcome.runId}: ${outcome.kind}${'status' in outcome ? ` (${outcome.status}${observed})` : ''}${'reason' in outcome ? `: ${outcome.reason}` : ''}${'blocker' in outcome ? `: blocked by ${outcome.blocker.kind} ${outcome.blocker.id}` : ''}${'error' in outcome ? `: ${outcome.error}` : ''}${outcome.deferError ? `; deferral failed: ${outcome.deferError}` : ''}`;
 }
 
+/**
+ * Who continues a run on a host that wakes none: a waker on the install, and the commands
+ * (`wakeWith`) that start one. It does not claim a waker runs: a CLI cannot know.
+ */
+export function wakerElsewhereText(wakeWith: readonly string[]): string {
+  return `a waker running on this install continues the run (start one with ${wakeWith.join(' or ')})`;
+}
+
 /** How a signalled run continues, as the line under the signal's own. */
 export function signalContinuationText(continuation: SignalContinuation): string {
   switch (continuation.kind) {
@@ -36,7 +44,7 @@ export function signalContinuationText(continuation: SignalContinuation): string
     case 'scheduled':
       return `Continuation: ${continuation.runId}: this host's next wake pass continues the run.`;
     case 'not_scheduled':
-      return `Continuation: ${continuation.runId}: this host wakes no runs; archon workflow wake or a server continues the run.`;
+      return `Continuation: ${continuation.runId}: this host wakes no runs; ${wakerElsewhereText(continuation.wakeWith)}.`;
     default: {
       const recovery = successful(continuation) ? '' : `\n${signalRecoveryLine(continuation)}`;
       return `Continuation: ${describeOutcome(continuation)}${recovery}`;

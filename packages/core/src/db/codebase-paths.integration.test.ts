@@ -56,7 +56,7 @@ async function move(project: string, path: string) {
       moveProject: codebases.moveCodebase,
       deleteProject: () => Promise.reject(new Error('No project is removed here')),
     },
-    roleOf: async () => undefined,
+    userOf: async () => null,
   });
   return invokeOperation(
     operatorOperations.projectMove,

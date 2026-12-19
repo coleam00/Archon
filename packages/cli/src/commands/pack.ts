@@ -41,8 +41,8 @@ import {
   type OnBinding,
 } from '@archon/core/workflows/run-ended';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import { providerRegistry } from '@archon/providers';
 import {
+  asksSettledOptions,
   type KindedPackBinding,
   kindedPackBinding,
   type PackBinding,
@@ -155,11 +155,9 @@ function onFiles(
     pack: provenance(pack, target, id),
   });
   if (kinded.kind === 'asks_settled') {
-    const { workflow, settled, option, checkout } = kinded.binding.asks_settled;
+    const { workflow, settled, checkout } = kinded.binding.asks_settled;
     const workflowName = workflowNameFor(pack, id, workflow);
-    const options =
-      option === undefined ? [undefined] : typeof option === 'string' ? [option] : option;
-    return options.map(value => {
+    return asksSettledOptions(kinded.binding.asks_settled).map(value => {
       const asksSettled = {
         workflowName,
         settled,
@@ -702,7 +700,6 @@ async function packGraph(packKey: string, options: PackBindingsOptions): Promise
     packKey,
     {
       loadConfig,
-      providers: providerRegistry,
       triggersDirectory: getTriggersPath,
       projectKeyOf: launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb)),
       projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),

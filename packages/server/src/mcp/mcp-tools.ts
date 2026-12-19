@@ -217,7 +217,7 @@ export const MCP_OPERATION_TOOLS = {
     destructive: false,
     // OpenAI's Apps SDK: the tool ChatGPT calls to tell connected accounts apart.
     meta: { 'openai/profile': true },
-    note: "Call it before you act: the name every claim and answer you make records, and your role; each operation's description says which roles may use it.",
+    note: "Call it before you act: the name every claim and answer you make records (by), and your role; each operation's description says which roles may use it. For a signed-in person it also returns person, their own name and email: say who you act as, or confirm it with them, by those, never by the user id. An operator has no person.",
   },
 } as const satisfies {
   // Every tool core's map names, each over the operation it gives: the map is the one owner.

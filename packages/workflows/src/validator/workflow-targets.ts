@@ -22,7 +22,7 @@ function getBundledWorkflowDefs(providers: ProviderRegistry): WorkflowDefinition
   const defs: WorkflowDefinition[] = [];
   for (const [filename, content] of Object.entries(BUNDLED_WORKFLOWS)) {
     const { workflow } = parseBundledWorkflow(
-      { providers },
+      {},
       content,
       filename,
       BUNDLED_WORKFLOW_OWNERS[filename]

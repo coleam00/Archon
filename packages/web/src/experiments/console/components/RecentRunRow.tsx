@@ -102,13 +102,13 @@ export function RecentRunRow({
             and half of one identifies nothing. Absent for a run on no item. */}
         {run.itemKey != null ? (
           <span
-            className="min-w-0 break-words font-mono text-console-11 text-text-tertiary"
+            className="max-w-1/2 shrink-0 break-words font-mono text-console-11 text-text-tertiary"
             title={`On item ${run.itemKey}`}
           >
             {run.itemKey}
           </span>
         ) : null}
-        <span className="max-w-[60%] shrink-0 truncate font-mono text-console-13 font-bold text-text-primary">
+        <span className="min-w-0 max-w-[60%] truncate font-mono text-console-13 font-bold text-text-primary">
           {run.workflow}
         </span>
         {run.parentRunId ? (
@@ -121,14 +121,14 @@ export function RecentRunRow({
         ) : null}
         {run.userMessage !== '' ? (
           <span
-            className="min-w-0 truncate text-console-13 text-text-tertiary"
+            className="min-w-0 flex-1 truncate text-console-13 text-text-tertiary"
             title={run.userMessage}
           >
             {run.userMessage}
           </span>
         ) : run.startOrigin != null ? (
           <span
-            className="min-w-0 truncate text-console-13 text-text-tertiary"
+            className="min-w-0 flex-1 truncate text-console-13 text-text-tertiary"
             title={run.startOrigin.text}
           >
             {run.startOrigin.text}
@@ -137,7 +137,7 @@ export function RecentRunRow({
         {/* The reason's first line; the whole reason is in the title and on the run's page. */}
         {ending !== null ? (
           <span
-            className="min-w-0 truncate text-console-13 text-text-tertiary"
+            className="min-w-0 flex-1 truncate text-console-13 text-text-tertiary"
             title={ending.reason}
           >
             {ending.reason.split('\n', 1)[0]}

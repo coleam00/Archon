@@ -151,7 +151,7 @@ for the push:
 | `test-windows`, `test-scripts-windows`, `test-pack-windows` (the whole suite on Windows) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
 | `scheduled-tests` (the scheduled-only test files) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
 | `docker-build` | `Dockerfile`, `.dockerignore`, `docker-entrypoint.sh`, or a script the image build or its upgrade test runs |
-| `serve-binary` | `scripts/build-binaries.sh` or a smoke test the job runs |
+| `serve-binary` | `scripts/build-binaries.sh`, `scripts/smoke-release-binaries.ts`, or a smoke script it runs |
 
 A pull request runs every job, as a push does, when it changes `.github/workflows/`, the root
 `package.json`, `bun.lock`, `bunfig.toml`, `scripts/validate.ts`, `scripts/repo-tests.ts` or a
@@ -173,6 +173,12 @@ repository, so on a pull request from a fork a maintainer decides whether to pus
 here and dispatch it. A break that only another platform shows otherwise appears in the push
 run on `dev`, or, when no test in the Windows set reaches it, in the next scheduled run on `dev`,
 which opens or comments on the scheduled failure issue.
+
+A Windows schedule tick runs end to end in its own workflow, `windows-schedule-tick.yml`, on a
+pull request that changes a file the tick runs through, as its `paths:` list names them, daily
+on `dev`, and on dispatch. It builds `archon.exe`, installs a one-node bash workflow on a
+timer and starts the binding one hop further from the terminal each time, up to `schtasks /Run`;
+its step summary names the first hop whose run failed.
 
 A change touching only prose or files no check reads skips the test, service and binary jobs.
 `scripts/should-run-test-suite.ts` decides which files those are: Markdown and the docs site
@@ -270,14 +276,16 @@ drop; never run destructive verification against a configured live database.
 | `schema-upgrade` | a scratch PostgreSQL you start; the SQLite half also reads every release tag | `PGHOST=<scratch host or socket dir> PGUSER=<user> bun run check:schema-upgrades` (or a `DATABASE_URL` with a host); with no server named it refuses. Then `bun run check:sqlite-vintages` |
 | `postgres-parity` | a PostgreSQL service; conformance creates and drops scratch databases and requires `CREATE DATABASE` permission | `ARCHON_TEST_PG_URL=postgres://… bun test packages/core/src/db/isolation-environments.live-run.postgres.integration.test.ts`, then the same for `packages/core/src/db/resource-slots.postgres.integration.test.ts`, `packages/core/src/db/provider-attempts.postgres.integration.test.ts`, `packages/core/src/db/workflows.postgres.integration.test.ts`, `packages/core/src/db/workflow-events.provider-events.postgres.integration.test.ts`, `packages/core/src/db/workflow-store.conformance.postgres.integration.test.ts`, `packages/core/src/db/state-documents.postgres.integration.test.ts`, `packages/core/src/db/codebase-rename.postgres.integration.test.ts`, and `packages/core/src/db/schema-convergence.postgres.integration.test.ts`; then `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/users.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/codebase-delete.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/user-provider-key-store.postgres.integration.test.ts`, and `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/server test src/auth/mcp-oauth-grants.postgres.integration.test.ts` |
 | `docker-build` | a Docker daemon, and ~14GB of free disk for the image | `docker build .` |
-| Linux `test` Slack conformance and smoke | compiled Slack plugin with a stubbed client for conformance, and the unmodified release binary for initialization and missing-token smoke | CI only; source conformance runs in `cd packages/chat-slack && bun run test` |
-| `serve-binary` | compiled CLI and server artifacts; CI runs the build and smoke on Linux and Windows | CI only; no local compilation on macOS |
-| `docs-build` | Node (Astro's CLI does not run under Bun); path-filtered to `packages/docs-web/` | `bun run build:docs` — run it when you change the docs site |
+| Linux `test` Slack conformance and smoke | compiled Slack plugin with a stubbed client for conformance, and a plain compile of the plugin for the initialization and missing-token smoke on every pull request (`serve-binary` runs the same smoke on the release build) | CI only; source conformance runs in `cd packages/chat-slack && bun run test` |
+| `serve-binary` | the compiled release binaries; CI runs the build and every release smoke on Linux and Windows | CI only; no local compilation on macOS. The smoke script also deletes a file from `node_modules` |
+| `docs-build` | Node (Astro's CLI does not run under Bun); [PR paths](.github/workflows/docs-build.yml): `packages/docs-web/**`, `packages/web/src/lib/api.generated.d.ts`, `packages/plugin-manifest/**`, `bun.lock`, and `.github/workflows/docs-build.yml` | `NODE_OPTIONS="--import=\"$PWD/packages/docs-web/tests/github-preload.mjs\"" bun run build:docs`, then `node packages/docs-web/tests/check-build.mjs` — run it when you change the docs site. The preload answers the GitHub API from a fixture, so this needs no token; a build against the live plugin catalog needs `GITHUB_TOKEN` (for example `GITHUB_TOKEN=$(gh auth token) bun run build:docs`) |
 | `file-store-primitives-macos` | GitHub Actions for the compiled probe, and a macOS runner for process-group and filesystem behavior; ordinary tests also run under `validate` | On macOS, run the test commands from this job in [`.github/workflows/test.yml`](.github/workflows/test.yml); the compiled probe skips locally |
 
-The `serve-binary` CI job builds matching CLI and server executables on Linux and
-Windows, then checks `archon serve` against `/api/health` and the console. The
-release workflow runs the same smoke with its release artifacts. These compiled
+The `serve-binary` CI job builds the release binaries (CLI, server and plugins) on Linux
+and Windows with `scripts/build-binaries.sh`, then runs `scripts/smoke-release-binaries.ts`
+against them: the one list of release smokes, from `archon version` and the missing-provider
+refusal to `archon serve` against `/api/health` and the console and each provider plugin. The
+release workflow runs the same script on its Linux x64 release build. These compiled
 checks, and the server-free bundle assertion (including a restored-import
 negative proof), run in CI. Local `check:cli-import-boundary` still checks startup,
 policy and definition-free workflow command import boundaries. Do not compile these binaries locally on macOS.

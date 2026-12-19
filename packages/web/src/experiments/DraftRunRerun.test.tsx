@@ -37,6 +37,8 @@ let feedAnswers: Promise<void> = Promise.resolve();
 let feedFails = false;
 let detailRequests: string[] = [];
 let detailFails = false;
+/** How the workflows list answers when no test `offer`ed it; null leaves it loading. */
+let workflowsAnswer: (() => Response) | null = null;
 
 beforeEach(() => {
   started = [];
@@ -44,6 +46,7 @@ beforeEach(() => {
   feedFails = false;
   detailRequests = [];
   detailFails = false;
+  workflowsAnswer = null;
   // The project is warm, as it is when the run detail page sent the operator here; the
   // runs feed is not, so it loads after the page mounts.
   set(K.project('p1'), {
@@ -88,7 +91,8 @@ beforeEach(() => {
             });
       }
       // A test that does not `offer` workflows sees their list still loading.
-      if (url.startsWith('/api/workflows?')) return new Promise<Response>(() => {});
+      if (url.startsWith('/api/workflows?'))
+        return workflowsAnswer === null ? new Promise<Response>(() => {}) : workflowsAnswer();
       if (url === '/api/run/start') {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         started.push({ ...body, url });
@@ -343,6 +347,37 @@ test('when the feed fails to load, the re-run card stays with its inputs beside 
 
   expect(container.textContent).toContain('Could not load runs.');
   expect(field('issue')?.value).toBe('42');
+});
+
+test('after the workflows fail to load, Retry loads them and the re-run starts with its inputs', async () => {
+  workflowsAnswer = () => Response.json({ error: 'workflows down' }, { status: 500 });
+  await rerun({ message: '', supplied: { issue: '42' } });
+
+  const failure = (): HTMLElement | null =>
+    [...container.querySelectorAll<HTMLElement>('[role="alert"]')].find(alert =>
+      alert.textContent?.includes('Could not load workflows')
+    ) ?? null;
+  const retry = (): HTMLElement | undefined =>
+    [...(failure()?.querySelectorAll<HTMLElement>('button') ?? [])].find(
+      button => button.textContent === 'Retry'
+    );
+  expect(failure()?.textContent).toContain('workflows down');
+  expect(startButton()?.disabled).toBe(true);
+
+  workflowsAnswer = () =>
+    Response.json({
+      workflows: [{ workflow: { name: 'build', inputs: { issue: {} } }, source: 'project' }],
+      recommended: [],
+    });
+  await click(retry());
+  await act(async () => {});
+
+  expect(failure()).toBeNull();
+  expect(field('issue')?.value).toBe('42');
+  expect(startButton()?.disabled).toBe(false);
+  const body = await start();
+  expect(body?.workflow).toBe('build');
+  expect(body?.inputs).toEqual({ issue: '42' });
 });
 
 test('continue-with-note opens draft card in adopt mode, submits adopt + note + inputs, and clears on workflow switch', async () => {

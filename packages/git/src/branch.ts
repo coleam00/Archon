@@ -93,22 +93,44 @@ export async function getUniqueCommitCount(
   }
 }
 
+/** The work removing a checkout would discard, by what shows it. */
+export type RemovalWork = 'none' | 'status' | 'flagged_file';
+
 /**
- * Whether removing the checkout would discard work. Removal must see untracked and
+ * What work removing the checkout would discard. Removal must see untracked and
  * submodule changes regardless of user status settings, and edits to a file flagged
  * skip-worktree or assume-unchanged, which a plain status and `git worktree remove`
  * without `--force` both miss. A submodule alone does not count: without `--force`, Git
  * itself refuses to remove a worktree holding an initialized one.
+ * A present flagged file wins over status changes: a refusal that names only the visible
+ * changes would let an operator force the removal and lose the hidden edits with them.
  * Unlike `hasUncommittedChanges`, command failures propagate instead of becoming dirty evidence.
  * Strict: every untracked file is work, `worktree.copyFiles` copies included. Only merged
  * cleanup, which has ruled out an open PR, may let untouched copies go
  * (`readUncommittedWork` in `copy-record.ts`).
  */
-export async function hasUncommittedChangesStrict(
-  workingPath: RepoPath | WorktreePath
-): Promise<boolean> {
-  if ((await readRemovalStatus(workingPath)).length > 0) return true;
-  return (await readIndexHiding(workingPath)).flaggedFile;
+export async function readRemovalWork(workingPath: RepoPath | WorktreePath): Promise<RemovalWork> {
+  const status = await readRemovalStatus(workingPath);
+  if ((await readIndexHiding(workingPath)).flaggedFile) return 'flagged_file';
+  return status.length > 0 ? 'status' : 'none';
+}
+
+/**
+ * Why removal keeps a checkout holding `work`, worded as a predicate of "the worktree".
+ * The one wording every refusal for kept work uses; the flagged-file text says how to find
+ * the hidden edits and that forcing the removal discards them.
+ */
+export function removalWorkReason(work: Exclude<RemovalWork, 'none'>): string {
+  switch (work) {
+    case 'status':
+      return 'has uncommitted changes';
+    case 'flagged_file':
+      return (
+        'has a file flagged skip-worktree or assume-unchanged, whose edits git status does not show; ' +
+        'list flagged files with git ls-files -v (an S or a lowercase letter marks one) and preserve ' +
+        'them first, because forcing the removal discards those edits'
+      );
+  }
 }
 
 /** The `git status --porcelain=v1 -z` output removal judges a checkout by. */

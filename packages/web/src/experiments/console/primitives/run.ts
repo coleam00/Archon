@@ -496,8 +496,8 @@ export interface StoppedEntry extends EntryFacts {
   lines: string[];
   stoppedIn: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'>;
   /**
-   * The run failed with a known outcome, the stop whose text names `archon workflow restart`
-   * (`failedLines`); an unknown outcome is resumed or abandoned instead.
+   * The stop offers restarting its run (`restartable` on the item): it failed with a known
+   * outcome, or a restart of it was refused. Its text names `archon workflow restart` then.
    */
   restartable: boolean;
 }
@@ -567,13 +567,12 @@ export function toAttentionEntries(
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);
     if (item.kind === 'stopped') {
       const { runId, workflow } = item.stoppedIn;
-      const restartable = item.failed !== undefined && item.failed.outcomeUnknown === undefined;
       return {
         ...entry,
         kind: item.kind,
         lines: text,
         stoppedIn: { runId, workflow },
-        restartable,
+        restartable: item.restartable === true,
       };
     }
     if (item.kind === 'run_failed') {

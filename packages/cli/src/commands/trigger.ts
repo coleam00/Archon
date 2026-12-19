@@ -8,11 +8,11 @@ import {
   findOrRegisterCodebase,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
-import { type BindingSource, firedSource } from '@archon/core/workflows/trigger-files';
+import { firedSource } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { hostDrainCause } from '@archon/core/workflows/host-drain-record';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
-import { retryCommand } from '@archon/workflows/trigger-commands';
+import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
@@ -32,7 +32,10 @@ import {
   type SourceReceiptInput,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
-import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
+import {
+  refusedBindingRetryable,
+  type BindingRefusal,
+} from '@archon/workflows/schemas/binding-refusal';
 import {
   assertItemOptions,
   fireBindingFile,
@@ -80,14 +83,12 @@ async function loadFireConfig(path: string): Promise<TriggerConfig> {
 export function drainHost(
   host: WorkflowHost,
   hostId: string,
-  dispatch: TriggerDispatch,
-  fired?: { receiptId: string; source: BindingSource }
+  dispatch: TriggerDispatch
 ): Promise<void> {
   return drainResourceStartHost({
     ...host,
     hostId,
     startAdmitted: requestId => dispatch(requestId, hostId),
-    fired,
   });
 }
 
@@ -124,8 +125,10 @@ async function triggerWhoami(host: WorkflowHost): Promise<void> {
  * `archon trigger execute <requestId> --host <hostId>` runs it once.
  * And `refusedBindings`: its bindings whose preparation failed or was refused, each with
  * the failed boundary, the typed `refusal` its row recorded (null when none reads), for a
- * refusal of the pack's forge needs the reasons and remedies, and `retry`, the command that
- * starts a refused one again when it recorded its start (`refusedStartRetryable`), else null.
+ * refusal of the pack's forge needs the reasons and remedies, `retry`, the command that
+ * starts a refused one again when it recorded its start and no retry has taken it on yet
+ * (`refusedBindingRetryable`), else null, and `retriedBy`, the receipt that retried it, else
+ * null.
  * `holds` are the holds that keep the receipt's waiting starts (a binding not yet prepared,
  * or a queued request), each once; empty when none does. `runLimit` is the run limit while one of the
  * receipt's queued starts waits only for it (`RunLimitState.waiting`), else null.
@@ -143,20 +146,7 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
         return {
           ...receipt,
           awaitingExecution: await receiptAwaitingExecution(host, bindings),
-          refusedBindings: bindings
-            .filter(binding => binding.status === 'rejected' || binding.status === 'failed')
-            .map(({ bindingId, status, error, forgeRefusal, refusal, intent }) => ({
-              bindingId,
-              status,
-              error,
-              forgeRefusal,
-              refusal: refusal ?? null,
-              // The command that starts it again, offered as attention offers it.
-              retry:
-                status === 'rejected' && refusedStartRetryable(intent, refusal)
-                  ? retryCommand({ receipt: receipt.id, binding: bindingId })
-                  : null,
-            })),
+          refusedBindings: refusedBindingsOf(receipt.id, bindings),
           holds: receiptHolds(held, receipt.id, bindings),
           // The limit is read before the receipt, so a start a drain admitted in between is
           // still in `waiting`; only one that is still queued waits for it.
@@ -170,6 +160,39 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
       })
     )
   );
+}
+
+/**
+ * A receipt's bindings whose preparation failed or was refused, for `trigger list`: `retry`
+ * is the command that starts one again, offered as attention offers it
+ * (`refusedBindingRetryable`), and `retriedBy` the receipt that already retried it, where the
+ * start moved on.
+ */
+export function refusedBindingsOf(
+  receiptId: string,
+  bindings: readonly StartBindingInspection[]
+): {
+  bindingId: string;
+  status: StartBindingInspection['status'];
+  error: string | null;
+  forgeRefusal: StartBindingInspection['forgeRefusal'];
+  refusal: BindingRefusal | null;
+  retry: string | null;
+  retriedBy: string | null;
+}[] {
+  return bindings
+    .filter(binding => binding.status === 'rejected' || binding.status === 'failed')
+    .map(binding => ({
+      bindingId: binding.bindingId,
+      status: binding.status,
+      error: binding.error,
+      forgeRefusal: binding.forgeRefusal,
+      refusal: binding.refusal ?? null,
+      retry: refusedBindingRetryable(binding)
+        ? refusalRetryCommand({ receipt: receiptId, binding: binding.bindingId }, binding.refusal)
+        : null,
+      retriedBy: binding.retriedBy,
+    }));
 }
 
 async function receiptAwaitingExecution(
@@ -358,6 +381,9 @@ async function triggerFire(
         sourceActor,
         ...(itemKey === undefined ? {} : { itemKey }),
         ...(priority ? { priority: true as const } : {}),
+        // Stored with the receipt, so a refusal names this file whichever process drains it.
+        // A replay writes nothing and keeps the file of its first acceptance.
+        firedSource: firedSource({ file: bindingFile, ...config }),
       },
       outcome: 'matched',
       bindings: [binding],
@@ -370,11 +396,7 @@ async function triggerFire(
         );
       throw error;
     });
-  // A replay keeps the binding of its first acceptance, which this file may not have made.
-  const source = receipt.replay ? undefined : firedSource({ file: bindingFile, ...config });
-  await drainReceipt(host, receipt.receiptId, hostId =>
-    drainHost(host, hostId, dispatch, source && { receiptId: receipt.receiptId, source })
-  );
+  await drainReceipt(host, receipt.receiptId, hostId => drainHost(host, hostId, dispatch));
   await awaitOthersPreparation(host, receipt, wait);
   await writeFiredReceipt(host, receipt.receiptId);
 }

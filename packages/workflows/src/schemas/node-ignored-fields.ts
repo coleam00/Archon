@@ -49,7 +49,11 @@ export const BASH_NODE_AI_FIELDS: readonly string[] = [
 
 /** Fields ignored by a loop's own provider call, derived from its authored projection. */
 export const LOOP_NODE_AI_FIELDS: readonly string[] = [
-  ...BASH_NODE_AI_FIELDS.filter(field => !(field in loopAiAuthoringSchema.shape)),
+  ...BASH_NODE_AI_FIELDS.filter(
+    // `agents` is absent because a loop REJECTS it outright (node-validation.ts), so it
+    // never reaches this warn set.
+    field => !(field in loopAiAuthoringSchema.shape) && field !== 'agents'
+  ),
   // Tree-integrity enforcement belongs to exec/agent nodes, not whole loops.
   'mutates_checkout',
 ];

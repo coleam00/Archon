@@ -105,6 +105,50 @@ describe('a bun test process never reads the operator git config', () => {
   );
 });
 
+describe("a bun test process never inherits a node's git credential helper", () => {
+  it(
+    'git in a test process sees no inherited credential helper and keeps maintenance off',
+    async () => {
+      // The child gets a plain env, not bunTestEnv, so only the preload can clear it. What an
+      // Archon node's shell carries: a helper reset, then the run's helper. CI exports neither
+      // channel, so only this test fails when the preload stops replacing them.
+      const child = Bun.spawn(
+        bunTestCommand([join(import.meta.dir, 'fixtures', 'git-credential-helper.fixture.ts')]),
+        {
+          cwd: join(repoRoot, 'packages', 'core'),
+          env: {
+            ...process.env,
+            GIT_CONFIG_PARAMETERS:
+              "'credential.https://github.com.helper=' 'credential.https://github.com.helper=!echo node-helper'",
+            GIT_CONFIG_COUNT: '1',
+            GIT_CONFIG_KEY_0: 'credential.helper',
+            GIT_CONFIG_VALUE_0: '!echo count-helper',
+          },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      );
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect({ code, stderr }).toMatchObject({ code: 0 });
+      const report = stdout.split('\n').find(line => line.includes('credentialConfig'));
+      expect(report).toBeDefined();
+      const { credentialConfig, maintenanceAuto } = JSON.parse(report ?? '{}') as {
+        credentialConfig: string;
+        maintenanceAuto: string;
+      };
+      // Both channels are git's `command` scope. The operator's own config files (and the
+      // config Apple's git builds in) may name helpers; those are not the node's.
+      expect(credentialConfig.split('\n').filter(line => line.startsWith('command\t'))).toEqual([]);
+      expect(maintenanceAuto).toBe('false');
+    },
+    testTimeout(30_000)
+  );
+});
+
 describe('a bun test process never observes the operator webhook sources', () => {
   it(
     'starts with no sources file, whatever the shell exports',

@@ -316,7 +316,9 @@ jobs:
       - name: Run compiled Slack chat conformance
         run: bun packages/chat-slack/src/test/conformance-cli.ts "$RUNNER_TEMP/archon-chat-slack-conformance"
 
-      - name: Build and smoke-test Slack chat release binary
+      # A plain compile of the plugin, so every pull request gets the Slack smoke early. The
+      # release recipe (scripts/build-binaries.sh) is smoked by `serve-binary`.
+      - name: Build and smoke-test Slack chat binary
         run: |
           bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig packages/chat-slack/src/main.ts --outfile "$RUNNER_TEMP/archon-chat-slack"
           bun packages/chat-slack/src/test/smoke.ts "$RUNNER_TEMP/archon-chat-slack"
@@ -752,6 +754,11 @@ jobs:
           ARCHON_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: bun test packages/core/src/db/schema-convergence.postgres.integration.test.ts
 
+      - name: Run Postgres missing-tables test
+        env:
+          ARCHON_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: bun test packages/core/src/db/schema-tables.postgres.integration.test.ts
+
       - name: Run Postgres codebase deletion test
         env:
           ARCHON_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
@@ -867,11 +874,9 @@ jobs:
           - os: ubuntu-latest
             target: bun-linux-x64
             binary: archon-linux-x64
-            server: archon-server-linux-x64
           - os: windows-latest
             target: bun-windows-x64
             binary: archon-windows-x64.exe
-            server: archon-server-windows-x64.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -885,7 +890,7 @@ jobs:
           BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-install-cache
       - name: Build web UI
         run: bun run build:web
-      - name: Build matching server and CLI
+      - name: Build release binaries
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
@@ -896,44 +901,14 @@ jobs:
           tar czf archon-web.tar.gz -C "$RUNNER_TEMP/serve-web" web
           mkdir -p dist
           bash scripts/build-binaries.sh
-      - name: Smoke-test archon serve
-        shell: bash
-        run: |
-          bun scripts/smoke-serve.ts dist/${{ matrix.binary }} dist/${{ matrix.server }} archon-web.tar.gz
-      # `dist/archon-provider-*-<target>` names the provider executables: dist/ also holds
-      # their companion files.
-      - name: Smoke-test provider plugins initialize
+      # The release runs the same script on its build, so dev and the release cannot drift.
+      - name: Smoke-test release binaries
         shell: bash
         env:
-          BINARY: ${{ matrix.binary }}
+          TARGET: ${{ matrix.target }}
         run: |
           VERSION=$(bun -e 'console.log((await Bun.file("package.json").json()).version)')
-          bun packages/core/src/test/provider-plugin-smoke.ts initialize "$VERSION" dist/archon-provider-*-${BINARY#archon-}
-      - name: Smoke-test Pi Bedrock in the compiled plugin
-        shell: bash
-        env:
-          BINARY: ${{ matrix.binary }}
-        run: bun packages/core/src/test/provider-plugin-smoke.ts pi-bedrock dist/archon-provider-pi-${BINARY#archon-}
-      - name: Smoke-test Pi OAuth credential check in the compiled plugin
-        shell: bash
-        env:
-          BINARY: ${{ matrix.binary }}
-        run: bun packages/core/src/test/provider-plugin-smoke.ts pi-oauth dist/archon-provider-pi-${BINARY#archon-}
-      - name: Smoke-test archon doctor on Pi OAuth logins
-        shell: bash
-        env:
-          BINARY: ${{ matrix.binary }}
-        run: bun packages/core/src/test/provider-plugin-smoke.ts pi-oauth-doctor dist/${{ matrix.binary }} dist/archon-provider-pi-${BINARY#archon-}
-      - name: Smoke-test Pi image reads in the installed compiled plugin
-        shell: bash
-        env:
-          BINARY: ${{ matrix.binary }}
-        run: |
-          # The compiled plugin also finds photon's wasm at the node_modules path baked in at
-          # build time, which would hide a missing companion. Remove it so only the installed
-          # companion can serve the read.
-          rm "$(bun scripts/plugin-companion-sources.ts photon_rs_bg.wasm)"
-          bun packages/core/src/test/provider-plugin-smoke.ts pi-image dist/archon-provider-pi-${BINARY#archon-}
+          bun scripts/smoke-release-binaries.ts dist "$TARGET" "$VERSION" archon-web.tar.gz
 
   test-suite:
     name: Test Suite
