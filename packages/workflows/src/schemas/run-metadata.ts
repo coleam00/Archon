@@ -344,8 +344,8 @@ export const storedStoppedRefusalSchema = z.object({
   retryable: z.boolean().optional(),
 });
 export type StoredStoppedRefusal = z.infer<typeof storedStoppedRefusalSchema>;
-// As a newer binary may have written it: a checkout wait or route this one does not know reads as absent.
-const readableStoppedRefusalSchema = storedStoppedRefusalSchema.extend({
+/** As a newer binary may have written it: a checkout wait or route this one does not know reads as absent. */
+export const readableStoppedRefusalSchema = storedStoppedRefusalSchema.extend({
   checkoutHeld: storedCheckoutHeldSchema.optional(),
   route: recordedRouteSchema.optional().catch(undefined),
 });

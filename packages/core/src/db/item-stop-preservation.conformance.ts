@@ -189,4 +189,59 @@ export function describeSqlItemStopPreservationConformance(
       await harness.close();
     }
   });
+
+  test('a retry retires a refusal whose route a newer binary wrote', async () => {
+    const harness = await makeHarness();
+    try {
+      const runId = await createOnItem(harness, 'plan');
+      await harness.store.claimPendingWorkflowRun(runId);
+      const receiptId = crypto.randomUUID();
+      const refused = {
+        receiptId,
+        bindingId: 'b-1',
+        workflow: 'review',
+        reason: 'item_missing',
+        refusedAt: '2026-12-01T10:00:00.000Z',
+      };
+      await harness.store.completeWorkflowRun(
+        runId,
+        { duration_ms: 1 },
+        // Written raw, as a newer binary would: this binary's schema does not read the route.
+        {
+          item_stopped: {
+            summary: null,
+            refused: [{ ...refused, route: { kind: 'newer_route' } }],
+          },
+        },
+        { outcome: { kind: 'enum', value: 'planned' } }
+      );
+      await harness.store.acceptStartReceipt({
+        receipt: {
+          id: receiptId,
+          sourceInstanceId: 'run-ended',
+          deliveryId: runId,
+          contentDigest: receiptId,
+          receivedAt: new Date().toISOString(),
+          occurredAt: null,
+          sourceActor: { source: RUN_ENDED_SOURCE_ACTOR, id: runId },
+          itemKey: 'pr-7',
+        },
+        outcome: 'unmatched',
+        bindings: [],
+      });
+      const query = harness.db.query.bind(harness.db);
+      const metadata = async () => (await harness.store.getWorkflowRun(runId))?.metadata ?? {};
+      const rawStop = async () => (await metadata())[ITEM_STOPPED_METADATA_KEY];
+      const stopped = async () => readItemStopped(await metadata());
+
+      // The reader shows the refusal, without the route it cannot read, so a retry retires it.
+      expect(await stopped()).toEqual({ summary: null, refused: [refused] });
+
+      await dropRetriedRefusal(query, { receiptId, bindingId: 'b-1' });
+      expect(await rawStop()).toEqual({ summary: null });
+      expect(await stopped()).toEqual({ summary: null });
+    } finally {
+      await harness.close();
+    }
+  });
 }

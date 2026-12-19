@@ -14,9 +14,9 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import {
   ITEM_STOPPED_METADATA_KEY,
+  readableStoppedRefusalSchema,
   readItemStopped,
   RUN_STOP_REASON_METADATA_KEY,
-  storedStoppedRefusalSchema,
   triggerFileReportSchema,
   type ItemStopped,
   type StoppedLimit,
@@ -495,8 +495,9 @@ async function dropRefusals(
     if (stored === undefined) return undefined;
     const refused = Array.isArray(stored.refused) ? stored.refused : [];
     const kept = refused.filter(entry => {
-      // An entry this binary cannot read is a newer binary's, and stays.
-      const read = storedStoppedRefusalSchema.safeParse(entry);
+      // Read as the reader reads it (`readItemStopped`), so a refusal it shows can be retired;
+      // an entry it cannot read stays, and one it reads goes whole, unread parts and all.
+      const read = readableStoppedRefusalSchema.safeParse(entry);
       return !read.success || !drops(read.data);
     });
     if (kept.length === refused.length) return undefined;
