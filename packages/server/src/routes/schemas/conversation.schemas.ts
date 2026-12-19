@@ -2,7 +2,7 @@
  * Zod schemas for conversation and message API endpoints.
  */
 import { z } from '@hono/zod-openapi';
-import { NO_DEFAULT_PROVIDER_REFUSAL } from '@archon/provider-contract';
+import { NO_DEFAULT_PROVIDER_REFUSALS } from '@archon/provider-contract';
 import { pageLimitSchema } from './common.schemas';
 import { conversationRowSchema } from '@archon/core/schemas/conversation';
 import { messageRowSchema } from '@archon/core/schemas/message';
@@ -57,12 +57,12 @@ export const createConversationResponseSchema = z
   .openapi('CreateConversationResponse');
 
 /**
- * POST /api/conversations refused for want of a default provider: `error` says how to set one,
- * `refusal.code` is what a caller branches on without reading it.
+ * POST /api/conversations refused for want of a provider: `error` says how to install or set
+ * one, `refusal.code` is what a caller branches on without reading it.
  */
 export const noDefaultProviderErrorSchema = z.object({
   error: z.string(),
-  refusal: z.object({ code: z.literal(NO_DEFAULT_PROVIDER_REFUSAL) }),
+  refusal: z.object({ code: z.enum(NO_DEFAULT_PROVIDER_REFUSALS) }),
 });
 
 /** PATCH /api/conversations/:id request body. */

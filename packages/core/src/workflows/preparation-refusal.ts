@@ -59,10 +59,7 @@ export function preparationRefusal(error: unknown, stage: PreparationStage) {
     return { refusal: 'checkout_refused', problem: storedProblem(error.message) } as const;
   if (error instanceof FileSettingError)
     return { refusal: 'file_setting_missing', fileSetting: error.fileSetting } as const;
-  if (error instanceof NoDefaultProviderError)
-    return {
-      refusal: error.noneInstalled ? 'no_provider_installed' : 'no_default_provider',
-    } as const;
+  if (error instanceof NoDefaultProviderError) return { refusal: error.code } as const;
   // The preflight's own text names why: the daemon it could not reach, or the image to build.
   if (
     error instanceof IsolationFailure &&
