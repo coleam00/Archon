@@ -313,8 +313,8 @@ export function shouldRunEveryJob(
  *     these.
  *   - `docker-build`: the image recipe, its entrypoint, and the scripts the build and its
  *     upgrade test run. The image also copies every package, which is why the push builds it.
- *   - `serve-binary`: the script that compiles the release binaries and the smoke tests the job
- *     runs against them.
+ *   - `serve-binary`: the script that compiles the release binaries, and the release smoke entry
+ *     point the job runs against them with the smoke scripts it calls.
  */
 const PUSH_ONLY_MODES = {
   'full-matrix': [],
@@ -329,8 +329,10 @@ const PUSH_ONLY_MODES = {
   'serve-binary': [
     'scripts/build-binaries.sh',
     'scripts/plugin-companion-sources.ts',
+    'scripts/smoke-release-binaries.ts',
     'scripts/smoke-serve.ts',
     'packages/core/src/test/provider-plugin-smoke.ts',
+    'packages/chat-slack/src/test/smoke.ts',
   ],
 } as const satisfies Record<string, readonly string[]>;
 type PushOnlyMode = keyof typeof PUSH_ONLY_MODES;
