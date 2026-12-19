@@ -1,6 +1,6 @@
 {
   "name": "@archon/web",
-  "version": "0.20.1",
+  "version": "0.20.2",
   "private": true,
   "type": "module",
   "scripts": {
