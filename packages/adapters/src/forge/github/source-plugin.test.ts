@@ -2,13 +2,16 @@ import { createHmac } from 'node:crypto';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import {
   createItemWaitObserver,
   loadWebhookSourcePlugins,
 } from '@archon/core/workflows/source-plugins';
 import { type CheckObservation, summarizeChecks } from '@archon/forge/operations';
 import { removeTempTree } from '@archon/paths/test-utils';
+import type { Fetch } from './api';
+import { handleGithubOperation } from './operations';
+import { clearFreeLimitationProbeCache } from './required-checks';
 import createGitHubWebhookSource from './source-plugin';
 import { githubWebhookSourceConfigSchema } from './source-config';
 import type {
@@ -129,6 +132,38 @@ function refusingForge() {
     issuesWithLabel: refuse('label'),
     labelAdded: refuse('label'),
     issuesOpened: refuse('opened-issue'),
+  };
+}
+
+/** A source forge reader whose check reads go through the real GitHub adapter. */
+function githubChecksForge(fetchImpl: Fetch) {
+  const checks = async (request: Parameters<typeof handleGithubOperation>[0]) => {
+    const response = await handleGithubOperation(request, { token: 'token', fetch: fetchImpl });
+    if (!response.ok) throw new Error(response.error.message);
+    return response.result;
+  };
+  return {
+    ...refusingForge(),
+    async prChecks(input: { remote: string; number: number; revision: string }) {
+      const result = await checks({
+        operationId: 'pr-checks',
+        op: 'checks.state',
+        ref: { repo: { host: 'github.com', path: 'owner/repo' }, number: input.number },
+        revision: input.revision,
+      });
+      if (result.op !== 'checks.state') throw new Error('expected checks.state');
+      return result.value;
+    },
+    async branchChecks(input: { remote: string; branch: string }) {
+      const result = await checks({
+        operationId: 'branch-checks',
+        op: 'checks.commit',
+        repo: { host: 'github.com', path: 'owner/repo' },
+        at: { kind: 'branch', name: input.branch },
+      });
+      if (result.op !== 'checks.commit') throw new Error('expected checks.commit');
+      return result.value;
+    },
   };
 }
 
@@ -611,6 +646,9 @@ describe('GitHub source plugin starting on a pull request head', () => {
 });
 
 describe('GitHub source plugin observing open waits', () => {
+  // The plan probe remembers its verdict per repository for the life of the process.
+  beforeEach(clearFreeLimitationProbeCache);
+
   /** A webhook's start as the observation of the wait on `item` makes it. */
   const observedFor = (start: ResourceStartBindingIntent, item: string) => ({
     ...start,
@@ -1057,6 +1095,61 @@ describe('GitHub source plugin observing open waits', () => {
     ]);
   });
 
+  function freeRepoGitHub(options: { ownerType?: string; plan?: string } = {}): Fetch {
+    return async input => {
+      const url = String(input);
+      if (url.includes('/pulls/7'))
+        return Response.json({ head: { sha: revision }, base: { ref: 'main' } });
+      if (url.includes('/rules/branches/main'))
+        return Response.json({ message: 'the response message is not matched' }, { status: 403 });
+      if (url.endsWith('/repos/owner/repo'))
+        return Response.json({
+          private: true,
+          owner: { login: 'owner', type: options.ownerType ?? 'User' },
+        });
+      if (url.endsWith('/user'))
+        return Response.json({ login: 'owner', plan: { name: options.plan ?? 'free' } });
+      if (url.endsWith('/branches/main')) return Response.json({});
+      if (url.includes('/actions/runs'))
+        return Response.json({ total_count: 0, workflow_runs: [] });
+      if (url.includes('/check-runs'))
+        return Response.json({
+          check_runs: [{ id: 77, name: 'build', status: 'completed', conclusion: 'success' }],
+        });
+      if (url.includes('/statuses')) return Response.json([]);
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+  }
+
+  test('a settled-check wait wakes through the GitHub adapter on a free personal private repository', async () => {
+    const { observe } = await observer([settledWake]);
+    const observed = await observe({
+      labels: [],
+      waits: [wait],
+      forge: githubChecksForge(freeRepoGitHub()),
+    });
+    expect(observed.unserved).toEqual([]);
+    expect(observed.failed).toEqual([]);
+    expect(observed.acceptances).toHaveLength(1);
+    expect(observed.acceptances[0]?.bindings[0]?.eventInputs).toEqual({ result: 'green' });
+  });
+
+  test('a settled-check wait stays unserved when the rulesets 403 is not proved to be a free personal repository', async () => {
+    const { observe } = await observer([settledWake]);
+    const observed = await observe({
+      labels: [],
+      waits: [wait],
+      forge: githubChecksForge(freeRepoGitHub({ ownerType: 'Organization' })),
+    });
+    expect(observed.acceptances).toEqual([]);
+    expect(observed.unserved).toEqual([
+      {
+        wait: { workflowName: 'host', event: 'checks', about: revision, itemKey: 'pr-7' },
+        reason: 'the checks cannot settle: GitHub API request failed with HTTP 403',
+      },
+    ]);
+  });
+
   test('a settled-check wait needs a pull request', async () => {
     const { observe } = await observer([settledWake]);
     const { forge, reads } = reader([unit('77', 'completed')]);
@@ -1166,6 +1259,9 @@ describe('GitHub source plugin observing open waits', () => {
 });
 
 describe('GitHub source plugin observing a wait about a branch', () => {
+  // The plan probe remembers its verdict per repository for the life of the process.
+  beforeEach(clearFreeLimitationProbeCache);
+
   const remote = 'https://github.com/owner/repo.git';
   const head = 'a'.repeat(40);
   const wait: ObservedItemWait = {
@@ -1235,6 +1331,40 @@ describe('GitHub source plugin observing a wait about a branch', () => {
     if (!plugin.observe) throw new Error('The GitHub source plugin observes waits');
     return { plugin, observe: plugin.observe.bind(plugin) };
   }
+
+  test('a branch wait wakes through the GitHub adapter on a free personal private repository', async () => {
+    const { observe } = await observer([branchWake]);
+    const fetchImpl: Fetch = async input => {
+      const url = String(input);
+      if (url === 'https://api.github.com/graphql')
+        return Response.json({
+          data: { repository: { ref: { name: 'dev', target: { oid: head } } } },
+        });
+      if (url.includes('/rules/branches/dev'))
+        return Response.json({ message: 'the response message is not matched' }, { status: 403 });
+      if (url.endsWith('/repos/owner/repo'))
+        return Response.json({ private: true, owner: { login: 'owner', type: 'User' } });
+      if (url.endsWith('/user')) return Response.json({ login: 'owner', plan: { name: 'free' } });
+      if (url.endsWith('/branches/dev')) return Response.json({});
+      if (url.includes('/actions/runs'))
+        return Response.json({ total_count: 0, workflow_runs: [] });
+      if (url.includes('/check-runs'))
+        return Response.json({
+          check_runs: [{ id: 1, name: 'check-1', status: 'completed', conclusion: 'success' }],
+        });
+      if (url.includes('/statuses')) return Response.json([]);
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+    const observed = await observe({
+      labels: [],
+      waits: [wait],
+      forge: githubChecksForge(fetchImpl),
+    });
+    expect(observed.unserved).toEqual([]);
+    expect(observed.failed).toEqual([]);
+    expect(observed.acceptances).toHaveLength(1);
+    expect(observed.acceptances[0]?.bindings[0]?.eventInputs).toEqual({ head });
+  });
 
   test('one read of a green head wakes every wait on the branch, each once, whatever commit it is', async () => {
     const { observe } = await observer([branchWake]);
