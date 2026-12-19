@@ -231,7 +231,8 @@ async function liveEntry(root: string, relative: string): Promise<LiveEntry> {
 
 /**
  * The digest of what the summary classified and what the touched live paths hold. Upper
- * `F` records let a change to the frozen overlay after the review differ too.
+ * `F` record — one aggregate over every upper file — lets a change to the frozen overlay
+ * after the review differ too.
  */
 async function reviewDigest(root: string, records: readonly WalkRecord[]): Promise<string> {
   const rendered = records
@@ -673,11 +674,16 @@ WALK_STATUS=$?
 [ "$WALK_STATUS" = "0" ] || exit "$WALK_STATUS"
 if [ "$FINGERPRINT" = "1" ]; then
   if [ -s "$LIST" ]; then
+    # ONE record for the whole upper, not one per file: per-file records overflow the
+    # helper's 16 MiB stdout cap on a dependency-sized overlay, and the digest only has
+    # to CHANGE when the upper does. Sorted first, so two walks of one frozen upper agree
+    # whatever order readdir returned — reviewDigest used to sort the per-file records.
+    sort -z -o "$LIST" "$LIST" || { printf 'ERR sort batch\\n' >&2; exit 3; }
     xargs -0 sha256sum --zero < "$LIST" > "$HASHED" || { printf 'ERR hash batch\\n' >&2; exit 3; }
-    while IFS= read -r -d '' rec; do
-      p="\${rec#*  }"
-      printf 'F\\t%s\\tf\\t%s\\0' "\${p#./}" "\${rec%% *}"
-    done < "$HASHED"
+    # $LIST is free again: the aggregate line over the per-file hash records lands there.
+    sha256sum < "$HASHED" > "$LIST" || { printf 'ERR hash aggregate\\n' >&2; exit 3; }
+    IFS= read -r agg < "$LIST" || { printf 'ERR read aggregate\\n' >&2; exit 3; }
+    printf 'F\\t%s\\0' "\${agg%% *}"
   fi
   rm -f "$LIST" "$HASHED"
 fi

@@ -652,3 +652,41 @@ describe('the summary lists exactly what apply does', () => {
     ).rejects.toThrow('2 path(s) confirmed completed');
   });
 });
+
+// The approval digest needs the upper's contents, but one record per upper file
+// overflows the helper's 16 MiB stdout cap on a dependency-sized overlay. The walk
+// folds every per-file hash into ONE aggregate record instead.
+describe('the approval fingerprint pass', () => {
+  test.skipIf(isWin)('a multi-file upper yields exactly one aggregate F record', () => {
+    const { upper, dest, ws } = makeDirs();
+    for (let i = 0; i < 12; i++) writeFileSync(join(upper, `file-${i}.md`), `content ${i}`);
+    // Adversarial names: the aggregate must not carry path bytes across the pipe.
+    writeFileSync(join(upper, 'a\tb'), 'tab');
+    writeFileSync(join(upper, 'new\nline'), 'newline');
+    writeFileSync(join(upper, 'two  spaces'), 'spaces');
+
+    const { records, code } = runScript(buildWalkScript('summary', true), upper, dest, ws);
+
+    expect(code).toBe(0);
+    // 14 regular files, one fingerprint record: never one per file.
+    expect(records.filter(r => r.tag === 'A')).toHaveLength(14);
+    const fingerprints = records.filter(r => r.tag === 'F');
+    expect(fingerprints).toHaveLength(1);
+    expect(fingerprints[0]?.fields).toHaveLength(1);
+    expect(fingerprints[0]?.fields[0]).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  test.skipIf(isWin)('the aggregate covers every upper file, not just the first', () => {
+    const { upper, dest, ws } = makeDirs();
+    for (let i = 0; i < 12; i++) writeFileSync(join(upper, `file-${i}.md`), `content ${i}`);
+    const script = buildWalkScript('summary', true);
+
+    const reviewed = runScript(script, upper, dest, ws).records.filter(r => r.tag === 'F');
+    writeFileSync(join(upper, 'file-11.md'), 'edited after review');
+    const edited = runScript(script, upper, dest, ws).records.filter(r => r.tag === 'F');
+
+    expect(reviewed).toHaveLength(1);
+    expect(edited).toHaveLength(1);
+    expect(edited[0]?.fields[0]).not.toBe(reviewed[0]?.fields[0]);
+  });
+});
