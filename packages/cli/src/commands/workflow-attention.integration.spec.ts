@@ -1309,6 +1309,112 @@ test('a notice is recorded only from a node of a running run, reaches the notice
   expect(await notice(node(other))).toMatchObject({ code: 1, json: { reason: 'run_not_running' } });
 });
 
+test.each([
+  { runId: undefined, flags: { after: 'x' }, message: '--after needs --wait' },
+  {
+    runId: undefined,
+    flags: { watch: true, notices: true, protocol: true },
+    message: 'takes --notices or --protocol, not both',
+  },
+  { runId: 'run-1', flags: { all: true }, message: '<run-id> takes no --project, --all' },
+  {
+    runId: undefined,
+    flags: { all: true, project: 'alpha' },
+    message: 'Use project or all, not both',
+  },
+  {
+    runId: undefined,
+    flags: { sort: 'age', countBy: 'project' },
+    message: 'Use sort or count-by, not both',
+  },
+  {
+    runId: undefined,
+    flags: { countBy: 'answerer' },
+    message: "count-by 'answerer' counts answered waits from events and needs since",
+  },
+  {
+    runId: undefined,
+    flags: { all: true, notices: true, since: '1h', countBy: 'answerer' },
+    message: 'A notice has no answerer to count by',
+  },
+  {
+    runId: undefined,
+    flags: { sort: 'bogus' },
+    message: "sort must be 'age' or 'label:<key>', got 'bogus'",
+  },
+  {
+    runId: undefined,
+    flags: { countBy: 'bogus' },
+    message: "count-by must be 'project', 'label:<key>' or 'answerer', got 'bogus'",
+  },
+  {
+    runId: undefined,
+    flags: { labels: ['nokv'] },
+    message: "Expected a label as key=value, got 'nokv'",
+  },
+  {
+    runId: 'run-1',
+    flags: { notices: true, since: '1h' },
+    message: '--notices --since takes no run id or --sort',
+  },
+  {
+    runId: 'run-1',
+    flags: { watch: true },
+    message: '--watch takes no run id',
+  },
+  {
+    runId: undefined,
+    flags: { watch: true, protocol: true, after: '' },
+    message: '--after needs a cursor from an earlier line',
+  },
+  {
+    runId: undefined,
+    flags: { watch: true, labels: ['nokv'] },
+    message: "Expected a label as key=value, got 'nokv'",
+  },
+])('attention option errors are quiet: $message', async ({ runId, flags, message }) => {
+  const host = await createHost();
+  const log = spyOn(getLog(), 'error');
+  const invoke = (json: boolean) =>
+    workflowAttentionCommand(host, process.cwd(), runId, { labels: [], ...flags, json });
+  try {
+    const result = await captured(() => invoke(true));
+    expect(result).toEqual({
+      code: 1,
+      json: {
+        ok: false,
+        ...(runId ? { runId } : {}),
+        action: 'attention',
+        error: expect.stringContaining(message),
+      },
+    });
+    const error = (result.json as { error: string }).error;
+    await expect(invoke(false)).rejects.toMatchObject({ message: error });
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test('an attention read failure still carries the prefix and logs at error level', async () => {
+  const host = await createHost();
+  const error = new Error('injected store read failure');
+  const read = spyOn(host.deps.store, 'listHolds').mockRejectedValue(error);
+  const log = spyOn(getLog(), 'error').mockImplementation(() => {});
+  try {
+    await expect(
+      workflowAttentionCommand(host, process.cwd(), undefined, { labels: [], all: true })
+    ).rejects.toThrow('Failed to read the attention queue: injected store read failure');
+    expect(log).toHaveBeenCalledWith(
+      { err: error, runId: undefined },
+      'cli.workflow_attention_failed'
+    );
+  } finally {
+    read.mockRestore();
+    log.mockRestore();
+  }
+});
+
 for (const mode of [{ notices: true }, { countBy: 'project' }]) {
   test.each([false, true])(
     `invalid --since in ${JSON.stringify(mode)} is a quiet usage error (json=%s)`,
@@ -1330,9 +1436,7 @@ for (const mode of [{ notices: true }, { countBy: 'project' }]) {
             json: { ok: false, error: expect.stringContaining('since must be a duration') },
           });
         } else {
-          await expect(invoke()).rejects.toThrow(
-            'Failed to read the attention queue: since must be a duration'
-          );
+          await expect(invoke()).rejects.toThrow(/^since must be a duration/);
         }
         expect(log).not.toHaveBeenCalled();
       } finally {
