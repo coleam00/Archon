@@ -1,4 +1,5 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
@@ -55,7 +56,7 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   toSafeConfig: (config: unknown) => config,
   generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
@@ -98,7 +99,7 @@ mock.module('@archon/paths', () => ({
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   isDocker: mockIsDocker,
   isWSL: mockIsWSL,
   getWSLDistroName: mockGetWSLDistroName,
@@ -179,6 +180,7 @@ mock.module('@archon/core/db/workflows', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),

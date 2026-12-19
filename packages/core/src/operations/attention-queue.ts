@@ -8,8 +8,11 @@ import type { LimitBindingsReader } from '@archon/workflows/start-limit';
 import { type AttentionQueueSource } from '@archon/workflows/attention-queue';
 import type { OwnerObserver } from '@archon/workflows/owner-observation';
 import { projectRef, type ProjectRef } from '@archon/workflows/project-ref';
+// Type-only: answer-continuation imports this file at runtime.
+import type { HostWaking } from './answer-continuation';
 import {
   noWakerItems,
+  wakerCommands,
   type NoWakerQueueItem,
   overdueWaitItems,
   type WaitItemStore,
@@ -209,17 +212,18 @@ export async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
  * no run holds: the due continuations a wake pass would take, while the wakers' records
  * prove none can pass (`wakerAbsence`). So a ref one surface lists, every other reads. The
  * attention stream (`--watch`) reads `attentionQueueSource` and carries no `no_waker`.
+ * The item names wakers as `hostWaking` does, the same list an answer on this host reports.
  */
 export function operatorAttentionQueue<
   Store extends QueueStore & Pick<IWorkflowStore, 'listDueWorkflowContinuations'>,
->(store: Store, isolation: QueueIsolation): HostQueueSource<Store> {
+>(store: Store, isolation: QueueIsolation, hostWaking: HostWaking): HostQueueSource<Store> {
   const source = attentionQueueSource(store, isolation);
   const { itemsWithoutRun } = source;
   return {
     ...source,
     itemsWithoutRun: async (scope, reads) => [
       ...((await itemsWithoutRun?.(scope, reads)) ?? []),
-      ...(await installNoWakerItems(store)),
+      ...(await installNoWakerItems(store, hostWaking)),
     ],
   };
 }
@@ -229,7 +233,8 @@ export function operatorAttentionQueue<
  * take, while the wakers' records prove none can pass (`wakerAbsence`).
  */
 export function installNoWakerItems(
-  store: Pick<IWorkflowStore, 'getCodebase' | 'listDueWorkflowContinuations'>
+  store: Pick<IWorkflowStore, 'getCodebase' | 'listDueWorkflowContinuations'>,
+  hostWaking: HostWaking
 ): Promise<NoWakerQueueItem[]> {
   return noWakerItems(store, {
     absence: async now => {
@@ -239,7 +244,28 @@ export function installNoWakerItems(
     // Every due run, not one pass's batch, so each reader can find their own among them.
     due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
     // Loaded only once no waker passes, so an ordinary read pays nothing for it.
-    storeKind: async () => (await import('../config/store-selection')).loadStoreSelection(),
+    wakeWith: () => installWakerCommands(hostWaking),
+  });
+}
+
+/**
+ * The install's store kind, loaded lazily: reading it reads the install config, which an
+ * ordinary queue read or answer never needs.
+ */
+async function installStoreKind() {
+  return (await import('../config/store-selection')).loadStoreSelection();
+}
+
+/**
+ * The commands that start a waker on this install, as host `hostWaking` names them
+ * (`wakerCommands` for the install's store). The one place a host fact becomes commands: the
+ * `no_waker` item and an answer's or signal's `not_scheduled` continuation all read it, so
+ * on one host they cannot disagree. It reads the install config, so call it only once the
+ * commands are needed.
+ */
+export async function installWakerCommands(hostWaking: HostWaking): Promise<string[]> {
+  return wakerCommands(await installStoreKind(), {
+    noWakeServer: hostWaking === 'no_wake_server',
   });
 }
 

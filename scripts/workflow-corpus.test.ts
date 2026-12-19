@@ -64,14 +64,10 @@ async function validateCorpus(
       if (typeof value.name === 'string') fileByName.set(value.name, file);
     }
   }
-  const discovered = await discoverWorkflowsWithConfig(
-    cwd,
-    async () => ({
-      ...config,
-      envVars: config.env,
-    }),
-    providerRegistry
-  );
+  const discovered = await discoverWorkflowsWithConfig(cwd, async () => ({
+    ...config,
+    envVars: config.env,
+  }));
   const findings: Finding[] = discovered.errors.map(error => ({
     file:
       files.find(file => file.endsWith('/' + error.filename) || file === error.filename) ??

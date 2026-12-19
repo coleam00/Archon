@@ -2,6 +2,7 @@ import { expect, setSystemTime, test } from 'bun:test';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import { refusedStartLines } from '@archon/workflows/attention-text';
+import { shellWord } from '@archon/workflows/shell-word';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { workflowEventCursor } from '@archon/workflows/store';
 import {
@@ -421,8 +422,9 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(limited).toContain("start limit 'rounds': 1 of 1 starts used");
   // Retry is named exactly when it accepts the receipt, at a limit too.
   expect(limited).not.toContain('archon trigger retry --receipt r-1');
+  // Past a used limit the retry is an admin's grant: a plain one is refused there again.
   expect(lines('start_limit', rounds, true)).toContain(
-    'start it again from its recorded start: archon trigger retry --receipt r-1 --binding build'
+    "one more start: an answer to an asks-settled binding that grants 'rounds', or an admin's archon trigger retry --receipt r-1 --binding build --grant"
   );
   // A code a newer binary wrote reads as it is.
   expect(lines('a_newer_code')).toContain('a_newer_code');
@@ -558,6 +560,8 @@ test('a failed run on no item says so and names no item to read', () => {
 });
 
 test('a stopped item names its stage and outcome, and its commands work from any directory', () => {
+  // The item key as the operator's shell reads it: one word, whatever it holds.
+  const release = shellWord('release 1');
   const stopped: Extract<AttentionQueueItem, { kind: 'stopped' }> = {
     ...base,
     kind: 'stopped',
@@ -573,13 +577,13 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(block).toContain('archon workflow runs --item-of run-9');
   // Each value one shell word, whatever it holds.
   expect(block).toContain(
-    "archon workflow run --workflow <workflow> --project <project> --item 'release 1'"
+    `archon workflow run --workflow <workflow> --project <project> --item ${release}`
   );
   // `workflow run` takes its project from `--project`; a `--cwd` would decide nothing.
   expect(block).not.toContain('--cwd');
   // Or the operator ends it, which is the other decision that closes it, naming its project.
   expect(block).toContain(
-    "archon item end --project acme/web --item 'release 1' --reason <why> --as <name>"
+    `archon item end --project acme/web --item ${release} --reason <why> --as <name>`
   );
 
   // A run whose asks or waits closed with nothing after it recorded no summary and no outcome.
@@ -601,7 +605,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
     'brief'
   ).join('\n');
   expect(cancelled).toContain('build was cancelled; no step followed it');
-  expect(cancelled).toContain("archon item end --project acme/web --item 'release 1'");
+  expect(cancelled).toContain(`archon item end --project acme/web --item ${release}`);
 
   // A failed run: its error, and the restart from its record that closes it.
   const failed = attentionItemLines(
@@ -657,7 +661,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(limited).toContain('archon trigger retry --receipt r-limit');
   expect(limited).toContain('3 of 3');
   expect(limited).toContain(
-    "archon workflow run --workflow build --project <project> --item 'release 1'"
+    `archon workflow run --workflow build --project <project> --item ${release}`
   );
 
   // A refused start says what was refused, never that nothing started: a sibling may have.

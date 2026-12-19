@@ -7,11 +7,11 @@
 import { ZodError } from 'zod';
 import {
   type BindingRefusal,
+  refusedStartRetryable,
   rejectedPreparationRefusal,
 } from '@archon/workflows/schemas/binding-refusal';
 import type { IResourceStartStore } from '@archon/workflows/resource-start-store';
-import type { FileSettingRefusal } from '@archon/workflows/schemas/pack-settings';
-import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import type { StoppedRefusal } from '@archon/workflows/schemas/run-metadata';
 import { getDatabase, getDialect } from './connection';
 import { recordRefusedStartStop } from './item-stops';
 import { recordRefusalRunsSeen } from './refused-starts';
@@ -59,6 +59,7 @@ export async function failStartBindingPreparation(input: FailedPreparation): Pro
         workflow,
         reason: refusal,
         refusedAt: new Date().toISOString(),
+        retryable: refusedStartRetryable(intent, { reason: refusal }),
         ...refusalDetail(input),
       },
     });
@@ -90,14 +91,23 @@ function storedRefusal(refusal: BindingRefusal | undefined): string | null {
 
 /**
  * What a refusal names beside its reason, on the binding row and the stop alike: the setting
- * of a `file_setting_missing` refusal, and the binding's own report when it cannot start.
+ * of a `file_setting_missing` refusal, who held a refused checkout, what failed (`problem`),
+ * and the binding's own report when it cannot start. The required `inputs` stay on the row:
+ * its `problem` names them too.
  */
-function refusalDetail({ fileSetting, binding }: FailedPreparation): {
-  fileSetting?: FileSettingRefusal;
-  binding?: TriggerFileReport;
-} {
+function refusalDetail({
+  fileSetting,
+  checkoutHeld,
+  problem,
+  binding,
+}: FailedPreparation): Pick<
+  StoppedRefusal,
+  'fileSetting' | 'checkoutHeld' | 'problem' | 'binding'
+> {
   return {
     ...(fileSetting === undefined ? {} : { fileSetting }),
+    ...(checkoutHeld === undefined ? {} : { checkoutHeld }),
+    ...(problem === undefined ? {} : { problem }),
     ...(binding === undefined ? {} : { binding }),
   };
 }

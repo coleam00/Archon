@@ -398,9 +398,12 @@ test('a shared source entry is measured by a dry run without being touched, and 
   const store = getWorkflowSourceStoreDirForRoot(projectRoot);
   const shared = join(store, 'a'.repeat(64));
   const own = join(store, 'b'.repeat(64));
+  // Sealed read-only, as a current build publishes them.
   for (const entry of [shared, own]) {
     await mkdir(entry, { recursive: true });
     await writeFile(join(entry, 'workflow.yaml'), 'x'.repeat(1000));
+    await chmod(join(entry, 'workflow.yaml'), 0o444);
+    await chmod(entry, 0o555);
   }
   const runsDir = dirname(getRunWorkflowSourceDirForRoot(projectRoot, id(1)));
   await mkdir(runsDir, { recursive: true });
@@ -420,6 +423,8 @@ test('a shared source entry is measured by a dry run without being touched, and 
   expect(existsSync(own)).toBe(false);
   expect(existsSync(shared)).toBe(true);
   // The dry run counted the entry the pass then freed, and not the one run 3 still links.
+  expect(dry.failed).toEqual([]);
+  expect(applied.failed).toEqual([]);
   expect(dry.projects.map(project => project.sourceEntries)).toEqual([[own]]);
   expect(applied.projects).toEqual(
     dry.projects.map(project => ({ ...project, sourceEntries: [] }))

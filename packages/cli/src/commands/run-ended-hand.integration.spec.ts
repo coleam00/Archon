@@ -12,6 +12,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
 import { OPERATOR_START_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
+import { shellWord } from '@archon/workflows/shell-word';
 import { route } from '../test-support/cli-route';
 import { failNextHandOff, queuedStarts } from '../test-support/in-process-executor';
 import {
@@ -315,7 +316,7 @@ bindings:
     const [planned] = fixture.rows<RunRow>(RUNS_SQL);
     const ended = await fixture.cli(route.get, ['workflow', 'get', planned?.id ?? '']);
     expect(ended).toContain('/missing');
-    expect(ended).toContain('not started');
+    expect(ended).toContain('Its next stage was refused:');
     // The hand start's own receipt aside, the end's is the one receipt.
     const [receipt, ...rest] = (
       JSON.parse(await fixture.cli(route.trigger, ['trigger', 'list'])) as {
@@ -571,5 +572,54 @@ bindings:
     );
     expect(healthy).toBe(join(fixture.archonHome, 'triggers', 'one.json'));
     expect(readdirSync(join(fixture.archonHome, 'triggers'))).toEqual(['one.json']);
+  });
+
+  // The fire stores its file with the receipt, so a start the fire leaves pending (here under
+  // an install hold) and another command drains still names it. A replayed delivery fired from
+  // another file names the file of its first fire, and no receipt names another's file.
+  test('a fired start another command drains names its own file, also on a replay', async () => {
+    const fixture = await makeFixture(track, 'fired-drained-later');
+    const outside = join(fixture.root, 'my bindings');
+    mkdirSync(outside);
+    const place = (from: string, name: string): string => {
+      const path = join(outside, name);
+      copyFileSync(from, path);
+      return path;
+    };
+    const first = place(fixture.fireConfig('one', 'missing-stage', 'r'), 'one.json');
+    const replayed = place(first, 'one copy.json');
+    const second = place(fixture.fireConfig('two', 'missing-stage', 'r'), 'two.json');
+    await fixture.cli(route.hold, ['hold', 'set', '--install']);
+    const fire = (file: string, ...more: string[]) =>
+      fixture.cli(route.trigger, ['trigger', 'fire', '--binding', file, ...more]);
+    for (const file of [first, replayed])
+      await fire(file, '--delivery-id', 'd', '--item', 'issue-1');
+    await fire(second, '--item', 'issue-2');
+    expect(
+      fixture.rows<{ preparation_status: string }>(
+        'SELECT preparation_status FROM remote_agent_start_receipt_bindings'
+      )
+    ).toEqual([{ preparation_status: 'pending' }, { preparation_status: 'pending' }]);
+
+    await fixture.cli(route.hold, ['hold', 'withdraw', '--install']);
+    const drained = await fixture.attempt(route.trigger, ['trigger', 'drain', '--host', HOST]);
+    expect(drained.stderr).toContain("workflow 'missing-stage' is not in this project");
+    const attention = JSON.parse(
+      await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
+    ) as { items: { kind: string; start?: { bindingId: string; binding?: unknown } }[] };
+    const refused = attention.items
+      .filter(item => item.kind === 'refused_start')
+      .map(item => item.start)
+      .sort((a, b) => (a?.bindingId ?? '').localeCompare(b?.bindingId ?? ''));
+    const report = (file: string) => ({
+      file,
+      reason: expect.stringContaining('missing-stage'),
+      fix: `fix ${file}, then fire it again: archon trigger fire --binding ${shellWord(file)}`,
+    });
+    expect(refused).toMatchObject([
+      { bindingId: 'one', binding: report(first) },
+      { bindingId: 'two', binding: report(second) },
+    ]);
+    expect(JSON.stringify(refused)).not.toContain('one copy');
   });
 });

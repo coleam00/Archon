@@ -710,3 +710,39 @@ test('a result that holds at a commit prints it even when the result is not read
   expect(text).toContain('result: holds at a1b2c3d4e5f6');
   expect(text).not.toContain('archon workflow get run-truncated');
 });
+
+test("a run's refused starts print under it as its record, at its start limit and before launch", () => {
+  const stopRecord = {
+    limit: {
+      name: 'reviews',
+      starts: 2,
+      granted: 0,
+      used: 2,
+      bindingId: 'review',
+      workflow: 'review',
+      receiptId: 'receipt-limit',
+    },
+    refused: [
+      {
+        receiptId: 'receipt-refused',
+        bindingId: 'land',
+        workflow: 'land',
+        reason: 'no_default_provider',
+        refusedAt: '2026-11-01T09:31:00.000Z',
+        retryable: true,
+      },
+    ],
+  };
+  const text = itemReadLines({ ...read, runs: [{ ...read.runs[0]!, stopRecord }] }, SERVED).join(
+    '\n'
+  );
+  expect(text).toContain('Its next stage was refused:');
+  expect(text).toContain("its start of review was refused at start limit 'reviews'");
+  expect(text).toContain('archon trigger inspect receipt-limit');
+  expect(text).toContain('archon trigger inspect receipt-refused');
+  // A refusal reads as everywhere else, with its fix and the retry its refusal recorded; the
+  // limit names no grant, which a later step can make stale.
+  expect(text).toContain('set one: archon ai default <provider>');
+  expect(text).toContain('archon trigger retry --receipt receipt-refused --binding land');
+  expect(text).not.toContain('--grant');
+});

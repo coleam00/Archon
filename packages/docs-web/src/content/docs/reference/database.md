@@ -95,9 +95,9 @@ The server refuses file storage because its routes read SQL. Provider concurrenc
 and fail at startup.
 Per-user GitHub identity (`GITHUB_APP_ID` with `TOKEN_ENCRYPTION_KEY`) fails at startup under
 file storage, because files hold no user tokens and a run would otherwise use the shared
-token. A GitHub App without `TOKEN_ENCRYPTION_KEY` works. Per-user provider credential
-mode does not prevent selecting file storage. File-store runs never read or deliver stored
-per-user provider credentials. Preflight checks environment credentials and the provider's
+token. A GitHub App without `TOKEN_ENCRYPTION_KEY` works. File-store runs never select or
+deliver a stored AI credential (`archon ai key set`, `archon ai login`): providers
+authenticate through their own login and environment credentials. Preflight checks environment credentials and the provider's
 own login, including when the CLI supplies a user identity. State documents (`archon state`)
 use the selected store. Files keep immutable JSON revisions under `state/<document-hash>/<revision>.json`, with a `name.json` record
 containing the scope and name. Writes publish through the store-wide lock and recovery
@@ -151,8 +151,8 @@ process has exited on this host is released by the next write that meets it; one
 another host stays until an operator removes the key from the environment's metadata.
 
 Cleanup's claim holds registration exclusion through local checkout and branch removal.
-Completion and merged cleanup retain remote branches with a warning, including
-with force, because registration ownership cannot be proved after the claim
+Completion and merged cleanup never delete remote branches, including with force,
+and note one still on the remote, because registration ownership cannot be proved after the claim
 commits. Enable GitHub's
 **Automatically delete head branches** setting for merged pull requests, or follow [manual remote branch recovery](/reference/cli/#recovering-remote-branch-cleanup).
 
@@ -202,12 +202,10 @@ The app converges the schema automatically on startup (see the note above for re
 **Health check:**
 ```bash
 archon doctor
-# The database check reports whether the database is reachable
-```
-
-**List tables (PostgreSQL):**
-```bash
-psql $DATABASE_URL -c "\dt"
+# The Database check reports whether the database is reachable, its schema vintage,
+# and every table the engine expects that is missing. A missing table fails the check
+# and is named. Starting Archon again does not recreate it; restore the database from
+# a backup.
 ```
 
 ## Schema Overview
@@ -461,6 +459,11 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - A limit whose `resetOn` names that workflow counts, from its latest row (highest `id`), only requests above `after_position` or listed in `queued_ids`. Event order, not time, so a start and a reset in the same second still order
   - Kept apart from the run row so run cleanup does not bring earlier rounds back. Rows are only inserted
 
+- **`remote_agent_start_grants`** - An operator's grant of one more start past the start limit that refused a start
+  - Written by `archon trigger retry --grant`, in the transaction that records the retry's receipt: the refusal it answers (`refusal_receipt_id`, the first receipt of the retry chain, and `binding_id`), the `item_id`, the retry's receipt (`retry_receipt_id`), the limit (`limit_name`) and who granted it, in the act columns a ruling has (`by_declared`, `by_user_id`, `by_proof`, `via`, `from_run_id`, `from_node_path`, `created_at`)
+  - One row per refusal (primary key `refusal_receipt_id`, `binding_id`), so a refusal is granted once, however often it is retried
+  - `request_id` is set by admission, in the transaction that writes the retry's request, when the limit is used up and the grant lets that start through. The item's `startLimits` then count the start as granted and used. A grant whose `request_id` is null is unused: its retry was refused before admission used it (the refusal no longer stood), or its queued request went back to preparation, which clears it. An unused grant moves to the next retry of the same refusal that is granted
+
 - **`remote_agent_auth_user` / `remote_agent_auth_session` / `remote_agent_auth_account` / `remote_agent_auth_verification`** - Better Auth tables for opt-in web login
   - **PostgreSQL only.** Always created on Postgres via the idempotent schema apply, but populated only when web auth is enabled (`DATABASE_URL` + `BETTER_AUTH_SECRET`)
   - Owned and shaped by Better Auth (text ids, camelCase columns). Archon reads them directly only to name the person of an OAuth grant (`remote_agent_auth_user.name`); a session maps to the canonical `users` row via `user_identities('web', <betterAuthUserId>)`
@@ -505,10 +508,14 @@ savepoint rolls back trigger installation and leaves the completion fingerprint 
 Only trigger-install permission errors use this polling fallback. Version-row writes,
 fingerprint writes (including a missing version row), and other trigger errors abort initialization.
 Source checkouts all record the applied build as `dev`, so a
-checkout that predates the PostgreSQL fingerprint can converge against the same database
-without invalidating a newer checkout's fingerprint, and the newer checkout keeps the older
-function bodies. To force convergence in that case, clear it:
-`UPDATE remote_agent_schema_version SET schema_fingerprint = NULL WHERE id = 1`.
+source checkout from before 2026-10-28, when the PostgreSQL fingerprint was added, can converge
+against a database shared with a newer checkout without invalidating the newer checkout's
+fingerprint. The newer checkout then skips convergence and keeps the older function bodies.
+Released installs cannot reach this state, because each release records its own version as the
+applied build. Archon has no command to force convergence. To stop it happening again, update
+the old checkout or stop running it against that database. A database already in this state
+keeps the older function bodies until a build with a different fingerprint converges against
+it: a later checkout whose schema SQL changed, or a released build.
 
 ### Workflow origin compatibility
 
@@ -646,12 +653,13 @@ initial runs and records written before this field existed have none. It does no
 holds a checkout: a run holds its own until it ends, whatever its timestamps. Both API run
 lists expose the nullable phase timestamp as ISO text.
 
-Workflow cleanup ages terminal runs by the later of `started_at` and
-`active_phase_started_at`, falling back to `started_at` when the phase is null, in
-PostgreSQL, SQLite and file stores. This also retains runs recently resumed by an
-older writer that advanced `started_at` without updating the phase timestamp. A run created
-10 days ago, resumed yesterday and finished today survives `archon workflow cleanup --days 7 --yes`.
-This preserves cleanup's active-phase age behavior.
+Workflow cleanup and run-file retention age terminal runs by `completed_at`, in PostgreSQL,
+SQLite and file stores. Every terminal write records it and every resume clears it, so it is
+never before the run's latest start. A run with none, one an older writer ended without
+recording it, is aged by its latest start, the later of `started_at` and
+`active_phase_started_at`. A run created 10 days ago that finished today survives
+`archon workflow cleanup --days 7 --yes`, whether it waited the whole time or was resumed
+yesterday.
 
 The upgrade adds a nullable column in SQLite and PostgreSQL; missing phase fields in file
 records read as null. Existing timestamps are retained without backfill. Creation times
@@ -720,12 +728,13 @@ Run retention deletes the streamed provider events of the runs it covers, on SQL
 PostgreSQL alike. The freed space is reused by new rows. The database still grows with the
 events retention keeps and with the archive rows of runs deleted earlier.
 
-On SQLite the file keeps its size until it is rewritten. To shrink it once, stop every
-Archon process on the home, back up `archon.db`, and run `sqlite3 ~/.archon/archon.db
-'VACUUM;'`. `VACUUM` rewrites the whole file and needs free disk of about its size.
+On SQLite the file keeps its size until it is rewritten. To shrink it, stop the server and
+every waker for the home, take a backup with `archon home backup`, and run
+`archon home compact`. It refuses, and changes nothing, while a server, a waker, the install
+hold, a live or waiting run or another connection may use the store, or while the home's volume
+has less free space than the database; each refusal names what to stop or free. It reports the
+size before and after. See [`home compact`](/reference/cli/#home-compact).
 
-On PostgreSQL, autovacuum makes the space reusable, and a plain `VACUUM` of
-`remote_agent_workflow_events` and `remote_agent_workflow_event_archive` can also return
-empty pages at the end of a table to the operating system. Only when that does not reclaim
-enough is `VACUUM FULL` needed: it rewrites the tables and holds an exclusive lock on them
-while it runs. Archon runs none of these.
+On PostgreSQL, autovacuum makes the space reusable. Archon does not compact PostgreSQL:
+returning space to the operating system is up to your database tools or provider, and
+`archon home compact` refuses there.

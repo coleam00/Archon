@@ -14,7 +14,13 @@ import {
 } from '@archon/core/operations/run-authorization';
 import type { WorkflowOperations } from '@archon/core/operations/workflow-operations';
 import * as workflowDb from '@archon/core/db/workflows';
-import { getAuth, getMcpOAuth, installHasDistinctUsers, verifyMcpAccessToken } from '../auth';
+import {
+  getAuth,
+  getMcpOAuth,
+  installHasDistinctUsers,
+  verifyMcpAccessToken,
+  webPersonOf,
+} from '../auth';
 import { MCP_OAUTH_TOKEN_PREFIX, mcpScopeFor, mcpScopesCover } from '../auth/mcp-oauth';
 // Imported from the pure config module rather than the barrel: route tests mock
 // '../auth', and the header name must stay the real implementation under them.
@@ -45,10 +51,7 @@ async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
     try {
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
       if (session?.user) {
-        const user = await routeWriters.findOrCreateWebUser(
-          session.user.id,
-          session.user.name ?? session.user.email ?? undefined
-        );
+        const user = await routeWriters.findOrCreateWebUser(session.user.id, session.user);
         return { kind: 'user', user: { userId: user.id, role: user.role } };
       }
     } catch (err) {
@@ -65,7 +68,7 @@ async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
     return sessionError ? { kind: 'failed', error: sessionError } : { kind: 'absent' };
   }
   try {
-    const user = await routeWriters.findOrCreateWebUser(headerVal, headerVal);
+    const user = await routeWriters.findOrCreateWebUser(headerVal, { name: headerVal });
     return { kind: 'user', user: { userId: user.id, role: user.role } };
   } catch (err) {
     // Attribution is best-effort; the strict credential guard reports 503.
@@ -180,7 +183,9 @@ async function lookUpOAuthToken(token: string): Promise<BearerLookup> {
   if (!audience.includes(oauth.resource)) return refused;
   const scopes = typeof claims.scope === 'string' ? claims.scope.split(' ') : [];
   if (!mcpScopesCover(scopes, mcpScopeFor(true))) return refused;
-  const user = await routeWriters.findOrCreateWebUser(claims.sub);
+  // The person's own name and email fill what their canonical user row lacks.
+  const person = await webPersonOf(claims.sub);
+  const user = await routeWriters.findOrCreateWebUser(claims.sub, person ?? undefined);
   return {
     kind: 'oauth',
     userId: user.id,
@@ -302,10 +307,7 @@ export async function requireWebUser(
     }
     if (session?.user) {
       try {
-        const user = await routeWriters.findOrCreateWebUser(
-          session.user.id,
-          session.user.name ?? session.user.email ?? undefined
-        );
+        const user = await routeWriters.findOrCreateWebUser(session.user.id, session.user);
         return { userId: user.id, role: user.role };
       } catch (err) {
         getLog().error({ err: err as Error }, 'web.user_resolve_failed');
@@ -318,7 +320,7 @@ export async function requireWebUser(
   const headerVal = c.req.header(headerName)?.trim();
   if (!headerVal) return { error: apiError(c, 401, failMessage) };
   try {
-    const user = await routeWriters.findOrCreateWebUser(headerVal, headerVal);
+    const user = await routeWriters.findOrCreateWebUser(headerVal, { name: headerVal });
     return { userId: user.id, role: user.role };
   } catch (err) {
     getLog().error({ err: err as Error, headerPresent: true }, 'web.user_resolve_failed');

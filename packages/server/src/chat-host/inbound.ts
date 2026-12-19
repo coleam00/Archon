@@ -93,8 +93,8 @@ export function registerChatInbound(
       return { status: 'rejected', reason: 'not_allowed' };
     const actor = await resolveChatActor(descriptor.id, message.sender);
     void lockManager
-      .acquireLock(message.conversationId, () =>
-        handleMessage(platform, message.conversationId, message.text, {
+      .acquireLock(message.conversationId, async () => {
+        await handleMessage(platform, message.conversationId, message.text, {
           threadContext: message.threadContext,
           parentConversationId: message.parentConversationId,
           actor,
@@ -105,8 +105,8 @@ export function registerChatInbound(
           onRunStarted: ({ runId }) => {
             if (runId !== null && message.messageId) triggers.record(runId, message.messageId);
           },
-        }).catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId))
-      )
+        }).catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId));
+      })
       .catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId));
     return { status: 'accepted' };
   });

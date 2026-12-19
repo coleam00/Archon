@@ -188,7 +188,8 @@ async function runContainerInMode(
     // is the run's output channel on both sides of the boundary, so a screenshot or a
     // report written here lands on the host where the engine and the operator
     // read it. Root inside the container writes root-owned files on a rootful Linux
-    // daemon; `restoreHostOwnership` hands them back on suspend and destroy.
+    // daemon; on suspend and destroy `restoreHostOwnership` asks the daemon who its
+    // writes land as and hands them back when that is not the host user.
     ...(mounts.artifacts ? ['-v', `${mounts.artifacts}:${mounts.artifacts}`] : []),
     // The run's frozen workflow source, at the SAME absolute path it has on the host.
     // Identical paths are what let the engine hold one source-roots value that means

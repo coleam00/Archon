@@ -4,7 +4,6 @@ import { mkdtemp, mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { providerRegistry } from '@archon/providers';
 import { loadMcpConfig } from '@archon/providers/mcp/config';
 import type { MessageChunk } from '@archon/provider-contract';
 import type { WorkflowDeps, IWorkflowPlatform } from '../deps';
@@ -484,6 +483,80 @@ describe('executeDagWorkflow -- skills options', () => {
     const optionsArg = mockSendQueryDag.mock.calls[0][3] as Record<string, unknown>;
     const nodeConfig = optionsArg?.nodeConfig as Record<string, unknown>;
     expect(nodeConfig?.agents).toEqual(agentsMap);
+  });
+
+  it('refuses a Codex DAG node with inline agents before any node runs', async () => {
+    mockGetAgentProviderDag.mockReturnValue({
+      sendQuery: mockSendQueryDag,
+      checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
+      getType: () => 'codex',
+      getCapabilities: mockCodexCapabilities,
+    });
+
+    const mockDeps = createMockDeps();
+    const platform = createMockPlatform();
+    const workflowRun = makeWorkflowRun();
+
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: mockDeps,
+          platform,
+          cwd: testDir,
+          workflow: {
+            name: 'dag-codex-agents',
+            nodes: [
+              {
+                id: 'review',
+                kind: 'agent',
+                source: { kind: 'command', name: 'my-cmd' },
+                provider: 'codex',
+                agents: {
+                  'brief-gen': { description: 'd', prompt: 'p' },
+                },
+              },
+            ],
+          },
+          workflowRun,
+          workflowProvider: 'codex',
+          config: { ...minimalConfig, assistant: 'codex' },
+        })
+      )
+    ).rejects.toThrow("Node 'review' (provider 'codex') names agents");
+    expect(mockSendQueryDag).not.toHaveBeenCalled();
+  });
+
+  it('refuses a Codex DAG node that declares a tool restriction before any node runs', async () => {
+    const mockDeps = createMockDeps();
+    const platform = createMockPlatform();
+    const workflowRun = makeWorkflowRun();
+
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: mockDeps,
+          platform,
+          cwd: testDir,
+          workflow: {
+            name: 'dag-codex-tools',
+            nodes: [
+              {
+                id: 'scout',
+                kind: 'agent',
+                source: { kind: 'command', name: 'my-cmd' },
+                provider: 'codex',
+                allowed_tools: ['Read'],
+              },
+            ],
+          },
+          workflowRun,
+          workflowProvider: 'codex',
+          config: { ...minimalConfig, assistant: 'codex' },
+        })
+      )
+    ).rejects.toThrow("Node 'scout' (provider 'codex') names allowed_tools/denied_tools");
+    expect(mockSendQueryDag).not.toHaveBeenCalled();
   });
 });
 
@@ -1010,7 +1083,6 @@ nodes:
 `
     );
     const catalog = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
       sourceRoots,
     });
@@ -1138,7 +1210,6 @@ nodes:
       if (checkoutWins)
         await writeFile(join(testDir, 'servers.json'), '{"checkout":{"command":"example"}}');
       const catalog = await discoverWorkflows(testDir, {
-        providers: providerRegistry,
         loadDefaults: false,
         sourceRoots: roots,
       });
@@ -1612,7 +1683,7 @@ describe('resolveNodeProviderAndModel -- spend the provider cannot see or cap is
           maxBudgetUsd: 1,
         }
       )
-    ).rejects.toThrow("Node 'capped' (provider 'codex') names costControl");
+    ).rejects.toThrow("Node 'capped' (provider 'codex') names maxBudgetUsd");
   });
 
   it('resolves under a work-unit ceiling alone', async () => {

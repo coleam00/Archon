@@ -544,14 +544,13 @@ async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<Q
 }
 
 /**
- * The install the backup operations read, as the CLI sees it, and the role the table reads
- * for an admin-only operation: `archon update` takes its pre-upgrade backup through the same
- * deps. The table asks `roleOf` only of a user, which the CLI acts as only for a chat member's
+ * The install the backup operations read, as the CLI sees it, and the user row whose role the
+ * table reads for an admin-only operation: `archon update` takes its pre-upgrade backup through
+ * the same deps. The table asks `userOf` only of a user, which the CLI acts as only for a chat member's
  * turn credential (`CliCaller`); the operator it lets through without asking.
  */
 export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps> {
-  const roleOf = async (userId: string) => (await getUserById(userId))?.role;
-  return { install: homeBackupInstall(await getArchonVersion()), roleOf };
+  return { install: homeBackupInstall(await getArchonVersion()), userOf: getUserById };
 }
 
 /**
@@ -608,8 +607,10 @@ export async function cliOperatorDeps(
   // Resolved only when a start is written: most operations never read it, and choosing it
   // can open the store.
   const triggerHostId = async () => (await installTriggerHost(host.deps.store)).hostId;
+  // A CLI wakes no runs: a server, a wake pass or a resume continues an answered pause.
+  const hostWaking = 'wakes_none';
   return {
-    queue: operatorAttentionQueue(host.deps.store, host.records.isolation),
+    queue: operatorAttentionQueue(host.deps.store, host.records.isolation, hostWaking),
     operations: host.operations,
     projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
@@ -626,6 +627,7 @@ export async function cliOperatorDeps(
     // needs no waker for it. Loaded only when a signal lands, like `continueRun`.
     continueSignaledWait: async (ref: string, runId: string) =>
       (await import('./workflow-continuations')).continueSignaledWait(host, ref, runId),
+    hostWaking,
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
     runCleanup: { store: host.deps.store },

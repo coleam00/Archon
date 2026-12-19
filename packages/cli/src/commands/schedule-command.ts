@@ -3,7 +3,7 @@
  * words, the output envelope and exit codes, and the text for a job the scheduler cannot run.
  * The trigger timers and the wake job keep envelopes of their own.
  */
-import type { NativeScheduleStatus } from '../triggers/native-schedule';
+import type { NativeScheduleStatus, ScheduledExecutable } from '../triggers/native-schedule';
 import { writeStdout } from '../utils/stdout';
 import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
 
@@ -68,7 +68,7 @@ export async function runScheduleCommand(
  */
 export function describeScheduleHealth(
   noun: string,
-  status: NativeScheduleStatus,
+  status: ScheduledExecutable & Pick<NativeScheduleStatus, 'path' | 'registered'>,
   repair: string
 ): string | undefined {
   if (status.executableMissing)

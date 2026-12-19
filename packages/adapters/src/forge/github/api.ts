@@ -133,23 +133,48 @@ export async function githubRequest(
   }
 }
 
+// REST `permissions` describe the role of the token's user on the repository; absent for some
+// tokens, in which case the write answers for the permission.
 const repositorySchema = z.object({
   html_url: z.url(),
-  // Absent for some tokens; the write then answers for the permission.
   permissions: z.object({ push: z.boolean() }).optional(),
 });
 
+const viewerPermissionSchema = z.object({
+  repository: z.object({ viewerPermission: z.string().nullable() }).nullable(),
+});
+
 /**
- * The repository as the token sees it. `permissions.push` is false when GitHub says the token
+ * The repository as the token sees it. `pushes` is false only when GitHub says the token's user
  * cannot push, which matters before a write GitHub would otherwise accept and quietly cut down.
+ * It is undefined when GitHub gives no user role for the token and the write answers instead.
+ *
+ * A GitHub App installation token has no user: REST reports every `permissions` flag false for
+ * it, and GraphQL `viewerPermission` is documented null when authenticated as a GitHub App. The
+ * App's own granted permissions then decide the write, so a REST `push: false` is confirmed
+ * against `viewerPermission` before it refuses.
  */
 export async function readRepository(
   fetchImpl: Fetch,
   token: string,
   repo: RepoRef
-): Promise<z.infer<typeof repositorySchema>> {
+): Promise<{ html_url: string; pushes: boolean | undefined }> {
   const { root, path } = location(repo);
-  return repositorySchema.parse(await githubRequest(fetchImpl, token, `${root}/repos/${path}`));
+  const { html_url, permissions } = repositorySchema.parse(
+    await githubRequest(fetchImpl, token, `${root}/repos/${path}`)
+  );
+  if (permissions?.push !== false) return { html_url, pushes: permissions?.push };
+  const { owner, repo: name } = githubRepository(repo);
+  const viewer = viewerPermissionSchema.parse(
+    await githubGraphql(
+      fetchImpl,
+      token,
+      repo,
+      'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){viewerPermission}}',
+      { owner, name }
+    )
+  ).repository;
+  return { html_url, pushes: viewer?.viewerPermission === null ? undefined : false };
 }
 
 export async function githubPages<T>(

@@ -1,7 +1,8 @@
 /**
- * The SQLite file work of backup and restore: the consistent copy every backup takes
+ * The SQLite file work of the backup family: the consistent copy every backup takes
  * (`archon home backup` and the pre-upgrade backup of `archon update`, which goes through the
- * same operation), and the check a restore makes that no connection has the store open.
+ * same operation), the rewrite a compact makes, and the check a restore or a compact makes that
+ * no connection has the store open.
  */
 import { existsSync } from 'node:fs';
 import { isSqliteBusy } from '../db/adapters/sqlite-busy';
@@ -28,6 +29,30 @@ export async function backupSqlite(path: string, dest: string): Promise<string> 
       .join('; ');
   } finally {
     copy.close();
+  }
+}
+
+/**
+ * Rewrite the database at `path` in place to drop its free pages, then check it. Returns
+ * `PRAGMA quick_check`'s verdict: `ok`, or what it found. The caller makes sure no other
+ * connection has it open. SQLite makes the VACUUM atomic: one that fails rolls back and leaves
+ * the store as it was. The rewritten pages go through the WAL, and the main file shrinks only at
+ * a checkpoint, which the TRUNCATE checkpoint makes now and which also empties the WAL: Apple's
+ * SQLite keeps the WAL file on close.
+ */
+export async function compactSqlite(path: string): Promise<string> {
+  const { Database } = await import('bun:sqlite');
+  const db = new Database(path, { readwrite: true, create: false });
+  try {
+    db.run('VACUUM');
+    db.run('PRAGMA wal_checkpoint(TRUNCATE)');
+    return db
+      .query('PRAGMA quick_check')
+      .values()
+      .map(row => String(row[0]))
+      .join('; ');
+  } finally {
+    db.close();
   }
 }
 

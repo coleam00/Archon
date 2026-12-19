@@ -93,7 +93,9 @@ describe('the OAuth consent page', () => {
     await visit();
     const text = container.textContent ?? '';
     expect(text).toContain('See runs, attention and state on this install as you.');
-    expect(text).toContain('Act on this install as you: answer, approve, start and cancel.');
+    expect(text).toContain(
+      'See runs, attention and state on this install, and act on it as you: answer, approve, start and cancel.'
+    );
     expect(text).toContain('Stay signed in until you revoke it.');
   });
 

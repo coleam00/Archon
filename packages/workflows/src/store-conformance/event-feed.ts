@@ -140,6 +140,7 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
       await harness.backdate(run.id, {
         started_at: new Date('2000-01-01'),
         last_activity_at: new Date('2000-01-01'),
+        completed_at: new Date('2000-01-01'),
       });
       await store.deleteOldWorkflowRuns(1);
       expect(await store.getWorkflowRun(run.id)).toBeNull();
@@ -166,6 +167,7 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
       await harness.backdate(run.id, {
         started_at: new Date('2000-01-01'),
         last_activity_at: new Date('2000-01-01'),
+        completed_at: new Date('2000-01-01'),
       });
       await store.deleteOldWorkflowRuns(1);
       expect(await store.getWorkflowRun(run.id)).toBeNull();

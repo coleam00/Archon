@@ -23,14 +23,14 @@ async function waitUntil(check: () => boolean): Promise<void> {
   }
 }
 
+/** Gone when `ps` lists no such PID or a zombie, the keeper's own rule for group members. */
 function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
-    return false;
-  }
+  const ps = Bun.spawnSync(['/bin/ps', '-o', 'stat=', '-p', String(pid)]);
+  const stat = ps.stdout.toString().trim();
+  // `ps -p` exits 1 with no output for a missing PID; any other failure must not read as gone.
+  if (!ps.success && (ps.exitCode !== 1 || stat !== ''))
+    throw new Error(`ps failed for PID ${pid}: ${ps.stderr.toString()}`);
+  return stat !== '' && !stat.startsWith('Z');
 }
 
 function killFixture(pid: number): void {
@@ -66,17 +66,19 @@ posixOnly(
   async () => {
     const dir = fixtureDir();
     const ready = join(dir, 'ready');
-    // The grandchild outlives the deadline unless the timeout ends it; the PID checks below
-    // prove that it did, so no wait for a leaked write is needed.
-    const grandchild = `require('fs').writeFileSync(${JSON.stringify(ready)}, String(process.pid)); setTimeout(() => {}, 30000)`;
+    // The grandchild ignores SIGTERM, so it outlives the deadline unless the timeout's
+    // SIGKILL pass ends it; the PID checks below prove that it did.
+    const grandchild = `process.on('SIGTERM', () => {}); require('fs').writeFileSync(${JSON.stringify(ready)}, String(process.pid)); setTimeout(() => {}, 30000)`;
     const child = `const c = Bun.spawn([process.execPath, '-e', ${JSON.stringify(grandchild)}], {stdio: ['ignore', 'inherit', 'inherit']}); require('fs').writeFileSync(${JSON.stringify(join(dir, 'child'))}, String(process.pid)); await c.exited;`;
     const wrapper = `const c = Bun.spawn([process.execPath, '-e', ${JSON.stringify(child)}], {stdio: ['ignore', 'inherit', 'inherit']}); require('fs').writeFileSync(${JSON.stringify(join(dir, 'root'))}, String(process.pid)); await c.exited;`;
     const trees = recordNodeProcessTrees({ mode: 'detached-posix' });
     try {
-      const error = await failure(body(process.execPath, ['-e', wrapper], 1200));
+      const error = await failure(body(process.execPath, ['-e', wrapper], 3000));
       expect(error).toMatchObject({ timedOut: true, code: null, signal: 'SIGTERM' });
       expect(isSubprocessTimeout(error)).toBe(true);
       expect(existsSync(ready)).toBe(true);
+      // When a detached POSIX timeout rejects, every member of the node's process group has
+      // exited (a zombie awaiting its reaper counts as exited), so no wait is needed here.
       for (const file of ['root', 'child', 'ready'])
         expect(alive(Number(readFileSync(join(dir, file), 'utf8')))).toBe(false);
     } finally {

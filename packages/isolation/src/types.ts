@@ -312,10 +312,6 @@ export interface WorktreeDestroyOptions extends DestroyOptions {
   removeUntouchedCopies?: boolean;
   /** Expected repository; required for present-checkout removal and absent-path branch cleanup. */
   canonicalRepoPath?: RepoPath;
-  /** Delete the remote branch (best-effort, e.g., after PR merge) */
-  deleteRemoteBranch?: boolean;
-  /** Git remote name for remote branch deletion (default: 'origin') */
-  remote?: string;
 }
 
 /**
@@ -326,8 +322,6 @@ export interface DestroyResult {
   worktreeRemoved: boolean;
   /** null = no branch specified */
   branchDeleted: boolean | null;
-  /** null = not requested */
-  remoteBranchDeleted: boolean | null;
   directoryClean: boolean;
   warnings: string[];
 }

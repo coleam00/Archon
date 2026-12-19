@@ -396,7 +396,7 @@ export const attentionQueueCountsResponseSchema = z
 
 /**
  * GET /api/items query. `project` names the project as the attention queue's `project`
- * does: a codebase id, a codebase name, or a project key. `key` is a query parameter
+ * does: a project id, a project name or a project key. `key` is a query parameter
  * rather than a path segment because an item key is free text and may hold `/`.
  */
 export const itemReadQuerySchema = z.object({

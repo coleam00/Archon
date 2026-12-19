@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { resolveBashPath } from '@archon/git';
 import { type WorktreeDisposition } from '../schemas/terminal-record';
 import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdir, readFile } from 'fs/promises';
@@ -98,7 +99,7 @@ describe('executeDagWorkflow -- final status derivation', () => {
     // sentence the executor owns and the node it names.
     expect(deliveredMessages(platform)).toEqual([
       "❌ DAG workflow 'status-test' completed with failures: 'fail' (exec_failed): Bash node 'fail' failed " +
-        '[exit 1]: no diagnostic output',
+        `[exit 1] running '${resolveBashPath()}': no diagnostic output`,
     ]);
   });
 

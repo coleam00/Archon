@@ -8,7 +8,7 @@ import { parseSlashCommand } from '../utils/command-args';
 import type { RunActor } from '../operations/run-authorization';
 import type { WorkflowOperations } from '../operations/workflow-operations';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { Conversation, CommandResult, IPlatformAdapter } from '../types';
+import type { Conversation, CommandReply, CommandResult, IPlatformAdapter } from '../types';
 import {
   handleDetachProject,
   handleRemoveProject,
@@ -58,7 +58,7 @@ export type ChatCommandRoute = { readonly name: string } & (
     }
   | {
       readonly phase: 'before-conversation';
-      readonly handler: (input: PreConversationCommandInput) => Promise<CommandResult>;
+      readonly handler: (input: PreConversationCommandInput) => Promise<CommandReply>;
     }
 );
 
@@ -66,7 +66,7 @@ export type ChatCommandRoute = { readonly name: string } & (
 export type ChatCommand = ChatCommandHelp & ChatCommandRoute;
 
 /** A project command's reply; these report success and refusal alike as text. */
-async function projectReply(reply: Promise<string>): Promise<CommandResult> {
+async function projectReply(reply: Promise<string>): Promise<CommandReply> {
   return { success: true, message: await reply };
 }
 

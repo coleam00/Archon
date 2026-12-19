@@ -362,7 +362,7 @@ describe('chat turn credential delivery', () => {
         operatorDeps: unusedOperatorDeps,
         actor: operator,
       })
-    ).resolves.toBeUndefined();
+    ).resolves.toBe('failed');
     expect(mockSendQuery).not.toHaveBeenCalled();
   });
 

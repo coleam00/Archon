@@ -18,7 +18,7 @@ import type { WorkflowModelRef } from '../packages/workflows/src/schemas';
 registerBuiltinProviders();
 
 function bundledStrictSchemaViolations(content: string, name: string): string[] {
-  const parsed = parseWorkflow(content, `${name}.yaml`, providerRegistry);
+  const parsed = parseWorkflow(content, `${name}.yaml`);
   if (parsed.workflow === null) throw new Error(parsed.error.error);
   return collectStrictSchemaViolations(
     providerRegistry,
@@ -161,7 +161,7 @@ describe('sdlc pack tier coverage', () => {
       const source = BUNDLED_WORKFLOWS[name];
       if (source === undefined) continue;
 
-      const parsed = parseWorkflow(source, name, providerRegistry);
+      const parsed = parseWorkflow(source, name);
       expect(parsed.error).toBeNull();
       const workflow = parsed.workflow;
       if (workflow === null) continue;

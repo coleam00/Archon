@@ -337,8 +337,8 @@ export function describeIssues(error: z.ZodError): string {
 /**
  * The release asset a plugin executable is published as for one Bun compile
  * target (`bun-<os>-<arch>`), e.g. `archon-forge-github-windows-x64.exe`.
- * release.yml names the asset with this and the installer requests it, so the
- * two cannot drift.
+ * scripts/build-binaries.sh names the asset with this and the installer requests
+ * it, so the two cannot drift.
  */
 export function pluginReleaseAsset(executable: string, bunTarget: string): string {
   return releaseAsset(executable, bunTarget);

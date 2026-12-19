@@ -236,7 +236,8 @@ export async function workflowAttentionCommand(
   try {
     rejectConflictingAttentionOptions(runId, opts);
     if (opts.watch) return await workflowAttentionWatch(host, cwd, opts);
-    const source = operatorAttentionQueue(host.deps.store, host.records.isolation);
+    // A CLI process wakes no runs, and cannot know whether a server runs `--no-wake`.
+    const source = operatorAttentionQueue(host.deps.store, host.records.isolation, 'wakes_none');
     if (runId !== undefined) return await attentionRunCommand(host, cwd, source, runId, opts.json);
 
     const { labels, order, countBy } = parseAttentionQueueRequest(opts);

@@ -3,13 +3,13 @@
  * `archon workflow types`: which nodes a target's generated file holds, and what
  * check mode reports. The converter's own cases live in output-types/schema-to-ts.test.ts.
  */
-import { providerRegistry } from '@archon/providers';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { generateOutputTypes, type OutputTypesOptions } from './output-types';
+import { shellWord } from './shell-word';
 
 const trackTempRoot = trackTempRoots();
 const originalArchonHome = process.env.ARCHON_HOME;
@@ -81,7 +81,7 @@ const packFile = (pack: string): string =>
   join(cwd, '.archon', 'workflows', pack, '.shared', 'outputs.generated.ts');
 
 const generate = (options: Partial<OutputTypesOptions> & { target: string }) =>
-  generateOutputTypes({ cwd, check: false, providers: providerRegistry, ...options });
+  generateOutputTypes({ cwd, check: false, ...options });
 
 describe('generateOutputTypes', () => {
   test('a pack writes one file: each node under the workflow that declares it', async () => {
@@ -224,7 +224,7 @@ export const OUTPUT_ENUMS = {
     const bare = await generate({ target: 'probe.yaml', targetCwd: local, out: 'probe.gen.ts' });
     expect(bare).toMatchObject({ path: join(local, 'probe.gen.ts'), workflows: 1, nodes: 1 });
     expect(await readFile(bare.path, 'utf-8')).toContain(
-      "`archon workflow types 'probe dir/probe.yaml' --out 'probe dir/probe.gen.ts'`"
+      `\`archon workflow types ${shellWord('probe dir/probe.yaml')} --out ${shellWord('probe dir/probe.gen.ts')}\``
     );
 
     const external = await generate({ target: join(outside, 'external.yaml'), out: 'ext.gen.ts' });

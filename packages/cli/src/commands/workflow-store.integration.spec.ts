@@ -200,6 +200,12 @@ nodes:
       ok: true,
       answered: 'run',
       runId: paused.id,
+      // A CLI process wakes no runs, so the answer names who does.
+      continuation: {
+        kind: 'not_scheduled',
+        wakeWith: expect.arrayContaining(['archon workflow wake schedule install']),
+        resumeCommand: `archon workflow resume --run ${paused.id}`,
+      },
     });
     output.length = 0;
     expect((await store.getWorkflowRun(paused.id))?.metadata.wait).toMatchObject({

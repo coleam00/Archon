@@ -32,7 +32,7 @@ import type { RefusalKind } from './operation';
 export const runTargetByRunSchema = z.strictObject({ run: z.string().min(1) });
 
 /**
- * One item, named by its project (codebase id, codebase name or project key) and its key: the
+ * One item, named by its project (project id, project name or project key) and its key: the
  * target every item operation takes, with its flags in `ITEM_TARGET` (`./operator-declarations/item-target`).
  * The project resolves with `resolveTargetProject`, which refuses a project no codebase is
  * registered as. Whether a key that names no item is refused (`unknownItemRefusal`) or written
@@ -193,7 +193,7 @@ export function targetRun(run: WorkflowRun): TargetRun {
 }
 
 /**
- * The project a target names by codebase id, codebase name or project key: always a
+ * The project a target names by project id, project name or project key: always a
  * registered one ({@link projectRefOf}). Admission registers a project before it writes an
  * item, so an item is only ever in a registered project, and a hold keeps starts in one; a key
  * with no codebase is a mistake, and acting on it would read as "no item", list attention as

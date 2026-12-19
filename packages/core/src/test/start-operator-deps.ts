@@ -50,6 +50,7 @@ function inspectionOf(
     sourceActor: receipt.sourceActor,
     itemKey: null,
     retries: null,
+    firedSource: null,
     outcome: written.outcome,
     reason: null,
     bindings: written.bindings.map(intent => ({
@@ -64,6 +65,7 @@ function inspectionOf(
       intent,
       requestStatus: null,
       disposition,
+      retriedBy: null,
       ...(answer.status === 'refused' ? { refusal: answer.refusal } : {}),
     })),
   };

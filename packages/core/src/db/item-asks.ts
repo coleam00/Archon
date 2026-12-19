@@ -19,7 +19,6 @@ import {
   type StoredItemAsk,
 } from '@archon/workflows/schemas/item-ask';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
-import type { ItemRulingRead } from '@archon/workflows/schemas/item-ruling';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import {
@@ -31,7 +30,9 @@ import type { TransactionQuery } from './resource-slots';
 import { toIsoTimestamp } from './timestamps';
 import { insertStartReceipt } from './start-receipt-writes';
 import { changeHandOffIncomplete, recordRefusedHandoffStops } from './item-stops';
-import { insertWorkflowEvent } from './workflow-events';
+import { insertWorkflowEvent, readEventRowsIn } from './workflow-events';
+import { descendantRunIds } from './items';
+import { ITEM_ANSWER_EVENT_TYPES, type ItemAnswerRows } from '@archon/workflows/item-answers';
 import { readItemRulingsIn } from './item-rulings';
 import { getLog } from './workflow-run-shared';
 import { claimBlockingIn } from './attention-claims';
@@ -241,7 +242,9 @@ async function recordSettlement(
   const { receipts, unread, read } = startsOnSettle(
     settledSet.rows.map(readAskOrThrow),
     await readRunMetadataIn(query, runId),
-    itemId === undefined ? { asks: [], rulings: [] } : await readItemAnswerRowsIn(query, itemId)
+    itemId === undefined
+      ? { events: [], asks: [], rulings: [] }
+      : await readItemAnswerRowsIn(query, itemId)
   );
   for (const receipt of receipts) await insertStartReceipt(query, receipt);
   await recordRefusedHandoffStops(query, receipts);
@@ -275,18 +278,11 @@ export async function readRunMetadataIn(
 }
 
 /**
- * The item's rows a binding's `{item: 'answers'}` is built from (`itemAnswers` in core's
- * workflows): every ask in the order they were left, and every ruling in recording order.
- */
-export interface ItemAnswerRows {
-  asks: readonly AttentionRead<StoredItemAsk>[];
-  rulings: readonly ItemRulingRead[];
-}
-
-/**
- * Inside a transaction: the item's asks and rulings, so an answer closed in this
- * transaction is in it. Degrading, not throwing: an old unreadable row fails only a
- * binding that reads the item's answers.
+ * Inside a transaction: the rows the item's answers are built from (`itemAnswerTimeline`),
+ * so an answer closed in this transaction is in them. The events are read from the item's
+ * run tree as the item read reads it: every run on the item, observers included, and every
+ * run below those. Degrading, not throwing: an old unreadable row fails only a binding that
+ * reads the item's answers.
  */
 export async function readItemAnswerRowsIn(
   query: TransactionQuery,
@@ -297,7 +293,16 @@ export async function readItemAnswerRowsIn(
      ORDER BY created_at, run_id, position`,
     [itemId]
   );
-  return { asks: readAsks(found.rows), rulings: await readItemRulingsIn(query, itemId) };
+  const own = await query<{ id: string }>(
+    'SELECT id FROM remote_agent_workflow_runs WHERE item_id = $1',
+    [itemId]
+  );
+  const tree = [...own.rows.map(run => run.id), ...(await descendantRunIds(query, itemId))];
+  return {
+    events: await readEventRowsIn(query, tree, ITEM_ANSWER_EVENT_TYPES),
+    asks: readAsks(found.rows),
+    rulings: await readItemRulingsIn(query, itemId),
+  };
 }
 
 type CloseWrite = { as: 'answered'; answer: AttentionAnswer } | { as: 'withdrawn' };
@@ -332,7 +337,7 @@ async function keptOut(
 /**
  * Builds the starts a settled set causes, inside the settling transaction: the set's rows
  * after this close, the metadata of the run that left them, null when it was deleted, and
- * the asks and rulings on the set's item after this close (`readItemAnswerRowsIn`). See
+ * the rows of the set's item's answers after this close (`readItemAnswerRowsIn`). See
  * `createAsksSettledStarts` in core's workflows.
  */
 export type StartsOnSettle = (

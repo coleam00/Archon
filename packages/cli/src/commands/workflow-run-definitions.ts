@@ -39,11 +39,7 @@ export async function pinnedInPlace(
   cwd: string,
   workflowName: string
 ): Promise<boolean> {
-  const { workflows } = await discoverWorkflowsWithConfig(
-    cwd,
-    host.deps.loadConfig,
-    host.deps.providers
-  );
+  const { workflows } = await discoverWorkflowsWithConfig(cwd, host.deps.loadConfig);
   const found = resolveWorkflowName(
     workflowName,
     workflows.map(entry => entry.workflow)

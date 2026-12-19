@@ -96,7 +96,7 @@ mock.module('./chat-host/runtime', () => ({
 }));
 
 mock.module('@archon/paths/strip-cwd-env-boot', () => ({
-  cwdEnvStrip: { cwd: '', files: [], keys: [] },
+  cwdEnvStrip: { cwd: '', files: [], keys: [], installKeys: [] },
 }));
 // Only the loads are stubbed, so the boot reads no env file (the checkout's root `.env` holds
 // a developer's real credentials); the rest reads paths and files and stays real.
@@ -162,7 +162,7 @@ const telemetryEvents: { event: 'started' | 'active'; props: { multiUser?: boole
 
 mock.module('@archon/paths', () => ({
   BUNDLED_IS_BINARY: false,
-  getArchonEnvPath: (): string => '/tmp/.archon/.env',
+  getArchonEnvPath: (): string => join(pluginsDir, '.env'),
   getPluginsPath: (): string => pluginsDir,
   getArchonConfigPath: (): string => join(pluginsDir, 'config.yaml'),
   getArchonWorkspacesPath: (): string => join(pluginsDir, 'workspaces'),
@@ -427,6 +427,7 @@ mock.module('./auth', () => ({
   isArchonOwnedAuthPath: (): boolean => false,
   getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
   verifyMcpAccessToken: async () => null,
+  webPersonOf: async () => null,
 }));
 // The git credential source reads one run and its codebase through the workflow store.
 const credentialRun = {

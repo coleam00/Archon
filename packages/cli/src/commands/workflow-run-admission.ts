@@ -136,13 +136,9 @@ async function discoverRunWorkflows(
     ? { workflows: continuation.workflows, errors: continuation.errors }
     : options.continuationRun
       ? // A run that predates source capture continues from live source, as admitted.
-        await discoverWorkflowsWithConfig(
-          discoveryCwd,
-          host.deps.loadConfig,
-          host.deps.providers,
-          undefined,
-          { admittedRun: true }
-        )
+        await discoverWorkflowsWithConfig(discoveryCwd, host.deps.loadConfig, undefined, {
+          admittedRun: true,
+        })
       : await loadWorkflows(discoveryCwd);
   const sourceCounts = countWorkflowSources(workflowEntries);
 

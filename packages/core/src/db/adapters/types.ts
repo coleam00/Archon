@@ -118,6 +118,14 @@ export interface SqlDialect {
   now(): string;
 
   /**
+   * A time as this dialect stores it when a writer stamps it in code, to the millisecond.
+   * SQLite: UTC `YYYY-MM-DD HH:MM:SS.SSS`, which sorts as text correctly against rows its
+   * `datetime('now')` default wrote (ISO `T...Z` would sort after every one of the same day).
+   * PostgreSQL: ISO 8601.
+   */
+  timestamp(at: Date): string;
+
+  /**
    * Column that orders rows of one table whose timestamps tie. SQLite records timestamps to the
    * second, so rows written in one second tie and `rowid` (insertion order) breaks the tie truly;
    * PostgreSQL records microseconds and `id` only settles an exact tie. Every read and write that
