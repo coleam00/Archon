@@ -1,0 +1,95 @@
+# A Windows schedule tick, run hop by hop through the compiled binary (#6735).
+#
+# `archon trigger schedule install` makes a Task Scheduler task whose tick passes through
+# conhost --headless, the schedule launcher's hidden desktop and a `.cmd` wrapper before
+# `trigger fire` runs. No unit test starts that chain. scripts/windows-schedule-tick.ts
+# installs a one-node bash workflow on a timer, starts the same binding one hop further from
+# the terminal each time, and fails unless the scheduled tick's run succeeds. Its summary
+# names the first hop that broke.
+#
+# It runs on dispatch and on pull requests that touch the tick's path. A pull request's
+# Windows suite waits for the push, so this job is the only place a change to the tick is
+# run on Windows before it lands.
+name: Windows schedule tick
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - .github/workflows/windows-schedule-tick.yml
+      - scripts/windows-schedule-tick.ts
+      - packages/cli/src/triggers/native-schedule.ts
+      - packages/cli/src/triggers/native-schedule-task-scheduler.ts
+      - packages/cli/src/triggers/windows-hidden-desktop.ts
+      - packages/cli/src/triggers/windows-hidden-desktop.test.ts
+      - packages/cli/src/triggers/schedule-launch-flag.ts
+
+env:
+  BUN_VERSION: '1.4.5'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tick:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # On D: beside the checkout; see the install step in test.yml's `test-windows`.
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-install-cache
+
+      # The launcher's own Windows test; a pull request's Windows suite waits for the push.
+      # The tick still runs when it fails, so one run shows both.
+      - name: Test the schedule launcher
+        working-directory: packages/cli
+        run: bun run test src/triggers/windows-hidden-desktop.test.ts
+
+      # The release build, so the tick runs what a user installs: a compiled archon.exe
+      # whose schedule runs the executable itself. A CI build needs the web tarball.
+      - name: Build web UI
+        if: ${{ !cancelled() }}
+        run: bun run build:web
+
+      - name: Build archon.exe
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          TARGET: bun-windows-x64
+          OUTFILE: dist/archon-windows-x64.exe
+        run: |
+          mkdir -p "$RUNNER_TEMP/tick-web/web"
+          cp -R packages/web/dist/. "$RUNNER_TEMP/tick-web/web/"
+          tar czf archon-web.tar.gz -C "$RUNNER_TEMP/tick-web" web
+          mkdir -p dist
+          bash scripts/build-binaries.sh
+
+      # From pwsh with the runner's own PATH, as a user's terminal would run install.
+      - name: Run a schedule tick hop by hop
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          ARCHON_HOME: ${{ runner.temp }}\archon-home
+        run: bun scripts/windows-schedule-tick.ts "$PWD\dist\archon-windows-x64.exe" "${{ runner.temp }}\tick"
+
+      - name: Upload the tick evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-schedule-tick
+          path: |
+            ${{ runner.temp }}\tick\*.json
+            ${{ runner.temp }}\tick\*.md
+            ${{ runner.temp }}\archon-home\schedules\
+          if-no-files-found: warn
