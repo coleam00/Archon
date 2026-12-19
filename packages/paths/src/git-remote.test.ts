@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   maskRemoteCredentials,
   maskRemoteCredentialsInText,
+  mayHoldRemoteCredential,
   parseGitRemote,
   type GitRemote,
   type RemoteLocation,
@@ -210,5 +211,23 @@ describe('maskRemoteCredentialsInText', () => {
     const text =
       "git@github.com: Permission denied\nfatal: path 'a@b' not found\nsee https://docs.example/git#https-urls";
     expect(maskRemoteCredentialsInText(text)).toBe(text);
+  });
+
+  test('the cheap pre-check covers every character that can trigger a mask', () => {
+    for (const text of [
+      'https://user@git.example/a',
+      'https://git.example/a?token=secret',
+      'git.example:a/b#secret',
+    ]) {
+      expect(maskRemoteCredentialsInText(text)).not.toBe(text);
+      expect(mayHoldRemoteCredential(text)).toBe(true);
+    }
+  });
+
+  test('the cheap pre-check rejects text with no trigger character', () => {
+    for (const text of ['https://git.example/a', 'nothing to mask here']) {
+      expect(maskRemoteCredentialsInText(text)).toBe(text);
+      expect(mayHoldRemoteCredential(text)).toBe(false);
+    }
   });
 });
