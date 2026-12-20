@@ -432,6 +432,15 @@ type StopPatch = Partial<Omit<ItemStopped, 'refused' | 'handOffIncomplete'>> & {
 };
 
 /**
+ * Whether a stored list part holds a value this binary cannot read as a list: a newer
+ * binary's shape, which a writer keeps as stored rather than replacing it with its own list.
+ * An absent part is not one of these; a writer initializes that.
+ */
+function isUnreadList(value: unknown): boolean {
+  return value !== undefined && !Array.isArray(value);
+}
+
+/**
  * The write behind `recordRefusedStartStop`, on a run already known to have caused the
  * start: `runId`'s end, failure, settled asks or restart, or the run whose met wait a wake
  * binding was refused for. Nothing is written when that run's stop shows no refusal
@@ -443,6 +452,10 @@ export async function recordRunRefusedStart(
   refusal: { limit: StoppedLimit } | { refused: StoppedRefusal }
 ): Promise<void> {
   await changeRefusalStop(query, runId, (stored = { summary: null }) => {
+    // A `refused` this binary cannot read as a list is a newer binary's value: this refusal is
+    // not recorded on it rather than replacing that value with this binary's list. The refused
+    // start keeps its receipt row, which `listStoredRefusedStarts` lists on its own.
+    if (!('limit' in refusal) && isUnreadList(stored.refused)) return undefined;
     // Patch the stored object rather than rebuilding from `readItemStopped`: a part this
     // binary cannot read is written back as stored, while the part this write changes comes
     // from the typed value it was given.
@@ -494,7 +507,8 @@ async function dropRefusals(
   await changeRefusalStop(query, runId, stored => {
     // A run that recorded no stop shows no refusal; writing one would make it stop its item.
     if (stored === undefined) return undefined;
-    const refused = Array.isArray(stored.refused) ? stored.refused : [];
+    const list = Array.isArray(stored.refused) ? stored.refused : undefined;
+    const refused = list ?? [];
     const kept = refused.filter(entry => {
       // Read as the reader reads it (`readItemStopped`), so a refusal it shows can be retired;
       // an entry it cannot read stays, and one it reads goes whole, unread parts and all.
@@ -505,13 +519,18 @@ async function dropRefusals(
     const limit = stoppedLimitSchema.safeParse(stored.limit);
     const dropsLimit = limit.success && drops(limit.data);
     if (kept.length === refused.length && !dropsLimit) return undefined;
-    const { refused: _dropped, ...rest } = stored;
-    const patch: StopPatch = kept.length > 0 ? { refused: kept } : {};
-    if (dropsLimit) {
-      const { limit: _droppedLimit, ...withoutLimit } = rest;
-      return { ...withoutLimit, ...patch };
+    // Only a list this binary reads is rebuilt: a `refused` it cannot read as a list is a newer
+    // binary's value, which stays as stored while the matching limit is retired.
+    let next = stored;
+    if (list !== undefined) {
+      const { refused: _dropped, ...withoutRefused } = stored;
+      next = kept.length > 0 ? { ...withoutRefused, refused: kept } : withoutRefused;
     }
-    return { ...rest, ...patch };
+    if (dropsLimit) {
+      const { limit: _droppedLimit, ...withoutLimit } = next;
+      next = withoutLimit;
+    }
+    return next;
   });
 }
 
@@ -541,13 +560,15 @@ export async function changeHandOffIncomplete(
     if (stored === undefined) {
       return unread.length > 0 ? { summary: null, handOffIncomplete: [...unread] } : undefined;
     }
+    // A `handOffIncomplete` this binary cannot read as a list is a newer binary's value: a
+    // report that joins or a file handed on does not replace it with this binary's list.
+    if (isUnreadList(stored.handOffIncomplete)) return undefined;
     const existing = Array.isArray(stored.handOffIncomplete) ? stored.handOffIncomplete : [];
     const kept = existing.filter(entry => {
       // An entry this binary cannot read is a newer binary's, and stays.
       const read = triggerFileReportSchema.safeParse(entry);
       return !read.success || (!handedOn.has(read.data.file) && !joining.has(read.data.file));
     });
-    if (kept.length === existing.length && unread.length === 0) return undefined;
     const listed = [...kept, ...unread];
     const { handOffIncomplete: _dropped, ...rest } = stored;
     const patch: StopPatch = listed.length > 0 ? { handOffIncomplete: listed } : {};
@@ -570,10 +591,29 @@ async function writeRunStop(
 ): Promise<void> {
   if (locked === undefined) return;
   const changed = change(locked.raw);
-  if (changed === undefined) return;
+  // A writer that rebuilds what the stop already holds changes nothing, so it writes nothing.
+  if (changed === undefined || sameStoredValue(changed, locked.raw)) return;
   await query(
     `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
     [runId, JSON.stringify({ [ITEM_STOPPED_METADATA_KEY]: changed })]
+  );
+}
+
+/**
+ * Whether two stored values are the same value: entry order counts and key order does not, so
+ * a writer that rebuilds a part in another order still writes nothing when nothing changed.
+ */
+function sameStoredValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((entry, index) => sameStoredValue(entry, b[index]));
+  }
+  if (!isRecord(a) || !isRecord(b)) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every(key => key in b && sameStoredValue(a[key], b[key]))
   );
 }
 

@@ -9,6 +9,17 @@ import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start
 import type { Harness } from './item-asks.conformance';
 import { createOnItem } from './item-stops.conformance';
 import { changeHandOffIncomplete, dropRetriedRefusal, recordRunRefusedStart } from './item-stops';
+import type { TransactionQuery } from './resource-slots';
+
+/** The store's query as the stop writers take it, counting the writes that rewrite a stop. */
+function countingQuery(harness: Harness): { query: TransactionQuery; writes: () => number } {
+  let writes = 0;
+  const query: TransactionQuery = async <T>(sql: string, params?: unknown[]) => {
+    if (sql.startsWith('UPDATE remote_agent_workflow_runs SET metadata')) writes += 1;
+    return harness.db.query<T>(sql, params);
+  };
+  return { query, writes: () => writes };
+}
 
 export function describeSqlItemStopPreservationConformance(
   makeHarness: () => Promise<Harness>
@@ -240,6 +251,150 @@ export function describeSqlItemStopPreservationConformance(
       await dropRetriedRefusal(query, { receiptId, bindingId: 'b-1' });
       expect(await rawStop()).toEqual({ summary: null });
       expect(await stopped()).toEqual({ summary: null });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a refusal recorded on a stop keeps a refused list a newer binary wrote in another shape', async () => {
+    const harness = await makeHarness();
+    try {
+      const runId = await createOnItem(harness, 'plan');
+      await harness.store.claimPendingWorkflowRun(runId);
+      // Written raw, as a newer binary would: this binary reads no list of refusals here.
+      const stored = { summary: 'Planned.', refused: { newerShape: true } };
+      await harness.store.completeWorkflowRun(
+        runId,
+        { duration_ms: 1 },
+        { item_stopped: stored },
+        { outcome: { kind: 'enum', value: 'planned' } }
+      );
+      const { query, writes } = countingQuery(harness);
+      const rawStop = async () =>
+        (await harness.store.getWorkflowRun(runId))?.metadata[ITEM_STOPPED_METADATA_KEY];
+
+      await recordRunRefusedStart(query, runId, {
+        refused: {
+          receiptId: crypto.randomUUID(),
+          bindingId: 'b-1',
+          workflow: 'review',
+          reason: 'item_missing',
+          refusedAt: '2026-12-01T10:00:00.000Z',
+          retryable: false,
+        },
+      });
+
+      // The unread value stays, so nothing changed and nothing is written.
+      expect(await rawStop()).toEqual(stored);
+      expect(writes()).toBe(0);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a limit retirement keeps a refused list a newer binary wrote in another shape', async () => {
+    const harness = await makeHarness();
+    try {
+      const runId = await createOnItem(harness, 'plan');
+      await harness.store.claimPendingWorkflowRun(runId);
+      const receiptId = crypto.randomUUID();
+      const limit = {
+        name: 'check',
+        starts: 2,
+        granted: 1,
+        used: 1,
+        bindingId: 'b-1',
+        workflow: 'review',
+        receiptId,
+      };
+      await harness.store.completeWorkflowRun(
+        runId,
+        { duration_ms: 1 },
+        // Written raw, as a newer binary would: this binary reads no list of refusals here.
+        { item_stopped: { summary: null, limit, refused: { newerShape: true } } },
+        { outcome: { kind: 'enum', value: 'planned' } }
+      );
+      // The receipt names the run as its cause, so a retry retires what the same receipt recorded.
+      await harness.store.acceptStartReceipt({
+        receipt: {
+          id: receiptId,
+          sourceInstanceId: 'run-ended',
+          deliveryId: runId,
+          contentDigest: receiptId,
+          receivedAt: new Date().toISOString(),
+          occurredAt: null,
+          sourceActor: { source: RUN_ENDED_SOURCE_ACTOR, id: runId },
+          itemKey: 'pr-7',
+        },
+        outcome: 'unmatched',
+        bindings: [],
+      });
+      const { query, writes } = countingQuery(harness);
+      const rawStop = async () =>
+        (await harness.store.getWorkflowRun(runId))?.metadata[ITEM_STOPPED_METADATA_KEY];
+
+      await dropRetriedRefusal(query, { receiptId, bindingId: 'b-1' });
+
+      // The limit goes; the value this binary cannot read as a list stays as stored.
+      expect(await rawStop()).toEqual({ summary: null, refused: { newerShape: true } });
+      expect(writes()).toBe(1);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a report joining keeps a hand-off list a newer binary wrote in another shape', async () => {
+    const harness = await makeHarness();
+    try {
+      const runId = await createOnItem(harness, 'plan');
+      await harness.store.claimPendingWorkflowRun(runId);
+      // Written raw, as a newer binary would: this binary reads no list of reports here.
+      const stored = { summary: null, handOffIncomplete: { newerShape: true } };
+      await harness.store.completeWorkflowRun(
+        runId,
+        { duration_ms: 1 },
+        { item_stopped: stored },
+        { outcome: { kind: 'enum', value: 'planned' } }
+      );
+      const { query, writes } = countingQuery(harness);
+      const rawStop = async () =>
+        (await harness.store.getWorkflowRun(runId))?.metadata[ITEM_STOPPED_METADATA_KEY];
+
+      await changeHandOffIncomplete(query, runId, new Set(['/triggers/handed.json']), [
+        { file: '/triggers/fresh.json', reason: 'not readable', fix: 'fix it' },
+      ]);
+
+      // The unread value stays, so nothing changed and nothing is written.
+      expect(await rawStop()).toEqual(stored);
+      expect(writes()).toBe(0);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a hand-off report identical to the stored entry writes nothing', async () => {
+    const harness = await makeHarness();
+    try {
+      const runId = await createOnItem(harness, 'plan');
+      await harness.store.claimPendingWorkflowRun(runId);
+      const kept = { file: '/triggers/kept.json', reason: 'still unread', fix: 'fix it' };
+      const joining = { file: '/triggers/joining.json', reason: 'unread before', fix: 'fix it' };
+      const stored = { summary: 'Planned.', handOffIncomplete: [kept, joining] };
+      await harness.store.completeWorkflowRun(
+        runId,
+        { duration_ms: 1 },
+        { item_stopped: stored },
+        { outcome: { kind: 'enum', value: 'planned' } }
+      );
+      const { query, writes } = countingQuery(harness);
+      const rawStop = async () =>
+        (await harness.store.getWorkflowRun(runId))?.metadata[ITEM_STOPPED_METADATA_KEY];
+
+      await changeHandOffIncomplete(query, runId, new Set(), [{ ...joining }]);
+
+      // The report the stop already lists leaves it and joins it again: the stop is unchanged.
+      expect(await rawStop()).toEqual(stored);
+      expect(writes()).toBe(0);
     } finally {
       await harness.close();
     }
