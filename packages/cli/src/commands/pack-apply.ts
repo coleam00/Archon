@@ -16,7 +16,8 @@
  * unless `--force` takes it over. The exception is the pack's own file in a format before
  * `pack`: an event binding that equals the plugin binding the pack writes there, or a
  * trigger file that equals the pack's trigger document without its top-level `pack`, is
- * rewritten in the current format.
+ * rewritten in the current format, as long as the file still holds what the apply compared
+ * when it planned the rewrite.
  * Changes go through the same per-file primitives as `trigger add` (rename into place),
  * `trigger remove` (one unlink) and `trigger schedule`, adds and replaces first: a run that
  * ends meanwhile may see an old file beside a new one, never a moment with neither, and a
@@ -92,14 +93,24 @@ export interface ApplyPlan {
   /**
    * The pack's own files in a format before `pack` (an event binding, or a trigger document
    * without its top-level `pack`) whose content equals the pack's; written again in the
-   * current format.
+   * current format, each carrying what the plan compared.
    */
-  rewrite: DesiredTriggerFile[];
+  rewrite: RewriteFile[];
   unchanged: DesiredTriggerFile[];
   /** This pack's files for the repository that it no longer produces. */
   remove: RegisteredTriggerFile[];
   /** Why the apply cannot run; it writes nothing while any is present. */
   refused: string[];
+}
+
+/** A file the apply rewrites in the current format, with the content that authorised it. */
+export interface RewriteFile extends DesiredTriggerFile {
+  /**
+   * The destination's parsed JSON as the plan read it, which the rewrite was compared
+   * with. The write reads the destination again and refuses without `--force` when it no
+   * longer holds this: an edit made between the plan and the write was never compared.
+   */
+  compared: unknown;
 }
 
 /** Every `*.json` file in `directory`, with its `pack` provenance when it has a valid one. */
@@ -167,15 +178,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * The dotted paths at which two objects differ, ignoring key order as `comparable` does:
  * objects are walked key by key, and anything else (arrays, values, a type mismatch) is
  * compared whole at its own path. Empty when they are equal.
+ *
+ * A key is read only where the object owns it. `node[key]` answers for any name the
+ * prototype chain carries, so a file holding an own `__proto__` key would be compared
+ * against `Object.prototype`, a plain object with no enumerable keys, and the extra key
+ * would read as no difference at all.
  */
 function differingFields(
   a: Record<string, unknown>,
   b: Record<string, unknown>,
   path = ''
 ): string[] {
+  const own = (node: Record<string, unknown>, key: string): unknown =>
+    Object.prototype.hasOwnProperty.call(node, key) ? node[key] : undefined;
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().flatMap(key => {
     const at = path === '' ? key : `${path}.${key}`;
-    const [left, right] = [a[key], b[key]];
+    const [left, right] = [own(a, key), own(b, key)];
     if (isPlainObject(left) && isPlainObject(right)) return differingFields(left, right, at);
     return comparable(left) === comparable(right) ? [] : [at];
   });
@@ -250,8 +268,10 @@ export function planApply(
   const byName = new Map(registered.map(file => [file.name, file]));
   const wanted = new Set(desired.map(file => file.name));
   for (const item of desired) {
-    const verdict = fileAction(item, byName.get(item.name), scope, force);
+    const present = byName.get(item.name);
+    const verdict = fileAction(item, present, scope, force);
     if (verdict.action === 'refuse') plan.refused.push(verdict.reason);
+    else if (verdict.action === 'rewrite') plan.rewrite.push({ ...item, compared: present?.value });
     else plan[verdict.action].push(item);
   }
   for (const file of registered)
@@ -259,10 +279,29 @@ export function planApply(
   return plan;
 }
 
+/**
+ * A rewrite without `--force` stands on what the plan compared, so the destination is read
+ * again right before the write. A file edited since the plan was never compared and is
+ * refused rather than overwritten; one that is gone is a mismatch too, since recreating it
+ * would write where the plan found nothing to rewrite.
+ */
+async function assertStillCompared(path: string, compared: unknown, force: boolean): Promise<void> {
+  if (force) return;
+  const now = await readRegisteredTriggerFile(path);
+  if (now !== undefined && comparable(now.value) === comparable(compared)) return;
+  throw new Error(
+    `${path} is not the file the apply compared when it planned the rewrite: it changed after the apply read it. The apply stopped before writing it; run the apply again, or pass --force to replace it with the pack's file.`
+  );
+}
+
 /** Carries out a plan without refusals: every file it writes first, then removes. */
-async function executeApply(plan: ApplyPlan, directory: string): Promise<void> {
-  for (const item of [...plan.add, ...plan.replace, ...plan.takeOver, ...plan.rewrite])
+async function executeApply(plan: ApplyPlan, directory: string, force: boolean): Promise<void> {
+  for (const item of [...plan.add, ...plan.replace, ...plan.takeOver])
     await addTriggerFile(item.path, directory);
+  for (const item of plan.rewrite) {
+    await assertStillCompared(join(directory, item.name), item.compared, force);
+    await addTriggerFile(item.path, directory);
+  }
   // Gone already means nothing is left to remove.
   for (const file of plan.remove) await rm(file.file, { force: true });
 }
@@ -413,10 +452,10 @@ function eventBindingId(value: unknown): string | undefined {
  * wrote it: the pack's trigger document without its top-level `pack`. One definition for both
  * halves of the path: a document that parses is in that format, and what it parses to is what
  * the pack wrote there then, which the apply compares with the file that is there now. No
- * shipped release rewrites such a file: the rewrite first ships in the release after 0.20.1.
- * Ends in 0.22, which removes it: an install that applied its packs on the release after
- * 0.20.1 has each such file rewritten or refused, and from 0.22 a file without `pack` counts
- * as written by hand.
+ * shipped release rewrites such a file, 0.20.2 included: the rewrite first ships in a
+ * release after 0.20.2. It ends in 0.22, which removes it: an install that applied its
+ * packs on a release after 0.20.2 and before 0.22 has each such file rewritten or refused,
+ * and from 0.22 a file without `pack` counts as written by hand.
  */
 const preProvenanceTriggerFileSchema = z
   .looseObject({
@@ -559,9 +598,10 @@ async function planPackApply(
 async function executePackApply(
   plan: PackApplyPlan,
   schedules: NativeScheduleOptions,
-  assertKnownRunAsUser: (config: TriggerConfig) => Promise<void>
+  assertKnownRunAsUser: (config: TriggerConfig) => Promise<void>,
+  force: boolean
 ): Promise<void> {
-  await executeApply(plan.triggers.plan, plan.triggers.directory);
+  await executeApply(plan.triggers.plan, plan.triggers.directory, force);
   const request = (timer: PackTimer) => ({
     ...timer,
     schedules,
@@ -611,9 +651,13 @@ export async function applyPack(
   // config changes and the replaced-file check has nothing to report.
   await checkReplacedFiles([...add, ...replace, ...takeOver], true);
   await mkdir(plan.out.directory, { recursive: true });
-  for (const item of [...add, ...replace, ...takeOver, ...rewrite])
+  for (const item of [...add, ...replace, ...takeOver])
     await writeTriggerFile(item.path, fileText(item.document));
-  await executePackApply(plan, schedules, knownRunAsUser);
+  for (const item of rewrite) {
+    await assertStillCompared(item.path, item.compared, options.force);
+    await writeTriggerFile(item.path, fileText(item.document));
+  }
+  await executePackApply(plan, schedules, knownRunAsUser, options.force);
   return plan;
 }
 

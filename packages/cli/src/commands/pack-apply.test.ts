@@ -1,5 +1,17 @@
-import { describe, expect, it } from 'bun:test';
-import { planApply, type DesiredTriggerFile, type RegisteredTriggerFile } from './pack-apply';
+// @archon-test-isolated
+import { afterEach, describe, expect, it, mock } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
+import {
+  applyPack,
+  fileText,
+  planApply,
+  type DesiredTriggerFile,
+  type RegisteredTriggerFile,
+} from './pack-apply';
 
 const scope = { key: 'fixture', repository: 'git.example.com/acme/widgets' };
 const own = (binding: string, version?: string) => ({
@@ -208,5 +220,125 @@ describe('planApply', () => {
       expect(plan.rewrite.map(item => item.name)).toEqual(['t.json']);
       expect(plan.refused).toEqual([]);
     });
+
+    it('refuses a file carrying an own __proto__ key, naming it, rather than rewriting it', () => {
+      const document = documentOf(cases[0]?.[1] ?? {});
+      // `JSON.parse` makes an own `__proto__` key. Read through the prototype chain it
+      // would answer with `Object.prototype`, whose keys are not enumerable, and the file
+      // would read as equal to the pack's document.
+      const value = JSON.parse(
+        JSON.stringify(withoutPack(document)).replace('{', '{"__proto__":{},')
+      ) as Record<string, unknown>;
+      expect(Object.prototype.hasOwnProperty.call(value, '__proto__')).toBe(true);
+
+      const refused = run(document, value, false);
+      expect(refused.rewrite).toEqual([]);
+      expect(refused.refused).toEqual([
+        expect.stringContaining('differs from the binding the pack writes there in __proto__.'),
+      ]);
+      const forced = run(document, value, true);
+      expect(forced.takeOver.map(item => item.name)).toEqual(['t.json']);
+      expect(forced.refused).toEqual([]);
+    });
+  });
+});
+
+describe('a rewrite whose destination changes between the plan and the write', () => {
+  const binding = {
+    bindingId: 'after-plan',
+    bindingRevision: null,
+    hostId: 'host-1',
+    resource: 'fixture:repo:build',
+    overlap: 'queue',
+    launch: { workflowName: 'build', inputs: {}, isolation: { kind: 'in-place' } },
+  };
+  const document = {
+    version: 1,
+    sourceInstanceId: 'after-plan',
+    binding,
+    on: { runEnded: { workflowName: 'plan', outcome: 'planned', inputs: {} } },
+    pack: { ...scope, binding: 'after-plan' },
+  };
+  const { pack: _pack, ...old } = document;
+  const edited = {
+    ...old,
+    on: { runEnded: { workflowName: 'plan', outcome: 'blocked', inputs: {} } },
+  };
+  const name = 'after-plan.json';
+  let root = '';
+
+  afterEach(async () => {
+    if (root !== '') await removeTempTree(root);
+    root = '';
+  });
+
+  /**
+   * One apply of a pre-provenance run-ended file that sits in both directories, with
+   * `between` run after the plan is made and before the first file is written. The
+   * replaced-file check is the step that runs there, so it stands in for whatever else
+   * touches a file in that window. `aix` has no scheduler backend, so planning lists no job
+   * and reads nothing outside the scratch tree.
+   */
+  async function applyWith(
+    between: (directories: { out: string; triggers: string }) => Promise<void>,
+    force = false
+  ): Promise<{ directories: { out: string; triggers: string }; message: string }> {
+    root = await mkdtemp(join(tmpdir(), 'pack-apply-'));
+    const directories = { out: join(root, 'out'), triggers: join(root, 'triggers') };
+    for (const directory of Object.values(directories)) {
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, name), fileText(old));
+    }
+    mock.module('./pack-replaced-files', () => ({
+      checkReplacedFiles: async () => {
+        await between(directories);
+      },
+    }));
+    const message = await applyPack(
+      [{ id: 'after-plan', kind: 'run_ended', path: join(directories.out, name), document }],
+      scope,
+      { force, scheduleNew: false, dryRun: false },
+      directories,
+      { platform: 'aix' }
+    ).then(
+      () => '',
+      (error: unknown) => (error as Error).message
+    );
+    return { directories, message };
+  }
+
+  it('refuses an --out destination edited after the plan, keeping the edit', async () => {
+    const { directories, message } = await applyWith(async ({ out }) => {
+      await writeFile(join(out, name), fileText(edited));
+    });
+    expect(message).toContain(join(directories.out, name));
+    expect(message).toContain('is not the file the apply compared');
+    expect(JSON.parse(await readFile(join(directories.out, name), 'utf8'))).toEqual(edited);
+  });
+
+  it('refuses a registered destination edited after the plan, keeping the edit', async () => {
+    const { directories, message } = await applyWith(async ({ triggers }) => {
+      await writeFile(join(triggers, name), fileText(edited));
+    });
+    expect(message).toContain(join(directories.triggers, name));
+    expect(message).toContain('is not the file the apply compared');
+    expect(JSON.parse(await readFile(join(directories.triggers, name), 'utf8'))).toEqual(edited);
+  });
+
+  it('refuses a destination that is gone, rather than writing it again', async () => {
+    const { directories, message } = await applyWith(async ({ out }) => {
+      await rm(join(out, name));
+    });
+    expect(message).toContain(join(directories.out, name));
+    expect(message).toContain('is not the file the apply compared');
+    expect(existsSync(join(directories.out, name))).toBe(false);
+  });
+
+  it('replaces it with --force, which is what takes a file over', async () => {
+    const { directories, message } = await applyWith(async ({ out }) => {
+      await writeFile(join(out, name), fileText(edited));
+    }, true);
+    expect(message).toBe('');
+    expect(JSON.parse(await readFile(join(directories.out, name), 'utf8'))).toEqual(document);
   });
 });
