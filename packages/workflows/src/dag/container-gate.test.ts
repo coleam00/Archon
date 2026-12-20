@@ -1079,6 +1079,42 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     expect(hasUnresolvedWriteback(metadata)).toBe(true);
   });
 
+  // A held claim with no recorded resolution is an UNKNOWN outcome, so the paths that
+  // never claim must refuse too: a fresh review or a discard could destroy the overlay
+  // an earlier attempt may already have written from.
+  it.each([
+    ['a legacy apply answer', { pending_writeback: { envId: 'env-x' }, wait: wbWait('apply') }],
+    [
+      'a drifted apply answer',
+      {
+        pending_writeback: { envId: 'env-x', reviewDigest: 'reviewed-digest', pauseId: 'other' },
+        wait: wbWait('apply'),
+      },
+    ],
+    [
+      'a discard answer',
+      {
+        pending_writeback: { envId: 'env-x', reviewDigest: 'summary-digest', pauseId: 'wb-pause' },
+        wait: wbWait('discard'),
+      },
+    ],
+    ['no answer', { pending_writeback: { envId: 'env-x' }, wait: wbWait() }],
+  ] as const)('a held claim with %s refuses for reconciliation', async (_label, held) => {
+    const { store, metadata } = statefulGateStore({ ...held, writeback_apply_claimed: true });
+    const backend = makeWritebackBackend();
+
+    await expect(runGateWithStore(store, backend, 'approve')).rejects.toThrow(/reconcil/i);
+
+    expect(store.claimWriteback).not.toHaveBeenCalled();
+    expect(backend.applyChanges).not.toHaveBeenCalled();
+    expect(backend.discardChanges).not.toHaveBeenCalled();
+    expect(backend.finalize).not.toHaveBeenCalled();
+    expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
+    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    expect(metadata.writeback_resolved).toBeUndefined();
+    expect(hasUnresolvedWriteback(metadata)).toBe(true);
+  });
+
   it('resume after an apply whose resolution was recorded completes without a second apply', async () => {
     const { store, metadata } = statefulGateStore({
       pending_writeback: { envId: 'env-x' },

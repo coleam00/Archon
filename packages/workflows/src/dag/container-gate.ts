@@ -278,6 +278,9 @@ export async function runContainerWriteBackGate(
     return meta.writeback_outcome === 'discarded' ? 'discarded' : 'applied';
   }
 
+  // A held claim with no resolution may already have written to the live folder: every path refuses.
+  if (meta.writeback_apply_claimed === true) refuseHeldWriteBackClaim(runId, containerCtx.envId);
+
   const decision = recordedWriteBackDecision(meta);
   if (decision === 'apply') {
     const approved = approvedWriteBack(meta);
@@ -308,6 +311,18 @@ export async function runContainerWriteBackGate(
   // No decision yet: inspect the overlay diff. A re-raised wait shows what this binary's
   // apply would do, never a summary an earlier pause or binary recorded.
   return inspectAndRaiseWriteBack(deps, platform, conversationId, runId, containerCtx, execContext);
+}
+
+/** Log and refuse a claim held without a resolution: the earlier apply's outcome is unknown. */
+function refuseHeldWriteBackClaim(runId: string, envId: string): never {
+  getLog().error({ runId, envId }, 'dag.writeback_apply_outcome_unknown');
+  throw new Error(
+    'The write-back needs reconciliation: an earlier attempt claimed the apply to the live ' +
+      'folder but never recorded that it finished, so the changes may be fully, partly or not ' +
+      'applied. Archon will not apply them again. The container and overlay volume ' +
+      `(env ${envId}) are preserved: compare the live folder with the overlay, apply any ` +
+      `missing writes and deletions by hand, then run \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\` to discard the overlay.`
+  );
 }
 
 /** The digest an `apply` answer may carry out, or why it may not. */
@@ -385,17 +400,7 @@ async function applyApprovedWriteBack(
   //    on FAILURE release the claim so `workflow resume` can retry (H2), keep the
   //    volume, and rethrow so the run fails with the reconcile teardown message.
   const { claimed } = await deps.store.claimWriteback(runId);
-  if (!claimed) {
-    getLog().error({ runId, envId: containerCtx.envId }, 'dag.writeback_apply_outcome_unknown');
-    throw new Error(
-      'The write-back needs reconciliation: an earlier attempt claimed the apply to the ' +
-        'live folder but never recorded that it finished, so the changes may be fully, ' +
-        'partly or not applied. Archon will not apply them again. The container and ' +
-        `overlay volume (env ${containerCtx.envId}) are preserved: compare the live folder ` +
-        'with the overlay, apply any missing writes and deletions by hand, then run ' +
-        `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\` to discard the overlay.`
-    );
-  }
+  if (!claimed) refuseHeldWriteBackClaim(runId, containerCtx.envId);
   let applied;
   try {
     applied = await containerCtx.backend.applyChanges(containerCtx.envId, reviewDigest);

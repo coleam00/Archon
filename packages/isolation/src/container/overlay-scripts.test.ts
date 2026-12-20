@@ -24,6 +24,7 @@ import {
   readlinkSync,
   readdirSync,
   chmodSync,
+  rmSync,
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -688,5 +689,51 @@ describe('the approval fingerprint pass', () => {
     expect(reviewed).toHaveLength(1);
     expect(edited).toHaveLength(1);
     expect(edited[0]?.fields[0]).not.toBe(reviewed[0]?.fields[0]);
+  });
+
+  // A list that cannot be created or appended to leaves the digest without its
+  // upper-content binding (or with a partial one), so the walk must fail rather than
+  // print an `F` record. The walk names its list `/tmp/archon-overlay-fingerprints.$$`:
+  // a wrapper blocks that path with a dangling symlink before the script starts, and
+  // `exec` keeps its pid, so the blocked name is the one the walk uses.
+  test.skipIf(isWin)('a fingerprint list that cannot be written fails the walk', () => {
+    const { upper, dest, ws } = makeDirs();
+    writeFileSync(join(upper, 'a.md'), 'agent copy');
+    const pidFile = join(upper, 'pid');
+    const wrapper = [
+      'printf %s "$$" > "$PIDFILE"',
+      'ln -sfn "$DANGLING" "/tmp/archon-overlay-fingerprints.$$"',
+      'exec "$BASH" -c "$WALK" archon-overlay "$1" "$2" "$3"',
+    ].join('\n');
+    let code = 0;
+    let stdout = '';
+    let stderr = '';
+    try {
+      stdout = execFileSync(bashPath, ['-c', wrapper, 'archon-overlay-wrapper', upper, dest, ws], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          BASH: bashPath,
+          WALK: buildWalkScript('summary', true),
+          DANGLING: join(upper, 'missing-dir', 'list'),
+          PIDFILE: pidFile,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      const e = err as { status?: number; stdout?: Buffer | string; stderr?: Buffer | string };
+      code = e.status ?? 1;
+      stdout = (e.stdout ?? '').toString();
+      stderr = (e.stderr ?? '').toString();
+    } finally {
+      if (existsSync(pidFile))
+        rmSync(`/tmp/archon-overlay-fingerprints.${readFileSync(pidFile, 'utf8')}`, {
+          force: true,
+        });
+    }
+
+    expect(code).toBe(3);
+    expect(stderr).toContain('ERR list');
+    expect(stdout).not.toContain('F\t');
   });
 });

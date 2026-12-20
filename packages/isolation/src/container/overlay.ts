@@ -577,7 +577,9 @@ own() {
 # helper's timeout.
 LIST="/tmp/archon-overlay-fingerprints.$$"
 HASHED="/tmp/archon-overlay-fingerprints.$$.hashed"
-[ "$FINGERPRINT" = "1" ] && : > "$LIST"
+# A list that cannot be created or appended to leaves the digest without its
+# upper-content binding (or with a partial one), so either failure fails the walk.
+if [ "$FINGERPRINT" = "1" ]; then : > "$LIST" || { printf 'ERR list\\n' >&2; exit 3; }; fi
 find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
   # Builtins, not sed/basename/dirname — see the note above SHELL_HELPERS in
   # overlay.ts for why (#2558). \${rel%/*} is NOT dirname: with no slash it
@@ -654,7 +656,7 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
     if [ -e "$ROOT/$rel" ] || [ -L "$ROOT/$rel" ]; then existed=1; else existed=0; fi
     # Only a regular file's contents are fingerprinted; the D, A-dir and L records
     # already carry the path and target the digest needs.
-    if [ "$FINGERPRINT" = "1" ]; then printf './%s\\0' "$rel" >> "$LIST"; fi
+    if [ "$FINGERPRINT" = "1" ]; then printf './%s\\0' "$rel" >> "$LIST" || { printf 'ERR list\\n' >&2; exit 3; }; fi
     if applying; then
       mkdir -p "$ROOT/$dir" 2>/dev/null || true
       rm -rf "$ROOT/$rel" || { printf 'ERR rm %s\\n' "$rel" >&2; exit 3; }
