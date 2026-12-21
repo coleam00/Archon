@@ -5,7 +5,7 @@
 
 import { join, basename, resolve, relative } from 'path';
 import { createHash } from 'node:crypto';
-import { mkdir, symlink, lstat, readdir, readlink, rm } from 'fs/promises';
+import { mkdir, symlink, lstat, readdir, readlink, rmdir } from 'fs/promises';
 import { sameDirectory } from './canonical-path';
 import { getArchonWorkspacesPath, isPathInside } from './home-paths';
 import { isMissingPathError } from './missing-path';
@@ -344,7 +344,8 @@ export async function ensureProjectStructure(owner: string, repo: string): Promi
  * Create a symlink at the project source path pointing to a local directory.
  * If the source already names the same directory as `targetPath` (a link to it, or that
  * directory itself, however either is spelled), it's a no-op; if it names another directory
- * or holds a file, it throws `ProjectSourceOccupiedError`.
+ * or holds a file, it throws `ProjectSourceOccupiedError`. Concurrent callers for the same
+ * target all succeed: a caller that finds the source changed under it inspects it again.
  */
 export async function createProjectSourceSymlink(
   owner: string,
@@ -352,7 +353,19 @@ export async function createProjectSourceSymlink(
   targetPath: string
 ): Promise<void> {
   const linkPath = getProjectSourcePath(owner, repo);
+  // Each retry follows another caller changing the source; a few always settle the race.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await linkProjectSource(linkPath, targetPath);
+      return;
+    } catch (error) {
+      if (attempt >= 3 || !isConcurrentChangeError(error)) throw error;
+    }
+  }
+}
 
+/** One inspect-and-link pass; resolves once the source names `targetPath`. */
+async function linkProjectSource(linkPath: string, targetPath: string): Promise<void> {
   const stats = await lstat(linkPath).catch((error: unknown) => {
     if (!isMissingPathError(error)) throw error;
     return null;
@@ -380,9 +393,15 @@ export async function createProjectSourceSymlink(
         `Source directory at ${linkPath} already contains another checkout; expected ${targetPath}`
       );
     }
+    // Remove the empty directory ensureProjectStructure created. rmdir, never a recursive rm:
+    // a concurrent caller may have replaced it with its link by now.
+    await rmdir(linkPath);
   }
-
-  // Remove the empty directory created by ensureProjectStructure (force handles ENOENT)
-  await rm(linkPath, { recursive: true, force: true });
   await symlink(targetPath, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
+/** A filesystem error a concurrent caller changing the source causes; the next pass sees why. */
+function isConcurrentChangeError(error: unknown): boolean {
+  if (!(error instanceof Error && 'code' in error)) return false;
+  return error.code === 'EEXIST' || error.code === 'ENOENT' || error.code === 'ENOTDIR';
 }
