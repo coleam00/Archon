@@ -5,7 +5,13 @@ import { createHash } from 'node:crypto';
 import { DatabaseSchemaNotCurrentError } from './read-only';
 import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
-import type { DbNotificationListener, IDatabase, QueryResult, SqlDialect } from './types';
+import type {
+  DbNotificationListener,
+  IDatabase,
+  QueryResult,
+  SqlDialect,
+  TransactionOptions,
+} from './types';
 import { WORKFLOW_EVENT_NOTIFY_CHANNEL } from './types';
 import { POSTGRES_ATTENTION_SEQUENCE_SQL } from './attention-sequence-sql';
 import { createLogger } from '@archon/paths';
@@ -348,21 +354,26 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
   }
 
   async withTransaction<T>(
-    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>
+    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>,
+    options: TransactionOptions = {}
   ): Promise<T> {
     await this.schemaInitPromise;
-    return retryConflicts(() => this.transactionOnce(fn), 'db.postgres_transaction_retry');
+    return retryConflicts(() => this.transactionOnce(fn, options), 'db.postgres_transaction_retry');
   }
 
   private async transactionOnce<T>(
-    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>
+    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>,
+    { readOnly = false }: TransactionOptions
   ): Promise<T> {
     const client = await this.pool.connect();
     // Remembered even when the callback catches or wraps it: the transaction is
     // aborted either way, and only the conflict itself tells the caller to rerun it.
     let conflict: unknown;
     try {
-      await client.query('BEGIN');
+      // REPEATABLE READ pins one snapshot for the whole block, where READ COMMITTED takes one
+      // per statement; READ ONLY makes the server refuse a write. Reads take no lock a writer
+      // or an advisory-lock holder makes them wait on.
+      await client.query(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
       const txQuery = async <U>(sql: string, params?: unknown[]): Promise<QueryResult<U>> => {
         try {
           const result = await client.query(sql, params);
