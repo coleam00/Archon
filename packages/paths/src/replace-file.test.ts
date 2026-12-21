@@ -1,5 +1,7 @@
-import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { describe, expect, spyOn, test } from 'bun:test';
+import * as fs from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { replaceFile, replaceFileAsync } from './replace-file';
@@ -11,9 +13,47 @@ async function scratch(): Promise<string> {
   return trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-replace-file-')));
 }
 
+/**
+ * Each form with the fs functions it writes and renames through, so a test can fail the write
+ * after the temp file exists, or look at the temp file at the moment of the rename.
+ */
 const forms = [
-  ['sync', replaceFile],
-  ['async', replaceFileAsync],
+  {
+    form: 'sync',
+    replace: replaceFile,
+    spyWrite: (after: () => void) => {
+      const original = fs.writeFileSync;
+      return spyOn(fs, 'writeFileSync').mockImplementation((...args) => {
+        original(...args);
+        after();
+      });
+    },
+    spyRename: (seen: (source: fs.PathLike) => void) => {
+      const original = fs.renameSync;
+      return spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+        seen(source);
+        original(source, target);
+      });
+    },
+  },
+  {
+    form: 'async',
+    replace: replaceFileAsync,
+    spyWrite: (after: () => void) => {
+      const original = fsPromises.writeFile;
+      return spyOn(fsPromises, 'writeFile').mockImplementation(async (...args) => {
+        await original(...args);
+        after();
+      });
+    },
+    spyRename: (seen: (source: fs.PathLike) => void) => {
+      const original = fsPromises.rename;
+      return spyOn(fsPromises, 'rename').mockImplementation(async (source, target) => {
+        seen(source);
+        await original(source, target);
+      });
+    },
+  },
 ] as const;
 
 describe('replaceFile', () => {
@@ -27,7 +67,7 @@ describe('replaceFile', () => {
     expect(await readdir(dir)).toEqual(['record.json']);
   });
 
-  for (const [form, replace] of forms) {
+  for (const { form, replace, spyWrite, spyRename } of forms) {
     test(`${form}: replaces an existing file whole`, async () => {
       const dir = await scratch();
       const target = join(dir, 'record.json');
@@ -46,12 +86,19 @@ describe('replaceFile', () => {
       expect(await readdir(dir)).toEqual(['occupied']);
     });
 
-    test(`${form}: a failed write leaves nothing behind`, async () => {
+    test(`${form}: a write that fails after creating the temp file leaves no temp file`, async () => {
       const dir = await scratch();
-      const target = join(dir, 'missing', 'record.json');
-      await expect(Promise.resolve().then(() => replace(target, 'new'))).rejects.toMatchObject({
-        code: 'ENOENT',
+      const failure = new Error('disk full');
+      const spy = spyWrite(() => {
+        throw failure;
       });
+      try {
+        await expect(
+          Promise.resolve().then(() => replace(join(dir, 'record.json'), 'new'))
+        ).rejects.toBe(failure);
+      } finally {
+        spy.mockRestore();
+      }
       expect(await readdir(dir)).toEqual([]);
     });
 
@@ -59,16 +106,17 @@ describe('replaceFile', () => {
       `${form}: the mode is set before the rename, whatever the umask`,
       async () => {
         const dir = await scratch();
+        const modes: number[] = [];
+        const spy = spyRename(source => modes.push(fs.statSync(source).mode & 0o777));
         const previous = process.umask(0o277);
         try {
           await replace(join(dir, 'script'), '#!/bin/sh\n', { permissions: 'executable' });
           await replace(join(dir, 'secret'), 'x', { permissions: 'owner-only' });
         } finally {
           process.umask(previous);
+          spy.mockRestore();
         }
-        // A rename keeps the inode, so the target's mode is the one the temp file had.
-        expect((await stat(join(dir, 'script'))).mode & 0o777).toBe(0o755);
-        expect((await stat(join(dir, 'secret'))).mode & 0o777).toBe(0o600);
+        expect(modes).toEqual([0o755, 0o600]);
       }
     );
   }
