@@ -12013,6 +12013,7 @@ export interface components {
         reason: string;
         fix: string;
       }[];
+      refusedStarts?: components['schemas']['AttentionQueueRefusedStart'][];
       cause?: string;
       failed?: {
         error: string | null;
@@ -12024,6 +12025,70 @@ export interface components {
       cancelled?: true;
       /** @enum {boolean} */
       restartable?: true;
+    };
+    AttentionQueueRefusedStart: {
+      receiptId: string;
+      bindingId: string;
+      hostId: string | null;
+      workflow: string | null;
+      itemKey: string | null;
+      reason: string;
+      limit?: {
+        name: string;
+        starts: number;
+        granted: number;
+        used: number;
+        bindingId: string;
+        workflow: string;
+        receiptId?: string;
+      };
+      fileSetting?: {
+        setting: string;
+        path: string;
+        /** @enum {string} */
+        origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+      };
+      checkoutHeld?: {
+        runId: string;
+        /** @enum {string} */
+        waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+        itemKey?: string;
+        requestId?: string;
+      };
+      binding?: {
+        file: string;
+        reason: string;
+        fix: string;
+      };
+      route?:
+        | {
+            /** @enum {string} */
+            kind: 'redeliver';
+            deliveryId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'resend';
+            messageId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'readd_label';
+            label: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'wake';
+          };
+      problem?: string;
+      inputs?: string[];
+      reasonText: string;
+      causedBy?: {
+        runId: string;
+        workflow: string;
+      };
+      restartOf?: string;
+      retryable: boolean;
     };
     /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. A later run of its workflow in the same place, its resume (`runResume`) or abandon (`runAbandon`), or the item's end or merge closes it. */
     AttentionQueueRunFailedItem: {
@@ -12091,70 +12156,7 @@ export interface components {
       };
       /** Format: date-time */
       pausedAt: string | null;
-      start: {
-        receiptId: string;
-        bindingId: string;
-        hostId: string | null;
-        workflow: string | null;
-        itemKey: string | null;
-        reason: string;
-        limit?: {
-          name: string;
-          starts: number;
-          granted: number;
-          used: number;
-          bindingId: string;
-          workflow: string;
-          receiptId?: string;
-        };
-        fileSetting?: {
-          setting: string;
-          path: string;
-          /** @enum {string} */
-          origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-        };
-        checkoutHeld?: {
-          runId: string;
-          /** @enum {string} */
-          waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
-          itemKey?: string;
-          requestId?: string;
-        };
-        binding?: {
-          file: string;
-          reason: string;
-          fix: string;
-        };
-        route?:
-          | {
-              /** @enum {string} */
-              kind: 'redeliver';
-              deliveryId: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'resend';
-              messageId: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'readd_label';
-              label: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'wake';
-            };
-        problem?: string;
-        inputs?: string[];
-        reasonText: string;
-        causedBy?: {
-          runId: string;
-          workflow: string;
-        };
-        restartOf?: string;
-        retryable: boolean;
-      };
+      start: components['schemas']['AttentionQueueRefusedStart'];
     };
     /** @description A binding start whose preparer is provably gone, so nothing prepares it again. `triggerRecoverPreparation` returns it to pending. */
     AttentionQueuePreparationLostItem: {
