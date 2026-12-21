@@ -89,7 +89,7 @@ export interface StoredRefusedStart {
  */
 const REFUSED_START_SELECT = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.refusal,
             b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key,
-            r.source_instance_id, r.source_actor
+            r.source_instance_id, r.source_actor, r.received_at
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
       WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL`;
@@ -103,8 +103,9 @@ const REFUSED_START_SELECT = `SELECT b.receipt_id, b.binding_id, b.host_id, b.in
  * no item are listed is `listStoredRefusedStarts`'s (`newerBindingStart`).
  */
 export const refusedStartBindingsSql = `${REFUSED_START_SELECT}
-        -- A retried refusal is listed as its retry, not beside it.
-        AND NOT EXISTS (${retryingReceiptSql})
+        -- A retried refusal is listed as its retry, not beside it. One on no item needs no such
+        -- read: its retry is a later start of its binding, which newerBindingStart reads.
+        AND (COALESCE(b.item_key, r.item_key) IS NULL OR NOT EXISTS (${retryingReceiptSql}))
         -- A refused restart is listed as the later restart of its run, not beside it. Each
         -- restart of a run writes the same source actor text.
         AND NOT (r.source_instance_id = '${RESTART_SOURCE_ACTOR}'
@@ -126,23 +127,25 @@ interface RefusedStartRow {
   updated_at: string | Date;
   source_instance_id: string | null;
   source_actor: unknown;
+  received_at: string | Date;
 }
 
 export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
   const query = databaseQuery();
   const starts: StoredRefusedStart[] = [];
-  for (const row of (await query<RefusedStartRow>(refusedStartBindingsSql)).rows) {
+  const rows = (await query<RefusedStartRow>(refusedStartBindingsSql)).rows;
+  const newest = newestBindingRefusals(rows);
+  for (const row of rows) {
+    // A refusal on no item has no item to stand on, so it is listed per binding: only the
+    // binding's newest refusal, and only while nothing newer started it (`newerBindingStart`).
+    if (
+      row.item_key === null &&
+      (newest.get(bindingOf(row)) !== row || (await newerBindingStart(query, row)))
+    )
+      continue;
     const read = await storedRefusedStart(query, row);
     if (read === null) continue;
     const { start, causing } = read;
-    // A refusal on no item has no item to stand on, so it is listed per binding, while it is
-    // its binding's newest start. An event its source rejected is no start of its binding
-    // (`newerBindingStart`), so it is not listed this way: `archon trigger list` shows it.
-    if (
-      start.itemKey === null &&
-      (refusalRedelivers(start.refusal) || (await newerBindingStart(query, row)))
-    )
-      continue;
     // A stop on its causing run shows it while that run is its own item's newest step and
     // its stop records it. A binding that cannot start (`binding`) is listed whatever the
     // item's standing: the operator fixes the file, which the stop does not name as its own entry.
@@ -163,6 +166,31 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
   return starts;
 }
 
+/** A binding across its receipts: their source instance and its binding id. */
+const bindingOf = (row: RefusedStartRow): string =>
+  JSON.stringify([row.source_instance_id, row.binding_id]);
+
+/**
+ * Each binding's newest refusal on no item, by receipt time. An event its source rejected
+ * (`refusalRedelivers`) is no start of its binding, so it is never the one listed: each event
+ * is its own, and `archon trigger list` shows it.
+ */
+function newestBindingRefusals(rows: readonly RefusedStartRow[]): Map<string, RefusedStartRow> {
+  const newest = new Map<string, RefusedStartRow>();
+  for (const row of rows) {
+    if (row.item_key !== null || refusalRedelivers(storedRefusal(row.refusal))) continue;
+    const held = newest.get(bindingOf(row));
+    if (held === undefined || receivedAt(row) > receivedAt(held)) newest.set(bindingOf(row), row);
+  }
+  return newest;
+}
+
+const receivedAt = (row: RefusedStartRow): number => new Date(row.received_at).getTime();
+
+/** A stored refusal as it reads, or undefined when it does not. */
+const storedRefusal = (refusal: unknown) =>
+  storedBindingRefusalSchema.safeParse(parseStoredJson(refusal)).data;
+
 /**
  * Whether the binding of `row` (its receipt's source instance and binding id) started again
  * after it: a later receipt of the binding that was not unmatched. Refused again, that refusal
@@ -180,10 +208,7 @@ async function newerBindingStart(query: TransactionQuery, row: RefusedStartRow):
         AND lr.received_at > (SELECT received_at FROM remote_agent_start_receipts WHERE id = $3)`,
     [row.source_instance_id, row.binding_id, row.receipt_id]
   );
-  return later.rows.some(
-    ({ refusal }) =>
-      !refusalRedelivers(storedBindingRefusalSchema.safeParse(parseStoredJson(refusal)).data)
-  );
+  return later.rows.some(({ refusal }) => !refusalRedelivers(storedRefusal(refusal)));
 }
 
 /**
