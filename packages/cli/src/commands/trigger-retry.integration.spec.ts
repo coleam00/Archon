@@ -398,7 +398,7 @@ describe('a receipt that refused several bindings', () => {
     const named = await retry(fixture, id, 'b-2');
     expect(named.exitCode).toBe(2);
     expect(named.stderr).toContain(
-      `Binding b-2 of receipt ${id} recorded no start to retry (the source rejected it)`
+      `Binding b-2 of receipt ${id} keeps no start to retry (the source rejected it)`
     );
     expect(named.stderr).toContain('then redeliver delivery delivery-1');
     expect(named.stderr).not.toContain('fire the binding');

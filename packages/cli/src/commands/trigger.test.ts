@@ -1,10 +1,16 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { getTriggerHostPath } from '@archon/paths/archon-paths';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import type { StartBindingInspection } from '@archon/workflows/resource-start-store';
 import {
   resourceStartBindingIntentSchema,
   triggerConfigSchema,
 } from '@archon/workflows/schemas/resource-start';
-import { fireItemKey, refusedBindingsOf } from './trigger';
+import { createScratchWorkflowHost } from '../test-support/workflow-store';
+import { fireItemKey, refusedBindingsOf, triggerCommand } from './trigger';
 
 const binding = {
   bindingId: 'proof',
@@ -85,5 +91,34 @@ describe('the refused bindings trigger list offers a retry for', () => {
         retriedBy: null,
       },
     ]);
+  });
+});
+
+describe('trigger add', () => {
+  const tempRoots = trackTempRoots();
+  const previousHome = process.env.ARCHON_HOME;
+  afterEach(() => {
+    if (previousHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = previousHome;
+  });
+
+  test('remembers the host the file names, so its removal later is judged here', async () => {
+    const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-add-')));
+    process.env.ARCHON_HOME = join(root, 'home');
+    const file = join(root, 'stage.json');
+    await writeFile(
+      file,
+      JSON.stringify({
+        version: 1,
+        sourceInstanceId: 'fire',
+        binding: { ...binding, hostId: 'elsewhere' },
+      })
+    );
+    await triggerCommand(await createScratchWorkflowHost(tempRoots), 'add', [file], {});
+
+    const kept = JSON.parse(await readFile(getTriggerHostPath(), 'utf8')) as {
+      fileHostIds: string[];
+    };
+    expect(kept.fileHostIds).toEqual(['elsewhere']);
   });
 });

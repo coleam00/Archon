@@ -9,7 +9,7 @@ import {
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import { firedSource } from '@archon/core/workflows/trigger-files';
-import { installTriggerHost } from '@archon/core/workflows/trigger-host';
+import { installTriggerHost, rememberTriggerFileHosts } from '@archon/core/workflows/trigger-host';
 import { hostDrainCause } from '@archon/core/workflows/host-drain-record';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
@@ -590,10 +590,16 @@ async function scheduleTrigger(
   });
 }
 
-async function addTrigger(args: string[]): Promise<void> {
+/**
+ * Registers the file and remembers its host at once, so a start a run causes on that host is
+ * judged against the file even if it is removed before any drain reads the hosts.
+ */
+async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   const [file, ...rest] = args;
   if (file === undefined || rest.length > 0) throw new Error('Usage: archon trigger add <file>');
-  await writeJsonLine({ added: await addTriggerFile(resolve(file), getTriggersPath()) });
+  const added = await addTriggerFile(resolve(file), getTriggersPath());
+  await rememberTriggerFileHosts(host.deps.store);
+  await writeJsonLine({ added });
 }
 
 async function removeTrigger(args: string[]): Promise<void> {
@@ -660,7 +666,7 @@ export async function triggerCommand(
     case 'list':
       return triggerList(host, options);
     case 'add':
-      return addTrigger(args);
+      return addTrigger(host, args);
     case 'remove':
       return removeTrigger(args);
     case 'check':

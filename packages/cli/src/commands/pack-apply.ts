@@ -26,13 +26,14 @@ import { basename, join, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import { readSourceConfig } from '@archon/core/workflows/source-config-file';
 import { isTriggerFileName, readListedFile } from '@archon/core/workflows/trigger-files';
+import { rememberTriggerFileHosts } from '@archon/core/workflows/trigger-host';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   triggerProvenanceSchema,
   type TriggerProvenance,
 } from '@archon/workflows/schemas/trigger-provenance';
 import { addTriggerFile, writeTriggerFile } from '../triggers/add-trigger-file';
-import { type CliReaders, createCliCommandHost } from '../utils/command-host';
+import { type CliReaders, createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 import { checkReplacedFiles } from './pack-replaced-files';
 import {
   type InstalledJob,
@@ -259,6 +260,13 @@ export function planApply(
 async function executeApply(plan: ApplyPlan, directory: string): Promise<void> {
   for (const item of [...plan.add, ...plan.replace, ...plan.takeOver, ...plan.rewrite])
     await addTriggerFile(item.path, directory);
+  // Between the writes and the removals, every host a file names now or named until this
+  // apply is remembered, so a start a run causes on it is refused once its file is gone. The
+  // store is opened only to create a missing trigger-host.json.
+  await rememberTriggerFileHosts({
+    listQueuedStartsOffHosts: async hosts =>
+      (await createCliStoreReader()).listQueuedStartsOffHosts(hosts),
+  });
   // Gone already means nothing is left to remove.
   for (const file of plan.remove) await rm(file.file, { force: true });
 }

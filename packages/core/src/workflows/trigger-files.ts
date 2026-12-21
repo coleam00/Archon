@@ -384,10 +384,11 @@ export async function readAsksSettledBindings(
 }
 
 /**
- * The hosts this install serves: every distinct `binding.hostId` named by a trigger file
- * in `directory`, whatever its form (`on`, `schedule` or fire-only), in file-name order. A
- * host known only from queued work in a shared store is another machine's, so it is never
- * read from the store. A file that does not read is returned as a failure naming it, and
+ * The hosts the trigger files name now: every distinct `binding.hostId` named by a trigger
+ * file in `directory`, whatever its form (`on`, `schedule` or fire-only), in file-name order.
+ * Which hosts this install drains, these and the ones a removed file named, is
+ * `installHosts`'s decision. A host known only from queued work in a shared store is another
+ * machine's, so it is never read from the store. A file that does not read is returned as a failure naming it, and
  * the other files are still read: one broken file must not keep every other host waiting.
  */
 export async function readTriggerFileHosts(

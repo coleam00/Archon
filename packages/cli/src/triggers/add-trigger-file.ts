@@ -55,8 +55,9 @@ async function placeFile(path: string, stage: (partial: string) => Promise<void>
  *
  * The removal is a single unlink: a completing run reads the whole file or does not find it,
  * and a file listed but gone by its read counts as never listed (`readListedFile`). An
- * admitted start runs as before. A waiting start a run caused, on a host this install drains,
- * is refused on its item at its next drain (`startFile`); other starts keep the binding their
+ * admitted start runs as before. A waiting start a run caused, on a host this install drains
+ * (which keeps every host its trigger files have named until the operator releases it), is
+ * refused on its item at its next drain (`startFile`); other starts keep the binding their
  * receipt recorded.
  */
 export async function removeTriggerFile(id: string, directory: string): Promise<string> {

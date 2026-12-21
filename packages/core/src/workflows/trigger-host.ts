@@ -13,7 +13,8 @@
  * container gets a new name on each start. When the file is created it takes the host this
  * install's trigger files name, when they name exactly one, so bindings and hand starts
  * share one queue per resource; else the machine's host name at that moment.
- * `ARCHON_TRIGGER_HOST` overrides the file and never creates it.
+ * `ARCHON_TRIGGER_HOST` overrides the file's `hostId` for every reader; a file first created
+ * under it takes the pinned host and adopts nothing.
  *
  * `adoptedHostIds` lists the spellings of this machine's host name that an older engine
  * recorded hand and server starts on: it read the host name each time, and macOS reports
@@ -24,14 +25,23 @@
  * has another name, or it already collides with this one. An operator may remove an entry
  * once `archon trigger drain --host <id>` shows nothing queued there. A running server
  * reads the file at boot, so an edit takes effect at its restart.
+ *
+ * `fileHostIds` lists every host a trigger file in this home has named
+ * (`rememberTriggerFileHosts`), kept after the file is gone: a run-caused start waiting on
+ * that host is still drained here, and refused on its item because its binding was removed,
+ * instead of launching with the intent of a binding that no longer exists. Nothing removes
+ * an entry; the operator releases a host under the rule for adopted ids, and a host a file
+ * still names comes back at the next read. Older engines read the file without it and never
+ * rewrite it.
  */
 import { hostname } from 'node:os';
-import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
 import { isMissingPathError } from '@archon/paths/missing-path';
-import { publishOnce } from '@archon/paths/publish-once';
+import { publishOnce, restrictToOwner } from '@archon/paths/publish-once';
 import type { IResourceStartStore } from '@archon/workflows/resource-start-store';
 import { getTriggersPath, readTriggerFileHosts, type TriggerFileError } from './trigger-files';
 
@@ -47,15 +57,23 @@ function nameKey(name: string): string {
 const triggerHostFileSchema = z.object({
   hostId: z.string().trim().min(1),
   adoptedHostIds: z.array(z.string().trim().min(1)),
+  // Optional: a file written before it was kept reads, and gains it at the next read.
+  fileHostIds: z.array(z.string().trim().min(1)).optional(),
 });
 type TriggerHostFile = z.infer<typeof triggerHostFileSchema>;
 
-export interface InstallTriggerHost extends TriggerHostFile {
+export interface InstallTriggerHost extends Required<TriggerHostFile> {
   /** Where `hostId` came from, for an operator reading why this host was chosen. */
   from: 'ARCHON_TRIGGER_HOST' | 'trigger-host.json';
 }
 
-function readTriggerHostFile(path: string): TriggerHostFile | null {
+/** The file as this engine reads it, and as written: a rewrite keeps a newer engine's keys. */
+interface TriggerHostDocument {
+  file: TriggerHostFile;
+  written: Record<string, unknown>;
+}
+
+function readTriggerHostDocument(path: string): TriggerHostDocument | null {
   let content: string;
   try {
     content = readFileSync(path, 'utf8');
@@ -64,7 +82,8 @@ function readTriggerHostFile(path: string): TriggerHostFile | null {
     throw error;
   }
   try {
-    return triggerHostFileSchema.parse(JSON.parse(content));
+    const written = z.record(z.string(), z.unknown()).parse(JSON.parse(content));
+    return { file: triggerHostFileSchema.parse(written), written };
   } catch (error) {
     // Choosing again could move the install to another host and strand its queued starts.
     throw new Error(
@@ -74,14 +93,29 @@ function readTriggerHostFile(path: string): TriggerHostFile | null {
   }
 }
 
-/** Create the file (see the module comment); the first of concurrent writers wins. */
+function readTriggerHostFile(path: string): TriggerHostFile | null {
+  return readTriggerHostDocument(path)?.file ?? null;
+}
+
+/**
+ * Create the file (see the module comment) from the hosts the trigger files name now; the
+ * first of concurrent writers wins. Under `ARCHON_TRIGGER_HOST` (`pinned`) it takes the pinned
+ * host and adopts nothing: every start this install recorded was on the pin.
+ */
 async function createTriggerHostFile(
   store: RecordedHostsStore,
   path: string,
-  machineName: string
+  machineName: string,
+  named: readonly string[],
+  pinned?: string
 ): Promise<TriggerHostFile> {
-  const named = await readTriggerFileHosts(getTriggersPath());
-  const [only, ...more] = named.hostIds;
+  if (pinned)
+    return publishTriggerHostFile(
+      path,
+      { hostId: pinned, adoptedHostIds: [], fileHostIds: [...named] },
+      'ARCHON_TRIGGER_HOST'
+    );
+  const [only, ...more] = named;
   const chosenFrom = only !== undefined && more.length === 0 ? 'trigger files' : 'host name';
   const hostId = chosenFrom === 'trigger files' ? only : machineName;
   if (!hostId)
@@ -94,7 +128,16 @@ async function createTriggerHostFile(
     adoptedHostIds: [...new Set([machineName, ...recorded])].filter(
       id => id !== '' && id !== hostId && [machineName, hostId].map(nameKey).includes(nameKey(id))
     ),
+    fileHostIds: [...named],
   };
+  return publishTriggerHostFile(path, file, chosenFrom);
+}
+
+function publishTriggerHostFile(
+  path: string,
+  file: TriggerHostFile,
+  chosenFrom: string
+): TriggerHostFile {
   if (publishOnce(path, `${JSON.stringify(file, null, 2)}\n`) === 'exists')
     return readTriggerHostFile(path) ?? file;
   createLogger('trigger-host').info({ ...file, chosenFrom, path }, 'trigger_host.persisted');
@@ -102,9 +145,10 @@ async function createTriggerHostFile(
 }
 
 /**
- * The host this install records its starts on, and the former ids it still drains. Creates
- * `trigger-host.json` on first use unless `ARCHON_TRIGGER_HOST` is set. Throws when the file
- * does not read: it is never chosen again silently.
+ * The host this install records its starts on, and the other ids it still drains. Creates
+ * `trigger-host.json` on first use unless `ARCHON_TRIGGER_HOST` is set, and otherwise never
+ * writes it (`rememberTriggerFileHosts` does). Throws when the file does not read: it is
+ * never chosen again silently.
  */
 export async function installTriggerHost(
   store: RecordedHostsStore,
@@ -118,36 +162,91 @@ export async function installTriggerHost(
     return {
       hostId: pinned,
       adoptedHostIds: file?.adoptedHostIds ?? [],
+      fileHostIds: file?.fileHostIds ?? [],
       from: 'ARCHON_TRIGGER_HOST',
     };
-  return {
-    ...(file ?? (await createTriggerHostFile(store, path, machineName().trim()))),
-    from: 'trigger-host.json',
-  };
+  const created =
+    file ??
+    (await createTriggerHostFile(
+      store,
+      path,
+      machineName().trim(),
+      (
+        await readTriggerFileHosts(getTriggersPath())
+      ).hostIds
+    ));
+  return { ...created, fileHostIds: created.fileHostIds ?? [], from: 'trigger-host.json' };
 }
 
 /**
- * The hosts a drain from this install covers, and the trigger files that did not read: the
- * install host, its adopted ids and the hosts the trigger files name. `executorHost` is the
- * `--host` of a `trigger execute` process, for its run end only: a drain of that host
+ * Add every host the trigger files name now to `fileHostIds`, creating `trigger-host.json`
+ * when it is missing, under `ARCHON_TRIGGER_HOST` too, where it takes the pinned host: the
+ * pin still decides the host every reader records on, and the file keeps the hosts. Writes only when a host is new, by a
+ * rename, so a reader never sees half a file. Two writers adding different hosts at once can
+ * lose one; the next read adds it again while a file names it. Returns the trigger files that
+ * did not read. Throws, naming the file, when it does not read or cannot be written.
+ */
+export async function rememberTriggerFileHosts(
+  store: RecordedHostsStore,
+  env: NodeJS.ProcessEnv = process.env,
+  machineName: () => string = hostname
+): Promise<{ failures: TriggerFileError[] }> {
+  const named = await readTriggerFileHosts(getTriggersPath());
+  const path = getTriggerHostPath();
+  const document = readTriggerHostDocument(path) ?? {
+    file: await createTriggerHostFile(
+      store,
+      path,
+      machineName().trim(),
+      named.hostIds,
+      env.ARCHON_TRIGGER_HOST?.trim()
+    ),
+    written: {},
+  };
+  const kept = document.file.fileHostIds ?? [];
+  const added = named.hostIds.filter(id => !kept.includes(id));
+  if (added.length > 0 || document.file.fileHostIds === undefined) {
+    const temporary = `${path}.${String(process.pid)}.${randomUUID()}.tmp`;
+    const content = { ...document.written, ...document.file, fileHostIds: [...kept, ...added] };
+    try {
+      writeFileSync(temporary, `${JSON.stringify(content, null, 2)}\n`, { mode: 0o600 });
+      restrictToOwner(temporary);
+      renameSync(temporary, path);
+    } catch (error) {
+      rmSync(temporary, { force: true });
+      throw new Error(
+        `The trigger host file ${path} could not be written (${(error as Error).message}).`,
+        { cause: error }
+      );
+    }
+    createLogger('trigger-host').info({ added, path }, 'trigger_host.file_hosts_remembered');
+  }
+  return { failures: named.failures };
+}
+
+/**
+ * The hosts a drain from this install covers, and judges a removed trigger file on, with the
+ * trigger files that did not read: the install host, its adopted ids and every host a trigger
+ * file has named (`rememberTriggerFileHosts`, which this read keeps current). `executorHost`
+ * is the `--host` of a `trigger execute` process, for its run end only: a drain of that host
  * handed it its run.
  */
 export async function installHosts(
   store: RecordedHostsStore,
   executorHost?: string
 ): Promise<{ hostIds: string[]; failures: TriggerFileError[] }> {
+  const { failures } = await rememberTriggerFileHosts(store);
   const install = await installTriggerHost(store);
-  const named = await readTriggerFileHosts(getTriggersPath());
   return {
     hostIds: [
       ...new Set([
         ...(executorHost === undefined ? [] : [executorHost]),
         install.hostId,
         ...install.adoptedHostIds,
-        ...named.hostIds,
+        ...install.fileHostIds,
       ]),
     ],
-    failures: named.failures,
+    failures,
   };
 }
 

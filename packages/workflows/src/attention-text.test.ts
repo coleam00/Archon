@@ -296,6 +296,24 @@ describe('a stopped refusal whose inputs were refused while mapped', () => {
   });
 });
 
+describe('a stopped refusal made after its start was recorded, with no start kept', () => {
+  test('says its start was recorded and is not kept, never that its inputs were mapped', () => {
+    const lines = refusedStartLines([
+      {
+        receiptId: 'r-1',
+        bindingId: 'b-1',
+        workflow: 'review',
+        reason: 'launch_preparation_failed',
+        refusedAt: '2026-12-01T10:00:00.000Z',
+        retryable: false,
+      },
+    ]);
+    expect(lines).toContain(
+      'archon trigger retry does not apply: it was refused after its start was recorded, but that start is not kept, so there is nothing to retry; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)'
+    );
+  });
+});
+
 describe('a stopped wake refused while it mapped', () => {
   test('names a start by hand, never a retry, a redelivery or a fire', () => {
     const lines = refusedStartLines([
