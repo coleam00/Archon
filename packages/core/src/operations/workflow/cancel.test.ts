@@ -230,26 +230,47 @@ describe('cancelWorkflow', () => {
     const row = (overrides: Partial<WorkflowRun>): WorkflowRun =>
       makePausedRun({ status: 'running', metadata: { execution_owner: owner }, ...overrides });
 
-    function topLevel(): { parent: WorkflowRun; child: WorkflowRun } {
+    // As in a fan-out: `child` finished and its process continued the parent, which started
+    // `next`. `next` can be continued apart from the parent (a durable wait `wake` resumes).
+    function topLevel(): { parent: WorkflowRun; child: WorkflowRun; next: WorkflowRun } {
       const parent = row({ id: `cancel-parent-${crypto.randomUUID()}` });
       const child = row({
         id: `cancel-child-${crypto.randomUUID()}`,
         parent_run_id: parent.id,
         status: 'completed',
       });
+      const next = row({ id: `cancel-next-${crypto.randomUUID()}`, parent_run_id: parent.id });
       mockGetWorkflowRun.mockResolvedValueOnce(parent);
-      mockFindChildRuns.mockImplementation(async id => (id === parent.id ? [child] : []));
-      return { parent, child };
+      mockFindChildRuns.mockImplementation(async id => (id === parent.id ? [child, next] : []));
+      return { parent, child, next };
     }
 
-    test('cancels it cooperatively while that process answers, stopping nothing', async () => {
-      const { parent, child } = topLevel();
+    test('cancels it and its unfinished sub-runs cooperatively while that process answers, stopping nothing', async () => {
+      const { parent, child, next } = topLevel();
       const live = await startRunLiveOwner(child.id);
       try {
         const result = await cancelWorkflow(parent.id, operator);
 
         expect(result).toMatchObject({ kind: 'cooperative', cancelled: true });
+        expect(mockCancelWorkflowRun.mock.calls.map(([id]) => id)).toEqual([parent.id, next.id]);
         expect(mockRequestDetachedRunStop.mock.calls).toEqual([[parent.id]]);
+      } finally {
+        await live.close();
+      }
+    });
+
+    test('warns of a sub-run it could not cancel', async () => {
+      const { parent, child, next } = topLevel();
+      mockCancelWorkflowRun.mockImplementation(async id => ({ cancelled: id !== next.id }));
+      const live = await startRunLiveOwner(child.id);
+      try {
+        const result = await cancelWorkflow(parent.id, operator);
+
+        expect(result).toMatchObject({ kind: 'cooperative', cancelled: true });
+        expect(result.cleanupWarnings).toContainEqual(
+          `1 sub-run(s) of run ${parent.id} could not be cancelled and may still be running. ` +
+            'Check its sub-runs, and cancel or abandon each one still running.'
+        );
       } finally {
         await live.close();
       }

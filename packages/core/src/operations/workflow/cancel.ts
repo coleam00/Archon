@@ -15,6 +15,7 @@ import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import { probeRunExecutor } from './run-executor-probe';
 import {
   cancelByOperator,
+  cascadeCancelChildren,
   abandonOwnerFacts,
   describeAbandonOwner,
   recordAbandoned,
@@ -57,7 +58,8 @@ export class CancelRefusedError extends Error {
 }
 
 /**
- * `cooperative`: the run's executor stops at its next status check. Either this
+ * `cooperative`: the run and its unfinished sub-runs are recorded `cancelled`, and each
+ * executor stops at its next status check. Either this
  * process executes the run, or the run has no live owner of its own and its executor
  * answers at another run's endpoint (`runExecutor`): a sub-run inside its root's process,
  * or a parent a finished sub-run's process continues. That process is not stopped: it
@@ -294,17 +296,35 @@ async function cancelWithoutOwner(
   );
 }
 
+/**
+ * Record the run `cancelled` and its unfinished sub-runs with it, as a stop does
+ * (`cascadeCancelChildren`): each executor, in this process or another, stops at its next
+ * status check. A sub-run is cancelled with its parent because it may be continued apart
+ * from it (a durable wait `wake` resumes); cancelling only the parent would leave it running
+ * under a run reported cancelled.
+ */
 async function cooperativeCancel(
   ctx: OperationContext,
   run: WorkflowRun
 ): Promise<CancelWorkflowResult> {
   const warnings = process.platform !== 'win32' ? await hostCommandWarnings(ctx, run) : [];
   const { cancelled } = await cancelByOperator(ctx, run.id, warnings);
+  if (!cancelled) return { kind: 'cooperative', run, cancelled };
+  const { failures } = await cascadeCancelChildren(ctx, run.id);
+  const cleanupWarnings = [
+    ...warnings,
+    ...(failures > 0
+      ? [
+          `${String(failures)} sub-run(s) of run ${run.id} could not be cancelled and may still be running. ` +
+            'Check its sub-runs, and cancel or abandon each one still running.',
+        ]
+      : []),
+  ];
   return {
     kind: 'cooperative',
     run,
     cancelled,
-    ...(cancelled && warnings.length ? { cleanupWarnings: warnings } : {}),
+    ...(cleanupWarnings.length ? { cleanupWarnings } : {}),
   };
 }
 
