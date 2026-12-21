@@ -180,6 +180,8 @@ export interface PiSessionRequest {
   thinkingLevel: AgentSessionOptions['thinkingLevel'];
   /** The tool payload; undefined keeps Pi's defaults (an unrestricted node). */
   customTools: AgentSessionOptions['customTools'];
+  /** Whether `customTools` replaces Pi's built-ins, or is registered over them. */
+  suppressBuiltinTools: boolean;
   resumed: boolean;
   extensions: PiExtensionSettings;
   extensionTurn: PiExtensionTurn | undefined;
@@ -219,10 +221,11 @@ export async function* openPiSession(
     ...(request.thinkingLevel ? { thinkingLevel: request.thinkingLevel } : {}),
     // Pi 0.68+: `tools` was repurposed as a string[] allowlist of built-in
     // tool names; the actual Tool[] payload now goes through `customTools`.
-    // `noTools: "builtin"` suppresses the default built-in set so our
-    // filtered (and env-injected bash) list isn't doubled up (the
-    // suppression-behavior bug was fixed in pi 0.70.0). When customTools
-    // is undefined (an unrestricted node) we keep Pi's defaults.
+    // `noTools: "builtin"` suppresses the default built-in set so a list we
+    // built to restrict the node or hook its shell isn't doubled up (the
+    // suppression-behavior bug was fixed in pi 0.70.0). A shell overlay is
+    // registered over Pi's own definitions by name instead, so Pi keeps
+    // building the rest of its set.
     //
     // `customTools` is also the only path through which we can attach a
     // BashSpawnHook for managed-env injection: Pi's built-in bash tool is
@@ -230,14 +233,17 @@ export async function* openPiSession(
     // options-translator.ts), so the env-aware bash MUST go through
     // customTools, not just for tool restriction.
     ...(request.customTools !== undefined
-      ? { customTools: request.customTools, noTools: 'builtin' as const }
+      ? {
+          customTools: request.customTools,
+          ...(request.suppressBuiltinTools ? { noTools: 'builtin' as const } : {}),
+        }
       : {}),
   });
 
   // Given neither `tools` nor `noTools`, Pi 1.3+ restores a reopened
   // session's tools from its transcript, so an unrestricted node would
   // inherit the restriction of the node that wrote the session.
-  if (request.resumed && request.customTools === undefined) {
+  if (request.resumed && !request.suppressBuiltinTools) {
     session.setActiveToolsByName(
       freshPiToolNames(session, request.settingsManager.getDefaultTools())
     );
