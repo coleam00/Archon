@@ -1,6 +1,8 @@
 /**
  * The checks `archon pack bindings` runs on the run-ended and asks-settled files it writes,
- * as `archon trigger check` checks them, and the config every read of the command uses.
+ * as `archon trigger check` checks them, and the config every read of the command uses. The
+ * store check reads only config.yaml, so a dry run runs it; the others read the install
+ * database, which a dry run does not open.
  */
 import { loadConfig } from '@archon/core/config/config-loader';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
@@ -34,11 +36,6 @@ async function assertRunEndedChecks(
   ended: readonly { id: string; check: RunEndedBinding }[]
 ): Promise<void> {
   if (ended.length === 0) return;
-  // The file store has no items, so a run-ended binding can never start anything there.
-  if ((await loadStoreSelection()) === 'files')
-    throw new FileStoreUnsupportedError(
-      `Run-ended bindings (${[...new Set(ended.map(item => item.id))].join(', ')})`
-    );
   const found = await runEndedTriggerCheck(
     ended.map(item => item.check),
     // Without the install's codebase records each checkout is its own project: a duplicate
@@ -64,11 +61,6 @@ async function assertAsksSettledChecks(
   asks: readonly { id: string; check: AsksSettledBinding }[]
 ): Promise<void> {
   if (asks.length === 0) return;
-  // The file store has no items or asks, so an asks-settled binding never starts there.
-  if ((await loadStoreSelection()) === 'files')
-    throw new FileStoreUnsupportedError(
-      `Asks-settled bindings (${asks.map(item => item.id).join(', ')})`
-    );
   const found = await asksSettledTriggerCheck(
     asks.map(item => item.check),
     // As for run-ended bindings, a duplicate among installed files is left to `trigger check`.
@@ -91,7 +83,30 @@ async function assertAsksSettledChecks(
     );
 }
 
-/** Every run-ended and asks-settled file's check, each kind by its own. */
+/**
+ * Refuses run-ended and asks-settled files on a file-store install, which has no items or
+ * asks for them to start from. It reads only config.yaml and opens no database, so a dry
+ * run runs it as the apply does.
+ */
+export async function assertRunChecksSupported(
+  checks: readonly { id: string; check: OnBinding }[]
+): Promise<void> {
+  if (checks.length === 0 || (await loadStoreSelection()) !== 'files') return;
+  const ids = (kind: 'runEnded' | 'asksSettled') => [
+    ...new Set(checks.filter(({ check }) => kind in check).map(item => item.id)),
+  ];
+  const ended = ids('runEnded');
+  throw new FileStoreUnsupportedError(
+    ended.length > 0
+      ? `Run-ended bindings (${ended.join(', ')})`
+      : `Asks-settled bindings (${ids('asksSettled').join(', ')})`
+  );
+}
+
+/**
+ * Every run-ended and asks-settled file's check, each kind by its own. They read the install
+ * database, so `assertRunChecksSupported` runs first and refuses a file store.
+ */
 export async function assertRunChecks(
   checks: readonly { id: string; check: OnBinding }[]
 ): Promise<void> {
