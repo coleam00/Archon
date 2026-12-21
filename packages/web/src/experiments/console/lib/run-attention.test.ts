@@ -17,6 +17,7 @@ function run(id: string, over: Partial<Run> = {}): Run {
     attention: null,
     outcome: null,
     terminalRecord: null,
+    resumeRefusal: null,
     startedAt: '2026-10-01T10:00:00.000Z',
     finishedAt: null,
     workingPath: null,

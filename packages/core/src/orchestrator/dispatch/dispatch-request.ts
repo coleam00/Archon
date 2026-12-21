@@ -148,7 +148,7 @@ async function offerResumeChoice(
   workflow: ResolvedWorkflow,
   { resumableRun }: Continuation
 ): Promise<boolean> {
-  if (!resumableRun?.working_path || continuesImplicitly(resumableRun)) return false;
+  if (resumableRun === null || continuesImplicitly(resumableRun)) return false;
   getLog().info(
     {
       workflowName: workflow.name,

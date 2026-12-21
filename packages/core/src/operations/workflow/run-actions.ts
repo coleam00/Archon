@@ -84,21 +84,15 @@ export async function resumeWorkflow(
 ): Promise<WorkflowRun> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_resume_lookup_failed');
   await ctx.assertMayAct(run, actor, 'resume');
-  // What the record alone refuses, decided where attention's `resumable` decides it.
+  // What the record alone refuses, decided where attention's `resumable` decides it. A
+  // missing checkout is refused only after the source probe (`admitWithSource`).
   const refusal = recordedResumeRefusal(run);
-  if (refusal === 'files_retired') {
-    // Its frozen source and artifacts are gone; a restart reads only its row.
-    const retired = runFilesRetiredMessage(run) ?? '';
-    const restart = restartCommandFor(run);
-    throw notResumableError(
-      restart ? `${retired} Start it again with runRestart (on the CLI: \`${restart}\`).` : retired,
-      restart
-    );
+  if (refusal === 'files_retired' || refusal === 'source_unavailable') {
+    throw recordRefusalError(run, refusal);
   }
   if (run.status === 'running') {
     await assertNoLiveOwner(ctx, run);
-    if (refusal === 'no_checkout') throw noCheckoutError(run);
-    return admitWithSource(ctx, run);
+    return admitWithSource(ctx, run, refusal);
   }
   // Abandon removes a run's worktree, so a cancelled run has no checkout left to continue.
   // The text does not say "abandoned": a cancel with a live owner also ends it cancelled.
@@ -131,14 +125,22 @@ export async function resumeWorkflow(
         'Answer it with answer instead of resuming it.',
     });
   }
-  if (refusal === 'no_checkout') throw noCheckoutError(run);
-  return admitWithSource(ctx, run);
+  return admitWithSource(ctx, run, refusal);
 }
 
-/** `run`, admitted, unless its stored source is gone: then the resume fails it (`failOnGoneSource`). */
-async function admitWithSource(ctx: OperationContext, run: WorkflowRun): Promise<WorkflowRun> {
+/**
+ * `run`, admitted, unless its stored source is gone (then the resume fails it,
+ * `failOnGoneSource`), or it has no checkout. A gone source is checked first, so a paused run
+ * that lacks both is failed rather than left paused behind a resume that cannot work.
+ */
+async function admitWithSource(
+  ctx: OperationContext,
+  run: WorkflowRun,
+  refusal: 'no_checkout' | undefined
+): Promise<WorkflowRun> {
   const gone = await recordedSourceGone(run.metadata);
   if (gone) return failOnGoneSource(ctx.store, run, gone);
+  if (refusal === 'no_checkout') throw noCheckoutError(run);
   return run;
 }
 
@@ -185,6 +187,33 @@ export async function failOnGoneSource(
       `Run ${run.id} ${outcome}: its stored workflow source is gone (${gone.message}), so it ` +
       'cannot be resumed.' +
       (restart ? ` Start it again with runRestart (on the CLI: \`${restart}\`).` : ''),
+    ...(restart === undefined ? {} : { restartCommand: restart }),
+  });
+}
+
+/**
+ * The final refusal of a run whose record alone ends it, naming its restart. Retention retired
+ * its frozen source and artifacts, and a restart reads only its row. Or it already failed
+ * because its workflow source could not be used: nothing is left to settle, and nothing is
+ * written. The text does not say the store entry is gone, as the executor also records this
+ * reason for a source this build cannot read or a capture it could not adopt.
+ */
+function recordRefusalError(
+  run: WorkflowRun,
+  refusal: 'files_retired' | 'source_unavailable'
+): ResumeRefusedError {
+  const restart = restartCommandFor(run);
+  const restartLine = restart
+    ? ` Start it again with runRestart (on the CLI: \`${restart}\`).`
+    : '';
+  if (refusal === 'files_retired') {
+    return notResumableError(`${runFilesRetiredMessage(run) ?? ''}${restartLine}`, restart);
+  }
+  return new ResumeRefusedError({
+    kind: 'source_unavailable',
+    message:
+      `Run ${run.id} failed because its workflow source could not be used (stop reason ` +
+      `source_unavailable), so it cannot be resumed.${restartLine}`,
     ...(restart === undefined ? {} : { restartCommand: restart }),
   });
 }

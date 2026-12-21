@@ -33,6 +33,7 @@ import {
 } from '@archon/workflows/schemas/workflow';
 import {
   createRunAttentionSchema,
+  recordedResumeRefusalSchema,
   workflowRunSchema as engineWorkflowRunSchema,
   workflowRunOutcomeSchema as engineWorkflowRunOutcomeSchema,
   workflowRunStatusSchema as engineWorkflowRunStatusSchema,
@@ -151,6 +152,11 @@ const operatorPauseFieldSchema = operatorPauseSchema.nullable().openapi({
     "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
 });
 
+const resumeRefusalFieldSchema = recordedResumeRefusalSchema.nullable().openapi({
+  description:
+    "Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.",
+});
+
 /** A workflow run record (wire shape with ISO string dates). */
 export const workflowRunSchema = engineWorkflowRunSchema
   .extend({
@@ -160,6 +166,7 @@ export const workflowRunSchema = engineWorkflowRunSchema
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
     event_wait_ref: eventWaitRefFieldSchema,
+    resume_refusal: resumeRefusalFieldSchema,
     started_at: z.string(),
     active_phase_started_at: z.string().nullable(),
     completed_at: z.string().nullable(),
@@ -343,6 +350,7 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
     event_wait_ref: eventWaitRefFieldSchema,
+    resume_refusal: resumeRefusalFieldSchema,
     owner_observation: ownerObservationSchema,
     /**
      * Null for a run that is not running or paused, on the attention list, and for a run
