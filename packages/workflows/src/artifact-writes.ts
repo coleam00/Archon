@@ -1,16 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomUUID } from 'node:crypto';
-import {
-  constants,
-  lstatSync,
-  mkdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-  type BigIntStats,
-} from 'node:fs';
-import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { constants, lstatSync, mkdirSync, writeFileSync, type BigIntStats } from 'node:fs';
+import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { replaceFile, replaceFileAsync } from '@archon/paths/replace-file';
 
 /**
  * Engine host writes into a run artifacts directory that a container also mounts
@@ -138,10 +130,6 @@ async function readContainedArtifactFile(path: string): Promise<string | undefin
   }
 }
 
-function temporarySibling(path: string): string {
-  return join(dirname(path), `.archon-${randomUUID()}.tmp`);
-}
-
 /**
  * Write `value` to `path`, creating its parent. Under the scoped root a new file is
  * renamed over the leaf, so an existing link is replaced and its target untouched.
@@ -154,13 +142,7 @@ export async function writeArtifactFile(path: string, value: string): Promise<vo
     return;
   }
   checkParents(contained, true);
-  const temporary = temporarySibling(path);
-  try {
-    await writeFile(temporary, value, { encoding: 'utf8', flag: 'wx' });
-    await rename(temporary, path);
-  } finally {
-    await rm(temporary, { force: true });
-  }
+  await replaceFileAsync(path, value);
 }
 
 /** Synchronous {@link writeArtifactFile}, for writers on synchronous substitution paths. */
@@ -172,13 +154,7 @@ export function writeArtifactFileSync(path: string, value: string): void {
     return;
   }
   checkParents(contained, true);
-  const temporary = temporarySibling(path);
-  try {
-    writeFileSync(temporary, value, { flag: 'wx' });
-    renameSync(temporary, path);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
+  replaceFile(path, value);
 }
 
 /** Remove `path` if present, refusing a symlinked parent under the scoped root. */

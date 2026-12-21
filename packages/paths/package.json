@@ -34,6 +34,7 @@
     "./process-owner": "./src/process-owner.ts",
     "./server-discovery": "./src/server-discovery.ts",
     "./publish-once": "./src/publish-once.ts",
+    "./replace-file": "./src/replace-file.ts",
     "./duration": "./src/duration.ts",
     "./rate-limit-backoff": "./src/rate-limit-backoff.ts",
     "./regexp": "./src/regexp.ts",

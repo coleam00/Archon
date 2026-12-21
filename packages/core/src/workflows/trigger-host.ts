@@ -35,13 +35,13 @@
  * rewrite it.
  */
 import { hostname } from 'node:os';
-import { randomUUID } from 'node:crypto';
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
 import { isMissingPathError } from '@archon/paths/missing-path';
-import { publishOnce, restrictToOwner } from '@archon/paths/publish-once';
+import { publishOnce } from '@archon/paths/publish-once';
+import { replaceFile } from '@archon/paths/replace-file';
 import type { IResourceStartStore } from '@archon/workflows/resource-start-store';
 import { getTriggersPath, readTriggerFileHosts, type TriggerFileError } from './trigger-files';
 
@@ -201,14 +201,10 @@ export async function rememberTriggerFileHosts(
   const kept = document.file.fileHostIds ?? [];
   const added = named.hostIds.filter(id => !kept.includes(id));
   if (added.length > 0 || document.file.fileHostIds === undefined) {
-    const temporary = `${path}.${String(process.pid)}.${randomUUID()}.tmp`;
     const content = { ...document.written, ...document.file, fileHostIds: [...kept, ...added] };
     try {
-      writeFileSync(temporary, `${JSON.stringify(content, null, 2)}\n`, { mode: 0o600 });
-      restrictToOwner(temporary);
-      renameSync(temporary, path);
+      replaceFile(path, `${JSON.stringify(content, null, 2)}\n`, { permissions: 'owner-only' });
     } catch (error) {
-      rmSync(temporary, { force: true });
       throw new Error(
         `The trigger host file ${path} could not be written (${(error as Error).message}).`,
         { cause: error }

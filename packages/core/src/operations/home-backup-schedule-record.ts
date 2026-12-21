@@ -4,9 +4,10 @@
  * this record is how an operator tells a failing schedule from a working one. It holds paths,
  * backup names, refusal codes and messages, never file contents or environment values.
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
+import { replaceFileAsync } from '@archon/paths/replace-file';
 
 const recordSchema = z.object({
   /**
@@ -76,8 +77,6 @@ export async function writeHomeBackupScheduleRecord(
   path: string,
   record: HomeBackupScheduleRecord
 ): Promise<void> {
-  const temporary = `${path}.${String(process.pid)}.tmp`;
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeFile(temporary, `${JSON.stringify(record)}\n`, { mode: 0o600 });
-  await rename(temporary, path);
+  await replaceFileAsync(path, `${JSON.stringify(record)}\n`, { permissions: 'owner-only' });
 }
