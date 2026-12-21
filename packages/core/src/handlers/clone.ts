@@ -592,17 +592,10 @@ export async function registerRepository(
     localPath,
     options,
     findRegistered
-  ).catch(async (error: unknown) => {
-    // The lookup above runs outside the store's lock, so a concurrent registration of this
-    // checkout can commit between it and any later step. Every refusal that follows is then
-    // really "already registered", which the lookup decides, never the error.
-    const winner = await findRegistered().catch((lookupError: unknown) => {
-      getLog().warn({ err: lookupError, path: localPath }, 'registration.relookup_failed');
-      throw error;
-    });
-    if (!winner) throw error;
-    return { codebase: winner, created: false };
-  });
+  ).catch(async (error: unknown) => ({
+    codebase: await registeredAfterFailure(error, findRegistered, localPath),
+    created: false,
+  }));
   if (!created) return existingRepository(codebase, options);
   return loadRepositoryCommands(
     codebases,
@@ -611,6 +604,25 @@ export async function registerRepository(
     codebase.repository_url,
     false
   );
+}
+
+/**
+ * The project a registration that failed after reading "not registered" lost to, else its
+ * own error. That read runs outside the store's lock, so a concurrent registration of the
+ * same path can commit between it and any later step. Every refusal that follows is then
+ * really "already registered", which the lookup decides, never the error.
+ */
+async function registeredAfterFailure(
+  error: unknown,
+  findRegistered: () => Promise<Codebase | null>,
+  path: string
+): Promise<Codebase> {
+  const winner = await findRegistered().catch((lookupError: unknown) => {
+    getLog().warn({ err: lookupError, path }, 'registration.relookup_failed');
+    throw error;
+  });
+  if (!winner) throw error;
+  return winner;
 }
 
 /** Claim a name, create storage and insert the row, unless the checkout got registered. */
@@ -798,38 +810,27 @@ export async function registerFolder(
     throw new ProjectRegistrationError(`Path is not a directory: ${resolvedPath}`);
   }
 
-  // Already registered by path — return the existing record unchanged.
-  const existing = await codebases.findCodebaseByDefaultCwd(resolvedPath);
-  if (existing) {
-    if (existing.kind !== 'folder') {
-      throw new ProjectRegistrationError(
-        `Project "${existing.name}" is already registered as a repo at ${resolvedPath}; cannot register it as a folder project.`
-      );
-    }
-    rejectExistingChoice(existing, { ...options, name });
-    return existingRegistration(existing);
-  }
+  const choice = { ...options, name };
+  const findRegistered = (): Promise<Codebase | null> =>
+    codebases.findCodebaseByDefaultCwd(resolvedPath);
+  const existing = await findRegistered();
+  if (existing) return existingFolder(existing, resolvedPath, choice);
 
-  const projectName = await claimProjectName(codebases, {
-    kind: 'folder',
-    name: name?.trim() || basename(resolvedPath),
-    default_cwd: resolvedPath,
-  });
-  const slug = slugifyFolderName(projectName);
+  const { codebase, created } = await createFolderRow(
+    codebases,
+    resolvedPath,
+    name,
+    findRegistered
+  ).catch(async (error: unknown) => ({
+    codebase: await registeredAfterFailure(error, findRegistered, resolvedPath),
+    created: false,
+  }));
+  if (!created) return existingFolder(codebase, resolvedPath, choice);
 
-  // Create the _folder/<slug>/{artifacts,logs} storage structure (no source/,
-  // no worktrees/ — folder projects are never git-isolated).
-  await ensureFolderProjectStructure(slug);
-
-  const codebase = await codebases.createCodebase({
-    name: projectName,
-    default_cwd: resolvedPath,
-    kind: 'folder',
-  });
-
+  const slug = slugifyFolderName(codebase.name);
   getLog().info(
     {
-      name: projectName,
+      name: codebase.name,
       path: resolvedPath,
       id: codebase.id,
       slug,
@@ -847,4 +848,47 @@ export async function registerFolder(
     commandCount: 0,
     alreadyExisted: false,
   };
+}
+
+/** Claim a name, create storage and insert the row, unless the folder got registered. */
+async function createFolderRow(
+  codebases: IWorkflowHostStore['codebases'],
+  resolvedPath: string,
+  name: string | undefined,
+  findRegistered: () => Promise<Codebase | null>
+): Promise<{ codebase: Codebase; created: boolean }> {
+  const projectName = await claimProjectName(codebases, {
+    kind: 'folder',
+    name: name?.trim() || basename(resolvedPath),
+    default_cwd: resolvedPath,
+  });
+  // As in createRepositoryRow: a registration of this folder that committed before the claims
+  // were read made this caller claim a free `-2` name, whose storage would belong to nothing.
+  const registered = await findRegistered();
+  if (registered) return { codebase: registered, created: false };
+
+  // Create the _folder/<slug>/{artifacts,logs} storage structure (no source/,
+  // no worktrees/ — folder projects are never git-isolated).
+  await ensureFolderProjectStructure(slugifyFolderName(projectName));
+  const codebase = await codebases.createCodebase({
+    name: projectName,
+    default_cwd: resolvedPath,
+    kind: 'folder',
+  });
+  return { codebase, created: true };
+}
+
+/** The answer for a folder path a project already holds: a repo row refuses, else unchanged. */
+function existingFolder(
+  existing: Codebase,
+  path: string,
+  options: RegistrationOptions
+): RegisterResult {
+  if (existing.kind !== 'folder') {
+    throw new ProjectRegistrationError(
+      `Project "${existing.name}" is already registered as a repo at ${path}; cannot register it as a folder project.`
+    );
+  }
+  rejectExistingChoice(existing, options);
+  return existingRegistration(existing);
 }
