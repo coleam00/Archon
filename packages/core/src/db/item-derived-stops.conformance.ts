@@ -352,8 +352,11 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
       // Abandoning the run closes the stop, and the end decides: at rest.
       const operatorEnded = await failUnknown('operator-ended');
       await endByOperator('operator-ended');
-      const failedAt = { state: 'failed', runId: operatorEnded, stops: [operatorEnded] };
-      expect(await reads(operatorEnded)).toEqual(failedAt);
+      expect(await reads(operatorEnded)).toEqual({
+        state: 'failed',
+        runId: operatorEnded,
+        stops: [operatorEnded],
+      });
       await harness.store.cancelWorkflowRun(operatorEnded);
       expect(await reads(operatorEnded)).toMatchObject({ state: 'resting', stops: [] });
 
