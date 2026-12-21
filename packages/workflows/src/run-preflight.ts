@@ -1,4 +1,14 @@
-import { walkProviderInvokingNodes } from './dag/capability-preflight';
+import {
+  type RunNodeScope,
+  walkProviderInvokingNodes,
+  walkRunProviderNodes,
+} from './dag/capability-preflight';
+import {
+  assertRunModelEfforts,
+  collectRunModelEfforts,
+  type ModelListingUnavailable,
+  type RunModelEffort,
+} from './run-model-efforts';
 import {
   type ExecutionContext,
   type ProviderRegistry,
@@ -36,6 +46,7 @@ import {
   createRunModelBindingsMetadata,
   readRunModelBindingsMetadata,
   resolveRunModelOverrides,
+  RunModelPresetValidationError,
 } from './model-validation';
 import type {
   ResolvedAiProfile,
@@ -51,7 +62,11 @@ import type {
 } from './schemas/run-config';
 import { createLogger } from '@archon/paths';
 
-export { assistantModelDefaults, resolveWorkflowModelScope } from './node-model-resolution';
+export {
+  assistantEffort,
+  assistantModelDefaults,
+  resolveWorkflowModelScope,
+} from './node-model-resolution';
 
 const log = createLogger('workflow.run-preflight');
 
@@ -183,6 +198,7 @@ async function prepareAiConfiguration(
     assistantModelDefaults(config),
     aiProfile
   );
+  const prepared = { config, aiProfile, scope };
   return {
     aiConfigurationSnapshot,
     config,
@@ -196,11 +212,8 @@ async function prepareAiConfiguration(
     runConfigMetadata,
     executionUserId,
     ...(options.codebaseId !== undefined ? { codebaseId: options.codebaseId } : {}),
-    requirements: collectRunCredentialRequirements(deps.providers, workflow, {
-      config,
-      aiProfile,
-      scope,
-    }),
+    requirements: collectRunCredentialRequirements(deps.providers, workflow, prepared),
+    modelEfforts: collectRunModelEfforts(deps.providers, workflow.nodes, prepared),
     credentialSources: [],
   };
 }
@@ -443,6 +456,8 @@ export interface PreparedRunAiConfiguration {
    * stored ones, by name, and the run records all of them (`run_credential_sources`).
    */
   credentialSources: RunCredentialSource[];
+  /** Every model and effort pairing the run's AI nodes send, with the setting that chose it. */
+  modelEfforts: readonly RunModelEffort[];
   config: WorkflowConfig;
   dbEnvVars: Record<string, string>;
   baseAiProfile: ResolvedAiProfile;
@@ -467,32 +482,17 @@ export interface RunCredentialRequirement {
 export function collectRunCredentialRequirements(
   providers: ProviderRegistry,
   workflow: ResolvedWorkflow,
-  prepared: Pick<PreparedRunAiConfiguration, 'config' | 'aiProfile' | 'scope'>
+  prepared: RunNodeScope
 ): RunCredentialRequirement[] {
   const requirements = new Map<string, RunCredentialRequirement>();
-  const models = assistantModelDefaults(prepared.config);
-  walkProviderInvokingNodes(
-    workflow.nodes,
-    {
-      scope: prepared.scope,
-      assistantModels: models,
-      aiProfile: prepared.aiProfile,
-      providers,
-      persistSessions: false,
-    },
-    ({ node, resolved }) => {
-      if (!resolved.ok) throw resolved.error;
-      const { provider, model } = resolved.resolution;
-      // A group calls no provider itself, and only a group resolves without one.
-      if (node.kind === 'loop_group' || provider === undefined) return;
-      requirements.set(JSON.stringify([provider, model, node.settingSources]), {
-        provider,
-        model,
-        ...(node.settingSources !== undefined ? { settingSources: node.settingSources } : {}),
-        vendor: requireProvider(providers, provider).credentials.vendorFor(model),
-      });
-    }
-  );
+  walkRunProviderNodes(providers, workflow.nodes, prepared, (node, { provider, model }) => {
+    requirements.set(JSON.stringify([provider, model, node.settingSources]), {
+      provider,
+      model,
+      ...(node.settingSources !== undefined ? { settingSources: node.settingSources } : {}),
+      vendor: requireProvider(providers, provider).credentials.vendorFor(model),
+    });
+  });
   return [...requirements.values()];
 }
 
@@ -505,6 +505,12 @@ export class WorkflowCredentialPreflightError extends Error {
   }
 }
 
+/** A start refused for the operator to fix (a credential, a model's effort), not a host fault. */
+export function isRunPreflightRefusal(error: unknown): boolean {
+  const refusals = [WorkflowCredentialPreflightError, RunModelPresetValidationError];
+  return refusals.some(refusal => error instanceof refusal);
+}
+
 /**
  * A credential check that could not decide, which the run starts despite. A bad
  * credential behind it then fails the first AI node as `auth`.
@@ -514,6 +520,12 @@ export interface InconclusiveCredentialCheck {
   vendor?: string;
   source: CredentialSource;
   evidence: string;
+}
+
+/** What preflight could not decide; the caller that owns the run records it. */
+export interface RunPreflightNotes {
+  credentials: InconclusiveCredentialCheck[];
+  modelListings: ModelListingUnavailable[];
 }
 
 export function credentialRefusal(
@@ -625,7 +637,7 @@ async function checkNativeCredential(
 
 type CredentialCheckDeps = Pick<
   WorkflowDeps,
-  'providers' | 'getAgentProvider' | 'selectRunCredential' | 'credentialStore'
+  'providers' | 'getAgentProvider' | 'selectRunCredential' | 'credentialStore' | 'listRunModels'
 >;
 
 const NO_SELECTION = 'could not read which stored credential to use';
@@ -652,10 +664,10 @@ type StoredCredentialOutcome =
 
 /**
  * Selects the credential this execution spends for each vendor it needs (its project's
- * default, else the install's, see `selectRunCredential`), refuses the run on a refusal or a
- * definite bad credential, and returns the checks that could not decide, which do not refuse
- * it. The caller that owns a run records them. Each call selects again, so a start and every
- * resume spend what is chosen at that moment.
+ * default, else the install's, see `selectRunCredential`) and refuses a refusal, a definite
+ * bad credential, or an effort that credential's model listing proves unsupported
+ * (`assertRunModelEfforts`). Returns what could not decide, which the run's owner records.
+ * Each call selects again, so a start and every resume spend what is chosen at that moment.
  */
 export async function assertRunCredentials(
   deps: CredentialCheckDeps,
@@ -665,7 +677,7 @@ export async function assertRunCredentials(
   // isolation. A container sees only what Archon forwards, so before the container exists
   // check stored credentials only; executeWorkflow checks it in the container context.
   context: { cwd: string; execContext?: ExecutionContext } | 'pending-container'
-): Promise<InconclusiveCredentialCheck[]> {
+): Promise<RunPreflightNotes> {
   const reads: StoredCredentialReads = { selections: new Map(), statuses: new Map() };
   const sources = new Map<string, RunCredentialSource>();
   const inconclusive = new Map<string, InconclusiveCredentialCheck>();
@@ -695,7 +707,10 @@ export async function assertRunCredentials(
     log.warn(check, 'workflow.credential_check_inconclusive');
   }
   prepared.credentialSources = [...sources.values()];
-  return [...inconclusive.values()];
+  return {
+    credentials: [...inconclusive.values()],
+    modelListings: await assertRunModelEfforts(deps, prepared, context),
+  };
 }
 
 async function checkStoredCredential(

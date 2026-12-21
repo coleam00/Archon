@@ -436,6 +436,9 @@ const EVENT_MAPPERS = {
   // A credential check at run start could not decide and the run started anyway (#5185).
   // Rendered as `text`, NOT `system`: it explains a first-node `auth` failure.
   credential_check_inconclusive: toCredentialWarning,
+  // A model listing at run start could not be read, so efforts went unchecked (#7550).
+  // Rendered as `text`: it explains a later vendor refusal of an effort.
+  model_effort_check_inconclusive: toModelListingWarning,
   // Which credential each provider of the run spends (#7822). Rendered as `text`: it
   // answers which account a run billed without opening the System toggle.
   run_credential_sources: toCredentialSources,
@@ -534,6 +537,14 @@ function toCredentialWarning(raw: RawWorkflowEvent, base: EventBase): RunEvent {
   return textEvent(
     base,
     `⚠️ Could not verify the credential for provider '${readString(raw.data, 'provider')}'${vendor ? ` (vendor '${vendor}')` : ''}${evidence ? `: ${evidence}` : ''}. The run started; a bad credential fails its first AI node.`
+  );
+}
+
+function toModelListingWarning(raw: RawWorkflowEvent, base: EventBase): RunEvent {
+  const reason = readString(raw.data, 'reason');
+  return textEvent(
+    base,
+    `⚠️ Could not check which effort levels the models of provider '${readString(raw.data, 'provider')}' offer${reason ? `: ${reason}` : ''}. The run started.`
   );
 }
 

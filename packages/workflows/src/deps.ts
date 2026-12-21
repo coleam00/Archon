@@ -35,6 +35,7 @@ import type {
   ProviderChunk,
   ProviderEvent,
   ProviderDefaultsMap,
+  ProviderModelCatalog,
   UserCredentialDelivery,
 } from '@archon/provider-contract';
 import type { UserAiPrefsLayer } from './base-ai-profile';
@@ -472,6 +473,16 @@ export interface WorkflowDeps {
     providers: Record<string, UserCredentialDelivery>;
     protectedValues: string[];
   }>;
+  /**
+   * The provider's model listing for exactly the stored credentials preflight chose for it
+   * (`{ vendor, name }`; empty: the provider's native login and the host env). The host
+   * bounds and caches it, so a run start does not ask the provider every time. Absent: the
+   * host cannot list, and preflight does not check efforts against the listed models.
+   */
+  listRunModels?: (
+    provider: string,
+    credentials: readonly { vendor: string; name: string }[]
+  ) => Promise<ProviderModelCatalog>;
   /**
    * Optional: resolve the originating user's personal AI preferences (model
    * tiers, `@custom` aliases, default assistant) from the DB. Folded into

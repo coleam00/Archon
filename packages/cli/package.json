@@ -72,6 +72,7 @@
       "src/commands/doctor-assistant-login.test.ts",
       "src/commands/doctor-config.test.ts",
       "src/commands/doctor-connected-providers.test.ts",
+      "src/commands/doctor-model-efforts.test.ts",
       "src/commands/doctor-database.test.ts",
       "src/commands/doctor-folder-project.test.ts",
       "src/commands/doctor-install.test.ts",

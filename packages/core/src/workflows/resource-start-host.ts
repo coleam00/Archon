@@ -15,7 +15,7 @@ import {
   prepareRunAiConfiguration,
   assertRunCredentials,
   type PreparedRunAiConfiguration,
-  WorkflowCredentialPreflightError,
+  isRunPreflightRefusal,
 } from '@archon/workflows/run-preflight';
 import { assertRunForgeAccess, runForgeCliContext } from '@archon/workflows/run-forge-access';
 import { resolvePrHead } from '@archon/workflows/pr-head-start';
@@ -866,7 +866,7 @@ export async function startAdmittedResourceStart(
         }),
         { workflowRunId: run.id, site: 'resource_start.launch_failed', failure: error }
       );
-      if (failed && error instanceof WorkflowCredentialPreflightError)
+      if (failed && isRunPreflightRefusal(error))
         return { success: false, workflowRunId: run.id, error: message };
       throw error;
     }
