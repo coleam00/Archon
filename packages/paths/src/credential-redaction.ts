@@ -14,7 +14,7 @@
  * through `redactLogLine`.
  */
 
-import { maskRemoteCredentialsInText } from './git-remote';
+import { maskRemoteCredentialsInText, mayHoldRemoteCredential } from './git-remote';
 
 const CREDENTIAL_ENV_KEY_SUFFIX = /(?:TOKEN|KEY|SECRET|PASSWORD)$/i;
 const CREDENTIAL_ENV_KEYS = new Set(['DATABASE_URL']);
@@ -152,14 +152,6 @@ function unescapedRun(value: string): string {
 const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
 
 /**
- * `maskRemoteCredentialsInText` with no addresses changes only text holding one of these:
- * its URL rule fires on `@` or `?`, its ssh-login rules need `@`, and its `host:path?query`
- * rule needs `?` or `#`. JSON never escapes them, so testing the raw line is enough. A new
- * rule there keyed on another character must be added here.
- */
-const MAY_HOLD_REMOTE_CREDENTIAL = /[@?#]/;
-
-/**
  * One serialized JSON log line with its secrets masked and its JSON kept valid. Each string
  * is decoded, gets the same remote-credential mask operator text gets
  * (`maskRemoteCredentialsInText`, before value replacement, as in `redactCredentialText`),
@@ -177,7 +169,9 @@ export function redactLogLine(line: string): string {
   const mayHoldSecret =
     line.search(GITHUB_INSTALLATION_TOKEN) >= 0 ||
     values.some(value => line.includes(unescapedRun(value)));
-  if (!mayHoldSecret && !MAY_HOLD_REMOTE_CREDENTIAL.test(line)) return line;
+  // JSON never escapes a remote-credential trigger, so the raw line is enough for the cheap
+  // pre-check before any token is decoded.
+  if (!mayHoldSecret && !mayHoldRemoteCredential(line)) return line;
   return line.replace(JSON_TOKEN, token => {
     if (!token.startsWith('"')) return values.includes(token) ? `"${REDACTED}"` : token;
     const text = JSON.parse(token) as string;
