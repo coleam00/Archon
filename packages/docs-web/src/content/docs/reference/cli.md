@@ -3314,6 +3314,8 @@ finished sub-run whose process continues its parent.
   that run and the process, and leaves the run unchanged: abandon does not stop a process
   it was not asked about. Cancel a pending or running run instead, or abandon the run once
   that process has exited. An endpoint that cannot be asked is refused the same way.
+  A failed or cancelled sub-run is refused the same way while its root's or parent's
+  process answers: that process may still continue the parent from the sub-run's outcome.
 - **Nothing answers for the run's executor:** abandon records `cancelled` and prints what the run recorded:
   the host and pid of the process that last executed it, and its last activity. If that
   host is not this one, or the owner ran as another user on this host, it says so:
@@ -3395,8 +3397,8 @@ run that is still at the commit it was cut from is deleted with the worktree; a 
 the launch named is always kept. The result lists each removed worktree, its branch,
 and whether the branch was deleted (`releasedWorktrees[].branchDeleted` in `--json`), and the isolation record is marked `destroyed`.
 
-When the selected run is a sub-run and no owner answers at its own endpoint,
-Archon retains its subtree's owned checkouts. A sub-run can execute inside an enclosing
+When the selected run is a sub-run and no owner answers at its own endpoint or, as
+above, at another run of its tree, Archon retains its subtree's owned checkouts. A sub-run can execute inside an enclosing
 run without publishing its own endpoint; silence does not establish that execution
 stopped. Cancellation still succeeds, with cleanup warnings. A separately resumed
 sub-run whose exact owner is stopped without warnings can release its owned checkout.

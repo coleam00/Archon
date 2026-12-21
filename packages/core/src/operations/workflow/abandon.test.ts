@@ -911,6 +911,32 @@ describe('abandon owned worktrees', () => {
       }
     );
 
+    // A finished sub-run executes nothing, but its parent's process may still continue from
+    // its outcome (a `join: all_done` fan-out reads a failed child), so it is not dead either.
+    test("refuses a failed sub-run while its parent's process answers, saying why", async () => {
+      const parent = owned(`abandon-parent-${randomUUID()}`, { status: 'running' });
+      const child = owned(`abandon-child-${randomUUID()}`, {
+        parent_run_id: parent.id,
+        status: 'failed',
+      });
+      mockGetWorkflowRun.mockImplementation(async id => (id === parent.id ? parent : child));
+      mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
+      const live = await startRunLiveOwner(parent.id);
+      try {
+        const error = await refusal(operations.abandonWorkflow(child.id, operator));
+
+        expect(error.reason).toBe('not_stopped');
+        expect(error.message).toContain(
+          `may still continue its parent run ${parent.id} from this sub-run's outcome`
+        );
+        expect(error.message).not.toContain('still executed');
+        expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+        expect(reclaim).not.toHaveBeenCalled();
+      } finally {
+        await live.close();
+      }
+    });
+
     test('abandons it and releases its checkout once that process has gone', async () => {
       const { parent, child } = parentAndChild('running');
       const live = await startRunLiveOwner(child.id);

@@ -1,5 +1,6 @@
 import { hostname } from 'node:os';
 import { releaseRunScratch } from '@archon/workflows/run-scratch';
+import { isTerminalRunStatus } from '@archon/workflows/schemas/run-status';
 import { readExecutionOwner, readOwnedWorktree } from '@archon/workflows/schemas/workflow-run';
 import type {
   ExecutionOwnerRecord,
@@ -150,16 +151,23 @@ export async function abandonWorkflow(
 /**
  * Nothing answered at the run's own endpoint, but its executor may answer at another run's
  * (`runExecutor`): a sub-run inside its root's process, or a parent a finished sub-run's
- * process continues. Abandon records a run dead and releases its checkout, so it refuses
- * while that process answers or cannot be asked.
+ * process continues. For a finished (failed or cancelled) sub-run that is the process that
+ * may still continue its parent from this sub-run's outcome. Abandon records a run dead and
+ * releases its checkout, so it refuses while that process answers or cannot be asked.
  */
 async function assertNoExecutorElsewhere(ctx: OperationContext, run: WorkflowRun): Promise<void> {
   const executor = await probeRunExecutor(ctx, run, { except: run.id });
   if (executor.kind === 'absent') return;
+  const at = executor.endpointRunId;
   if (executor.kind === 'unproven')
+    throw new AbandonRefusedError('not_stopped', unprovenExecutorRefusal(run.id, at));
+  const unchanged = `Abandon records a run whose process is gone, so run ${run.id} was not changed.`;
+  if (isTerminalRunStatus(run.status) && run.parent_run_id)
     throw new AbandonRefusedError(
       'not_stopped',
-      unprovenExecutorRefusal(run.id, executor.endpointRunId)
+      `Run ${run.id} has finished (${run.status}), but the process that answers on this host at run ${at} may still ` +
+        `continue its parent run ${run.parent_run_id} from this sub-run's outcome. ${unchanged} ` +
+        'Abandon it once that process has exited.'
     );
   const [recorded] = executor.recordedOwners;
   const ownerName = recorded
@@ -167,8 +175,7 @@ async function assertNoExecutorElsewhere(ctx: OperationContext, run: WorkflowRun
     : 'no recorded owner';
   throw new AbandonRefusedError(
     'not_stopped',
-    `Run ${run.id} is still executed by the process (${ownerName}) that answers on this host at run ${executor.endpointRunId}. ` +
-      `Abandon records a run whose process is gone, so run ${run.id} was not changed. ` +
+    `Run ${run.id} is still executed by the process (${ownerName}) that answers on this host at run ${at}. ${unchanged} ` +
       (isCancellableRun(run)
         ? 'Cancel it to stop it at its next status check, or abandon it once that process has exited.'
         : 'Abandon it once that process has exited.')
