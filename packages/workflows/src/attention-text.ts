@@ -521,11 +521,10 @@ const resumeAfterFixLine = (runId: string): string =>
   `fix what its error names, then resume it, which continues in its worktree with its completed steps: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
 
 /**
- * A failed run that is the newest on its item: its error, and the restarts. A restart from
- * the run's record repeats its inputs; naming the workflow passes others. A run its error says
- * to fix and resume (`resumeAfterFix`) leads with that resume. A run that failed with an
- * unknown outcome, on an item or not, is resumed or abandoned once its operator checked what
- * the node did; a restart would not close it.
+ * A failed run that is the newest on its item: its error, restarts and the item's end. A run
+ * its error says to fix and resume leads with that resume. A restart repeats its inputs or
+ * names others; ending the item leaves it resting on the failed run. An unknown outcome is
+ * resumed or abandoned after checking what the node did; a restart would not close it.
  */
 function failedLines(
   item: StoppedItem,
@@ -553,6 +552,7 @@ function failedLines(
     ...failed,
     ...(resumeAfterFix ? [resumeAfterFixLine(runId), `or ${again}`] : [again]),
     `or with other inputs: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
+    ...(item.item ? [`or end the item, which closes this: ${endItemCommand(item.item)}`] : []),
     show,
     readItem,
   ];

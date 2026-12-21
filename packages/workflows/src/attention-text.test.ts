@@ -379,6 +379,9 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     const lines = attentionItemWithoutRunLines(stopped({ error, resumeAfterFix: true }));
     expect(lines[0]).toContain('then resume the run.');
     leadsWithResume(lines);
+    const resume = lines.findIndex(line => line.includes('fix what its error names'));
+    const end = lines.findIndex(line => line.includes('or end the item, which closes this:'));
+    expect(end).toBeGreaterThan(resume);
   });
 
   test('a run_failed entry leads with resume, from its record or its binding', () => {
@@ -393,6 +396,7 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       'build failed: boom',
       'start it again from its record, which closes this: archon workflow restart --run run-9',
       'or with other inputs: archon workflow run --workflow build --project <project> --supersedes run-9 --input <name>=<value>',
+      'or end the item, which closes this: archon item end --project acme/web --item pr-7 --reason <why> --as <name>',
       'show the run: archon workflow get run-9',
       'read the item: archon workflow runs --item-of run-9',
     ]);
