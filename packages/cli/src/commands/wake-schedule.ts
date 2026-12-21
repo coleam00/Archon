@@ -37,6 +37,7 @@ import {
   replaceNativeSchedule,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
+  type NativeScheduleStatus,
   type NativeScheduleTarget,
   type ScheduledExecutable,
 } from '../triggers/native-schedule';
@@ -303,8 +304,6 @@ export function wakeJobPassesOn(
   return job.lastWakePass;
 }
 
-type InstalledWakeJob = Extract<WakeJob, { installed: true }>;
-
 /**
  * The CLI arguments that install the wake job again with `job`'s own interval, and no flag
  * when that interval is unreadable, so the installing code's default applies.
@@ -337,10 +336,11 @@ export function showArchonCommands(steps: string[][]): string {
  * Why the scheduler cannot run the installed wake job (its recorded executable is gone, or the
  * scheduler has not loaded it), with its repair rendered by `show`, which also renders the
  * space or break that follows the colon; undefined when it can.
- * `wake schedule status` and `archon update` show the same repair, each as its own commands.
+ * `wake schedule status`, `trigger check` and `archon update` show the same repair, each as its
+ * own commands.
  */
 export function describeWakeJobHealth(
-  job: InstalledWakeJob,
+  job: ScheduledExecutable & Pick<NativeScheduleStatus, 'path' | 'registered' | 'intervalSeconds'>,
   show: (steps: string[][]) => string
 ): string | undefined {
   return describeScheduleHealth(

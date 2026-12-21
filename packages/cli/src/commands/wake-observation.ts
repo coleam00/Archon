@@ -15,6 +15,7 @@ import {
 } from '../triggers/native-schedule';
 import { readWakeLastPass, wakeLastPassPath } from '@archon/core/workflows/wake-last-pass';
 import {
+  describeWakeJobHealth,
   describeWakeLastPass,
   showArchonCommands,
   WAKE_SCHEDULE_INSTALL_COMMAND,
@@ -163,7 +164,17 @@ async function observingReport(
     const target = workflowWakeScheduleTarget();
     const job = await inspectNativeSchedule(target, schedules);
     const watcher = { installed: job !== undefined, registered: job?.registered ?? false };
-    if (watcher.registered) {
+    if (job?.registered) {
+      // A job stays loaded after its executable is gone, and its last recorded pass may have
+      // succeeded, so the executable is checked first.
+      const broken = describeWakeJobHealth(job, steps => ` ${showArchonCommands(steps)}`);
+      if (broken !== undefined)
+        return {
+          sources,
+          watcher,
+          unwatched: true,
+          fix: `${broken}. Until then these sources are observed only while ${server}.`,
+        };
       const seen = await registeredWatcher(target, watcher);
       return {
         sources,

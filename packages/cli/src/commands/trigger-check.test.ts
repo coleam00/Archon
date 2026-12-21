@@ -755,8 +755,8 @@ test('names the observing sources nothing watches with the fix, and the watcher 
   expect((await check()).observing).toMatchObject({ sources: observed, unwatched: false });
 });
 
-test('advises reinstalling an installed wake job the scheduler has not loaded at its own interval', async () => {
-  const { root, check, scheduler, schedules } = await fixture();
+/** Points `ARCHON_WEBHOOK_SOURCES` at a file with one observing source; returns the file's path. */
+async function observingSource(root: string): Promise<string> {
   const plugin = join(root, 'source.mjs');
   await writeFile(
     plugin,
@@ -773,6 +773,12 @@ test('advises reinstalling an installed wake job the scheduler has not loaded at
     })
   );
   process.env.ARCHON_WEBHOOK_SOURCES = sources;
+  return sources;
+}
+
+test('advises reinstalling an installed wake job the scheduler has not loaded at its own interval', async () => {
+  const { root, check, scheduler, schedules } = await fixture();
+  await observingSource(root);
   await installNativeSchedule(workflowWakeScheduleConfig(120), schedules);
   scheduler.unloaded = true;
 
@@ -786,24 +792,42 @@ test('advises reinstalling an installed wake job the scheduler has not loaded at
   });
 });
 
+test('reports a loaded wake job whose executable is gone as watching nothing, though its last pass succeeded', async () => {
+  const { root, check, schedules } = await fixture();
+  await observingSource(root);
+  const executable = join(root, 'archon');
+  await writeFile(executable, '');
+  const job = workflowWakeScheduleConfig(120);
+  await installNativeSchedule(
+    { ...job, programArguments: [executable, ...job.programArguments.slice(1)] },
+    schedules
+  );
+  await mkdir(dirname(wakeLastPassPath()), { recursive: true });
+  await writeWakeLastPass(wakeLastPassPath(), {
+    at: '2026-11-23T21:30:00.000Z',
+    pid: 1,
+    ok: true,
+    parts: {},
+  });
+  expect((await check()).observing).toMatchObject({ unwatched: false });
+
+  await rm(executable);
+  const gone = await check();
+  expect(gone.observing).toMatchObject({
+    watcher: { installed: true, registered: true },
+    unwatched: true,
+  });
+  expect(gone.observing?.fix).toContain(executable);
+  expect(gone.observing?.fix).toContain(
+    'archon workflow wake schedule remove, then archon workflow wake schedule install --interval 120'
+  );
+  // A report, not a binding problem: the check still passes.
+  expect(gone.exitCode).toBe(0);
+});
+
 test('sees the wake watcher, and removes it, under another spelling of the home', async () => {
   const { root, archonHome, check, schedules } = await fixture();
-  const plugin = join(root, 'source.mjs');
-  await writeFile(
-    plugin,
-    'export default () => ({ receive: async () => ({ kind: "ignored" }), observe: async () => ({ events: [] }) });\n'
-  );
-  const sources = join(root, 'sources.json');
-  await writeFile(
-    sources,
-    JSON.stringify({
-      version: 1,
-      sources: [
-        { sourceInstanceId: 'github', module: plugin, config: {}, observe: { everySeconds: 60 } },
-      ],
-    })
-  );
-  process.env.ARCHON_WEBHOOK_SOURCES = sources;
+  const sources = await observingSource(root);
   const alias = join(root, 'home-link');
   await symlink(archonHome, alias, 'junction');
   process.env.ARCHON_HOME = alias;
