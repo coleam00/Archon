@@ -131,6 +131,8 @@ export {
   noDefaultProviderMessage,
   NO_DEFAULT_PROVIDER_MESSAGE,
   NoDefaultProviderError,
+  NO_DEFAULT_PROVIDER_REFUSALS,
+  type NoDefaultProviderRefusal,
   PROVIDER_INSTALL_COMMAND,
   providerVersionMismatchMessage,
   CREDENTIAL_KINDS,

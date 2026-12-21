@@ -115,6 +115,13 @@ curl -X POST http://localhost:3090/api/conversations \
 
 Returns the created conversation as `{ conversationId, id }`.
 
+When nothing names a provider for the conversation — the `codebaseId` project has no assistant
+of its own and no default is configured — nothing is created and the route answers **400** with
+`{ "error": "...", "refusal": { "code": "no_default_provider" | "no_provider_installed" } }`:
+`error` says what to run, and `refusal.code` is what to branch on — `no_provider_installed`
+when no provider is installed at all, `no_default_provider` when one is installed but none is
+the default.
+
 A conversation has two ids. `conversationId` (`platform_conversation_id` in a listed row) is
 its platform id: the `{id}` in every `/api/conversations/{id}` path. `id` is its record id, which [starting a run](#start-a-run) takes as `conversation`. `GET
 /api/conversations` lists both for each conversation.
