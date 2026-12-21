@@ -13824,6 +13824,7 @@ export interface components {
             cleanupWarnings: string[];
             /** @enum {string} */
             stop: 'cooperative';
+            cascadeFailures?: number;
           }
         | {
             runId: string;
@@ -13943,6 +13944,7 @@ export interface components {
                 cleanupWarnings: string[];
                 /** @enum {string} */
                 stop: 'cooperative';
+                cascadeFailures?: number;
               }
             | {
                 runId: string;

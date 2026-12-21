@@ -290,8 +290,7 @@ export class SlackWorkflowBridge {
   ): Promise<void> {
     let note = `Stopped the run's live owner process (pid ${String(result.pid)}), then cancelled the run.`;
     for (const warning of result.cleanupWarnings ?? []) note += `\n:warning: ${warning}`;
-    if (result.cascadeFailures > 0)
-      note += `\n:warning: ${String(result.cascadeFailures)} sub-run(s) could not be cancelled and may still be running — check \`archon workflow status\`.`;
+    for (const warning of cascadeFailureWarnings(result.cascadeFailures)) note += `\n${warning}`;
     if (result.blockedParentRunId)
       note += `\n:warning: Parent run \`${result.blockedParentRunId}\` was blocked on this sub-run and stays paused. Resume it so it reads this sub-run's outcome, or abandon it too.`;
     await this.postActionNote(body, runId, note);
@@ -303,7 +302,10 @@ export class SlackWorkflowBridge {
     result: Extract<RunActionResult, { kind: 'cooperative' }>
   ): Promise<void> {
     const note = result.cancelled
-      ? (result.cleanupWarnings ?? []).map(warning => `:warning: ${warning}`).join('\n')
+      ? [
+          ...(result.cleanupWarnings ?? []).map(warning => `:warning: ${warning}`),
+          ...cascadeFailureWarnings(result.cascadeFailures ?? 0),
+        ].join('\n')
       : `:information_source: Run \`${runId}\` already finished — nothing to cancel.`;
     if (note) await this.postActionNote(body, runId, note);
   }
@@ -343,6 +345,15 @@ export class SlackWorkflowBridge {
  * Why the run did not continue. `recorded` is true when the action recorded an answer or a
  * decision first; a plain resume records nothing.
  */
+/** What a cancel that cascaded to a run's sub-runs warns of: those it could not cancel. */
+function cascadeFailureWarnings(cascadeFailures: number): string[] {
+  return cascadeFailures > 0
+    ? [
+        `:warning: ${String(cascadeFailures)} sub-run(s) could not be cancelled and may still be running — check \`archon workflow status\`.`,
+      ]
+    : [];
+}
+
 function notResumedNote(
   result: Pick<Extract<RunActionResult, { resumed: boolean }>, 'waitingForCapacity' | 'refusal'>,
   recorded: boolean

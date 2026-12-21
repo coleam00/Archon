@@ -251,7 +251,7 @@ describe('cancelWorkflow', () => {
       try {
         const result = await cancelWorkflow(parent.id, operator);
 
-        expect(result).toMatchObject({ kind: 'cooperative', cancelled: true });
+        expect(result).toMatchObject({ kind: 'cooperative', cancelled: true, cascadeFailures: 0 });
         expect(mockCancelWorkflowRun.mock.calls.map(([id]) => id)).toEqual([parent.id, next.id]);
         expect(mockRequestDetachedRunStop.mock.calls).toEqual([[parent.id]]);
       } finally {
@@ -266,11 +266,7 @@ describe('cancelWorkflow', () => {
       try {
         const result = await cancelWorkflow(parent.id, operator);
 
-        expect(result).toMatchObject({ kind: 'cooperative', cancelled: true });
-        expect(result.cleanupWarnings).toContainEqual(
-          `1 sub-run(s) of run ${parent.id} could not be cancelled and may still be running. ` +
-            'Check its sub-runs, and cancel or abandon each one still running.'
-        );
+        expect(result).toMatchObject({ kind: 'cooperative', cancelled: true, cascadeFailures: 1 });
       } finally {
         await live.close();
       }

@@ -71,6 +71,7 @@ function cancelledLines(run: RunCancelled): string[] {
         ...head,
         "It and its unfinished sub-runs stop at their executors' next status check.",
         ...warnings,
+        ...runTreeCancellationWarnings(run.cascadeFailures ?? 0, null),
       ];
     case 'stopped':
       return [

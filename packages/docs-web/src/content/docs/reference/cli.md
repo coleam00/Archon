@@ -3189,8 +3189,9 @@ Under `--json` a cancel prints `{ "ok": true, "runs": [...] }`, one entry per ru
 cancelled, in start order: `{ "runId", "workflowName", "stop", "pid"?, "cleanupWarnings",
 "cascadeFailures"?, "blockedParentRunId"? }`. `stop` is `pending` for a run withdrawn before
 it started (no process was stopped), `cooperative` for a run that, with its unfinished
-sub-runs, stops at its executor's next status check, and `stopped` for a run whose live owner process `pid` was stopped first; only
-`stopped` carries `pid`, `cascadeFailures` and `blockedParentRunId`.
+sub-runs, stops at its executor's next status check, and `stopped` for a run whose live owner process `pid` was stopped first. Only `stopped`
+carries `pid` and `blockedParentRunId`. `cooperative` and `stopped` carry `cascadeFailures`
+when some of the run's unfinished sub-runs could not be cancelled and may still be running.
 
 A refusal exits `2` and leaves each refused run unchanged. Under `--json` it prints
 `{ "ok": false, "refusal": { "code", "message", ... } }`; branch on `code`, never on the
@@ -3238,7 +3239,7 @@ rule, cancel records the run and its unfinished sub-runs `cancelled`, and that e
 stops the run at its next status check; the process is not stopped, because it was started
 for another run and may serve others. A sub-run that another process continues apart from
 its parent (a durable wait that `wake` resumes) is cancelled too, so it starts no further
-node. A sub-run that cannot be cancelled is reported as a warning in `cleanupWarnings`. When the endpoint that
+node. Sub-runs that could not be cancelled are counted in `cascadeFailures`. When the endpoint that
 would answer cannot be asked, cancel refuses `not_stopped` and names that run. When nothing
 answers, cancel refuses and points at abandon, as for any other running run. A sub-run resumed on its own (after a
 durable wait or a scheduled resume) has its own owner, and cancel stops that owner like

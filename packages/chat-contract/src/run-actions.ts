@@ -51,6 +51,8 @@ export const runActionResultSchema = z.discriminatedUnion('kind', [
     kind: z.literal('cooperative'),
     cancelled: z.boolean(),
     cleanupWarnings: z.array(z.string()).optional(),
+    /** Optional so a host from before cooperative cancel cascaded still conforms. */
+    cascadeFailures: z.number().int().nonnegative().optional(),
   }),
   z.object({
     kind: z.literal('stopped'),

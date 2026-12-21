@@ -71,7 +71,14 @@ export class CancelRefusedError extends Error {
  * checkout is reclaimed.
  */
 export type CancelWorkflowResult =
-  | { kind: 'cooperative'; run: WorkflowRun; cancelled: boolean; cleanupWarnings?: string[] }
+  | {
+      kind: 'cooperative';
+      run: WorkflowRun;
+      cancelled: boolean;
+      /** Unfinished sub-runs the cascade could not cancel; they may still be running. */
+      cascadeFailures: number;
+      cleanupWarnings?: string[];
+    }
   | { kind: 'pending'; run: WorkflowRun; cleanupWarnings?: string[] }
   | ({ kind: 'stopped'; pid: number } & Omit<AbandonWorkflowResult, 'cancelled'>);
 
@@ -309,22 +316,14 @@ async function cooperativeCancel(
 ): Promise<CancelWorkflowResult> {
   const warnings = process.platform !== 'win32' ? await hostCommandWarnings(ctx, run) : [];
   const { cancelled } = await cancelByOperator(ctx, run.id, warnings);
-  if (!cancelled) return { kind: 'cooperative', run, cancelled };
+  if (!cancelled) return { kind: 'cooperative', run, cancelled, cascadeFailures: 0 };
   const { failures } = await cascadeCancelChildren(ctx, run.id);
-  const cleanupWarnings = [
-    ...warnings,
-    ...(failures > 0
-      ? [
-          `${String(failures)} sub-run(s) of run ${run.id} could not be cancelled and may still be running. ` +
-            'Check its sub-runs, and cancel or abandon each one still running.',
-        ]
-      : []),
-  ];
   return {
     kind: 'cooperative',
     run,
     cancelled,
-    ...(cleanupWarnings.length ? { cleanupWarnings } : {}),
+    cascadeFailures: failures,
+    ...(warnings.length ? { cleanupWarnings: warnings } : {}),
   };
 }
 

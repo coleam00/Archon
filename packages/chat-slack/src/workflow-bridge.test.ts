@@ -241,7 +241,7 @@ test('cancel renders stopped-owner cleanup and cascade facts', async () => {
   expect(notes).toContain('2 sub-run');
   expect(notes).toContain('parent');
 });
-test('cancel renders cooperative cleanup warnings', async () => {
+test('cancel renders cooperative cleanup warnings and sub-runs it could not cancel', async () => {
   await started();
   runAction.mockResolvedValue({
     status: 'done',
@@ -249,12 +249,14 @@ test('cancel renders cooperative cleanup warnings', async () => {
       kind: 'cooperative',
       cancelled: true,
       cleanupWarnings: ['Possible untracked background work. Inspect checkout processes.'],
+      cascadeFailures: 2,
     },
   });
   await click('cancel:run');
   expect(JSON.stringify(slack.posts)).toContain(
     'Possible untracked background work. Inspect checkout processes.'
   );
+  expect(JSON.stringify(slack.posts)).toContain('2 sub-run');
 });
 test('cancel after terminal uses clicked message as the fallback target', async () => {
   await started();
