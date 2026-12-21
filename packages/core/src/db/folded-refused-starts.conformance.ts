@@ -201,6 +201,7 @@ export function describeSqlFoldedRefusedStartConformance(
       const standalone = (await quiet.fire()).receiptId;
       // Last: a later start of the binding would replace a refusal on no item.
       const noItem = await quiet.fireRefusedBeforeLaunch(false);
+      const ids: string[] = [folded, standalone, noItem];
 
       const shown = (await listAttentionQueue(itemDeps(harness).queue)).flatMap(entry =>
         !('kind' in entry)
@@ -214,16 +215,14 @@ export function describeSqlFoldedRefusedStartConformance(
                 }))
               : []
       );
-      expect(shown.filter(entry => [folded, standalone, noItem].includes(entry.receiptId))).toEqual(
+      expect(shown.filter(entry => ids.includes(entry.receiptId))).toEqual(
         expect.arrayContaining([
           { receiptId: folded, on: 'stop of once-stopped' },
           { receiptId: standalone, on: 'once-quiet' },
           { receiptId: noItem, on: null },
         ])
       );
-      expect(
-        shown.filter(entry => [folded, standalone, noItem].includes(entry.receiptId))
-      ).toHaveLength(3);
+      expect(shown.filter(entry => ids.includes(entry.receiptId))).toHaveLength(3);
     } finally {
       await harness.close();
     }
