@@ -156,7 +156,9 @@ describe('maskRemoteCredentials', () => {
     ['https://user:secret@git.example/acme/app', 'https://***@git.example/acme/app'],
     ['https://user:se/cr@et@git.example/acme/app', 'https://***@git.example/acme/app'],
     ['https://user:a#secret@git.example/acme/app', 'https://***'],
-    ['https://git.example/acme/app?token=a@secret', 'https://***'],
+    ['https://git.example/acme/app?token=a@secret', 'https://git.example/acme/app?***'],
+    // Documented over-mask: a port then a path `@` reads like an all-digit password with a `/`.
+    ['https://github.com:443/acme/one@v2.git', 'https://***@v2.git'],
     ['ssh://secret@git.example:2222/acme/app', 'ssh://***@git.example:2222/acme/app'],
     ['user:secret@git.example:acme/app', '***@git.example:acme/app'],
     ['git@git.example:acme/app?token=secret', 'git@git.example:acme/app?***'],
@@ -167,6 +169,7 @@ describe('maskRemoteCredentials', () => {
 
   test.each([
     'https://github.com/acme/app.git',
+    'https://github.com/acme/one@v2.git',
     'git@github.com:acme/app.git',
     'ssh://git@github.com/acme/app',
     'gh-work:acme/app',
@@ -198,6 +201,39 @@ describe('maskRemoteCredentialsInText', () => {
     expect(maskRemoteCredentialsInText(text, [address])).toBe(
       "user '***' refused, *** unknown, password ***"
     );
+  });
+
+  test('leaves links alone when a known address has an `@` in its path', () => {
+    const text = 'https://github.com/acme/one/issues/5';
+    expect(maskRemoteCredentialsInText(text, ['https://github.com/acme/one@v2.git'])).toBe(text);
+    expect(maskRemoteCredentialsInText(text)).toBe(text);
+  });
+
+  test('keeps a login the known address prints in its path, but masks the login', () => {
+    const address = 'https://acme@github.com/acme/repo.git';
+    expect(
+      maskRemoteCredentialsInText(
+        `clone ${address} failed; see https://github.com/acme/repo/issues/5`,
+        [address]
+      )
+    ).toBe(
+      'clone https://***@github.com/acme/repo.git failed; see https://github.com/acme/repo/issues/5'
+    );
+  });
+
+  test.each([
+    [
+      'https://user:se/cr@et@git.example/acme/app',
+      'pw se/cr@et and user:se/cr@et',
+      'pw *** and ***',
+    ],
+    [
+      'https://ghp_x@github.com/acme/app',
+      'token ghp_x rejected for https://ghp_x@github.com/acme/app',
+      'token *** rejected for https://***@github.com/acme/app',
+    ],
+  ])('masks the login of known address %s everywhere', (address, text, expected) => {
+    expect(maskRemoteCredentialsInText(text, [address])).toBe(expected);
   });
 
   test('masks a known address whose credential holds spaces and quotes', () => {
