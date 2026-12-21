@@ -1383,7 +1383,7 @@ describe('server trigger host', () => {
       ]);
       expect(servedTriggerHosts).toEqual([served]);
       expect(infoSpy).toHaveBeenCalledWith(
-        { hostId: served, adoptedHostIds: [], from },
+        { hostId: served, adoptedHostIds: [], fileHostIds: [], from },
         'resource_start_host_enabled'
       );
     } finally {

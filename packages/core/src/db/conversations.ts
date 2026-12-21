@@ -1,4 +1,4 @@
-import { noDefaultProviderMessage } from '@archon/provider-contract';
+import { NoDefaultProviderError } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
 import type { ConversationCheckout, UpdateConversationInput } from '../schemas/conversation';
 /**
@@ -131,7 +131,7 @@ export async function getOrCreateConversation(
     assistantType = (await loadConfig()).assistant;
   }
 
-  if (assistantType === undefined) throw new Error(noDefaultProviderMessage(providerRegistry));
+  if (assistantType === undefined) throw new NoDefaultProviderError(providerRegistry);
 
   const created = await pool.query<Conversation>(
     'INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id, ai_assistant_type, codebase_id, cwd, user_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',

@@ -296,6 +296,24 @@ describe('a stopped refusal whose inputs were refused while mapped', () => {
   });
 });
 
+describe('a stopped refusal made after its start was recorded, with no start kept', () => {
+  test('says its start was recorded and is not kept, never that its inputs were mapped', () => {
+    const lines = refusedStartLines([
+      {
+        receiptId: 'r-1',
+        bindingId: 'b-1',
+        workflow: 'review',
+        reason: 'launch_preparation_failed',
+        refusedAt: '2026-12-01T10:00:00.000Z',
+        retryable: false,
+      },
+    ]);
+    expect(lines).toContain(
+      'archon trigger retry does not apply: it was refused after its start was recorded, but that start is not kept, so there is nothing to retry; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)'
+    );
+  });
+});
+
 describe('a stopped wake refused while it mapped', () => {
   test('names a start by hand, never a retry, a redelivery or a fire', () => {
     const lines = refusedStartLines([
@@ -361,6 +379,9 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     const lines = attentionItemWithoutRunLines(stopped({ error, resumeAfterFix: true }));
     expect(lines[0]).toContain('then resume the run.');
     leadsWithResume(lines);
+    const resume = lines.findIndex(line => line.includes('fix what its error names'));
+    const end = lines.findIndex(line => line.includes('or end the item, which closes this:'));
+    expect(end).toBeGreaterThan(resume);
   });
 
   test('a run_failed entry leads with resume, from its record or its binding', () => {
@@ -375,6 +396,7 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       'build failed: boom',
       'start it again from its record, which closes this: archon workflow restart --run run-9',
       'or with other inputs: archon workflow run --workflow build --project <project> --supersedes run-9 --input <name>=<value>',
+      'or end the item, which closes this: archon item end --project acme/web --item pr-7 --reason <why> --as <name>',
       'show the run: archon workflow get run-9',
       'read the item: archon workflow runs --item-of run-9',
     ]);

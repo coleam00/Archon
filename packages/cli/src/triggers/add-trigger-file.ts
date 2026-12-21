@@ -54,9 +54,11 @@ async function placeFile(path: string, stage: (partial: string) => Promise<void>
  * nothing. No match, or more than one, refuses and removes nothing.
  *
  * The removal is a single unlink: a completing run reads the whole file or does not find it,
- * and a file listed but gone by its read counts as never listed (`readListedFile`). It cancels
- * nothing: a start the file already made, admitted, queued or held, keeps the binding its
- * receipt recorded (`startFile` keeps a waiting start whose file is gone).
+ * and a file listed but gone by its read counts as never listed (`readListedFile`). An
+ * admitted start runs as before. A waiting start a run caused, on a host this install drains
+ * (which keeps every host its trigger files have named until the operator releases it), is
+ * refused on its item at its next drain (`startFile`); other starts keep the binding their
+ * receipt recorded.
  */
 export async function removeTriggerFile(id: string, directory: string): Promise<string> {
   const matches = (await readTriggerJson(directory)).flatMap(({ file, value }) =>

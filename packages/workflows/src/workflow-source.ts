@@ -76,6 +76,7 @@ export {
   capturedSourceReadGuard,
   isSourceReadFailure,
   isSystemError,
+  WorkflowSourceGoneError,
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
 } from './workflow-source/integrity';
@@ -109,6 +110,7 @@ export {
   assertWorkflowSourceIntegrity,
   loadWorkflowSource,
   preparedSourceConfigRoot,
+  recordedSourceGone,
   resolveChildBaseDefinitions,
   resolveChildDiscoveryRoot,
   resolveChildInstalledPacks,

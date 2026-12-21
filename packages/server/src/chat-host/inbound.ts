@@ -204,7 +204,12 @@ export function registerChatInbound(
         // A cooperative cancel that lost the race to the run's end is a `not_running` refusal.
         return {
           status: 'done',
-          result: { kind: 'cooperative', cancelled: true, cleanupWarnings: run.cleanupWarnings },
+          result: {
+            kind: 'cooperative',
+            cancelled: true,
+            cleanupWarnings: run.cleanupWarnings,
+            cascadeFailures: run.cascadeFailures ?? 0,
+          },
         };
       case 'stopped':
         return {

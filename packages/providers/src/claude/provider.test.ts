@@ -55,6 +55,10 @@ mock.module('@anthropic-ai/claude-agent-sdk', () => ({
   archiveSession: unmocked('archiveSession'),
   unarchiveSession: unmocked('unarchiveSession'),
   matchDeniedModels: unmocked('matchDeniedModels'),
+  copySubagentsForFork: unmocked('copySubagentsForFork'),
+  copyTranscriptForFork: unmocked('copyTranscriptForFork'),
+  loadRemoteControlHost: unmocked('loadRemoteControlHost'),
+  readUsageStats: unmocked('readUsageStats'),
 }));
 
 import {

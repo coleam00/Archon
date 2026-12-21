@@ -3328,6 +3328,60 @@ declare module 'archon:script' {
         readonly reason: string;
         readonly fix: string;
       }>;
+      readonly refusedStarts?: ReadonlyArray<{
+        readonly receiptId: string;
+        readonly bindingId: string;
+        readonly hostId: string | null;
+        readonly workflow: string | null;
+        readonly itemKey: string | null;
+        readonly reason: string;
+        readonly limit?: {
+          readonly name: string;
+          readonly starts: number;
+          readonly granted: number;
+          readonly used: number;
+          readonly bindingId: string;
+          readonly workflow: string;
+          readonly receiptId?: string;
+        };
+        readonly fileSetting?: {
+          readonly setting: string;
+          readonly path: string;
+          readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+        };
+        readonly checkoutHeld?: {
+          readonly runId: string;
+          readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+          readonly itemKey?: string;
+          readonly requestId?: string;
+        };
+        readonly binding?: {
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
+        };
+        readonly route?: {
+          readonly kind: 'redeliver';
+          readonly deliveryId: string;
+        } | {
+          readonly kind: 'resend';
+          readonly messageId: string;
+        } | {
+          readonly kind: 'readd_label';
+          readonly label: string;
+        } | {
+          readonly kind: 'wake';
+        };
+        readonly problem?: string;
+        readonly inputs?: ReadonlyArray<string>;
+        readonly reasonText: string;
+        readonly causedBy?: {
+          readonly runId: string;
+          readonly workflow: string;
+        };
+        readonly restartOf?: string;
+        readonly retryable: boolean;
+      }>;
       readonly cause?: string;
       readonly failed?: {
         readonly error: string | null;
@@ -3388,7 +3442,7 @@ declare module 'archon:script' {
         readonly bindingId: string;
         readonly hostId: string | null;
         readonly workflow: string | null;
-        readonly itemKey: string;
+        readonly itemKey: string | null;
         readonly reason: string;
         readonly limit?: {
           readonly name: string;
@@ -4619,6 +4673,60 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         }>;
+        readonly refusedStarts?: ReadonlyArray<{
+          readonly receiptId: string;
+          readonly bindingId: string;
+          readonly hostId: string | null;
+          readonly workflow: string | null;
+          readonly itemKey: string | null;
+          readonly reason: string;
+          readonly limit?: {
+            readonly name: string;
+            readonly starts: number;
+            readonly granted: number;
+            readonly used: number;
+            readonly bindingId: string;
+            readonly workflow: string;
+            readonly receiptId?: string;
+          };
+          readonly fileSetting?: {
+            readonly setting: string;
+            readonly path: string;
+            readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          };
+          readonly checkoutHeld?: {
+            readonly runId: string;
+            readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+            readonly itemKey?: string;
+            readonly requestId?: string;
+          };
+          readonly binding?: {
+            readonly file: string;
+            readonly reason: string;
+            readonly fix: string;
+          };
+          readonly route?: {
+            readonly kind: 'redeliver';
+            readonly deliveryId: string;
+          } | {
+            readonly kind: 'resend';
+            readonly messageId: string;
+          } | {
+            readonly kind: 'readd_label';
+            readonly label: string;
+          } | {
+            readonly kind: 'wake';
+          };
+          readonly problem?: string;
+          readonly inputs?: ReadonlyArray<string>;
+          readonly reasonText: string;
+          readonly causedBy?: {
+            readonly runId: string;
+            readonly workflow: string;
+          };
+          readonly restartOf?: string;
+          readonly retryable: boolean;
+        }>;
         readonly cause?: string;
         readonly failed?: {
           readonly error: string | null;
@@ -4679,7 +4787,7 @@ declare module 'archon:script' {
           readonly bindingId: string;
           readonly hostId: string | null;
           readonly workflow: string | null;
-          readonly itemKey: string;
+          readonly itemKey: string | null;
           readonly reason: string;
           readonly limit?: {
             readonly name: string;

@@ -339,8 +339,9 @@ describe('a start limit', () => {
   });
 
   // A healthy sibling of the same end moves the item past the run whose stop holds the limit;
-  // the refusal is then listed on its own, naming that run, and the sibling does not close it.
-  test('a start refused at its limit stays listed after a sibling binding of the same end moves the item on', async () => {
+  // the refusal then shows on the sibling's stop, naming the run that caused it, and the sibling
+  // does not close it.
+  test('a start refused at its limit shows on the stop of a sibling binding of the same end that moved the item on', async () => {
     const fixture = await makeFixture(track, 'limit-sibling');
     writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'check.yaml'), CHECK);
     const again = { runEnded: { workflowName: 'check', outcome: 'again' } };
@@ -363,16 +364,20 @@ describe('a start limit', () => {
     const items = (
       JSON.parse(
         await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json'])
-      ) as { items: { kind: string; start?: Record<string, unknown> }[] }
-    ).items.filter(item => item.kind === 'refused_start');
+      ) as { items: { kind: string; stoppedIn?: { workflow: string } }[] }
+    ).items.filter(item => item.kind === 'refused_start' || item.kind === 'stopped');
     expect(items).toMatchObject([
       {
-        start: {
-          bindingId: 'check-again',
-          reason: 'start_limit',
-          limit: { name: 'check-again-limit', used: 1 },
-          causedBy: { runId: checks[1], workflow: 'check' },
-        },
+        kind: 'stopped',
+        stoppedIn: { workflow: 'quick' },
+        refusedStarts: [
+          {
+            bindingId: 'check-again',
+            reason: 'start_limit',
+            limit: { name: 'check-again-limit', used: 1 },
+            causedBy: { runId: checks[1], workflow: 'check' },
+          },
+        ],
       },
     ]);
   });

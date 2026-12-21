@@ -849,13 +849,21 @@ export interface paths {
             'application/json': components['schemas']['CreateConversationResponse'];
           };
         };
-        /** @description Bad request */
+        /** @description Bad request, or no provider is installed or set as the default (`refusal.code`) */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | {
+                  error: string;
+                  refusal: {
+                    /** @enum {string} */
+                    code: 'no_default_provider' | 'no_provider_installed';
+                  };
+                }
+              | components['schemas']['Error'];
           };
         };
         /** @description Authentication required */
@@ -11128,6 +11136,11 @@ export interface components {
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
+       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @enum {string|null}
+       */
+      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /**
        * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
        */
@@ -12009,6 +12022,7 @@ export interface components {
         reason: string;
         fix: string;
       }[];
+      refusedStarts?: components['schemas']['AttentionQueueRefusedStart'][];
       cause?: string;
       failed?: {
         error: string | null;
@@ -12020,6 +12034,70 @@ export interface components {
       cancelled?: true;
       /** @enum {boolean} */
       restartable?: true;
+    };
+    AttentionQueueRefusedStart: {
+      receiptId: string;
+      bindingId: string;
+      hostId: string | null;
+      workflow: string | null;
+      itemKey: string | null;
+      reason: string;
+      limit?: {
+        name: string;
+        starts: number;
+        granted: number;
+        used: number;
+        bindingId: string;
+        workflow: string;
+        receiptId?: string;
+      };
+      fileSetting?: {
+        setting: string;
+        path: string;
+        /** @enum {string} */
+        origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+      };
+      checkoutHeld?: {
+        runId: string;
+        /** @enum {string} */
+        waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+        itemKey?: string;
+        requestId?: string;
+      };
+      binding?: {
+        file: string;
+        reason: string;
+        fix: string;
+      };
+      route?:
+        | {
+            /** @enum {string} */
+            kind: 'redeliver';
+            deliveryId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'resend';
+            messageId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'readd_label';
+            label: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'wake';
+          };
+      problem?: string;
+      inputs?: string[];
+      reasonText: string;
+      causedBy?: {
+        runId: string;
+        workflow: string;
+      };
+      restartOf?: string;
+      retryable: boolean;
     };
     /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. A later run of its workflow in the same place, its resume (`runResume`) or abandon (`runAbandon`), or the item's end or merge closes it. */
     AttentionQueueRunFailedItem: {
@@ -12061,7 +12139,7 @@ export interface components {
       restart: 'record' | 'binding';
       resumable: boolean;
     };
-    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. */
+    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding. */
     AttentionQueueRefusedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -12087,70 +12165,7 @@ export interface components {
       };
       /** Format: date-time */
       pausedAt: string | null;
-      start: {
-        receiptId: string;
-        bindingId: string;
-        hostId: string | null;
-        workflow: string | null;
-        itemKey: string;
-        reason: string;
-        limit?: {
-          name: string;
-          starts: number;
-          granted: number;
-          used: number;
-          bindingId: string;
-          workflow: string;
-          receiptId?: string;
-        };
-        fileSetting?: {
-          setting: string;
-          path: string;
-          /** @enum {string} */
-          origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-        };
-        checkoutHeld?: {
-          runId: string;
-          /** @enum {string} */
-          waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
-          itemKey?: string;
-          requestId?: string;
-        };
-        binding?: {
-          file: string;
-          reason: string;
-          fix: string;
-        };
-        route?:
-          | {
-              /** @enum {string} */
-              kind: 'redeliver';
-              deliveryId: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'resend';
-              messageId: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'readd_label';
-              label: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'wake';
-            };
-        problem?: string;
-        inputs?: string[];
-        reasonText: string;
-        causedBy?: {
-          runId: string;
-          workflow: string;
-        };
-        restartOf?: string;
-        retryable: boolean;
-      };
+      start: components['schemas']['AttentionQueueRefusedStart'];
     };
     /** @description A binding start whose preparer is provably gone, so nothing prepares it again. `triggerRecoverPreparation` returns it to pending. */
     AttentionQueuePreparationLostItem: {
@@ -13833,6 +13848,7 @@ export interface components {
             cleanupWarnings: string[];
             /** @enum {string} */
             stop: 'cooperative';
+            cascadeFailures?: number;
           }
         | {
             runId: string;
@@ -13952,6 +13968,7 @@ export interface components {
                 cleanupWarnings: string[];
                 /** @enum {string} */
                 stop: 'cooperative';
+                cascadeFailures?: number;
               }
             | {
                 runId: string;
@@ -14561,6 +14578,14 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'source_unavailable';
+          message: string;
+          /** @enum {boolean} */
+          final: true;
+          restartCommand?: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'not_continuable_here';
           message: string;
           /** @enum {boolean} */
@@ -14719,6 +14744,14 @@ export interface components {
                   message: string;
                   /** @enum {boolean} */
                   final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'source_unavailable';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: true;
+                  restartCommand?: string;
                 }
               | {
                   /** @enum {string} */
@@ -20495,6 +20528,11 @@ export interface components {
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
+       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @enum {string|null}
+       */
+      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /**
        * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
        */
@@ -20634,6 +20672,11 @@ export interface components {
       } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
+      /**
+       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @enum {string|null}
+       */
+      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
     };
     /** @enum {string|null} */
     WorkflowRunOutcome: 'succeeded' | 'failed' | null;
@@ -21580,6 +21623,11 @@ export interface components {
       } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
+      /**
+       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @enum {string|null}
+       */
+      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
     };
     WorkflowEvent: {
       id: string;

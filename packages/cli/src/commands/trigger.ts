@@ -9,7 +9,7 @@ import {
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import { firedSource } from '@archon/core/workflows/trigger-files';
-import { installTriggerHost } from '@archon/core/workflows/trigger-host';
+import { installTriggerHost, rememberTriggerFileHosts } from '@archon/core/workflows/trigger-host';
 import { hostDrainCause } from '@archon/core/workflows/host-drain-record';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
@@ -590,16 +590,28 @@ async function scheduleTrigger(
   });
 }
 
-async function addTrigger(args: string[]): Promise<void> {
+/**
+ * Registers the file and remembers its host at once, so a start a run causes on that host is
+ * judged against the file even if it is removed before any drain reads the hosts.
+ */
+async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   const [file, ...rest] = args;
   if (file === undefined || rest.length > 0) throw new Error('Usage: archon trigger add <file>');
-  await writeJsonLine({ added: await addTriggerFile(resolve(file), getTriggersPath()) });
+  const added = await addTriggerFile(resolve(file), getTriggersPath());
+  await rememberTriggerFileHosts(host.deps.store);
+  await writeJsonLine({ added });
 }
 
-async function removeTrigger(args: string[]): Promise<void> {
+/**
+ * Remembers the hosts the trigger files name before it unlinks one, so a start a run caused on
+ * the removed file's host is still judged here, and refused, even when no command read the
+ * hosts since the file was placed (by hand, or by an older Archon).
+ */
+async function removeTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   const [id, ...rest] = args;
   if (id === undefined || rest.length > 0)
     throw new Error('Usage: archon trigger remove <binding-id>');
+  await rememberTriggerFileHosts(host.deps.store);
   await writeJsonLine({ removed: await removeTriggerFile(id, getTriggersPath()) });
 }
 
@@ -660,9 +672,9 @@ export async function triggerCommand(
     case 'list':
       return triggerList(host, options);
     case 'add':
-      return addTrigger(args);
+      return addTrigger(host, args);
     case 'remove':
-      return removeTrigger(args);
+      return removeTrigger(host, args);
     case 'check':
       return checkTriggers(host, dependencies.schedules ?? {}, {
         requireBindings: options.requireBindings === true,

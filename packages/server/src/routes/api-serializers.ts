@@ -11,6 +11,7 @@ import type { RunProgress } from '@archon/workflows/schemas/run-progress';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
 import {
   readSuppliedRunInputs,
+  recordedResumeRefusal,
   runAttention,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
@@ -125,6 +126,7 @@ function toApiRunFields<T extends WorkflowRun>(row: T) {
     attention: toApiRunAttention(row),
     operator_pause: operatorPause(row),
     event_wait_ref: eventWaitRef(row) ?? null,
+    resume_refusal: recordedResumeRefusal(row) ?? null,
     started_at: toISOString(row.started_at),
     active_phase_started_at: toISOString(row.active_phase_started_at),
     completed_at: toISOString(row.completed_at),

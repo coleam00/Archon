@@ -4,7 +4,7 @@
 /**
  * `archon workflow run` on a laptop with no server: the start goes through `runStart`, the CLI
  * drains it into a detached executor, and the command follows the run to its end and exits with
- * its result. `--no-follow` returns the run's id at once, Ctrl-C stops following without
+ * its result, which for a run its own `cancel:` node ended is success. `--no-follow` returns the run's id at once, Ctrl-C stops following without
  * touching the run, and `--no-queue` refuses a start its slot would queue. `workflow try` starts
  * from a local checkout through the same operation, and `workflow dry-run` writes no run.
  */
@@ -44,6 +44,10 @@ function scratch(): Scratch {
   mkdirSync(workflows, { recursive: true });
   writeFileSync(join(workflows, 'ok.yaml'), workflow('ok', 'echo follow-$ARGUMENTS'));
   writeFileSync(join(workflows, 'fails.yaml'), workflow('fails', 'exit 3'));
+  writeFileSync(
+    join(workflows, 'halts.yaml'),
+    'name: halts\ndescription: halts\nmutates_checkout: false\nnodes:\n  - id: stop\n    cancel: ended by the test\n'
+  );
   writeFileSync(join(workflows, 'slow.yaml'), workflow('slow', 'sleep 4; echo slow-done'));
   // One slot, so a second start queues behind the first.
   writeFileSync(
@@ -131,11 +135,15 @@ test('follows a run to its end and exits with its result', async () => {
   const fails = await cli(s, start('fails'));
   expect(fails.stderr).toMatch(/Workflow run \S+ failed/);
   expect(fails.exitCode).toBe(1);
+  // A run its own `cancel:` node ended is not a failure of the command.
+  const halts = await cli(s, start('halts'));
+  expect(halts.stderr).toContain("Ended by the workflow at node 'stop': ended by the test");
+  expect(halts.exitCode).toBe(0);
   expect(
     runRows(s)
       .map(row => row.status)
       .sort()
-  ).toEqual(['completed', 'failed']);
+  ).toEqual(['cancelled', 'completed', 'failed']);
 }, 90_000);
 
 test('--no-follow returns the run id once the start is admitted', async () => {

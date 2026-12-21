@@ -356,6 +356,10 @@ function buildBaseClaudeOptions(
     ...(requestOptions?.forkSession !== undefined
       ? { forkSession: requestOptions.forkSession }
       : {}),
+    // Inline `settings` (a workflow node's plugin overlay) and `sandbox` reach Claude
+    // Code over stdin, not its command line, as `mcp:` servers already do. Unset is
+    // deprecated and warns whenever Archon names the executable. Needs Claude Code 2.1.327+.
+    settingsDelivery: 'initialize',
     permissionMode: 'bypassPermissions',
     allowDangerouslySkipPermissions: true,
     systemPrompt: claudeSystemPrompt(requestOptions),
