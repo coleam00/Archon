@@ -157,7 +157,7 @@ export async function installTriggerHost(
 ): Promise<InstallTriggerHost> {
   const path = getTriggerHostPath();
   const pinned = env.ARCHON_TRIGGER_HOST?.trim();
-  const file = readTriggerHostFile(path);
+  let file = readTriggerHostFile(path);
   if (pinned)
     return {
       hostId: pinned,
@@ -165,26 +165,21 @@ export async function installTriggerHost(
       fileHostIds: file?.fileHostIds ?? [],
       from: 'ARCHON_TRIGGER_HOST',
     };
-  const created =
-    file ??
-    (await createTriggerHostFile(
-      store,
-      path,
-      machineName().trim(),
-      (
-        await readTriggerFileHosts(getTriggersPath())
-      ).hostIds
-    ));
-  return { ...created, fileHostIds: created.fileHostIds ?? [], from: 'trigger-host.json' };
+  if (!file) {
+    const named = await readTriggerFileHosts(getTriggersPath());
+    file = await createTriggerHostFile(store, path, machineName().trim(), named.hostIds);
+  }
+  return { ...file, fileHostIds: file.fileHostIds ?? [], from: 'trigger-host.json' };
 }
 
 /**
  * Add every host the trigger files name now to `fileHostIds`, creating `trigger-host.json`
  * when it is missing, under `ARCHON_TRIGGER_HOST` too, where it takes the pinned host: the
- * pin still decides the host every reader records on, and the file keeps the hosts. Writes only when a host is new, by a
- * rename, so a reader never sees half a file. Two writers adding different hosts at once can
- * lose one; the next read adds it again while a file names it. Returns the trigger files that
- * did not read. Throws, naming the file, when it does not read or cannot be written.
+ * pin still decides the host every reader records on, and the file keeps the hosts. Writes
+ * only when a host is new, by a rename, so a reader never sees half a file. Two writers
+ * adding different hosts at once can lose one; the next read adds it again while a file
+ * names it. Returns the trigger files that did not read. Throws, naming the file, when it
+ * does not read or cannot be written.
  */
 export async function rememberTriggerFileHosts(
   store: RecordedHostsStore,
