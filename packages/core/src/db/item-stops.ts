@@ -32,6 +32,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { getDatabaseType, getDialect, pool } from './connection';
 import { liveStepOn, recordedText, stepRun } from './item-step';
+import { mergeMetadata } from './metadata-merge';
 import type { TransactionQuery as Query } from './resource-slots';
 import {
   normalizeMetadata,
@@ -285,16 +286,21 @@ export async function closeRunFailuresBefore(query: Query, ids: readonly string[
     'metadata',
     params.push(JSON.stringify({ [RUN_FAILED_METADATA_KEY]: false }))
   );
-  await query(
-    `UPDATE ${runs} SET metadata = ${merge}
-      WHERE status = 'failed'
+  // The predicate names only the ids, so the statement that reads the rows names every
+  // parameter it is given (PostgreSQL rejects an unreferenced one).
+  const where = `status = 'failed'
         AND (${recordedText('metadata', RUN_FAILED_METADATA_KEY)} IS NOT NULL
           OR ${recordedText('metadata', `${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'launch_failed')
         AND EXISTS (
           SELECT 1 FROM ${runs} n
            WHERE n.id IN (${named})
-             AND ${laterRunOfSameWork('n', runs, dialect.rowOrderTieBreaker)})`,
-    params
+             AND ${laterRunOfSameWork('n', runs, dialect.rowOrderTieBreaker)})`;
+  await mergeMetadata(
+    { table: runs, where, params: params.slice(0, ids.length) },
+    `UPDATE ${runs} SET metadata = ${merge}
+      WHERE ${where}`,
+    params,
+    query
   );
 }
 
@@ -530,9 +536,11 @@ async function writeRunStop(
   if (locked === undefined) return;
   const changed = change(locked.stop);
   if (changed === undefined) return;
-  await query(
+  await mergeMetadata(
+    { table: 'remote_agent_workflow_runs', id: runId },
     `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
-    [runId, JSON.stringify(changed)]
+    [runId, JSON.stringify(changed)],
+    query
   );
 }
 

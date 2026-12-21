@@ -18,6 +18,7 @@ import type {
   CreateEnvironmentParams,
 } from '@archon/isolation';
 import { createLogger } from '@archon/paths';
+import { mergeMetadata } from './metadata-merge';
 import { normalizeMetadata } from './workflow-run-normalization';
 import { emptyMetadataStoredAs, observedMetadataJson } from '@archon/isolation/types';
 import {
@@ -404,7 +405,8 @@ async function claimRemoval(observed: IsolationEnvironmentRow): Promise<void> {
   const claimed = await retryPastRemovalClaim(
     () => getById(observed.id),
     async () => {
-      const result = await pool.query(
+      const result = await mergeMetadata(
+        { table: 'remote_agent_isolation_environments', id: observed.id },
         `UPDATE remote_agent_isolation_environments
          SET metadata = ${getDialect().jsonMerge('metadata', 2)}
          WHERE id = $1 AND status = 'active'${predicate.sql}`,
@@ -446,7 +448,8 @@ export async function updateMetadata(
 ): Promise<void> {
   const predicate = observed ? observedRegistrationPredicate(observed, 3) : undefined;
   const write = async () => {
-    const result = await pool.query(
+    const result = await mergeMetadata(
+      { table: 'remote_agent_isolation_environments', id },
       `UPDATE remote_agent_isolation_environments
        SET metadata = ${getDialect().jsonMerge('metadata', 1)}
        WHERE id = $2${predicate ? ` AND status = 'active'${predicate.sql}` : ''}`,

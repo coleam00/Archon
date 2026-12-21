@@ -39,6 +39,9 @@ mock.module('@archon/paths', () => ({
   captureWorkflowTerminal: () => undefined,
 }));
 
+/** The warning a write that replaced unreadable metadata logs, apart from a read's. */
+const replaced = (id: string) => ({ workflowRunId: id, action: 'replaced' });
+
 const baseUrl = process.env.ARCHON_TEST_PG_URL;
 const SCRATCH_DB = 'archon_pg_workflows_test';
 
@@ -226,15 +229,12 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     ]);
 
     expect(await workflows.updateWorkflowRunMetadataIfRunning(id, { stale: true })).toBe(false);
-    expect(workflowWarnings).not.toHaveBeenCalledWith(
-      { workflowRunId: id },
-      'db.metadata_not_object'
-    );
+    expect(workflowWarnings).not.toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
     expect((await storedMetadata(id)) as unknown).toEqual([1]);
     await workflows.updateWorkflowRun(id, { status: 'running' });
 
     expect(await workflows.updateWorkflowRunMetadataIfRunning(id, { a: 1 })).toBe(true);
-    expect(workflowWarnings).toHaveBeenCalledWith({ workflowRunId: id }, 'db.metadata_not_object');
+    expect(workflowWarnings).toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
     expect(await storedMetadata(id)).toEqual({ a: 1 });
 
     const warnings = workflowWarnings.mock.calls.length;
@@ -270,16 +270,11 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
 
       await workflows.updateWorkflowRun(id, { metadata: { a: 1, cleared: null } });
 
-      if (stored === null) {
-        expect(workflowWarnings).not.toHaveBeenCalledWith(
-          { workflowRunId: id },
-          'db.metadata_not_object'
-        );
+      // SQL NULL and JSONB null both read as an absent value, so replacing either is quiet.
+      if (stored === null || stored === 'null') {
+        expect(workflowWarnings).not.toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
       } else {
-        expect(workflowWarnings).toHaveBeenCalledWith(
-          { workflowRunId: id },
-          'db.metadata_not_object'
-        );
+        expect(workflowWarnings).toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
       }
       expect(await storedMetadata(id)).toEqual({ a: 1 });
       expect((await workflows.getWorkflowRun(id))?.metadata).toEqual({ a: 1 });
@@ -322,11 +317,10 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
 
       expect(claimed?.status).toBe('running');
       expect(await storedMetadata(id)).toEqual({ execution_owner: currentExecutionOwner() });
-      if (stored !== null) {
-        expect(workflowWarnings).toHaveBeenCalledWith(
-          { workflowRunId: id },
-          'db.metadata_not_object'
-        );
+      if (stored !== null && stored !== 'null') {
+        expect(workflowWarnings).toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
+      } else {
+        expect(workflowWarnings).not.toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
       }
       expect((await workflows.getWorkflowRun(id))?.status).toBe('running');
     }
@@ -340,10 +334,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
 
     await workflows.claimPendingWorkflowRun(id);
 
-    expect(workflowWarnings).not.toHaveBeenCalledWith(
-      { workflowRunId: id },
-      'db.metadata_not_object'
-    );
+    expect(workflowWarnings).not.toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
     expect(await storedMetadata(id)).toEqual({
       execution_owner: currentExecutionOwner(),
       unrelated: { keep: null },
@@ -373,10 +364,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
 
       await write(id);
 
-      expect(workflowWarnings).toHaveBeenCalledWith(
-        { workflowRunId: id },
-        'db.metadata_not_object'
-      );
+      expect(workflowWarnings).toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
       expect(await storedMetadata(id)).toMatchObject(expected);
     }
   );
@@ -391,7 +379,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
 
     await workflows.releaseWritebackClaim(id);
 
-    expect(workflowWarnings).toHaveBeenCalledWith({ workflowRunId: id }, 'db.metadata_not_object');
+    expect(workflowWarnings).toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
     expect(Object.keys(await storedMetadata(id))).not.toContain('writeback_apply_claimed');
   });
 

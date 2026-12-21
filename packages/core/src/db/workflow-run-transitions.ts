@@ -55,6 +55,7 @@ import { decideClaim, runLimitFact } from './start-facts';
 import { decideStart } from '@archon/workflows/start-admission';
 import { placeClaimedRun } from './checkout-claim';
 import { recordedText } from './item-step';
+import { mergeMetadata } from './metadata-merge';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
@@ -67,7 +68,6 @@ import {
   getLog,
   lockedRunRow,
   serializeRunMetadata,
-  updateRunMetadata,
 } from './workflow-run-shared';
 import {
   insertTerminalWorkflowEvent,
@@ -244,7 +244,8 @@ export async function claimPendingWorkflowRun(
     const checkout = await decideClaim(query, id, { ...use, workingPath });
     const checkoutReleased = claimCheckoutReleased();
     const admissionHeld = claimAdmissionHeld();
-    const claimed = await query(
+    const claimed = await mergeMetadata(
+      { table: 'remote_agent_workflow_runs', id },
       `UPDATE remote_agent_workflow_runs
           SET status = 'running', last_activity_at = ${getDialect().now()},
               metadata = ${getDialect().jsonMerge('metadata', 3)}
@@ -258,7 +259,8 @@ export async function claimPendingWorkflowRun(
           [START_WAIT_METADATA_KEY]: null,
           [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
         }),
-      ]
+      ],
+      query
     );
     if (claimed.rowCount !== 1) {
       // Read with the same predicates why a still-pending run was refused. A run that left
@@ -404,13 +406,13 @@ export async function completeWorkflowRun(
     written = await getDatabase().withTransaction(async query => {
       const started: SourceReceiptAcceptance[] = [];
       const update = metadata
-        ? await updateRunMetadata(
-            query,
-            id,
+        ? await mergeMetadata(
+            { table: 'remote_agent_workflow_runs', id },
             `UPDATE remote_agent_workflow_runs
              SET status = 'completed', completed_at = ${dialect.now()}, outcome = $2, completed_outcome = $3, metadata = ${dialect.jsonMerge('metadata', 4)}
              WHERE id = $1 AND status = 'running'`,
-            [id, ...outcomeValues, JSON.stringify(mutableRunMetadata(metadata))]
+            [id, ...outcomeValues, JSON.stringify(mutableRunMetadata(metadata))],
+            query
           )
         : await query(
             `UPDATE remote_agent_workflow_runs
@@ -501,7 +503,8 @@ export async function failWorkflowRun(
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
       const locked = await lockedRunRow(query, id);
-      const update = await query(
+      const update = await mergeMetadata(
+        { table: 'remote_agent_workflow_runs', id },
         `UPDATE remote_agent_workflow_runs
          SET status = 'failed', completed_at = ${dialect.now()}, metadata = ${dialect.jsonMerge('metadata', 2)}
          WHERE id = $1 AND ${
@@ -530,7 +533,8 @@ export async function failWorkflowRun(
           }),
           ...(pendingLaunchToken !== undefined ? [pendingLaunchToken] : []),
           ...(typeof expectedExecutionClaim === 'string' ? [expectedExecutionClaim] : []),
-        ]
+        ],
+        query
       );
       if ((update.rowCount ?? 0) > 0) {
         const record = await insertTerminalWorkflowEvent(
@@ -588,12 +592,12 @@ export async function cancelWorkflowRun(
       const merge = byNode
         ? `, metadata = ${getDialect().jsonMerge('metadata', params.push(JSON.stringify(byNode)))}`
         : '';
-      const update = await query(
-        `UPDATE remote_agent_workflow_runs
+      const cancelSql = `UPDATE remote_agent_workflow_runs
          SET status = 'cancelled', completed_at = ${getDialect().now()}${merge}
-         WHERE id = $1 AND status NOT IN (${noop})${options?.pendingOnly ? " AND status = 'pending'" : ''}`,
-        params
-      );
+         WHERE id = $1 AND status NOT IN (${noop})${options?.pendingOnly ? " AND status = 'pending'" : ''}`;
+      const update = byNode
+        ? await mergeMetadata({ table: 'remote_agent_workflow_runs', id }, cancelSql, params, query)
+        : await query(cancelSql, params);
       if ((update.rowCount ?? 0) === 0) return { cancelled: false };
       const nodeEvent = byNode && options?.nodeEvent;
       if (nodeEvent) await insertWorkflowEvent(query, nodeEvent);
@@ -631,15 +635,15 @@ export async function cancelFanOutRun(
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
       const params: unknown[] = [id, JSON.stringify({ [CANCELLED_REASON_METADATA_KEY]: reason })];
-      const update = await updateRunMetadata(
-        query,
-        id,
+      const update = await mergeMetadata(
+        { table: 'remote_agent_workflow_runs', id },
         `UPDATE remote_agent_workflow_runs
          SET status = 'cancelled',
              completed_at = ${dialect.now()},
              metadata = ${dialect.jsonMerge('metadata', 2)}
          WHERE id = $1 AND status NOT IN (${sqlInList(params, CANCELLATION_NOOP_WORKFLOW_STATUSES)})`,
-        params
+        params,
+        query
       );
       if ((update.rowCount ?? 0) > 0) {
         await insertTerminalWorkflowEvent(
@@ -677,9 +681,8 @@ export async function releaseRunForUnreadableSource(
   const dialect = getDialect();
   try {
     return await getDatabase().withTransaction(async query => {
-      const result = await updateRunMetadata(
-        query,
-        id,
+      const result = await mergeMetadata(
+        { table: 'remote_agent_workflow_runs', id },
         `UPDATE remote_agent_workflow_runs
          SET status = 'paused', last_activity_at = ${dialect.now()},
              metadata = ${dialect.jsonMerge('metadata', 2)}
@@ -689,7 +692,8 @@ export async function releaseRunForUnreadableSource(
           id,
           JSON.stringify(sourceReleaseMetadata(release, new Date().toISOString())),
           ...(release.claimId === null ? [] : [release.claimId]),
-        ]
+        ],
+        query
       );
       if ((result.rowCount ?? 0) === 0) return { released: false };
       await beforePublish?.();
@@ -715,11 +719,13 @@ export async function requestOperatorPause(
       const write =
         row && operatorPauseRequestWrite({ status: row.status, metadata: row.metadata }, requested);
       if (write?.metadata) {
-        await query(
+        await mergeMetadata(
+          { table: 'remote_agent_workflow_runs', id },
           `UPDATE remote_agent_workflow_runs
            SET metadata = ${dialect.jsonMerge('metadata', 2)}
            WHERE id = $1 AND status = 'running'`,
-          [id, JSON.stringify(write.metadata)]
+          [id, JSON.stringify(write.metadata)],
+          query
         );
       }
       return write?.request;
@@ -752,12 +758,14 @@ export async function pauseWorkflowRunForOperator(
           new Date().toISOString()
         );
       if (!write) return { paused: false };
-      await query(
+      await mergeMetadata(
+        { table: 'remote_agent_workflow_runs', id },
         `UPDATE remote_agent_workflow_runs
          SET status = 'paused', last_activity_at = ${dialect.now()},
              metadata = ${dialect.jsonMerge('metadata', 2)}
          WHERE id = $1 AND status = 'running'`,
-        [id, JSON.stringify(write.metadata)]
+        [id, JSON.stringify(write.metadata)],
+        query
       );
       await insertWorkflowEvent(query, write.event);
       return { paused: true };

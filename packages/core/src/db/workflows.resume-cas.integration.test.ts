@@ -27,6 +27,8 @@ import type { OwnerlessResumeCursor } from '@archon/workflows/store';
 import { loggedText } from '../test/mocks/logger';
 
 const workflowWarnings = mock((_context: unknown, _message: string) => {});
+/** The warning a write that replaced unreadable metadata logs, apart from a read's. */
+const replaced = (id: string) => ({ workflowRunId: id, action: 'replaced' });
 // Every other level, so a test can check that nothing logged carries metadata contents.
 const otherDiagnostics = mock((..._args: unknown[]) => {});
 
@@ -402,15 +404,12 @@ describe('terminal workflow transitions — real SQLite', () => {
     ]);
 
     expect(await workflowDb.updateWorkflowRunMetadataIfRunning(id, { stale: true })).toBe(false);
-    expect(workflowWarnings).not.toHaveBeenCalledWith(
-      { workflowRunId: id },
-      'db.metadata_not_object'
-    );
+    expect(workflowWarnings).not.toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
     expect((await stored()) as unknown).toEqual([1]);
     await workflowDb.updateWorkflowRun(id, { status: 'running' });
 
     expect(await workflowDb.updateWorkflowRunMetadataIfRunning(id, { a: 1 })).toBe(true);
-    expect(workflowWarnings).toHaveBeenCalledWith({ workflowRunId: id }, 'db.metadata_not_object');
+    expect(workflowWarnings).toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
     expect(await stored()).toEqual({ a: 1 });
 
     const warnings = workflowWarnings.mock.calls.length;
@@ -431,7 +430,7 @@ describe('terminal workflow transitions — real SQLite', () => {
 
     expect(run?.status).toBe('running');
     expect(run?.metadata).toHaveProperty('execution_owner');
-    expect(workflowWarnings).toHaveBeenCalledWith({ workflowRunId: id }, 'db.metadata_not_object');
+    expect(workflowWarnings).toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
     expect(loggedText(workflowWarnings, otherDiagnostics)).not.toContain('invalid-leakmarker');
   });
 
@@ -451,7 +450,9 @@ describe('terminal workflow transitions — real SQLite', () => {
     );
     expect(stored.rows).toEqual([{ status: 'cancelled', metadata: raw }]);
     expect(await countEvents(id, 'workflow_resumed')).toBe(0);
+    // The refusal reads the value and writes nothing, so it is a read warning, never a replacement.
     expect(workflowWarnings).toHaveBeenCalledWith({ workflowRunId: id }, 'db.metadata_not_object');
+    expect(workflowWarnings).not.toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
     expect(loggedText(workflowWarnings, otherDiagnostics)).not.toContain('leakmarker');
   });
 
@@ -467,7 +468,7 @@ describe('terminal workflow transitions — real SQLite', () => {
     await failWorkflowRun('terminal-malformed', 'node exploded');
 
     expect(workflowWarnings).toHaveBeenCalledWith(
-      { workflowRunId: 'terminal-malformed' },
+      replaced('terminal-malformed'),
       'db.metadata_not_object'
     );
     const run = await getWorkflowRun('terminal-malformed');
