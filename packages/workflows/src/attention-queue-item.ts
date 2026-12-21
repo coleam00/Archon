@@ -339,13 +339,15 @@ const refusedStartItemSchema = z
      * step moved it on, or always when the binding itself cannot start, when `binding` names
      * the file, why and the fix. `pausedAt` is when it was refused. A run on the item other
      * than a sibling start of the same end, or a later start of the same binding on it, closes it.
+     * One that names no item (`itemKey` null, such as a schedule's) is its binding's newest
+     * start, shown once per binding; any later start of that binding, a retry included, closes it.
      */
     start: z.object({
       receiptId: z.string(),
       bindingId: z.string(),
       hostId: z.string().nullable(),
       workflow: z.string().nullable(),
-      itemKey: z.string(),
+      itemKey: z.string().nullable(),
       ...bindingRefusalSchema.shape,
       /**
        * Why it was refused, in words (`refusalReasonText`): the binding's own reason, else the
@@ -370,7 +372,7 @@ const refusedStartItemSchema = z
   .meta({
     id: 'AttentionQueueRefusedStartItem',
     description:
-      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable.',
+      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding.',
   });
 
 const preparationLostItemSchema = z

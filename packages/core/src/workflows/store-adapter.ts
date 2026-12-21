@@ -338,7 +338,8 @@ async function bindingProject(cwd: string | null): Promise<Codebase | null> {
  * The refused starts listed on their own item that still stop it, each placed in its project
  * and on its item when those resolve. `refusalStanding` decides: only an `outstanding` one is
  * listed, not one the item moved on from, one that work on the item holds, or one an end holds
- * over. One whose item does not resolve has no standing and is listed. The project is the
+ * over. One whose item does not resolve has no standing and is listed, as is one that names no
+ * item, which the reader lists per binding (`refusedStartBindingsSql`). The project is the
  * binding's checkout's, or, when that gives none, its causing run's.
  */
 async function listRefusedStarts(): Promise<RefusedStart[]> {
@@ -386,7 +387,7 @@ async function placeRefusedStart(
     (await bindingProject(start.cwd)) ??
     (start.causeCodebaseId === null ? null : await codebaseDb.getCodebase(start.causeCodebaseId));
   const item =
-    codebase === null
+    codebase === null || start.itemKey === null
       ? null
       : await itemsDb.findItem(
           projectKeyForCodebase(codebase, codebase.default_cwd),

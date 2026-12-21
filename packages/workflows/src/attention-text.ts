@@ -693,6 +693,7 @@ function refusedStartItemLines(
 ): string[] {
   if (item.start.restartOf !== undefined) return refusedRestartLines(item, item.start.restartOf);
   const { receiptId, bindingId, workflow, itemKey, limit } = item.start;
+  if (itemKey === null) return refusedBindingStartLines(item);
   const what = `the start of ${workflow ?? 'its workflow'} on item ${itemKey} (binding ${bindingId}) was refused`;
   const lines =
     limit !== undefined
@@ -713,6 +714,29 @@ function refusedStartItemLines(
         (causedBy === undefined ? '' : `; closing run ${causedBy.runId}'s stop does not clear this`)
     );
   lines.push(...endedLeavesLine(item), `see the refusal: archon trigger inspect ${receiptId}`);
+  return lines;
+}
+
+/**
+ * A start that names no item, such as a schedule's, refused before launch: listed as its
+ * binding's newest start, so the binding starting again, or a retry, clears it, and a refusal
+ * of that start takes its place. A limit counts starts per item, so none applies here.
+ */
+function refusedBindingStartLines(
+  item: Extract<AttentionQueueItem, { kind: 'refused_start' }>
+): string[] {
+  const { start } = item;
+  const lines = [
+    `the start of ${start.workflow ?? 'its workflow'} by binding ${start.bindingId} was refused: ${bindingRefusalText(start)}`,
+  ];
+  if (start.causedBy !== undefined)
+    lines.push(`caused by the end of run ${start.causedBy.runId} (${start.causedBy.workflow})`);
+  lines.push(
+    ...refusalFixLines(start),
+    retryOrRouteLine(start, start.retryable),
+    `this clears when ${refusalStartsAgainText(start)}${start.retryable ? ', or when it is retried' : ''}; a refusal of its next start takes its place`,
+    inspectLine(start.receiptId)
+  );
   return lines;
 }
 

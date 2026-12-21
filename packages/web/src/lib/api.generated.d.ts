@@ -12065,7 +12065,7 @@ export interface components {
       restart: 'record' | 'binding';
       resumable: boolean;
     };
-    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. */
+    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding. */
     AttentionQueueRefusedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -12096,7 +12096,7 @@ export interface components {
         bindingId: string;
         hostId: string | null;
         workflow: string | null;
-        itemKey: string;
+        itemKey: string | null;
         reason: string;
         limit?: {
           name: string;

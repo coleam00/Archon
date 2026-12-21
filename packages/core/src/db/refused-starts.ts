@@ -1,5 +1,6 @@
 /**
- * Refused starts listed on their own item: binding starts a fire, a schedule, a webhook or a
+ * Refused starts listed on their own item, or per binding when they name no item (see
+ * `refusedStartBindingsSql`): binding starts a fire, a schedule, a webhook or a
  * label made, refused with a stored reason (`refusal`, see `bindingRefusalSchema`); a linked
  * start refused at its limit, which belongs to its own item rather than to the run that
  * caused it; and a linked start refused before launch, which the stop on its causing run
@@ -33,6 +34,7 @@ import type { RefusalStanding } from '@archon/workflows/schemas/start-grant';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import type { WorkOrderStore } from '@archon/workflows/work-order';
 import {
+  OPERATOR_START_SOURCE_ACTOR,
   RESOURCE_START_METADATA_KEY,
   RESTART_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
@@ -58,7 +60,8 @@ export interface StoredRefusedStart {
   hostId: string | null;
   workflow: string | null;
   cwd: string | null;
-  itemKey: string;
+  /** The item the start names, or null for a binding start that maps none. */
+  itemKey: string | null;
   refusal: BindingRefusal;
   refusedAt: string;
   /**
@@ -79,22 +82,31 @@ export interface StoredRefusedStart {
 }
 
 /**
- * The rejected binding starts on an item that recorded why (`refusal`), whatever their
- * standing on the item (`refusalStanding`). A rejection with no item key (the source could not
- * map one) names nothing to list it on, and one an older binary wrote has no `refusal`; both
- * stay in `archon trigger list` only. A refusal a retry receipt retries is listed as that retry,
- * and a refused restart a later restart of the same run replaces is listed as that restart:
- * each takes the refusal it replaces off the causing run's stop as it is accepted
- * (`dropRetriedRefusal`, `dropRestartRefusals`). Oldest refusal first.
+ * The rejected binding starts that recorded why (`refusal`), whatever their standing on their
+ * item (`refusalStanding`). One an older binary wrote has no `refusal` and stays in
+ * `archon trigger list` only. Oldest refusal first.
  */
 const REFUSED_START_SELECT = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.refusal,
             b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key,
             r.source_instance_id, r.source_actor
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
-      WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL
-        AND COALESCE(b.item_key, r.item_key) IS NOT NULL`;
+      WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL`;
 
+/**
+ * The refusals attention lists. A refusal a retry receipt retries is listed as that retry, and
+ * a refused restart a later restart of the same run replaces is listed as that restart: each
+ * takes the refusal it replaces off the causing run's stop as it is accepted
+ * (`dropRetriedRefusal`, `dropRestartRefusals`).
+ *
+ * A refusal that names no item (a schedule or a fire whose start maps no item key) has no item
+ * to stand on, so it is listed per binding, a receipt's source instance and binding id: only
+ * while it is that binding's newest start. A later start of the binding replaces it, whatever
+ * became of it: refused again, it is listed in its place, so a binding refused on every tick
+ * shows once; prepared, it got past the cause, and nothing is listed. A retry keeps its
+ * receipt's source instance, so it is such a later start too. An operator's start or restart
+ * with no item is not listed: its caller was told, and every one of them shares one binding.
+ */
 export const refusedStartBindingsSql = `${REFUSED_START_SELECT}
         -- A retried refusal is listed as its retry, not beside it.
         AND NOT EXISTS (${retryingReceiptSql})
@@ -105,6 +117,15 @@ export const refusedStartBindingsSql = `${REFUSED_START_SELECT}
                        WHERE later.source_instance_id = r.source_instance_id
                          AND later.source_actor = r.source_actor
                          AND later.received_at > r.received_at))
+        -- A refusal on no item is listed while it is its binding's newest start.
+        AND (COALESCE(b.item_key, r.item_key) IS NOT NULL
+          OR (r.source_instance_id NOT IN ('${RESTART_SOURCE_ACTOR}', '${OPERATOR_START_SOURCE_ACTOR}')
+            AND NOT EXISTS (SELECT 1 FROM remote_agent_start_receipt_bindings lb
+                              JOIN remote_agent_start_receipts lr ON lr.id = lb.receipt_id
+                             WHERE lr.source_instance_id = r.source_instance_id
+                               AND lb.binding_id = b.binding_id
+                               AND lb.preparation_status <> 'unmatched'
+                               AND lr.received_at > r.received_at)))
       ORDER BY b.updated_at, b.binding_id`;
 
 interface RefusedStartRow {
@@ -112,7 +133,7 @@ interface RefusedStartRow {
   binding_id: string;
   host_id: string | null;
   intent: unknown;
-  item_key: string;
+  item_key: string | null;
   refusal: unknown;
   updated_at: string | Date;
   source_instance_id: string | null;
@@ -167,7 +188,7 @@ function recordsRefusal(
 
 /**
  * The refusal of binding `bindingId` on receipt `receiptId` as `listStoredRefusedStarts` reads
- * it, wherever it shows and whether or not it was retried; null when it is no refusal on an item.
+ * it, wherever it shows and whether or not it was retried, on an item or none; null when it is no stored refusal.
  */
 export async function readStoredRefusedStart(
   receiptId: string,

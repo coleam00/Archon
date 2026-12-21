@@ -13,7 +13,10 @@ import { listAttentionQueue } from '@archon/workflows/attention-queue';
 import { readItem } from '@archon/workflows/item-read';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
-import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
+import {
+  OPERATOR_START_SOURCE_ACTOR,
+  RUN_ENDED_SOURCE_ACTOR,
+} from '@archon/workflows/schemas/resource-start';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { attentionQueueSource } from '../operations/attention-queue';
@@ -68,7 +71,13 @@ function intent(extra: Partial<ResourceStartBindingIntent> = {}): ResourceStartB
 }
 
 /** A receipt of one binding on `issue-1`, claimed for preparation; a fire's unless `actor`. */
-async function claimed(binding: ResourceStartBindingIntent, actor: unknown = null) {
+async function claimed(
+  binding: ResourceStartBindingIntent,
+  actor: unknown = null,
+  receipt: { itemKey?: string; sourceInstanceId?: string; retries?: string } = {
+    itemKey: 'issue-1',
+  }
+) {
   const receiptId = crypto.randomUUID();
   await store().acceptStartReceipt({
     receipt: {
@@ -79,7 +88,7 @@ async function claimed(binding: ResourceStartBindingIntent, actor: unknown = nul
       receivedAt: new Date().toISOString(),
       occurredAt: null,
       sourceActor: actor as null,
-      itemKey: 'issue-1',
+      ...receipt,
     },
     outcome: 'matched',
     bindings: [binding],
@@ -687,7 +696,7 @@ test('a corrupt stored intent rolls back, while a schema fault still records the
   expect(await status()).toBe('rejected');
 });
 
-test('a start a run caused is shown on that run, and a source rejection with no item nowhere', async () => {
+test('a start a run caused is shown on that run, and a source rejection with no item per binding', async () => {
   const run = await store().createWorkflowRun({
     workflow_name: 'plan',
     user_message: '',
@@ -723,8 +732,16 @@ test('a start a run caused is shown on that run, and a source rejection with no 
       },
     ],
   });
-  expect(await refused()).toEqual([]);
-  // The rejection still records why, for the read that will name it once it has an item.
+  // The run-caused one shows on its run's stop; the rejection names no item, so it is listed
+  // as its binding's newest start, with no item and no project, since it stored no intent.
+  expect(await refused()).toEqual([
+    expect.objectContaining({
+      ref: `refused:${receiptId}:triage`,
+      project: null,
+      start: expect.objectContaining({ itemKey: null, reason: 'rejected_by_source' }),
+    }),
+  ]);
+  expect((await refused())[0]).not.toHaveProperty('item');
   const stored = await getDatabase().query<{ refusal: string | null }>(
     'SELECT refusal FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1',
     [receiptId]
@@ -781,4 +798,51 @@ test('a source rejection that names its item is listed on it in its launch proje
       }),
     }),
   ]);
+});
+
+test('a start on no item is listed once per binding as its newest refusal, until a later start of the binding', async () => {
+  const refuse = async (receipt: { sourceInstanceId?: string; retries?: string } = {}) => {
+    const start = await claimed(intent(), null, receipt);
+    await store().failStartBindingPreparation({
+      ...start,
+      error: 'launch_preparation_failed',
+      retryable: false,
+      refusal: 'item_missing',
+    });
+    // Receipts of one binding are ordered by when they were received.
+    await Bun.sleep(5);
+    return start;
+  };
+  // A schedule refused on two ticks shows once, as the second, in its binding's project.
+  await refuse();
+  const second = await refuse();
+  const listed = await refused();
+  expect(listed).toEqual([
+    expect.objectContaining({
+      ref: `refused:${second.receiptId}:build`,
+      project: expect.objectContaining({ codebaseId: CODEBASE_ID }),
+      start: expect.objectContaining({
+        bindingId: 'build',
+        workflow: 'build',
+        itemKey: null,
+        reason: 'item_missing',
+        retryable: true,
+      }),
+    }),
+  ]);
+  expect(listed[0]).not.toHaveProperty('item');
+  // A later start of the binding that is not refused clears it.
+  const third = await claimed(intent(), null, {});
+  await store().completeStartBindingPreparation({ ...third, launch: launch() });
+  expect(await refused()).toEqual([]);
+
+  // A retry of a refusal is a later start of its binding: refused again, it takes its place.
+  const fourth = await refuse();
+  expect((await refused()).map(item => item.ref)).toEqual([`refused:${fourth.receiptId}:build`]);
+  const retry = await refuse({ retries: fourth.receiptId });
+  expect((await refused()).map(item => item.ref)).toEqual([`refused:${retry.receiptId}:build`]);
+
+  // An operator's start on no item answered its caller and is not listed.
+  await refuse({ sourceInstanceId: OPERATOR_START_SOURCE_ACTOR });
+  expect((await refused()).map(item => item.ref)).toEqual([`refused:${retry.receiptId}:build`]);
 });
