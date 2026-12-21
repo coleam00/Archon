@@ -579,12 +579,47 @@ export async function registerRepository(
 
   // Git's physical common directory proves linked-checkout ownership without
   // conflating separate clones, remotes, names, or branches (#1192).
-  const existing = await findCodebaseForCheckoutPath(localPath, {
-    findCodebaseByDefaultCwd: codebases.findCodebaseByDefaultCwd,
-    listCodebaseClaims: codebases.listCodebaseClaims,
-  });
+  const findRegistered = (): Promise<Codebase | null> =>
+    findCodebaseForCheckoutPath(localPath, {
+      findCodebaseByDefaultCwd: codebases.findCodebaseByDefaultCwd,
+      listCodebaseClaims: codebases.listCodebaseClaims,
+    });
+  const existing = await findRegistered();
   if (existing) return existingRepository(existing, options);
 
+  const { codebase, created } = await createRepositoryRow(
+    codebases,
+    localPath,
+    options,
+    findRegistered
+  ).catch(async (error: unknown) => {
+    // The lookup above runs outside the store's lock, so a concurrent registration of this
+    // checkout can commit between it and any later step. Every refusal that follows is then
+    // really "already registered", which the lookup decides, never the error.
+    const winner = await findRegistered().catch((lookupError: unknown) => {
+      getLog().warn({ err: lookupError, path: localPath }, 'registration.relookup_failed');
+      throw error;
+    });
+    if (!winner) throw error;
+    return { codebase: winner, created: false };
+  });
+  if (!created) return existingRepository(codebase, options);
+  return loadRepositoryCommands(
+    codebases,
+    codebase,
+    codebase.default_cwd,
+    codebase.repository_url,
+    false
+  );
+}
+
+/** Claim a name, create storage and insert the row, unless the checkout got registered. */
+async function createRepositoryRow(
+  codebases: IWorkflowHostStore['codebases'],
+  localPath: string,
+  options: RegistrationOptions,
+  findRegistered: () => Promise<Codebase | null>
+): Promise<{ codebase: Codebase; created: boolean }> {
   const registeredPath = await repositoryRegistrationPath(localPath);
   if (registeredPath !== localPath) {
     await assertRegistrableCheckout(registeredPath);
@@ -610,6 +645,11 @@ export async function registerRepository(
     name: options.name?.trim() || registrationName(registeredPath, remoteUrl),
     default_cwd: registeredPath,
   });
+  // The name came from the claims read just now. A registration of this checkout that
+  // committed before that read made this caller claim a free `-2` name: storage created under
+  // it would belong to nothing. One that commits later took the same name, and its storage.
+  const registered = await findRegistered();
+  if (registered) return { codebase: registered, created: false };
   await createRegisteredProjectStorage(name, registeredPath);
 
   // default_cwd is the real local path (not the symlink)
@@ -619,7 +659,7 @@ export async function registerRepository(
     default_cwd: registeredPath,
     default_branch: options.baseBranch ?? null,
   });
-  return loadRepositoryCommands(codebases, codebase, registeredPath, remoteUrl, false);
+  return { codebase, created: true };
 }
 
 /** Trust `path` for Git and refuse it unless Git reads it as a repository. */

@@ -5,7 +5,7 @@ import { execFileAsync, getDefaultRemote, isWorktreePath, toRepoPath } from '@ar
 import { createLogger, getProjectSourcePath, parseOwnerRepo } from '@archon/paths';
 import { loadRepoConfig } from '../config/config-loader';
 import { quoteCommandArg } from '../utils/command-args';
-import { moveProjectRemedy } from '../utils/codebase-path';
+import { isSameDefaultCwd, moveProjectRemedy } from '../utils/codebase-path';
 import type { Codebase } from '../schemas/codebase';
 import {
   remoteIdentity,
@@ -349,6 +349,17 @@ export async function assertProjectRegistrationAvailable(
   known?: RemoteIdentities,
   read?: RemoteIdentityReader
 ): Promise<void> {
+  // Two rows at one checkout split a project. Checked first so a caller that raced another
+  // registration of the same checkout gets this refusal, which registration turns into the
+  // existing project, and never the remote or storage refusal meant for a different project.
+  const sameCheckout = registered.find(existing =>
+    isSameDefaultCwd(existing.default_cwd, project.default_cwd)
+  );
+  if (sameCheckout) {
+    throw new ProjectRegistrationError(
+      `Project "${sameCheckout.name}" is already registered at ${sameCheckout.default_cwd}.`
+    );
+  }
   const identity =
     project.kind === 'folder'
       ? null

@@ -95,4 +95,10 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
   expect((await environments.listAllActiveWithCodebase())[0]?.codebase_default_cwd).toBe(
     absolutePath
   );
+  // One row per checkout: a second registration at the same default_cwd, under a free name,
+  // is refused under the store's lock (a racing registration then returns the first row).
+  await expect(
+    codebases.createCodebase({ name: 'second', default_cwd: absolutePath, kind: 'folder' })
+  ).rejects.toThrow(`Project "${project.name}" is already registered at ${absolutePath}.`);
+  expect((await codebases.listCodebases()).map(row => row.id)).toEqual([project.id]);
 }
