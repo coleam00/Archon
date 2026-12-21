@@ -7,6 +7,7 @@
  */
 import {
   findListedModel,
+  NoDefaultProviderError,
   offeredEffortLevels,
   requireProvider,
   type ExecutionContext,
@@ -15,6 +16,7 @@ import {
 } from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
 import { walkRunProviderNodes, type RunNodeScope } from './dag/capability-preflight';
+import { UserAiPrefsError } from './base-ai-profile';
 import type { WorkflowDeps } from './deps';
 import type { EffortBinding } from './effort-binding';
 import {
@@ -136,8 +138,10 @@ function presetOrDefaultEffort(
 /**
  * The models and efforts the install's stored settings send, whatever workflow runs on them:
  * each tier and alias, and each `assistants.<provider>.model`, with the effort run start
- * would pair it with. An `assistants.<provider>.model` naming a tier or alias the profile
- * cannot resolve is left out; resolving it fails elsewhere.
+ * would pair it with. An `assistants.<provider>.model` that does not resolve (a tier or alias
+ * the profile cannot resolve, a tier with no default provider to fall back on, or user
+ * preferences that cannot be read) is left out: that is a config fault, and validation and
+ * doctor's Workflow providers report it. Any other error is unexpected and is thrown.
  */
 export function storedModelEfforts(
   providers: ProviderRegistry,
@@ -161,7 +165,12 @@ export function storedModelEfforts(
     try {
       resolved = resolveInstallModel(aiProfile, provider, model);
     } catch (error) {
-      if (error instanceof InstallModelError) continue;
+      if (
+        error instanceof InstallModelError ||
+        error instanceof NoDefaultProviderError ||
+        error instanceof UserAiPrefsError
+      )
+        continue;
       throw error;
     }
     add(resolved.provider, resolved.model, resolved.preset && model, resolved.preset?.effort);

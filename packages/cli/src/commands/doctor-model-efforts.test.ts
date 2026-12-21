@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import type { MergedConfig } from '@archon/core';
 import type { ProviderModelCatalog } from '@archon/provider-contract';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
+import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
 import { buildAiProfile } from '@archon/workflows/model-validation';
 import { checkModelEfforts } from './doctor-model-efforts';
 
@@ -76,6 +77,31 @@ describe('checkModelEfforts', () => {
       message:
         "assistants.codex.modelReasoningEffort sets effort 'max' on codex model 'gpt-6.1-sol', which the model does not offer. Offered: low, high. Change the effort or the model in `assistants.codex` in config.yaml.",
     });
+  });
+
+  test('a default model that does not resolve is left to Workflow providers, not thrown', async () => {
+    const codex = {
+      assistants: { codex: { model: 'large', modelReasoningEffort: 'max' } },
+    } as unknown as MergedConfig;
+    const unresolvable = [
+      // No defaultAssistant, so tier 'large' has no provider to fall back on.
+      buildAiProfile(undefined),
+      // The user's binding for 'large' names a provider that is not installed.
+      {
+        ...buildAiProfile('claude'),
+        unusableUserBindings: { large: new UserAiPrefsError({ uninstalled: 'foo' }, undefined) },
+      },
+    ];
+    for (const aiProfile of unresolvable) {
+      const check = await checkModelEfforts(
+        { config: codex, aiProfile },
+        listing({ state: 'unsupported' })
+      );
+      expect(check).toMatchObject({
+        status: 'skip',
+        message: 'no tier, alias or default sets an effort',
+      });
+    }
   });
 
   test('skips when nothing sets an effort', async () => {
