@@ -22,12 +22,12 @@ import {
 import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { restartRefusalOf } from '../../workflows/run-restart';
-import { runExecutor } from '@archon/workflows/run-attention-resolution';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import type { RunActor } from '../run-authorization';
 import { hostname } from 'node:os';
 import { getLog, type OperationContext } from './context';
 import { ResumeRefusedError } from './resume-refusal';
+import { probeRunExecutor } from './run-executor-probe';
 
 export interface WorkflowStatusData {
   runs: DashboardWorkflowRun[];
@@ -257,26 +257,22 @@ function noCheckoutError(run: WorkflowRun): ResumeRefusedError {
 
 /**
  * Refuse to resume a `running` run unless this process can tell its owner is gone, by
- * the rule attention lists a lost owner with (`runExecutor`). The process that executes a run
- * may have published its endpoint for another run of the tree, an ancestor or a sub-run, so
- * each one that records the same process is asked too. Only proof counts as gone
- * (`RunOwnerProbe`): an owner that does not answer may be busy or hung, so it is refused.
+ * the rule attention lists a lost owner with (`runExecutor`, asked by `probeRunExecutor`).
+ * Only proof counts as gone (`RunOwnerProbe`): an owner that does not answer may be busy or hung, so it is refused.
  * A recorded owner on another host or user, the run's own or the ancestor's it ran under,
  * cannot be asked from here, so it is refused rather than assumed dead. A run with no
  * recorded owner (from before owner recording) and nothing answering resumes.
  */
 async function assertNoLiveOwner(ctx: OperationContext, run: WorkflowRun): Promise<void> {
-  const executor = await runExecutor(ctx.store, run);
-  const [recorded] = executor.recordedOwners;
+  const probe = await probeRunExecutor(ctx, run);
+  const [recorded] = probe.recordedOwners;
   const ownerName = recorded
     ? `host ${recorded.host}, pid ${String(recorded.pid)}`
     : 'no recorded owner';
-  const notChanged = `Resuming it would start a second executor, so run ${run.id} was not changed.`;
-  for await (const id of executor.endpointRunIds()) {
-    const probe = await ctx.probeRunOwner(id);
-    if (probe === 'absent') continue;
+  if (probe.kind !== 'absent') {
+    const id = probe.endpointRunId;
     const at = id === run.id ? '' : ` at run ${id}`;
-    if (probe === 'unproven')
+    if (probe.kind === 'unproven')
       throw new ResumeRefusedError({
         kind: 'owner_unreachable',
         message:
@@ -285,10 +281,12 @@ async function assertNoLiveOwner(ctx: OperationContext, run: WorkflowRun): Promi
       });
     throw new ResumeRefusedError({
       kind: 'live_owner',
-      message: `Run ${run.id} is still running: its owner (${ownerName}) answers on this host${at}. ${notChanged}`,
+      message:
+        `Run ${run.id} is still running: its owner (${ownerName}) answers on this host${at}. ` +
+        `Resuming it would start a second executor, so run ${run.id} was not changed.`,
     });
   }
-  for (const owner of executor.recordedOwners) {
+  for (const owner of probe.recordedOwners) {
     const where = unreachableOwner(owner);
     if (where === undefined) continue;
     throw new ResumeRefusedError({

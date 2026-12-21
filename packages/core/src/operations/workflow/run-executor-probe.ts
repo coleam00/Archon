@@ -1,0 +1,37 @@
+import { runExecutor, type RunExecutor } from '@archon/workflows/run-attention-resolution';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { OperationContext } from './context';
+
+/**
+ * Whether the process that executes a run answers on this host. `answers` and `unproven`
+ * name the run whose endpoint was asked; `unproven` is a listener that could not be asked,
+ * which never counts as gone. `recordedOwners` are the records of the executors searched
+ * (`RunExecutor.recordedOwners`), the run's own first, either way.
+ */
+export type ExecutorProbe =
+  | { kind: 'absent'; recordedOwners: RunExecutor['recordedOwners'] }
+  | {
+      kind: 'answers' | 'unproven';
+      endpointRunId: string;
+      recordedOwners: RunExecutor['recordedOwners'];
+    };
+
+/**
+ * Ask every endpoint that `runExecutor` says may answer for `run`'s executor, in its order,
+ * and report the first that does not prove absence. `except` skips one run's endpoint, for a
+ * caller that governs that endpoint another way. Resume, cancel and pause all judge a live
+ * owner through this, so none keeps its own idea of which endpoints count.
+ */
+export async function probeRunExecutor(
+  ctx: Pick<OperationContext, 'store' | 'probeRunOwner'>,
+  run: WorkflowRun,
+  options?: { except?: string }
+): Promise<ExecutorProbe> {
+  const { recordedOwners, endpointRunIds } = await runExecutor(ctx.store, run);
+  for await (const endpointRunId of endpointRunIds()) {
+    if (endpointRunId === options?.except) continue;
+    const kind = await ctx.probeRunOwner(endpointRunId);
+    if (kind !== 'absent') return { kind, endpointRunId, recordedOwners };
+  }
+  return { kind: 'absent', recordedOwners };
+}

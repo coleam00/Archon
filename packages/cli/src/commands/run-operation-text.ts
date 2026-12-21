@@ -69,8 +69,9 @@ function cancelledLines(run: RunCancelled): string[] {
       return [
         `Cancelled workflow run: ${run.runId}`,
         ...head,
-        'Its executor stops at its next status check.',
+        "It and its unfinished sub-runs stop at their executors' next status check.",
         ...warnings,
+        ...runTreeCancellationWarnings(run.cascadeFailures ?? 0, null),
       ];
     case 'stopped':
       return [
