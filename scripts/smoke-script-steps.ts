@@ -97,9 +97,20 @@ try {
     };
   };
 
-  const ran = archon(['workflow', 'run', 'script-step-smoke', '--folder']);
+  // A run starts only in a registered project, and validate and doctor need the registration
+  // too in a directory with no git.
+  const added = archon(['project', 'add', '--path', project, '--folder', '--name', 'smoke']);
+  if (added.status !== 0) throw new Error(`archon project add failed:\n${added.output}`);
+  const ran = archon([
+    'workflow',
+    'run',
+    '--workflow',
+    'script-step-smoke',
+    '--project',
+    'smoke',
+    '--no-worktree',
+  ]);
   if (ran.status !== 0) throw new Error(`the workflow run failed:\n${ran.output}`);
-  // The run registered the folder, which validate and doctor need in a directory with no git.
   const validated = archon(['validate', 'workflows', 'script-step-smoke']);
   if (validated.status !== 0 || /Runtime 'bun'|bun.*not (found|available)/i.test(validated.output))
     throw new Error(`archon validate workflows did not pass cleanly:\n${validated.output}`);
