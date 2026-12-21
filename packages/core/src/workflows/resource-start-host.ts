@@ -88,6 +88,7 @@ import { leaveForInstalledEngine } from './installed-engine-preparation';
 import { recordHostDrain } from './host-drain-record';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
+import { storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import { bindingSource, type StartFiles } from './trigger-files';
 import { getTriggersPath, readStartFiles, type RebuiltStart } from './run-ended';
 import { rebuildReads, type RebuildReads } from './rebuild-reads';
@@ -577,8 +578,8 @@ function withSource(
 }
 
 /**
- * Refuse a start its trigger file can no longer make, recorded on the binding and as PR
- * 6188's stop on the item, with the binding's report when the file itself is at fault.
+ * Refuse a start its trigger file can no longer make, on the binding and as PR 6188's stop on
+ * the item: what failed (`problem`), and the binding's report when the file is at fault.
  */
 async function refuseByFile(
   host: ResourceStartHost,
@@ -592,9 +593,8 @@ async function refuseByFile(
   await host.deps.store.failStartBindingPreparation({
     ...identity,
     retryable: false,
-    // The detail names a trigger file, a source and input names: no secret, and
-    // `trigger inspect` shows it.
     error: refused.detail,
+    problem: storedProblem(refused.detail),
     refusal: refused.reason,
     ...(refused.binding === undefined ? {} : { binding: refused.binding }),
   });

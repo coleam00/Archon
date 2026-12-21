@@ -32,6 +32,7 @@ import { registerFolder } from '../handlers/clone';
 import { setPlatformPolicies } from '../platforms/registry';
 import { registeredProjectKeyForPath } from '../services/codebase-checkout-resolver';
 import { drainResourceStartHost, ResourceStartDrainError } from './resource-start-host';
+import { retryRefusedStart } from './retry-start';
 import { createRunEndedStarts, getTriggersPath, launchProjectKey } from './run-ended';
 import { createSqlWorkflowHost } from './sql-host';
 
@@ -563,7 +564,7 @@ async function expectRemovedRefusal(setupped: Setup, receiptId: string): Promise
     {
       kind: 'stopped',
       item: { key: 'issue-1' },
-      refused: [{ receiptId, reason: 'launch_preparation_failed' }],
+      refused: [{ receiptId, reason: 'launch_preparation_failed', problem: removedDetail }],
     },
   ]);
 }
@@ -587,6 +588,9 @@ test('a pending start whose trigger file was removed is refused on its item', as
   await setupped.pass();
 
   await expectRemovedRefusal(setupped, receiptId);
+  // The retry the stop offers starts it once the binding is registered again unchanged.
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  expect(await retryRefusedStart(setupped.host, receiptId)).toMatchObject({ kind: 'retried' });
 });
 
 test('a start of a host this home does not serve runs as it is when its file is gone', async () => {
