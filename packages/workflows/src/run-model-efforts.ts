@@ -18,9 +18,12 @@ import { walkRunProviderNodes, type RunNodeScope } from './dag/capability-prefli
 import type { WorkflowDeps } from './deps';
 import type { EffortBinding } from './effort-binding';
 import {
+  InstallModelError,
   isTierName,
+  resolveInstallModel,
   RunModelPresetValidationError,
   validEffortsForProvider,
+  type ResolvedAiProfile,
   type RunModelPresetValidationIssue,
 } from './model-validation';
 import { assistantEffort, type NodeModelResolution } from './node-model-resolution';
@@ -81,7 +84,7 @@ export function collectRunModelEfforts(
     // no listed model to judge against.
     if (model === undefined || !requireProvider(providers, provider).capabilities.effortControl)
       return;
-    const chosen = chosenEffort(node, resolution, run.config.assistants[provider]);
+    const chosen = chosenEffort(node, resolution, run.config.assistants);
     if (!chosen) return;
     const entry = { provider, model, ...chosen };
     efforts.set(JSON.stringify(entry), entry);
@@ -90,27 +93,80 @@ export function collectRunModelEfforts(
 }
 
 /**
- * The effort a node sends and the setting it came from: its resolved effort, else the
- * provider's `assistants.<provider>.modelReasoningEffort`, as the executor reports it.
+ * The effort a node sends and the setting it came from: its own or its workflow's, else the
+ * one its model's tier or alias sets, else `assistants.<provider>.modelReasoningEffort`.
  */
 function chosenEffort(
   node: DagNode,
   { effort, effortOrigin, presetRef, provider }: NodeModelResolution,
-  assistantConfig: Record<string, unknown> | undefined
+  assistants: Assistants
 ): Pick<RunModelEffort, 'effort' | 'binding'> | undefined {
-  if (effort === undefined) {
-    const fallback = assistantEffort(assistantConfig);
+  if (effort !== undefined && effortOrigin === 'node')
+    return { effort, binding: { kind: 'node', nodeId: node.id } };
+  if (effort !== undefined && effortOrigin === 'workflow')
+    return { effort, binding: { kind: 'workflow' } };
+  return presetOrDefaultEffort(provider, presetRef, effort, assistants);
+}
+
+type Assistants = RunNodeScope['config']['assistants'];
+
+/**
+ * The effort a model reached through `presetRef` sends: the preset's own, else the
+ * provider's `assistants.<provider>.modelReasoningEffort`, as the executor reports it. Run
+ * start and doctor's stored bindings both decide it here, so they cannot disagree.
+ */
+function presetOrDefaultEffort(
+  provider: string,
+  presetRef: string | undefined,
+  presetEffort: EffortLevel | undefined,
+  assistants: Assistants
+): Pick<RunModelEffort, 'effort' | 'binding'> | undefined {
+  if (presetEffort === undefined) {
+    const fallback = assistantEffort(assistants[provider]);
     if (fallback === undefined) return undefined;
     return { effort: fallback, binding: { kind: 'assistant-default', provider } };
   }
-  if (effortOrigin === 'node') return { effort, binding: { kind: 'node', nodeId: node.id } };
-  if (effortOrigin === 'workflow') return { effort, binding: { kind: 'workflow' } };
-  // The only other origin with an effort is the tier or alias preset `presetRef` names.
   if (presetRef === undefined) return undefined;
   const binding: EffortBinding = isTierName(presetRef)
     ? { kind: 'tier', name: presetRef }
     : { kind: 'alias', name: presetRef };
-  return { effort, binding };
+  return { effort: presetEffort, binding };
+}
+
+/**
+ * The models and efforts the install's stored settings send, whatever workflow runs on them:
+ * each tier and alias, and each `assistants.<provider>.model`, with the effort run start
+ * would pair it with. An `assistants.<provider>.model` naming a tier or alias the profile
+ * cannot resolve is left out; resolving it fails elsewhere.
+ */
+export function storedModelEfforts(
+  providers: ProviderRegistry,
+  aiProfile: ResolvedAiProfile,
+  assistants: Assistants
+): RunModelEffort[] {
+  const efforts = new Map<string, RunModelEffort>();
+  const add = (provider: string, model: string, presetRef?: string, effort?: EffortLevel) => {
+    if (validEffortsForProvider(providers, provider) === null) return;
+    const chosen = presetOrDefaultEffort(provider, presetRef, effort, assistants);
+    if (!chosen) return;
+    const entry = { provider, model, ...chosen };
+    efforts.set(JSON.stringify(entry), entry);
+  };
+  for (const [name, preset] of Object.entries(aiProfile.aliases))
+    add(preset.provider, preset.model, name, preset.effort);
+  for (const [provider, assistant] of Object.entries(assistants)) {
+    const model = assistant?.model;
+    if (typeof model !== 'string') continue;
+    let resolved: ReturnType<typeof resolveInstallModel>;
+    try {
+      resolved = resolveInstallModel(aiProfile, provider, model);
+    } catch (error) {
+      if (error instanceof InstallModelError) continue;
+      throw error;
+    }
+    add(resolved.provider, resolved.model, resolved.preset && model, resolved.preset?.effort);
+  }
+  return [...efforts.values()];
 }
 
 /**
@@ -189,11 +245,19 @@ function unavailableListing(
 ): ModelListingUnavailable | undefined {
   if (catalog.state === 'unsupported')
     log.debug({ provider }, 'workflow.model_effort_check_unsupported');
-  if (catalog.state !== 'failed' && catalog.state !== 'not_connected') return undefined;
-  const reason =
-    catalog.state === 'failed'
-      ? catalog.reason
-      : 'the provider found no connection to list models with';
+  const reason = listingUnavailableReason(catalog);
+  if (reason === undefined) return undefined;
   log.warn({ provider, reason }, 'workflow.model_effort_check_inconclusive');
   return { provider, reason };
+}
+
+/**
+ * Why a listing that could have judged efforts did not: it failed, or found no connection.
+ * A provider that cannot list at all (`unsupported`) and a listing with models have none.
+ */
+export function listingUnavailableReason(catalog: ProviderModelCatalog): string | undefined {
+  if (catalog.state === 'failed') return catalog.reason;
+  if (catalog.state === 'not_connected')
+    return 'the provider found no connection to list models with';
+  return undefined;
 }

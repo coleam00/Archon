@@ -247,13 +247,10 @@ describe('the listing cache', () => {
     expect(requests).toHaveLength(2);
   });
 
-  test('fresh asks again, and concurrent callers share one lookup', async () => {
-    await listProviderModels({ providerId: 'pi', scope: 'install', fresh: true });
-    await Promise.all([
-      listProviderModels({ providerId: 'pi', scope: 'install', fresh: true }),
-      listRunModels('pi', []),
-      listRunModels('pi', []),
-    ]);
+  test('concurrent callers on an expired entry share one lookup', async () => {
+    await list('pi', 'install');
+    setSystemTime(new Date(Date.now() + MODEL_LISTING_TTL_MS + 1000));
+    await Promise.all([listRunModels('pi', []), listRunModels('pi', [])]);
     expect(requests).toHaveLength(2);
   });
 

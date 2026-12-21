@@ -32,21 +32,50 @@ describe('checkModelEfforts', () => {
     });
   });
 
-  test('a listing that could not be read warns, and none to read is not checked', async () => {
+  test('a listing that failed or found no connection warns, as run start records it', async () => {
     const failed = await checkModelEfforts(
       { config, aiProfile },
       listing({ state: 'failed', reason: 'discovery is down' })
     );
     expect(failed).toMatchObject({
       status: 'warn',
-      message: 'claude: could not list models: discovery is down',
+      message: 'claude: not checked: discovery is down',
     });
-    const unsupported = await checkModelEfforts(
+    const disconnected = await checkModelEfforts(
       { config, aiProfile },
-      listing({ state: 'unsupported' })
+      listing({ state: 'not_connected' })
     );
-    expect(unsupported.status).toBe('pass');
-    expect(unsupported.message).toContain('not checked (no listing): claude');
+    expect(disconnected).toMatchObject({
+      status: 'warn',
+      message: 'claude: not checked: the provider found no connection to list models with',
+    });
+  });
+
+  test('a provider that cannot list its models is named, and nothing is counted as checked', async () => {
+    const check = await checkModelEfforts({ config, aiProfile }, listing({ state: 'unsupported' }));
+    expect(check).toMatchObject({
+      status: 'skip',
+      message: 'not checked (the provider cannot list its models): claude',
+    });
+  });
+
+  test('a default model naming a tier without an effort is judged with the default effort, as run start does', async () => {
+    const codex = {
+      assistants: { codex: { model: 'large', modelReasoningEffort: 'max' } },
+    } as unknown as MergedConfig;
+    const check = await checkModelEfforts(
+      { config: codex, aiProfile: buildAiProfile('codex') },
+      listing({
+        state: 'models',
+        models: [{ id: 'gpt-6.1-sol', label: 'Sol', reasoningLevels: ['low', 'high'] }],
+      })
+    );
+    expect(check).toEqual({
+      label: 'Model efforts',
+      status: 'fail',
+      message:
+        "assistants.codex.modelReasoningEffort sets effort 'max' on codex model 'gpt-6.1-sol', which the model does not offer. Offered: low, high. Change the effort or the model in `assistants.codex` in config.yaml.",
+    });
   });
 
   test('skips when nothing sets an effort', async () => {

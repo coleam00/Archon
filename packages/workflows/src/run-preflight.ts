@@ -62,11 +62,7 @@ import type {
 } from './schemas/run-config';
 import { createLogger } from '@archon/paths';
 
-export {
-  assistantEffort,
-  assistantModelDefaults,
-  resolveWorkflowModelScope,
-} from './node-model-resolution';
+export { assistantModelDefaults, resolveWorkflowModelScope } from './node-model-resolution';
 
 const log = createLogger('workflow.run-preflight');
 
