@@ -403,8 +403,11 @@ test('a refused start names its item, its reason and what moves it on', () => {
     'this clears when a step starts on item issue-1: archon workflow run --workflow build --project <project> --item issue-1'
   );
   expect(provider).toContain('or when binding build fires again and starts it');
-  // A start refused while mapping recorded none to start again, and the text says so.
-  expect(provider).toContain('archon trigger retry does not apply: it was refused while');
+  // A start refused after it was recorded, whose start is not kept, has none to start again,
+  // and the text says so without claiming it was refused while its inputs were mapped.
+  expect(provider).toContain(
+    'archon trigger retry does not apply: it was refused after its start was recorded, but that start is not kept'
+  );
   expect(provider).not.toContain('archon trigger retry --receipt r-1');
   // A start that recorded one is offered the retry, whatever its source.
   expect(lines('no_default_provider', undefined, true)).toContain(
