@@ -258,7 +258,7 @@ const overdueWaitItemSchema = z
 
 /**
  * A binding start refused as its binding row records it (`bindingRefusalSchema`): what a
- * `refused_start` item lists, and what a stop carries in `refusedAtLimit`.
+ * `refused_start` item lists, and what a stop carries in `refusedStarts`.
  */
 const refusedStartSchema = z
   .object({
@@ -315,16 +315,16 @@ const stoppedItemSchema = z
      */
     handOffIncomplete: z.array(triggerFileReportSchema).optional(),
     /**
-     * The starts on the item refused at its start limit that no run on the item caused (a fire,
-     * a schedule, a webhook, or a start a run on another item linked here), oldest first. Each
-     * is shown on this stop instead of as its own `refused_start` item while the stop is
-     * listed, so the item is one decision (`foldLimitRefusalsOntoStops`). Assembled on each
-     * read; the run records none of it.
+     * The refused starts on the item that this stop does not record (a fire, a schedule, a
+     * webhook, a linked start, or one an earlier run caused), oldest first, each with its reason
+     * and fix as a `refused_start` item carries it. Each is shown on this stop instead of as its
+     * own `refused_start` item while the stop is listed, so the item is one decision
+     * (`foldRefusedStartsOntoStops`). Assembled on each read; the run records none of it.
      */
-    refusedAtLimit: z.array(refusedStartSchema).optional(),
+    refusedStarts: z.array(refusedStartSchema).optional(),
     /**
      * Why the stop needs someone, in words and without its run (`stopCause`): set exactly when
-     * `limit`, `refused`, `handOffIncomplete` or `refusedAtLimit` is. Match on those fields,
+     * `limit`, `refused`, `handOffIncomplete` or `refusedStarts` is. Match on those fields,
      * never on this text.
      */
     cause: z.string().optional(),
@@ -376,12 +376,11 @@ const refusedStartItemSchema = z
     ...itemBase,
     /**
      * A binding start refused as its binding row records it (`bindingRefusalSchema`) that no
-     * run caused (a fire, a schedule, a webhook or a label; one refused at the item's start
-     * limit shows on the item's stop instead while one is listed, in its `refusedAtLimit`),
-     * or that a run caused (`causedBy`;
+     * run caused (a fire, a schedule, a webhook or a label), or that a run caused (`causedBy`;
      * that run's stop shows it too): one on another item, or one on this item once a later
      * step moved it on, or always when the binding itself cannot start, when `binding` names
-     * the file, why and the fix. `pausedAt` is when it was refused. A run on the item other
+     * the file, why and the fix. While a stop on its item is listed, it shows on that stop
+     * (`refusedStarts`) instead. `pausedAt` is when it was refused. A run on the item other
      * than a sibling start of the same end, or a later start of the same binding on it, closes it.
      */
     start: refusedStartSchema,

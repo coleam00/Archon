@@ -45,7 +45,7 @@ import {
 } from './item-stops.conformance';
 import { describeSqlItemStopHandOffConformance } from './item-stop-handoff.conformance';
 import { describeSqlRefusedRestartStopConformance } from './refused-restart-stops.conformance';
-import { describeSqlFiredLimitStopConformance } from './fired-limit-stops.conformance';
+import { describeSqlFoldedRefusedStartConformance } from './folded-refused-starts.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
@@ -447,7 +447,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemStopConformance(makeHarness);
   describeSqlItemStopHandOffConformance(makeHarness);
   describeSqlRefusedRestartStopConformance(makeHarness);
-  describeSqlFiredLimitStopConformance(makeHarness);
+  describeSqlFoldedRefusedStartConformance(makeHarness);
   describeSqlDerivedItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);

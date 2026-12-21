@@ -1,8 +1,8 @@
 /**
- * Conformance for where a start refused at its item's start limit that no run on the item
- * caused shows (`foldLimitRefusalsOntoStops` in `operations/attention-queue.ts`), run by the
- * SQLite and PostgreSQL integration tests: on the item's listed stop, so attention lists the
- * item once, and on its own only while no stop of its item is listed.
+ * Conformance for where a refused start that its item's stop does not record shows
+ * (`foldRefusedStartsOntoStops` in `operations/attention-queue.ts`), run by the SQLite and
+ * PostgreSQL integration tests: on the item's listed stop, whatever its reason, so attention
+ * lists the item once, and on its own only while no stop of its item is listed.
  */
 import { expect, test } from 'bun:test';
 import { mkdtempSync, realpathSync } from 'node:fs';
@@ -17,7 +17,9 @@ import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { itemDeps, type Harness } from './item-asks.conformance';
 import { starts } from './start-limits.conformance';
 
-export function describeSqlFiredLimitStopConformance(makeHarness: () => Promise<Harness>): void {
+export function describeSqlFoldedRefusedStartConformance(
+  makeHarness: () => Promise<Harness>
+): void {
   const tempRoot = trackTempRoots();
   /** The attention entries on item `key`, in queue order. */
   const entriesOn = async (harness: Harness, key: string) =>
@@ -37,7 +39,7 @@ export function describeSqlFiredLimitStopConformance(makeHarness: () => Promise<
       CONFORMANCE_CODEBASE_ID,
     ]);
     const fields = { limit: { name: 'check', starts: 1 }, cwd: checkout };
-    const { start } = starts(harness);
+    const { start, claimed } = starts(harness);
     const first = (await start(key, fields)).result;
     if (first?.status !== 'admitted') throw new Error('Expected the first round admitted');
     await harness.store.claimPendingWorkflowRun(first.runId);
@@ -45,6 +47,18 @@ export function describeSqlFiredLimitStopConformance(makeHarness: () => Promise<
       runId: first.runId,
       // A fire: no run caused it.
       fire: (retry?: { refused: string; grant: StartGrant }) => start(key, fields, null, retry),
+      // A fire refused before launch, as preparing it finds no default AI provider.
+      fireWithoutProvider: async () => {
+        const identity = await claimed(key, { cwd: checkout }, null);
+        const failed = await harness.store.failStartBindingPreparation({
+          ...identity,
+          retryable: false,
+          error: 'launch_preparation_failed',
+          refusal: 'no_default_provider',
+        });
+        if (!failed) throw new Error('Expected the start refused');
+        return identity.receiptId;
+      },
       // As the executor completes a step that started nothing: a recorded stop, or none as a
       // binary from before stops were recorded completed it.
       complete: (recordsStop = true) =>
@@ -69,7 +83,7 @@ export function describeSqlFiredLimitStopConformance(makeHarness: () => Promise<
         expect.objectContaining({
           kind: 'stopped',
           stoppedIn: expect.objectContaining({ runId: round.runId }),
-          refusedAtLimit: [
+          refusedStarts: [
             expect.objectContaining({ receiptId: refused.receiptId, reason: 'start_limit' }),
           ],
         }),
@@ -83,6 +97,33 @@ export function describeSqlFiredLimitStopConformance(makeHarness: () => Promise<
         expect.stringContaining(
           `archon trigger retry --receipt ${refused.receiptId} --binding binding --grant`
         )
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a fire refused before launch shows on the item stop, with its fix, not on its own', async () => {
+    const harness = await makeHarness();
+    try {
+      const round = await fireRound(harness, 'fp');
+      await round.complete();
+      const receiptId = await round.fireWithoutProvider();
+
+      const entries = await entriesOn(harness, 'fp');
+      expect(entries).toEqual([
+        expect.objectContaining({
+          kind: 'stopped',
+          stoppedIn: expect.objectContaining({ runId: round.runId }),
+          refusedStarts: [expect.objectContaining({ receiptId, reason: 'no_default_provider' })],
+        }),
+      ]);
+      const [entry] = entries;
+      if (entry === undefined || !('kind' in entry) || entry.kind !== 'stopped')
+        throw new Error('Expected the stop');
+      expect(entry.cause).toContain('was refused: no default AI provider is set');
+      expect(attentionItemWithoutRunLines(entry)).toContain(
+        'set one: archon ai default <provider>'
       );
     } finally {
       await harness.close();
@@ -125,7 +166,7 @@ export function describeSqlFiredLimitStopConformance(makeHarness: () => Promise<
         expect.objectContaining({
           kind: 'stopped',
           stoppedIn: expect.objectContaining({ runId: round.runId }),
-          refusedAtLimit: [expect.objectContaining({ receiptId: refused.receiptId })],
+          refusedStarts: [expect.objectContaining({ receiptId: refused.receiptId })],
         }),
       ]);
 

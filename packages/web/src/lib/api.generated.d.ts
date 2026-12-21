@@ -12013,7 +12013,7 @@ export interface components {
         reason: string;
         fix: string;
       }[];
-      refusedAtLimit?: components['schemas']['AttentionQueueRefusedStart'][];
+      refusedStarts?: components['schemas']['AttentionQueueRefusedStart'][];
       cause?: string;
       failed?: {
         error: string | null;

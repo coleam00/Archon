@@ -122,8 +122,8 @@ export function attentionQueueSource<Store extends QueueStore>(
       // `drainFailedItems` lists only the hosts no such item carries.
       const failedDrains = await store.listFailedHostDrains();
       const unreadable = await unreadableStartItems(store, failedDrains);
-      // A fire refused at an item's limit shows on that item's stop while one is listed.
-      const { stops, refused } = foldLimitRefusalsOntoStops(
+      // A refused start shows on its item's stop while one is listed.
+      const { stops, refused } = foldRefusedStartsOntoStops(
         await stoppedItems(store, scope),
         await refusedStartItems(store)
       );
@@ -178,48 +178,40 @@ export function attentionQueueSource<Store extends QueueStore>(
 }
 
 /**
- * The listed stops and refused starts with each start refused at its item's start limit that
- * no run on the item caused (a fire, a schedule, a webhook, or a start linked from another
- * item) moved onto that item's listed stop (`refusedAtLimit`): the item is one decision, and
- * the stop already offers the step and the end that close it. A refusal a run caused is its
- * run's stop's by `refusalStopRun`, and a refused restart its run's. Both lists are final, every
- * hold applied, so a folded refusal is shown once and an unfolded one stays where it was. A
- * stop whose outcome is unknown closes only by its resume or abandon, so it takes none; any
- * other stop is listed only while its run is the item's newest step, so an item has one. Joins
- * on the item id.
+ * The listed stops and refused starts with each refused start moved onto its item's listed
+ * stop (`refusedStarts`), whatever its reason or cause: the item is one decision, and the stop
+ * already offers the step and the end that close it. Both lists are final, every hold applied,
+ * so a folded refusal is shown once and one on an item with no listed stop stays its own entry.
+ * A refusal the stop already records (its `limit` or `refused`, a binding that cannot start
+ * among them) is not repeated on it. When an item lists two stops (a failed run with an
+ * unknown outcome stays listed after a later step), its refusals go on the newer. Joins on ids.
  */
-function foldLimitRefusalsOntoStops(
+function foldRefusedStartsOntoStops(
   stops: readonly AttentionRead<StoppedQueueItem>[],
   refused: readonly RefusedStartQueueItem[]
 ): { stops: AttentionRead<StoppedQueueItem>[]; refused: RefusedStartQueueItem[] } {
   const folded = [...stops];
+  // Stops are listed by start, so the last on an item is its newest.
   const stopAt = new Map<string, number>();
   folded.forEach((stop, index) => {
-    if (
-      !isAttentionDegraded(stop) &&
-      stop.item !== undefined &&
-      stop.failed?.outcomeUnknown === undefined
-    )
-      stopAt.set(stop.item.id, index);
+    if (!isAttentionDegraded(stop) && stop.item !== undefined) stopAt.set(stop.item.id, index);
   });
   const kept: RefusedStartQueueItem[] = [];
   for (const entry of refused) {
-    const { start } = entry;
-    const at =
-      entry.item !== undefined &&
-      start.reason === 'start_limit' &&
-      start.causedBy === undefined &&
-      start.restartOf === undefined
-        ? stopAt.get(entry.item.id)
-        : undefined;
+    const at = entry.item === undefined ? undefined : stopAt.get(entry.item.id);
     const stop = at === undefined ? undefined : folded[at];
     if (at === undefined || stop === undefined || isAttentionDegraded(stop)) {
       kept.push(entry);
       continue;
     }
+    const { start } = entry;
+    const same = (recorded: { receiptId?: string; bindingId: string }) =>
+      recorded.receiptId === start.receiptId && recorded.bindingId === start.bindingId;
+    if ((stop.limit !== undefined && same(stop.limit)) || stop.refused?.some(same) === true)
+      continue;
     const withStart = {
       ...stop,
-      refusedAtLimit: [...(stop.refusedAtLimit ?? []), start],
+      refusedStarts: [...(stop.refusedStarts ?? []), start],
       // A stop dates from its latest refusal, as a refusal it records does.
       pausedAt: laterTime(stop.pausedAt, entry.pausedAt),
     };

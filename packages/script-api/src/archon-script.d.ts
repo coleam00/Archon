@@ -3328,7 +3328,7 @@ declare module 'archon:script' {
         readonly reason: string;
         readonly fix: string;
       }>;
-      readonly refusedAtLimit?: ReadonlyArray<{
+      readonly refusedStarts?: ReadonlyArray<{
         readonly receiptId: string;
         readonly bindingId: string;
         readonly hostId: string | null;
@@ -4673,7 +4673,7 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         }>;
-        readonly refusedAtLimit?: ReadonlyArray<{
+        readonly refusedStarts?: ReadonlyArray<{
           readonly receiptId: string;
           readonly bindingId: string;
           readonly hostId: string | null;
