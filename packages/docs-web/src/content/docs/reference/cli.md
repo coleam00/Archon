@@ -1051,7 +1051,7 @@ It takes `--message`, `--input`, `--input-file`, `--model` and `--config` as [`w
 | `--stubs-init <path>` | Write a stub scaffold for the expanded workflow and exit. Omits child-workflow nodes; add their stubs manually as described below. Refuses to overwrite an existing file, and cannot be combined with `--stubs` or `--default-stubs`. |
 | `--default-stubs` | Fill reachable AI, bash, and script nodes omitted from `--stubs` with schema-valid placeholders. Never substitutes for child-workflow stubs. With `--exec-code`, unstubbed bash/script nodes execute locally instead of receiving placeholders. Explicit stubs still win; without either flag, a missing reachable AI, bash, or script stub remains an error unless that node declares `trigger_rule: all_done`. Reached child-workflow nodes require authored stubs unless fan-out items resolve to `[]`; skipped branches need no stubs. |
 | `--exec-code` | Execute trusted unstubbed `bash:`/`script:` bodies and declared loop `until_bash` probes locally, even with `--default-stubs`. Explicit stubs suppress bodies, not probes. Default is no code execution. |
-| `--json` | Print one complete trace document, safe to pipe. |
+| `--json` | Print one complete trace document, safe to pipe. When the simulation fails, the document's `outcome` is `failed` and the exit code is 1; an error before the trace, such as an unreadable stub file, prints `{ "ok": false, "error": ... }` instead. |
 
 ```bash
 cat > stubs.yaml <<'YAML'
