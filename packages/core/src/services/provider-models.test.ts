@@ -254,6 +254,20 @@ describe('the listing cache', () => {
     expect(requests).toHaveLength(2);
   });
 
+  test('a run start waits only its cap, and the lookup that answers later fills the cache', async () => {
+    let release = (): void => {};
+    answer = () => new Promise(resolve => (release = () => resolve(MODELS)));
+    const settings = list('codex', 'install');
+    expect(await listRunModels('codex', [], 10)).toEqual({
+      state: 'failed',
+      reason: 'the model listing did not answer within 0.01s of run start',
+    });
+    release();
+    expect(await settings).toEqual(MODELS);
+    expect(await listRunModels('codex', [], 10)).toEqual(MODELS);
+    expect(requests).toHaveLength(1);
+  });
+
   test('a failed answer is kept, and another credential selection is its own entry', async () => {
     await connect('anthropic', 'sk-work');
     await store.saveCredential({

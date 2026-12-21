@@ -199,16 +199,49 @@ export async function listProviderModels(
   );
 }
 
+/** The connection a run spends: its chosen stored credentials, or none for the install's. */
+export function runConnection(credentials: readonly StoredCredentialRef[]): ModelListingConnection {
+  return credentials.length === 0 ? { kind: 'install' } : { kind: 'stored', credentials };
+}
+
+/**
+ * How long a run start waits for a listing. Most runs start in a fresh process (CLI, trigger,
+ * wake), whose cache is cold, so the full lookup bound would be paid on nearly every start.
+ */
+export const RUN_LISTING_WAIT_MS = 3_000;
+
 /**
  * `WorkflowDeps.listRunModels`: the listing for exactly the stored credentials preflight
- * chose for a run; none means the provider's native login and the server env.
+ * chose for a run; none means the provider's native login and the server env. A listing
+ * that does not answer within `waitMs` is `failed`, so the run starts unchecked and records
+ * the miss. The lookup itself keeps going within its own bound and fills the cache for the
+ * next start in this process. Doctor waits for the whole lookup instead
+ * (`listModelsForConnection`).
  */
-export function listRunModels(
+export async function listRunModels(
   providerId: string,
-  credentials: readonly StoredCredentialRef[]
+  credentials: readonly StoredCredentialRef[],
+  waitMs = RUN_LISTING_WAIT_MS
 ): Promise<ProviderModelCatalog> {
-  return listModelsForConnection(
-    providerId,
-    credentials.length === 0 ? { kind: 'install' } : { kind: 'stored', credentials }
-  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<ProviderModelCatalog>(resolve => {
+    timer = setTimeout(
+      () =>
+        resolve({
+          state: 'failed',
+          reason: `the model listing did not answer within ${waitMs / 1000}s of run start`,
+        }),
+      waitMs
+    );
+    // A run start that ends sooner must not be held open by this timer.
+    timer.unref();
+  });
+  try {
+    return await Promise.race([
+      listModelsForConnection(providerId, runConnection(credentials)),
+      late,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

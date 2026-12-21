@@ -476,8 +476,10 @@ export interface WorkflowDeps {
   /**
    * The provider's model listing for exactly the stored credentials preflight chose for it
    * (`{ vendor, name }`; empty: the provider's native login and the host env). The host
-   * bounds and caches it, so a run start does not ask the provider every time. Absent: the
-   * host cannot list, and preflight does not check efforts against the listed models.
+   * caches it, so a run start does not ask the provider every time, and caps how long a
+   * start waits: a listing that does not answer in time is `failed`, so the run starts
+   * unchecked and records the miss. Absent: the host cannot list, and preflight does not
+   * check efforts against the listed models.
    */
   listRunModels?: (
     provider: string,

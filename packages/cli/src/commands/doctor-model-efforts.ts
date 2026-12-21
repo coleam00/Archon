@@ -93,10 +93,11 @@ async function readListing(
 
 async function listInstallModels(provider: string): Promise<ProviderModelCatalog> {
   // Lazy: doctor does not pull the core graph for an unrelated check.
-  const { installStoredCredentials, listRunModels } = await import(
+  const { installStoredCredentials, listModelsForConnection, runConnection } = await import(
     '@archon/core/services/provider-models'
   );
   const stored = await installStoredCredentials(provider);
   if ('failed' in stored) return { state: 'failed', reason: stored.failed };
-  return listRunModels(provider, stored.credentials);
+  // Doctor waits for the whole lookup; only run start caps its wait (`listRunModels`).
+  return listModelsForConnection(provider, runConnection(stored.credentials));
 }
