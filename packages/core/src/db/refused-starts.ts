@@ -188,7 +188,8 @@ function recordsRefusal(
 
 /**
  * The refusal of binding `bindingId` on receipt `receiptId` as `listStoredRefusedStarts` reads
- * it, wherever it shows and whether or not it was retried, on an item or none; null when it is no stored refusal.
+ * it, wherever it shows, whether or not it was retried, on an item or none; null when it is no
+ * stored refusal.
  */
 export async function readStoredRefusedStart(
   receiptId: string,
