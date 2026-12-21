@@ -33,7 +33,7 @@ export function sessionValueError(
       if (error !== null) return;
       const name = referencedSessionInput(value, sessionInputs);
       if (name !== undefined) {
-        error = `Node '${node.id}' reads session input '${name}' in '${path}': a session input may be named only in context.resume or passed to another session input`;
+        error = `Node '${node.id}' reads session input '${name}' in '${path}': a session input cannot be read as a value; pass it only to another session input`;
       }
     };
     if (isIncludeDirective(node)) {

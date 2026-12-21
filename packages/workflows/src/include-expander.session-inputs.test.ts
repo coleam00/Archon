@@ -90,6 +90,10 @@ test('CHECK-3 rejects session references in workflow value positions', () => {
       parse([source, node.id === source.id ? { ...node, id: 'consumer' } : node]).error?.error
     ).toContain("session input 'implementor'");
   }
+  // The message must not point at a position this language refuses.
+  expect(parse([{ ...source, prompt: '$INPUTS.implementor' }]).error?.error).toEndWith(
+    'a session input cannot be read as a value; pass it only to another session input'
+  );
 });
 
 test('CHECK-4 rejects session references inside command and loop command files', () => {
@@ -104,7 +108,7 @@ test('CHECK-4 rejects session references inside command and loop command files',
       commandBodies([['check', 'Read $INPUTS.implementor']])
     );
     expect(errors.find(error => error.filename === 'caller')?.error).toContain(
-      "node 'read' command 'check' reads session input 'implementor'"
+      "included block 'block' reads session input 'implementor' as a value"
     );
   }
 });
