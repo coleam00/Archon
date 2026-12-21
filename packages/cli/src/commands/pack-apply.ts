@@ -17,7 +17,8 @@
  * `pack`: an event binding that equals the plugin binding the pack writes there, or a
  * trigger file that equals the pack's trigger document without its top-level `pack`, is
  * rewritten in the current format, as long as the file still holds what the apply compared
- * when it planned the rewrite.
+ * when it planned the rewrite, or what this apply wrote there itself when `--out` is the
+ * triggers directory.
  * Changes go through the same per-file primitives as `trigger add` (rename into place),
  * `trigger remove` (one unlink) and `trigger schedule`, adds and replaces first: a run that
  * ends meanwhile may see an old file beside a new one, never a moment with neither, and a
@@ -154,20 +155,25 @@ function ownedBy(pack: TriggerProvenance | undefined, scope: ApplyScope): boolea
 }
 
 /**
- * A document as compared for "unchanged": keys sorted, and without `pack.version`, so a pack
- * update that leaves a file's binding as it was does not rewrite it.
+ * A document as compared for "unchanged": keys sorted, and without the `version` of its own
+ * top-level `pack`, so a pack update that leaves a file's binding as it was does not rewrite
+ * it. `path` is where the value sits in the document, so that exemption reaches the
+ * document's own `pack` alone: a `pack` nested in an object or in an array entry is a value
+ * like any other, and a file that differs there is not the file the pack writes.
  */
-function comparable(value: unknown): string {
-  const strip = (node: unknown, path: string): unknown => {
-    if (Array.isArray(node)) return node.map(entry => strip(entry, ''));
+function comparable(value: unknown, path = ''): string {
+  const strip = (node: unknown, at: string): unknown => {
+    // An array entry is never the document's own top-level `pack`, whatever the path of the
+    // array, so it keeps that path and cannot read as `pack`.
+    if (Array.isArray(node)) return node.map(entry => strip(entry, `${at}[]`));
     if (node === null || typeof node !== 'object') return node;
     const entries = Object.entries(node)
-      .filter(([key]) => !(path === 'pack' && key === 'version'))
+      .filter(([key]) => !(at === 'pack' && key === 'version'))
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([key, entry]) => [key, strip(entry, path === '' ? key : `${path}.${key}`)]);
+      .map(([key, entry]) => [key, strip(entry, at === '' ? key : `${at}.${key}`)]);
     return Object.fromEntries(entries);
   };
-  return JSON.stringify(strip(value, ''));
+  return JSON.stringify(strip(value, path));
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -183,6 +189,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * prototype chain carries, so a file holding an own `__proto__` key would be compared
  * against `Object.prototype`, a plain object with no enumerable keys, and the extra key
  * would read as no difference at all.
+ *
+ * A value that is not walked is compared at its own path, so an array's entries are compared
+ * as the array's own value and a `pack.version` inside one counts as a difference.
  */
 function differingFields(
   a: Record<string, unknown>,
@@ -195,7 +204,7 @@ function differingFields(
     const at = path === '' ? key : `${path}.${key}`;
     const [left, right] = [own(a, key), own(b, key)];
     if (isPlainObject(left) && isPlainObject(right)) return differingFields(left, right, at);
-    return comparable(left) === comparable(right) ? [] : [at];
+    return comparable(left, at) === comparable(right, at) ? [] : [at];
   });
 }
 
@@ -284,11 +293,22 @@ export function planApply(
  * again right before the write. A file edited since the plan was never compared and is
  * refused rather than overwritten; one that is gone is a mismatch too, since recreating it
  * would write where the plan found nothing to rewrite.
+ *
+ * A destination that already holds what this rewrite writes loses nothing, so it is no
+ * mismatch: with `--out` set to the triggers directory itself, the `--out` pass wrote the
+ * file the triggers pass is about to write again. An edit made in between still differs from
+ * both and is refused.
  */
-async function assertStillCompared(path: string, compared: unknown, force: boolean): Promise<void> {
+async function assertStillCompared(
+  path: string,
+  compared: unknown,
+  force: boolean,
+  writes: unknown
+): Promise<void> {
   if (force) return;
   const now = await readRegisteredTriggerFile(path);
-  if (now !== undefined && comparable(now.value) === comparable(compared)) return;
+  const held = now === undefined ? undefined : comparable(now.value);
+  if (held !== undefined && (held === comparable(compared) || held === comparable(writes))) return;
   throw new Error(
     `${path} is not the file the apply compared when it planned the rewrite: it changed after the apply read it. The apply stopped before writing it; run the apply again, or pass --force to replace it with the pack's file.`
   );
@@ -299,7 +319,7 @@ async function executeApply(plan: ApplyPlan, directory: string, force: boolean):
   for (const item of [...plan.add, ...plan.replace, ...plan.takeOver])
     await addTriggerFile(item.path, directory);
   for (const item of plan.rewrite) {
-    await assertStillCompared(join(directory, item.name), item.compared, force);
+    await assertStillCompared(join(directory, item.name), item.compared, force, item.document);
     await addTriggerFile(item.path, directory);
   }
   // Gone already means nothing is left to remove.
@@ -654,7 +674,7 @@ export async function applyPack(
   for (const item of [...add, ...replace, ...takeOver])
     await writeTriggerFile(item.path, fileText(item.document));
   for (const item of rewrite) {
-    await assertStillCompared(item.path, item.compared, options.force);
+    await assertStillCompared(item.path, item.compared, options.force, item.document);
     await writeTriggerFile(item.path, fileText(item.document));
   }
   await executePackApply(plan, schedules, knownRunAsUser, options.force);
