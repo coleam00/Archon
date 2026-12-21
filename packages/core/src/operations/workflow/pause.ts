@@ -89,8 +89,8 @@ function assertPausable(run: WorkflowRun): void {
 /**
  * A pause is honoured only by the executor that runs the run, so it is recorded only
  * while that executor answers, at whichever endpoint `runExecutor` finds it: a parent its
- * finished sub-run's process continues has no endpoint of its own. Ownership is never guessed: a run whose owner is gone, or
- * cannot be asked from here, is refused unchanged.
+ * finished sub-run's process continues has no endpoint of its own. Ownership is never
+ * guessed: a run whose owner is gone, or cannot be asked from here, is refused unchanged.
  */
 async function assertOwnerAnswers(ctx: OperationContext, run: WorkflowRun): Promise<void> {
   const executor = await probeRunExecutor(ctx, run);
