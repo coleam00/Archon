@@ -204,6 +204,15 @@ export function runResumeConformance(host: ConformanceHost): void {
       expect(await statusOf(runId)).toBe('failed');
     });
 
+    test('a run that failed with stop reason source_unavailable is refused from its record', async () => {
+      const runId = await runningRun('build');
+      await host.store.failWorkflowRun(runId, 'source gone', { exitReason: 'source_unavailable' });
+      expect(await call('runResume', { run: runId })).toEqual(
+        refused('source_unavailable', { final: true, restartCommand: expect.any(String) })
+      );
+      expect(await statusOf(runId)).toBe('failed');
+    });
+
     test('a running run whose owner answers is refused live_owner, which clears once it exits', async () => {
       const runId = await runningRun('build');
       const owner = await startRunLiveOwner(runId);

@@ -316,7 +316,8 @@ const runFailedItemSchema = z
     restart: z.enum(['record', 'binding']),
     /**
      * Whether the run's record lets `workflow resume` accept it (`recordedResumeRefusal`):
-     * not one whose files retention retired, or one that failed before its checkout was
+     * not one whose files retention retired, one that failed because its workflow source
+     * could not be used (it offers its restart), or one that failed before its checkout was
      * prepared, as a launch failure can.
      */
     resumable: z.boolean(),

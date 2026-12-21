@@ -287,6 +287,30 @@ describe('resumeWorkflow', () => {
     expect(error.message).toContain('retention');
   });
 
+  test('a run that failed because its workflow source could not be used is refused from its record, with no write', async () => {
+    // Its checkout is kept and it records no source: only the stop reason refuses it.
+    const run = makePausedRun({
+      status: 'failed',
+      working_path: '/workspace/worktree',
+      metadata: { error: 'source gone', stop_reason: { reason: 'source_unavailable' } },
+    });
+    mockFailWorkflowRun.mockClear();
+    mockUpdateWorkflowRun.mockClear();
+    mockGetWorkflowRun.mockResolvedValueOnce(run);
+
+    const error = (await resumeWorkflow('run-1', operator).catch(
+      (e: unknown) => e
+    )) as InstanceType<typeof ResumeRefusedError>;
+
+    expect(error).toBeInstanceOf(ResumeRefusedError);
+    expect(error.refusal).toMatchObject({
+      kind: 'source_unavailable',
+      restartCommand: 'archon workflow restart --run run-1',
+    });
+    expect(mockFailWorkflowRun).not.toHaveBeenCalled();
+    expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
+  });
+
   test('throws wrapped message when DB throws', async () => {
     mockGetWorkflowRun.mockRejectedValueOnce(new Error('connection reset'));
 
@@ -519,6 +543,32 @@ describe('resumeWorkflow on a run whose stored source is gone', () => {
       });
     }
   );
+
+  test('fails a paused run with no checkout when its source is gone, rather than refusing the checkout', async () => {
+    const { link } = await keyedRun({ working_path: null });
+    await rm(link, { force: true });
+
+    const error = await refusal();
+
+    expect(error.refusal.kind).toBe('source_unavailable');
+    expect(mockFailWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(mockFailWorkflowRun.mock.calls[0][2]).toEqual({
+      exitReason: 'source_unavailable',
+      expectedExecutionClaim: 'claim-1',
+      pausedUnderClaim: true,
+    });
+  });
+
+  test('a paused run with no checkout whose source is present is refused for the checkout, with no write', async () => {
+    await keyedRun({ working_path: null });
+
+    const error = await refusal();
+
+    expect(error.refusal.kind).toBe('not_resumable');
+    expect(error.message).toContain('failed before its checkout was prepared');
+    expect(mockFailWorkflowRun).not.toHaveBeenCalled();
+    expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
+  });
 
   test('a run whose source is present resumes with no write', async () => {
     const { run } = await keyedRun();
