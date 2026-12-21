@@ -80,8 +80,8 @@ The isolation PR lookup conformance test requires `jq` on PATH to execute the pr
 
 Optional `bun run validate` runs `cli-import-boundary`, `package-edges`,
 `generated-files`, `type-check`, `lint`, `ratchet`,
-`format`, `installer` (POSIX only), `package-tests`, `cli-tests`, `core-tests`, and
-`script-tests`.
+`format`, `installer` (POSIX only), `auth-service-tests`, `package-tests`, `cli-tests`,
+`core-tests`, and `script-tests`.
 The generated group checks the Pi vendor map, the capability matrix,
 provider and chat contract schemas, API types, and the SDLC pack's generated
 workflow output types. Tests default to 20 seconds on every
