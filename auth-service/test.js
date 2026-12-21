@@ -74,7 +74,9 @@ assert.equal(sessionValid(session, 1000 + 3599), true, 'session valid before exp
 assert.equal(sessionValid(session, 1000 + 3600), false, 'session rejected at expiry');
 
 // The pre-expiry cookie format, built exactly like issue #5256's reproduction
-const legacySig = createHmac('sha256', ENV.COOKIE_SECRET).update('authenticated').digest('base64url');
+const legacySig = createHmac('sha256', ENV.COOKIE_SECRET)
+  .update('authenticated')
+  .digest('base64url');
 assert.equal(sessionValid(`authenticated.${legacySig}`, 0), false, 'legacy cookie rejected');
 
 // A correctly signed payload that is not an expiry
@@ -83,8 +85,9 @@ assert.equal(sessionValid(signCookie('authenticated'), 0), false, 'non-numeric p
 // Changing a credential ends existing sessions
 const old = issueSession(1000);
 assert.equal(
-  loadServer({ AUTH_PASSWORD_HASH: '$2a$04$Nrm03.8VKX3ZFh8XCdZ2qOFlYiCWzqz4WzhtQiph.GWHyKF3gNGAe' })
-    .sessionValid(old, 1001),
+  loadServer({
+    AUTH_PASSWORD_HASH: '$2a$04$Nrm03.8VKX3ZFh8XCdZ2qOFlYiCWzqz4WzhtQiph.GWHyKF3gNGAe',
+  }).sessionValid(old, 1001),
   false,
   'session rejected after password hash change'
 );
