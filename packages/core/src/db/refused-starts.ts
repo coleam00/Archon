@@ -1,6 +1,6 @@
 /**
  * Refused starts listed on their own item, or per binding when they name no item (see
- * `refusedStartBindingsSql`): binding starts a fire, a schedule, a webhook or a
+ * `newerBindingStart`): binding starts a fire, a schedule, a webhook or a
  * label made, refused with a stored reason (`refusal`, see `bindingRefusalSchema`); a linked
  * start refused at its limit, which belongs to its own item rather than to the run that
  * caused it; and a linked start refused before launch, which the stop on its causing run
@@ -95,19 +95,12 @@ const REFUSED_START_SELECT = `SELECT b.receipt_id, b.binding_id, b.host_id, b.in
       WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL`;
 
 /**
- * The refusals attention lists. A refusal a retry receipt retries is listed as that retry, and
- * a refused restart a later restart of the same run replaces is listed as that restart: each
- * takes the refusal it replaces off the causing run's stop as it is accepted
- * (`dropRetriedRefusal`, `dropRestartRefusals`).
- *
- * A refusal that names no item (a schedule or a fire whose start maps no item key) has no item
- * to stand on, so it is listed per binding, a receipt's source instance and binding id: only
- * while it is that binding's newest start. A later start of the binding replaces it, whatever
- * became of it: refused again, it is listed in its place, so a binding refused on every tick
- * shows once; prepared, it got past the cause, and nothing is listed. A retry keeps its
- * receipt's source instance, so it is such a later start too. An operator's start or restart
- * with no item is not listed: its caller was told, and every one of them shares one binding.
- * Nor is an event its source rejected with no item (`listStoredRefusedStarts`).
+ * The refusals attention may list. A refusal a retry receipt retries is listed as that retry,
+ * and a refused restart a later restart of the same run replaces is listed as that restart:
+ * each takes the refusal it replaces off the causing run's stop as it is accepted
+ * (`dropRetriedRefusal`, `dropRestartRefusals`). An operator's start or restart with no item is
+ * not listed: its caller was told, and every one of them shares one binding. Which refusals on
+ * no item are listed is `listStoredRefusedStarts`'s (`newerBindingStart`).
  */
 export const refusedStartBindingsSql = `${REFUSED_START_SELECT}
         -- A retried refusal is listed as its retry, not beside it.
@@ -119,15 +112,8 @@ export const refusedStartBindingsSql = `${REFUSED_START_SELECT}
                        WHERE later.source_instance_id = r.source_instance_id
                          AND later.source_actor = r.source_actor
                          AND later.received_at > r.received_at))
-        -- A refusal on no item is listed while it is its binding's newest start.
         AND (COALESCE(b.item_key, r.item_key) IS NOT NULL
-          OR (r.source_instance_id NOT IN ('${RESTART_SOURCE_ACTOR}', '${OPERATOR_START_SOURCE_ACTOR}')
-            AND NOT EXISTS (SELECT 1 FROM remote_agent_start_receipt_bindings lb
-                              JOIN remote_agent_start_receipts lr ON lr.id = lb.receipt_id
-                             WHERE lr.source_instance_id = r.source_instance_id
-                               AND lb.binding_id = b.binding_id
-                               AND lb.preparation_status <> 'unmatched'
-                               AND lr.received_at > r.received_at)))
+          OR r.source_instance_id NOT IN ('${RESTART_SOURCE_ACTOR}', '${OPERATOR_START_SOURCE_ACTOR}'))
       ORDER BY b.updated_at, b.binding_id`;
 
 interface RefusedStartRow {
@@ -149,10 +135,14 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
     const read = await storedRefusedStart(query, row);
     if (read === null) continue;
     const { start, causing } = read;
-    // An event its source rejected with no item is not a binding's start: a later event of the
-    // binding is no answer to it, so the per-binding rule would drop it unseen. It stays in
-    // `archon trigger list`, as before an item-less refusal was listed.
-    if (start.itemKey === null && refusalRedelivers(start.refusal)) continue;
+    // A refusal on no item has no item to stand on, so it is listed per binding, while it is
+    // its binding's newest start. An event its source rejected is no start of its binding
+    // (`newerBindingStart`), so it is not listed this way: `archon trigger list` shows it.
+    if (
+      start.itemKey === null &&
+      (refusalRedelivers(start.refusal) || (await newerBindingStart(query, row)))
+    )
+      continue;
     // A stop on its causing run shows it while that run is its own item's newest step and
     // its stop records it. A binding that cannot start (`binding`) is listed whatever the
     // item's standing: the operator fixes the file, which the stop does not name as its own entry.
@@ -171,6 +161,29 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
     starts.push(start);
   }
   return starts;
+}
+
+/**
+ * Whether the binding of `row` (its receipt's source instance and binding id) started again
+ * after it: a later receipt of the binding that was not unmatched. Refused again, that refusal
+ * is the binding's newest and is listed in its place, so a binding refused on every tick shows
+ * once; prepared, it got past the cause. A retry keeps its receipt's source instance, so it is
+ * such a start too. An event its source rejected (`refusalRedelivers`) is not: each event is its
+ * own, so it answers no earlier start, and the binding's refusal stays listed.
+ */
+async function newerBindingStart(query: TransactionQuery, row: RefusedStartRow): Promise<boolean> {
+  const later = await query<{ refusal: unknown }>(
+    `SELECT lb.refusal FROM remote_agent_start_receipt_bindings lb
+       JOIN remote_agent_start_receipts lr ON lr.id = lb.receipt_id
+      WHERE lr.source_instance_id = $1 AND lb.binding_id = $2
+        AND lb.preparation_status <> 'unmatched'
+        AND lr.received_at > (SELECT received_at FROM remote_agent_start_receipts WHERE id = $3)`,
+    [row.source_instance_id, row.binding_id, row.receipt_id]
+  );
+  return later.rows.some(
+    ({ refusal }) =>
+      !refusalRedelivers(storedBindingRefusalSchema.safeParse(parseStoredJson(refusal)).data)
+  );
 }
 
 /**

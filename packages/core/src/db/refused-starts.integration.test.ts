@@ -839,4 +839,29 @@ test('a start on no item is listed once per binding as its newest refusal, until
   // An operator's start on no item answered its caller and is not listed.
   await refuse({ sourceInstanceId: OPERATOR_START_SOURCE_ACTOR });
   expect((await refused()).map(item => item.ref)).toEqual([`refused:${retry.receiptId}:build`]);
+
+  // A later event the source rejected is no start of the binding: neither listed nor replacing.
+  const rejected = crypto.randomUUID();
+  await store().acceptStartReceipt({
+    receipt: {
+      id: rejected,
+      sourceInstanceId: 'source',
+      deliveryId: null,
+      contentDigest: rejected,
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: null,
+    },
+    outcome: 'unmatched',
+    bindings: [],
+    evaluatedBindings: [
+      {
+        bindingId: 'build',
+        bindingRevision: null,
+        status: 'rejected',
+        reason: "Input 'x': missing",
+      },
+    ],
+  });
+  expect((await refused()).map(item => item.ref)).toEqual([`refused:${retry.receiptId}:build`]);
 });
