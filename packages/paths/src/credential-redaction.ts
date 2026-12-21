@@ -5,9 +5,12 @@
  * A value is secret when any of these hold:
  * - a caller passes it for one redaction (a subprocess's own env, a run's protected values);
  * - it was registered with `registerSecret` when Archon minted or selected it;
- * - it is the value of a secret-named key in this process's env, read at redaction time, so
- *   an env token (GH_TOKEN, GITHUB_TOKEN, GITLAB_TOKEN, GITEA_TOKEN, ...) is covered from the
- *   moment it is in the env, whichever code loaded it.
+ * - in text Archon shows or logs, it is the value of a secret-named key in this process's
+ *   env, read at redaction time, so an env token (GH_TOKEN, GITHUB_TOKEN, GITLAB_TOKEN,
+ *   GITEA_TOKEN, ...) is covered from the moment it is in the env, whichever code loaded it.
+ *
+ * Child output Archon parses (a forge plugin's reply) goes through `redactKnownSecrets`, which
+ * leaves out the env scan: there a false positive corrupts the data rather than a display.
  *
  * URL userinfo is masked structurally by `maskRemoteCredentials*` in `./git-remote`; text
  * shown to an operator gets both through `redactCredentialText`, and log lines get both
@@ -73,17 +76,29 @@ export function collectCredentialValues(
 const NO_PROTECTED_KEYS: ReadonlySet<string> = new Set();
 
 /**
- * Registered values plus this process's secret-named env values of at least `minEnvLength`
- * characters, read at call time. Longest first, so a value that contains another is
- * replaced whole.
+ * The secrets known by provenance: the caller's `extra` values and every registered value.
+ * The process-env scan is added on top by `secretValues`, never here.
+ */
+function knownSecrets(extra: readonly string[]): Set<string> {
+  return new Set([...extra, ...registeredSecrets]);
+}
+
+/** Nonempty values, longest first, so a value that contains another is replaced whole. */
+function longestFirst(values: Iterable<string>): string[] {
+  return [...values].filter(value => value.length > 0).sort((a, b) => b.length - a.length);
+}
+
+/**
+ * The known secrets plus this process's secret-named env values of at least `minEnvLength`
+ * characters, read at call time.
  */
 function secretValues(extra: readonly string[], minEnvLength: number): string[] {
-  const values = new Set([...extra, ...registeredSecrets]);
+  const values = knownSecrets(extra);
   for (const [key, value] of Object.entries(process.env)) {
     if (value && value.length >= minEnvLength && isCredentialEnvKey(key, NO_PROTECTED_KEYS))
       values.add(value);
   }
-  return [...values].filter(value => value.length > 0).sort((a, b) => b.length - a.length);
+  return longestFirst(values);
 }
 
 /**
@@ -116,6 +131,19 @@ export function redactCredentialValues(
   credentialValues: readonly string[] = []
 ): string {
   return replaceSecrets(input, secretValues(credentialValues, 1));
+}
+
+/**
+ * `input`, which Archon is about to parse, with only the secrets it knows by provenance
+ * replaced by `[REDACTED]`: the per-call `values`, every registered value, and any GitHub App
+ * installation token, each also in its JSON-escaped form. Unlike `redactCredentialValues` it
+ * does not scan this process's env: a false positive here corrupts data, and a child that
+ * never received this process's env cannot hold its values, so masking them would only
+ * rewrite unrelated text, such as a branch name that contains a workflow input's value
+ * (`INPUTS_KEY`).
+ */
+export function redactKnownSecrets(input: string, values: readonly string[] = []): string {
+  return replaceSecrets(input, longestFirst(knownSecrets(values)));
 }
 
 /**
