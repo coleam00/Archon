@@ -251,7 +251,7 @@ To turn it off, leave `CADDY_BASIC_AUTH` empty or unset.
    docker compose --profile with-db --profile cloud --profile auth up -d
    ```
 
-Your domain now redirects to `/login`. Visit `/logout` to end the session.
+Your domain now redirects to `/login`. Visit `/logout` to end the session. A session also ends `COOKIE_MAX_AGE` seconds after sign-in, and every session ends when `AUTH_USERNAME` or `AUTH_PASSWORD_HASH` changes.
 
 ## Data and home volumes
 
