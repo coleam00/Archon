@@ -12,7 +12,9 @@ import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import * as workflowHost from '../utils/workflow-host';
 import { workflowDryRunCommand } from './workflow-run-owned';
+import { dryRunDefinitions } from './workflow-run-definitions';
 import { readSuppliedInputs } from './workflow-dry-run';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import type { WorkflowRunOptions } from './workflow-shared';
 
 /** `workflow dry-run` on `host`: the command builds its own host, so the test hands it this one. */
@@ -732,5 +734,31 @@ describe('workflowDryRunCommand — workflow selection', () => {
     const run = dryRunOn(createTestWorkflowHost(), '/test/path', 'Archon-review', 'hello', {});
     await expect(run).rejects.toThrow("Workflow 'Archon-review' not found");
     await expect(run).rejects.toThrow('Did you mean:\n  - archon-review');
+  });
+});
+
+describe('dryRunDefinitions', () => {
+  it('carries the registered project, so a missing base branch can name the command that fixes it', async () => {
+    const host = createTestWorkflowHost();
+    const dir = await canonicalPath(mkdtempSync(join(tmpdir(), 'archon-cli-dry-run-project-')));
+    spyOn(host.records.codebases, 'findCodebaseByDefaultCwd').mockResolvedValue({
+      id: 'cb-1',
+      name: 'acme/widget',
+      kind: 'repo',
+      default_cwd: dir,
+      repository_url: null,
+      default_branch: 'missing',
+      ai_assistant_type: null,
+      commands: {},
+      created_at: new Date(0),
+      updated_at: new Date(0),
+    });
+    try {
+      const input = await dryRunDefinitions(host, dir);
+      expect(input?.defaultBranch).toBe('missing');
+      expect(input?.project).toEqual({ id: 'cb-1', name: 'acme/widget' });
+    } finally {
+      removeTempTree(dir);
+    }
   });
 });
