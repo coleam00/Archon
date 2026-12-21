@@ -357,7 +357,8 @@ export async function assertProjectRegistrationAvailable(
   );
   if (sameCheckout) {
     throw new ProjectRegistrationError(
-      `Project "${sameCheckout.name}" is already registered at ${sameCheckout.default_cwd}.`
+      `The checkout ${sameCheckout.default_cwd} is already registered as project ` +
+        `"${sameCheckout.name}". Use that project; it does not need registering again.`
     );
   }
   const identity =

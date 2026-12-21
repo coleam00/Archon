@@ -1052,7 +1052,7 @@ describe('project storage collisions', () => {
       };
       try {
         await expect(cloneRepository(racingStore, url)).rejects.toThrow(
-          `is already registered at ${target}.`
+          `The checkout ${target} is already registered as project`
         );
         expect(await readFile(join(target, 'operator-work.txt'), 'utf8')).toBe('keep my work');
         expect(await listCodebases()).toMatchObject([{ id: ownerId, default_cwd: target }]);
