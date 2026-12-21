@@ -21,6 +21,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { readWorkflowRunConfigMetadata } from '@archon/workflows/run-config';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
+import { stoppedItems } from '@archon/workflows/queue-items-without-run';
 import { refusePendingStart } from '@archon/workflows/start-refusal';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { loadConfig } from '../config/config-loader';
@@ -37,6 +38,7 @@ import { createSqlWorkflowHost } from './sql-host';
 const USER_ID = '22222222-2222-4222-8222-222222222222';
 const originalArchonHome = process.env.ARCHON_HOME;
 const originalDatabaseUrl = process.env.DATABASE_URL;
+const originalTriggerHost = process.env.ARCHON_TRIGGER_HOST;
 let root = '';
 let project = '';
 
@@ -44,6 +46,8 @@ beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'archon-rebuilt-binding-')));
   process.env.ARCHON_HOME = root;
   delete process.env.DATABASE_URL;
+  // This home serves 'host' whatever the machine is named: a removed file's start is judged here.
+  process.env.ARCHON_TRIGGER_HOST = 'host';
   resetDatabase();
   registerBuiltinProviders();
   setPlatformPolicies([]);
@@ -66,6 +70,8 @@ afterEach(async () => {
   else process.env.ARCHON_HOME = originalArchonHome;
   if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
   else process.env.DATABASE_URL = originalDatabaseUrl;
+  if (originalTriggerHost === undefined) delete process.env.ARCHON_TRIGGER_HOST;
+  else process.env.ARCHON_TRIGGER_HOST = originalTriggerHost;
   await removeTempTree(root);
 });
 
@@ -142,10 +148,10 @@ async function setup(kind: 'folder' | 'repo' = 'folder') {
         ).id
       : (await registerFolder(host.records.codebases, project, 'project')).codebaseId;
   const started: string[] = [];
-  const pass = () =>
+  const pass = (hostId = 'host') =>
     drainResourceStartHost({
       ...host,
-      hostId: 'host',
+      hostId,
       startAdmitted: async id => {
         started.push(id);
         return null;
@@ -539,6 +545,79 @@ test("a start's file is the one registering its source on its host", async () =>
     status: 'admitted',
     inputs: { task: 'Fix the login page' },
   });
+});
+
+const removedDetail =
+  "no trigger file registers 'stage-b' on host 'host' any more: the binding was removed";
+
+/** The start refused on its item because its file was removed, and listed in attention. */
+async function expectRemovedRefusal(setupped: Setup, receiptId: string): Promise<void> {
+  expect(await stageRuns()).toEqual([]);
+  expect(setupped.started).toEqual([]);
+  expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+    status: 'rejected',
+    error: removedDetail,
+  });
+  // Read as attention reads it: the item is stopped, with the refusal.
+  expect(await stoppedItems(setupped.store)).toMatchObject([
+    {
+      kind: 'stopped',
+      item: { key: 'issue-1' },
+      refused: [{ receiptId, reason: 'launch_preparation_failed' }],
+    },
+  ]);
+}
+
+test('a queued start whose trigger file was removed is refused on its item', async () => {
+  const setupped = await setup();
+  const { receiptId, release } = await queueB(setupped);
+  await rm(join(getTriggersPath(), 'stage-b.json'));
+  await release();
+  await setupped.pass();
+
+  await expectRemovedRefusal(setupped, receiptId);
+});
+
+test('a pending start whose trigger file was removed is refused on its item', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  const receiptId = await endA(setupped, 'Fix the login page');
+  await rm(join(getTriggersPath(), 'stage-b.json'));
+  await setupped.pass();
+
+  await expectRemovedRefusal(setupped, receiptId);
+});
+
+test('a start of a host this home does not serve runs as it is when its file is gone', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }), 5, 'stage-b', { hostId: 'elsewhere' });
+  const receiptId = await endA(setupped, 'Fix the login page');
+  await rm(join(getTriggersPath(), 'stage-b.json'));
+  await setupped.pass('elsewhere');
+
+  expect(await startedInputs(setupped, receiptId)).toEqual({
+    status: 'admitted',
+    inputs: { issue: 'Fix the login page' },
+  });
+});
+
+test('a start with no file, beside a file that names no source, waits and the drain names that file', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  const receiptId = await endA(setupped, 'Fix the login page');
+  await rm(join(getTriggersPath(), 'stage-b.json'));
+  await writeFile(join(getTriggersPath(), 'broken.json'), '{ not json');
+  const reported = await setupped.pass().catch((error: unknown) => error);
+
+  expect(reported).toBeInstanceOf(ResourceStartDrainError);
+  expect((reported as ResourceStartDrainError).failures).toMatchObject([
+    { receiptId, error: { message: expect.stringContaining('broken.json') } },
+  ]);
+  expect(setupped.started).toEqual([]);
+  expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]?.status).toBe('pending');
 });
 
 test('a start refused after its causing run was deleted is listed, with the reason on its binding', async () => {

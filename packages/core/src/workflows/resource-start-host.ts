@@ -556,7 +556,7 @@ async function followFile(
 ): Promise<FollowedStart | RefusedByFile> {
   const start = await waitingStartOf(host, binding);
   const fired = start?.receipt.firedSource ?? undefined;
-  const found = start && startFile(start, await pass.files());
+  const found = start && (await startFile(start, await pass.files(), host.deps.store));
   if (!start || !found) return withSource(binding.intent, fired);
   if ('keep' in found)
     return withSource(binding.intent, found.keep === undefined ? fired : bindingSource(found.keep));
@@ -602,9 +602,9 @@ async function refuseByFile(
 }
 
 /**
- * Send each queued request whose trigger file no longer matches its recorded revision
- * (`startFile`) back to preparation before any is admitted: the request leaves its queue
- * and its binding is pending again, in one write. The pass's own preparation then
+ * Send each queued request whose trigger file was removed or no longer matches its recorded
+ * revision (`startFile`) back to preparation before any is admitted: the request leaves its
+ * queue and its binding is pending again, in one write. The pass's own preparation then
  * rebuilds, refuses or holds it; this is never the place an intent is replaced or a start
  * refused. Returns the requests it sent back.
  */
@@ -626,7 +626,7 @@ async function returnChangedQueuedStarts(
       );
       const start =
         binding?.intent && (await waitingStartOf(host, { ...binding, intent: binding.intent }));
-      if (!start || 'keep' in startFile(start, await pass.files())) continue;
+      if (!start || 'keep' in (await startFile(start, await pass.files(), store))) continue;
       const launch = await store.returnQueuedStartToPreparation({
         requestId: request.id,
         ...origin,
