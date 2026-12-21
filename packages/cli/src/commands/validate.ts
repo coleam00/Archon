@@ -17,6 +17,7 @@ import { buildPackGraph, declaredStops, nearestPackBindings } from '@archon/work
 import {
   misnamedPackSettingsFiles,
   misnamedPackSettingsMessage,
+  PACK_DECLARATION_PATH,
 } from '@archon/workflows/pack-settings';
 import { writeStdout } from '../utils/stdout';
 import {
@@ -40,13 +41,6 @@ import { packWakeInputProblems } from '@archon/core/workflows/declared-inputs';
 import { workflowValidationConfig } from '@archon/workflows/validation-config';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
-import {
-  manifestBindingRefusals,
-  rootPackDirs,
-  type PackBindingRefusal,
-} from '@archon/workflows/pack-binding-rule';
-import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
-import { canonicalPath } from '@archon/paths/canonical-path';
 import { discoverInstalledForgePlugins } from './forge';
 import {
   checkGroups,
@@ -60,13 +54,14 @@ import {
   unlabelled,
 } from '@archon/workflows/pack-graph-words';
 import { displayDeclarationIssues, withDisplayIssues } from './validate-display';
+import { packBindingResults } from './validate-pack-bindings';
 import {
   PLUGIN_MANIFEST_FILE,
   unknownManifestKeys,
   workflowPackManifestSchema,
 } from '@archon/plugin-manifest';
 import { access, readFile, stat } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
+import { join } from 'node:path';
 
 // =============================================================================
 // Output formatting
@@ -155,7 +150,11 @@ export async function validateWorkflowsCommand(
   // A pack's bindings, the manifest and the pack document are not workflows, so the name filter
   // does not apply to them.
   filteredResults.push(
-    ...(await packBindingResults(source ?? cwd, source === undefined ? pluginRoot : undefined)),
+    ...(await packBindingResults(
+      source ?? cwd,
+      source === undefined ? pluginRoot : undefined,
+      workflowEntries
+    )),
     ...(await manifestResults(source ?? pluginRoot)),
     ...(await packDocumentResults(source ?? pluginRoot, workflowEntries))
   );
@@ -301,7 +300,7 @@ function packGroups(entries: readonly WorkflowWithSource[]): Map<string, Workflo
  * Each input a pack's wake binding reads, as `{ input }`, that its `wake.workflow` does not
  * declare, by that workflow's name: the run that left the wait has no such input, so the
  * read maps nothing on every start. An error, as `archon pack bindings` refuses it. A
- * `wake.workflow` that is not a stage of the pack is `packBindingResults`'.
+ * `wake.workflow` the pack's manifest does not list is `packBindingResults`'.
  */
 function wakeInputIssues(entries: readonly WorkflowWithSource[]): Map<string, ValidationIssue[]> {
   const issues = new Map<string, ValidationIssue[]>();
@@ -524,61 +523,6 @@ async function manifestResults(cwd: string): Promise<WorkflowValidationResult[]>
   return issues.length > 0
     ? [makeWorkflowResult(PLUGIN_MANIFEST_FILE, issues, PLUGIN_MANIFEST_FILE)]
     : [];
-}
-
-/**
- * Each pack whose `.pack/pack.yaml` breaks a rule of `manifestBindingRefusals` (a binding to
- * a workflow not listed as an entrypoint, or a run-ended self-start), with the refusal
- * `archon pack bindings` gives. The packs checked are those of `root`, the project or
- * explicit source, and the pack folder at or above `pluginRoot` that holds the nearest
- * `archon-plugin.json` (a plugin kept in a repository subdirectory, which discovery does not
- * read). Each directory is read once, so the result is the same from whatever directory of
- * the project validation runs in.
- */
-async function packBindingResults(
-  root: string,
-  pluginRoot: string | undefined
-): Promise<WorkflowValidationResult[]> {
-  const dirs = new Map<string, string | undefined>();
-  for (const { dir, key } of await rootPackDirs(root)) dirs.set(await canonicalPath(dir), key);
-  const located = pluginRoot === undefined ? undefined : await nearestManifestDir(pluginRoot, root);
-  if (located !== undefined && !dirs.has(located)) dirs.set(located, undefined);
-  const results: WorkflowValidationResult[] = [];
-  for (const [dir, key] of dirs) {
-    const found = await manifestBindingRefusals(dir, key);
-    if (found !== undefined) results.push(...refusalResult(found.key, found.refusals));
-  }
-  return results;
-}
-
-/** One pack's refusals as a result under its declaration, or nothing when there are none. */
-function refusalResult(
-  key: string,
-  all: readonly PackBindingRefusal[]
-): WorkflowValidationResult[] {
-  const issues = all.map(
-    (r): ValidationIssue => ({ level: 'error', field: 'pack_bindings', ...r })
-  );
-  return issues.length > 0 ? [makeWorkflowResult(`${key}: ${PACK_DECLARATION_PATH}`, issues)] : [];
-}
-
-/**
- * The nearest directory at or above `from`, up to `root`, holding an `archon-plugin.json`;
- * only `from` itself when it lies outside `root`. Canonical, as the root from git is.
- */
-async function nearestManifestDir(from: string, root: string): Promise<string | undefined> {
-  const top = await canonicalPath(root);
-  let dir = await canonicalPath(from);
-  const inside = !relative(top, dir).startsWith('..');
-  for (;;) {
-    const present = await stat(join(dir, PLUGIN_MANIFEST_FILE)).then(
-      () => true,
-      () => false
-    );
-    if (present) return dir;
-    if (!inside || dir === top || dirname(dir) === dir) return undefined;
-    dir = dirname(dir);
-  }
 }
 
 /** Run start's checks of the pack's settings, and a warning when they sit under another key. */

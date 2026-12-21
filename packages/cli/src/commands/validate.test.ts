@@ -949,6 +949,51 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
+  test('refuses the same self-start in a pack folder without a manifest, and spares a linked one', async () => {
+    const land = makeTestWorkflowWithSource(
+      { name: 'land', nodes: [{ id: 'run', bash: 'true' }] },
+      'project'
+    );
+    land.workflow.pack = { key: 'kit', workflow: 'land', source: 'project' };
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({ workflows: [land], errors: [] });
+    const packDir = join(validationCwd, '.archon', 'workflows', 'kit');
+    await mkdir(join(packDir, 'land'), { recursive: true });
+    await writeFile(join(packDir, 'land', 'land.yaml'), 'name: land\n');
+    await mkdir(join(packDir, '.pack'), { recursive: true });
+    const declare = (runEnded: string) =>
+      writeFile(
+        join(packDir, '.pack', 'pack.yaml'),
+        `bindings:\n  land-after-land:\n    workflow: land\n    resource: land\n    overlap: queue\n    run_ended: ${runEnded}\n`
+      );
+    const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+    const packResult = async (exitCode: number) => {
+      write.mockClear();
+      expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(exitCode);
+      const { results } = JSON.parse(String(write.mock.calls[0]?.[0])) as {
+        results: validator.WorkflowValidationResult[];
+      };
+      return results.find(r => r.workflowName === 'kit: .pack/pack.yaml');
+    };
+    try {
+      await declare('{ workflow: land, outcome: moved }');
+      expect((await packResult(1))?.issues).toEqual([
+        expect.objectContaining({
+          level: 'error',
+          field: 'pack_bindings',
+          message:
+            "Binding 'land-after-land' (outcome 'moved'): binding starts 'land', the workflow whose end fires it: each run that completes with 'moved' starts another on the same item",
+          hint: expect.stringContaining('run_ended.linked'),
+        }),
+      ]);
+      await declare(
+        '{ workflow: land, outcome: moved, linked: { kind: depends_on, holder: from } }'
+      );
+      expect(await packResult(0)).toBeUndefined();
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   test('rejects bundled @custom model refs via discovered source', async () => {
     mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
       workflows: [
