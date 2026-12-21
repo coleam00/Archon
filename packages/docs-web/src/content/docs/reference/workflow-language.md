@@ -1447,6 +1447,22 @@ without stripping independently configured `INPUTS_*` settings. Generated
 bindings override same-key project settings; removing a generated key does not
 restore the shadowed project value.
 
+Exec nodes also receive `ARCHON_ENV_FILES`, a JSON object from env key to file path, `{}`
+unless a value was too large for the environment. Linux refuses to start a process with an
+environment string (`KEY=value`) over 128 KiB (131,072 bytes, counting its terminating NUL),
+so the engine delivers any engine-built value over that size (an input, a binding, the user
+message, `LOOP_PREV_OUTPUT`, the context) as a file instead: the key is set empty and
+`ARCHON_ENV_FILES` maps it to `$NODE_SCRATCH_DIR/archon-env/<KEY>`, which holds the whole value
+and lasts as long as the node invocation. The limit applies on every platform, so a workflow
+behaves on a developer's Mac as it does on a Linux server or in a container; on Windows the
+lower 32,767-character limit applies too. Project env is not measured. A Bun script's
+[`input(name)`](/guides/script-nodes/) reads the file transparently. A literal read of a
+delivered key in the node's own body (`$INPUTS_PLAN`, `${#INPUTS_PLAN}`,
+`os.environ['INPUTS_PLAN']`, `process.env.INPUTS_PLAN`) fails the node before it starts, with
+an error naming the value, its size, the limit and the file; read the file from
+`ARCHON_ENV_FILES` instead. A read the engine cannot see (a computed name, a helper module)
+finds the key empty.
+
 Host exec nodes also receive `ARCHON_RUN_REPOSITORY`, the repository the run's forge calls
 act on as JSON: `{"repo":{"host":…,"path":…}}` when the run sets both of its pack's
 `forge.repository` inputs, else `{"remote":"<url>"}` for the project's registered repository

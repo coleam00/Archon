@@ -44,8 +44,9 @@ export async function executeBashNode(
 
   // Archon-managed env only — runSubprocess adds the host env for host runs and
   // delivers ONLY this bag into the container (host process.env never crosses).
-  const subprocessEnv: NodeJS.ProcessEnv = buildNodeShellEnvironment(
+  const subprocessEnv: NodeJS.ProcessEnv = await buildNodeShellEnvironment(
     node,
+    { text: node.script, label: 'bash', runtime: 'sh' },
     ctx,
     ctx.config.envVars,
     {

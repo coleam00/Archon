@@ -16,6 +16,7 @@ import {
   isSourceReadFailure,
 } from '../../../workflow-source';
 import type { ExecNode } from '../../../schemas';
+import type { ExecInputSource } from '../../../exec-input-validation';
 import { writeInvocationListings, type InvocationListings } from '../../../invocation-listings';
 import { bindTypedOutputs, runTypedOutputs } from '../../../typed-output-bindings';
 import { currentAdoptedRunDir, substituteWorkflowVariables } from '../../../workflow-variables';
@@ -55,10 +56,10 @@ export async function executeScriptNode(
   const source = await captureScriptSource(ctx, finalScript, stepName);
   await reserveBudget();
   const execution = await startExecNode(ctx, node);
-  const subprocessEnv = scriptEnvironment(ctx, bound, listings, execution);
 
   const lookup = resolveScriptInvocation(ctx, node, finalScript, source.namedScripts, 'node');
   if ('errorMsg' in lookup) return recordScriptConfigFailure(ctx, node, execution, lookup.errorMsg);
+  const subprocessEnv = await scriptEnvironment(ctx, bound, source, listings, execution);
   await recheckNamedScriptSource(source, finalScript, stepName);
 
   return runAndRecordExec(
@@ -92,7 +93,7 @@ export async function prepareToolScript(
   const source = await captureScriptSource(ctx, node.script, execution.path);
   const invocation = resolveScriptInvocation(ctx, node, node.script, source.namedScripts, 'tool');
   if ('errorMsg' in invocation) throw new Error(invocation.errorMsg);
-  const env = scriptEnvironment(ctx, node, listings, execution);
+  const env = await scriptEnvironment(ctx, node, source, listings, execution);
   const credentialValues = subprocessCredentialValues(ctx.execContext, {
     env,
     protectedEnvKeys: ctx.config.protectedEnvKeys,
@@ -101,10 +102,14 @@ export async function prepareToolScript(
   return { invocation, env, credentialValues };
 }
 
-/** Discovered named scripts, the discovery error, or undefined for an inline script. */
+/**
+ * Discovered named scripts, the discovery error, or undefined for an inline script, and the
+ * selected named script's text, which env delivery scans for literal reads.
+ */
 interface ScriptSource {
   verifiedScriptFiles: ReadonlySet<string> | undefined;
   namedScripts: Map<string, ScriptDefinition> | Error | undefined;
+  namedBody?: ExecInputSource;
 }
 
 /**
@@ -149,6 +154,7 @@ async function captureScriptSource(
 ): Promise<ScriptSource> {
   if (isInlineScript(finalScript))
     return { verifiedScriptFiles: undefined, namedScripts: undefined };
+  let namedBody: ExecInputSource | undefined;
   const verifiedScriptFiles = await assertNodeSourceReadable(ctx.workflowSourceRoots, stepName);
   const namedScripts = await discoverScriptsForCwd(
     ctx.cwd,
@@ -159,7 +165,10 @@ async function captureScriptSource(
     .then(async scripts => {
       await assertCapturedFilesPresent(verifiedScriptFiles);
       const selected = scripts.get(finalScript);
-      if (selected) await readFile(selected.path);
+      if (selected) {
+        const text = await readFile(selected.path, 'utf8');
+        namedBody = { text, label: selected.path, runtime: selected.runtime };
+      }
       return scripts;
     })
     .catch(error => {
@@ -167,7 +176,7 @@ async function captureScriptSource(
         throw new RunSourceUnreadableError(stepName, error);
       return error instanceof Error ? error : new Error(String(error));
     });
-  return { verifiedScriptFiles, namedScripts };
+  return { verifiedScriptFiles, namedScripts, namedBody };
 }
 
 /**
@@ -176,15 +185,18 @@ async function captureScriptSource(
  * User-controlled values ride env vars (never spliced into source) — the
  * sanctioned injection-safe channel, as bash nodes use (#2115).
  */
-function scriptEnvironment(
+async function scriptEnvironment(
   ctx: RunLayersContext,
   node: ExecNode,
+  source: ScriptSource,
   listings: InvocationListings,
   execution: NodeExecutionRecord
-): NodeJS.ProcessEnv {
+): Promise<NodeJS.ProcessEnv> {
   const { workflowRun } = ctx;
+  // A named script without a body never gets here: resolution refused the node first.
+  const body = source.namedBody ?? { text: node.script, label: 'script', runtime: node.runtime };
   return {
-    ...buildNodeShellEnvironment(node, ctx, ctx.config.envVars, {
+    ...(await buildNodeShellEnvironment(node, body, ctx, ctx.config.envVars, {
       artifactsDir: ctx.artifactsDir,
       stateDir: ctx.stateDir,
       logDir: ctx.logDir,
@@ -196,7 +208,7 @@ function scriptEnvironment(
       adoptedRunDir: currentAdoptedRunDir(),
       ...listings,
       nodeExecution: execution,
-    }),
+    })),
     // Named Python scripts run from the frozen capture, and CPython writes bytecode
     // caches beside any module it imports. A cache landing in the capture would change
     // it under the run and fail the next integrity check with a misleading message.

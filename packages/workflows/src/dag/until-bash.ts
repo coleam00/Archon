@@ -85,19 +85,25 @@ export async function runUntilBash(
           nodeId: `${node.id}-iteration-${String(check.iteration)}`,
           label: '<until_bash>',
         },
-        env: buildNodeShellEnvironment(node, ctx, config.envVars, {
-          artifactsDir,
-          stateDir,
-          logDir,
-          workflowId: workflowRun.id,
-          baseBranch,
-          userMessage: workflowRun.user_message,
-          loopPrevOutput: check.loopPrevOutput,
-          issueContext: ctx.issueContext,
-          adoptedRunDir: currentAdoptedRunDir(),
-          ...listings,
-          nodeExecution: check.execution,
-        }),
+        env: await buildNodeShellEnvironment(
+          node,
+          { text: check.script, label: field, runtime: 'sh' },
+          ctx,
+          config.envVars,
+          {
+            artifactsDir,
+            stateDir,
+            logDir,
+            workflowId: workflowRun.id,
+            baseBranch,
+            userMessage: workflowRun.user_message,
+            loopPrevOutput: check.loopPrevOutput,
+            issueContext: ctx.issueContext,
+            adoptedRunDir: currentAdoptedRunDir(),
+            ...listings,
+            nodeExecution: check.execution,
+          }
+        ),
       }
     );
     return { kind: 'completed' };

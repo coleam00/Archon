@@ -257,7 +257,7 @@ Archon provides the `archon:script` module to every `runtime: bun` script: named
 
 | Export | What it does |
 | --- | --- |
-| `input(name)` | A `with:` binding or workflow input by its declared name, as text. Empty when nothing bound it |
+| `input(name)` | A `with:` binding or workflow input by its declared name, as text, whole even when it is too large for the environment. Empty when nothing bound it |
 | `runId()`, `artifactsDir()`, `packDir()` | The run's id, its artifact directory, and the directory of the pack the workflow belongs to. Each throws when the engine did not set it, as `packDir()` does outside a pack |
 | `emit(value)` | Writes the node's result: one JSON document on stdout |
 | `refuse(reason)` | Fails the node: the reason on stderr and exit code 1. Return after calling it |
@@ -277,6 +277,8 @@ Archon provides the `archon:script` module to every `runtime: bun` script: named
 | `recordTitle(title)` | Sets what the run's own item is called (`archon item title-set`); setting it again replaces it |
 
 Write `input('<name>')` with a string literal. Archon checks at load that every input a script reads is provided, and it reads `input('pr-number')` in the node's own script the way it reads `process.env.INPUTS_PR_NUMBER`. A computed name, or a read inside an imported module, is not checked.
+
+A value over 128 KiB is too large for a process environment on Linux, so the engine delivers it as a file listed in `ARCHON_ENV_FILES` and leaves its `INPUTS_*` variable empty. `input()` reads that file, so a script that reads its inputs through `input()` gets every value whole; `process.env.INPUTS_<NAME>` written in the script fails the node before it starts when that value is delivered by file. See [`ARCHON_ENV_FILES`](/reference/workflow-language/#binding-values-into-command-and-script-nodes).
 
 Do not call `process.exit()`. Bun exits without draining stdout, so a large result written to a pipe arrives cut short and reads as a complete one. `refuse` sets the exit code instead; let the script end.
 
@@ -508,7 +510,8 @@ const data = JSON.parse(String.raw`$fetch-issue.output`);  // DON'T
 
 For **named scripts**, read workflow variables from the environment
 (`process.env.USER_MESSAGE`, `os.environ['USER_MESSAGE']`) and `with:` bindings
-from `INPUTS_<UPPER_SNAKE>` environment variables. Named scripts receive no stdin
+from `INPUTS_<UPPER_SNAKE>` environment variables, or the file `ARCHON_ENV_FILES` lists for a
+value too large for the environment. Named scripts receive no stdin
 payload. For **inline scripts**, substituted variables are
 literally embedded into the code string at execution time.
 

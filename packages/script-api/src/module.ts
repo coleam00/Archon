@@ -47,9 +47,28 @@ function engineEnv(name: string): string {
  * A `with:` binding or workflow input by its declared name, as text; empty when nothing
  * bound it. Pass the name as a string literal: the load-time check that every input a
  * script reads is provided sees only `input('<name>')` written out in the node's own script.
+ * A value too large for the environment arrives as a file listed in `ARCHON_ENV_FILES`;
+ * this reads it from there, whole.
  */
 export function input(name: string): string {
-  return process.env[`INPUTS_${name.replace(/-/g, '_').toUpperCase()}`] ?? '';
+  // The engine's `inputEnvKey` folding, copied because this file imports only built-ins;
+  // the workflows package's env-delivery conformance test holds the two together.
+  const key = `INPUTS_${name.replace(/-/g, '_').toUpperCase()}`;
+  const file = deliveredEnvFiles()[key];
+  return file !== undefined ? readFileSync(file, 'utf8') : (process.env[key] ?? '');
+}
+
+/** `ARCHON_ENV_FILES`: env key to the file the engine delivered its value in. */
+function deliveredEnvFiles(): Record<string, string> {
+  const raw = process.env.ARCHON_ENV_FILES;
+  if (raw === undefined || raw === '') return {};
+  try {
+    return JSON.parse(raw) as Record<string, string>;
+  } catch (error) {
+    throw new Error(`ARCHON_ENV_FILES is not a JSON object of env key to file path: ${raw}`, {
+      cause: error,
+    });
+  }
 }
 
 /** This run's id. */

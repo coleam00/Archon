@@ -5519,6 +5519,8 @@ declare module 'archon:script' {
    * A `with:` binding or workflow input by its declared name, as text; empty when nothing
    * bound it. Pass the name as a string literal: the load-time check that every input a
    * script reads is provided sees only `input('<name>')` written out in the node's own script.
+   * A value too large for the environment arrives as a file listed in `ARCHON_ENV_FILES`;
+   * this reads it from there, whole.
    */
   export function input(name: string): string;
   /** This run's id. */

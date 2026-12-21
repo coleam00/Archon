@@ -38,7 +38,13 @@ import {
   buildExecNodeEnvironment,
   hostCliEnvironment,
 } from '../exec-environment';
-import { substituteWorkflowVariables, type TemplateReferences } from '../workflow-variables';
+import {
+  currentNodeScratchDir,
+  substituteWorkflowVariables,
+  type TemplateReferences,
+} from '../workflow-variables';
+import { deliverNodeEnvironment } from '../env-delivery';
+import type { ExecInputSource } from '../exec-input-validation';
 import {
   type AttentionOption,
   type AttentionRecommendation,
@@ -112,12 +118,17 @@ export function inputEnvVars(
   node: DagNode,
   ctx: ShellInputContext,
   runInputs: Record<string, JsonValue> | undefined = resolveRunInputs(ctx.workflowRun)
-): NodeJS.ProcessEnv {
+): NodeInputEnvironment {
   const env: NodeJS.ProcessEnv = {};
+  const names = new Map<string, string>();
+  const set = (name: string, text: string): void => {
+    env[inputEnvKey(name)] = text;
+    names.set(inputEnvKey(name), name);
+  };
   for (const [name, value] of Object.entries(runInputs ?? {})) {
     // Canonical text (#2637): env vars are text, so a typed input rides its one
     // deterministic representation (strings raw, everything else JSON text).
-    env[inputEnvKey(name)] = canonicalValueText(value);
+    set(name, canonicalValueText(value));
   }
   const ownWith =
     isExecNode(node) && node.runtime !== 'sh' && node.with !== undefined ? node.with : undefined;
@@ -128,7 +139,7 @@ export function inputEnvVars(
       !Object.hasOwn(ownWith ?? {}, name) &&
       !isAbsentInputForward(name, value, runInputs, composed?.forwarded ?? [])
     )
-      env[inputEnvKey(name)] = composedInputText(node.id, name, value, ctx, runInputs);
+      set(name, composedInputText(node.id, name, value, ctx, runInputs));
   }
   // Node-local bindings (#2637): a script node's own `with:` map, the NEAREST source, so it
   // wins over composed and run inputs. Resolution failures throw and fail the node.
@@ -136,10 +147,16 @@ export function inputEnvVars(
     for (const [name, value] of Object.entries(
       resolveNodeBindings(node.id, ownWith, ctx, runInputs)
     )) {
-      env[inputEnvKey(name)] = canonicalValueText(value);
+      set(name, canonicalValueText(value));
     }
   }
-  return env;
+  return { env, names };
+}
+
+/** A node's `INPUTS_*` bag, and the declared name behind each key for diagnostics. */
+export interface NodeInputEnvironment {
+  readonly env: NodeJS.ProcessEnv;
+  readonly names: ReadonlyMap<string, string>;
 }
 
 /** Only strings carry templates/refs; a directive resolves; other typed values pass as-is. */
@@ -157,20 +174,29 @@ function composedInputText(
 }
 
 /**
- * Project env cannot shadow inputs, engine-owned delivery keys (#2115), or the host CLI
- * (#6525).
+ * The env of every bash, script and until_bash process. Project env cannot shadow inputs,
+ * engine-owned delivery keys (#2115), or the host CLI (#6525). The engine-built part goes
+ * through {@link deliverNodeEnvironment}, which moves a value too large for the
+ * environment to a file and refuses a literal read of it in `source`, the node's own body.
  */
-export function buildNodeShellEnvironment(
+export async function buildNodeShellEnvironment(
   node: DagNode,
+  source: ExecInputSource,
   ctx: ShellInputContext & Pick<RunLayersContext, 'execContext'>,
   envVars: NodeJS.ProcessEnv | undefined,
   executionContext: Omit<ExecNodeEnvironmentContext, 'inputEnvKeys'>
-): NodeJS.ProcessEnv {
+): Promise<NodeJS.ProcessEnv> {
   const inputs = inputEnvVars(node, ctx);
+  const managed = await deliverNodeEnvironment(
+    {
+      ...inputs.env,
+      ...buildExecNodeEnvironment({ ...executionContext, inputEnvKeys: Object.keys(inputs.env) }),
+    },
+    { nodeId: node.id, source, names: inputs.names, scratchDir: currentNodeScratchDir() }
+  );
   return {
     ...envVars,
-    ...inputs,
-    ...buildExecNodeEnvironment({ ...executionContext, inputEnvKeys: Object.keys(inputs) }),
+    ...managed,
     ...hostCliEnvironment(ctx.execContext, envVars ?? {}),
   };
 }

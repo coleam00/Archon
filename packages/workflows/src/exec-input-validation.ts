@@ -37,6 +37,8 @@ export interface EnvironmentRead {
   name: string;
   offset: number;
   line: number;
+  /** `input` for `archon:script`'s `input('<name>')`, `env` for a direct environment read. */
+  via: 'env' | 'input';
 }
 
 export function collectExecInputValidationTargets(
@@ -325,22 +327,27 @@ function execSlotSource(
 /**
  * The environment variables `source` reads, in order. A Python or Bun body is scanned for
  * every name it reads; a shell body only for the input variables, since a shell reads
- * ambient variables everywhere.
+ * ambient variables everywhere, or only for `shellKeys` when given.
  */
-function scanEnvironmentReads(
+export function scanEnvironmentReads(
   source: string,
-  runtime: ExecNode['runtime']
+  runtime: ExecNode['runtime'],
+  shellKeys?: readonly string[]
 ): readonly EnvironmentRead[] {
-  const shellNames = `${INPUT_ENV_PREFIX}[A-Z0-9_]+`;
-  const matches: { name: string; offset: number }[] = [];
+  const shellNames =
+    shellKeys === undefined
+      ? `${INPUT_ENV_PREFIX}[A-Z0-9_]+`
+      : `(?:${shellKeys.map(key => key.replace(/[^A-Za-z0-9_]/g, '\\$&')).join('|')})`;
+  const matches: Omit<EnvironmentRead, 'line'>[] = [];
   const collect = (
     pattern: RegExp,
     nameIndex: number,
-    envName: (name: string) => string = name => name
+    envName: (name: string) => string = name => name,
+    via: EnvironmentRead['via'] = 'env'
   ): void => {
     for (const match of source.matchAll(pattern)) {
       const name = match[nameIndex];
-      if (name !== undefined) matches.push({ name: envName(name), offset: match.index });
+      if (name !== undefined) matches.push({ name: envName(name), offset: match.index, via });
     }
   };
 
@@ -353,10 +360,11 @@ function scanEnvironmentReads(
     // `input('<name>')` from `archon:script` reads the same variable. Only a literal name
     // can be checked: a computed one is the script's own lookup, like `process.env[key]`.
     if (/(["'])archon:script\1/.test(source))
-      collect(/(?<![\w.$])input\s*\(\s*(["'])([A-Za-z0-9_-]+)\1\s*\)/g, 2, inputEnvKey);
+      collect(/(?<![\w.$])input\s*\(\s*(["'])([A-Za-z0-9_-]+)\1\s*\)/g, 2, inputEnvKey, 'input');
   } else {
-    // `${NAME}` and every operator form (`${NAME:-x}`, `${NAME?}`) read the variable.
-    collect(new RegExp(`\\$\\{(${shellNames})(?![A-Za-z0-9_])`, 'g'), 1);
+    // `${NAME}`, its length `${#NAME}` and every operator form (`${NAME:-x}`, `${NAME?}`)
+    // read the variable.
+    collect(new RegExp(`\\$\\{#?(${shellNames})(?![A-Za-z0-9_])`, 'g'), 1);
     collect(new RegExp(`\\$(${shellNames})\\b`, 'g'), 1);
   }
 
@@ -365,7 +373,7 @@ function scanEnvironmentReads(
   const reads: EnvironmentRead[] = [];
   for (const match of matches) {
     const line = countLinesThrough(source, match.offset);
-    const key = `${match.name}\u0000${String(line)}`;
+    const key = `${match.name}\u0000${String(line)}\u0000${match.via}`;
     if (seen.has(key)) continue;
     seen.add(key);
     reads.push({ ...match, line });
