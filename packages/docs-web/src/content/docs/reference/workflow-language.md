@@ -3093,8 +3093,10 @@ input scope left to resolve against.
 
 ### Running a workflow that declares inputs
 
-Declaring `inputs:` does not make a workflow callable-only. The same file runs on its own **and**
-composes into any number of parents. Supply the values at invocation:
+Declaring `inputs:` does not make a workflow callable-only, unless one of them declares
+`session: true`: such a block runs only when another workflow includes it, and every start
+refuses it on its own. Any other workflow with `inputs:` runs on its own **and** composes into
+any number of parents. Supply the values at invocation:
 
 ```bash
 # one flag per input; repeat it

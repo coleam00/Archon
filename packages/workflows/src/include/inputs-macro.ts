@@ -6,9 +6,10 @@ import {
   isLoopGroupNode,
 } from '../schemas';
 import { canonicalValueText, INPUTS_REF, parseWholeInputsRef, type JsonValue } from '../output-ref';
-import { resolveDeclaredInputs } from '../workflow-inputs';
+import { resolveDeclaredInputs, sessionInputNames } from '../workflow-inputs';
 import { parseWhenExpression } from '../when-atom';
 import { mapNodeTemplateSlots, mapNodeTemplateValueSlots } from '../template-walker';
+import { referencedSessionInput } from '../loader/session-inputs';
 import {
   attachComposedBindings,
   readComposedBindings,
@@ -237,5 +238,23 @@ export function resolveIncludeInputs(
     // same resilient "drop one workflow, keep the rest" failure as every other
     // expansion error, rather than escaping as an unhandled throw.
     throw new IncludeExpansionError((err as Error).message);
+  }
+}
+
+/** Refuse a caller's session input passed as the value of a block's ordinary input. */
+export function validateSessionArguments(
+  include: IncludeDirective,
+  child: Pick<WorkflowDefinition, 'inputs'>,
+  sessions: ReadonlySet<string>
+): void {
+  const childSessions = sessionInputNames(child.inputs);
+  for (const [name, value] of Object.entries(include.with ?? {})) {
+    if (childSessions.has(name)) continue;
+    const session = referencedSessionInput(value, sessions);
+    if (session !== undefined) {
+      throw new IncludeExpansionError(
+        `Node '${include.id}': cannot pass session input '${session}' as a value for non-session input '${name}'`
+      );
+    }
   }
 }
