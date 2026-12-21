@@ -5,7 +5,16 @@
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
-import { type AttentionQueueSource } from '@archon/workflows/attention-queue';
+import {
+  type AttentionQueueSource,
+  type RefusedStartQueueItem,
+  type StoppedQueueItem,
+} from '@archon/workflows/attention-queue';
+import { stopCause } from '@archon/workflows/attention-text';
+import {
+  isAttentionDegraded,
+  type AttentionRead,
+} from '@archon/workflows/schemas/attention-degraded';
 import type { OwnerObserver } from '@archon/workflows/owner-observation';
 import { projectRef, type ProjectRef } from '@archon/workflows/project-ref';
 // Type-only: answer-continuation imports this file at runtime.
@@ -113,12 +122,17 @@ export function attentionQueueSource<Store extends QueueStore>(
       // `drainFailedItems` lists only the hosts no such item carries.
       const failedDrains = await store.listFailedHostDrains();
       const unreadable = await unreadableStartItems(store, failedDrains);
+      // A fire refused at an item's limit shows on that item's stop while one is listed.
+      const { stops, refused } = foldLimitRefusalsOntoStops(
+        await stoppedItems(store, scope),
+        await refusedStartItems(store)
+      );
       return [
         ...(await openAskItems(store)),
         ...(await overdueWaitItems(store)),
-        ...(await stoppedItems(store, scope)),
+        ...stops,
         ...(await runFailedItems(store, scope)),
-        ...(await refusedStartItems(store)),
+        ...refused,
         ...(await preparationLostItems(store, reads?.preparing)),
         ...unreadable,
         ...(await undrainedStartItems(store, await drainedHosts(store))),
@@ -162,6 +176,60 @@ export function attentionQueueSource<Store extends QueueStore>(
       ),
   };
 }
+
+/**
+ * The listed stops and refused starts with each start refused at its item's start limit that
+ * no run on the item caused (a fire, a schedule, a webhook, or a start linked from another
+ * item) moved onto that item's listed stop (`refusedAtLimit`): the item is one decision, and
+ * the stop already offers the step and the end that close it. A refusal a run caused is its
+ * run's stop's by `refusalStopRun`, and a refused restart its run's. Both lists are final, every
+ * hold applied, so a folded refusal is shown once and an unfolded one stays where it was. A
+ * stop whose outcome is unknown closes only by its resume or abandon, so it takes none; any
+ * other stop is listed only while its run is the item's newest step, so an item has one. Joins
+ * on the item id.
+ */
+function foldLimitRefusalsOntoStops(
+  stops: readonly AttentionRead<StoppedQueueItem>[],
+  refused: readonly RefusedStartQueueItem[]
+): { stops: AttentionRead<StoppedQueueItem>[]; refused: RefusedStartQueueItem[] } {
+  const folded = [...stops];
+  const stopAt = new Map<string, number>();
+  folded.forEach((stop, index) => {
+    if (
+      !isAttentionDegraded(stop) &&
+      stop.item !== undefined &&
+      stop.failed?.outcomeUnknown === undefined
+    )
+      stopAt.set(stop.item.id, index);
+  });
+  const kept: RefusedStartQueueItem[] = [];
+  for (const entry of refused) {
+    const { start } = entry;
+    const at =
+      entry.item !== undefined &&
+      start.reason === 'start_limit' &&
+      start.causedBy === undefined &&
+      start.restartOf === undefined
+        ? stopAt.get(entry.item.id)
+        : undefined;
+    const stop = at === undefined ? undefined : folded[at];
+    if (at === undefined || stop === undefined || isAttentionDegraded(stop)) {
+      kept.push(entry);
+      continue;
+    }
+    const withStart = {
+      ...stop,
+      refusedAtLimit: [...(stop.refusedAtLimit ?? []), start],
+      // A stop dates from its latest refusal, as a refusal it records does.
+      pausedAt: laterTime(stop.pausedAt, entry.pausedAt),
+    };
+    folded[at] = { ...withStart, cause: stopCause(withStart) };
+  }
+  return { stops: folded, refused: kept };
+}
+
+const laterTime = (a: string | null, b: string | null): string | null =>
+  a === null || (b !== null && Date.parse(b) > Date.parse(a)) ? b : a;
 
 /**
  * What this process observes about each unfinished run's owner, for the queue's `owner_lost`

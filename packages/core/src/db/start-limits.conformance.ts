@@ -37,7 +37,7 @@ const LIMIT = { name: 'check', starts: 3, resetOn: 'plan' };
 type LimitFields = Pick<
   ResourceStartBindingIntent,
   'limit' | 'grants' | 'eventInputs' | 'checkoutFrom' | 'checkoutPr'
-> & { inputs?: Record<string, string> };
+> & { inputs?: Record<string, string>; cwd?: string };
 
 /**
  * Starts on items through the real receipt, preparation and admission path. Nothing here
@@ -86,7 +86,7 @@ export function starts(harness: Harness) {
           resource: 'resource',
           overlap: 'queue',
           launch: {
-            cwd: '/c',
+            cwd: fields.cwd ?? '/c',
             workflowName: 'w',
             inputs: fields.inputs ?? {},
             isolation: { kind: 'in-place' },

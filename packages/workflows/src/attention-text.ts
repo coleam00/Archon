@@ -290,9 +290,37 @@ const ended = (workflow: string, outcome: string | null): string =>
 type StoppedItem = Extract<AttentionQueueItem, { kind: 'stopped' }>;
 type StopRecordKey = 'limit' | 'refused' | 'handOffIncomplete';
 
+/** A start limit by name, and how many starts it has had. */
+function limitUseText(limit: StoppedLimit): string {
+  return `start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`;
+}
+
 /** A stop's start refused at its limit, and how many starts the limit has had. */
 function limitText(limit: NonNullable<StoppedItem['limit']>): string {
-  return `its start of ${limit.workflow} was refused at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`;
+  return `its start of ${limit.workflow} was refused at ${limitUseText(limit)}`;
+}
+
+type RefusedStart = Extract<AttentionQueueItem, { kind: 'refused_start' }>['start'];
+
+/** What a refused start says first, on its own entry or on a stop: what was refused, and why. */
+function refusedStartWhat(start: RefusedStart): string {
+  const what = `the start of ${start.workflow ?? 'its workflow'} on item ${start.itemKey} (binding ${start.bindingId}) was refused`;
+  return start.limit === undefined
+    ? `${what}: ${bindingRefusalText(start)}`
+    : `${what} at ${limitUseText(start.limit)}`;
+}
+
+/**
+ * The starts refused at a stop's item limit that no run on the item caused (`refusedAtLimit`):
+ * each refusal, and the retry an admin grants past the limit.
+ */
+function refusedAtLimitLines(starts: readonly RefusedStart[]): string[] {
+  return starts.flatMap(start => [
+    refusedStartWhat(start),
+    ...refusalFixLines(start),
+    retryOrRouteLine(start, start.retryable),
+    inspectLine(start.receiptId),
+  ]);
 }
 
 /** That a stop's hand-off may be incomplete, for `files.length` unread trigger files. */
@@ -302,14 +330,16 @@ function handOffIncompleteText(files: readonly TriggerFileReport[]): string {
 
 /**
  * Why a stop needs someone, as one clause that does not name its run: its limit, each refused
- * start and why, and an incomplete hand-off. Undefined when the stop records none of them.
- * A surface that names the run its own way appends this (`cause` on the stopped queue item).
+ * start and why, an incomplete hand-off, and the starts on its item refused at their limit
+ * that it did not cause. Undefined when the stop has none of them. A surface that names the
+ * run its own way appends this (`cause` on the stopped queue item).
  */
 export function stopCause({
   limit,
   refused = [],
   handOffIncomplete = [],
-}: Pick<StoppedItem, StopRecordKey>): string | undefined {
+  refusedAtLimit = [],
+}: Pick<StoppedItem, StopRecordKey | 'refusedAtLimit'>): string | undefined {
   const causes = [
     ...(limit === undefined ? [] : [limitText(limit)]),
     ...refused.map(
@@ -317,6 +347,7 @@ export function stopCause({
         `${isRestart(start) ? 'its restart' : `the start of ${start.workflow}`} was refused: ${bindingRefusalText(start)}`
     ),
     ...(handOffIncomplete.length === 0 ? [] : [handOffIncompleteText(handOffIncomplete)]),
+    ...refusedAtLimit.map(refusedStartWhat),
   ];
   return causes.length === 0 ? undefined : causes.join(' and ');
 }
@@ -372,6 +403,7 @@ function stoppedLines(item: StoppedItem): string[] {
   const lines = [
     ...stopCauseLines(item),
     ...refusedStartLines(item.refused ?? []),
+    ...refusedAtLimitLines(item.refusedAtLimit ?? []),
     // A refused restart is answered by restarting the run again; a failed run says so itself.
     ...(item.restartable === true ? [restartAgainLine(runId)] : []),
     ...handOffIncompleteLines(runId, item.handOffIncomplete ?? []),
@@ -384,7 +416,7 @@ function stoppedLines(item: StoppedItem): string[] {
   if (item.item === undefined) return lines;
   // Not a refused start's workflow: a bare run lacks the inputs and checkout its binding
   // would have passed.
-  const next = item.limit?.workflow;
+  const next = item.limit?.workflow ?? item.refusedAtLimit?.at(-1)?.workflow ?? undefined;
   const start = command(
     `run --workflow ${next === undefined ? '<workflow>' : shellWord(next)} --project <project> --item ${shellWord(item.item.key)}`
   );
@@ -483,6 +515,7 @@ function failedLines(
   const failed = [
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
     ...refusedStartLines(item.refused ?? []),
+    ...refusedAtLimitLines(item.refusedAtLimit ?? []),
   ];
   const show = `show the run: ${command(`get ${runId}`)}`;
   const readItem = `read the item: ${command(`runs --item-of ${runId}`)}`;
@@ -692,14 +725,8 @@ function refusedStartItemLines(
   item: Extract<AttentionQueueItem, { kind: 'refused_start' }>
 ): string[] {
   if (item.start.restartOf !== undefined) return refusedRestartLines(item, item.start.restartOf);
-  const { receiptId, bindingId, workflow, itemKey, limit } = item.start;
-  const what = `the start of ${workflow ?? 'its workflow'} on item ${itemKey} (binding ${bindingId}) was refused`;
-  const lines =
-    limit !== undefined
-      ? [
-          `${what} at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`,
-        ]
-      : [`${what}: ${bindingRefusalText(item.start)}`];
+  const { receiptId, workflow, itemKey, limit } = item.start;
+  const lines = [refusedStartWhat(item.start)];
   const { causedBy } = item.start;
   if (causedBy !== undefined)
     lines.push(`caused by the end of run ${causedBy.runId} (${causedBy.workflow})`);

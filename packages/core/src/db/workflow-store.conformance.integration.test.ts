@@ -32,6 +32,7 @@ import { describeSqlUsageHistoryConformance } from './usage-history.conformance'
 import { describeSqlItemStopConformance } from './item-stops.conformance';
 import { describeSqlItemStopHandOffConformance } from './item-stop-handoff.conformance';
 import { describeSqlRefusedRestartStopConformance } from './refused-restart-stops.conformance';
+import { describeSqlFiredLimitStopConformance } from './fired-limit-stops.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
@@ -87,6 +88,7 @@ describeSqlItemWaitConformance(makeHarness);
 describeSqlItemStopConformance(makeHarness);
 describeSqlItemStopHandOffConformance(makeHarness);
 describeSqlRefusedRestartStopConformance(makeHarness);
+describeSqlFiredLimitStopConformance(makeHarness);
 describeSqlDerivedItemStopConformance(makeHarness);
 describeSqlCheckoutGoneWakeConformance(makeHarness);
 describeSqlItemStopScopeConformance(makeHarness);

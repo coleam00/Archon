@@ -1780,7 +1780,10 @@ queued run of the refused stage's own workflow, one that observes the item inclu
 that refusal. An item with parts is not listed for a quiet
 stop, and one that depends on an open item, or on an item with a step pending, running or
 paused (merged or not), is not listed for any stop but a failure; a refused start on it is
-held by the same rule. It takes no
+held by the same rule. A start on its item refused at the start limit that no run on the
+item caused (a fire, a schedule, a webhook or a label, or a linked start) is shown on the stop,
+in `refusedAtLimit` with the admin's `trigger retry ... --grant`, rather than as its own
+`refused_start`, so the item is one entry. It takes no
 answer, and its text gives the two actions that close it: a new step on the item (not a run
 of a workflow that observes it), or [ending the item](#item-end); so does
 [recording its merge](#item-merge-record) ([kinds](/getting-started/operate/)). A run
