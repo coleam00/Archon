@@ -43,6 +43,12 @@ export const mockCancelResumableRunsForConversation = mock<
 >(() => Promise.resolve([]));
 export const mockFindChildRuns = mock<IWorkflowStore['findChildRuns']>(() => Promise.resolve([]));
 export const mockGetRunAncestry = mock<IWorkflowStore['getRunAncestry']>(() => Promise.resolve([]));
+export const mockFailWorkflowRun = mock<IWorkflowStore['failWorkflowRun']>(() =>
+  Promise.resolve({ failed: true })
+);
+export const mockUpdateWorkflowRun = mock<IWorkflowStore['updateWorkflowRun']>(
+  async () => undefined
+);
 
 export const mockReleaseRunResources = mock<(runId: string) => Promise<void>>(
   async () => undefined
@@ -136,6 +142,8 @@ export const store: WorkflowOperationsDeps['store'] = {
   answerAttentionWait: async () => {
     throw new Error('Unexpected answerAttentionWait');
   },
+  failWorkflowRun: mockFailWorkflowRun,
+  updateWorkflowRun: mockUpdateWorkflowRun,
 };
 export const operationsDeps: WorkflowOperationsDeps = {
   getUserRole: async () => undefined,
