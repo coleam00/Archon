@@ -2575,6 +2575,45 @@ body must read the variable.
 `workflow:` sub-runs deliver the same `INPUTS_<UPPER_SNAKE>` variables, from inputs persisted
 in the child's run metadata.
 
+### Resuming a caller's session from a block
+
+Declare a session input in the included workflow and name it in `context.resume`:
+
+```yaml
+inputs:
+  reviewer:
+    session: true
+nodes:
+  - id: follow-up
+    prompt: Address the remaining review findings.
+    context: { resume: $INPUTS.reviewer }
+```
+
+The caller passes a source it declares in scope:
+
+```yaml
+nodes:
+  - id: review
+    prompt: Review the change.
+  - id: fix
+    include: review-follow-up
+    depends_on: [review]
+    with: { reviewer: review }
+```
+
+A source may be a node id or an include id. An include id uses that block's `returns:` node,
+or its first sink if it has no `returns:`. A block can forward its own session input to a nested
+block with `with: { reviewer: $INPUTS.reviewer }`. In a `loop_group` body, a source follows the
+same scope and ancestry rules as an inline `context.resume`. Loading checks that the resolved
+source runs upstream and produces a session. The flattened graph holds an ordinary named resume,
+so the [provider rules](#addressable-session-ancestry) apply to it unchanged: `archon validate
+workflows` and the run start check the providers the source and the block's step resolve to.
+A block that declares a session input but never resumes it or passes it on loads with a warning.
+
+Session inputs can cross static includes. An `include:` with `fan_out:` refuses session inputs
+at its boundary. A nested static include inside a fan-out block can still resume a source from
+its own instance.
+
 ### Limits of `include:`
 
 - **No deep access.** A parent can read `$includeId.output` (the terminal) but not the
@@ -3125,14 +3164,14 @@ input scope left to resolve against.
 
 `session: true` declares a required session reference. It cannot be combined with `default:`,
 `required: false`, `result_of:`, `at:`, `history_of:`, or `reset_on:`. `session: false` declares an ordinary input.
-A session input is not a value: the only place it may be named is a static include's `with:`
-argument for another session input. It cannot be read from prompts, conditions, command or
-script bodies, other value positions, or the environment.
+A session input is available only in `context.resume` and in a static include's `with:` argument
+for another session input. It cannot be read from prompts, conditions, command or script bodies,
+other value positions, or the environment.
 
 A workflow with a session input runs only through a static include. Every start refuses it on
 its own, before any of its steps runs: a run from the CLI, HTTP or chat, a dry run, a `workflow:`
 child, a trigger and a fixture. To test the block, target a workflow
-that includes it.
+that includes it. Workflow validation still checks the block's resources.
 
 ### Running a workflow that declares inputs
 
