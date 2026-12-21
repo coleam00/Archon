@@ -8,32 +8,24 @@ export const orderedExamples: ExampleHelp[] = [
   { text: 'archon chat "What does the orchestrator do?"', owner: { command: 'chat' } },
   { text: 'archon workflow list', owner: { command: 'workflow', subcommand: 'list' } },
   {
-    text: 'archon workflow run archon-investigate "Why does login fail?"',
+    text: 'archon workflow run --workflow archon-investigate --project my-app --message "Why does login fail?"',
     owner: { command: 'workflow', subcommand: 'run' },
   },
   {
-    text: 'archon workflow run archon-plan --cwd /path/to/repo "Add dark mode"',
+    text: 'archon workflow run --workflow archon-implement --project my-app --branch feature-auth --message "Implement auth"',
     owner: { command: 'workflow', subcommand: 'run' },
   },
   {
-    text: 'archon workflow run archon-implement --branch feature-auth "Implement auth"',
+    text: 'archon workflow run --workflow archon-investigate --project my-app --no-follow --json',
     owner: { command: 'workflow', subcommand: 'run' },
   },
   {
-    text: 'archon workflow run archon-implement --no-worktree "Fix the typo in the README"',
-    owner: { command: 'workflow', subcommand: 'run' },
+    text: 'archon workflow dry-run archon-investigate --stubs ./stubs.yaml --json',
+    owner: { command: 'workflow', subcommand: 'dry-run' },
   },
   {
-    text: 'archon workflow run archon-investigate --folder "Explain how the repos under this root fit together"',
-    owner: { command: 'workflow', subcommand: 'run' },
-  },
-  {
-    text: 'archon workflow run archon-investigate --detach "Investigate the flaky test"',
-    owner: { command: 'workflow', subcommand: 'run' },
-  },
-  {
-    text: 'archon workflow run archon-investigate --dry-run --stubs ./stubs.yaml --json',
-    owner: { command: 'workflow', subcommand: 'run' },
+    text: 'archon workflow try --workflow my-draft --project my-app --source ../my-app-draft',
+    owner: { command: 'workflow', subcommand: 'try' },
   },
   { text: 'archon workflow runs --json', owner: { command: 'workflow', subcommand: 'runs' } },
   {
@@ -45,7 +37,10 @@ export const orderedExamples: ExampleHelp[] = [
     owner: { command: 'workflow', subcommand: 'artifacts' },
   },
   { text: 'archon project list --json', owner: { command: 'project', subcommand: 'list' } },
-  { text: 'archon project add --json', owner: { command: 'project', subcommand: 'add' } },
+  {
+    text: 'archon project add --path . --json',
+    owner: { command: 'project', subcommand: 'add' },
+  },
   {
     text: 'archon project config <id|name> --json',
     owner: { command: 'project', subcommand: 'config' },
@@ -92,7 +87,7 @@ export const orderedExamples: ExampleHelp[] = [
   },
   { text: 'archon workflow runs --open', owner: { command: 'workflow', subcommand: 'runs' } },
   {
-    text: 'archon workflow run archon-review --adopt <run-id> "Review the changes"',
+    text: 'archon workflow run --workflow archon-review --project my-app --adopt <run-id> --message "Review the changes"',
     owner: { command: 'workflow', subcommand: 'run' },
   },
   {

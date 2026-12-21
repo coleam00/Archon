@@ -7,11 +7,8 @@
  * this read as a fallback for ever. The removal claim on the registration is the one
  * stored state.
  */
-import {
-  checkoutRelease,
-  type CheckoutHeld,
-  type HandoffWait,
-} from '@archon/workflows/schemas/binding-refusal';
+import { checkoutRelease } from '@archon/workflows/schemas/binding-refusal';
+import type { CheckoutHeld, HandoffWait } from '@archon/workflows/schemas/checkout-held';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { IIsolationStore } from './store';
 import { sameWorktreeRegistration, WorktreeRegistrationChangedError } from './types';
@@ -38,7 +35,8 @@ export type WaitingHandoff = { waitingFor: HandoffWait } & (
       fromRunId: string;
     } & (
       | { waitingFor: 'preparation' }
-      // Prepared and queued for a resource slot; `archon trigger withdraw` takes `requestId`.
+      // Prepared and queued for a resource slot; `archon trigger withdraw --request` takes
+      // `requestId`.
       | { waitingFor: 'capacity'; requestId: string }
     ))
   // No start exists yet: the run's asks are open, or its waits are.

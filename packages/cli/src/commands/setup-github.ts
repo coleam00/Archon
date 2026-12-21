@@ -35,7 +35,7 @@ import {
   type SetupConfig,
   type SetupOptions,
 } from './setup-shared';
-import { hasCompleteAppCredential, mergeScopedEnv, resolveScopedEnvPath } from './setup-env';
+import { hasCompleteAppCredential, mergeScopedEnv, otherScopeEnvPath } from './setup-env';
 
 /**
  * Generate a cryptographically secure webhook secret
@@ -275,11 +275,10 @@ export interface GitHubAuthReconciliation {
 
 function assertOtherScopeGitHubAuth(
   githubMode: ReturnType<typeof selectGitHubAuthMode>['kind'],
-  otherEnvPath: string,
-  targetEnvPath: string,
+  otherEnvPath: string | undefined,
   otherGitHubEnv: DotenvParseOutput
 ): void {
-  if (otherEnvPath !== targetEnvPath && existsSync(otherEnvPath)) {
+  if (otherEnvPath !== undefined && existsSync(otherEnvPath)) {
     const conflictingKeys = githubMode === 'app' ? GITHUB_PAT_KEYS : GITHUB_APP_CREDENTIAL_KEYS;
     if (conflictingKeys.some(key => otherGitHubEnv[key])) {
       cancel(
@@ -328,9 +327,9 @@ export async function reconcileGitHubAuth(
   }: { scope: 'home' | 'project'; force: boolean; repoPath: string; targetEnvPath: string }
 ): Promise<GitHubAuthReconciliation> {
   let replaceGitHubAuth = false;
-  const otherEnvPath = resolveScopedEnvPath(scope === 'home' ? 'project' : 'home', repoPath);
+  const otherEnvPath = otherScopeEnvPath(scope, repoPath);
   const otherGitHubEnv =
-    otherEnvPath !== targetEnvPath && existsSync(otherEnvPath)
+    otherEnvPath !== undefined && existsSync(otherEnvPath)
       ? parseDotenv(readFileSync(otherEnvPath, 'utf8'))
       : {};
   const saved = existsSync(targetEnvPath) ? parseDotenv(readFileSync(targetEnvPath, 'utf8')) : {};
@@ -342,7 +341,7 @@ export async function reconcileGitHubAuth(
   }
   if (config.platforms.github) {
     const githubMode = config.github?.mode ?? selectGitHubAuthMode(saved).kind;
-    assertOtherScopeGitHubAuth(githubMode, otherEnvPath, targetEnvPath, otherGitHubEnv);
+    assertOtherScopeGitHubAuth(githubMode, otherEnvPath, otherGitHubEnv);
     if (config.github) {
       replaceGitHubAuth = await confirmGitHubAuthReplacement(config.github, saved);
     }

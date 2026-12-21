@@ -1,15 +1,19 @@
 import { describe, expect, test } from 'bun:test';
-import type { AttentionStart } from '@archon/core/operations/attention-operations';
+import type {
+  AnswerAttentionItemResult,
+  AttentionStart,
+} from '@archon/core/operations/attention-operations';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
-import { settlementText, startsText } from './attention-operation-text';
+import type { OperationTextStore } from './operator-operations';
+import { ATTENTION_OPERATION_TEXT, settlementText, startsText } from './attention-operation-text';
 
 const ITEM = {
-  kind: 'attention',
+  kind: 'ask',
   ref: 'ask:a1',
   item: { id: 'item-1', projectKey: 'acme/widgets', key: 'issue-7' },
 } as AttentionQueueItem;
 
-const store = { getWorkflowRun: async () => null };
+const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
 const served = async (): Promise<ReadonlySet<string>> => new Set(['factory-host']);
 
 const start = (fields: Partial<AttentionStart>): AttentionStart => ({
@@ -40,6 +44,7 @@ describe('the starts a settling close reports', () => {
           status: 'pending',
           error: null,
           retryable: false,
+          refusal: null,
           disposition: null,
         },
       ],
@@ -55,6 +60,7 @@ describe('the starts a settling close reports', () => {
       hostId: null,
       workflow: 'build',
       error: 'Checkout: x',
+      refusal: null,
       disposition: null,
     };
     const refused = start({
@@ -83,11 +89,34 @@ describe('the starts a settling close reports', () => {
       hostId: 'h',
       workflow: 'build',
       error: 'no provider',
+      refusal: null,
       disposition: null,
     };
     const refused = start({ bindings: [{ ...binding, status: 'rejected', retryable: true }] });
     const text = await startsText({ item: ITEM, starts: [refused] }, store, served);
     expect(text).toContain('archon trigger retry --receipt receipt-1 --binding build');
+    // At its used limit a plain retry is refused again, so the offer is an admin's grant.
+    const limit = {
+      name: 'rounds',
+      starts: 2,
+      granted: 0,
+      used: 2,
+      bindingId: 'build',
+      workflow: 'build',
+    };
+    const atLimit = start({
+      bindings: [
+        {
+          ...binding,
+          status: 'rejected',
+          retryable: true,
+          refusal: { reason: 'start_limit', limit },
+        },
+      ],
+    });
+    expect(await startsText({ item: ITEM, starts: [atLimit] }, store, served)).toContain(
+      "an answer to an asks-settled binding that grants 'rounds', or an admin's archon trigger retry --receipt receipt-1 --binding build --grant"
+    );
     // A failed preparation is its host's to prepare again; retry would refuse it.
     const failed = start({ bindings: [{ ...binding, status: 'failed', retryable: false }] });
     const again = await startsText({ item: ITEM, starts: [failed] }, store, served);
@@ -102,6 +131,7 @@ describe('a start text that cannot be read', () => {
       getWorkflowRun: async () => {
         throw new Error('database locked');
       },
+      listQueuedStartsOffHosts: async () => [],
     };
     const refused = start({ outcome: 'unmatched', reason: 'no binding names drop' });
     const asked = {
@@ -120,5 +150,43 @@ describe('a settling close that starts nothing', () => {
       'nothing was started'
     );
     expect(settlementText({ settled: true }, '')).not.toContain('nothing was started');
+  });
+});
+
+describe("an answer to a run's pause", () => {
+  const answered = (
+    continuation: Extract<AnswerAttentionItemResult, { answered: 'run' }>['continuation']
+  ) =>
+    ATTENTION_OPERATION_TEXT.attentionAnswer.text(
+      {
+        ref: 'ask:w1',
+        answered: 'run',
+        action: 'answer',
+        item: ITEM as Extract<AnswerAttentionItemResult, { answered: 'run' }>['item'],
+        runId: 'run-1',
+        continuation,
+      },
+      store as unknown as OperationTextStore
+    );
+
+  test('from a host that wakes no runs names each waker and the resume, not a server that may not run', async () => {
+    const text = await answered({
+      kind: 'not_scheduled',
+      wakeWith: ['archon workflow wake schedule install', 'archon serve'],
+      resumeCommand: 'archon workflow resume --run run-1',
+    });
+    expect(text).toContain('archon workflow wake schedule install');
+    expect(text).toContain('archon serve');
+    expect(text).toContain('archon workflow resume --run run-1');
+    expect(text).not.toContain('while an Archon server is running');
+  });
+
+  test('of a run no waker continues names only the resume', async () => {
+    expect(
+      await answered({
+        kind: 'not_continuable',
+        resumeCommand: 'archon workflow resume --run run-1',
+      })
+    ).toBe('Answered ask:w1 (run run-1). Continue it with archon workflow resume --run run-1.');
   });
 });

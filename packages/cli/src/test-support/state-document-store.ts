@@ -22,6 +22,14 @@ import type { WorkflowRunStatus } from '@archon/workflows/schemas/run-status';
 
 type Stored = Omit<StateRevision, 'lease'> & { lease: StateLease | null };
 
+/** The revisions a prune keeps: each document's latest, and those inside the window. */
+function kept(history: readonly Stored[], days: number): Stored[] {
+  const cutoff = Date.now() - days * 86400000;
+  const last = history.at(-1);
+  if (!last) throw new Error('Empty state history');
+  return history.filter(row => row === last || Date.parse(row.createdAt) >= cutoff);
+}
+
 /** `holderStatus` reports a lease holder's run status, or null when it has no run. */
 export function createInMemoryStateDocumentStore(
   holderStatus: (runId: string) => WorkflowRunStatus | null = () => null
@@ -126,16 +134,21 @@ export function createInMemoryStateDocumentStore(
     ): ReturnType<IStateDocumentStore['getStateDocuments']> =>
       latestRevisions(scope, options).filter(last => last.value !== null),
     pruneStateRevisions: async (days): ReturnType<IStateDocumentStore['pruneStateRevisions']> => {
-      const cutoff = Date.now() - days * 86400000;
       let count = 0;
       for (const [id, history] of documents) {
-        const last = history.at(-1);
-        if (!last) throw new Error('Empty state history');
-        const keep = history.filter(row => row === last || Date.parse(row.createdAt) >= cutoff);
+        const keep = kept(history, days);
         count += history.length - keep.length;
         if (keep.length) documents.set(id, keep);
         else documents.delete(id);
       }
+      return { count };
+    },
+    countPrunableStateRevisions: async (
+      days
+    ): ReturnType<IStateDocumentStore['countPrunableStateRevisions']> => {
+      let count = 0;
+      for (const history of documents.values())
+        count += history.length - kept(history, days).length;
       return { count };
     },
     backdate: async (scope, name): Promise<void> => {

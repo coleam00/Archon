@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { AuthStatusError } from '@/components/auth/AuthStatusError';
-import { consoleReturnDestination } from '@/lib/auth-navigation';
+import {
+  hasSignedOAuthQuery,
+  loginReturnDestination,
+  oauthContinuation,
+} from '@/lib/auth-navigation';
 import { useAuthStatus } from '@/lib/auth-status';
 import { signIn, signUp, useSession } from '@/lib/auth-client';
 
@@ -14,11 +18,17 @@ const inputClassName =
  * Email/password login + signup for opt-in web auth. Signup may be gated by an
  * invite allowlist (the server returns a 403 the form surfaces). Rendered only
  * when auth is enabled; SessionGate routes here when there is no session.
+ *
+ * The server's OAuth authorization endpoint also sends a person here, with a signed query,
+ * when an MCP client asks them to sign in. Then signing in continues that authorization: the
+ * server answers with the next URL (the consent page, or the client) and the page follows it.
+ * A person already signed in still signs in again, since the client asked for a login.
  */
 export function LoginPage(): React.ReactElement {
   const navigate = useNavigate();
   const location = useLocation();
-  const returnTo = consoleReturnDestination(location.state);
+  const returnTo = loginReturnDestination(location.state);
+  const authorizing = hasSignedOAuthQuery(location.search);
   const { data: session } = useSession();
   const { data: status, error: statusError, refetch } = useAuthStatus();
 
@@ -37,7 +47,7 @@ export function LoginPage(): React.ReactElement {
   // Already signed in (or auth disabled) → bounce to the app. Declarative
   // redirect (not an imperative navigate() in render) so we short-circuit before
   // rendering the form and don't fire a side effect during React's render phase.
-  if (session?.user || status?.enabled === false) {
+  if ((session?.user && !authorizing) || status?.enabled === false) {
     return <Navigate to={returnTo} replace />;
   }
 
@@ -52,6 +62,11 @@ export function LoginPage(): React.ReactElement {
           : await signUp.email({ email, password, name: name.trim() || email.split('@')[0] });
       if (result.error) {
         setError(result.error.message ?? 'Authentication failed. Please try again.');
+        return;
+      }
+      const next = oauthContinuation(result.data);
+      if (next) {
+        window.location.assign(next);
         return;
       }
       navigate(returnTo, { replace: true });

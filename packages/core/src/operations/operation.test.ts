@@ -7,10 +7,13 @@ import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import { echoRefusals } from './operation.test-fixture';
 import {
+  inputInvalid,
   inputInvalidRefusalSchema,
   invokeOperation,
   operationOver,
   refusalSet,
+  roleAdmits,
+  surfaceUnsupportedRefusalSchema,
   type OperationPermission,
 } from './operation';
 import { UserLookupFailedError, type RunActor } from './run-authorization';
@@ -26,6 +29,7 @@ const declaration = <const P extends OperationPermission = 'anyone'>(
     action: name,
     name,
     permission,
+    readOnly: false,
     cli: {
       command: ['test', 'echo'],
       input: {
@@ -214,9 +218,10 @@ test('an admin entry checks its caller before it reads the input, and run never 
     },
   });
   const deps = {
-    roleOf: async (userId: string) => {
+    userOf: async (userId: string) => {
       roles.push(userId);
-      return userId === 'admin' ? ('admin' as const) : ('member' as const);
+      const role = userId === 'admin' ? ('admin' as const) : ('member' as const);
+      return { role, display_name: null, email: null };
     },
   };
   const as = (actor: RunActor, raw: unknown = { value: 'v' }) =>
@@ -238,4 +243,92 @@ test('an admin entry checks its caller before it reads the input, and run never 
   // The operator is let through with no role read.
   expect(roles).toEqual(['member', 'admin']);
   expect(ran).toEqual(['v', 'v']);
+});
+
+test('an entry that answers with a secret is refused on a model surface before its input is read', async () => {
+  const ran: string[] = [];
+  const result = z.object({ value: z.string() });
+  const run = async (_deps: object, { value }: { value: string }) => {
+    ran.push(value);
+    return { ok: true as const, result: { value } };
+  };
+  const secretRefusals = refusalSet({
+    name: 'Secret',
+    schema: z.discriminatedUnion('code', [
+      surfaceUnsupportedRefusalSchema,
+      inputInvalidRefusalSchema,
+    ]),
+    kinds: { surface_unsupported: 'invalid', input_invalid: 'invalid' },
+    described: { invalid: 'The input does not fit, or a model surface asked' },
+  });
+  const secret = operation(
+    { ...declaration('secret'), answersWithSecret: true },
+    { input, result, refusals: { set: secretRefusals, codes: [] }, run }
+  );
+  const leaky = operation(
+    { ...declaration('leaky'), answersWithSecret: true },
+    // @ts-expect-error an entry that answers with a secret needs surface_unsupported in its set.
+    { input, result, refusals: { set: echoRefusals, codes: [] }, run }
+  );
+  expect(leaky.name).toBe('leaky');
+
+  // An input the schema would refuse is refused for the surface: nothing was parsed.
+  for (const via of ['chat_tool', 'mcp'] as const)
+    expect(await invokeOperation(secret, {}, { stray: 1 }, { kind: 'operator' }, via)).toEqual({
+      ok: false,
+      refusal: {
+        code: 'surface_unsupported',
+        message:
+          "secret answers with a secret that would stay in a model's transcript; run it on the CLI or over HTTP (on the CLI: `archon test echo`).",
+      },
+    });
+  expect(ran).toEqual([]);
+
+  for (const via of ['cli', 'http'] as const)
+    expect(await invokeOperation(secret, {}, { value: via }, { kind: 'operator' }, via)).toEqual({
+      ok: true,
+      result: { value: via },
+    });
+  expect(ran).toEqual(['cli', 'http']);
+});
+
+test('a refusal for missing input names each missing field once, and keeps every other issue', () => {
+  const schema = z.strictObject({
+    project: z.string(),
+    item: z.string(),
+    change: z.union([z.string(), z.number()]),
+    limit: z.number().optional(),
+    yes: z.literal(true, { error: 'pass yes: true to confirm' }),
+  });
+  const refusalFor = (raw: unknown) => {
+    const parsed = schema.safeParse(raw);
+    if (parsed.success) throw new Error('the input parsed');
+    return inputInvalid(parsed.error, raw);
+  };
+
+  expect(refusalFor({ yes: true })).toEqual({
+    code: 'input_invalid',
+    message: 'missing required input: project, item, change',
+  });
+  // A wrong type is not a missing field, and a literal keeps its own message even when absent.
+  expect(refusalFor({ project: 'p', item: 'i', change: 'c', limit: 'ten' })).toEqual({
+    code: 'input_invalid',
+    message:
+      'limit: Invalid input: expected number, received string; yes: pass yes: true to confirm',
+  });
+  expect(refusalFor({ project: 1, change: 'c', yes: true }).message).toBe(
+    'missing required input: item; project: Invalid input: expected string, received number'
+  );
+});
+
+test('the role alone refuses only an admin entry to a caller who may not admin', () => {
+  const permissions = [
+    'anyone',
+    'runStarter',
+    'identified',
+    'conversationAccess',
+    'admin',
+  ] as const satisfies readonly OperationPermission[];
+  expect(permissions.filter(permission => !roleAdmits(permission, false))).toEqual(['admin']);
+  expect(permissions.every(permission => roleAdmits(permission, true))).toBe(true);
 });

@@ -33,7 +33,7 @@ Archon turns your process into a workflow you own. The workflow fixes the steps,
 
 - **The same process every time.** Plan, implement, review, validate, open the PR, in the order you wrote down.
 - **Human on the loop, not in it.** Queues take work forward on their own. When a run reaches a decision it can't make, it pauses as one attention item: what it is, why it matters, a recommendation and the choices. You answer and it carries on.
-- **Governance built in.** Approval gates, a full event log and transcript for every run, and the cost of every run, all stored in your own database.
+- **Governance built in.** Approval waits, a full event log and transcript for every run, and the cost of every run, all stored in your own database.
 - **Your agents, your subscriptions.** Archon is not another coding agent. It runs Claude Code, Codex and Pi through their own CLIs and SDKs, with the accounts and project guidance you already have.
 - **Self-hosted.** One install on your machine or server. SQLite by default, PostgreSQL if you want it.
 
@@ -82,10 +82,10 @@ flowchart LR
   approve -- approve --> pr["pr<br/>(agent)"]
 ```
 
-Save it in your repository's `.archon/workflows/`, swap `bun run test` for your own test command, and run it:
+Save it in your repository's `.archon/workflows/`, swap `bun run test` for your own test command, and run it in your registered project:
 
 ```bash
-archon workflow run build-feature "Add dark mode to the settings page"
+archon workflow run --workflow build-feature --project my-app --message "Add dark mode to the settings page"
 ```
 
 Repository runs get their own git worktree by default, so several can work on one repository at once.
@@ -132,12 +132,13 @@ GitHub is the registry: publish in your own repository and install with `archon 
    brew install coleam00/archon/archon                 # Homebrew, then: archon setup
    ```
 
-3. Run a workflow in any git repository:
+3. Register a git repository as a project, and run a workflow in it. The run's output streams until it ends; Ctrl-C stops watching and leaves it running:
 
    ```bash
-   cd your-project
+   cd my-app
+   archon project add --path . --name my-app
    archon workflow list
-   archon workflow run archon-investigate "Why does the login test fail?"
+   archon workflow run --workflow archon-investigate --project my-app --message "Why does the login test fail?"
    ```
 
 4. Watch runs and answer their questions in the web console with `archon serve`, or from the terminal with `archon workflow attention`.

@@ -4,6 +4,7 @@
  * a timer unless `--apply` did, `trigger fire` to check a timer or start a fire-only file,
  * and the plugin config for an event binding.
  */
+import { shellWord } from '@archon/workflows/shell-word';
 import type { PackBindingKind } from '@archon/workflows/schemas/pack-bindings';
 import type { Target } from './pack-target';
 
@@ -20,11 +21,6 @@ export interface Generated {
   labellers?: string[];
 }
 
-/** A POSIX shell word for a path the operator chose, which may hold spaces or quotes. */
-function shellQuote(path: string): string {
-  return `'${path.replaceAll("'", `'\\''`)}'`;
-}
-
 /** How to register files the engine reads from the triggers directory. */
 function triggerAddSteps(files: readonly Generated[], heading: string, starts: string): string[] {
   if (files.length === 0) return [];
@@ -33,7 +29,7 @@ function triggerAddSteps(files: readonly Generated[], heading: string, starts: s
     `${heading}. Add each to the triggers directory, where it is active at once: it starts its workflow ${starts}. Then list and check them with \`archon trigger check\`; \`archon trigger remove <binding id>\` turns one off. \`--apply\` does all of this for the pack's whole set:`,
     ...files.map(
       item =>
-        `  archon trigger add ${shellQuote(item.path)}${item.outcome !== undefined ? `  # outcome '${item.outcome}'` : item.option !== undefined ? `  # option '${item.option}'` : ''}`
+        `  archon trigger add ${shellWord(item.path)}${item.outcome !== undefined ? `  # outcome '${item.outcome}'` : item.option !== undefined ? `  # option '${item.option}'` : ''}`
     ),
   ];
 }
@@ -66,7 +62,7 @@ export function nextSteps(
   if (timers.length > 0 && applied) {
     lines.push('', 'Timer bindings. Fire each once to check it:');
     for (const timer of timers)
-      lines.push(`  archon trigger fire --binding ${shellQuote(timer.path)}`);
+      lines.push(`  archon trigger fire --binding ${shellWord(timer.path)}`);
   } else if (timers.length > 0) {
     lines.push(
       '',
@@ -74,8 +70,8 @@ export function nextSteps(
     );
     for (const timer of timers) {
       lines.push(
-        `  archon trigger fire --binding ${shellQuote(timer.path)}`,
-        `  archon trigger schedule install --config ${shellQuote(timer.path)}`
+        `  archon trigger fire --binding ${shellWord(timer.path)}`,
+        `  archon trigger schedule install --config ${shellWord(timer.path)}`
       );
     }
   }
@@ -85,12 +81,12 @@ export function nextSteps(
       '',
       'Fire-only bindings. Nothing schedules these; a run or an operator starts each with:'
     );
-    lines.push(...fires.map(fire => `  archon trigger fire --binding ${shellQuote(fire.path)}`));
+    lines.push(...fires.map(fire => `  archon trigger fire --binding ${shellWord(fire.path)}`));
   }
   if (events.length > 0) {
     lines.push(
       '',
-      `Event bindings. Add each file's "binding" object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names. A server starts them when its trigger host is ${target.hostId}: its ARCHON_TRIGGER_HOST, or its machine's host name when that is unset:`
+      `Event bindings. Add each file's "binding" object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names. A server starts them when its install's trigger host is ${target.hostId} (trigger whoami prints it):`
     );
     for (const event of events) lines.push(`  ${event.path}`);
   }

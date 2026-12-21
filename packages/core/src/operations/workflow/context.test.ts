@@ -67,6 +67,9 @@ describe('run action authorization precedes effects and state validation', () =>
           signal: () => operations.assertRunActionAllowed(run, actor, 'signal'),
           // So is restart, before it writes the restart's start.
           restart: () => operations.assertRunActionAllowed(run, actor, 'restart'),
+          // And end-turn, before it writes the request.
+          end_turn: () => operations.assertRunActionAllowed(run, actor, 'end_turn'),
+          release_container: () => operations.releaseRunContainer(run.id, actor),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await expect(calls[action]()).rejects.toBeInstanceOf(RunActionForbiddenError);
         expect(write).not.toHaveBeenCalled();
@@ -197,9 +200,19 @@ describe('starter, admin and operator can act through core', () => {
           resume: () => operations.resumeWorkflow(run.id, actor),
           signal: () => operations.assertRunActionAllowed(run, actor, 'signal'),
           restart: () => operations.assertRunActionAllowed(run, actor, 'restart'),
+          end_turn: () => operations.assertRunActionAllowed(run, actor, 'end_turn'),
+          // Its rules beyond who may act are `release-container.test.ts`'s.
+          release_container: () =>
+            operations.assertRunActionAllowed(run, actor, 'release_container'),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await calls[action]();
-        if (action === 'resume' || action === 'signal' || action === 'restart')
+        if (
+          action === 'resume' ||
+          action === 'signal' ||
+          action === 'restart' ||
+          action === 'end_turn' ||
+          action === 'release_container'
+        )
           expect(write).not.toHaveBeenCalled();
         else expect(write).toHaveBeenCalledTimes(1);
       });

@@ -11,13 +11,11 @@ import {
   useTempWorkflowRoot,
   writeWorkflowFile,
 } from './loader/test-utils';
-import { providerRegistry } from '@archon/providers';
 import { describe, it, expect } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { discoverWorkflowsWithConfig } from './workflow-discovery';
 import { isAgentNode, isExecNode, isHaltNode, isLoopNode, type DagNode } from './schemas';
-import { parseWorkflow as parseWorkflowWithProviders } from './loader';
 import { WORKFLOW_NAME_RULE } from './command-validation';
 
 /** A workflow named `name` whose `nodes:` list is the given YAML lines. */
@@ -49,7 +47,7 @@ describe('parseWorkflow', () => {
   it('reports a YAML syntax error with its file, line, column and source line', () => {
     const yaml =
       'name: repro\ndescription: a stray: colon here\nnodes:\n  - id: a\n    bash: echo hi\n';
-    const { error } = parseWorkflowWithProviders(yaml, 'repro.yaml', providerRegistry);
+    const { error } = parseWorkflow(yaml, 'repro.yaml');
     expect(error?.errorType).toBe('parse_error');
     expect(error?.error).toStartWith('repro.yaml:2:14: YAML syntax error: ');
     expect(error?.error.split('\n').slice(1)).toEqual([
@@ -202,11 +200,7 @@ ${hasNodes ? 'nodes:\n  - id: work\n    prompt: work\n' : ''}`,
     ['on the workflow', 'provider: retired\nnodes:\n  - id: test\n    prompt: p\n'],
     ['on a node', 'nodes:\n  - id: test\n    prompt: p\n    provider: retired\n'],
   ])('loads a provider that is not installed %s', (_, body) => {
-    const result = parseWorkflowWithProviders(
-      `name: uninstalled\ndescription: d\n${body}`,
-      'uninstalled.yaml',
-      providerRegistry
-    );
+    const result = parseWorkflow(`name: uninstalled\ndescription: d\n${body}`, 'uninstalled.yaml');
     expect(result.error).toBeNull();
     expect(result.workflow).not.toBeNull();
   });
@@ -737,6 +731,53 @@ nodes:
     expect(error).toContain("unknown node '$ghost.output'");
     expect(error).toContain('loop_group body or current/enclosing DAG scope');
     expect(error).not.toContain('In a composed workflow');
+  });
+
+  // A loop's own provider call never applies `agents:`, so the field is refused at load
+  // on every provider rather than warned about on one and honoured on another.
+  it.each(['claude', 'codex', 'pi'])(
+    'should reject agents: on a loop node that names provider %s',
+    provider => {
+      const error = parseError(
+        withNodes(`  - id: grind
+    provider: ${provider}
+    agents:
+      helper:
+        description: d
+        prompt: p
+    loop:
+      prompt: work
+      until_bash: "true"
+      max_iterations: 2
+`)
+      );
+      expect(error).toContain("Node 'grind': 'agents' is not supported on loop nodes");
+    }
+  );
+
+  describe('a loop that names agents:', () => {
+    const root = useTempWorkflowRoot();
+
+    it('is a load error discovery reports, which archon validate renders', async () => {
+      const result = await discoverFiles(root(), {
+        'loop-agents.yaml': `
+name: loop-agents
+description: A loop that names a role no provider starts for it
+nodes:
+  - id: grind
+    agents:
+      helper:
+        description: d
+        prompt: p
+    loop:
+      prompt: work
+      until_bash: "true"
+      max_iterations: 2
+`,
+      });
+      const error = result.errors.find(e => e.filename === 'loop-agents.yaml');
+      expect(error?.error).toContain("Node 'grind': 'agents' is not supported on loop nodes");
+    });
   });
 
   describe('terminal sinks through include expansion', () => {
@@ -1271,14 +1312,11 @@ nodes:
       withNodes('  - id: rev\n    include: cc-block\n', 'cc-parent')
     );
 
-    const result = await discoverWorkflowsWithConfig(
-      root(),
-      () =>
-        Promise.resolve({
-          defaults: { loadDefaultWorkflows: false },
-          commands: { folder: 'my-cmds' },
-        }),
-      providerRegistry
+    const result = await discoverWorkflowsWithConfig(root(), () =>
+      Promise.resolve({
+        defaults: { loadDefaultWorkflows: false },
+        commands: { folder: 'my-cmds' },
+      })
     );
     expect(result.errors.filter(error => error.filename === 'cc-parent.yaml')).toHaveLength(0);
     const parent = result.workflows.find(

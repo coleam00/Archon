@@ -30,7 +30,7 @@ import {
   makeEnvironmentWithAge,
   makeContainerEnvironment,
   mockLogger,
-  mockHasUncommittedChanges,
+  mockReadRemovalWork,
   mockWorktreeExists,
   mockGetDefaultBranch,
   mockIsBranchMerged,
@@ -228,7 +228,7 @@ describe('runScheduledCleanup', () => {
       });
       expect(mockDestroy).not.toHaveBeenCalledWith(
         expect.any(String),
-        expect.objectContaining({ deleteRemoteBranch: true })
+        expect.objectContaining({ deleteLocalBranch: true })
       );
     }
   );
@@ -246,7 +246,6 @@ describe('runScheduledCleanup', () => {
         worktreeRemoved: false,
         directoryClean: true,
         branchDeleted: null,
-        remoteBranchDeleted: null,
         warnings: [],
       });
 
@@ -267,7 +266,7 @@ describe('runScheduledCleanup', () => {
     scheduledSweepFinds(sweptWorktreeEnv('issue-10'));
     mockWorktreeExists.mockResolvedValue(true);
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    mockHasUncommittedChanges.mockResolvedValue(true);
+    mockReadRemovalWork.mockResolvedValue('status');
 
     const report = await runScheduledCleanup();
 
@@ -282,7 +281,7 @@ describe('runScheduledCleanup', () => {
     scheduledSweepFinds(makeEnvironmentWithCodebase());
     mockWorktreeExists.mockResolvedValue(true);
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    mockHasUncommittedChanges.mockRejectedValueOnce(new Error('status unavailable'));
+    mockReadRemovalWork.mockRejectedValueOnce(new Error('status unavailable'));
 
     const report = await runScheduledCleanup();
 
@@ -869,7 +868,7 @@ describe('onConversationClosed', () => {
       await onConversationClosed('github', 'owner/repo#100', options);
       expect(mockDestroy).not.toHaveBeenCalledWith(
         expect.any(String),
-        expect.objectContaining({ deleteRemoteBranch: true })
+        expect.objectContaining({ deleteLocalBranch: true })
       );
 
       expect(mockDestroy).toHaveBeenCalledWith('/workspace/worktrees/pr-100', {
@@ -1059,7 +1058,6 @@ describe('failed-run lock release', () => {
         worktreeRemoved: true,
         directoryClean: true,
         branchDeleted: null,
-        remoteBranchDeleted: null,
         warnings: [],
         [failure]: false,
       });
@@ -1107,7 +1105,7 @@ describe('failed-run lock release', () => {
     expect(report.skipped).toContainEqual({
       id: 'env-stale-failed',
       reason:
-        'stale but 3 unpushed commit(s); remove it explicitly with archon complete stale-failed --force',
+        'stale but 3 unpushed commit(s); remove it explicitly with archon isolation complete --branch stale-failed --force',
     });
     expect(mockDestroy).not.toHaveBeenCalled();
   });

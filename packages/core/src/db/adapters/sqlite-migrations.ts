@@ -7,6 +7,8 @@
 import type { Database } from 'bun:sqlite';
 import { createLogger } from '@archon/paths';
 import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
+import { ADOPT_USER_PROVIDER_KEYS_SQL, PENDING_ADOPTION_SQL } from '../credential-adoption';
+import { addAttentionSequence, hasPendingAttentionTriggers } from './attention-sequence-sql';
 import { isSqliteBusy } from './sqlite-busy';
 import { prepareAll, prepareGet } from './sqlite-statements';
 
@@ -138,6 +140,13 @@ const sqliteMigrations: readonly Migration[] = [
   },
   {
     kind: 'tolerated',
+    scope: 'data',
+    pending: hasUnadoptedProviderKeys,
+    failureEvent: 'db.sqlite_migration_credential_adoption_failed',
+    apply: adoptUserProviderKeys,
+  },
+  {
+    kind: 'tolerated',
     scope: 'schema',
     failureEvent: 'db.sqlite_migration_resource_slot_holders_failed',
     apply: widenResourceSlotHolders,
@@ -232,7 +241,32 @@ const sqliteMigrations: readonly Migration[] = [
     failureEvent: 'db.sqlite_migration_item_run_configs_failed',
     apply: addItemRunConfigs,
   },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_answerer_proof_columns_failed',
+    apply: addAnswererProofColumns,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_turn_credential_columns_failed',
+    apply: addTurnCredentialColumns,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_fired_source_column_failed',
+    apply: addFiredSourceColumn,
+  },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
+  // Last: its triggers name the columns earlier steps may have added.
+  {
+    kind: 'required',
+    scope: 'data',
+    apply: addAttentionSequence,
+    pending: hasPendingAttentionTriggers,
+  },
 ];
 
 // Keep 'admin' for older writers and existing rows; new writers insert 'member'.
@@ -507,6 +541,15 @@ function hasPendingEventSequence(db: Database): boolean {
   );
 }
 
+function hasUnadoptedProviderKeys(db: Database): boolean {
+  return !!prepareGet(db, `${PENDING_ADOPTION_SQL} LIMIT 1`);
+}
+
+/** Adopt per-user credentials as named ones, once each (see `../credential-adoption`). */
+function adoptUserProviderKeys(db: Database): void {
+  db.transaction(() => db.exec(ADOPT_USER_PROVIDER_KEYS_SQL))();
+}
+
 // Vendor rows win conflicts with legacy rows. The SQL counterpart is checked
 // against the provider catalog in sqlite-migrations.test.ts.
 function renameProviderKeysToVendorIds(db: Database): void {
@@ -582,6 +625,10 @@ function addReceiptBindingColumns(db: Database): void {
   }
   if (!columns.has('refusal')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN refusal TEXT');
+  }
+  // Set once the refusal's write copied the runs it saw; see migrations/000_combined.sql.
+  if (!columns.has('runs_seen_recorded')) {
+    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN runs_seen_recorded INTEGER');
   }
   // The start ledger's three reads — the bindings being prepared, the held starts and the
   // refusals — belong to the hold commands and the item readers, and each asks for one preparation
@@ -703,6 +750,7 @@ function addItemRunConfigs(db: Database): void {
     run_config TEXT NOT NULL,
     by_declared TEXT,
     by_user_id TEXT,
+    by_proof TEXT,
     via TEXT NOT NULL,
     from_run_id TEXT,
     from_node_path TEXT,
@@ -717,6 +765,31 @@ function addItemRunConfigs(db: Database): void {
               FROM remote_agent_workflow_runs r WHERE r.item_id IS NOT NULL)
      WHERE n = 1
        AND CASE WHEN json_valid(metadata) THEN json_type(metadata, '$.run_config') END IS NOT NULL`);
+}
+
+// How each recorded answerer's name was established, beside its name; see
+// migrations/000_combined.sql. After addItemRunConfigs, which creates one of the tables.
+function addAnswererProofColumns(db: Database): void {
+  for (const [table, column] of [
+    ['remote_agent_item_rulings', 'by_proof'],
+    ['remote_agent_item_ends', 'by_proof'],
+    ['remote_agent_item_links', 'by_proof'],
+    ['remote_agent_item_links', 'ended_by_proof'],
+    ['remote_agent_item_run_configs', 'by_proof'],
+    ['remote_agent_item_asks', 'closed_by_proof'],
+    ['remote_agent_attention_claims', 'by_proof'],
+  ] as const)
+    if (!columnNames(db, table).has(column))
+      db.run(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+}
+
+// Chat turn credentials on the operator-token table; see migrations/000_combined.sql.
+function addTurnCredentialColumns(db: Database): void {
+  const columns = columnNames(db, 'remote_agent_operator_tokens');
+  if (!columns.has('user_id'))
+    db.run('ALTER TABLE remote_agent_operator_tokens ADD COLUMN user_id TEXT');
+  if (!columns.has('expires_at'))
+    db.run('ALTER TABLE remote_agent_operator_tokens ADD COLUMN expires_at TEXT');
 }
 
 // The outcome a run completed with (#5660); see migrations/000_combined.sql.
@@ -744,6 +817,13 @@ function addInstallHoldReasonColumn(db: Database): void {
 function addRetriesReceiptColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_start_receipts').has('retries_receipt_id')) {
     db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN retries_receipt_id TEXT');
+  }
+}
+
+// The file a `trigger fire` fired, kept with its receipt; see migrations/000_combined.sql.
+function addFiredSourceColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_start_receipts').has('fired_source')) {
+    db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN fired_source TEXT');
   }
 }
 

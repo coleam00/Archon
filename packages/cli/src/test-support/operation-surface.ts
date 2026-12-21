@@ -17,7 +17,7 @@ import type {
   OperationSurface,
   SurfaceOutcome,
 } from '@archon/core/operations/operation.conformance';
-import { kebab } from '@archon/core/operations/operation-names';
+import { inputFlagName } from '../args';
 import {
   runOperationCommand,
   type OperationCommandDeps,
@@ -41,7 +41,7 @@ function flagsOf(key: string, value: unknown): string[] | undefined {
 
 /**
  * The argv that spells `input` for `cli`: its mode flag, then each key as its flags, spelled
- * in kebab case (`--include-closed=...`); or undefined when a flag cannot carry it, or no
+ * as the CLI spells them (`--include-closed=...`); or undefined when a flag cannot carry it, or no
  * flag would select the operation.
  */
 function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | undefined {
@@ -53,7 +53,8 @@ function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | un
     // An integer flag carries only a whole number; the CLI refuses any other text as a flag
     // error before the operation runs, so the schema's refusal of it is reached by --data-file.
     const carried = flag?.kind !== 'integer' || Number.isSafeInteger(input[key]);
-    const flags = flag !== undefined && carried ? flagsOf(kebab(key), input[key]) : undefined;
+    const flags =
+      flag !== undefined && carried ? flagsOf(inputFlagName(key, flag), input[key]) : undefined;
     if (flags === undefined) return undefined;
     argv.push(...flags);
   }

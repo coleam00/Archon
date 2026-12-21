@@ -1,13 +1,12 @@
 /**
  * The `archon workflow` route module `cli.ts` loads: every subcommand's entry point, and
- * the maintenance commands (session reset, history cleanup, event emit).
+ * the maintenance commands (event emit).
  */
 
 import { checkoutSharedEventDataSchema } from '@archon/workflows/schemas/workflow-event';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliCommandHost } from '../utils/command-host';
 import { isDurableWorkflowEventType, type WorkflowEventType } from '@archon/workflows/store';
-import { writeStdout } from '../utils/stdout';
-import { getLog, resolveRunIdArg } from './workflow-shared';
+import { resolveRunIdArg } from './workflow-shared';
 
 export {
   WORKFLOW_ITEMS_USAGE,
@@ -19,7 +18,6 @@ export {
 // every `archon workflow` invocation load every command's graph, workflow discovery
 // and the loader included; scripts/check-cli-import-boundary.ts holds that line.
 type RunOwnedModule = typeof import('./workflow-run-owned');
-type CleanupModule = typeof import('./workflow-cleanup');
 type GetModule = typeof import('./workflow-get');
 type QueryModule = typeof import('./workflow-query');
 type ItemRunsModule = typeof import('./workflow-item-runs');
@@ -30,25 +28,15 @@ type ResultModule = typeof import('./workflow-result');
 type OperatorOperationsModule = typeof import('./operator-operations');
 type ControlModule = typeof import('./workflow-control');
 
-export async function workflowRunCommand(
-  ...args: Parameters<RunOwnedModule['workflowRunCommand']>
-): ReturnType<RunOwnedModule['workflowRunCommand']> {
-  return (await import('./workflow-run-owned')).workflowRunCommand(...args);
+export async function workflowDryRunCommand(
+  ...args: Parameters<RunOwnedModule['workflowDryRunCommand']>
+): ReturnType<RunOwnedModule['workflowDryRunCommand']> {
+  return (await import('./workflow-run-owned')).workflowDryRunCommand(...args);
 }
-export async function workflowCleanupCommand(
-  ...args: Parameters<CleanupModule['workflowCleanupCommand']>
-): ReturnType<CleanupModule['workflowCleanupCommand']> {
-  return (await import('./workflow-cleanup')).workflowCleanupCommand(...args);
-}
-export async function workflowOrphanCleanupCommand(
-  ...args: Parameters<CleanupModule['workflowOrphanCleanupCommand']>
-): ReturnType<CleanupModule['workflowOrphanCleanupCommand']> {
-  return (await import('./workflow-cleanup')).workflowOrphanCleanupCommand(...args);
-}
-export async function workflowRetentionCommand(
-  ...args: Parameters<CleanupModule['workflowRetentionCommand']>
-): ReturnType<CleanupModule['workflowRetentionCommand']> {
-  return (await import('./workflow-cleanup')).workflowRetentionCommand(...args);
+export async function workflowTryCommand(
+  ...args: Parameters<OperatorOperationsModule['workflowTryCommand']>
+): ReturnType<OperatorOperationsModule['workflowTryCommand']> {
+  return (await import('./operator-operations')).workflowTryCommand(...args);
 }
 export async function workflowGetCommand(
   ...args: Parameters<GetModule['workflowGetCommand']>
@@ -100,62 +88,15 @@ export async function workflowResultCommand(
 ): ReturnType<ResultModule['workflowResultCommand']> {
   return (await import('./workflow-result')).workflowResultCommand(...args);
 }
-export async function operatorOperationCommand(
-  ...args: Parameters<OperatorOperationsModule['operatorOperationCommand']>
-): ReturnType<OperatorOperationsModule['operatorOperationCommand']> {
-  return (await import('./operator-operations')).operatorOperationCommand(...args);
+export async function cliOperatorOperation(
+  ...args: Parameters<OperatorOperationsModule['cliOperatorOperation']>
+): ReturnType<OperatorOperationsModule['cliOperatorOperation']> {
+  return (await import('./operator-operations')).cliOperatorOperation(...args);
 }
-export async function continueResumedRun(
-  ...args: Parameters<ControlModule['continueResumedRun']>
-): ReturnType<ControlModule['continueResumedRun']> {
-  return (await import('./workflow-control')).continueResumedRun(...args);
-}
-
-/**
- * Reset persisted per-node provider sessions for a workflow.
- */
-export async function workflowResetSessionsCommand(
-  host: WorkflowHost,
-  workflowName: string,
-  options: { scope?: string; node?: string; yes?: boolean; json?: boolean }
-): Promise<void> {
-  const { resetWorkflowNodeSessions } = host.operations;
-
-  if (!options.scope && !options.yes) {
-    throw new Error(
-      `Refusing to delete every persisted session for workflow '${workflowName}' across all scopes without confirmation.\n` +
-        'Pass --scope <key> to narrow, or --yes to confirm cross-scope reset.'
-    );
-  }
-  try {
-    const { deleted } = await resetWorkflowNodeSessions({
-      workflow_name: workflowName,
-      scope_key: options.scope,
-      node_id: options.node,
-    });
-    if (options.json) {
-      await writeStdout(
-        `${JSON.stringify({
-          workflow: workflowName,
-          deleted,
-          scope: options.scope ?? null,
-          node: options.node ?? null,
-        })}\n`
-      );
-    } else if (deleted === 0) {
-      console.log(`No persisted sessions matched for workflow '${workflowName}'.`);
-    } else {
-      const scope = options.scope ? ` in scope '${options.scope}'` : ' across all scopes';
-      const node = options.node ? ` for node '${options.node}'` : '';
-      console.log(
-        `Deleted ${deleted} persisted session(s) for workflow '${workflowName}'${node}${scope}.`
-      );
-    }
-  } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workflowName, ...options }, 'cli.workflow_reset_sessions_failed');
-    throw new Error(`Failed to reset workflow sessions: ${err.message}`);
-  }
+export async function cliContinueResumedRun(
+  ...args: Parameters<ControlModule['cliContinueResumedRun']>
+): ReturnType<ControlModule['cliContinueResumedRun']> {
+  return (await import('./workflow-control')).cliContinueResumedRun(...args);
 }
 
 export { isWorkflowEventType } from '@archon/workflows/store';
@@ -165,16 +106,16 @@ export { isWorkflowEventType } from '@archon/workflows/store';
  * Required event writes propagate storage failures; ordinary observability remains best-effort.
  */
 export async function workflowEventEmitCommand(
-  host: WorkflowHost,
+  host: CliCommandHost,
   runId: string,
   eventType: WorkflowEventType,
   data?: Record<string, unknown>,
   cwd?: string
 ): Promise<void> {
   const resolvedId = await resolveRunIdArg(host, runId, cwd, 'require-match');
-  const store = host.deps.store;
+  const { writers } = host;
   if (eventType === 'workflow.checkout_shared') {
-    await store.persistWorkflowEvent({
+    await writers.persistWorkflowEvent({
       workflow_run_id: resolvedId,
       event_type: eventType,
       data: checkoutSharedEventDataSchema.parse(data),
@@ -183,7 +124,7 @@ export async function workflowEventEmitCommand(
     return;
   }
   if (isDurableWorkflowEventType(eventType)) {
-    await store.persistWorkflowEvent({
+    await writers.persistWorkflowEvent({
       workflow_run_id: resolvedId,
       event_type: eventType,
       data,
@@ -191,7 +132,7 @@ export async function workflowEventEmitCommand(
     console.log(`Event persisted: ${eventType} for run ${resolvedId}`);
     return;
   }
-  await store.createWorkflowEvent({
+  await writers.createWorkflowEvent({
     workflow_run_id: resolvedId,
     event_type: eventType,
     data,

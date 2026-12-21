@@ -13,8 +13,8 @@ import { itemLinkKindSchema } from './item-link';
 import { queuedItemRoleSchema } from './item-role';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
 import { startOverridesField } from './start-overrides';
-import { handoffRefusalSchema } from './run-metadata';
-import { sourceRefusalRouteSchema } from './binding-refusal';
+import { bindingSourceSchema, handoffRefusalSchema } from './run-metadata';
+import { sourceRefusalRouteSchema } from './refusal-route';
 import { attentionOptionSchema } from './wait-node';
 import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
@@ -98,12 +98,16 @@ export const ASKS_SETTLED_SOURCE_ACTOR = 'archon-asks-settled';
 /**
  * `sourceInstanceId` and `sourceActor.source` of a receipt `archon workflow restart` wrote:
  * `id` is the run it starts again. Its one binding is `RESTART_BINDING_ID`, and what the
- * start takes from that run's record rides in `startOverrides.restart`.
+ * start takes from that run's record rides in `startOverrides`.
  */
 export const RESTART_SOURCE_ACTOR = 'archon-restart';
 
 /** The binding id of the one start a restart's receipt records. */
 export const RESTART_BINDING_ID = 'restart';
+
+/** As the restart pair, for `runStart`: its actor's `id` is the receipt's own id. */
+export const OPERATOR_START_SOURCE_ACTOR = 'archon-operator-start';
+export const OPERATOR_START_BINDING_ID = 'operator-start';
 
 /**
  * The `on` form whose start a receipt's source actor names, or none for another cause. A
@@ -119,7 +123,7 @@ export function formOfSource(
 
 /**
  * What caused a start, read from its receipt's source actor: a run that ended, the asks a
- * run left settling, a node that fired, an operator's restart, or another source (a
+ * run left settling, a node that fired, an operator's restart or start, or another source (a
  * schedule, a webhook, an operator's fire).
  */
 export const startCauseSchema = z.discriminatedUnion('kind', [
@@ -130,6 +134,7 @@ export const startCauseSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run_fired'), runId: z.string(), node: z.string().nullable() }),
   /** `archon workflow restart` started run `runId` again from its record. */
   z.object({ kind: z.literal('restart'), runId: z.string() }),
+  z.object({ kind: z.literal('operator_start') }), // an operator's `runStart`
   z.object({ kind: z.literal('receipt'), receiptId: z.string(), sourceInstanceId: z.string() }),
 ]);
 export type StartCause = z.infer<typeof startCauseSchema>;
@@ -160,6 +165,7 @@ export function startCause(receipt: {
   if (actor?.source === RUN_SOURCE_ACTOR)
     return { kind: 'run_fired', runId: actor.id, node: actor.display ?? null };
   if (actor?.source === RESTART_SOURCE_ACTOR) return { kind: 'restart', runId: actor.id };
+  if (actor?.source === OPERATOR_START_SOURCE_ACTOR) return { kind: 'operator_start' };
   return { kind: 'receipt', receiptId: receipt.id, sourceInstanceId: receipt.sourceInstanceId };
 }
 
@@ -280,6 +286,11 @@ export const sourceReceiptInputSchema = z
     priority: z.literal(true).optional(),
     /** The refused receipt this one retries (`archon trigger retry`). */
     retries: z.string().uuid().optional(),
+    /**
+     * The file `archon trigger fire --binding` fired, and its fix. A fire's receipt has one
+     * binding, so a refusal of it names this file whichever process drains it.
+     */
+    firedSource: bindingSourceSchema.optional(),
   })
   .strict();
 export type SourceReceiptInput = z.infer<typeof sourceReceiptInputSchema>;
@@ -430,10 +441,10 @@ export const resourceStartBindingIntentSchema = z
      */
     checkoutFrom: checkoutHandoffSchema.optional(),
     /**
-     * The pull request a source plugin's `checkout: pr-head` binding starts on, from its
-     * event. Preparation reads the head through the forge's `pr.head` and records it as the
-     * run's `pr_head`; a forge that cannot answer refuses the start. Operator configs omit
-     * this field, and the SQL store keeps it out of the `intent` column (`checkout_pr`).
+     * The pull request a `checkout: pr-head` binding's event, or a `runStart`'s `pullRequest`,
+     * names. Preparation reads the head through the forge's `pr.head` and records it as the
+     * run's `pr_head`; a forge that cannot answer refuses the start. Binding files omit this
+     * field, and the SQL store keeps it out of the `intent` column (`checkout_pr`).
      */
     checkoutPr: checkoutPrSchema.optional(),
     /**

@@ -226,11 +226,9 @@ async function cancelPendingRun(
     }
   }
 
-  // A start that waits for its turn records that on its row (admission's waits, and a thread's
-  // start queued behind another start's checkout setup) and reads its own status when its turn
-  // comes: the pending-only write withdraws it, and the claim it would make next finds it
-  // cancelled. Only a start still preparing needs the lock. A queued thread start keeps its
-  // record while it then prepares; cancel withdraws it there too, and the claim stops it.
+  // A start that waits for its turn records that on its row (admission's waits) and reads its
+  // own status when its turn comes: the pending-only write withdraws it, and the claim it would
+  // make next finds it cancelled. Only a start still preparing needs the lock.
   const owner =
     readStartWait(run) === undefined
       ? await takePendingOwner(run.id, () => refuseStarting(run.id))

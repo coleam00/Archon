@@ -25,7 +25,7 @@ const { NeedsYouPage } = await import('./NeedsYouPage');
 
 function ask(ref: string, key: string): ItemAsk {
   return {
-    kind: 'attention',
+    kind: 'ask',
     ref,
     project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
     item: { id: `id-${key}`, projectKey: 'acme/web', key },
@@ -434,7 +434,7 @@ test('the tab and its badge show what the server lists for the project, a key-on
     pausedAt: null,
     start: { requestId: 'request-1', resource: 'build', hostId: 'host-1', behind: 1 },
   };
-  const withdraw = 'withdraw it: archon trigger withdraw request-1';
+  const withdraw = 'withdraw it: archon trigger withdraw --request request-1';
   const originalFetch = globalThis.fetch;
   const asked: string[] = [];
   globalThis.fetch = Object.assign(
@@ -517,7 +517,9 @@ function serveStalledRun(run: object): { bodies: string[]; restore: () => void }
       const url = input instanceof Request ? input.url : String(input);
       if (url.endsWith('/end-turn')) {
         bodies.push(String(init?.body));
-        return Response.json({ success: true, message: 'Recorded for inspect, security.' });
+        return Response.json({
+          runs: [{ runId: 'run-9', workflowName: 'review', nodes: ['inspect', 'security'] }],
+        });
       }
       return Response.json({
         run: {
@@ -568,6 +570,7 @@ test("each stalled stream is a card with its open calls, and its action ends all
     await pressIn(inspect, 'Record end-turn request');
     expect(bodies.map(body => JSON.parse(body))).toEqual([
       {
+        run: 'run-9',
         stalls: STALLED_CALLS.map(({ streamId, toolCallId, raisedAt }) => ({
           streamId,
           toolCallId,
@@ -620,8 +623,9 @@ const listedStop = {
       pausedAt: null,
       stoppedIn: { runId: 'run-1', workflow: 'stage-build', outcome: null },
       summary: null,
-      checkout: null,
       failed: { error: 'provider stream ended before settled' },
+      // The server marks a stop whose text offers the restart.
+      restartable: true,
     },
   ],
   answerRefusals: {},

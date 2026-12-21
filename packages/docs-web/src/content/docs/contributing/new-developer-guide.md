@@ -91,8 +91,8 @@ Run workflows directly from your terminal without needing the server:
 │   - archon-investigate           Prove a root cause             │
 │   - archon-review                Parallel PR review             │
 │                                                                 │
-│ $ bun run cli workflow run archon-investigate "What does the    │
-│   orchestrator do?"                                             │
+│ $ bun run cli workflow run --workflow archon-investigate        │
+│   --project archon --message "What does the orchestrator do?"   │
 │                                                                 │
 │ 🔧 READ                                                         │
 │ Reading:                                                        │
@@ -144,7 +144,6 @@ Deterministic commands that don't involve AI:
 │ SLASH COMMANDS                                                  │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
-│ /register-project <name> <path>         Register a project      │
 │ /setproject <name>                      Bind this conversation  │
 │ /status                                 Show current state      │
 │ /reset                                  Clear AI session        │
@@ -501,7 +500,8 @@ Each conversation gets its own isolated copy of the repo:
 │                                                                         │
 │   WHAT YOU WANT                     WHAT TO SAY (Platform/CLI)          │
 │                                                                         │
-│   Run workflow locally              bun run cli workflow run <name>     │
+│   Run workflow locally              bun run cli workflow run --workflow │
+│                                     <name> --project <project>          │
 │   List CLI workflows                bun run cli workflow list           │
 │   Fix a GitHub issue                "@archon fix this issue"            │
 │   Review a PR                       "@archon review this PR"            │

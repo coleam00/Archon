@@ -16,14 +16,12 @@ import {
   mockGetWorkflowRun,
   EMPTY_COUNTS,
   mockListWorkflowRuns,
-  mockDeleteWorkflowNodeSessions,
   makePausedRun,
   makeDashboardRun,
   mockFindChildRuns,
   ResumeRefusedError,
   getWorkflowStatus,
   resumeWorkflow,
-  resetWorkflowNodeSessions,
 } from './test-harness';
 
 describe('getWorkflowStatus', () => {
@@ -438,33 +436,4 @@ describe('resumeWorkflow on a running run', () => {
       expect((await refusal(run.id)).refusal.kind).toBe('owner_unreachable');
     }
   );
-});
-
-describe('resetWorkflowNodeSessions', () => {
-  beforeEach(() => {
-    mockDeleteWorkflowNodeSessions.mockClear();
-    mockDeleteWorkflowNodeSessions.mockImplementation(() => Promise.resolve({ deleted: 0 }));
-  });
-
-  test('forwards scope and node filters', async () => {
-    mockDeleteWorkflowNodeSessions.mockResolvedValueOnce({ deleted: 1 });
-    const result = await resetWorkflowNodeSessions({
-      workflow_name: 'feature-dev',
-      scope_key: 'conv-1',
-      node_id: 'planner',
-    });
-    expect(result).toEqual({ deleted: 1 });
-    expect(mockDeleteWorkflowNodeSessions).toHaveBeenCalledWith({
-      workflow_name: 'feature-dev',
-      scope_key: 'conv-1',
-      node_id: 'planner',
-    });
-  });
-
-  test('wraps DB errors with a descriptive message', async () => {
-    mockDeleteWorkflowNodeSessions.mockRejectedValueOnce(new Error('connection refused'));
-    await expect(resetWorkflowNodeSessions({ workflow_name: 'feature-dev' })).rejects.toThrow(
-      'Failed to reset workflow node sessions: connection refused'
-    );
-  });
 });

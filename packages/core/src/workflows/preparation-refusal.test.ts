@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { storedBindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
+import { IsolationFailure } from '@archon/isolation';
+import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
+import { refusalFixLines } from '@archon/workflows/attention-text';
+import { PrHeadUnavailableError } from '@archon/workflows/pr-head-start';
+import { descriptor as processFixture } from '../providers/fixtures/process-provider-data';
+import { processProviderRegistration } from '../providers/process-registration';
 import { BindingStartsNothingError } from './binding-workflow';
-import { PROBLEM_MAX_LENGTH, preparationRefusal } from './preparation-refusal';
+import { preparationRefusal } from './preparation-refusal';
 
 const problemOf = (error: unknown): string | undefined => {
   const refusal = preparationRefusal(error, 'launch_preparation');
@@ -15,25 +20,41 @@ describe('preparationRefusal', () => {
     );
   });
 
-  test('a problem within the bound is stored as given', () => {
-    const text = `${'a'.repeat(PROBLEM_MAX_LENGTH - 1)}.`;
-    expect(problemOf(new Error(text))).toBe(text);
+  test("a pull-request head the forge cannot read refuses the checkout with the forge's cause", () => {
+    const error = new PrHeadUnavailableError(
+      { repo: { host: 'github.com', path: 'o/r' }, number: 3 },
+      { reason: 'not_found', message: 'GitHub API request failed with HTTP 404' }
+    );
+    expect(preparationRefusal(error, 'launch_preparation')).toEqual({
+      refusal: 'checkout_refused',
+      problem:
+        'Pull request #3 of github.com/o/r: its head cannot be read: GitHub API request failed with HTTP 404 (not_found).',
+    });
   });
+});
 
-  test('a longer problem is cut to the bound, says so, and still reads as a refusal', () => {
-    const problem = problemOf(new Error('e'.repeat(5000))) ?? '';
-    expect(problem.startsWith('e'.repeat(PROBLEM_MAX_LENGTH))).toBe(true);
-    expect(problem.slice(PROBLEM_MAX_LENGTH)).toBe(' … (cut to the first 2000 of 5000 characters)');
-    expect(
-      storedBindingRefusalSchema.parse({ reason: 'launch_preparation_failed', problem }).problem
-    ).toBe(problem);
+test('a container this host cannot run is refused as container_unavailable, naming why', () => {
+  const error = new IsolationFailure(
+    'runner_image_missing',
+    "No such image: 'archon-runner:latest'. Build the runner image first."
+  );
+  expect(preparationRefusal(error, 'launch_preparation')).toEqual({
+    refusal: 'container_unavailable',
+    problem: "No such image: 'archon-runner:latest'. Build the runner image first.",
   });
+});
 
-  test('a secret the cut would split is masked before the cut', () => {
-    const remote = 'https://someone:ghp_straddlingsecret@example.com/repo.git';
-    const text = `${'x'.repeat(PROBLEM_MAX_LENGTH - 30)}${remote}${'y'.repeat(100)}`;
-    const problem = problemOf(new Error(text)) ?? '';
-    expect(problem).toContain('cut to the first 2000');
-    expect(problem).not.toContain('ghp_');
+test('a start with no provider installed is refused as an install; one with providers as a default', () => {
+  const none: ProviderRegistry = { get: () => undefined, list: () => [] };
+  expect(preparationRefusal(new NoDefaultProviderError(none), 'launch_preparation')).toEqual({
+    refusal: 'no_provider_installed',
   });
+  const installed = processProviderRegistration(processFixture, [process.execPath, 'fixture.ts']);
+  const one: ProviderRegistry = { get: () => undefined, list: () => [installed] };
+  expect(preparationRefusal(new NoDefaultProviderError(one), 'launch_preparation')).toEqual({
+    refusal: 'no_default_provider',
+  });
+  expect(refusalFixLines({ reason: 'no_provider_installed' })).toEqual([
+    'install one: archon provider add <claude|codex|pi>',
+  ]);
 });

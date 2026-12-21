@@ -4,7 +4,7 @@ import {
   type AbandonConversationRunsResult,
   type WorkflowOperations,
 } from '../../operations/workflow-operations';
-import type { CommandResult, Conversation } from '../../types';
+import type { CommandReply, Conversation } from '../../types';
 import * as db from '../../db/conversations';
 import * as sessionDb from '../../db/sessions';
 import { safeDeactivateSession } from '../../state/session-transitions';
@@ -26,7 +26,7 @@ export async function handleResetCommand(
   conversation: Conversation,
   actor: RunActor,
   operations: WorkflowOperations
-): Promise<CommandResult> {
+): Promise<CommandReply> {
   let abandonedRuns: AbandonConversationRunsResult;
   try {
     abandonedRuns = await operations.abandonResumableRunsForConversation(conversation.id, actor);
@@ -81,7 +81,7 @@ function resetResult(
   }: AbandonConversationRunsResult,
   session: { hadActiveSession: boolean; error: string | null },
   binding: { cleared: boolean; error: string | null }
-): CommandResult {
+): CommandReply {
   const parts = [
     session.error !== null
       ? `Could not clear the AI session: ${session.error}`

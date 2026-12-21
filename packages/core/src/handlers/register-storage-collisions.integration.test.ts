@@ -144,7 +144,7 @@ describe('project storage collisions', () => {
         entry === 'url'
           ? cloneRepository(store, 'https://github.com/acme/api.git')
           : registerInStore(store, path)
-      ).rejects.toThrow('/update-project');
+      ).rejects.toThrow('projectMove');
       expect((await store.listCodebases()).map(row => row.id)).toEqual([saved.codebaseId]);
     }
   );
@@ -161,7 +161,7 @@ describe('project storage collisions', () => {
       default_cwd: path,
       repository_url: savedUrl,
     });
-    await expect(registerInStore(store, path)).rejects.toThrow('/update-project');
+    await expect(registerInStore(store, path)).rejects.toThrow('projectMove');
     expect(await store.listCodebases()).toMatchObject([
       { id: saved.id, default_cwd: path, repository_url: savedUrl },
     ]);
@@ -195,7 +195,7 @@ describe('project storage collisions', () => {
       expect(await reuse()).toMatchObject({ codebaseId: saved.id, alreadyExisted: true });
       execFileSync('git', ['config', '--global', rewriteKey, savedUrl]);
       execFileSync('git', ['-C', path, 'remote', 'set-url', 'origin', foreignUrl]);
-      await expect(reuse()).rejects.toThrow('/update-project');
+      await expect(reuse()).rejects.toThrow('projectMove');
       expect(await store.listCodebases()).toMatchObject([
         { id: saved.id, default_cwd: path, repository_url: savedUrl },
       ]);
@@ -265,7 +265,7 @@ describe('project storage collisions', () => {
           'origin',
           'https://foreign.invalid/other/repo.git',
         ]);
-        await expect(reuse()).rejects.toThrow('/update-project');
+        await expect(reuse()).rejects.toThrow('projectMove');
         expect(await store.listCodebases()).toMatchObject([
           { id: saved.codebaseId, default_cwd: path, repository_url: requestedUrl },
         ]);
@@ -1346,7 +1346,9 @@ describe('project storage collisions', () => {
     const third = await registerFolder(join(root, 'c'), 'my-app');
     expect(third.name).toBe('my-app-3');
     expect(await storageRoot(third.codebaseId)).not.toBe(await storageRoot(first.codebaseId));
-    expect((await registerFolder(join(root, 'c'), 'other')).codebaseId).toBe(third.codebaseId);
+    expect((await registerFolder(join(root, 'c'))).codebaseId).toBe(third.codebaseId);
+    // The name it asked for is not the name it holds, so `--project my-app` would miss it.
+    await expect(registerFolder(join(root, 'c'), 'my-app')).rejects.toThrow('"my-app-3"');
     expect((await getCodebase(first.codebaseId))?.name).toBe('My App');
   });
 

@@ -28,7 +28,7 @@ import {
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
-  resolveItemProject,
+  resolveTargetProject,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
@@ -92,8 +92,8 @@ export const rulingWithdrawRefusals = refusalSet({
  * binding input (`{item: answers}`) runs on them, unless its trigger file changes first,
  * which rebuilds it from the item as it then stands. A stage that reads the item live
  * (`item()` in `archon:script`) sees the change. A queued start is stopped with
- * `archon trigger withdraw <requestId>`. Nothing withdraws an unprepared one: a hold on the
- * item (`archon hold set --project --item`) keeps it from starting.
+ * `archon trigger withdraw --request <requestId>`. Nothing withdraws an unprepared one: a hold
+ * on the item (`archon hold set --project --item`) keeps it from starting.
  */
 export const unreachedStartSchema = z.discriminatedUnion('phase', [
   z.object({
@@ -180,7 +180,7 @@ const rulingRecord = operation(operatorDeclarations.rulingRecord, {
   refusals: { set: rulingRecordRefusals, codes: ['unknown_project', 'project_ambiguous'] },
   run: async (deps, input, actor, via) => {
     const { store } = deps.rulings;
-    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return rulingRecordRefusals.refuse(project.refusal);
     const written = await store.recordItemRuling({
       projectKey: project.project.key,

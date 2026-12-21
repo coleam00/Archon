@@ -73,17 +73,31 @@ function inspectionFailure(
   );
 }
 
-/** The plugin name an `archon-forge-<name>` executable installs, or undefined to skip it. */
+/**
+ * What a directory entry is to discovery: the plugin an `archon-forge-<name>` executable
+ * installs, an `archon-forge-` entry skipped and why, or any other file, which is not one.
+ */
+export type ScannedEntry =
+  | { kind: 'plugin'; name: string }
+  | { kind: 'skipped'; reason: string }
+  | { kind: 'other' };
+
 export function executableName(
   entry: string,
   platform: NodeJS.Platform = process.platform
-): string | undefined {
-  const match = /^archon-forge-(.+?)(\.exe)?$/i.exec(entry);
-  if (!match) return undefined;
-  if (platform === 'win32' && !match[2]) return undefined;
+): ScannedEntry {
+  const match = /^archon-forge-(.*?)(\.exe)?$/i.exec(entry);
+  if (!match) return { kind: 'other' };
+  if (platform === 'win32' && !match[2])
+    return { kind: 'skipped', reason: 'a plugin on Windows is an executable ending in .exe' };
   // Lower ASCII only: toLowerCase maps some non-ASCII letters (the Kelvin sign) to ASCII.
   const name = match[1].replace(/[A-Z]/g, letter => letter.toLowerCase());
-  return pluginNameSchema.safeParse(name).success ? name : undefined;
+  const parsed = pluginNameSchema.safeParse(name);
+  if (parsed.success) return { kind: 'plugin', name };
+  return {
+    kind: 'skipped',
+    reason: `'${match[1]}' is not a plugin name: ${parsed.error.issues.map(issue => issue.message).join('; ')}`,
+  };
 }
 
 async function scanDirectory(directory: string, source: string): Promise<CandidateInspection[]> {
@@ -121,13 +135,11 @@ async function scannedCandidate(
   source: string,
   entry: string
 ): Promise<CandidateInspection | undefined> {
-  const name = executableName(entry);
-  if (!name) {
-    if (/^archon-forge-/i.test(entry)) {
-      process.stderr.write(`Skipping forge plugin ${entry}: unsupported executable format\n`);
-    }
-    return undefined;
-  }
+  const scanned = executableName(entry);
+  if (scanned.kind === 'skipped')
+    process.stderr.write(`Skipping forge plugin ${entry}: ${scanned.reason}\n`);
+  if (scanned.kind !== 'plugin') return undefined;
+  const { name } = scanned;
   const command = resolve(directory, entry);
   const candidate: PluginCandidate = {
     source: `${source}:${name}`,

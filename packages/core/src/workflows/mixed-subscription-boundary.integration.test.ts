@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /**
- * One connected ChatGPT subscription serves a Codex node and a Pi node in the same run.
+ * One stored ChatGPT subscription serves a Codex node and a Pi node in the same run.
  * Codex receives it as the env its CLI reads; Pi receives it as request data. Neither
  * channel reaches anything else: not the real Pi process or its Bash tool, not a script
  * tool the Pi node declares, not a shell node, not Pi's transcript and not the run's
@@ -42,11 +42,28 @@ const chatGptAccess = (suffix: string): string =>
   `h.${btoa(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'acct-1' } }))}.${suffix}`;
 // The run is delivered an expired grant, so Pi's first request asks the host for the
 // current one, across the plugin wire, and authenticates with that.
-const ACCESS = chatGptAccess('mixed-access-4c7e');
-const REFRESH = 'mixed-refresh-91ab';
-const CURRENT_ACCESS = chatGptAccess('mixed-current-access-2d50');
-const CURRENT_REFRESH = 'mixed-current-refresh-7f13';
+// Every token carries GRANT_FRAGMENT, which nothing else in the env holds (the scratch root
+// is `archon-mixed-subscription-*`), so a probe can count values holding a grant.
+const GRANT_FRAGMENT = 'grant-sentinel-';
+const ACCESS = chatGptAccess(`${GRANT_FRAGMENT}access-4c7e`);
+const REFRESH = `${GRANT_FRAGMENT}refresh-91ab`;
+const CURRENT_ACCESS = chatGptAccess(`${GRANT_FRAGMENT}current-access-2d50`);
+const CURRENT_REFRESH = `${GRANT_FRAGMENT}current-refresh-7f13`;
 const SECRETS = [ACCESS, REFRESH, CURRENT_ACCESS, CURRENT_REFRESH];
+const CODEX_KEY = CODEX_CREDENTIAL_ENV.chatgptAccessToken;
+/**
+ * What Pi's Bash tool and the shell node run: whether the run env reached them, whether
+ * Codex's credential key is set, and how many env values hold a grant. It prints flags and
+ * counts, never the environment, so a failure shows no host variable. `${WORKFLOW_ID...}`
+ * is braced so the engine leaves it to the shell rather than substituting `$WORKFLOW_ID`.
+ */
+const PROBE = [
+  `printf 'WORKFLOW_ID=%s\\n' "\${WORKFLOW_ID:+set}"`,
+  `printf 'codex-key=%s\\n' "$([ -n "\${${CODEX_KEY}+x}" ] && echo set || echo unset)"`,
+  `printf 'grant-values=%s\\n' "$(env | grep -c '${GRANT_FRAGMENT}')"`,
+].join('; ');
+/** What PROBE prints when the run env arrived and holds nothing of the subscription. */
+const CONTAINED = ['WORKFLOW_ID=set', 'codex-key=unset', 'grant-values=0'];
 const grant = { access: ACCESS, refresh: REFRESH, expires: 1, accountId: 'acct-1' };
 const currentGrant = {
   access: CURRENT_ACCESS,
@@ -88,7 +105,7 @@ function toolCall(name: string, args: object): Response {
   );
 }
 
-// Pi's turn: its Bash tool prints the environment, then the declared script tool runs,
+// Pi's turn: its Bash tool runs PROBE, then the declared script tool runs,
 // then the final text. Each tool's output travels back upstream in the next request.
 const server = Bun.serve({
   port: 0,
@@ -97,7 +114,7 @@ const server = Bun.serve({
       authorization: request.headers.get('authorization'),
       body: await request.text(),
     });
-    if (requests.length === 1) return toolCall('bash', { command: 'env' });
+    if (requests.length === 1) return toolCall('bash', { command: PROBE });
     if (requests.length === 2) return toolCall('lookup', {});
     return sse({ role: 'assistant', content: 'done' }, 'stop');
   },
@@ -139,10 +156,14 @@ test.skipIf(process.platform === 'win32')(
     );
     await mkdir(join(repo, '.archon', 'workflows'), { recursive: true });
     await mkdir(join(repo, '.archon', 'scripts'), { recursive: true });
-    // The script tool answers with its whole environment.
+    // The script tool answers with PROBE's facts about its own environment.
     await writeFile(
       join(repo, '.archon', 'scripts', 'lookup.ts'),
-      'await Bun.stdin.text(); console.log(JSON.stringify({ env: `lookup-ran ${JSON.stringify(process.env)}` }));\n'
+      `await Bun.stdin.text();
+const grants = Object.values(process.env).filter(value => value?.includes(${JSON.stringify(GRANT_FRAGMENT)})).length;
+const codexKey = ${JSON.stringify(CODEX_KEY)} in process.env ? 'set' : 'unset';
+console.log(JSON.stringify({ env: \`lookup-ran codex-key=\${codexKey} grant-values=\${grants}\` }));
+`
     );
     await writeFile(
       join(repo, '.archon', 'workflows', 'mixed.yaml'),
@@ -156,7 +177,7 @@ nodes:
     provider: pi
     model: openai-codex/m1
     depends_on: [codex]
-    prompt: print the environment, then call lookup
+    prompt: probe the environment, then call lookup
     tools:
       lookup:
         description: Report the tool's environment
@@ -165,7 +186,7 @@ nodes:
         output_schema: { type: object, properties: { env: { type: string } }, required: [env] }
   - id: shell
     depends_on: [pi]
-    bash: env
+    bash: ${JSON.stringify(PROBE)}
 `
     );
 
@@ -177,6 +198,7 @@ nodes:
     );
     const codexRequests: SendQueryOptions[] = [];
     const hostReads: string[] = [];
+    const deliveredSelections: (readonly { vendor: string; name: string }[])[] = [];
     const codex: IAgentProvider = {
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
       listModels: async () => ({ state: 'unsupported' as const }),
@@ -201,24 +223,31 @@ nodes:
         defaults: { loadDefaultCommands: false, loadDefaultWorkflows: false },
       }),
       getAgentProvider: id => (id === 'pi' ? pi : codex),
-      // The user's stored subscription, without the vault: delivery itself is real.
-      getUserProviderCredential: async (_userId, vendor) =>
+      // The project's chosen subscription, without the store: delivery itself is real.
+      selectRunCredential: async (_codebaseId, vendor) =>
         vendor === 'openai'
-          ? { kind: 'oauth', getStatus: async () => ({ state: 'usable', source: 'archon' }) }
-          : undefined,
-      getUserProviderCredentials: async (_userId, destinations) =>
-        deliverUserCredentials(
+          ? {
+              state: 'stored',
+              name: 'work',
+              scope: 'install',
+              kind: 'oauth',
+              getStatus: async () => ({ state: 'usable', source: 'archon' }),
+            }
+          : { state: 'native' },
+      deliverRunCredentials: async (selected, destinations) => {
+        deliveredSelections.push(selected);
+        return deliverUserCredentials(
           [{ provider: 'openai', cred: { kind: 'oauth', oauthApiKey: ACCESS, rawCreds: grant } }],
           destinations,
-          // The key store's answer once it refreshed the expired grant.
+          // The store's answer once it refreshed the expired grant.
           async vendor => {
             hostReads.push(vendor);
             return { kind: 'oauth', oauthApiKey: CURRENT_ACCESS, rawCreds: currentGrant };
           }
-        ),
+        );
+      },
     };
     const discovered = await discoverWorkflows(repo, {
-      providers: deps.providers,
       loadDefaults: false,
     });
     const workflow = discovered.workflows.find(w => w.workflow.name === 'mixed')?.workflow;
@@ -235,6 +264,8 @@ nodes:
     });
 
     expect(result.success).toBe(true);
+    // The run delivered exactly the credential its selection named, once.
+    expect(deliveredSelections).toEqual([[{ vendor: 'openai', name: 'work' }]]);
     // Codex got the subscription as the env its CLI reads.
     expect(codexRequests).toHaveLength(1);
     expect(codexRequests[0]?.env?.[CODEX_CREDENTIAL_ENV.chatgptAccessToken]).toBe(ACCESS);
@@ -247,9 +278,8 @@ nodes:
     );
     // Request 2 carries Bash's output, request 3 the script tool's: both ran, and neither
     // environment held anything of the subscription.
-    expect(requests[1]?.body).toContain('WORKFLOW_ID=');
-    expect(requests[2]?.body).toContain('lookup-ran');
-    expect(requests[2]?.body).not.toContain(CODEX_CREDENTIAL_ENV.chatgptAccessToken);
+    for (const fact of CONTAINED) expect(requests[1]?.body).toContain(fact);
+    expect(requests[2]?.body).toContain('lookup-ran codex-key=unset grant-values=0');
     const events = await db.query<{ step_name: string | null; event_type: string; data: string }>(
       'SELECT step_name, event_type, data FROM remote_agent_workflow_events WHERE workflow_run_id = $1',
       [result.workflowRunId]
@@ -258,14 +288,13 @@ nodes:
     const shell = events.rows.find(
       row => row.step_name === 'shell' && row.event_type === 'node_completed'
     )?.data;
-    expect(shell).toContain('WORKFLOW_ID=');
-    expect(shell).not.toContain(CODEX_CREDENTIAL_ENV.chatgptAccessToken);
+    for (const fact of CONTAINED) expect(shell).toContain(fact);
     const transcripts = (await readdir(join(agentDir, 'sessions'), { recursive: true }))
       .map(String)
       .filter(path => path.endsWith('.jsonl'));
     expect(transcripts).toHaveLength(1);
     const transcript = await readFile(join(agentDir, 'sessions', transcripts[0] ?? ''), 'utf8');
-    expect(transcript).toContain('WORKFLOW_ID=');
+    for (const fact of CONTAINED) expect(transcript).toContain(fact);
     for (const secret of SECRETS) {
       for (const request of requests.slice(1)) expect(request.body).not.toContain(secret);
       expect(transcript).not.toContain(secret);

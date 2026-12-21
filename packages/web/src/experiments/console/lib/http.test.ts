@@ -128,11 +128,11 @@ describe('request serialization', () => {
 
   test('encodes complete path values once and omits undefined query values', () => {
     expect(
-      buildApiUrl('/api/workflows/{name}/node-sessions', 'delete', {
-        params: { name: 'pack/name %?' },
-        query: { scope: '', node: undefined },
+      buildApiUrl('/api/packs/{pack}/graph', 'get', {
+        params: { pack: 'pack/name %?' },
+        query: { codebaseId: '', workflowSource: undefined },
       })
-    ).toBe('/api/workflows/pack%2Fname%20%25%3F/node-sessions?scope=');
+    ).toBe('/api/packs/pack%2Fname%20%25%3F/graph?codebaseId=');
     expect(
       buildApiUrl('/api/artifacts/{runId}/{filename}', 'get', {
         params: { runId: 'run/1', filename: 'nested/a b%.md' },

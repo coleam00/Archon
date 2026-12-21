@@ -64,35 +64,29 @@ nodes:
     ]);
     return { code, stdout, stderr };
   };
-  const workflow = await run(['workflow', 'run', 'ledger', '--folder']);
+  const added = await run(['project', 'add', '--path', project, '--folder', '--name', 'project']);
+  expect(added.code, added.stdout + added.stderr).toBe(0);
+  const workflow = await run(['workflow', 'run', '--workflow', 'ledger', '--project', 'project']);
   expect(workflow.code, workflow.stdout + workflow.stderr).toBe(0);
-  const db = new Database(join(home, 'archon.db'), { readonly: true });
-  let rows: { revision: number; writer_run_id: string; writer_node_path: string; value: string }[];
-  let runId: string;
-  try {
-    rows = db
-      .query<
-        { revision: number; writer_run_id: string; writer_node_path: string; value: string },
-        []
-      >(
-        'SELECT revision, writer_run_id, writer_node_path, value FROM remote_agent_state_revisions ORDER BY revision'
-      )
-      .all();
-    const recorded = db
-      .query<{ id: string; status: string }, []>(
-        'SELECT id, status FROM remote_agent_workflow_runs'
-      )
-      .get();
-    expect(recorded?.status).toBe('completed');
-    if (!recorded) throw new Error('Run was not recorded');
-    runId = recorded.id;
-  } finally {
-    db.close();
-  }
-  expect(rows.map(row => row.revision)).toEqual([1, 2]);
-  expect(rows.map(row => row.writer_node_path)).toEqual(['commit-script', 'commit-bash']);
-  expect(rows.every(row => row.writer_run_id === runId)).toBe(true);
-  expect(JSON.parse(rows[1].value)).toEqual({ seen: [runId], bash: true });
+  // Read through the CLI: its store handle waits on the lock the run's executor may still hold.
+  const runs = await run(['workflow', 'runs', '--json']);
+  expect(runs.code, runs.stderr).toBe(0);
+  const recorded: { id: string; status: string }[] = JSON.parse(runs.stdout).runs;
+  expect(recorded).toHaveLength(1);
+  expect(recorded[0].status).toBe('completed');
+  const runId = recorded[0].id;
+  const ledger = await run(['state', 'log', 'review/ledger']);
+  expect(ledger.code, ledger.stderr).toBe(0);
+  const revisions: unknown[] = JSON.parse(ledger.stdout).revisions;
+  expect(revisions).toHaveLength(2);
+  expect(revisions).toMatchObject([
+    {
+      revision: 2,
+      value: { seen: [runId], bash: true },
+      writer: { kind: 'run', runId, nodePath: 'commit-bash' },
+    },
+    { revision: 1, writer: { kind: 'run', runId, nodePath: 'commit-script' } },
+  ]);
   const gets = await run(['state', 'get', 'review/ledger']);
   expect(gets.code, gets.stderr).toBe(0);
   expect(JSON.parse(gets.stdout)).toMatchObject({ revision: 2, value: { seen: [runId] } });
@@ -169,15 +163,25 @@ nodes:
     ]);
     return { code, out: stdout + stderr };
   };
-  const workflow = await run(agentShellCli, ['workflow', 'run', 'notes', '--folder']);
+  const added = await run(cli, [
+    'project',
+    'add',
+    '--path',
+    project,
+    '--folder',
+    '--name',
+    'project',
+  ]);
+  expect(added.code, added.out).toBe(0);
+  // The run's executor is started with this process's argv, so it runs the stand-in too.
+  const workflow = await run(agentShellCli, [
+    ...['workflow', 'run', '--workflow', 'notes', '--project', 'project'],
+  ]);
   expect(workflow.code, workflow.out).toBe(0);
-  const db = new Database(join(home, 'archon.db'), { readonly: true });
-  let runId: string | undefined;
-  try {
-    runId = db.query<{ id: string }, []>('SELECT id FROM remote_agent_workflow_runs').get()?.id;
-  } finally {
-    db.close();
-  }
+  const runs = await run(cli, ['workflow', 'runs', '--json']);
+  expect(runs.code, runs.out).toBe(0);
+  const runId: unknown = JSON.parse(runs.out).runs[0]?.id;
+  expect(runId).toBeString();
   const log = await run(cli, ['state', 'log', 'agent/notes']);
   expect(log.code, log.out).toBe(0);
   expect(JSON.parse(log.out)).toMatchObject({

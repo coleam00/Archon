@@ -7,14 +7,13 @@ import {
   realArchonPaths,
 } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { InProcessWorkflowEngine } from './in-process-engine';
 import * as nodeEventWrite from './node-event-write';
 import { ParentStatusReadError } from './parent-status-read';
 import { continueBlockedRun } from './parent-resume';
 import { readChildBlock, type WorkflowRunOrigin } from './schemas/workflow-run';
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
-import { mkdir, writeFile, rm, chmod } from 'fs/promises';
+import { mkdir, writeFile, rm, chmod, stat } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { existsSync } from 'fs';
 import { join } from 'path';
@@ -39,7 +38,6 @@ describe('workflow: sub-run e2e (#2121 Phase 2)', () => {
 
   async function discover(name: string): Promise<ResolvedWorkflow> {
     const result = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const wf = result.workflows.find(w => w.workflow.name === name);
@@ -170,7 +168,10 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
           hydrated
         );
       };
-      deps.getUserProviderCredential = async () => ({
+      deps.selectRunCredential = async () => ({
+        state: 'stored',
+        name: 'work',
+        scope: 'install',
         kind: 'api_key',
         getStatus: async () => ({
           state: 'unusable',
@@ -189,7 +190,7 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
       ).toBe(true);
       const refused = await store.getDagResumeSnapshot(parent.id);
       expect(refused.reportedChildUsage?.get(child.id)?.costUsd).toBeCloseTo(0.01);
-      deps.getUserProviderCredential = async () => undefined;
+      deps.selectRunCredential = async () => ({ state: 'native' });
       await retry();
       expect((await store.getWorkflowRun(child.id))?.metadata.total_cost_usd).toBeCloseTo(0.02);
       expect((await store.getWorkflowRun(parent.id))?.metadata).toMatchObject({
@@ -623,6 +624,7 @@ nodes:
         const fail = spyOn(store, 'failWorkflowRun');
         const persist = store.persistWorkflowEvent;
         let locked: string | undefined;
+        let lockedMode = 0;
         let inject = true;
         store.persistWorkflowEvent = async event => {
           await persist(event);
@@ -633,6 +635,8 @@ nodes:
             const capture = await resolveRunSourceCapture(child.metadata);
             if (!capture) throw new Error('missing child capture');
             locked = join(capture.anchor.root, 'project/.archon/scripts/check.ts');
+            // Put back the mode it had: the entry key covers permission bits.
+            lockedMode = (await stat(locked)).mode;
             await chmod(locked, 0o000);
           }
         };
@@ -649,7 +653,7 @@ nodes:
           );
         } finally {
           inject = false;
-          if (locked) await chmod(locked, 0o644);
+          if (locked) await chmod(locked, lockedMode);
         }
         const parent = [...store.runs.values()].find(run => run.workflow_name === 'source-parent');
         const child = [...store.runs.values()].find(run => run.workflow_name === 'source-child');
@@ -1880,7 +1884,10 @@ nodes:
       };
       const deps = makeDeps(store);
       if (failure === 'credential') {
-        deps.getUserProviderCredential = async () => ({
+        deps.selectRunCredential = async () => ({
+          state: 'stored',
+          name: 'work',
+          scope: 'install',
           kind: 'api_key',
           getStatus: async () => ({
             state: 'unusable',

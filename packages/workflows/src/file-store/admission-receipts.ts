@@ -5,6 +5,7 @@ import {
   receiptFieldsSchema,
   receiptSchema,
   type Binding,
+  type Receipt,
 } from './admission-documents';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -61,9 +62,23 @@ export function createReceiptOperations(
       rows.push(schema.parse(await readJson(join(root, path))));
     return rows;
   }
+  /**
+   * The receipt that retried each refused binding of `row`, by binding id: one whose
+   * `retries` names it and which carries that binding. Only a refused binding can be retried,
+   * so a receipt that refused none reads no other receipt.
+   */
+  async function retriedBy(row: Receipt): Promise<Map<string, string>> {
+    const retried = new Map<string, string>();
+    if (!row.bindings.some(item => item.status === 'rejected')) return retried;
+    for (const retry of await list('receipts', receiptSchema))
+      if (retry.retries === row.id)
+        for (const item of retry.bindings) retried.set(item.bindingId, retry.id);
+    return retried;
+  }
   async function inspectBinding(
     tx: AdmissionTransaction,
     item: z.infer<typeof bindingSchema>,
+    retried: ReadonlyMap<string, string>,
     requestId: string | null = null
   ): Promise<StartBindingInspection> {
     // Rejoin the overrides the stored document keeps beside the intent (see `bindingSchema`).
@@ -78,6 +93,7 @@ export function createReceiptOperations(
       ...(refusal === undefined ? {} : { refusal }),
       requestStatus: request?.status ?? null,
       disposition: request && request.status !== 'withdrawn' ? disposition(request) : null,
+      retriedBy: retried.get(item.bindingId) ?? null,
     };
   }
   return {
@@ -161,11 +177,13 @@ export function createReceiptOperations(
       query(async tx => {
         const row = await tx.receipt(id);
         const fields = row && receiptFieldsSchema.parse(row);
+        const retried = row ? await retriedBy(row) : new Map<string, string>();
         return row && fields
           ? {
               ...fields,
               itemKey: null,
               retries: fields.retries ?? null,
+              firedSource: fields.firedSource ?? null,
               outcome: row.outcome,
               reason: row.reason,
               bindings: await Promise.all(
@@ -173,7 +191,7 @@ export function createReceiptOperations(
                   .sort((a, b) => compareCodeUnits(a.bindingId, b.bindingId))
                   .flatMap(item =>
                     (item.requestIds.length ? item.requestIds : [null]).map(requestId =>
-                      inspectBinding(tx, item, requestId)
+                      inspectBinding(tx, item, retried, requestId)
                     )
                   )
               ),
@@ -211,7 +229,11 @@ export function createReceiptOperations(
             if (wanted) continue;
             damaged.push({
               document: path,
-              error: new Error(`Invalid start receipt document '${path}'`, { cause: error }),
+              // It fails every host's drain until it reads, so the text says what clears it.
+              error: new Error(
+                `Invalid start receipt document '${path}'; repair or remove that file under the store directory`,
+                { cause: error }
+              ),
             });
             continue;
           }
@@ -232,7 +254,8 @@ export function createReceiptOperations(
                 compareCodeUnits(a.binding.bindingId, b.binding.bindingId)
             )
             .slice(0, options.limit ?? 100)
-            .map(({ binding }) => inspectBinding(tx, binding))
+            // A pending or failed binding was never refused, so nothing retried it.
+            .map(({ binding }) => inspectBinding(tx, binding, new Map()))
         );
         return [...damaged, ...bindings];
       }),

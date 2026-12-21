@@ -305,9 +305,9 @@ export async function applyPiEnvOverride(
 
 /**
  * A Claude subscription runs only on the Claude provider (AGENTS.md: provider
- * authentication), so the Anthropic hint points there instead of at `pi /login`. Archon
- * stores one credential per vendor, so `archon ai key set anthropic` would replace the
- * user's subscription and is not offered either.
+ * authentication), so the Anthropic hint points there instead of at `pi /login`. A project
+ * spends one Anthropic credential, so storing an Anthropic API key for Pi would mean choosing
+ * it over the subscription, and is not offered either.
  */
 export function piNotConnectedMessage(providerId: string): string {
   const envVarNames = piEnvVarNames(providerId);
@@ -410,11 +410,11 @@ export type PiModelRuntime = RequestModelRuntime & {
  * `!command` key, not only the selected provider's. Pi caches a stored command's output for
  * the life of the process. A models.json key command is not run here.
  *
- * Archon delivers per-user credentials (API keys + subscriptions) as request data
- * (`userCredentials`), and the runtime reads them from an in-memory store: nothing is
- * written to disk or placed in env, and the user's ~/.pi/agent/ files are untouched. Pi
- * reads exactly one store, so the delivered one is used only for a provider it holds an
- * entry for; any other provider reads the user's own auth.json, with its own locking and
+ * Archon delivers a stored credential (API key or subscription: the run's project default,
+ * else the install's) as request data (`userCredentials`), and the runtime reads it from an
+ * in-memory store: nothing is written to disk or placed in env, and the user's ~/.pi/agent/
+ * files are untouched. Pi reads exactly one store, so the delivered one is used only for a
+ * provider it holds an entry for; any other provider reads the user's own auth.json, with its own locking and
  * refresh write-back, so a `pi /login` for that backend keeps working. A provider whose
  * vendor has a delivered credential that serves another backend is refused rather than run
  * on the user's own login. Pi never refreshes a delivered grant: when it would, the store

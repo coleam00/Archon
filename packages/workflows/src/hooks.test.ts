@@ -1,5 +1,4 @@
 // @archon-test-isolated
-import { providerRegistry } from '@archon/providers';
 import { describe, test, expect } from 'bun:test';
 import { buildSDKHooksFromYAML } from '@archon/providers/claude';
 import type { WorkflowNodeHooks, DagNode } from './schemas';
@@ -104,7 +103,7 @@ nodes:
         - response:
             systemMessage: "Verify output"
 `;
-    const result = parseWorkflow(yaml, 'test.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'test.yaml');
     expect(result.error).toBeNull();
     const workflow = result.workflow!;
     expect(workflow.nodes).toBeDefined();
@@ -134,7 +133,7 @@ nodes:
     prompt: "Generate code"
     hooks: ${hooks}
 `;
-    const result = parseWorkflow(yaml, 'test.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'test.yaml');
     expect(result.workflow).toBeNull();
     expect(result.error?.error).toContain("Node 'gen': 'hooks");
   });
@@ -151,7 +150,7 @@ nodes:
         - response:
             decision: block
 `;
-    const result = parseWorkflow(yaml, 'test.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'test.yaml');
     // Bash nodes ignore AI fields including hooks — the node should parse successfully
     // but hooks should not be on the parsed node
     expect(result.error).toBeNull();

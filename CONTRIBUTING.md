@@ -87,8 +87,8 @@ provider and chat contract schemas, API types, and the SDLC pack's generated
 workflow output types. Tests default to 20 seconds on every
 platform. Lint runs Biome (`biome.jsonc`) after TypeScript-API checks for test-cleanup
 drift, incomplete `mock.module()` factories (see "`mock.module()` merges over the real module"
-in the DX quirks guide), pack portability, the workflow persistence boundary, and SDK type
-restatements. Install the Biome
+in the DX quirks guide), pack portability, the workflow persistence boundary, SDK type
+restatements, and the operator surface check. Install the Biome
 extension for in-editor lint and formatting; disable Prettier for this repository.
 Formatting uses two spaces, single quotes, semicolons, a 100-column width, and LF line
 endings on every OS. On Windows, `bun run format` converts CRLF working files to LF;
@@ -138,9 +138,9 @@ format, generated files, the ratchet), the Linux test jobs (`test`, `test-script
 job on every platform, and that run is the complete verification of a merge. On Windows a push
 to `dev` runs only the Windows set (`windows-set`, see "How a test joins the Windows set"
 below); a push to `main` also runs the whole suite there. Once a day a scheduled run runs, for
-`dev`, the whole suite on Windows and the scheduled-only test files on Linux (see "How a test
-joins the scheduled set" below), and no other job a change selects, when `dev` has a commit no
-completed scheduled run covered; a scheduled run that succeeded or failed counts, a cancelled one
+`dev`, the whole suite on Windows and the scheduled-only checks (the scheduled-only test files
+on Linux, see "How a test joins the scheduled set" below, and the Windows schedule tick), and
+no other job a change selects, when `dev` has a commit no completed scheduled run covered; a scheduled run that succeeded or failed counts, a cancelled one
 does not. A failed scheduled run comments on the open issue titled "Scheduled test suite fails
 on dev", or opens it, with the failed jobs and the failing tests their logs name. These jobs wait
 for the push:
@@ -149,9 +149,9 @@ for the push:
 | --- | --- |
 | `windows-set`, `file-store-primitives-macos` | nothing narrower than the list below |
 | `test-windows`, `test-scripts-windows`, `test-pack-windows` (the whole suite on Windows) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
-| `scheduled-tests` (the scheduled-only test files) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
+| `scheduled-tests` (the scheduled-only test files), `windows-schedule-tick` (the Windows schedule tick) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
 | `docker-build` | `Dockerfile`, `.dockerignore`, `docker-entrypoint.sh`, or a script the image build or its upgrade test runs |
-| `serve-binary` | `scripts/build-binaries.sh` or a smoke test the job runs |
+| `serve-binary` | `scripts/build-binaries.sh`, `scripts/smoke-release-binaries.ts`, or a smoke script it runs |
 
 A pull request runs every job, as a push does, when it changes `.github/workflows/`, the root
 `package.json`, `bun.lock`, `bunfig.toml`, `scripts/validate.ts`, `scripts/repo-tests.ts` or a
@@ -173,6 +173,15 @@ repository, so on a pull request from a fork a maintainer decides whether to pus
 here and dispatch it. A break that only another platform shows otherwise appears in the push
 run on `dev`, or, when no test in the Windows set reaches it, in the next scheduled run on `dev`,
 which opens or comments on the scheduled failure issue.
+
+A Windows schedule tick runs end to end in its own workflow, `windows-schedule-tick.yml`, on a
+pull request that changes a file the tick runs through, as its `paths:` list names them, and on
+dispatch. The Test Suite also runs it as `windows-schedule-tick` wherever it runs the
+scheduled-only checks: daily on `dev`, on a push to `main`, on a pull request whose change runs
+every job, and on a dispatch with `-f scheduled-tests=true`. That daily run catches a change to a
+file the hand-kept `paths:` list misses, and a failure there reaches the scheduled failure issue.
+It builds `archon.exe`, installs a one-node bash workflow on a timer and starts the binding one
+hop further from the terminal each time, up to `schtasks /Run`; its step summary names the first hop whose run failed.
 
 A change touching only prose or files no check reads skips the test, service and binary jobs.
 `scripts/should-run-test-suite.ts` decides which files those are: Markdown and the docs site
@@ -268,16 +277,18 @@ drop; never run destructive verification against a configured live database.
 | CI job | Needs | Run it yourself |
 | --- | --- | --- |
 | `schema-upgrade` | a scratch PostgreSQL you start; the SQLite half also reads every release tag | `PGHOST=<scratch host or socket dir> PGUSER=<user> bun run check:schema-upgrades` (or a `DATABASE_URL` with a host); with no server named it refuses. Then `bun run check:sqlite-vintages` |
-| `postgres-parity` | a PostgreSQL service; conformance creates and drops scratch databases and requires `CREATE DATABASE` permission | `ARCHON_TEST_PG_URL=postgres://… bun test packages/core/src/db/isolation-environments.live-run.postgres.integration.test.ts`, then the same for `packages/core/src/db/resource-slots.postgres.integration.test.ts`, `packages/core/src/db/provider-attempts.postgres.integration.test.ts`, `packages/core/src/db/workflows.postgres.integration.test.ts`, `packages/core/src/db/workflow-events.provider-events.postgres.integration.test.ts`, `packages/core/src/db/workflow-store.conformance.postgres.integration.test.ts`, `packages/core/src/db/state-documents.postgres.integration.test.ts`, `packages/core/src/db/codebase-rename.postgres.integration.test.ts`, and `packages/core/src/db/schema-convergence.postgres.integration.test.ts`; then `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/users.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/codebase-delete.postgres.integration.test.ts`, and `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/user-provider-key-store.postgres.integration.test.ts` |
+| `postgres-parity` | a PostgreSQL service; conformance creates and drops scratch databases and requires `CREATE DATABASE` permission | `ARCHON_TEST_PG_URL=postgres://… bun test packages/core/src/db/isolation-environments.live-run.postgres.integration.test.ts`, then the same for `packages/core/src/db/resource-slots.postgres.integration.test.ts`, `packages/core/src/db/provider-attempts.postgres.integration.test.ts`, `packages/core/src/db/workflows.postgres.integration.test.ts`, `packages/core/src/db/workflow-events.provider-events.postgres.integration.test.ts`, `packages/core/src/db/workflow-store.conformance.postgres.integration.test.ts`, `packages/core/src/db/state-documents.postgres.integration.test.ts`, `packages/core/src/db/codebase-rename.postgres.integration.test.ts`, and `packages/core/src/db/schema-convergence.postgres.integration.test.ts`; then `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/users.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/codebase-delete.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/user-provider-key-store.postgres.integration.test.ts`, and `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/server test src/auth/mcp-oauth-grants.postgres.integration.test.ts` |
 | `docker-build` | a Docker daemon, and ~14GB of free disk for the image | `docker build .` |
-| Linux `test` Slack conformance and smoke | compiled Slack plugin with a stubbed client for conformance, and the unmodified release binary for initialization and missing-token smoke | CI only; source conformance runs in `cd packages/chat-slack && bun run test` |
-| `serve-binary` | compiled CLI and server artifacts; CI runs the build and smoke on Linux and Windows | CI only; no local compilation on macOS |
-| `docs-build` | Node (Astro's CLI does not run under Bun); path-filtered to `packages/docs-web/` | `bun run build:docs` — run it when you change the docs site |
+| Linux `test` Slack conformance and smoke | compiled Slack plugin with a stubbed client for conformance, and a plain compile of the plugin for the initialization and missing-token smoke on every pull request (`serve-binary` runs the same smoke on the release build) | CI only; source conformance runs in `cd packages/chat-slack && bun run test` |
+| `serve-binary` | the compiled release binaries; CI runs the build and every release smoke on Linux and Windows | CI only; no local compilation on macOS. The smoke script also deletes a file from `node_modules` |
+| `docs-build` | Node (Astro's CLI does not run under Bun); [PR paths](.github/workflows/docs-build.yml): `packages/docs-web/**`, `packages/web/src/lib/api.generated.d.ts`, `packages/plugin-manifest/**`, `bun.lock`, and `.github/workflows/docs-build.yml` | `NODE_OPTIONS="--import=\"$PWD/packages/docs-web/tests/github-preload.mjs\"" bun run build:docs`, then `node packages/docs-web/tests/check-build.mjs` — run it when you change the docs site. The preload answers the GitHub API from a fixture, so this needs no token; a build against the live plugin catalog needs `GITHUB_TOKEN` (for example `GITHUB_TOKEN=$(gh auth token) bun run build:docs`) |
 | `file-store-primitives-macos` | GitHub Actions for the compiled probe, and a macOS runner for process-group and filesystem behavior; ordinary tests also run under `validate` | On macOS, run the test commands from this job in [`.github/workflows/test.yml`](.github/workflows/test.yml); the compiled probe skips locally |
 
-The `serve-binary` CI job builds matching CLI and server executables on Linux and
-Windows, then checks `archon serve` against `/api/health` and the console. The
-release workflow runs the same smoke with its release artifacts. These compiled
+The `serve-binary` CI job builds the release binaries (CLI, server and plugins) on Linux
+and Windows with `scripts/build-binaries.sh`, then runs `scripts/smoke-release-binaries.ts`
+against them: the one list of release smokes, from `archon version` and the missing-provider
+refusal to `archon serve` against `/api/health` and the console and each provider plugin. The
+release workflow runs the same script on its Linux x64 release build. These compiled
 checks, and the server-free bundle assertion (including a restored-import
 negative proof), run in CI. Local `check:cli-import-boundary` still checks startup,
 policy and definition-free workflow command import boundaries. Do not compile these binaries locally on macOS.
@@ -298,6 +309,82 @@ lists the flags.
 that change `.archon/workflows/sdlc/`. Open an issue instead and describe the
 problem or change you want the maintainers to consider. Maintainers change the
 pack through pull requests that deliver an accepted issue.
+
+#### Operator surface check
+
+Operator operations (what an operator does to runs, items, triggers, holds, projects and
+isolation) are reached only through the operator table, `operatorOperations` in
+`packages/core/src/operations/operator-operations.ts`. Two guards hold that.
+
+`scripts/check-operator-surface.ts`, in `bun run lint`, fails when:
+
+- a CLI command, server route, the chat host or a chat tool (`packages/cli/src`,
+  `packages/server/src`, `packages/core/src/orchestrator`) imports at runtime a module the
+  table takes its entries from. The protected modules are the table's own imports, so a new
+  entry module is protected the moment the table imports it. Type-only imports are allowed. A
+  helper a surface needs from such a module (deps it builds, text it shows) moves to a sibling
+  module the table does not import, as `trigger-retry.ts` and `home-backup-install.ts` did;
+- a reader module imports what builds its surface's full store, or reaches a function one of
+  its surface's named writers wraps other than through that writer. Each surface's reader
+  modules, engine host, writers and full-store builders are one table in the check,
+  `READER_SURFACES`:
+  - server: routes and Web hosting (`routes/`, `adapters/web`) may not import the SQL
+    composition (`SQL_COMPOSITION` in `scripts/check-workflow-persistence.ts`), directly or
+    through a barrel, nor the server's operator deps (`services/operator-deps.ts`); their writes
+    are `routeWriters` (`services/route-writers.ts`);
+  - CLI: every module under `packages/cli/src` but its engine host may not import the SQL
+    composition, the file store's host (`workflows/file-host.ts`) nor the CLI's host builder
+    (`utils/workflow-host.ts`); their writes are `cliWriters` (`utils/cli-writers.ts`) and
+    `cliHostWriters` (`utils/cli-host-writers.ts`);
+  - chat: the orchestrator (`packages/core/src/orchestrator`) may not import the SQL
+    composition or the file store's host; its writes are `chatWriters`
+    (`orchestrator/chat-writers.ts`);
+- the Web client calls a non-GET route, through `requestJson` or `buildApiUrl`, that no
+  operator declaration generates, or spells its route or method as anything but a literal.
+
+The reader types guard the store on the server and the CLI. Routes and Web hosting get the
+workflow store and host records from `services/route-stores.ts` as `WorkflowStoreReader` and
+`WorkflowHostRecordsReader`: picks of the read methods of `IWorkflowStore` and
+`IWorkflowHostStore`, declared beside them. Calling a write on them fails type-check. A write a
+route still makes is a named writer in `services/route-writers.ts`, called by its name. The
+table's handlers keep the full store through `services/operator-deps.ts`; routes hold the table
+as `OperatorRoutes` (`services/operator-routes.ts`): its HTTP routes, the Web chat dispatch and
+the attention list's reads, with no store in reach. A read a route needs joins
+`WorkflowStoreReadMethod` once its implementation is read and found to write nothing.
+`services/route-stores.type-test.ts` fails type-check if a write becomes reachable through
+either.
+
+A CLI command holds the same readers: `createCliCommandHost` (`utils/command-host.ts`) gives it
+a `CliCommandHost`, the CLI's workflow host as `CliReaders` (derived from `WorkflowHost`, with
+the reader store and records) and `writers`, the host-bound `cliHostWriters`. A write it makes
+without a host, such as `archon user role` or `archon ai tier set`, is one of `cliWriters`.
+`utils/command-host.type-test.ts` fails type-check if a write becomes reachable through the
+command host. The CLI also runs the engine in-process, and the engine needs the full store, so
+the modules that run it (run start and execution, run ownership, detached runs, continuations,
+waits, triggers, wake passes) and the table's own CLI path (`commands/operator-operations.ts`)
+are the CLI surface's engine host in `READER_SURFACES`. They keep the full `WorkflowHost`, are
+exempt from the store and writer rules, and never hand a `WorkflowHost`, a store or
+`WorkflowDeps` to a command module. A route whose command runs on the engine calls an
+engine-host function that builds its own host (`cliTriggerCommand`, `cliOperatorOperation`)
+rather than build one itself. A module joins the engine host only when it holds the full host
+because it runs the engine or is the table's path, or when it is an engine job the OS runs on a
+schedule the operator set up once: the scheduled home backup (`commands/home-backup-job.ts`), which
+holds no host and reaches the backup operation's code directly. That is a change to the check,
+read in review. An engine-host entry whose file is gone fails the check.
+
+The chat host holds no workflow host: it reads the database modules and writes through
+`chatWriters`.
+
+What stays around the table is on one closed list, `scripts/operator-surface-paths.ts`: each
+import, writer and Web route with its reason. A writer's entry names its surface and key
+(`writer cli putStateDocument`), so the same key on two surfaces is two entries. The reason is
+an `OutOfScopeRule`: the operator-operations lane rule (#7511) that keeps the path off the
+table, such as install configuration or chat transport. The type is the list of rules; an entry
+without one does not compile. A path that is an operator operation has no rule to list it under,
+so it goes onto the table: there is no temporary entry for a path still to move. To add an
+out-of-scope path, add its entry with the rule that is true of it. To remove one, delete the
+site and its entry in the same change: an entry whose site is gone fails the check, and so does
+a site with no entry.
 
 ### Publishing the container image
 

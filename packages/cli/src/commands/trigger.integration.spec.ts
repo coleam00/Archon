@@ -30,7 +30,7 @@ import {
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { operatorOperationCommand } from './operator-operations';
 import { triggerCommand } from './trigger';
-import { workflowGetCommand, workflowRunCommand, workflowRunsCommand } from './workflow';
+import { workflowGetCommand, workflowRunsCommand } from './workflow';
 
 registerTriggerScratch();
 
@@ -118,7 +118,7 @@ describe('trigger durable execution', () => {
     expect(shown.stdout).toContain(metadata.error);
   }, 30_000);
 
-  test("a trigger's and a CLI start's worktree setup run the base's landed postCreate, not the checkout's", async () => {
+  test("a trigger start's worktree setup runs the base's landed postCreate, not the checkout's", async () => {
     const fixture = await heldTriggerRun('landed-setup');
     fixture.writeWorkflow('echo done');
     const setup = (command: string) => `worktree:\n  postCreate:\n    - ${command}\n`;
@@ -145,10 +145,9 @@ describe('trigger durable execution', () => {
     await inProcess(fixture.archonHome, async host => {
       const [requestId] = await fixture.fire(host);
       await execute(host, fixture.hostId, String(requestId));
-      await workflowRunCommand(host, fixture.projectRoot, 'landed-setup-proof', '', {});
     });
 
-    expect(fixture.runs().map(run => run.status)).toEqual(['completed', 'completed']);
+    expect(fixture.runs().map(run => run.status)).toEqual(['completed']);
     expect(Bun.spawnSync(['git', '-C', fixture.projectRoot, 'rev-parse', 'HEAD']).stdout).toEqual(
       head.stdout
     );
@@ -601,25 +600,6 @@ describe('trigger durable execution', () => {
         'SELECT COUNT(*) AS count FROM remote_agent_start_receipts'
       )
     ).toEqual([{ count: 2 }]);
-
-    // Superseding the other project's run from this one cannot stay on its item.
-    const otherRun = readRows<{ id: string }>(
-      fixture.databasePath,
-      "SELECT id FROM remote_agent_workflow_runs WHERE workflow_name = 'other-proof'"
-    )[0];
-    if (!otherRun) throw new Error("Expected the other project's run");
-    await inProcess(fixture.archonHome, async host => {
-      // The engine's refusal names no flag; the CLI names its own way to name the item.
-      for (const detached of [false, true])
-        await expect(
-          workflowRunCommand(host, fixture.projectRoot, 'item-cross-proof', '', {
-            noWorktree: true,
-            supersedesRunId: otherRun.id,
-            detach: detached,
-          })
-        ).rejects.toThrow('--item');
-    });
-    expect(runs()).toHaveLength(2);
   }, 30_000);
 
   test('--priority gives the fired item priority, and a fire on no item is refused with it', async () => {

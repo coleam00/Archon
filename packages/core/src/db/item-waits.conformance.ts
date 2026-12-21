@@ -12,14 +12,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
-import { readItem } from '@archon/workflows/item-read';
+import { readItem, readItemOfRun } from '@archon/workflows/item-read';
 import type { ItemWait, ItemWaitAbout, ItemWaitSubject } from '@archon/workflows/schemas/item-wait';
 import {
   asksCheckoutMetadata,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
-import { readItemStopped, runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
+import { runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { answerAttentionItem, withdrawAttentionItem } from '../operations/attention-items';
 import { createItemWaitObserver, loadWebhookSourcePlugins } from '../workflows/source-plugins';
@@ -522,14 +522,14 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       const id = await accept(carryingWake(), await projectKey(harness));
       const receipt = await harness.store.getStartReceipt(id);
       expect(receipt?.outcome).toBe('unmatched');
-      expect(receipt?.bindings).toMatchObject([{ status: 'rejected' }]);
+      expect(receipt?.bindings.map(item => item.refusal?.route)).toEqual([{ kind: 'wake' }]);
       expect(receipt?.reason).toContain(`the worktree at '${worktree}'`);
       expect((await harness.store.listOpenItemWaits()).map(wait => wait.runId)).toEqual([waiting]);
-      const run = await harness.store.getWorkflowRun(waiting);
-      expect(readItemStopped(run?.metadata ?? {})?.refused).toMatchObject([
-        { receiptId: id, workflow: 'host', reason: 'checkout_refused' },
-      ]);
       expect(await standingAndStops(harness, waiting)).toEqual({ state: 'waiting', stops: [] });
+      const { runs = [] } = (await readItemOfRun(itemDeps(harness).queue, waiting)) ?? {};
+      expect(runs.find(run => run.id === waiting)?.stopRecord?.refused).toMatchObject([
+        { reason: 'checkout_refused', route: { kind: 'wake' }, retryable: false, receiptId: id },
+      ]);
       await harness.store.withdrawItemWaits(waiting);
       expect((await standingAndStops(harness, waiting)).stops).toMatchObject([{ runId: waiting }]);
     } finally {
@@ -565,10 +565,10 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       const elsewhere = await accept(wakeReceipt(HEAD), 'someone/else');
       expect((await readReceipt(harness, elsewhere)).outcome).toBe('unmatched');
       const unregistered = await accept(wakeReceipt(HEAD), null);
-      expect(await readReceipt(harness, unregistered)).toMatchObject({
-        outcome: 'unmatched',
-        bindings: [{ status: 'rejected' }],
-      });
+      // Rejected, it keeps the binding's template to name its workflow; no event input is kept.
+      const [rejected] = (await harness.store.getStartReceipt(unregistered))?.bindings ?? [];
+      expect(rejected?.intent?.eventInputs).toBeUndefined();
+      expect(rejected?.intent?.launch).toEqual(wakeReceipt(HEAD).bindings[0]?.launch);
       const other = await accept(wakeReceipt(HEAD, { workflow: 'build' }), project);
       expect((await readReceipt(harness, other)).outcome).toBe('unmatched');
       expect(await harness.store.listOpenItemWaits()).toHaveLength(1);
@@ -743,6 +743,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         kind: 'part_of',
         via: 'cli',
         by: null,
+        byProof: null,
         fromRun: null,
       });
       await completeWithWaits(harness, [{ ...review, subject: null }], { item: 'issue-12' });

@@ -67,7 +67,7 @@ layout below. Existing projects keep their names and storage.
 ├── update-check.json               # Update check cache (binary builds only, 1h release-data TTL; 24h CLI notice interval)
 ├── tier-notice.json                # One-time tier-default notice state (CLI, per version)
 ├── install.json                    # Last compiled CLI path and version (discovery hint)
-├── credential-key                  # Auto-provisioned per-user credential encryption key
+├── credential-key                  # The install's auto-provisioned encryption key: stored AI credentials, GitHub tokens, sealed run config (TOKEN_ENCRYPTION_KEY replaces it)
 ├── store-id                        # Opaque id of this home, returned by GET /api/health
 ├── schedules/                      # The OS-scheduled jobs' logs (<label>.log) and records, such as home-backup-<hash>.last-result.json
 ├── server.json                     # The server listening for this home (discovery record)
@@ -122,7 +122,7 @@ layout below. Existing projects keep their names and storage.
   there can be 0 for a cache that held data.
   A failed measurement is logged and reports a null estimate if removal succeeds; failed
   removals are logged without changing the run's outcome.
-  `archon workflow cleanup` deletes old runs together with these directories, their logs and
+  `archon workflow cleanup --yes` deletes old runs together with these directories, their logs and
   their frozen workflow sources, and [run-file retention](/reference/configuration/#run-file-retention)
   removes the three `retention.days` (default 14) after a run ends while keeping their
   rows (see [a run's files on disk](/reference/database/#a-runs-files-on-disk)).
@@ -175,6 +175,21 @@ you no longer need it. A backup leaves `restores/` out.
 
 Each run also records the project root it resolved in `workflow_runs.output_root`, so an
 old run's artifacts stay addressable even if the codebase is later renamed.
+
+#### Deleting a home
+
+Each run's frozen workflow source under `workspaces/<project>/workflow-source/store/` is
+read-only, directories included, so a run cannot change a capture other runs share (see
+[how a run freezes its source](/reference/cli/#a-pack-folder-as-the-source)). A plain
+`rm -rf` of a home, or of a project's `workspaces/<project>/` directory, that ran a workflow
+therefore fails with `Permission denied` and leaves the tree behind. Stop the server and any
+`workflow wake --watch` on the home, then give write back before removing it:
+
+```bash
+chmod -R u+w <path> && rm -rf <path>
+```
+
+On Windows, `Remove-Item -Recurse -Force <path>` clears the read-only attribute as it goes.
 
 ### Repo-Level: `.archon/`
 

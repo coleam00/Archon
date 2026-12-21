@@ -126,15 +126,16 @@ afterEach(async () => {
 describe('install hold', () => {
   test('is kept as first set until withdrawn, and outlives the connection that set it', async () => {
     const store = createWorkflowStore();
-    const { hold, alreadySet, setId } = await store.setHold({
+    const { hold, alreadySet } = await store.setHold({
       target: { scope: 'install' },
       setBy: 'first',
       reason: null,
     });
     expect(alreadySet).toBe(false);
+    expect(hold.setId).toEqual(expect.any(String));
     expect(
       await store.setHold({ target: { scope: 'install' }, setBy: 'second', reason: null })
-    ).toEqual({ hold, alreadySet: true, setId });
+    ).toEqual({ hold, alreadySet: true });
 
     await closeDatabase();
     resetDatabase();
@@ -464,9 +465,12 @@ describe('install hold', () => {
             return null;
           },
         });
+      // A held pass does not fail: it clears the host's failed drain, and the hold explains the wait.
+      await store.recordHostDrain({ hostId: 'host', failure: { cause: 'earlier' } });
       await pass();
       expect(started).toEqual([]);
       expect(await bindingStatus(receiptId)).toEqual({ status: 'pending', owner: null });
+      expect(await store.listFailedHostDrains()).toEqual([]);
       const codebase = await host.records.codebases.findCodebaseByDefaultCwd(project);
       await getDatabase().withTransaction(query => ensureItem(query, codebase?.id, 'issue-1'));
       const item = async () => {
@@ -477,7 +481,10 @@ describe('install hold', () => {
           )
         ).rows[0]?.project_key;
         return readItem(
-          attentionQueueSource(store, { findLatestByCodebaseAndWorkingPath: async () => null }),
+          attentionQueueSource(store, {
+            findLatestByCodebaseAndWorkingPath: async () => null,
+            listActive: async () => [],
+          }),
           String(projectKey),
           'issue-1'
         );

@@ -74,7 +74,7 @@ export class TierResolutionError extends Error {
 /** The console page whose Model Tiers section sets tiers. */
 export const TIER_SETTINGS_PATH = '/console/settings';
 export const TIER_DOCS_URL =
-  'https://archon.diy/getting-started/ai-assistants/#per-user-credentials-and-ai-settings';
+  'https://archon.diy/getting-started/ai-assistants/#named-credentials-and-ai-settings';
 
 /**
  * Where an operator sets a tier: the console Settings page, the CLI, or

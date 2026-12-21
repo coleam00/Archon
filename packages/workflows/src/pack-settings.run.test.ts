@@ -8,7 +8,6 @@
  */
 import { makeProvider, makeDeps, makePlatform } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { providerRegistry } from '@archon/providers';
 import { settlingProvider } from './test-settling-provider';
 import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
@@ -57,7 +56,7 @@ async function writeProjectSettings(pack: string, yaml: string): Promise<void> {
 }
 
 async function discover(name: string): Promise<ResolvedWorkflow> {
-  const result = await discoverWorkflows(cwd, { providers: providerRegistry, loadDefaults: false });
+  const result = await discoverWorkflows(cwd, { loadDefaults: false });
   const wf = result.workflows.find(w => w.workflow.name === name);
   if (!wf) throw new Error(`workflow ${name} not found: ${JSON.stringify(result.errors)}`);
   return wf.workflow;
@@ -523,7 +522,6 @@ nodes:
 
     // An includer that passes nothing does not load: the block's pack supplies no value.
     const { workflows, errors } = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(workflows.map(w => w.workflow.name)).not.toContain('alpha-silent');
@@ -752,7 +750,6 @@ nodes:
     }
 
     const { workflows, errors } = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     const loaded = workflows.map(w => w.workflow.name);

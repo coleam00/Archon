@@ -1676,7 +1676,7 @@ async function prepareBinding(
           cwd: prepared.execution.cwd,
           workflowName: 'test',
           inputs: {},
-          isolation: prepared.execution.isolation,
+          isolation: { kind: 'in-place' },
         },
       },
     ],
