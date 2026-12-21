@@ -800,6 +800,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
           reviewDigest: 'summary-digest',
           pauseId: expect.any(String),
         },
+        writeback_apply_claimed: null,
       },
     });
     expect(store.updateWorkflowRun.mock.invocationCallOrder[0]).toBeLessThan(
@@ -1158,6 +1159,26 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     expect(hasUnresolvedWriteback(metadata)).toBe(true);
   });
 
+  // The first inspection runs before any wait exists, so nothing has recorded the overlay as
+  // worth keeping: a failure there must still leave teardown preserving it.
+  it('a first inspection that fails preserves the overlay instead of destroying it', async () => {
+    const { store, metadata } = statefulGateStore({});
+    const backend = makeWritebackBackend({
+      finalize: mock(async () => {
+        throw new Error('fingerprint list: cannot write');
+      }),
+    });
+    await expect(runGateWithStore(store, backend, 'approve')).rejects.toThrow(/fingerprint list/);
+    expect(hasUnresolvedWriteback(metadata)).toBe(true);
+  });
+
+  it('an empty first inspection leaves nothing preserved, so teardown destroys the container', async () => {
+    const { store, metadata } = statefulGateStore({});
+    await runGateWithStore(store, makeWritebackBackend(), 'approve');
+    expect(metadata.pending_writeback).toBeUndefined();
+    expect(hasUnresolvedWriteback(metadata)).toBe(false);
+  });
+
   it.each([
     ['apply', 1, 0],
     ['discard', 0, 1],
@@ -1250,6 +1271,43 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       pauseId: expect.any(String),
     });
     expect(hasUnresolvedWriteback(metadata)).toBe(true);
+  });
+
+  // A drift refusal writes nothing, so a claim it leaves behind would send the next entry
+  // into reconciliation for an apply that never touched the live folder.
+  it('a drift refusal whose claim release failed leaves no claim behind', async () => {
+    const { store, metadata } = statefulGateStore({
+      pending_writeback: { envId: 'env-x', reviewDigest: 'reviewed-digest', pauseId: 'wb-pause' },
+      wait: wbWait('apply'),
+    });
+    store.claimWriteback = mock(async () => {
+      metadata.writeback_apply_claimed = true;
+      return { claimed: true };
+    });
+    store.releaseWritebackClaim = mock(() => Promise.reject(new Error('database is down')));
+    const backend = makeWritebackBackend({
+      applyChanges: mock(async () => {
+        throw new WriteBackDriftError();
+      }),
+      finalize: mock(async () => ({
+        requiresApproval: true,
+        reviewDigest: 'current-digest',
+        changeSummary: {
+          added: ['x'],
+          modified: [],
+          deleted: [],
+          symlinks: [],
+          skipped: [],
+          totalCount: 1,
+          truncated: false,
+        },
+      })),
+    });
+    await runGateWithStore(store, backend, 'approve');
+    expect(store.pauseWorkflowRunForWait).toHaveBeenCalledTimes(1);
+    expect(metadata.writeback_apply_claimed).toBeUndefined();
+    // The next entry must not be refused for an apply that wrote nothing.
+    await runGateWithStore(store, makeWritebackBackend(), 'approve');
   });
 
   it('a reopen whose pause never lands leaves no answer that applies unreviewed state', async () => {

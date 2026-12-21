@@ -350,11 +350,16 @@ async function inspectAndRaiseWriteBack(
   containerCtx: ContainerRunContext,
   execContext: Extract<ExecutionContext, { kind: 'container' }>
 ): Promise<ContainerPauseReceipt | 'applied' | 'skipped'> {
+  // Preserved before the first inspection: a failed one must not let teardown destroy it.
+  await deps.store.updateWorkflowRun(runId, {
+    metadata: { pending_writeback: { envId: containerCtx.envId } },
+  });
   // `auto` policy: apply without pausing (logged). For unattended workflows.
   if (containerCtx.writeBack === 'auto') {
     const finalize = await containerCtx.backend.finalize(containerCtx.envId);
     if (!finalize.requiresApproval || !finalize.changeSummary) {
       getLog().info({ runId }, 'dag.writeback_empty_diff_skipped');
+      await deps.store.updateWorkflowRun(runId, { metadata: { pending_writeback: null } });
       return 'skipped';
     }
     return autoApplyWriteBack(deps, platform, conversationId, runId, containerCtx);
@@ -364,6 +369,7 @@ async function inspectAndRaiseWriteBack(
   const reviewed = await containerCtx.backend.finalizeForApproval(containerCtx.envId);
   if (!reviewed.requiresApproval || !reviewed.changeSummary) {
     getLog().info({ runId }, 'dag.writeback_empty_diff_skipped');
+    await deps.store.updateWorkflowRun(runId, { metadata: { pending_writeback: null } });
     return 'skipped';
   }
   return raiseWriteBackWait(
@@ -387,18 +393,12 @@ async function applyApprovedWriteBack(
   execContext: Extract<ExecutionContext, { kind: 'container' }>,
   reviewDigest: string
 ): Promise<'applied' | 'skipped' | ContainerPauseReceipt> {
-  // Retry-safe apply (R2-F4). CLAIM the apply atomically BEFORE mutating the live
-  // root. Semantics:
-  //  - `claimed` false ⇒ an earlier attempt took the claim and never recorded a
-  //    resolution (a recorded one returns earlier, at the `writeback_resolved` check in
-  //    `runContainerWriteBackGate`). It may have crashed before, during or after the
-  //    copy, so the outcome is unknown. Fail the run without recording a resolution:
-  //    `pending_writeback` stays unresolved, teardown preserves the volume, and the
-  //    operator reconciles. Every later resume refuses the same way, so no path
-  //    applies twice.
-  //  - `claimed` true ⇒ we own the apply. On SUCCESS record `writeback_resolved`;
-  //    on FAILURE release the claim so `workflow resume` can retry (H2), keep the
-  //    volume, and rethrow so the run fails with the reconcile teardown message.
+  // Retry-safe apply (R2-F4): CLAIM the apply atomically before mutating the live root.
+  // `claimed` false ⇒ an earlier attempt took the claim and never recorded a resolution (a
+  // recorded one returns earlier), so its outcome is unknown: fail the run unresolved, keep
+  // the volume, and let the operator reconcile; every later resume refuses the same way.
+  // `claimed` true ⇒ we own it: record `writeback_resolved` on success, release the claim on
+  // failure so `workflow resume` can retry (H2), and rethrow.
   const { claimed } = await deps.store.claimWriteback(runId);
   if (!claimed) refuseHeldWriteBackClaim(runId, containerCtx.envId);
   let applied;
@@ -523,16 +523,15 @@ async function autoApplyWriteBack(
 }
 
 /**
- * Raise the write-back attention wait: a `select` wait owned by the synthetic
- * `__writeback__` node, whose message is the change summary and whose options are
- * `apply` and `discard`. The resume that follows the answer carries it out.
+ * Raise the write-back attention wait: a `select` wait owned by the synthetic `__writeback__`
+ * node, whose message is the change summary and whose options are `apply` and `discard`. The
+ * resume that follows the answer carries it out.
  *
- * `pending_writeback` is written first, the ordering `autoApplyWriteBack` uses. A run is
- * therefore never paused for write-back without it, and a crash between the two writes
- * leaves a running run whose teardown preserves the volume (`hasUnresolvedWriteback`)
- * and whose resume raises the wait again. A lost pause throws: it must never fall
- * through toward completion and teardown. The digest is recorded with the `pauseId` of the
- * wait that shows it, so an answer applies only the state that pause reviewed.
+ * `pending_writeback` is written first, the ordering `autoApplyWriteBack` uses, so a run is
+ * never paused for write-back without it and a crash between the two writes leaves a running
+ * run whose teardown preserves the volume (`hasUnresolvedWriteback`) and whose resume raises
+ * the wait again. A lost pause throws rather than fall through; the digest is recorded with
+ * the `pauseId` of the wait that shows it, so an answer applies only what that pause reviewed.
  */
 async function raiseWriteBackWait(
   deps: WorkflowDeps,
@@ -546,8 +545,12 @@ async function raiseWriteBackWait(
   reason?: ReopenReason
 ): Promise<ContainerPauseReceipt> {
   const pauseId = randomUUID();
+  // A wait means no apply is outstanding, so it clears a claim a drift refusal left behind.
   await deps.store.updateWorkflowRun(runId, {
-    metadata: { pending_writeback: { envId: containerCtx.envId, reviewDigest, pauseId } },
+    metadata: {
+      pending_writeback: { envId: containerCtx.envId, reviewDigest, pauseId },
+      writeback_apply_claimed: null,
+    },
   });
   const wait: WorkflowAttentionWaitContext & { pauseId: string } = {
     owner: 'node',
