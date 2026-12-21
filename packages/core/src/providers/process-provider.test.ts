@@ -569,6 +569,10 @@ test.each(['models', 'diagnose'] as const)(
 test('Claude resume and fork retain per-query cost across fresh processes and factory lookups', async () => {
   const { descriptor: claude } = await import('@archon/providers/claude/descriptor');
   const directory = mkdtempSync(join(tmpdir(), 'claude-process-spend-'));
+  // The pinned host binary only has to pass the node-start version check: the fixture
+  // process answers the query itself and never spawns it.
+  const claudeBinaryPath = join(directory, 'claude');
+  writeFileSync(claudeBinaryPath, '#!/bin/sh\necho "2.1.354 (Claude Code)"\n', { mode: 0o755 });
   const registration = () =>
     processProviderRegistration(claude, [
       process.execPath,
@@ -581,7 +585,7 @@ test('Claude resume and fork retain per-query cost across fresh processes and fa
         .sendQuery('turn', directory, resume, {
           forkSession,
           env: { CLAUDE_CONFIG_DIR: directory },
-          assistantConfig: { claudeBinaryPath: process.execPath },
+          assistantConfig: { claudeBinaryPath },
         })
     );
     const result = output.find(chunk => chunk.type === 'result');
