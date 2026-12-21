@@ -14,7 +14,7 @@ import {
   packGraphSchema,
   packWorkflowIdentities,
 } from './pack-graph';
-import { manifestBindingRefusals, selfStartRefusal } from './pack-binding-rule';
+import { packBindingRefusals, selfStartRefusal } from './pack-binding-rule';
 import {
   packAsksSettledBindingSchema,
   packFireBindingSchema,
@@ -858,10 +858,10 @@ describe('bindingWorkflowNames', () => {
   });
 });
 
-describe("a pack's bindings checked against its manifest", () => {
+describe("a pack's bindings checked statically", () => {
   const trackTempRoot = trackTempRoots();
 
-  test('refuse only what the manifest does not list, and nothing without a manifest', async () => {
+  test('refuse only what the manifest does not list, and no unlisted workflow without a manifest', async () => {
     const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'pack-bindings-manifest-')));
     await mkdir(join(dir, '.pack'));
     // `plan` is listed though no workflow file exists: loading it is not this rule's business.
@@ -869,7 +869,13 @@ describe("a pack's bindings checked against its manifest", () => {
       join(dir, '.pack', 'pack.yaml'),
       'bindings:\n  plan-after-triage:\n    workflow: plan\n    resource: plan\n    overlap: queue\n    run_ended: { workflow: triage, outcome: done }\n'
     );
-    expect(await manifestBindingRefusals(dir)).toBeUndefined();
+    // Without a manifest a directory is a pack only when discovery loaded stages from it, and
+    // its bindings may name any workflow: `triage` is no stage, and is not refused.
+    expect(await packBindingRefusals(dir, [])).toBeUndefined();
+    expect(await packBindingRefusals(dir, ['plan'], 'factory')).toEqual({
+      key: 'factory',
+      refusals: [],
+    });
     await writeFile(
       join(dir, 'archon-plugin.json'),
       JSON.stringify({
@@ -880,7 +886,7 @@ describe("a pack's bindings checked against its manifest", () => {
         entrypoints: { plan: 'plan/plan.yaml' },
       })
     );
-    expect(await manifestBindingRefusals(dir)).toEqual({
+    expect(await packBindingRefusals(dir, [])).toEqual({
       key: 'factory',
       refusals: [
         {
@@ -911,7 +917,7 @@ describe("a pack's bindings checked against its manifest", () => {
         `bindings:\n  land-after-land-moved:\n    workflow: land\n    resource: land\n    overlap: queue\n    run_ended: ${runEnded}\n`
       );
     await declare('{ workflow: land, outcome: [moved, done] }');
-    expect(await manifestBindingRefusals(dir)).toEqual({
+    expect(await packBindingRefusals(dir, [])).toEqual({
       key: 'factory',
       refusals: ['moved', 'done'].map(outcome => ({
         hint: expect.stringContaining('run_ended.linked'),
@@ -919,7 +925,30 @@ describe("a pack's bindings checked against its manifest", () => {
       })),
     });
     await declare('{ workflow: land, outcome: moved, linked: { kind: depends_on, holder: from } }');
-    expect(await manifestBindingRefusals(dir)).toEqual({ key: 'factory', refusals: [] });
+    expect(await packBindingRefusals(dir, [])).toEqual({ key: 'factory', refusals: [] });
+  });
+
+  test('refuse a same-item restart in a pack without a manifest, resolved against its stages', async () => {
+    const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'pack-bindings-self-start-bare-')));
+    await mkdir(join(dir, '.pack'));
+    const declare = (runEnded: string) =>
+      writeFile(
+        join(dir, '.pack', 'pack.yaml'),
+        `bindings:\n  land-after-land:\n    workflow: land\n    resource: land\n    overlap: queue\n    run_ended: ${runEnded}\n`
+      );
+    await declare('{ workflow: land, outcome: moved }');
+    expect(await packBindingRefusals(dir, ['land'], 'kit')).toEqual({
+      key: 'kit',
+      refusals: [
+        {
+          hint: expect.stringContaining('run_ended.linked'),
+          message:
+            "Binding 'land-after-land' (outcome 'moved'): binding starts 'land', the workflow whose end fires it: each run that completes with 'moved' starts another on the same item",
+        },
+      ],
+    });
+    await declare('{ workflow: land, outcome: moved, linked: { kind: depends_on, holder: from } }');
+    expect(await packBindingRefusals(dir, ['land'], 'kit')).toEqual({ key: 'kit', refusals: [] });
   });
 });
 
