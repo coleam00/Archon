@@ -821,6 +821,9 @@ test('reports a loaded wake job whose executable is gone as watching nothing, th
   expect(gone.observing?.fix).toContain(
     'archon workflow wake schedule remove, then archon workflow wake schedule install --interval 120'
   );
+  expect(gone.observing?.fix).toContain(
+    'observed only while a watcher that started earlier is still running, or while'
+  );
   // A report, not a binding problem: the check still passes.
   expect(gone.exitCode).toBe(0);
 });

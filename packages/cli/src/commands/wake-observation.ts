@@ -173,7 +173,7 @@ async function observingReport(
           sources,
           watcher,
           unwatched: true,
-          fix: `${broken}. Until then these sources are observed only while ${server}.`,
+          fix: `${broken}. Until then these sources are observed only while a watcher that started earlier is still running, or while ${server}.`,
         };
       const seen = await registeredWatcher(target, watcher);
       return {
