@@ -173,7 +173,7 @@ function noCheckoutError(run: WorkflowRun): ResumeRefusedError {
  */
 async function assertNoLiveOwner(ctx: OperationContext, run: WorkflowRun): Promise<void> {
   const executor = await runExecutor(ctx.store, run);
-  const recorded = executor.recordedOwner;
+  const [recorded] = executor.recordedOwners;
   const ownerName = recorded
     ? `host ${recorded.host}, pid ${String(recorded.pid)}`
     : 'no recorded owner';
@@ -194,8 +194,9 @@ async function assertNoLiveOwner(ctx: OperationContext, run: WorkflowRun): Promi
       message: `Run ${run.id} is still running: its owner (${ownerName}) answers on this host${at}. ${notChanged}`,
     });
   }
-  const where = unreachableOwner(recorded);
-  if (where !== undefined) {
+  for (const owner of executor.recordedOwners) {
+    const where = unreachableOwner(owner);
+    if (where === undefined) continue;
     throw new ResumeRefusedError({
       kind: 'owner_unreachable',
       message:
