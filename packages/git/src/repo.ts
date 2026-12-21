@@ -56,6 +56,42 @@ export async function fetchWithRetry(
 }
 
 /**
+ * Fetch `branch` into its remote-tracking ref, and prove absence when the fetch fails: a
+ * probe that shows the remote does not have the branch throws the typed
+ * `ConfiguredBaseBranchNotFoundError`; any other failure propagates as it is.
+ */
+export async function fetchBranch(
+  repoPath: RepoPath,
+  remote: string,
+  branch: BranchName,
+  options: { timeout: number; env?: NodeJS.ProcessEnv }
+): Promise<void> {
+  try {
+    // Name the destination: a bare branch updates `<remote>/<branch>` only when the remote's
+    // fetch refspec covers it, which a single-branch clone's does not for any other branch.
+    await fetchWithRetry(
+      repoPath,
+      [remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`],
+      options
+    );
+  } catch (error) {
+    const inspection = await inspectRemoteBranch(
+      { kind: 'local', repoPath, remote, env: options.env },
+      branch
+    ).catch((inspectionError: unknown) => {
+      getLog().warn(
+        { err: inspectionError, repoPath, remote },
+        'workspace.fetch_failure_inspection_failed'
+      );
+      return null;
+    });
+    if (inspection?.status === 'available' && !inspection.exists)
+      throw new ConfiguredBaseBranchNotFoundError(branch, remote, undefined, { cause: error });
+    throw error;
+  }
+}
+
+/**
  * Find the root of the git repository containing the given path
  * Returns null if not in a git repository
  */
@@ -250,31 +286,12 @@ async function fetchWorkspaceBranch(
   env: NodeJS.ProcessEnv | undefined
 ): Promise<void> {
   try {
-    // Name the destination: a bare branch updates `<remote>/<branch>` only when the remote's
-    // fetch refspec covers it, which a single-branch clone's does not for any other branch.
-    await fetchWithRetry(
-      workspacePath,
-      [remote, `+refs/heads/${branchToSync}:refs/remotes/${remote}/${branchToSync}`],
-      { timeout: 60000, env }
-    );
+    await fetchBranch(workspacePath, remote, branchToSync, { timeout: 60000, env });
   } catch (error) {
     const err = error as Error;
-    if (baseBranch) {
-      const inspection = await inspectRemoteBranch(
-        { kind: 'local', repoPath: workspacePath, remote, env },
-        baseBranch
-      ).catch((inspectionError: unknown) => {
-        getLog().warn(
-          { err: inspectionError, workspacePath, remote },
-          'workspace.fetch_failure_inspection_failed'
-        );
-        return null;
-      });
-      if (inspection?.status === 'available' && !inspection.exists) {
-        throw new ConfiguredBaseBranchNotFoundError(baseBranch, remote);
-      }
-    }
-
+    // Only a configured base is reported as a missing base branch; a default branch that
+    // cannot be fetched is an ordinary sync failure.
+    if (baseBranch && error instanceof ConfiguredBaseBranchNotFoundError) throw error;
     throw new Error(`Sync fetch from ${remote}/${branchToSync} failed: ${err.message}`, {
       cause: error,
     });

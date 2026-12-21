@@ -21,7 +21,7 @@ import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { restoreWrite } from '@archon/paths/writable-tree';
 import type { WorkflowSourceConfig } from '../schemas/workflow-run';
-import { WorkflowSourceIntegrityError } from './integrity';
+import { WorkflowSourceGoneError, WorkflowSourceIntegrityError } from './integrity';
 import { loadWorkflowSource } from './load';
 import * as manifestModule from './manifest';
 import { digestEntries, foldDigest, writeManifest, type WorkflowSourceManifest } from './manifest';
@@ -373,14 +373,14 @@ describe('assertRecordedEntry', () => {
     const run = await publish(at, 'run-a');
     await rm(run.runRoot, { recursive: true, force: true });
     await expect(assertRecordedEntry(run.runRoot, run.key)).rejects.toBeInstanceOf(
-      WorkflowSourceIntegrityError
+      WorkflowSourceGoneError
     );
     expect(await readdir(at.runsDir)).toEqual([]);
     // Removing the link left the sealed entry whole.
     await loadWorkflowSource(join(at.storeDir, run.key), run.manifest.digest, CONFIG, run.key);
   });
 
-  test('never reads a same-named copy outside the store', async () => {
+  test('a missing entry is gone, though a same-named copy outside the store remains', async () => {
     const at = await projectSource();
     const run = await publish(at, 'run-a');
     const backup = join(at.root, 'backup', run.key);
@@ -391,8 +391,21 @@ describe('assertRecordedEntry', () => {
     await rm(run.runRoot, { recursive: true, force: true });
     await symlink(backup, run.runRoot, process.platform === 'win32' ? 'junction' : 'dir');
     await expect(assertRecordedEntry(run.runRoot, run.key)).rejects.toBeInstanceOf(
-      WorkflowSourceIntegrityError
+      WorkflowSourceGoneError
     );
+  });
+
+  test('refuses a same-named copy outside the store while the entry is still there', async () => {
+    const at = await projectSource();
+    const run = await publish(at, 'run-a');
+    const copy = join(at.root, 'backup', run.key);
+    // A copy, so the entry stays in the store and only the link's target differs.
+    await fsp.cp(join(at.storeDir, run.key), copy, { recursive: true });
+    await rm(run.runRoot, { recursive: true, force: true });
+    await symlink(copy, run.runRoot, process.platform === 'win32' ? 'junction' : 'dir');
+    const refused = await assertRecordedEntry(run.runRoot, run.key).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(WorkflowSourceIntegrityError);
+    expect(refused).not.toBeInstanceOf(WorkflowSourceGoneError);
   });
 
   test('a link at the store key is not the entry, for resume or publication', async () => {

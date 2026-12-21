@@ -95,7 +95,7 @@ function assertPausable(run: WorkflowRun): void {
 async function assertOwnerAnswers(ctx: OperationContext, run: WorkflowRun): Promise<void> {
   const executor = await probeRunExecutor(ctx, run);
   if (executor.kind === 'answers') return;
-  const recorded = executor.recordedOwner;
+  const [recorded] = executor.recordedOwners;
   const where = unreachableOwner(recorded);
   if (where !== undefined) {
     throw new PauseRefusedError(

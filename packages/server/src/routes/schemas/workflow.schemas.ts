@@ -1,6 +1,7 @@
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import { operatorPauseSchema } from '@archon/workflows/schemas/operator-pause';
 import { START_WAIT_METADATA_KEY, startWaitSchema } from '@archon/workflows/schemas/start-wait';
+import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
 import {
   toolCallAttentionArraySchema,
@@ -92,6 +93,14 @@ export const cancelledByNodeMetadataSchema = engineCancelledByNodeMetadataSchema
 /** Run metadata stays open-ended; what the engine owns in it is typed. */
 export const workflowRunMetadataSchema = z
   .object({
+    [SUBRUN_METADATA_KEYS.inputs]: z.record(z.string(), z.string()).optional().openapi({
+      description:
+        "The run's resolved inputs, as canonical text by name. A list response omits them; the run detail returns them.",
+    }),
+    [SUBRUN_METADATA_KEYS.inputsValues]: z.record(z.string(), z.unknown()).optional().openapi({
+      description:
+        "The run's logical input values, when any is non-string. A list response omits them; the run detail returns them.",
+    }),
     [TOOL_CALL_ATTENTION_METADATA_KEY]: toolCallAttentionArraySchema.optional(),
     wait: workflowWaitContextSchema.optional(),
     [RUN_STOP_REASON_METADATA_KEY]: runStopReasonSchema.optional(),
@@ -101,6 +110,14 @@ export const workflowRunMetadataSchema = z
   })
   .catchall(z.unknown())
   .openapi('WorkflowRunMetadata');
+
+/** Run metadata as a list serves it: the input payloads left out. */
+export const workflowRunMetadataSummarySchema = workflowRunMetadataSchema
+  .omit({
+    [SUBRUN_METADATA_KEYS.inputs]: true,
+    [SUBRUN_METADATA_KEYS.inputsValues]: true,
+  })
+  .openapi('WorkflowRunMetadataSummary');
 
 export const RUN_ATTENTION_SCHEMA_NAME = 'RunAttention';
 export const runAttentionSchema = createRunAttentionSchema(z.string().datetime()).openapi(
@@ -150,9 +167,15 @@ export const workflowRunSchema = engineWorkflowRunSchema
   })
   .openapi('WorkflowRun');
 
-/** GET /api/workflows/runs response. */
+/** A workflow run as a list serves it: input payloads and supplied inputs are omitted. */
+export const workflowRunSummarySchema = workflowRunSchema
+  .omit({ supplied_inputs: true })
+  .extend({ metadata: workflowRunMetadataSummarySchema })
+  .openapi('WorkflowRunSummary');
+
+/** GET /api/workflows/runs response: each run without its input payloads. */
 export const workflowRunListResponseSchema = z
-  .object({ runs: z.array(workflowRunSchema) })
+  .object({ runs: z.array(workflowRunSummarySchema) })
   .openapi('WorkflowRunListResponse');
 
 /**
@@ -332,6 +355,12 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     last_activity_at: z.string().nullable(),
   })
   .openapi('DashboardWorkflowRun');
+
+/** A dashboard run as a list serves it: input payloads and supplied inputs are omitted. */
+export const dashboardWorkflowRunSummarySchema = dashboardWorkflowRunSchema
+  .omit({ supplied_inputs: true })
+  .extend({ metadata: workflowRunMetadataSummarySchema })
+  .openapi('DashboardWorkflowRunSummary');
 
 /**
  * GET /api/runs/attention query. A server has no working directory, so without
