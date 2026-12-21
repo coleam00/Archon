@@ -15,7 +15,11 @@ import {
 import type { RunActor } from '../run-authorization';
 import { isCancellableRun } from './cancel';
 import { getLog, releaseRunResources, type OperationContext } from './context';
-import { probeRunExecutor, unprovenExecutorRefusal } from './run-executor-probe';
+import {
+  probeRunExecutor,
+  unprovenExecutorRefusal,
+  type ExecutorProbe,
+} from './run-executor-probe';
 import {
   cancelRunAndCleanup,
   findParentBlockedOn,
@@ -157,28 +161,33 @@ export async function abandonWorkflow(
  */
 async function assertNoExecutorElsewhere(ctx: OperationContext, run: WorkflowRun): Promise<void> {
   const executor = await probeRunExecutor(ctx, run, { except: run.id });
-  if (executor.kind === 'absent') return;
+  if (executor.kind !== 'absent')
+    throw new AbandonRefusedError('not_stopped', executorRefusal(run, executor));
+}
+
+/** Why abandon or `/reset` left `run` unchanged while its executor answers or cannot be asked. */
+function executorRefusal(
+  run: WorkflowRun,
+  executor: Exclude<ExecutorProbe, { kind: 'absent' }>
+): string {
   const at = executor.endpointRunId;
-  if (executor.kind === 'unproven')
-    throw new AbandonRefusedError('not_stopped', unprovenExecutorRefusal(run.id, at));
+  if (executor.kind === 'unproven') return unprovenExecutorRefusal(run.id, at);
   const unchanged = `Abandon records a run whose process is gone, so run ${run.id} was not changed.`;
   if (isTerminalRunStatus(run.status) && run.parent_run_id)
-    throw new AbandonRefusedError(
-      'not_stopped',
+    return (
       `Run ${run.id} has finished (${run.status}), but the process that answers on this host at run ${at} may still ` +
-        `continue its parent run ${run.parent_run_id} from this sub-run's outcome. ${unchanged} ` +
-        'Abandon it once that process has exited.'
+      `continue its parent run ${run.parent_run_id} from this sub-run's outcome. ${unchanged} ` +
+      'Abandon it once that process has exited.'
     );
   const [recorded] = executor.recordedOwners;
   const ownerName = recorded
     ? `host ${recorded.host}, pid ${String(recorded.pid)}`
     : 'no recorded owner';
-  throw new AbandonRefusedError(
-    'not_stopped',
+  return (
     `Run ${run.id} is still executed by the process (${ownerName}) that answers on this host at run ${at}. ${unchanged} ` +
-      (isCancellableRun(run)
-        ? 'Cancel it to stop it at its next status check, or abandon it once that process has exited.'
-        : 'Abandon it once that process has exited.')
+    (isCancellableRun(run)
+      ? 'Cancel it to stop it at its next status check, or abandon it once that process has exited.'
+      : 'Abandon it once that process has exited.')
   );
 }
 
@@ -404,6 +413,13 @@ export async function releaseRunWorktree(
  * Backs `/reset`: with these gone, the resume lookups find nothing, so the next
  * message starts fresh instead of continuing a stale run.
  *
+ * Reset judges ownership the way single abandon does: each run's executor is probed
+ * (`probeRunExecutor`) before anything is written, and one that answers or cannot be
+ * asked refuses the whole reset. Reset stops no owner, so the run's own endpoint counts
+ * too. A partial reset would leave a run the next message resumes. Probing is network
+ * I/O, so it runs outside the store's lock; the lock's callback refuses when the locked
+ * snapshot is not the set that was probed.
+ *
  * The DB owns selection and cancellation in one transaction. This matters when
  * selected paused roots overlap through an unselected running intermediate:
  * traversing each tree independently can visit the same descendant twice and
@@ -418,8 +434,30 @@ export async function abandonResumableRunsForConversation(
   actor: RunActor
 ): Promise<AbandonConversationRunsResult> {
   const role = actor.kind === 'user' ? await ctx.getUserRole(actor.userId) : undefined;
-  const runs = await ctx.store.cancelResumableRunsForConversation(conversationId, runs => {
-    for (const run of runs) ctx.assertAuthorized(run, actor, 'abandon', role);
+  const probed = await ctx.store.listResumableRunsForConversation(conversationId);
+  for (const run of probed) ctx.assertAuthorized(run, actor, 'abandon', role);
+  const refusals: string[] = [];
+  for (const run of probed) {
+    const executor = await probeRunExecutor(ctx, run);
+    if (executor.kind !== 'absent') refusals.push(executorRefusal(run, executor));
+  }
+  if (refusals.length > 0)
+    throw new AbandonRefusedError(
+      'not_stopped',
+      `Reset refused; no run was changed and the session and workspace binding were kept. ${refusals.join(' ')}`
+    );
+  const probedState = new Map(probed.map(run => [run.id, run.status]));
+  const runs = await ctx.store.cancelResumableRunsForConversation(conversationId, locked => {
+    for (const run of locked) ctx.assertAuthorized(run, actor, 'abandon', role);
+    // A run that went paused -> running -> failed since the probe had a live executor.
+    if (
+      locked.length !== probedState.size ||
+      locked.some(run => probedState.get(run.id) !== run.status)
+    )
+      throw new AbandonRefusedError(
+        'not_running',
+        "The conversation's resumable runs changed while reset checked them; no run was changed. Retry /reset."
+      );
   });
   let blockedParentRunId: string | null = null;
   const cleanupWarnings: string[] = [];

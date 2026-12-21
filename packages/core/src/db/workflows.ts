@@ -64,6 +64,7 @@ export {
   cancelWorkflowRun,
   cancelFanOutRun,
   cancelResumableRunsForConversation,
+  listResumableRunsForConversation,
   releaseRunForUnreadableSource,
   pauseWorkflowRunForOperator,
   requestOperatorPause,

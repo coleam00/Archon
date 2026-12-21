@@ -316,11 +316,32 @@ export async function claimPendingWorkflowRun(
 }
 
 /**
+ * The runs `cancelResumableRunsForConversation` would cancel now, newest first, unlocked.
+ * The cancel reads its pre-lock candidates through this, so the reset-target predicate has
+ * one SQL owner; the locked snapshot re-applies `isResumableRunStatus`.
+ */
+export async function listResumableRunsForConversation(
+  conversationId: string
+): Promise<WorkflowRun[]> {
+  const params: unknown[] = [conversationId, conversationId];
+  const result = await getDatabase().query<WorkflowRunRow>(
+    `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
+     WHERE (conversation_id = $1 OR parent_conversation_id = $2)
+       AND status IN (${sqlInList(params, RESUMABLE_WORKFLOW_STATUSES)})
+     ORDER BY started_at DESC`,
+    params
+  );
+  return result.rows.map(run => normalizeWorkflowRun(run));
+}
+
+/**
  * Atomically cancel every RESUMABLE run belonging to a conversation.
  *
  * Used by `/reset` to give the user a real escape hatch: after these are
  * abandoned, the resume lookups find nothing, so the next dispatch starts fresh
- * instead of continuing a stale run.
+ * instead of continuing a stale run. `/reset` probes each run's executor outside
+ * this transaction and passes `assertMayCancel` a check that the locked snapshot
+ * is still the set it probed.
  *
  * The status set is exactly what the two resume lookups can return —
  * listResumableRunsByParentConversation ('failed'/'paused') and
@@ -348,16 +369,11 @@ export async function cancelResumableRunsForConversation(
 ): Promise<WorkflowRun[]> {
   const dialect = getDialect();
   let cancelledRuns: WorkflowRun[];
-  let authorizationRefused = false;
+  let refusedByCaller = false;
   try {
-    const candidateParams: unknown[] = [conversationId, conversationId];
-    const candidates = await getDatabase().query<Pick<WorkflowRun, 'id' | 'output_root'>>(
-      `SELECT id, output_root FROM remote_agent_workflow_runs
-       WHERE (conversation_id = $1 OR parent_conversation_id = $2)
-         AND status IN (${sqlInList(candidateParams, RESUMABLE_WORKFLOW_STATUSES)})`,
-      candidateParams
+    const artifacts = await observeTerminalArtifacts(
+      await listResumableRunsForConversation(conversationId)
     );
-    const artifacts = await observeTerminalArtifacts(candidates.rows);
     cancelledRuns = await getDatabase().withTransaction(async query => {
       const snapshot = await query<WorkflowRunRow>(
         `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
@@ -366,10 +382,12 @@ export async function cancelResumableRunsForConversation(
         [conversationId, conversationId]
       );
       const resumable = snapshot.rows.filter(run => isResumableRunStatus(run.status));
+      // The caller's refusal (authorization, or a snapshot that is not the one it judged)
+      // rolls back and reaches it as is.
       try {
         assertMayCancel?.(resumable.map(run => normalizeWorkflowRun(run)));
       } catch (error) {
-        authorizationRefused = true;
+        refusedByCaller = true;
         throw error;
       }
       if (resumable.length === 0) return [];
@@ -402,7 +420,7 @@ export async function cancelResumableRunsForConversation(
     });
   } catch (error) {
     const err = error as Error;
-    if (authorizationRefused) throw error;
+    if (refusedByCaller) throw error;
     getLog().error({ err, conversationId }, 'db.workflow_run_cancel_resumable_for_conv_failed');
     throw new Error(`Failed to cancel resumable runs for conversation: ${err.message}`);
   }

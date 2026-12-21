@@ -73,6 +73,8 @@ mock.module('@archon/core/workflows/sql-host', () => ({
         answerAttentionWait: (...args) => operationWorkflowDb.answerAttentionWait(...args),
         cancelResumableRunsForConversation: (...args) =>
           operationWorkflowDb.cancelResumableRunsForConversation(...args),
+        listResumableRunsForConversation: (...args) =>
+          operationWorkflowDb.listResumableRunsForConversation(...args),
         findWorkflowRunsByIdPrefix: operationWorkflowDb.findWorkflowRunsByIdPrefix,
         listWorkflowRuns: (...args) => operationWorkflowDb.listDashboardRuns(...args),
         failWorkflowRun: (...args) => operationWorkflowDb.failWorkflowRun(...args),

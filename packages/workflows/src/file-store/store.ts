@@ -48,7 +48,6 @@ import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
 import { reportRunTerminalTelemetry } from '../run-terminal-telemetry';
 import { getWorkflowEventEmitter } from '../event-emitter';
 import { observeTerminalArtifacts, type TerminalArtifacts } from '../terminal-record';
-import { isConversationResetTarget } from './transaction-reads';
 import {
   createTransactionView,
   TERMINAL_RUN_EVENT_TYPES,
@@ -374,11 +373,13 @@ export async function createFileWorkflowStore(
       write([id], view => view.cancelWorkflowRun(id, event, options), await observedRun(id)),
     cancelFanOutRun: async (id, reason) =>
       write([id], view => view.cancelFanOutRun(id, reason), await observedRun(id)),
+    listResumableRunsForConversation: id =>
+      query('all', view => view.listResumableRunsForConversation(id)),
     cancelResumableRunsForConversation: async (id, assertMayCancel) =>
       write(
         'all',
         view => view.cancelResumableRunsForConversation(id, assertMayCancel),
-        await observed((await listRuns(root)).filter(run => isConversationResetTarget(run, id)))
+        await observed(await store.listResumableRunsForConversation(id))
       ),
     claimWriteback: id => write([id], view => view.claimWriteback(id)),
     releaseWritebackClaim: async id => {
