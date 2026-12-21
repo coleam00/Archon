@@ -950,12 +950,20 @@ describe('validateWorkflowsCommand', () => {
   });
 
   test('refuses the same self-start in a pack folder without a manifest, and spares a linked one', async () => {
-    const land = makeTestWorkflowWithSource(
-      { name: 'land', nodes: [{ id: 'run', bash: 'true' }] },
-      'project'
-    );
-    land.workflow.pack = { key: 'kit', workflow: 'land', source: 'project' };
-    mockDiscoverWorkflowsWithConfig.mockResolvedValue({ workflows: [land], errors: [] });
+    // The pack's stages are every discovered workflow keyed `kit`, from every scope, as
+    // `archon pack bindings` reads them (`packStages`): here `land` comes from the home copy.
+    const stage = (name: string, source: 'project' | 'global') => {
+      const entry = makeTestWorkflowWithSource(
+        { name, nodes: [{ id: 'run', bash: 'true' }] },
+        source
+      );
+      entry.workflow.pack = { key: 'kit', workflow: name, source };
+      return entry;
+    };
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({
+      workflows: [stage('plan', 'project'), stage('land', 'global')],
+      errors: [],
+    });
     const packDir = join(validationCwd, '.archon', 'workflows', 'kit');
     await mkdir(join(packDir, 'land'), { recursive: true });
     await writeFile(join(packDir, 'land', 'land.yaml'), 'name: land\n');

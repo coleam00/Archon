@@ -11,6 +11,7 @@ import {
   rootPackDirs,
   type PackBindingRefusal,
 } from '@archon/workflows/pack-binding-rule';
+import { packStages } from '@archon/workflows/pack-graph';
 import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
 import type { WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import { makeWorkflowResult } from '@archon/workflows/validator';
@@ -23,7 +24,8 @@ import type { ValidationIssue, WorkflowValidationResult } from '@archon/workflow
  * `root`, the project or explicit source, and the pack folder at or above `pluginRoot` that
  * holds the nearest `archon-plugin.json` (a plugin kept in a repository subdirectory, which
  * discovery does not read). A pack under `root`'s workflow folder has as its stages the
- * project workflows `workflowEntries` holds under its folder name; `root` and the located
+ * workflows `workflowEntries` holds under its folder name (`packStages`, as `archon pack
+ * bindings` reads them); `root` and the located
  * plugin folder have none, since without a manifest they are not packs to discovery. Each
  * directory is read once, so the result is the same from whatever directory of the project
  * validation runs in.
@@ -40,11 +42,7 @@ export async function packBindingResults(
   const results: WorkflowValidationResult[] = [];
   for (const [dir, key] of dirs) {
     const stages =
-      key === undefined
-        ? []
-        : workflowEntries
-            .filter(entry => entry.source === 'project' && entry.workflow.pack?.key === key)
-            .map(entry => entry.workflow.name);
+      key === undefined ? [] : packStages(workflowEntries, key).map(entry => entry.workflow.name);
     const found = await packBindingRefusals(dir, stages, key);
     if (found !== undefined) results.push(...refusalResult(found.key, found.refusals));
   }
