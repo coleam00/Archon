@@ -1,5 +1,6 @@
 import { BUNDLED_IS_BINARY } from '@archon/paths/bundled-build';
 import { findableCommand } from '@archon/paths/owned-tree';
+import type { ExecutionContext } from '@archon/provider-contract';
 
 export type ScriptRuntime = 'bun' | 'uv';
 
@@ -34,15 +35,24 @@ export interface ScriptRuntimeHost {
 }
 
 /**
+ * Whether a bun script runs on this Archon's own Bun instead of the `bun` on PATH. A compiled
+ * Archon runs a host script that way (see `EMBEDDED_BUN_SCRIPT_FLAG`); a container run uses the
+ * image's `bun`, because the host executable does not exist there, and a source run uses PATH.
+ * `scriptInvocation`, the runtime checks and doctor all read this one rule.
+ */
+export function bunRunsOnOwnBun(execKind: ExecutionContext['kind'] = 'host'): boolean {
+  return BUNDLED_IS_BINARY && execKind === 'host';
+}
+
+/**
  * Whether a script run on this host would find `runtime`. It is the spawn's own lookup on
  * the env a host run gets (the project's `env:` over the process env, as `runSubprocess`
  * merges it) from the run's working directory, so doctor, `archon validate workflows`,
  * `archon validate commands` and the run cannot disagree.
  *
- * A compiled Archon runs bun scripts on its own Bun (`scriptInvocation`), so `bun` counts as
- * found there without a lookup.
+ * Where `bunRunsOnOwnBun` holds, `bun` counts as found without a lookup.
  */
 export function scriptRuntimeOnHostPath(runtime: ScriptRuntime, host: ScriptRuntimeHost): boolean {
-  if (runtime === 'bun' && BUNDLED_IS_BINARY) return true;
+  if (runtime === 'bun' && bunRunsOnOwnBun()) return true;
   return findableCommand(runtime, { cwd: host.cwd, env: { ...process.env, ...host.envVars } });
 }

@@ -2,10 +2,10 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
 import { EMBEDDED_BUN_SCRIPT_FLAG, readArchonCliCommand } from '@archon/paths/cli-command';
-import { BUNDLED_IS_BINARY } from '@archon/paths/bundled-build';
 import type { ExecutionContext } from '@archon/provider-contract';
 import { scriptApiPreload } from './script-api/preload';
 import type { ScriptRuntime } from './script-discovery';
+import { bunRunsOnOwnBun } from './script-runtime';
 
 /** A compiled Archon has no CLI command to run a Bun script with, so the step cannot start. */
 export class MissingCliCommandError extends Error {
@@ -24,16 +24,12 @@ export function scriptInvocation(
   deps: readonly string[] = [],
   /** The run's artifact directory; the engine keeps the files the runtime needs in its part of it. */
   artifactsDir: string,
-  /**
-   * Where the script runs. A compiled Archon runs a host Bun script in its own Bun (see
-   * `EMBEDDED_BUN_SCRIPT_FLAG`) instead of the `bun` on PATH; a container run uses the
-   * image's `bun`, because the host executable does not exist there.
-   */
+  /** Where the script runs; `bunRunsOnOwnBun` decides which Bun runs a bun script there. */
   execKind: ExecutionContext['kind'] = 'host'
 ): Invocation {
   if (runtime === 'bun') {
     const preload = scriptApiPreload(artifactsDir);
-    return BUNDLED_IS_BINARY && execKind === 'host'
+    return bunRunsOnOwnBun(execKind)
       ? embeddedBunInvocation(preload, source)
       : bunInvocation(preload, source);
   }

@@ -59,7 +59,7 @@ export async function runEmbeddedScript(args: readonly string[]): Promise<void> 
     const script = fromStdin ? stdinModule(await readStdin()) : realpathSync(resolve(source));
     // Typed read-only, but Bun's setter changes which module `import.meta.main` names.
     Object.assign(Bun, { main: script });
-    process.argv = [process.argv[0] ?? process.execPath, fromStdin ? '-' : script];
+    process.argv = [process.argv[0], fromStdin ? '-' : script];
     await import(pathToFileURL(preload).href);
     await import(fromStdin ? script : pathToFileURL(script).href);
   } catch (error) {

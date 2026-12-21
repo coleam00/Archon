@@ -17,7 +17,10 @@ const workflowRunning = (runtime: 'bun' | 'uv') =>
 
 test('a compiled Archon does not warn that bun is missing, though it still warns about uv', () => {
   const host = { cwd: process.cwd(), envVars: { PATH: '' } };
-  expect(checkScriptRuntimes([workflowRunning('bun')], host)).toMatchObject({ status: 'pass' });
+  expect(checkScriptRuntimes([workflowRunning('bun')], host)).toMatchObject({
+    status: 'pass',
+    message: "bun runs on this Archon's own Bun",
+  });
   const withUv = checkScriptRuntimes([workflowRunning('bun'), workflowRunning('uv')], host);
   expect(withUv).toMatchObject([{ status: 'warn', message: expect.stringContaining('`uv`') }]);
 });
