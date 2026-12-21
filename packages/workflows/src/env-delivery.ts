@@ -2,12 +2,22 @@
  * How each engine-built env value reaches a shell or script node's process: inline, or,
  * when the value is too large for one environment string, as a file whose path is listed
  * under its key in `ARCHON_ENV_FILES`. `archon:script`'s `input()` reads through that map.
- * A literal read of a delivered key in the node's own body is refused before spawn.
+ * A literal read of a delivered key in the node's own body is refused before spawn. Both
+ * the run (`buildNodeShellEnvironment`) and the dry run compose their env through it.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ENV_FILES_KEY } from './exec-environment';
+import {
+  ENV_FILES_KEY,
+  type ExecNodeEnvironmentContext,
+  buildExecNodeEnvironment,
+  hostCliEnvironment,
+} from './exec-environment';
 import { scanEnvironmentReads, type ExecInputSource } from './exec-input-validation';
+import { currentNodeScratchDir } from './workflow-variables';
+import type { DagNode } from './schemas';
+import { inputEnvVars, type ShellInputContext } from './dag/references';
+import type { RunLayersContext } from './dag/run-context';
 
 /** Linux `MAX_ARG_STRLEN`: 32 pages, counting the string's trailing NUL. */
 const LINUX_ENV_STRING_LIMIT = 131_072;
@@ -25,6 +35,34 @@ export function envStringTooLarge(key: string, value: string): boolean {
   const entry = `${key}=${value}`;
   if (Buffer.byteLength(entry, 'utf8') + 1 > LINUX_ENV_STRING_LIMIT) return true;
   return process.platform === 'win32' && entry.length + 1 > WINDOWS_ENV_STRING_LIMIT;
+}
+
+/**
+ * The env of every bash, script and until_bash process. Project env cannot shadow inputs,
+ * engine-owned delivery keys (#2115), or the host CLI (#6525). The engine-built part goes
+ * through {@link deliverNodeEnvironment}, which moves a value too large for the
+ * environment to a file and refuses a literal read of it in `source`, the node's own body.
+ */
+export async function buildNodeShellEnvironment(
+  node: DagNode,
+  source: ExecInputSource,
+  ctx: ShellInputContext & Pick<RunLayersContext, 'execContext'>,
+  envVars: NodeJS.ProcessEnv | undefined,
+  executionContext: Omit<ExecNodeEnvironmentContext, 'inputEnvKeys'>
+): Promise<NodeJS.ProcessEnv> {
+  const inputs = inputEnvVars(node, ctx);
+  const managed = await deliverNodeEnvironment(
+    {
+      ...inputs.env,
+      ...buildExecNodeEnvironment({ ...executionContext, inputEnvKeys: Object.keys(inputs.env) }),
+    },
+    { nodeId: node.id, source, names: inputs.names, scratchDir: currentNodeScratchDir() }
+  );
+  return {
+    ...envVars,
+    ...managed,
+    ...hostCliEnvironment(ctx.execContext, envVars ?? {}),
+  };
 }
 
 export interface EnvDeliveryTarget {

@@ -25,7 +25,8 @@ import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { assertNodeSourceReadable, RunSourceUnreadableError } from '../../node-source';
 import { type RunLayersContext } from '../../run-context';
-import { nodeTemplateReferences, buildNodeShellEnvironment } from '../../references';
+import { nodeTemplateReferences } from '../../references';
+import { buildNodeShellEnvironment } from '../../../env-delivery';
 import { execMessageContext, runAndRecordExec, startExecNode } from './exec-run';
 
 /**

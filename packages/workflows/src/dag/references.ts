@@ -33,18 +33,7 @@ import {
   resolveInputValue,
 } from '../output-ref';
 import { readComposedMeta } from '../compiled-command';
-import {
-  type ExecNodeEnvironmentContext,
-  buildExecNodeEnvironment,
-  hostCliEnvironment,
-} from '../exec-environment';
-import {
-  currentNodeScratchDir,
-  substituteWorkflowVariables,
-  type TemplateReferences,
-} from '../workflow-variables';
-import { deliverNodeEnvironment } from '../env-delivery';
-import type { ExecInputSource } from '../exec-input-validation';
+import { substituteWorkflowVariables, type TemplateReferences } from '../workflow-variables';
 import {
   type AttentionOption,
   type AttentionRecommendation,
@@ -171,34 +160,6 @@ function composedInputText(
   if (isBindingDirectiveShape(value))
     return canonicalValueText(resolveBindingDirective(nodeId, name, value, ctx));
   return canonicalValueText(value);
-}
-
-/**
- * The env of every bash, script and until_bash process. Project env cannot shadow inputs,
- * engine-owned delivery keys (#2115), or the host CLI (#6525). The engine-built part goes
- * through {@link deliverNodeEnvironment}, which moves a value too large for the
- * environment to a file and refuses a literal read of it in `source`, the node's own body.
- */
-export async function buildNodeShellEnvironment(
-  node: DagNode,
-  source: ExecInputSource,
-  ctx: ShellInputContext & Pick<RunLayersContext, 'execContext'>,
-  envVars: NodeJS.ProcessEnv | undefined,
-  executionContext: Omit<ExecNodeEnvironmentContext, 'inputEnvKeys'>
-): Promise<NodeJS.ProcessEnv> {
-  const inputs = inputEnvVars(node, ctx);
-  const managed = await deliverNodeEnvironment(
-    {
-      ...inputs.env,
-      ...buildExecNodeEnvironment({ ...executionContext, inputEnvKeys: Object.keys(inputs.env) }),
-    },
-    { nodeId: node.id, source, names: inputs.names, scratchDir: currentNodeScratchDir() }
-  );
-  return {
-    ...envVars,
-    ...managed,
-    ...hostCliEnvironment(ctx.execContext, envVars ?? {}),
-  };
 }
 
 /**

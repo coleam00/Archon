@@ -6,11 +6,8 @@ import type { NodeExecutionRecord } from '../schemas/node-execution';
 import { hostSpawnFailure, type RawSubprocessRejection } from '../subprocess';
 import { currentAdoptedRunDir, substituteWorkflowVariables } from '../workflow-variables';
 import { getLog } from './log';
-import {
-  buildNodeShellEnvironment,
-  nodeTemplateReferences,
-  type TemplateSources,
-} from './references';
+import { nodeTemplateReferences, type TemplateSources } from './references';
+import { buildNodeShellEnvironment } from '../env-delivery';
 import type { RunLayersContext } from './run-context';
 import { runSubprocessUntilRunStops } from './run-control';
 

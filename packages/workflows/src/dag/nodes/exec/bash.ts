@@ -5,7 +5,8 @@ import type { ExecNode } from '../../../schemas';
 import { writeInvocationListings } from '../../../invocation-listings';
 import { currentAdoptedRunDir, substituteWorkflowVariables } from '../../../workflow-variables';
 import { type RunLayersContext } from '../../run-context';
-import { nodeTemplateReferences, buildNodeShellEnvironment } from '../../references';
+import { nodeTemplateReferences } from '../../references';
+import { buildNodeShellEnvironment } from '../../../env-delivery';
 import { runAndRecordExec, startExecNode } from './exec-run';
 
 /**
