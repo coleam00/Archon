@@ -47,6 +47,7 @@ import type {
   WorkflowEventType,
 } from './store/event-types';
 import type { IRunResumeStore } from './store/resume-store';
+import type { IConversationResetStore } from './store/conversation-reset-store';
 import type { IUsageHistoryStore } from './store/resume-snapshot';
 import type { StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
@@ -172,6 +173,7 @@ export type AttentionSignal = (onMove: () => void) => Promise<() => Promise<void
 export interface IWorkflowStore
   extends IRunTreeStore,
     IRunResumeStore,
+    IConversationResetStore,
     ICheckoutPathStore,
     IMetricRecordStore,
     IWorkflowRunNodeSessionStore,
@@ -185,16 +187,6 @@ export interface IWorkflowStore
     streamId: string,
     calls: import('./schemas/workflow-run').ToolCallAttention[]
   ): Promise<boolean>;
-  /** The runs the cancel below would cancel now, newest first, unlocked; judge them, then check the locked snapshot in its callback. */
-  listResumableRunsForConversation(conversationId: string): Promise<WorkflowRun[]>;
-  /**
-   * Atomically cancel resumable runs matching conversation_id or parent_conversation_id; return their pre-cancellation rows.
-   * Invoke assertMayCancel on the locked snapshot before any write; a thrown refusal aborts the transaction and is rethrown as is.
-   */
-  cancelResumableRunsForConversation(
-    conversationId: string,
-    assertMayCancel?: (runs: WorkflowRun[]) => void
-  ): Promise<WorkflowRun[]>;
   deleteWorkflowNodeSessions(filter: {
     workflow_name: string;
     scope_key?: string;
