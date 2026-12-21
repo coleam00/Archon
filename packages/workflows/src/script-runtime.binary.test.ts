@@ -15,8 +15,8 @@ test('a compiled Archon needs no bun on the PATH, but still needs uv', () => {
 test('validating a workflow reports no missing-runtime issue for bun, and still one for uv', async () => {
   const { providerRegistry } = await import('@archon/providers');
   const { validateWorkflowResources } = await import('./validator');
-  const { makeTestWorkflow } = await import('./test-utils');
-  const workflow = makeTestWorkflow({
+  const { makeTestResolvedWorkflow } = await import('./test-utils');
+  const workflow = makeTestResolvedWorkflow({
     name: 'test',
     nodes: [
       { id: 'js', script: 'console.log(1)', runtime: 'bun' },
