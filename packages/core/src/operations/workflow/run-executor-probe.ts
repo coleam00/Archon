@@ -1,5 +1,6 @@
 import { runExecutor, type RunExecutor } from '@archon/workflows/run-attention-resolution';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import type { OperationContext } from './context';
 
 /**
@@ -19,8 +20,8 @@ export type ExecutorProbe =
 /**
  * Ask every endpoint that `runExecutor` says may answer for `run`'s executor, in its order,
  * and report the first that does not prove absence. `except` skips one run's endpoint, for a
- * caller that governs that endpoint another way. Resume, cancel and pause all judge a live
- * owner through this, so none keeps its own idea of which endpoints count.
+ * caller that governs that endpoint another way. Resume, cancel, pause and abandon all judge
+ * a live owner through this, so none keeps its own idea of which endpoints count.
  */
 export async function probeRunExecutor(
   ctx: Pick<OperationContext, 'store' | 'probeRunOwner'>,
@@ -34,4 +35,17 @@ export async function probeRunExecutor(
     if (kind !== 'absent') return { kind, endpointRunId, recordedOwners };
   }
   return { kind: 'absent', recordedOwners };
+}
+
+/**
+ * Why cancel or abandon left `runId` unchanged when its executor's endpoint, at
+ * `endpointRunId`, could not be asked (`unproven`): a listener that does not answer is never
+ * read as gone.
+ */
+export function unprovenExecutorRefusal(runId: string, endpointRunId: string): string {
+  return (
+    `Run ${runId} is executed by the process listening at run ${endpointRunId}, ` +
+    `which could not be asked, so it may still be running. The run was not changed. ` +
+    unprovenOwnerAdvice(endpointRunId)
+  );
 }

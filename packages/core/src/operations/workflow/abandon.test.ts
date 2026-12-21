@@ -4,7 +4,7 @@ import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
 import { workflowEventRowSchema } from '@archon/workflows/schemas/workflow-event';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
@@ -22,6 +22,11 @@ import {
   createRunResourceRelease,
   VERIFICATION_IMAGE_RECORD_DIR,
 } from '../../services/cleanup/run-verification-images';
+import {
+  probeRunOwnerEndpoint,
+  runLiveOwnerPath,
+  startRunLiveOwner,
+} from '../../services/run-live-owner';
 import { DetachedRunOwnerUnavailableError } from '../../services/run-owner-stop';
 import {
   operator,
@@ -850,6 +855,132 @@ describe('abandon owned worktrees', () => {
     mockRequestDetachedRunStop.mockReset();
     mockRequestDetachedRunStop.mockRejectedValue(
       new DetachedRunOwnerUnavailableError('run-1', 'ENOENT', 'unreachable')
+    );
+  });
+
+  // A process started on a sub-run publishes its endpoint for that sub-run alone, and once the
+  // sub-run finishes it goes on to continue the parent (`runExecutor`). Abandoning that parent
+  // must find the process through the finished sub-run's endpoint and refuse: the run is not dead.
+  describe('a parent its finished sub-run continued', () => {
+    function parentAndChild(status: WorkflowRun['status']): {
+      parent: WorkflowRun;
+      child: WorkflowRun;
+    } {
+      const parent = owned(`abandon-parent-${randomUUID()}`, { status });
+      const child = owned(`abandon-child-${randomUUID()}`, {
+        parent_run_id: parent.id,
+        status: 'completed',
+      });
+      mockGetWorkflowRun.mockResolvedValue(parent);
+      mockFindChildRuns.mockImplementation(async id => (id === parent.id ? [child] : []));
+      mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
+      return { parent, child };
+    }
+    const refusal = (abandon: Promise<unknown>) =>
+      abandon.then(
+        () => {
+          throw new Error('expected abandon to be refused');
+        },
+        (rejection: unknown) => {
+          expect(rejection).toBeInstanceOf(AbandonRefusedError);
+          return rejection as InstanceType<typeof AbandonRefusedError>;
+        }
+      );
+
+    test.each([
+      ['running', true],
+      ['paused', false],
+    ] as const)(
+      'refuses a %s parent while that process answers, naming it',
+      async (status, advisesCancel) => {
+        const { parent, child } = parentAndChild(status);
+        const live = await startRunLiveOwner(child.id);
+        try {
+          const error = await refusal(operations.abandonWorkflow(parent.id, operator));
+
+          expect(error.reason).toBe('not_stopped');
+          expect(error.message).toContain(child.id);
+          expect(error.message).toContain('pid 4242');
+          expect(error.message.includes('Cancel it')).toBe(advisesCancel);
+          expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+          expect(reclaim).not.toHaveBeenCalled();
+          expect(mockRequestDetachedRunStop.mock.calls).toEqual([[parent.id]]);
+        } finally {
+          await live.close();
+        }
+      }
+    );
+
+    // A finished sub-run executes nothing, but its parent's process may still continue from
+    // its outcome (a `join: all_done` fan-out reads a failed child), so it is not dead either.
+    test("refuses a failed sub-run while its parent's process answers, saying why", async () => {
+      const parent = owned(`abandon-parent-${randomUUID()}`, { status: 'running' });
+      const child = owned(`abandon-child-${randomUUID()}`, {
+        parent_run_id: parent.id,
+        status: 'failed',
+      });
+      mockGetWorkflowRun.mockImplementation(async id => (id === parent.id ? parent : child));
+      mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
+      const live = await startRunLiveOwner(parent.id);
+      try {
+        const error = await refusal(operations.abandonWorkflow(child.id, operator));
+
+        expect(error.reason).toBe('not_stopped');
+        expect(error.message).toContain(
+          `may still continue its parent run ${parent.id} from this sub-run's outcome`
+        );
+        expect(error.message).not.toContain('still executed');
+        expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+        expect(reclaim).not.toHaveBeenCalled();
+      } finally {
+        await live.close();
+      }
+    });
+
+    test('abandons it and releases its checkout once that process has gone', async () => {
+      const { parent, child } = parentAndChild('running');
+      const live = await startRunLiveOwner(child.id);
+      await live.close();
+
+      const result = await operations.abandonWorkflow(parent.id, operator);
+
+      expect(result.owner.kind).toBe('no_owner_answered');
+      expect(result.cancelled).toBe(true);
+      expect(mockCancelWorkflowRun).toHaveBeenCalledWith(parent.id, { cancel_reason: 'operator' });
+      expect(reclaim.mock.calls.map(([run]) => run.id)).toEqual([parent.id]);
+    });
+
+    // A socket this user may not open is a live listener that cannot be asked: it does not
+    // prove the process gone. Root bypasses the permission check.
+    test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'refuses it, naming the sub-run, when that process cannot be asked',
+      async () => {
+        const { parent, child } = parentAndChild('running');
+        const live = await startRunLiveOwner(child.id);
+        chmodSync(runLiveOwnerPath(child.id), 0o000);
+        try {
+          // Not this process's own endpoint, as the operator's command sees it.
+          const error = await refusal(
+            createWorkflowOperations({
+              getUserRole: async () => undefined,
+              store,
+              hostStore: { isolation: isolationStore },
+              requestDetachedRunStop: mockRequestDetachedRunStop,
+              isRunOwnedByThisProcess,
+              probeRunOwner: probeRunOwnerEndpoint,
+              reclaimContainerEnv: mockReclaimContainerEnv,
+              reclaimRunWorktree: reclaim,
+            }).abandonWorkflow(parent.id, operator)
+          );
+
+          expect(error.reason).toBe('not_stopped');
+          expect(error.message).toContain(child.id);
+          expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+          expect(reclaim).not.toHaveBeenCalled();
+        } finally {
+          await live.close();
+        }
+      }
     );
   });
 

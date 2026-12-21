@@ -464,6 +464,6 @@ test('cancel cascade guidance names the CLI command', async () => {
   });
   await click('cancel:run');
   expect(slack.posts.at(-1)).toMatchObject({
-    text: "Stopped the run's live owner process (pid 123), then cancelled the run.\n:warning: 2 sub-run(s) could not be cancelled and may still be running — check `archon workflow status`.",
+    text: "Stopped the run's live owner process (pid 123), then cancelled the run.\n:warning: 2 sub-run(s) could not be cancelled and may still be running; check `archon workflow status`.",
   });
 });

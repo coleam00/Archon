@@ -3293,7 +3293,9 @@ removing it. A cleanup warning does not change `ok: true`.
 
 Discard a workflow run by marking it `cancelled`. `cancelled` releases the run's
 worktree lock and resource slot, so abandon first asks the run's live-owner endpoint on
-this host:
+this host. When that endpoint is silent, it also asks every endpoint that may answer for
+the run's executor, as `workflow cancel` does: the root whose process runs a sub-run, or a
+finished sub-run whose process continues its parent.
 
 - **An owner answers:** abandon stops it through the same path as `workflow cancel`
   (proves the owner, stops safely targetable groups, waits), then records `cancelled`.
@@ -3308,7 +3310,13 @@ this host:
   Verification-image inventory warnings are returned in the immediate result only;
   they are not saved as cleanup events. Keep that result for recovery guidance and
   any warnings missing from the run history.
-- **No owner answers:** abandon records `cancelled` and prints what the run recorded:
+- **The run's executor answers at another run:** abandon refuses (`not_stopped`), naming
+  that run and the process, and leaves the run unchanged: abandon does not stop a process
+  it was not asked about. Cancel a pending or running run instead, or abandon the run once
+  that process has exited. An endpoint that cannot be asked is refused the same way.
+  A failed or cancelled sub-run is refused the same way while its root's or parent's
+  process answers: that process may still continue the parent from the sub-run's outcome.
+- **Nothing answers for the run's executor:** abandon records `cancelled` and prints what the run recorded:
   the host and pid of the process that last executed it, and its last activity. If that
   host is not this one, or the owner ran as another user on this host, it says so:
   abandon can only reach owners on its own host running as its own user. Nothing
@@ -3372,7 +3380,7 @@ message. The codes are cancel's for the same states:
 | `no_run`, `several_runs` | The item has no pending, running or paused run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may abandon it. |
 | `not_running` | The run is completed, or cancelled with no worktree left to release (its isolation record says destroyed and the checkout is gone), or it changed while abandon recorded it. |
-| `not_stopped` | A live owner answered but could not be stopped. |
+| `not_stopped` | A live owner answered but could not be stopped, or the run's executor answers, or cannot be asked, at another run of its tree. |
 | `some_refused` | With `--all`: `abandoned` lists the runs abandoned, `refused` each other with its refusal. |
 | `input_invalid` | The input names neither one run nor one item. |
 
@@ -3389,8 +3397,8 @@ run that is still at the commit it was cut from is deleted with the worktree; a 
 the launch named is always kept. The result lists each removed worktree, its branch,
 and whether the branch was deleted (`releasedWorktrees[].branchDeleted` in `--json`), and the isolation record is marked `destroyed`.
 
-When the selected run is a sub-run and no owner answers at its own endpoint,
-Archon retains its subtree's owned checkouts. A sub-run can execute inside an enclosing
+When the selected run is a sub-run and no owner answers at its own endpoint or, as
+above, at another run of its tree, Archon retains its subtree's owned checkouts. A sub-run can execute inside an enclosing
 run without publishing its own endpoint; silence does not establish that execution
 stopped. Cancellation still succeeds, with cleanup warnings. A separately resumed
 sub-run whose exact owner is stopped without warnings can release its owned checkout.

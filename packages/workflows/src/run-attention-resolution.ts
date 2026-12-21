@@ -86,8 +86,8 @@ export interface RunExecutor {
 
 /**
  * Find the processes that may execute `run`: the one rule attention, `workflow wait`, and
- * `workflow resume`, `cancel` and `pause` (through core's `probeRunExecutor`) judge an owner
- * by. A process publishes one endpoint, for the run it was
+ * `workflow resume`, `cancel`, `pause` and `abandon` (through core's `probeRunExecutor`) judge
+ * an owner by. A process publishes one endpoint, for the run it was
  * started on, and executes other runs of the tree without one: the sub-runs it starts, and,
  * once the sub-run it was started on has ended, the parent it continues with that parent's
  * later sub-runs. So the endpoint of an ancestor, or of a finished sub-run, answers for `run`

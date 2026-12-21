@@ -1,5 +1,6 @@
 import { hostname } from 'node:os';
 import { releaseRunScratch } from '@archon/workflows/run-scratch';
+import { isTerminalRunStatus } from '@archon/workflows/schemas/run-status';
 import { readExecutionOwner, readOwnedWorktree } from '@archon/workflows/schemas/workflow-run';
 import type {
   ExecutionOwnerRecord,
@@ -12,7 +13,9 @@ import {
   type RunWorktreeRelease,
 } from '../../services/cleanup/run-worktree';
 import type { RunActor } from '../run-authorization';
+import { isCancellableRun } from './cancel';
 import { getLog, releaseRunResources, type OperationContext } from './context';
+import { probeRunExecutor, unprovenExecutorRefusal } from './run-executor-probe';
 import {
   cancelRunAndCleanup,
   findParentBlockedOn,
@@ -44,7 +47,8 @@ export function describeReleasedWorktrees(released: readonly ReleasedWorktree[] 
  *   isolation record says destroyed and the checkout is gone), or its state changed while
  *   abandon was recording.
  * `not_stopped`: a live owner answered, or its endpoint could not be asked, and abandon
- *   could not stop it.
+ *   could not stop it; or the run's executor answers, or cannot be asked, at another run's
+ *   endpoint (`runExecutor`), which abandon does not stop.
  *
  * The message states the reason and what the operator can do; surfaces show it as is.
  */
@@ -106,8 +110,10 @@ export interface AbandonConversationRunsResult {
  * retry.
  *
  * `cancelled` releases the run's worktree lock and resource slot, so a live owner is
- * stopped first. When no owner answers, the result carries the recorded owner facts;
- * no timer, age, or PID decides that the run is dead.
+ * stopped first. An executor that answers for the run at another run's endpoint (a sub-run
+ * inside its root's process, or a parent a finished sub-run's process continues) is not
+ * stopped: abandon refuses. When nothing answers, the result carries the recorded owner
+ * facts; no timer, age, or PID decides that the run is dead.
  */
 export async function abandonWorkflow(
   ctx: OperationContext,
@@ -119,6 +125,7 @@ export async function abandonWorkflow(
   await assertAbandonable(ctx, run);
   const owner = await stopLiveOwner(ctx, run);
   if (owner.kind === 'not_stopped') throw new AbandonRefusedError('not_stopped', owner.message);
+  if (owner.kind === 'no_owner_answered') await assertNoExecutorElsewhere(ctx, run);
   const result = await recordAbandonment(
     ctx,
     run,
@@ -139,6 +146,40 @@ export async function abandonWorkflow(
     ...(warnings.length ? { cleanupWarnings: warnings } : {}),
     ...(releasedWorktrees.length ? { releasedWorktrees } : {}),
   };
+}
+
+/**
+ * Nothing answered at the run's own endpoint, but its executor may answer at another run's
+ * (`runExecutor`): a sub-run inside its root's process, or a parent a finished sub-run's
+ * process continues. For a finished (failed or cancelled) sub-run that is the process that
+ * may still continue its parent from this sub-run's outcome. Abandon records a run dead and
+ * releases its checkout, so it refuses while that process answers or cannot be asked.
+ */
+async function assertNoExecutorElsewhere(ctx: OperationContext, run: WorkflowRun): Promise<void> {
+  const executor = await probeRunExecutor(ctx, run, { except: run.id });
+  if (executor.kind === 'absent') return;
+  const at = executor.endpointRunId;
+  if (executor.kind === 'unproven')
+    throw new AbandonRefusedError('not_stopped', unprovenExecutorRefusal(run.id, at));
+  const unchanged = `Abandon records a run whose process is gone, so run ${run.id} was not changed.`;
+  if (isTerminalRunStatus(run.status) && run.parent_run_id)
+    throw new AbandonRefusedError(
+      'not_stopped',
+      `Run ${run.id} has finished (${run.status}), but the process that answers on this host at run ${at} may still ` +
+        `continue its parent run ${run.parent_run_id} from this sub-run's outcome. ${unchanged} ` +
+        'Abandon it once that process has exited.'
+    );
+  const [recorded] = executor.recordedOwners;
+  const ownerName = recorded
+    ? `host ${recorded.host}, pid ${String(recorded.pid)}`
+    : 'no recorded owner';
+  throw new AbandonRefusedError(
+    'not_stopped',
+    `Run ${run.id} is still executed by the process (${ownerName}) that answers on this host at run ${at}. ${unchanged} ` +
+      (isCancellableRun(run)
+        ? 'Cancel it to stop it at its next status check, or abandon it once that process has exited.'
+        : 'Abandon it once that process has exited.')
+  );
 }
 
 async function recordAbandonment(

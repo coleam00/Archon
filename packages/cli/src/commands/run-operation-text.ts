@@ -3,6 +3,7 @@
  * `workflow pause`, `workflow resume`, `workflow restart`, `workflow end-turn`) read as CLI text: each run they acted on, and a refusal that lists the runs
  * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
+import { cascadeFailureWarning } from '@archon/chat-contract';
 import type {
   RunAbandoned,
   RunAbandonRefusal,
@@ -39,12 +40,9 @@ function runTreeCancellationWarnings(
   cascadeFailures: number,
   blockedParentRunId: string | null
 ): string[] {
+  const cascade = cascadeFailureWarning(cascadeFailures);
   return [
-    ...(cascadeFailures > 0
-      ? [
-          `Warning: ${String(cascadeFailures)} sub-run(s) could not be cancelled and may still be running — check \`archon workflow status\`.`,
-        ]
-      : []),
+    ...(cascade ? [`Warning: ${cascade}`] : []),
     ...(blockedParentRunId
       ? [
           `Warning: parent run ${blockedParentRunId} was blocked on this sub-run and stays paused.`,
