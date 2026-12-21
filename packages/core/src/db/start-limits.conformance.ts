@@ -3,7 +3,9 @@
  * PostgreSQL integration tests: admission counts a limited binding's starts per item,
  * refuses the one past the limit with a reason, lets a grant allow one more, and starts the
  * count again when the limit's reset workflow completes on the item. A start refused at its
- * limit, or by preparation before launch, stops its item on the run whose end caused it.
+ * limit, or by preparation before launch, stops its item on the run whose end caused it;
+ * when that run observes its item it has no stop, so the refusal is listed on its own on the
+ * item (`refusalStopRun`).
  */
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
@@ -17,8 +19,10 @@ import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schem
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { pool } from './connection';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { attentionQueueSource } from '../operations/attention-queue';
-import { ask, deleteByAge, type Harness } from './item-asks.conformance';
+import { ask, deleteByAge, itemDeps, type Harness } from './item-asks.conformance';
+import { createOnItem } from './item-stops.conformance';
 import { checks, HEAD } from './item-waits.conformance';
 import { dropRetriedRefusal } from './item-stops';
 import { listStoredRefusedStarts } from './refused-starts';
@@ -437,6 +441,76 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         receiptIds: [identity.receiptId],
       });
       expect(pending).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("a start an observing run's end caused and that was refused is listed on its item until a step moves it on", async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const { claimed, start, admitted, finish } = starts(harness);
+      const limit = { name: 'check', starts: 1 };
+      const entriesOn = async (key: string) =>
+        splitAttentionRead(await listAttentionQueue(itemDeps(harness).queue)).values.filter(
+          entry => entry.item?.key === key
+        );
+      // A run of `watch`, which observes the item, ends on it and causes a start there.
+      const observerOn = async (key: string) => {
+        const observer = await createOnItem(harness, 'watch', key, true);
+        await finish(observer);
+        return { observer, cause: { source: RUN_ENDED_SOURCE_ACTOR, id: observer } };
+      };
+      const refusals = {
+        // The item's one start is used by a step, so the observer's start is refused at it.
+        'obs-limit': async (key: string) => {
+          await admitted(key, { limit });
+          const { observer, cause } = await observerOn(key);
+          const refused = await start(key, { limit }, cause);
+          expect(refused.result?.status).toBe('refused');
+          return { observer, receiptId: refused.receiptId };
+        },
+        'obs-prep': async (key: string) => {
+          const { observer, cause } = await observerOn(key);
+          const identity = await claimed(key, {}, cause);
+          await store.failStartBindingPreparation({
+            ...identity,
+            retryable: false,
+            error: 'launch_preparation_failed',
+            refusal: 'no_default_provider',
+          });
+          return { observer, receiptId: identity.receiptId };
+        },
+      };
+      for (const [key, refuse] of Object.entries(refusals)) {
+        const { observer, receiptId } = await refuse(key);
+        // An observing run is never listed as stopped, so its stop records nothing.
+        expect(
+          readItemStopped((await store.getWorkflowRun(observer))?.metadata ?? {})
+        ).toBeUndefined();
+        const entries = await entriesOn(key);
+        expect(entries).toContainEqual(
+          expect.objectContaining({
+            kind: 'refused_start',
+            start: expect.objectContaining({
+              receiptId,
+              causedBy: { runId: observer, workflow: 'watch' },
+            }),
+          })
+        );
+        expect(
+          entries.filter(entry => entry.kind === 'stopped' && entry.stoppedIn.runId === observer)
+        ).toEqual([]);
+
+        // A step that started on the item since, and ended, moves it on.
+        await finish(await createOnItem(harness, 'hand', key));
+        expect(
+          (await entriesOn(key)).filter(
+            entry => entry.kind === 'refused_start' && entry.start.receiptId === receiptId
+          )
+        ).toEqual([]);
+      }
     } finally {
       await harness.close();
     }
