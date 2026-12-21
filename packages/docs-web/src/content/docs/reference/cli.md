@@ -2913,7 +2913,7 @@ message:
 | `not_permitted` | Only the user who started the run, or an admin, may pause it. |
 | `not_running` | The run is not running: paused at a gate or a wait, already paused by an operator, pending, completed, failed or cancelled. The message says which. |
 | `sub_run` | The run runs inside a node of its root run; pause the root, which pauses when that node ends. The message names the root. |
-| `no_owner_answered` | No live owner answers for the run on this host, so nothing would reach a node boundary. If its process is gone, `workflow resume` or `workflow abandon` it. |
+| `no_owner_answered` | No live owner answers for the run on this host, at its own endpoint or at the endpoint of the run its process was started for, so nothing would reach a node boundary. If its process is gone, `workflow resume` or `workflow abandon` it. |
 | `owner_unreachable` | The recorded owner runs on another host or as another user; pause it from there. |
 | `some_refused` | With `--all`: `requested` lists the runs whose pause was requested, `refused` each other with its refusal. |
 | `input_invalid` | The input names neither one run nor one item. |
@@ -3114,8 +3114,8 @@ surface (this command, the Web UI's Cancel action,
 [`POST /api/run/cancel`](/reference/api/), and the Slack Cancel button) does the same thing, decided by the run's status and who owns it:
 
 - **The run is `pending` and no process holds it** (an admitted start, or a detached
-  launch, that no process has picked up; for a `workflow:` sub-run, no owner answers for
-  any of its ancestor runs either): cancel takes the run's owner lock, records it
+  launch, that no process has picked up; for a `workflow:` sub-run, nothing answers for the
+  process that would execute it either, as described below): cancel takes the run's owner lock, records it
   `cancelled` while it is still pending, and releases the lock. A starter takes the same
   lock and checks the run is still pending before it prepares a checkout, so the start
   never runs and its resource slot frees. Cancel stops no process and prints no
@@ -3227,11 +3227,17 @@ work stopped. After verifying that the owner process is gone, use
 `workflow abandon --run <run-id>`. A pending run with no owner needs no abandon; cancel ends it
 as described above.
 
-A running `workflow:` sub-run normally executes inside its root run's process, and the
-root's row keeps the worktree lock and resource slot. When no owner answers for the sub-run
-itself but one answers for its root, cancel records `cancelled` and the root's executor
-stops the sub-run at its next status check. When no owner answers for the root either,
-cancel refuses and points at abandon, as for any other running run. A sub-run resumed on its own (after a
+A process publishes one owner endpoint, for the run it was started on, and executes other
+runs of the tree without one: a `workflow:` sub-run normally executes inside its root run's
+process, and when a sub-run that was resumed on its own finishes, its process goes on to
+continue the parent it was blocking, at any depth. Cancel, resume, pause and
+[`workflow wait`](#workflow-wait) find that process by one rule: an ancestor's endpoint, or
+a finished sub-run's, answers for the run when both record the same process (or the
+ancestor records none). When no owner answers for the run itself but one answers by that
+rule, cancel records `cancelled` and that executor stops the run at its next status check;
+the process is not stopped, because it was started for another run. When the endpoint that
+would answer cannot be asked, cancel refuses `not_stopped` and names that run. When nothing
+answers, cancel refuses and points at abandon, as for any other running run. A sub-run resumed on its own (after a
 durable wait or a scheduled resume) has its own owner, and cancel stops that owner like
 any other run's. Only a `pending` or `running` run can be
 cancelled; abandon a paused or failed run instead.
