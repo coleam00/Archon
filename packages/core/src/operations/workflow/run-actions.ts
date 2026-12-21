@@ -1,6 +1,7 @@
 import {
   RESUMABLE_WORKFLOW_STATUSES,
   attentionForm,
+  isScheduledWorkflowResume,
   pausedAttentionWait,
   readExecutionOwner,
   recordedResumeRefusal,
@@ -8,6 +9,16 @@ import {
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import {
+  capturedSourceFailureMessage,
+  type WorkflowSourceGoneError,
+} from '@archon/workflows/run-source';
+import { recordedSourceGone } from '@archon/workflows/workflow-source';
+import {
+  WorkflowNotResumableError,
+  executionClaim,
+  type IWorkflowStore,
+} from '@archon/workflows/store';
 import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { restartRefusalOf } from '../../workflows/run-restart';
@@ -15,7 +26,7 @@ import { runExecutor } from '@archon/workflows/run-attention-resolution';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import type { RunActor } from '../run-authorization';
 import { hostname } from 'node:os';
-import type { OperationContext } from './context';
+import { getLog, type OperationContext } from './context';
 import { ResumeRefusedError } from './resume-refusal';
 
 export interface WorkflowStatusData {
@@ -87,7 +98,7 @@ export async function resumeWorkflow(
   if (run.status === 'running') {
     await assertNoLiveOwner(ctx, run);
     if (refusal === 'no_checkout') throw noCheckoutError(run);
-    return run;
+    return admitWithSource(ctx, run);
   }
   // Abandon removes a run's worktree, so a cancelled run has no checkout left to continue.
   // The text does not say "abandoned": a cancel with a live owner also ends it cancelled.
@@ -121,7 +132,61 @@ export async function resumeWorkflow(
     });
   }
   if (refusal === 'no_checkout') throw noCheckoutError(run);
+  return admitWithSource(ctx, run);
+}
+
+/** `run`, admitted, unless its stored source is gone: then the resume fails it (`failOnGoneSource`). */
+async function admitWithSource(ctx: OperationContext, run: WorkflowRun): Promise<WorkflowRun> {
+  const gone = await recordedSourceGone(run.metadata);
+  if (gone) return failOnGoneSource(ctx.store, run, gone);
   return run;
+}
+
+/**
+ * Settle a resume that found `run`'s stored source gone (its store entry or its link to it is
+ * missing), and refuse it as `source_unavailable`. The link is never recreated, so no resume
+ * can continue the run: a paused or `running` run is failed with stop reason
+ * `source_unavailable`, as the executor fails it, and only while it carries the claim read
+ * here. A failed run keeps its stop reason, and its scheduled resume is dropped so no wake
+ * retries it. When another process moved the run since it was read, nothing is written and
+ * the resume is refused as a lost claim.
+ */
+export async function failOnGoneSource(
+  store: Pick<IWorkflowStore, 'failWorkflowRun' | 'updateWorkflowRun' | 'getWorkflowRun'>,
+  run: WorkflowRun,
+  gone: WorkflowSourceGoneError
+): Promise<never> {
+  getLog().warn({ runId: run.id, path: gone.path }, 'workflow.resume_source_gone');
+  let outcome: string;
+  if (run.status === 'failed') {
+    if (isScheduledWorkflowResume(run.metadata.scheduled_resume))
+      await store.updateWorkflowRun(run.id, { metadata: { scheduled_resume: null } });
+    outcome = 'stays failed';
+  } else {
+    const { failed } = await store.failWorkflowRun(
+      run.id,
+      capturedSourceFailureMessage(gone.root, gone),
+      {
+        exitReason: 'source_unavailable',
+        expectedExecutionClaim: executionClaim(run.metadata),
+        pausedUnderClaim: true,
+      }
+    );
+    if (!failed) {
+      const fresh = await store.getWorkflowRun(run.id);
+      throw new WorkflowNotResumableError(run.id, fresh?.status ?? 'unknown');
+    }
+    outcome = 'failed';
+  }
+  const restart = restartCommandFor(run);
+  throw new ResumeRefusedError({
+    kind: 'source_unavailable',
+    message:
+      `Run ${run.id} ${outcome}: its stored workflow source is gone (${gone.message}), so it ` +
+      'cannot be resumed.' +
+      (restart ? ` Start it again with runRestart (on the CLI: \`${restart}\`).` : ''),
+    ...(restart === undefined ? {} : { restartCommand: restart }),
+  });
 }
 
 /** A `not_resumable` refusal, naming the restart command when the run has one. */

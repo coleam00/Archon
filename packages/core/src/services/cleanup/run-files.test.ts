@@ -419,7 +419,7 @@ test('cleanup removes no shared entry while the run links cannot be read', async
   expect(report.removedSourceEntries).toBe(0);
   expect(report.failed).toContainEqual({
     path: getWorkflowSourceStoreDirForRoot(projectRoot),
-    error: expect.stringContaining('not swept'),
+    error: expect.stringContaining(`not swept: Cannot read the run links in ${runsDir}`),
   });
   expect(existsSync(entry)).toBe(true);
 

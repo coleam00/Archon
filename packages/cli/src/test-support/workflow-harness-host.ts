@@ -75,6 +75,8 @@ mock.module('@archon/core/workflows/sql-host', () => ({
           operationWorkflowDb.cancelResumableRunsForConversation(...args),
         findWorkflowRunsByIdPrefix: operationWorkflowDb.findWorkflowRunsByIdPrefix,
         listWorkflowRuns: (...args) => operationWorkflowDb.listDashboardRuns(...args),
+        failWorkflowRun: (...args) => operationWorkflowDb.failWorkflowRun(...args),
+        updateWorkflowRun: (...args) => operationWorkflowDb.updateWorkflowRun(...args),
       },
       hostStore: {
         isolation: {

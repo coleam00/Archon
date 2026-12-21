@@ -1,6 +1,12 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeEach } from 'bun:test';
 import { chmodSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { resumeRefusalOf } from './resume-refusal';
 import { hostname } from 'node:os';
 import {
   probeRunOwnerEndpoint,
@@ -19,6 +25,8 @@ import {
   makePausedRun,
   makeDashboardRun,
   mockFindChildRuns,
+  mockFailWorkflowRun,
+  mockUpdateWorkflowRun,
   ResumeRefusedError,
   getWorkflowStatus,
   resumeWorkflow,
@@ -436,4 +444,125 @@ describe('resumeWorkflow on a running run', () => {
       expect((await refusal(run.id)).refusal.kind).toBe('owner_unreachable');
     }
   );
+});
+
+describe('resumeWorkflow on a run whose stored source is gone', () => {
+  const trackTempRoot = trackTempRoots();
+  const KEY = 'a'.repeat(64);
+
+  beforeEach(() => {
+    mockGetWorkflowRun.mockClear();
+    mockFailWorkflowRun.mockClear();
+    mockUpdateWorkflowRun.mockClear();
+  });
+
+  /** A keyed run whose `runs/<id>` link points at its `store/<key>` entry, as publication leaves it. */
+  async function keyedRun(overrides: Partial<WorkflowRun> = {}) {
+    const home = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-resume-source-')));
+    const entry = join(home, 'workflow-source', 'store', KEY);
+    const link = join(home, 'workflow-source', 'runs', 'run-1');
+    await mkdir(entry, { recursive: true });
+    await mkdir(join(link, '..'), { recursive: true });
+    await symlink(entry, link, process.platform === 'win32' ? 'junction' : 'dir');
+    const run = makePausedRun({
+      ...overrides,
+      metadata: {
+        execution_claim: 'claim-1',
+        workflow_source: {
+          version: 1,
+          root: link,
+          origin: '/authoring',
+          captured_at: '2026-01-01T00:00:00.000Z',
+          digest: 'digest',
+          store_key: KEY,
+          file_count: 0,
+          byte_count: 0,
+        },
+        ...overrides.metadata,
+      },
+    });
+    mockGetWorkflowRun.mockResolvedValueOnce(run);
+    return { run, entry, link };
+  }
+
+  async function refusal(): Promise<InstanceType<typeof ResumeRefusedError>> {
+    const error = await resumeWorkflow('run-1', operator).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ResumeRefusedError);
+    return error as InstanceType<typeof ResumeRefusedError>;
+  }
+
+  test.each([
+    ['its link', 'link'],
+    ['its store entry', 'entry'],
+  ] as const)(
+    'fails a paused run under its claim when %s is gone, naming the path',
+    async (_, removed) => {
+      const paths = await keyedRun();
+      await rm(paths[removed], { recursive: true, force: true });
+
+      const error = await refusal();
+
+      expect(error.refusal).toMatchObject({
+        kind: 'source_unavailable',
+        restartCommand: 'archon workflow restart --run run-1',
+      });
+      expect(error.message).toContain(`Run run-1 failed: its stored workflow source is gone`);
+      expect(error.message).toContain(paths[removed]);
+      expect(mockFailWorkflowRun).toHaveBeenCalledTimes(1);
+      const [id, message, options] = mockFailWorkflowRun.mock.calls[0];
+      expect(id).toBe('run-1');
+      expect(message).toContain(`captured workflow source at ${paths.link} is missing or altered`);
+      expect(options).toEqual({
+        exitReason: 'source_unavailable',
+        expectedExecutionClaim: 'claim-1',
+        pausedUnderClaim: true,
+      });
+    }
+  );
+
+  test('a run whose source is present resumes with no write', async () => {
+    const { run } = await keyedRun();
+
+    expect(await resumeWorkflow('run-1', operator)).toBe(run);
+    expect(mockFailWorkflowRun).not.toHaveBeenCalled();
+    expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  test('a failed run keeps its status and loses its scheduled resume', async () => {
+    const { link } = await keyedRun({
+      status: 'failed',
+      metadata: {
+        scheduled_resume: {
+          reason: 'quota',
+          resumeAt: '2026-01-01T00:00:00.000Z',
+          deadlineAt: '2026-01-02T00:00:00.000Z',
+          attempt: 1,
+          maxAttempts: 3,
+        },
+      },
+    });
+    await rm(link, { force: true });
+
+    const error = await refusal();
+
+    expect(error.refusal.kind).toBe('source_unavailable');
+    expect(error.message).toContain('Run run-1 stays failed');
+    expect(mockFailWorkflowRun).not.toHaveBeenCalled();
+    expect(mockUpdateWorkflowRun).toHaveBeenCalledWith('run-1', {
+      metadata: { scheduled_resume: null },
+    });
+  });
+
+  test('records nothing when another process moved the run first', async () => {
+    const { run, link } = await keyedRun();
+    await rm(link, { force: true });
+    mockFailWorkflowRun.mockResolvedValueOnce({ failed: false });
+    // The read after the lost write finds another process running it.
+    mockGetWorkflowRun.mockResolvedValueOnce({ ...run, status: 'running' });
+
+    const error = await resumeWorkflow('run-1', operator).catch((e: unknown) => e);
+
+    expect(resumeRefusalOf(error)?.kind).toBe('already_continuing');
+    expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
+  });
 });

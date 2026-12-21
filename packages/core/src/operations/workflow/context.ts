@@ -36,6 +36,8 @@ export interface WorkflowOperationsDeps {
     | 'listWorkflowRuns'
     | 'findWorkflowRunsByIdPrefix'
     | 'getCodebase'
+    | 'failWorkflowRun'
+    | 'updateWorkflowRun'
   >;
   hostStore: { isolation: IIsolationStore };
   requestDetachedRunStop: typeof requestDetachedRunStop;

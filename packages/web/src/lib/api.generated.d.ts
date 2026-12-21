@@ -14552,6 +14552,14 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'source_unavailable';
+          message: string;
+          /** @enum {boolean} */
+          final: true;
+          restartCommand?: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'not_continuable_here';
           message: string;
           /** @enum {boolean} */
@@ -14710,6 +14718,14 @@ export interface components {
                   message: string;
                   /** @enum {boolean} */
                   final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'source_unavailable';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: true;
+                  restartCommand?: string;
                 }
               | {
                   /** @enum {string} */
