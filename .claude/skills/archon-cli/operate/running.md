@@ -97,8 +97,9 @@ checkout, so a branch that exists only in another clone is not there.
 
 Every run executes in its own background process, never in your shell. Without
 `--no-follow`, `workflow run` follows the run's output to its end and exits 0 when it
-completed or waits for an operator, 1 when it failed or was cancelled. Ctrl-C stops
-following and leaves the run running; `archon workflow cancel` cancels it. A refused
+completed, its own `cancel:` node ended it (last line `Ended by the workflow at node
+'<id>': <reason>`), or it waits for an operator; 1 when it failed or was cancelled any
+other way. Ctrl-C stops following and leaves the run running; `archon workflow cancel` cancels it. A refused
 start exits 2. `--json` prints the start without following, as `--no-follow` does. A
 start needs a CLI identity: `ARCHON_USER_ID`, or `USER`.
 

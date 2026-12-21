@@ -803,8 +803,8 @@ archon workflow run --workflow archon-ship --project my-app \
 
 | Exit | When |
 |------|------|
-| `0` | The run completed, or it waits for an operator. The last line names the wait, as [`workflow wait`](#workflow-wait) does. |
-| `1` | The run failed or was cancelled, including by its own `cancel:` node. The last line names `archon workflow get <run-id>`. Also a usage error, or a queued start that was withdrawn or refused before it ran. |
+| `0` | The run completed, its own `cancel:` node ended it, or it waits for an operator. For a run its `cancel:` node ended, the last line is `Ended by the workflow at node '<id>': <reason>`; for a wait, it names the wait, as [`workflow wait`](#workflow-wait) does. |
+| `1` | The run failed, or was cancelled by anything but its own `cancel:` node. The last line names `archon workflow get <run-id>`. Also a usage error, or a queued start that was withdrawn or refused before it ran. |
 | `2` | `runStart` refused the start: an unknown project or workflow, missing or undeclared inputs, a run `--adopt` or `--supersedes` cannot continue, no CLI user, or a refusal from preparation or admission (`refused`). The refusal's message is the last line; under `--json` it is `{ "ok": false, "refusal": { "code", "message" } }`. The codes are those [`POST /api/run/start`](/reference/api/#runs) answers. |
 | `130` | Ctrl-C stopped following. |
 
@@ -1372,7 +1372,7 @@ means the workflow did not declare one, the run has not completed, or the run pr
 What the `returns:` node said before a later failure or pause stays in its `node_completed` event. In that case human output keeps its status-only
 presentation. [`workflow run`](#workflow-run) prints no outcome: its exit code follows execution
 alone, so a run that completed with outcome `failed` exits 0, and a run its own `cancel:` node
-ended, which is recorded `cancelled`, exits 1. Read the outcome with `workflow get`.
+ended, which is recorded `cancelled`, also exits 0. Read the outcome with `workflow get`.
 
 Verbose JSON node summaries include `execution` for newly recorded work. It identifies the
 invocation, attempt, provider, requested model and any model the provider reported. Inner retries
@@ -1401,9 +1401,11 @@ engine could not read it. `null` means not recorded: the run predates this field
 started. Node execution records carry the same observation as `invocation.checkoutStart` and
 `attempt.checkoutStart`, so you can see which commit each node started at.
 
-Pressing Ctrl-C on a foreground run stops it without losing it. The process that owns the
-run records why it stopped, and the run stays `failed`, which is the resumable status: it is
-accepted by `workflow resume --run <run-id>`.
+Ctrl-C on [`workflow run`](#workflow-run) stops only the follower and leaves the run running.
+The process that executes the run is the detached executor `workflow run` starts, or a
+`trigger execute`. When SIGINT or SIGTERM reaches that process, it stops the run without losing
+it: it records why the run stopped, and the run stays `failed`, which is the resumable status:
+it is accepted by `workflow resume --run <run-id>`.
 For a `failed` run, human output adds a `Stopped:` line naming the interrupt and the
 signal, above the usual `Error:` line. JSON carries the same fact as `metadata.stop_reason`, an object with the
 categorical `reason` and the `signal` that arrived. Resuming the run clears it, so a run
@@ -1412,11 +1414,11 @@ before this field existed carry no `stop_reason`.
 
 After recording why the run stopped, the owner ends the process tree of every `bash:` or
 `script:` node still running, including an `until_bash` check, so a resume does not overlap the
-interrupted attempt, apart from the escapes below. This applies to foreground `workflow run` and
-`trigger execute`. A node counts as running until its output closes, so a background job that
-still writes to the node's output ends with it. On macOS and Linux those subprocesses run in
-their own session during a foreground run, so they have no controlling terminal, and a small
-watcher process ends the node's process group if the owner dies before its teardown does (a
+interrupted attempt, apart from the escapes below. A node counts as running until its output
+closes, so a background job that still writes to the node's output ends with it. On macOS and
+Linux the detached executor runs each node in a process group it owns. A `trigger execute` run
+directly in a terminal runs those subprocesses in their own session, so they have no
+controlling terminal, and a small watcher process ends the node's process group if the owner dies before its teardown does (a
 terminal hangup, a second Ctrl-C, `kill -9`); a run whose stop was never recorded stays
 `running`. A process that starts its own session or process group (`setsid`, a daemon)
 escapes this. On Windows the tree is ended from the node's root process, so a descendant whose
