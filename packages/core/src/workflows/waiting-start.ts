@@ -28,8 +28,8 @@ export interface WaitingStart {
 export type StartFile =
   /**
    * Run it as it is: with the file that made it, unchanged since (its recorded revision), when
-   * it has one; undefined for a start no `on` file made, or whose file is gone on a host this
-   * home does not serve.
+   * it has one; undefined for a start no `on` file made, or whose file is gone on a host no
+   * trigger file of this home has named (or one the operator released).
    */
   | { keep: OnBinding | undefined }
   /**
@@ -135,8 +135,9 @@ export function retryStartFile(
  * (`startRevision`, over `binding` and `on`) against the start's recorded one; a revision
  * recorded before it covered `on`, or none, differs, so such a start is rebuilt once. A file
  * of another source never affects the answer, unless it names no identity (`unnamed`). A
- * start whose file is gone is refused when its host is one this home serves (`drainedHosts`,
- * read only then: this home's hosts, not the host being drained), since its binding was
+ * start whose file is gone is refused when its host is one this home drains (`drainedHosts`,
+ * read only then: this home's hosts, which keep every host its trigger files have named after
+ * the last file naming it is gone, not the host being drained), since its binding was
  * removed; on any other host it is kept as it is, since this home cannot tell a removed file
  * from one it never had. Other sources' starts keep the binding their receipt froze. A retry
  * (`retries`) of a start a run caused is never rebuilt and never runs without its file:

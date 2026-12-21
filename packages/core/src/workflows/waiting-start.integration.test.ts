@@ -11,6 +11,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { getTriggerHostPath } from '@archon/paths/archon-paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
@@ -35,6 +36,7 @@ import { drainResourceStartHost, ResourceStartDrainError } from './resource-star
 import { retryRefusedStart } from './retry-start';
 import { createRunEndedStarts, getTriggersPath, launchProjectKey } from './run-ended';
 import { createSqlWorkflowHost } from './sql-host';
+import { drainedHosts } from './trigger-host';
 
 const USER_ID = '22222222-2222-4222-8222-222222222222';
 const originalArchonHome = process.env.ARCHON_HOME;
@@ -548,23 +550,27 @@ test("a start's file is the one registering its source on its host", async () =>
   });
 });
 
-const removedDetail =
-  "no trigger file registers 'stage-b' on host 'host' any more: the binding was removed";
+const removedDetail = (hostId = 'host') =>
+  `no trigger file registers 'stage-b' on host '${hostId}' any more: the binding was removed`;
 
 /** The start refused on its item because its file was removed, and listed in attention. */
-async function expectRemovedRefusal(setupped: Setup, receiptId: string): Promise<void> {
+async function expectRemovedRefusal(
+  setupped: Setup,
+  receiptId: string,
+  hostId?: string
+): Promise<void> {
   expect(await stageRuns()).toEqual([]);
   expect(setupped.started).toEqual([]);
   expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
     status: 'rejected',
-    error: removedDetail,
+    error: removedDetail(hostId),
   });
   // Read as attention reads it: the item is stopped, with the refusal.
   expect(await stoppedItems(setupped.store)).toMatchObject([
     {
       kind: 'stopped',
       item: { key: 'issue-1' },
-      refused: [{ receiptId, reason: 'launch_preparation_failed', problem: removedDetail }],
+      refused: [{ receiptId, reason: 'launch_preparation_failed', problem: removedDetail(hostId) }],
     },
   ]);
 }
@@ -593,12 +599,38 @@ test('a pending start whose trigger file was removed is refused on its item', as
   expect(await retryRefusedStart(setupped.host, receiptId)).toMatchObject({ kind: 'retried' });
 });
 
-test('a start of a host this home does not serve runs as it is when its file is gone', async () => {
-  const setupped = await setup();
+/**
+ * A start on `elsewhere` queued behind the held pool, whose only trigger file this home read
+ * (as `trigger add` does) and then lost; returns it and the release of the pool.
+ */
+async function queueElsewhere(setupped: Setup) {
   await stage(['issue']);
-  await trigger(afterA({ issue: { input: 'issue' } }), 5, 'stage-b', { hostId: 'elsewhere' });
+  await trigger(afterA({ issue: { input: 'issue' } }), 1, 'stage-b', { hostId: 'elsewhere' });
+  expect(await drainedHosts(setupped.store)).toContain('elsewhere');
+  const release = await holdPool(setupped);
   const receiptId = await endA(setupped, 'Fix the login page');
+  await setupped.pass('elsewhere');
+  const [binding] = (await setupped.store.getStartReceipt(receiptId))?.bindings ?? [];
+  expect(binding?.disposition?.status).toBe('queued');
   await rm(join(getTriggersPath(), 'stage-b.json'));
+  await release();
+  return receiptId;
+}
+
+test('a queued start on a host whose only trigger file was removed is refused on its item', async () => {
+  const setupped = await setup();
+  const receiptId = await queueElsewhere(setupped);
+  await setupped.pass('elsewhere');
+
+  await expectRemovedRefusal(setupped, receiptId, 'elsewhere');
+});
+
+test('a start of a host this home released runs as it is when its file is gone', async () => {
+  const setupped = await setup();
+  const receiptId = await queueElsewhere(setupped);
+  const path = getTriggerHostPath();
+  const file = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+  await writeFile(path, JSON.stringify({ ...file, fileHostIds: [] }));
   await setupped.pass('elsewhere');
 
   expect(await startedInputs(setupped, receiptId)).toEqual({

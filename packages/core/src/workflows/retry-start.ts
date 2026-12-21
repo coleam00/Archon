@@ -230,7 +230,7 @@ function noStartRecorded(
   { bindingId, error, refusal }: Pick<StartBindingInspection, 'bindingId' | 'error' | 'refusal'>
 ): string {
   const said = error === null ? '' : ` (${error})`;
-  return `Binding ${bindingId} of receipt ${receiptId} recorded no start to retry${said}: ${refusalRouteLine(refusal)}.`;
+  return `Binding ${bindingId} of receipt ${receiptId} keeps no start to retry${said}: ${refusalRouteLine(refusal)}.`;
 }
 
 /**
