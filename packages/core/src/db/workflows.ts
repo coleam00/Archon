@@ -40,6 +40,7 @@ export {
 } from './workflow-run-lists';
 export {
   listResumableRunsByParentConversation,
+  listResumableRunsForConversation,
   resumeWorkflowRun,
   recoverCancelledFanOutRun,
   releasePausedRunSlot,
@@ -64,7 +65,6 @@ export {
   cancelWorkflowRun,
   cancelFanOutRun,
   cancelResumableRunsForConversation,
-  listResumableRunsForConversation,
   releaseRunForUnreadableSource,
   pauseWorkflowRunForOperator,
   requestOperatorPause,

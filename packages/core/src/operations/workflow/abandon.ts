@@ -436,28 +436,10 @@ export async function abandonResumableRunsForConversation(
   const role = actor.kind === 'user' ? await ctx.getUserRole(actor.userId) : undefined;
   const probed = await ctx.store.listResumableRunsForConversation(conversationId);
   for (const run of probed) ctx.assertAuthorized(run, actor, 'abandon', role);
-  const refusals: string[] = [];
-  for (const run of probed) {
-    const executor = await probeRunExecutor(ctx, run);
-    if (executor.kind !== 'absent') refusals.push(executorRefusal(run, executor));
-  }
-  if (refusals.length > 0)
-    throw new AbandonRefusedError(
-      'not_stopped',
-      `Reset refused; no run was changed and the session and workspace binding were kept. ${refusals.join(' ')}`
-    );
-  const probedState = new Map(probed.map(run => [run.id, run.status]));
+  await assertNoExecutorAnswers(ctx, probed);
   const runs = await ctx.store.cancelResumableRunsForConversation(conversationId, locked => {
     for (const run of locked) ctx.assertAuthorized(run, actor, 'abandon', role);
-    // A run that went paused -> running -> failed since the probe had a live executor.
-    if (
-      locked.length !== probedState.size ||
-      locked.some(run => probedState.get(run.id) !== run.status)
-    )
-      throw new AbandonRefusedError(
-        'not_running',
-        "The conversation's resumable runs changed while reset checked them; no run was changed. Retry /reset."
-      );
+    assertSnapshotProbed(probed, locked);
   });
   let blockedParentRunId: string | null = null;
   const cleanupWarnings: string[] = [];
@@ -489,6 +471,36 @@ export async function abandonResumableRunsForConversation(
     ...(cleanupWarnings.length > 0 ? { cleanupWarnings } : {}),
     ...(releasedWorktrees.length > 0 ? { releasedWorktrees } : {}),
   };
+}
+
+/** Refuse the whole reset, naming each run, while any run's executor answers or cannot be asked. */
+async function assertNoExecutorAnswers(ctx: OperationContext, runs: WorkflowRun[]): Promise<void> {
+  const refusals: string[] = [];
+  for (const run of runs) {
+    const executor = await probeRunExecutor(ctx, run);
+    if (executor.kind !== 'absent') refusals.push(executorRefusal(run, executor));
+  }
+  if (refusals.length > 0)
+    throw new AbandonRefusedError(
+      'not_stopped',
+      `Reset refused; no run was changed and the session and workspace binding were kept. ${refusals.join(' ')}`
+    );
+}
+
+/**
+ * Refuse when the locked snapshot is not the set reset probed. Status counts too: a run that
+ * went paused -> running -> failed since the probe had a live executor.
+ */
+function assertSnapshotProbed(probed: WorkflowRun[], locked: WorkflowRun[]): void {
+  const probedStatus = new Map(probed.map(run => [run.id, run.status]));
+  if (
+    locked.length !== probed.length ||
+    locked.some(run => probedStatus.get(run.id) !== run.status)
+  )
+    throw new AbandonRefusedError(
+      'not_running',
+      "The conversation's resumable runs changed while reset checked them; no run was changed. Retry /reset."
+    );
 }
 
 async function checkBatchWorktreeOwners(

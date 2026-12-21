@@ -185,16 +185,11 @@ export interface IWorkflowStore
     streamId: string,
     calls: import('./schemas/workflow-run').ToolCallAttention[]
   ): Promise<boolean>;
-  /**
-   * The runs `cancelResumableRunsForConversation` would cancel now, newest first, read without
-   * a lock. A caller that must decide outside the lock (a network probe) passes its decision
-   * into the cancel's `assertMayCancel`, which sees the locked snapshot.
-   */
+  /** The runs the cancel below would cancel now, newest first, unlocked; judge them, then check the locked snapshot in its callback. */
   listResumableRunsForConversation(conversationId: string): Promise<WorkflowRun[]>;
   /**
    * Atomically cancel resumable runs matching conversation_id or parent_conversation_id; return their pre-cancellation rows.
-   * Invoke assertMayCancel on the locked snapshot before any write; a thrown refusal aborts the
-   * transaction and is rethrown as is.
+   * Invoke assertMayCancel on the locked snapshot before any write; a thrown refusal aborts the transaction and is rethrown as is.
    */
   cancelResumableRunsForConversation(
     conversationId: string,

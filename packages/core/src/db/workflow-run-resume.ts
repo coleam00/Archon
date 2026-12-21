@@ -77,6 +77,25 @@ import {
 } from './workflow-run-shared';
 
 /**
+ * The runs `cancelResumableRunsForConversation` (`/reset`) would cancel now, newest first,
+ * unlocked. The cancel reads its pre-lock candidates through this, so the reset-target
+ * predicate has one SQL owner; the locked snapshot re-applies `isResumableRunStatus`.
+ */
+export async function listResumableRunsForConversation(
+  conversationId: string
+): Promise<WorkflowRun[]> {
+  const params: unknown[] = [conversationId, conversationId];
+  const result = await getDatabase().query<WorkflowRunRow>(
+    `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
+     WHERE (conversation_id = $1 OR parent_conversation_id = $2)
+       AND status IN (${sqlInList(params, RESUMABLE_WORKFLOW_STATUSES)})
+     ORDER BY started_at DESC`,
+    params
+  );
+  return result.rows.map(run => normalizeWorkflowRun(run));
+}
+
+/**
  * List every resumable (failed/paused) run of a workflow scoped to (parent conversation,
  * codebase). The orchestrator (all platforms) continues one only when it is the single run a
  * chat message could continue; with more than one it continues none and lists them. Codebase

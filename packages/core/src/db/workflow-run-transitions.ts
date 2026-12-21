@@ -73,6 +73,7 @@ import {
   observeRunTerminalArtifacts,
 } from './workflow-terminal-event';
 import { reportRunTerminal } from './workflow-terminal-telemetry';
+import { listResumableRunsForConversation } from './workflow-run-resume';
 import { insertCausedStarts } from './start-receipt-writes';
 import { recordStartLimitReset } from './start-limits';
 import { insertLinkedStarts } from './linked-starts';
@@ -313,25 +314,6 @@ export async function claimPendingWorkflowRun(
       ? placeClaimedRun(query, normalizeWorkflowRun(selected.rows[0]), workingPath, use, checkout)
       : null;
   });
-}
-
-/**
- * The runs `cancelResumableRunsForConversation` would cancel now, newest first, unlocked.
- * The cancel reads its pre-lock candidates through this, so the reset-target predicate has
- * one SQL owner; the locked snapshot re-applies `isResumableRunStatus`.
- */
-export async function listResumableRunsForConversation(
-  conversationId: string
-): Promise<WorkflowRun[]> {
-  const params: unknown[] = [conversationId, conversationId];
-  const result = await getDatabase().query<WorkflowRunRow>(
-    `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
-     WHERE (conversation_id = $1 OR parent_conversation_id = $2)
-       AND status IN (${sqlInList(params, RESUMABLE_WORKFLOW_STATUSES)})
-     ORDER BY started_at DESC`,
-    params
-  );
-  return result.rows.map(run => normalizeWorkflowRun(run));
 }
 
 /**
