@@ -25,7 +25,7 @@ import { shellWord } from '@archon/workflows/shell-word';
 import { cliArgOptions } from '../args';
 import { runPack } from '../routes/commands';
 import { packCommand, type PackBindingsOptions } from './pack';
-import { fileText } from './pack-apply';
+import { appliedJson, fileText } from './pack-apply';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
 import {
@@ -277,11 +277,7 @@ async function appliedOf(run: () => Promise<void>) {
   }
   return (
     JSON.parse(json.slice(json.lastIndexOf('\n{\n') + 1)) as {
-      applied: {
-        out: Record<string, string[]>;
-        timers: Record<string, string[]>;
-        events: { removed: { bindingId: string; file: string; location: string }[] };
-      };
+      applied: ReturnType<typeof appliedJson>;
     }
   ).applied;
 }
