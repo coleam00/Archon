@@ -176,6 +176,8 @@ export {
 } from './mcp-config';
 
 export {
+  findListedModel,
+  offeredEffortLevels,
   listModelsRequestSchema,
   modelCatalogScopeSchema,
   providerDiagnosticsSchema,

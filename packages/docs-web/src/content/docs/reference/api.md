@@ -891,7 +891,7 @@ number that is not a positive whole number, returns **400**; an unknown `codebas
 | PATCH | `/api/config/tiers` | Update model-tier presets (`small`/`medium`/`large`) |
 | PATCH | `/api/config/aliases` | Update `@custom` model aliases (per-key merge; `null` unsets) |
 | GET | `/api/providers` | List registered AI providers |
-| GET | `/api/providers/{id}/models` | List the models a provider connection offers: `?scope=install` for the install's own login, `?scope=user` for the stored credentials the install spends (its defaults). Answers `models` (each with `id`, `label` and, when reported, `reasoningLevels`), `not_connected`, `unsupported` or `failed` with a `reason`; can start the provider process |
+| GET | `/api/providers/{id}/models` | List the models a provider connection offers: `?scope=install` for the install's own login, `?scope=user` for the stored credentials the install spends (its defaults). Answers `models` (each with `id`, `label`, when reported `reasoningLevels`, and for a provider with reasoning control `effortLevels`, the levels it may be saved with), `not_connected`, `unsupported` or `failed` with a `reason`. The answer is kept for five minutes and shared with run start's effort check; `?fresh=true` asks the provider again. Can start the provider process |
 | POST | `/api/providers/{id}/credential-check` | Run an agent's own login check (can start the provider process) |
 
 `GET /api/config` returns the safe config subset, now including the configured `tiers`, the built-in `tierDefaults` for the current default provider (what an unset tier resolves to), and the configured `aliases`.
