@@ -107,8 +107,10 @@ layout below. Existing projects keep their names and storage.
   its container is. A run whose nodes Archon cannot confirm stopped (its owner ran on another
   host, or its owner process is still alive) keeps its scratch and caches until the operator
   removes them.
-  A CLI run stopped by a signal (Ctrl-C, SIGTERM) is marked failed without stopping its nodes
-  through Archon, so it keeps its scratch and caches until it is abandoned or its conversation is reset.
+  A run whose executing process (the detached executor `workflow run` starts, or
+  `trigger execute`) is stopped by a signal (SIGINT, SIGTERM) is marked failed without stopping
+  its nodes through Archon, so it keeps its scratch and caches until it is abandoned or its conversation is reset. Ctrl-C on `workflow run` stops
+  only the follower, so the run and its scratch are untouched.
   A cache tag must be a regular file named `CACHEDIR.TAG` whose first 43 bytes are exactly
   `Signature: 8a477f597d28d172789f06886806bc55`; no newline is required. A valid tag makes
   that entire descendant directory disposable, including all its contents, even under

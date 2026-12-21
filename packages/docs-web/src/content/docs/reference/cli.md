@@ -803,8 +803,8 @@ archon workflow run --workflow archon-ship --project my-app \
 
 | Exit | When |
 |------|------|
-| `0` | The run completed, or it waits for an operator. The last line names the wait, as [`workflow wait`](#workflow-wait) does. |
-| `1` | The run failed or was cancelled, including by its own `cancel:` node. The last line names `archon workflow get <run-id>`. Also a usage error, or a queued start that was withdrawn or refused before it ran. |
+| `0` | The run completed, its own `cancel:` node ended it, or it waits for an operator. For a run its `cancel:` node ended, the last line is `Ended by the workflow at node '<id>': <reason>`; for a wait, it names the wait, as [`workflow wait`](#workflow-wait) does. |
+| `1` | The run failed, or was cancelled by anything but its own `cancel:` node. The last line names `archon workflow get <run-id>`. Also a usage error, or a queued start that was withdrawn or refused before it ran. |
 | `2` | `runStart` refused the start: an unknown project or workflow, missing or undeclared inputs, a run `--adopt` or `--supersedes` cannot continue, no CLI user, or a refusal from preparation or admission (`refused`). The refusal's message is the last line; under `--json` it is `{ "ok": false, "refusal": { "code", "message" } }`. The codes are those [`POST /api/run/start`](/reference/api/#runs) answers. |
 | `130` | Ctrl-C stopped following. |
 
@@ -1372,7 +1372,7 @@ means the workflow did not declare one, the run has not completed, or the run pr
 What the `returns:` node said before a later failure or pause stays in its `node_completed` event. In that case human output keeps its status-only
 presentation. [`workflow run`](#workflow-run) prints no outcome: its exit code follows execution
 alone, so a run that completed with outcome `failed` exits 0, and a run its own `cancel:` node
-ended, which is recorded `cancelled`, exits 1. Read the outcome with `workflow get`.
+ended, which is recorded `cancelled`, also exits 0. Read the outcome with `workflow get`.
 
 Verbose JSON node summaries include `execution` for newly recorded work. It identifies the
 invocation, attempt, provider, requested model and any model the provider reported. Inner retries
@@ -1401,9 +1401,11 @@ engine could not read it. `null` means not recorded: the run predates this field
 started. Node execution records carry the same observation as `invocation.checkoutStart` and
 `attempt.checkoutStart`, so you can see which commit each node started at.
 
-Pressing Ctrl-C on a foreground run stops it without losing it. The process that owns the
-run records why it stopped, and the run stays `failed`, which is the resumable status: it is
-accepted by `workflow resume --run <run-id>`.
+Ctrl-C on [`workflow run`](#workflow-run) stops only the follower and leaves the run running.
+The process that executes the run is the detached executor `workflow run` starts, or a
+`trigger execute`. When SIGINT or SIGTERM reaches that process, it stops the run without losing
+it: it records why the run stopped, and the run stays `failed`, which is the resumable status:
+it is accepted by `workflow resume --run <run-id>`.
 For a `failed` run, human output adds a `Stopped:` line naming the interrupt and the
 signal, above the usual `Error:` line. JSON carries the same fact as `metadata.stop_reason`, an object with the
 categorical `reason` and the `signal` that arrived. Resuming the run clears it, so a run
@@ -1412,11 +1414,11 @@ before this field existed carry no `stop_reason`.
 
 After recording why the run stopped, the owner ends the process tree of every `bash:` or
 `script:` node still running, including an `until_bash` check, so a resume does not overlap the
-interrupted attempt, apart from the escapes below. This applies to foreground `workflow run` and
-`trigger execute`. A node counts as running until its output closes, so a background job that
-still writes to the node's output ends with it. On macOS and Linux those subprocesses run in
-their own session during a foreground run, so they have no controlling terminal, and a small
-watcher process ends the node's process group if the owner dies before its teardown does (a
+interrupted attempt, apart from the escapes below. A node counts as running until its output
+closes, so a background job that still writes to the node's output ends with it. On macOS and
+Linux the detached executor runs each node in a process group it owns. A `trigger execute` run
+directly in a terminal runs those subprocesses in their own session, so they have no
+controlling terminal, and a small watcher process ends the node's process group if the owner dies before its teardown does (a
 terminal hangup, a second Ctrl-C, `kill -9`); a run whose stop was never recorded stays
 `running`. A process that starts its own session or process group (`setsid`, a daemon)
 escapes this. On Windows the tree is ended from the node's root process, so a descendant whose
@@ -3770,9 +3772,9 @@ A pack that declares [forge needs](/reference/workflow-language/#pack-forge-need
 
 When the directory you run it in holds an `archon-plugin.json` (a plugin root, also one inside a repository), each key its manifest kind does not declare gets a `manifest_unknown_key` warning under the result named `archon-plugin.json`, with or without a workflow name, such as `unknown key 'compatibility.min' is ignored`. Archon ignores such keys when it installs or loads a plugin, so a manifest written for a newer Archon still works here; the warning is how a misspelled key shows up. A workflow-pack manifest that declares a `skill` whose folder holds no `SKILL.md` gets a `manifest_skill` error there, because installing the pack would refuse it.
 
-A binding in a pack's `.pack/pack.yaml` that names a workflow its `archon-plugin.json` does not list under `entrypoints` gets a `pack_bindings` error under the result `<pack>: .pack/pack.yaml`, for each such name, with the refusal [`pack bindings`](#pack-bindings) gives, such as `Binding 'plan-after-triage' names workflow 'triage', which pack 'factory' does not provide.` The check reads each pack of the project (or of the `--workflow-source`): the root when it is a pack folder, and each pack under `.archon/workflows`, whether or not its workflows load, so it gives the same result from whatever directory of the project you run it in, with or without a workflow name. A plugin folder kept elsewhere in a repository is checked from its root or any directory below it. A pack without a manifest is not checked; a manifest that cannot be read is reported there instead. A binding names its own pack's stage by its bare name (`plan`), and `pack bindings` adds the installed `owner/plugin:` prefix; a qualified name such as `acme/factory:plan` is refused from a pack folder, because the folder's stages are bare.
+A binding in a pack's `.pack/pack.yaml` that names a workflow its `archon-plugin.json` does not list under `entrypoints` gets a `pack_bindings` error under the result `<pack>: .pack/pack.yaml`, for each such name, with the refusal [`pack bindings`](#pack-bindings) gives, such as `Binding 'plan-after-triage' names workflow 'triage', which pack 'factory' does not provide.` The check reads each pack of the project (or of the `--workflow-source`): the root when it is a pack folder, and each pack under `.archon/workflows`, whether or not its workflows load, so it gives the same result from whatever directory of the project you run it in, with or without a workflow name. A plugin folder kept elsewhere in a repository is checked from its root or any directory below it. Only this entrypoint check needs an `archon-plugin.json`: a pack without one may bind any of its stages, as `pack bindings` lets it, so only the self-start check below applies to it. A manifest that cannot be read is reported there instead. A binding names its own pack's stage by its bare name (`plan`), and `pack bindings` adds the installed `owner/plugin:` prefix; a qualified name such as `acme/factory:plan` is refused from a pack folder, because the folder's stages are bare.
 
-The same check refuses a run-ended binding that starts, on the same item, the workflow whose end fires it, once per outcome, with the refusal `pack bindings` gives, such as `Binding 'land-after-land-moved' (outcome 'moved'): binding starts 'land', the workflow whose end fires it: each run that completes with 'moved' starts another on the same item`. A `linked` binding starts the stage on other items, so it is not refused.
+The same check refuses a run-ended binding that starts, on the same item, the workflow whose end fires it, once per outcome, with the refusal `pack bindings` gives, such as `Binding 'land-after-land-moved' (outcome 'moved'): binding starts 'land', the workflow whose end fires it: each run that completes with 'moved' starts another on the same item`. It applies to every pack, with or without a manifest; in a pack without one, a binding's names resolve against the pack's stages that loaded, and a stage that fails to load is reported as its load error. A `linked` binding starts the stage on other items, so it is not refused.
 
 The command reads the project's config (and, with `--workflow-source`, the source's) once and does not create a missing `~/.archon/config.yaml`. A `config.yaml` that cannot be parsed or validated fails it with the error a run would give, and it exits 1.
 
@@ -5097,9 +5099,9 @@ The apply then brings the installed timers and the plugin config's event binding
 - **schedule**: a timer binding no installed job fires. With `--schedule` the apply installs it as `trigger schedule install` does; without it the line prints that command instead.
 - **event binding dropped**: an event file of this pack whose binding id the pack no longer writes as an event binding, also when an update turned it into a timer or fire-only binding under the same id. It is named with its `bindingId` and where that binding sits in the file `ARCHON_WEBHOOK_SOURCES` names (`<file> sources[i] ('<sourceInstanceId>') config.bindings[j]`), or why it cannot say. Archon only reads that file: delete the entry yourself.
 
-Every timer the apply would install, rescheduled or new under `--schedule`, is first checked as its install checks it: its run-as user is one this install knows, and this host's scheduler can express it, such as an interval in whole minutes for Task Scheduler. A refusal names it before anything is written, so a working timer is never removed for a replacement that would fail. A dry run opens no user store, so it leaves the run-as user unchecked and says so.
+Every timer the apply would install, rescheduled or new under `--schedule`, is first checked as its install checks it: its run-as user is one this install knows, and this host's scheduler can express it, such as an interval in whole minutes for Task Scheduler. A refusal names it before anything is written, so a working timer is never removed for a replacement that would fail. A dry run opens no user store, so it leaves the run-as user unchecked and says so, in the plan and as `runAsUser` in `unchecked`.
 
-`--dry-run` prints the whole plan, schedules included, and writes, installs and removes nothing; it reads `~/.archon/config.yaml` without creating it, needs `--run-as`, because choosing your user can create it, and opens no database. So it skips the run-ended and asks-settled checks against the install's projects, which the apply runs before it writes anything, and says so in the plan. It is refused without `--apply`, and so is `--schedule`. With `--json`, the output adds `applied`: `{ dryRun, directory, added, replaced, takenOver, rewritten, removed, unchanged }`, each a list of file names in the triggers directory, with `out: { directory, added, replaced, takenOver, rewritten, removed, unchanged }`, `timers: { unscheduled, rescheduled, scheduled, notScheduled }` (config paths) and `events: { removed: [{ bindingId, file, location }] }`; under `--dry-run`, `written` is empty. An apply covers one `--out`: applying the same pack and repository to a second `--out` unschedules the timers of the first.
+`--dry-run` prints the whole plan, schedules included, and writes, installs and removes nothing; it reads `~/.archon/config.yaml` without creating it, needs `--run-as`, because choosing your user can create it, and opens no database. So it skips the run-ended and asks-settled checks against the install's projects, which the apply runs before it writes anything, and says so in the plan and as `runChecks` in `unchecked`. A file-store install (`store: files`) refuses run-ended and asks-settled bindings, and a dry run refuses them with the apply's message: that decision reads only `config.yaml`. It is refused without `--apply`, and so is `--schedule`. With `--json`, the output adds `applied`: `{ dryRun, directory, added, replaced, takenOver, rewritten, removed, unchanged }`, each a list of file names in the triggers directory, with `out: { directory, added, replaced, takenOver, rewritten, removed, unchanged }`, `timers: { unscheduled, rescheduled, scheduled, notScheduled }` (config paths) `events: { removed: [{ bindingId, file, location }] }` and `unchecked`, the checks the plan left out (`runAsUser`, `runChecks`), empty for an apply; under `--dry-run`, `written` is empty. An apply covers one `--out`: applying the same pack and repository to a second `--out` unschedules the timers of the first.
 
 An event file the pack wrote before event files carried `pack` holds the plugin binding alone. When that binding equals the one the pack writes at its path, the apply rewrites it (see **rewrite** above). When it differs, the apply refuses and names the differing fields, such as `resource` or `launch.inputs.stage`, so you can tell a hand edit from drift: bring them back to the pack's values, or pass `--force` to replace the file. Trigger files written before `pack` existed have none and count as hand-written: `--apply --force` takes them over. An old file of a binding the pack dropped is not recognised; delete it by hand, with `trigger remove <binding-id>` in the triggers directory.
 

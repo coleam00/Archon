@@ -1730,8 +1730,8 @@ the run's own transcript (`~/.archon/workspaces/<project>/logs/<run-id>.jsonl`),
 `exec_output` row per subprocess:
 
 Use `archon workflow logs <run-id>` to print the current transcript or add `--follow` to
-stay attached while the run executes. The foreground run-start output and `archon workflow
-get <run-id>` both expose the resolved local path, so callers do not need to reconstruct the
+stay attached while the run executes; `archon workflow run` prints the same transcript while it
+follows the run. `archon workflow get <run-id>` exposes the resolved local path, so callers do not need to reconstruct the
 project storage layout.
 
 | Field | Meaning |

@@ -30,10 +30,14 @@ export function describeSqlFoldedRefusedStartConformance(
   /**
    * A fire's start limit of one on item `key`, its first round admitted and running. Its
    * binding's checkout is the conformance project's: a start no run caused is placed on its
-   * item by its checkout alone, which must exist.
+   * item by its checkout alone, which must exist. A second round in one harness takes the
+   * first's `checkout`, so the first item stays in the project.
    */
-  const fireRound = async (harness: Harness, key: string) => {
-    const checkout = tempRoot(realpathSync(mkdtempSync(join(tmpdir(), 'archon-fire-'))));
+  const fireRound = async (
+    harness: Harness,
+    key: string,
+    checkout = tempRoot(realpathSync(mkdtempSync(join(tmpdir(), 'archon-fire-'))))
+  ) => {
     await harness.db.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
       checkout,
       CONFORMANCE_CODEBASE_ID,
@@ -44,17 +48,19 @@ export function describeSqlFoldedRefusedStartConformance(
     if (first?.status !== 'admitted') throw new Error('Expected the first round admitted');
     await harness.store.claimPendingWorkflowRun(first.runId);
     return {
+      checkout,
       runId: first.runId,
       // A fire: no run caused it.
       fire: (retry?: { refused: string; grant: StartGrant }) => start(key, fields, null, retry),
-      // A fire refused before launch, as preparing it finds no default AI provider.
-      fireWithoutProvider: async () => {
-        const identity = await claimed(key, { cwd: checkout }, null);
+      // A fire of the same binding refused before launch: on this item as preparing it finds no
+      // default AI provider, or, with no item key, as its workflow runs on an item.
+      fireRefusedBeforeLaunch: async (onItem = true) => {
+        const identity = await claimed(onItem ? key : undefined, { cwd: checkout }, null);
         const failed = await harness.store.failStartBindingPreparation({
           ...identity,
           retryable: false,
           error: 'launch_preparation_failed',
-          refusal: 'no_default_provider',
+          refusal: onItem ? 'no_default_provider' : 'item_missing',
         });
         if (!failed) throw new Error('Expected the start refused');
         return identity.receiptId;
@@ -108,7 +114,7 @@ export function describeSqlFoldedRefusedStartConformance(
     try {
       const round = await fireRound(harness, 'fp');
       await round.complete();
-      const receiptId = await round.fireWithoutProvider();
+      const receiptId = await round.fireRefusedBeforeLaunch();
 
       const entries = await entriesOn(harness, 'fp');
       expect(entries).toEqual([
@@ -179,6 +185,45 @@ export function describeSqlFoldedRefusedStartConformance(
       const granted = await round.fire({ refused: refused.receiptId, grant });
       expect(granted.result?.status).toBe('admitted');
       expect(await listed()).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('each refused start shows exactly once: folded on its stop, on its own item, or on no item', async () => {
+    const harness = await makeHarness();
+    try {
+      const stopped = await fireRound(harness, 'once-stopped');
+      await stopped.complete();
+      const folded = (await stopped.fire()).receiptId;
+      const quiet = await fireRound(harness, 'once-quiet', stopped.checkout);
+      await quiet.complete(false);
+      const standalone = (await quiet.fire()).receiptId;
+      // Last: a later start of the binding would replace a refusal on no item.
+      const noItem = await quiet.fireRefusedBeforeLaunch(false);
+
+      const shown = (await listAttentionQueue(itemDeps(harness).queue)).flatMap(entry =>
+        !('kind' in entry)
+          ? []
+          : entry.kind === 'refused_start'
+            ? [{ receiptId: entry.start.receiptId, on: entry.item?.key ?? null }]
+            : entry.kind === 'stopped'
+              ? (entry.refusedStarts ?? []).map(start => ({
+                  receiptId: start.receiptId,
+                  on: `stop of ${entry.item?.key}`,
+                }))
+              : []
+      );
+      expect(shown.filter(entry => [folded, standalone, noItem].includes(entry.receiptId))).toEqual(
+        expect.arrayContaining([
+          { receiptId: folded, on: 'stop of once-stopped' },
+          { receiptId: standalone, on: 'once-quiet' },
+          { receiptId: noItem, on: null },
+        ])
+      );
+      expect(
+        shown.filter(entry => [folded, standalone, noItem].includes(entry.receiptId))
+      ).toHaveLength(3);
     } finally {
       await harness.close();
     }

@@ -12,6 +12,7 @@ import { containerLeakedLines } from './container-leaked-item';
 import { formatAge } from '@archon/paths/duration';
 import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
+import type { RefusedStartQueueItem } from './attention-queue';
 import { usageLimitName } from './attention-queue-item';
 import { limitCredentialLines } from './credential-switch';
 import type { LimitFailure } from './node-record-reader';
@@ -300,13 +301,17 @@ function limitText(limit: NonNullable<StoppedItem['limit']>): string {
   return `its start of ${limit.workflow} was refused at ${limitUseText(limit)}`;
 }
 
-type RefusedStart = Extract<AttentionQueueItem, { kind: 'refused_start' }>['start'];
+type RefusedStart = RefusedStartQueueItem['start'];
 
-/** What a refused start says first, on its own entry or on a stop: what was refused, and why. */
+/**
+ * What a refused start says first, on its own entry (on an item or none) or on a stop: what was
+ * refused, and why.
+ */
 function refusedStartText(start: RefusedStart): string {
+  const onItem = start.itemKey === null ? '' : ` on item ${start.itemKey}`;
   if (start.restartOf !== undefined)
-    return `the restart of run ${start.restartOf} (${start.workflow ?? 'its workflow'}) on item ${start.itemKey} was refused: ${bindingRefusalText(start)}`;
-  const what = `the start of ${start.workflow ?? 'its workflow'} on item ${start.itemKey} (binding ${start.bindingId}) was refused`;
+    return `the restart of run ${start.restartOf} (${start.workflow ?? 'its workflow'})${onItem} was refused: ${bindingRefusalText(start)}`;
+  const what = `the start of ${start.workflow ?? 'its workflow'}${onItem} (binding ${start.bindingId}) was refused`;
   return start.limit === undefined
     ? `${what}: ${bindingRefusalText(start)}`
     : `${what} at ${limitUseText(start.limit)}`;
@@ -733,19 +738,21 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
 
 /**
  * A start listed on its own item that was refused and that no step there has answered since:
- * what it was for, the run that caused it when one did, why, what fixes it, and what moves the
- * item on. A run on the item, or the binding starting on it, closes it; a refused restart only
- * a step on the item. The item's end hides it while the end holds.
+ * what it was for, the run that caused it when one did, why, what fixes it, and what moves it
+ * on. A run on the item, or the binding starting on it (on no item, its next start), closes it;
+ * a refused restart only a step on the item. The item's end hides it while the end holds.
  */
-function refusedStartItemLines(
-  item: Extract<AttentionQueueItem, { kind: 'refused_start' }>
-): string[] {
+function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
   const { start } = item;
-  const { receiptId, workflow, itemKey, limit, causedBy, restartOf } = start;
+  const { receiptId, bindingId, workflow, itemKey, limit, causedBy, restartOf } = start;
   const lines = refusedStartDetailLines(start);
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding starting
-  // one there. The causing run's own stop is that run's, and closing it clears nothing.
-  if (restartOf !== undefined) lines.push(`this clears when a step starts on item ${itemKey}`);
+  // one there (on no item, its next start). Closing the causing run's own stop clears nothing.
+  if (itemKey === null)
+    lines.push(
+      `this is binding ${bindingId}'s newest start: it clears when the binding next starts, from any event or tick${start.retryable ? ', a retry included' : ''}, and a refusal of that start takes its place`
+    );
+  else if (restartOf !== undefined) lines.push(`this clears when a step starts on item ${itemKey}`);
   else if (limit === undefined)
     lines.push(
       `this clears when a step starts on item ${itemKey}: ${command(`run --workflow ${shellWord(workflow ?? '<workflow>')} --project <project> --item ${shellWord(itemKey)}`)}, with the inputs that workflow requires`,
@@ -760,7 +767,7 @@ function refusedStartItemLines(
  * An end recorded after a refusal hides it rather than clearing it (`refusedStartItems`): it
  * leaves attention while the item's end holds. A start on no item record has no end to offer.
  */
-function endedLeavesLine(item: Extract<AttentionQueueItem, { kind: 'refused_start' }>): string[] {
+function endedLeavesLine(item: RefusedStartQueueItem): string[] {
   return item.item === undefined
     ? []
     : [
