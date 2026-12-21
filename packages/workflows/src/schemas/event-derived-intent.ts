@@ -1,10 +1,10 @@
 import type { ResourceStartBindingIntent } from './resource-start';
 
 /**
- * The intent fields that come from the event, not from the binding. A binding file never
- * sets them, the SQL store keeps them out of the `intent` column, and a wake rejected
- * before any wait matched keeps none of them in its template. Every site that strips or
- * splits them derives from this list.
+ * The intent fields that come from the event, not from the binding. A binding an operator
+ * writes (a trigger file, a source plugin's binding config) never sets them, the SQL store
+ * keeps them out of the `intent` column, and a wake rejected before any wait matched keeps
+ * none of them in its template. Every site that strips or splits them derives from this list.
  */
 export const EVENT_DERIVED_INTENT_KEYS = [
   'eventInputs',
