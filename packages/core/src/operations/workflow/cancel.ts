@@ -11,8 +11,7 @@ import {
   type RunLiveOwner,
 } from '../../services/run-live-owner';
 import { releaseRunResources, type OperationContext } from './context';
-import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
-import { probeRunExecutor } from './run-executor-probe';
+import { probeRunExecutor, unprovenExecutorRefusal } from './run-executor-probe';
 import {
   cancelByOperator,
   cascadeCancelChildren,
@@ -287,9 +286,7 @@ async function cancelWithoutOwner(
   if (executor.kind === 'unproven')
     throw new CancelRefusedError(
       'not_stopped',
-      `Run ${run.id} is executed by the process listening at run ${executor.endpointRunId}, ` +
-        `which could not be asked, so it may still be running. The run was not changed. ` +
-        unprovenOwnerAdvice(executor.endpointRunId)
+      unprovenExecutorRefusal(run.id, executor.endpointRunId)
     );
   throw new CancelRefusedError(
     'no_owner_answered',
