@@ -53,16 +53,17 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * - `waiting`: a run is paused, a question is open on the item, or it waits for an event
  *   outside Archon.
  * - `queued`: a start is admitted or waits for admission and has not begun.
- * - `done`: its change merged, whatever its last run did, or it has parts and every one of
- *   them is done.
- * - `resting`, when it has parts and attention lists no stop for it: its work goes on in
- *   them, the stop list does not list a quiet stop on it (`goesOnElsewhere`), and an end its
- *   outcome recorded does not finish them. A stop the list does hold for it (a failure, a
- *   start limit, a refused start, an incomplete hand-off) places it as any item, below.
+ * When attention lists no stop for the item:
+ * - `done`: its change merged, or it has parts and every one of them is done.
+ * - `resting`, when it has parts: its work goes on in them, the stop list does not list a
+ *   quiet stop on it (`goesOnElsewhere`), and an end its outcome recorded does not finish them.
  * - `done`, when the end that holds on it (`readHoldingItemEnd`) is the engine's: a run's
  *   outcome its workflow declares finishes the item (`returns.ends`).
  * - `resting`, when an operator's end holds on it: the end is the decision a failed or
  *   stopped item waited for, and nothing more will happen on it.
+ *
+ * A stop attention lists places the item by the entries below, whatever merge, parts or end
+ * holds:
  * - `failed`: the queue holds a stop for a run of the item that failed.
  * - `waiting`, when the step the item is on failed with a scheduled resume still to come
  *   (`pendingScheduledResume`): a wake pass resumes it.
@@ -77,10 +78,11 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  *   stop back for a live step of an item it depends on.
  *
  * A `failed` or `stopped` item needs a decision: it stays so while the queue lists its stop.
- * A newer run, a merge or an end closes an ordinary stop, except that a run that failed with an
- * unknown outcome stays listed until it is resumed or abandoned. A loss of ownership is the
- * exception, as is a give-up: none of those close it, only resuming, abandoning, executing or
- * recovering its work. An item reads `done` only when the engine knows it is.
+ * A newer run, a merge or an end closes an ordinary stop in the queue. A run that failed with
+ * an unknown outcome stays listed until it is resumed or abandoned, and the item reads `failed`
+ * with it, merged or ended. A loss of ownership or a give-up closes only by resuming,
+ * abandoning, executing or recovering its work. An item reads `done` only when the engine
+ * knows it is.
  */
 export const ITEM_STANDING_STATES = [
   'running',
@@ -151,7 +153,7 @@ export function itemStanding(facts: {
     // A queued start of a workflow that observes the item moves it nowhere, as its run would not.
     if (status('pending') || facts.queued.some(startMovesItem) || facts.held.length > 0)
       return 'queued';
-    const finished = finishedState(facts, stops.length > 0);
+    const finished = stops.length === 0 ? finishedState(facts) : undefined;
     if (finished !== undefined) return finished;
     if (failedStop !== undefined) return 'failed';
     // The step the item is on failed and a wake pass resumes it by itself.
@@ -198,21 +200,19 @@ function nothingMovesIt(question: StandingQuestion): boolean {
 
 /**
  * `done` or `resting` when a merge, the item's parts or an end that holds decide where an item
- * nothing runs, waits or queues on stands, in `itemStandingSchema`'s order; else undefined.
- * `listed` is whether attention lists a stop for the item.
+ * stands that nothing runs, waits or queues on and for which attention lists no stop, in
+ * `itemStandingSchema`'s order; else undefined.
  */
 function finishedState(
-  facts: Pick<Parameters<typeof itemStanding>[0], 'merged' | 'parts' | 'ended'>,
-  listed: boolean
+  facts: Pick<Parameters<typeof itemStanding>[0], 'merged' | 'parts' | 'ended'>
 ): 'done' | 'resting' | undefined {
   const { parts } = facts;
   // An item with no parts is not done by them: `every` holds on an empty list.
   const partsDone = parts.length > 0 && parts.every(part => part.done);
   if (facts.merged || partsDone) return 'done';
-  // Its work goes on in its parts, so it rests unless attention lists a stop for it. The stop
-  // list has already hidden a quiet stop on an item with parts (`goesOnElsewhere`), so a stop
-  // that reaches here is one it lists, and the item stands by it below as any item does.
-  if (parts.length > 0) return listed ? undefined : 'resting';
+  // Its work goes on in its parts. The stop list has already hidden a quiet stop on an item
+  // with parts (`goesOnElsewhere`), so with none listed nothing waits on a decision here.
+  if (parts.length > 0) return 'resting';
   if (facts.ended === 'outcome') return 'done';
   if (facts.ended === 'operator') return 'resting';
   return undefined;
