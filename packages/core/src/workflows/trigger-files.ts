@@ -404,13 +404,18 @@ export type StartFileEntry = { binding: OnBinding | undefined } | { unreadable: 
 export interface StartFiles {
   /**
    * The files by the `sourceInstanceId` and `binding.hostId` they name. A file whose JSON
-   * does not parse names nothing, so it is in no entry.
+   * does not parse names nothing, so it is in no entry (see `unnamed`).
    */
   byStart: Map<string, StartFileEntry[]>;
   /** The hosts the files whose schema reads name. */
   hosts: Set<string>;
   /** The files that did not read, each naming its file. */
   unread: TriggerFileError[];
+  /**
+   * The files that did not read and name no `sourceInstanceId` or no `binding.hostId`: they
+   * are in no `byStart` entry, so any start with no entry may be theirs.
+   */
+  unnamed: TriggerFileError[];
 }
 
 /** The `byStart` key of a start of `sourceInstanceId` on `hostId`. */
@@ -424,13 +429,17 @@ export function startFileKey(sourceInstanceId: string, hostId: string): string {
  * it registers waits on it.
  */
 export async function readStartFiles(directory: string): Promise<StartFiles> {
-  const read: StartFiles = { byStart: new Map(), hosts: new Set(), unread: [] };
+  const read: StartFiles = { byStart: new Map(), hosts: new Set(), unread: [], unnamed: [] };
   const add = (
     sourceInstanceId: string | undefined,
     hostId: string | undefined,
     entry: StartFileEntry
   ) => {
-    if (sourceInstanceId === undefined || hostId === undefined) return;
+    // Only a file that does not read can lack either id.
+    if (sourceInstanceId === undefined || hostId === undefined) {
+      if ('unreadable' in entry) read.unnamed.push(entry.unreadable);
+      return;
+    }
     const key = startFileKey(sourceInstanceId, hostId);
     read.byStart.set(key, [...(read.byStart.get(key) ?? []), entry]);
   };
