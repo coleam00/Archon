@@ -706,7 +706,7 @@ function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
   // one there (on no item, its next start). Closing the causing run's own stop clears nothing.
   if (itemKey === null)
     lines.push(
-      `this clears when ${refusalStartsAgainText(item.start)}${item.start.retryable ? ', or when it is retried' : ''}; a refusal of its next start takes its place`
+      `this is binding ${bindingId}'s newest start: it clears when the binding next starts, from any event or tick${item.start.retryable ? ', a retry included' : ''}, and a refusal of that start takes its place`
     );
   else if (limit === undefined)
     lines.push(

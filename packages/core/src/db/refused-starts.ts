@@ -26,6 +26,7 @@ import {
   storedBindingRefusalSchema,
   type BindingRefusal,
   type RefusalCause,
+  refusalRedelivers,
   refusedStartRetryable,
 } from '@archon/workflows/schemas/binding-refusal';
 import { readDependsOn, waitsOn } from '@archon/workflows/item-depends-on';
@@ -106,6 +107,7 @@ const REFUSED_START_SELECT = `SELECT b.receipt_id, b.binding_id, b.host_id, b.in
  * shows once; prepared, it got past the cause, and nothing is listed. A retry keeps its
  * receipt's source instance, so it is such a later start too. An operator's start or restart
  * with no item is not listed: its caller was told, and every one of them shares one binding.
+ * Nor is an event its source rejected with no item (`listStoredRefusedStarts`).
  */
 export const refusedStartBindingsSql = `${REFUSED_START_SELECT}
         -- A retried refusal is listed as its retry, not beside it.
@@ -147,6 +149,10 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
     const read = await storedRefusedStart(query, row);
     if (read === null) continue;
     const { start, causing } = read;
+    // An event its source rejected with no item is not a binding's start: a later event of the
+    // binding is no answer to it, so the per-binding rule would drop it unseen. It stays in
+    // `archon trigger list`, as before an item-less refusal was listed.
+    if (start.itemKey === null && refusalRedelivers(start.refusal)) continue;
     // A stop on its causing run shows it while that run is its own item's newest step and
     // its stop records it. A binding that cannot start (`binding`) is listed whatever the
     // item's standing: the operator fixes the file, which the stop does not name as its own entry.

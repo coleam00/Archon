@@ -696,7 +696,7 @@ test('a corrupt stored intent rolls back, while a schema fault still records the
   expect(await status()).toBe('rejected');
 });
 
-test('a start a run caused is shown on that run, and a source rejection with no item per binding', async () => {
+test('a start a run caused is shown on that run, and a source rejection with no item nowhere', async () => {
   const run = await store().createWorkflowRun({
     workflow_name: 'plan',
     user_message: '',
@@ -732,16 +732,10 @@ test('a start a run caused is shown on that run, and a source rejection with no 
       },
     ],
   });
-  // The run-caused one shows on its run's stop; the rejection names no item, so it is listed
-  // as its binding's newest start, with no item and no project, since it stored no intent.
-  expect(await refused()).toEqual([
-    expect.objectContaining({
-      ref: `refused:${receiptId}:triage`,
-      project: null,
-      start: expect.objectContaining({ itemKey: null, reason: 'rejected_by_source' }),
-    }),
-  ]);
-  expect((await refused())[0]).not.toHaveProperty('item');
+  // The run-caused one shows on its run's stop. The rejection names no item, and a later event
+  // of its binding is no answer to it, so it is not listed per binding: trigger list shows it.
+  expect(await refused()).toEqual([]);
+  // The rejection still records why, for the read that will name it once it has an item.
   const stored = await getDatabase().query<{ refusal: string | null }>(
     'SELECT refusal FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1',
     [receiptId]
