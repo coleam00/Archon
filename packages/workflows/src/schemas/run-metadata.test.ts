@@ -68,3 +68,63 @@ test('a stopped refusal keeps who held its checkout, without a wait a newer bina
     refused: [{ ...entry, checkoutHeld: { runId: 'run-1' } }],
   });
 });
+
+test('a stop with parts a newer binary wrote projects what it can read and leaves the rest out', () => {
+  const entry = {
+    receiptId: 'r-1',
+    bindingId: 'b-1',
+    workflow: 'review',
+    refusedAt: '2026-12-01T10:00:00.000Z',
+  };
+  const read = readItemStopped({
+    [ITEM_STOPPED_METADATA_KEY]: {
+      summary: 'Planned.',
+      limit: {
+        name: 'check',
+        starts: 2,
+        granted: 1,
+        used: 1,
+        bindingId: 'b-limit',
+        workflow: 'review',
+        laterField: 'not read',
+      },
+      refused: [
+        {
+          ...entry,
+          receiptId: 'r-future-origin',
+          reason: 'file_setting_missing',
+          fileSetting: { setting: 'token', path: '/tmp/token', origin: 'future_origin' },
+        },
+        { ...entry, receiptId: 'r-2', reason: 'item_missing', laterField: 'not read' },
+      ],
+      handOffIncomplete: [
+        { file: '/triggers/a.json', reason: 'is not readable JSON', fix: 'fix it', laterField: 1 },
+        { file: '/triggers/future.json', newerShape: true },
+      ],
+      laterTopLevel: { field: true },
+    },
+  });
+  expect(read).toEqual({
+    summary: 'Planned.',
+    limit: {
+      name: 'check',
+      starts: 2,
+      granted: 1,
+      used: 1,
+      bindingId: 'b-limit',
+      workflow: 'review',
+    },
+    refused: [{ ...entry, receiptId: 'r-2', reason: 'item_missing' }],
+    handOffIncomplete: [
+      { file: '/triggers/a.json', reason: 'is not readable JSON', fix: 'fix it' },
+    ],
+  });
+});
+
+test('a stop whose limit a newer binary reshaped still reads its other parts', () => {
+  expect(
+    readItemStopped({
+      [ITEM_STOPPED_METADATA_KEY]: { summary: null, limit: { name: 'check', starts: 'two' } },
+    })
+  ).toEqual({ summary: null });
+});
