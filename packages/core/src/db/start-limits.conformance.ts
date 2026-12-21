@@ -19,6 +19,7 @@ import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schem
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { pool } from './connection';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { attentionQueueSource } from '../operations/attention-queue';
 import { ask, deleteByAge, itemDeps, type Harness } from './item-asks.conformance';
 import { createOnItem } from './item-stops.conformance';
@@ -452,8 +453,8 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       const { claimed, start, admitted, finish } = starts(harness);
       const limit = { name: 'check', starts: 1 };
       const entriesOn = async (key: string) =>
-        (await listAttentionQueue(itemDeps(harness).queue)).filter(
-          entry => 'kind' in entry && entry.item?.key === key
+        splitAttentionRead(await listAttentionQueue(itemDeps(harness).queue)).values.filter(
+          entry => entry.item?.key === key
         );
       // A run of `watch`, which observes the item, ends on it and causes a start there.
       const observerOn = async (key: string) => {
@@ -502,8 +503,8 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
           entries.filter(entry => entry.kind === 'stopped' && entry.stoppedIn.runId === observer)
         ).toEqual([]);
 
-        // A step starting on the item moves it on.
-        await createOnItem(harness, 'hand', key);
+        // A step that started on the item since, and ended, moves it on.
+        await finish(await createOnItem(harness, 'hand', key));
         expect(
           (await entriesOn(key)).filter(
             entry => entry.kind === 'refused_start' && entry.start.receiptId === receiptId
