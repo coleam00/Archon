@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
@@ -94,7 +94,7 @@ describe('the refused bindings trigger list offers a retry for', () => {
   });
 });
 
-describe('trigger add', () => {
+describe('trigger add and remove', () => {
   const tempRoots = trackTempRoots();
   const previousHome = process.env.ARCHON_HOME;
   afterEach(() => {
@@ -115,6 +115,31 @@ describe('trigger add', () => {
       })
     );
     await triggerCommand(await createScratchWorkflowHost(tempRoots), 'add', [file], {});
+
+    const kept = JSON.parse(await readFile(getTriggerHostPath(), 'utf8')) as {
+      fileHostIds: string[];
+    };
+    expect(kept.fileHostIds).toEqual(['elsewhere']);
+  });
+
+  test('remove remembers the host of a file no command has read before it unlinks it', async () => {
+    const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-remove-')));
+    process.env.ARCHON_HOME = join(root, 'home');
+    await mkdir(join(root, 'home', 'triggers'), { recursive: true });
+    // An older Archon wrote the host file and placed the trigger file.
+    await writeFile(
+      getTriggerHostPath(),
+      JSON.stringify({ hostId: 'machine', adoptedHostIds: [] })
+    );
+    await writeFile(
+      join(root, 'home', 'triggers', 'stage.json'),
+      JSON.stringify({
+        version: 1,
+        sourceInstanceId: 'fire',
+        binding: { ...binding, hostId: 'elsewhere' },
+      })
+    );
+    await triggerCommand(await createScratchWorkflowHost(tempRoots), 'remove', ['proof'], {});
 
     const kept = JSON.parse(await readFile(getTriggerHostPath(), 'utf8')) as {
       fileHostIds: string[];
