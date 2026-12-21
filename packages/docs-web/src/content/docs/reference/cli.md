@@ -2096,6 +2096,8 @@ End an item: say that nothing more will happen on it, such as a duplicate, work 
 elsewhere, or an experiment. An item that [stopped](/getting-started/operate/) or whose last
 run failed then rests: its stop leaves [`workflow attention`](#workflow-attention), and so do
 the refused starts already on it, and [`runs --item`](#workflow-runs) shows who ended it, when and why.
+A run that failed with an unknown outcome is the exception: it stays listed and keeps the item
+`failed` until it is resumed or abandoned.
 Nothing ends an item by age. A workflow ends one when a run completes with an outcome it lists
 in [`returns.ends`](/reference/workflow-language/#workflow-signature-inputs-returns-and-inputs):
 the engine records the same end, `via engine`, naming the workflow and the outcome.
