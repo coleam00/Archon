@@ -3388,7 +3388,7 @@ declare module 'archon:script' {
         readonly bindingId: string;
         readonly hostId: string | null;
         readonly workflow: string | null;
-        readonly itemKey: string;
+        readonly itemKey: string | null;
         readonly reason: string;
         readonly limit?: {
           readonly name: string;
@@ -4679,7 +4679,7 @@ declare module 'archon:script' {
           readonly bindingId: string;
           readonly hostId: string | null;
           readonly workflow: string | null;
-          readonly itemKey: string;
+          readonly itemKey: string | null;
           readonly reason: string;
           readonly limit?: {
             readonly name: string;
