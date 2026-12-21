@@ -129,7 +129,7 @@ test('CHECK-3 rejects session references in workflow value positions', () => {
   }
   // The message must not point at a position this language refuses.
   expect(parse([{ ...source, prompt: '$INPUTS.implementor' }]).error?.error).toEndWith(
-    'a session input cannot be read as a value; pass it only to another session input'
+    'a session input cannot be read as a value; pass it only to another session input or to context.resume'
   );
 });
 
