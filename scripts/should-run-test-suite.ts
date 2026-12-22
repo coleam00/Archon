@@ -27,8 +27,7 @@ const DOCS_DIRECTORY = 'packages/docs-web/';
  *   - The chat commands reference's command cells are checked against the chat command tables
  *     by `commands-reference.docs.test.ts` in `@archon/core`.
  *   - Pages that tests read are checked against this gate by `markdownTestInputs` in
- *     `should-run-test-suite.test.ts`, whether a test names one by its repository path, its path
- *     below `packages/`, or a path relative to the test file.
+ *     `should-run-test-suite.test.ts`, whose comment lists the path spellings it detects.
  */
 const BUILD_INPUTS = [
   '.claude/skills/',

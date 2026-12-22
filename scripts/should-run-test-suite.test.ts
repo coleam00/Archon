@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   collectBundleSources,
@@ -56,9 +56,18 @@ function runDecision(
 }
 
 /**
+ * The end of `path` left after the longest root a test may hold in a constant: the docs content
+ * folder, the page's package, or `packages/`. Every longer spelling contains it. The lookahead
+ * keeps a folder in it, because a bare filename is a fixture name.
+ */
+function shortestNamedPath(path: string): string {
+  return path.replace(/^packages\/(?:docs-web\/src\/content\/docs\/|[^/]+\/)?(?=.*\/)/, '');
+}
+
+/**
  * The tracked pages each test names, even in a comment: by the path from the repository root, from
- * `packages/`, or relative to the test file. Bare filenames refer to fixtures. A path split into
- * one string per folder is not seen.
+ * `packages/`, from the page's package or the docs content folder, or relative to the test file.
+ * Bare filenames refer to fixtures. A path split at any other folder is not seen.
  */
 function markdownTestInputs(repo: string): Map<string, Set<string>> {
   const tracked = gitIn(repo, 'ls-files', '-z').split('\0').filter(Boolean);
@@ -70,8 +79,7 @@ function markdownTestInputs(repo: string): Map<string, Set<string>> {
     const source = readFileSync(join(repo, test), 'utf8');
     const resolved = new Set(namedFiles(source, test, wanted));
     for (const path of markdown) {
-      // The path below `packages/` is also part of the full path, so this finds both spellings.
-      if (!source.includes(path.replace(/^packages\//, '')) && !resolved.has(path)) continue;
+      if (!source.includes(shortestNamedPath(path)) && !resolved.has(path)) continue;
       const readers = inputs.get(path) ?? new Set<string>();
       readers.add(test);
       inputs.set(path, readers);
@@ -118,7 +126,7 @@ describe('test-suite change decision', () => {
     expect(shouldRunTestSuite(['unknown.ts'])).toBe(true);
   });
 
-  test('every spelling of a page path exposes an omission, while bare filenames do not', () => {
+  test('each detected spelling of a page path exposes an omission, while bare filenames do not', () => {
     const repo = trackTempRoot(mkdtempSync(join(tmpdir(), 'markdown-inputs-')));
     mkdirSync(join(repo, 'docs'));
     writeFileSync(join(repo, 'docs/new-input.md'), 'input');
@@ -135,30 +143,34 @@ describe('test-suite change decision', () => {
       readFileSync('README.md', 'utf8');
     `
     );
-    for (const directory of ['app/src', 'app/pages', 'site/pages', 'docs-web/pages']) {
-      mkdirSync(join(repo, 'packages', directory), { recursive: true });
+    const pages = [
+      // Beside the reader's folder, so only resolving its relative paths finds them.
+      'app/src/pages/join.md',
+      'app/src/pages/resolve.md',
+      'app/src/pages/url.md',
+      'app/src/pages/unread.md',
+      // Shares its bare name with the fixture `reader.test.ts` reads.
+      'app/README.md',
+      'docs-web/src/content/docs/section/docs-root.mdx',
+      'site/pages/package-root.md',
+      'site/packages-root.md',
+    ];
+    for (const page of pages) {
+      const path = join(repo, 'packages', page);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'page');
     }
-    // The pages in the reader's own package are found only by resolving its relative paths;
-    // `root.md` only by its path below `packages/`.
-    for (const page of [
-      'app/pages/join.md',
-      'app/pages/resolve.md',
-      'app/pages/url.md',
-      'app/pages/unread.md',
-      'docs-web/pages/page.mdx',
-      'site/pages/root.md',
-    ]) {
-      writeFileSync(join(repo, 'packages', page), 'page');
-    }
-    const relativeReader = 'packages/app/src/relative.test.ts';
+    const relativeReader = 'packages/app/src/tests/relative.test.ts';
+    mkdirSync(dirname(join(repo, relativeReader)));
     writeFileSync(
       join(repo, relativeReader),
       `
       readFileSync(join(import.meta.dir, '../pages/join.md'), 'utf8');
       readFileSync(resolve(import.meta.dir, '../pages/resolve.md'), 'utf8');
       readFileSync(new URL('../pages/url.md', import.meta.url), 'utf8');
-      readFileSync(join(import.meta.dir, '../../docs-web/pages/page.mdx'), 'utf8');
-      readFileSync(join(packagesRoot, 'site/pages/root.md'), 'utf8');
+      readFileSync(join(docsRoot, 'section/docs-root.mdx'), 'utf8');
+      readFileSync(join(siteRoot, 'pages/package-root.md'), 'utf8');
+      readFileSync(join(packagesRoot, 'site/packages-root.md'), 'utf8');
     `
     );
     gitIn(repo, 'init', '-q');
@@ -167,11 +179,12 @@ describe('test-suite change decision', () => {
     expect(omittedMarkdownInputs(markdownTestInputs(repo)).sort()).toEqual([
       'docs/comment.md named by reader.test.ts',
       'docs/new-input.md named by reader.test.ts',
-      `packages/app/pages/join.md named by ${relativeReader}`,
-      `packages/app/pages/resolve.md named by ${relativeReader}`,
-      `packages/app/pages/url.md named by ${relativeReader}`,
-      `packages/docs-web/pages/page.mdx named by ${relativeReader}`,
-      `packages/site/pages/root.md named by ${relativeReader}`,
+      `packages/app/src/pages/join.md named by ${relativeReader}`,
+      `packages/app/src/pages/resolve.md named by ${relativeReader}`,
+      `packages/app/src/pages/url.md named by ${relativeReader}`,
+      `packages/docs-web/src/content/docs/section/docs-root.mdx named by ${relativeReader}`,
+      `packages/site/packages-root.md named by ${relativeReader}`,
+      `packages/site/pages/package-root.md named by ${relativeReader}`,
     ]);
   });
 

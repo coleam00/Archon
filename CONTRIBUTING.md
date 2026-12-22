@@ -189,9 +189,10 @@ count as prose unless `BUILD_INPUTS` or `isPackPrompt` names them (pack `command
 `.shared/` documents). `BUILD_INPUTS` is the authoritative list of other exceptions, including
 Markdown read by tests, bundled skills, generated docs, and the docs manifest. A conformance test
 requires every tracked Markdown page a test file names to run the suite, even when the mention is
-only in a comment. The test may name the page by its repository path, by its path below
-`packages/`, or relative to the test file. Bare filenames such as `README.md`, and paths assembled
-one folder at a time (`join(root, 'docs', 'page.md')`), are not detected.
+only in a comment. The test may name the page by its repository path, relative to the test file, or
+by its path below `packages/`, below its own package, or below `packages/docs-web/src/content/docs/`.
+Bare filenames such as `README.md`, and paths split at any other folder
+(`join(root, 'docs', 'page.md')`), are not detected.
 `INERT_PATHS`
 lists the non-prose files no check reads. On a pull request, `workspaceTestInputs` in the same
 file decides whether the `cli` and `packages` legs of the `test` job run: a change limited to
