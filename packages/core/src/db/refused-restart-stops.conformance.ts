@@ -160,7 +160,6 @@ async function refuseRestart(harness: Harness, runId: string, key: string, secon
   await harness.store.failStartBindingPreparation({
     ...identity,
     error: 'workflow_unknown',
-    retryable: false,
     refusal: 'workflow_unknown',
     problem: "workflow 'plan' is not in this project",
   });

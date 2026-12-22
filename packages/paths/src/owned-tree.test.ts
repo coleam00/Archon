@@ -4,19 +4,9 @@ import { once } from 'node:events';
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { confirmProcessGroupsGone } from './plugin-process';
+import { confirmProcessGroupsGone, processHasExited } from './plugin-process';
 import { findableCommand, type OwnedTree, spawnOwnedTree } from './owned-tree';
 import { trackTempRoots } from './test-utils';
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
-    throw error;
-  }
-}
 
 async function until(label: string, check: () => boolean): Promise<void> {
   const deadline = Date.now() + 5000;
@@ -39,7 +29,7 @@ async function firstPid(tree: OwnedTree): Promise<number> {
 }
 
 function killIfAlive(pid: number | undefined): void {
-  if (pid !== undefined && alive(pid)) process.kill(pid, 'SIGKILL');
+  if (pid !== undefined && !processHasExited(pid)) process.kill(pid, 'SIGKILL');
 }
 
 describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
@@ -85,9 +75,9 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
       leftover = await firstPid(tree);
       // Output closes while the keeper still holds the group.
       await once(tree.child, 'close');
-      expect(alive(leftover)).toBe(true);
+      expect(processHasExited(leftover)).toBe(false);
       expect(await tree.stop('SIGKILL')).toBe(true);
-      expect(alive(leftover)).toBe(false);
+      expect(processHasExited(leftover)).toBe(true);
       await confirmProcessGroupsGone([tree.child.pid!], 2000);
     } finally {
       killIfAlive(leftover);
@@ -105,7 +95,7 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
       expect(await tree.stop('SIGKILL')).toBe(true);
       await confirmProcessGroupsGone([leader], 2000);
     } finally {
-      if (alive(leader)) process.kill(-leader, 'SIGKILL');
+      if (!processHasExited(leader)) process.kill(-leader, 'SIGKILL');
     }
   });
 
@@ -117,7 +107,7 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
       const exited = once(tree.child, 'exit');
       expect(await tree.stop('SIGTERM')).toBe(true);
       expect(await exited).toEqual([5, null]);
-      await until('the child to take SIGTERM', () => !alive(leftover!));
+      await until('the child to take SIGTERM', () => processHasExited(leftover!));
       expect(await tree.stop('SIGKILL')).toBe(true);
     } finally {
       killIfAlive(leftover);
@@ -132,7 +122,7 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
       await once(tree.child, 'exit');
       tree.release();
       await expect(tree.stop()).rejects.toThrow('no longer owned');
-      expect(alive(leftover)).toBe(true);
+      expect(processHasExited(leftover)).toBe(false);
     } finally {
       killIfAlive(leftover);
     }
@@ -158,10 +148,10 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
       const exited = once(tree.child, 'exit');
       expect(await tree.stop('SIGKILL')).toBe(true);
       expect(await exited).toEqual([null, 'SIGKILL']);
-      await until('the leftover to end', () => !alive(leftover!));
+      await until('the leftover to end', () => processHasExited(leftover!));
     } finally {
       killIfAlive(leftover);
-      if (alive(tree.child.pid!)) process.kill(-tree.child.pid!, 'SIGKILL');
+      if (!processHasExited(tree.child.pid!)) process.kill(-tree.child.pid!, 'SIGKILL');
     }
   });
 
@@ -180,7 +170,7 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
       kill.mockClear();
       await expect(tree.stop()).rejects.toThrow('can no longer be reached');
       expect(kill.mock.calls.filter(([pid]) => pid < 0)).toEqual([]);
-      expect(alive(leftover)).toBe(true);
+      expect(processHasExited(leftover)).toBe(false);
     } finally {
       kill.mockRestore();
       killIfAlive(leftover);
@@ -204,9 +194,9 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
     try {
       const [data] = (await once(owner.stdout!, 'data')) as [Buffer];
       pids = String(data).trim().split(/\s+/).map(Number);
-      expect(pids.every(alive)).toBe(true);
+      expect(pids.some(processHasExited)).toBe(false);
       owner.kill('SIGKILL');
-      await until('the owned tree to end', () => !pids.some(alive));
+      await until('the owned tree to end', () => pids.every(processHasExited));
     } finally {
       owner.kill('SIGKILL');
       for (const pid of pids) killIfAlive(pid);

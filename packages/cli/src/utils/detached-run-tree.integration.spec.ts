@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { promisify } from 'node:util';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 import {
   runLiveOwnerPath,
   isRunOwnedByThisProcess,
@@ -125,15 +125,6 @@ async function waitForFixtureReady(
       throw new Error(`The fixture exited (${exit}) before it was ready. Stderr:\n${stderr()}`);
     }
     await new Promise<void>(resolve => setTimeout(resolve, 25));
-  }
-}
-
-function processExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -402,7 +393,7 @@ describe('detached run tree stop', () => {
           // failed to take the process group, it would remain able to act on the
           // go signal, so its death is a meaningful (not vacuous) transition.
           expect(pids.leakWriter).toBeGreaterThan(0);
-          expect(processExists(pids.leakWriter)).toBe(true);
+          expect(processHasExited(pids.leakWriter)).toBe(false);
           const target = await requestDetachedRunStop(runId);
           await target.stop();
           // The deadline starts once the stop resolves, so it measures the stop's effect
@@ -416,7 +407,7 @@ describe('detached run tree stop', () => {
           if (process.platform === 'win32') {
             expect(await windowsProcessesNaming(basename(fixtureDir))).toEqual([]);
           } else {
-            await waitForFixtureProcess(() => !processExists(pids.leakWriter));
+            await waitForFixtureProcess(() => processHasExited(pids.leakWriter));
           }
           writeFileSync(goPath, 'go');
           expect(existsSync(leakPath)).toBe(false);
@@ -628,7 +619,7 @@ describe('detached run tree stop', () => {
 
             const remaining = await windowsProcessesNaming(marker);
             expect(remaining).toContain(childPid);
-            expect(processExists(ownerPid)).toBe(true);
+            expect(processHasExited(ownerPid)).toBe(false);
             expect(remaining).not.toContain(parent.pid);
             expect((await childStore.getWorkflowRun(childRunId))?.status).toBe('running');
             // The child is still owned: its owner hands out a fresh lease, and that lease stops it.
@@ -647,7 +638,7 @@ describe('detached run tree stop', () => {
             expect(survivors).toEqual([]);
           },
           async () => {
-            if (childOwnerPid !== undefined && processExists(childOwnerPid))
+            if (childOwnerPid !== undefined && !processHasExited(childOwnerPid))
               process.kill(childOwnerPid);
             return killWindowsProcessesNaming(marker);
           }
@@ -678,7 +669,7 @@ describe('detached run tree stop', () => {
         const error = await rejectedError(async () => stop.stop());
         expect(error.message).toContain('Could not confirm');
         expect(error.message).toContain('reported no job object');
-        expect(processExists(targetPid)).toBe(true);
+        expect(processHasExited(targetPid)).toBe(false);
       } finally {
         target.kill();
         await close(server);
@@ -708,7 +699,7 @@ describe('detached run tree stop', () => {
         const error = await rejectedError(async () => stop.stop());
         expect(error.message).toContain('Could not confirm');
         expect(error.message).toContain('its job object could not be opened');
-        expect(processExists(targetPid)).toBe(true);
+        expect(processHasExited(targetPid)).toBe(false);
       } finally {
         target.kill();
         await close(server);

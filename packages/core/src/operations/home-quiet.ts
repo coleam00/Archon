@@ -16,6 +16,7 @@
 import { readLiveServerRecord } from '@archon/paths/server-discovery';
 import { INSTALL_HOLD_ID } from '@archon/workflows/schemas/hold';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
+import { archonCommand, WAKE_SCHEDULE_REMOVE_ARGS } from '@archon/workflows/wake-schedule-commands';
 import { DatabaseAbsentError, DatabaseAlreadyOpenError } from '../db/adapters/read-only';
 import { closeDatabase, getDatabase, getSqliteDbPath } from '../db/connection';
 import { listLiveRuns, readHeldStarts, type HeldStartsReader } from '../workflows/live-runs';
@@ -52,7 +53,7 @@ function wakerAdvice(op: QuietOperation, verdict: Exclude<WakerVerdict, { absent
     case 'store':
       return 'The store is PostgreSQL, which another home may wake.';
     case 'job':
-      return `The installed wake job may run: remove the installed wake schedule (on the CLI: \`archon workflow wake schedule remove\`), and install it again after the ${op}.`;
+      return `The installed wake job may run: remove the installed wake schedule (on the CLI: \`${archonCommand(WAKE_SCHEDULE_REMOVE_ARGS)}\`), and install it again after the ${op}.`;
     case 'once':
       return `A one-shot wake (on the CLI: \`archon workflow wake --once\`) has run and may run again. Once no cron or person runs it, delete ${verdict.path}.`;
     case 'watch':

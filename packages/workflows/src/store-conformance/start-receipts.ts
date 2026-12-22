@@ -424,23 +424,20 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       expect(await store.resetStartBindingPreparation({ ...identity, ownerId: 'stale' })).toBe(
         false
       );
-      expect(
-        await store.failStartBindingPreparation({ ...identity, retryable: true, error: 'retry' })
-      ).toBe(true);
+      expect(await store.resetStartBindingPreparation(identity)).toBe(true);
       expect(await store.listPendingStartBindings({ hostId: 'host' })).toMatchObject([
-        { status: 'failed', error: 'retry' },
+        { status: 'pending' },
       ]);
       expect(await store.claimStartBindingPreparation({ ...identity, ownerId: 'next' })).toBe(true);
       expect(await store.resetStartBindingPreparation(identity)).toBe(false);
       expect(await store.resetStartBindingPreparation({ ...identity, ownerId: 'next' })).toBe(true);
       expect(await store.claimStartBindingPreparation(identity)).toBe(true);
       expect(
-        await store.failStartBindingPreparation({
-          ...identity,
-          retryable: false,
-          error: 'rejected',
-        })
-      ).toBe(true);
+        await store.failStartBindingPreparation({ ...identity, ownerId: 'stale', error: 'stale' })
+      ).toBe(false);
+      expect(await store.failStartBindingPreparation({ ...identity, error: 'rejected' })).toBe(
+        true
+      );
       expect(await store.listPendingStartBindings({ hostId: 'host' })).toEqual([]);
     });
     test("a binding's intent is replaced only by its preparing owner, and read back with its event inputs", async () => {
@@ -539,7 +536,6 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       expect(
         await store.failStartBindingPreparation({
           ...identity,
-          retryable: false,
           error: 'launch_preparation_failed',
           refusal: 'file_setting_missing',
           fileSetting,
@@ -612,7 +608,6 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
         expect(
           await store.failStartBindingPreparation({
             ...identity,
-            retryable: false,
             error: 'launch_preparation_failed',
             ...(refusal ? { forgeRefusal: refusal } : {}),
           })

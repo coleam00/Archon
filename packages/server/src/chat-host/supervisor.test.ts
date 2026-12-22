@@ -2,7 +2,7 @@ import { afterEach, expect, test, mock, setSystemTime, spyOn } from 'bun:test';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
+import { processHasExited, removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import { descriptor } from './fixtures/descriptor';
 import type { ConnectedChat } from '@archon/chat-contract';
 import { ChatPluginUnavailableError } from './platform';
@@ -169,16 +169,7 @@ test(
     const ids = (await pids()).map(value => Number(value.replace('child:', '')));
     await supervisor.stop();
     expect(live()).toBe(false);
-    await until(() =>
-      ids.every(pid => {
-        try {
-          process.kill(pid, 0);
-          return false;
-        } catch (error) {
-          return (error as NodeJS.ErrnoException).code === 'ESRCH';
-        }
-      })
-    );
+    await until(() => ids.every(processHasExited));
   },
   testTimeout(15_000)
 );

@@ -5,7 +5,7 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileAsync } from '@archon/git';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 
 const trackTempRoot = trackTempRoots();
 
@@ -14,18 +14,6 @@ async function waitFor(check: () => boolean): Promise<void> {
   while (!check()) {
     if (Date.now() >= deadline) throw new Error('Timed out waiting for server setup shutdown');
     await Bun.sleep(25);
-  }
-}
-
-function processExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ESRCH') return false;
-    if (code === 'EPERM') return true;
-    throw error;
   }
 }
 
@@ -141,14 +129,14 @@ test.skipIf(process.platform === 'win32')(
       expect(response.status).toBe(200);
       await waitFor(() => ready('ready'));
       const descendantPid = Number(readFileSync(join(root, 'descendant.pid'), 'utf8'));
-      expect(processExists(descendantPid)).toBe(true);
+      expect(processHasExited(descendantPid)).toBe(false);
       server.kill('SIGTERM');
       await waitFor(() => server.exitCode !== null || server.signalCode !== null);
       await exited;
       expect(server.exitCode).toBe(0);
       expect(server.signalCode).toBeNull();
       await waitFor(() => output.includes('database_pool_closed'));
-      await waitFor(() => !processExists(descendantPid));
+      await waitFor(() => processHasExited(descendantPid));
       writeFileSync(join(root, 'go'), '');
       expect(existsSync(join(root, 'leaked'))).toBe(false);
     } finally {

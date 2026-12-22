@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { processHasExited, removeTempTree } from '@archon/paths/test-utils';
 
 const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
 const WORKFLOW_NAME = 'interrupt-resume';
@@ -131,7 +131,7 @@ function executorAbove(pid: number): number {
 
 /** Wait until `pid` has exited. */
 function exited(what: string, pid: number, timeoutMs = 15_000): Promise<true> {
-  return waitFor(what, () => (!processExists(pid) ? true : undefined), timeoutMs);
+  return waitFor(what, () => (processHasExited(pid) ? true : undefined), timeoutMs);
 }
 
 /**
@@ -203,18 +203,6 @@ function getRunJson(fixture: Fixture, runId: string): Record<string, unknown> {
   return JSON.parse(result.output.trim()) as Record<string, unknown>;
 }
 
-function processExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ESRCH') return false;
-    if (code === 'EPERM') return true;
-    throw error;
-  }
-}
-
 // Windows has no POSIX signal delivery, so there is no interrupt to deliver or record.
 describe.skipIf(process.platform === 'win32')('an interrupted run owner', () => {
   test('SIGINT during worktree setup ends its background descendant', async () => {
@@ -250,7 +238,7 @@ describe.skipIf(process.platform === 'win32')('an interrupted run owner', () => 
     try {
       await waitFor('setup to start', () => (existsSync(ready) ? true : undefined));
       const descendantPid = Number(readFileSync(pidFile, 'utf8'));
-      expect(processExists(descendantPid)).toBe(true);
+      expect(processHasExited(descendantPid)).toBe(false);
       const owner = executorAbove(descendantPid);
       process.kill(owner, 'SIGINT');
       await exited('the owner to exit', owner);
