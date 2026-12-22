@@ -60,6 +60,9 @@ const codebases = await import('../db/codebases');
 const { createCodebase, createManagedCodebase, findCodebaseByRepoUrl, getCodebase, listCodebases } =
   codebases;
 const { getProjectStoragePaths, resolveProjectStorageKey } = await import('@archon/paths');
+const { removeCheckoutUnlessRegistered } = await import(
+  '../services/project-registration-identity'
+);
 const { deleteProject } = await import('../operations/project-delete');
 const { getWorktreeBase, toRepoPath } = await import('@archon/git');
 
@@ -800,7 +803,7 @@ describe('project storage collisions', () => {
     // Cleanup of an unowned checkout inside the process's directory.
     const stray = await gitCheckout(join(cwdCheckout, 'stray'));
     const remove = mock(async (detached: string) => fsPromises.rm(detached, { recursive: true }));
-    await inDirectory(cwdCheckout, () => codebases.removeUnregisteredCheckout(stray, remove));
+    await inDirectory(cwdCheckout, () => removeCheckoutUnlessRegistered(codebases, stray, remove));
     await expect(access(stray)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
@@ -1200,7 +1203,7 @@ describe('project storage collisions', () => {
         warnings.push(line);
       });
       try {
-        await store.removeUnregisteredCheckout(checkout, remove);
+        await removeCheckoutUnlessRegistered(store, checkout, remove);
       } finally {
         if (code === 'EACCES') await fsPromises.chmod(locked, 0o755);
       }
@@ -1223,7 +1226,7 @@ describe('project storage collisions', () => {
         await fsPromises.rm(detached, { recursive: true });
       });
 
-      await store.removeUnregisteredCheckout(checkout, remove);
+      await removeCheckoutUnlessRegistered(store, checkout, remove);
 
       await expect(access(checkout)).rejects.toMatchObject({ code: 'ENOENT' });
       await access(broken);
@@ -1705,17 +1708,19 @@ describe('concurrent registrations of one folder', () => {
   });
 });
 
+/** A bare repository with one commit of files; its URL names the project `acme/api`. */
+async function bareRemote(root: string): Promise<string> {
+  const seed = await gitCheckout(join(root, 'seed'));
+  for (let n = 0; n < 50; n++) await writeFile(join(seed, `file-${n}.txt`), `content ${n}\n`);
+  execFileSync('git', ['-C', seed, 'add', '-A']);
+  commitEmpty(seed);
+  const bare = join(root, 'srv', 'acme', 'api.git');
+  execFileSync('git', ['clone', '-q', '--bare', seed, bare]);
+  return pathToFileURL(bare).href;
+}
+
 // The same race for a repository URL: every caller clones, and one clone becomes the checkout.
 describe('concurrent first clones of one remote', () => {
-  /** A bare repository with one commit; its URL names the project `acme/api`. */
-  async function bareRemote(root: string): Promise<string> {
-    const seed = await gitCheckout(join(root, 'seed'));
-    commitEmpty(seed);
-    const bare = join(root, 'srv', 'acme', 'api.git');
-    execFileSync('git', ['clone', '-q', '--bare', seed, bare]);
-    return pathToFileURL(bare).href;
-  }
-
   test.each(['sql', 'file'] as const)(
     'parallel first clones all return the one project (%s)',
     async backend => {
@@ -1794,6 +1799,199 @@ describe('concurrent first clones of one remote', () => {
       );
     }
   );
+});
+
+// Adding a registered project again after its managed checkout was deleted.
+describe('cloning a registered project again', () => {
+  type Store = IWorkflowHostStore['codebases'];
+
+  /** `acme/api` cloned from a bare remote, with operator files beside a `source/` now deleted. */
+  async function deletedCheckout(backend: 'sql' | 'file') {
+    const root = await makeHome();
+    const store = await storeFor(backend, root);
+    const url = await bareRemote(root);
+    const { codebaseId, defaultCwd: source } = await cloneRepository(store, url);
+    const storage = dirname(source);
+    for (const dir of ['artifacts', 'logs', 'worktrees'])
+      await writeFile(join(storage, dir, 'kept.txt'), 'keep my work');
+    await rm(source, { recursive: true });
+    return { root, store, url, codebaseId, source, storage };
+  }
+
+  function expectCompleteCheckout(source: string): void {
+    const read = (...args: string[]) =>
+      execFileSync('git', ['-C', source, ...args], { encoding: 'utf8' }).trim();
+    expect(read('rev-parse', 'HEAD')).toMatch(/^[0-9a-f]{40}$/);
+    // A tracked file that is not there yet would show as deleted.
+    expect(read('status', '--porcelain')).toBe('');
+    expect(read('ls-files').split('\n')).toHaveLength(50);
+  }
+
+  async function expectNoPrivateClone(storage: string): Promise<void> {
+    expect((await fsPromises.readdir(storage)).filter(name => name.includes('.cloning-'))).toEqual(
+      []
+    );
+  }
+
+  test.each(['sql', 'file'] as const)(
+    'parallel adds each return the project once its checkout is complete (%s)',
+    async backend => {
+      const { store, url, codebaseId, source, storage } = await deletedCheckout(backend);
+      const before = await store.listCodebases();
+
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          cloneRepository(store, url).then(result => {
+            expectCompleteCheckout(source);
+            return result;
+          })
+        )
+      );
+
+      for (const result of results)
+        expect(result).toMatchObject({ codebaseId, defaultCwd: source, alreadyExisted: true });
+      expect(await store.listCodebases()).toMatchObject(
+        before.map(({ id, name, default_cwd, storage_key }) => ({
+          id,
+          name,
+          default_cwd,
+          storage_key,
+        }))
+      );
+      for (const dir of ['artifacts', 'logs', 'worktrees'])
+        expect(await readFile(join(storage, dir, 'kept.txt'), 'utf8')).toBe('keep my work');
+      await expectNoPrivateClone(storage);
+    },
+    // Eight clones, each a chain of git processes, are slow to start on Windows.
+    30_000
+  );
+
+  test.each(['sql', 'file'] as const)(
+    'an unfinished clone is never at source/, and one left by a kill is not taken for it (%s)',
+    async backend => {
+      const { store, url, codebaseId, source, storage } = await deletedCheckout(backend);
+      // What a clone killed midway leaves.
+      await gitCheckout(join(storage, '.source.cloning-dead'));
+      const realClone = git.cloneRepository;
+      const clone = spyOn(git, 'cloneRepository').mockImplementation(async (...args) => {
+        expect(args[1]).not.toBe(git.toRepoPath(source));
+        const result = await realClone(...args);
+        await expect(access(join(source, '.git'))).rejects.toMatchObject({ code: 'ENOENT' });
+        return result;
+      });
+      try {
+        expect(await cloneRepository(store, url)).toMatchObject({ codebaseId, defaultCwd: source });
+        expect(clone).toHaveBeenCalledTimes(1);
+      } finally {
+        clone.mockRestore();
+      }
+      expectCompleteCheckout(source);
+    }
+  );
+
+  test.each(['sql', 'file'] as const)(
+    "a clone that fails reports git's failure, and the next add succeeds (%s)",
+    async backend => {
+      const { root, store, url, codebaseId, source, storage } = await deletedCheckout(backend);
+      const bare = join(root, 'srv', 'acme', 'api.git');
+      await fsPromises.rename(bare, `${bare}.away`);
+
+      await expect(cloneRepository(store, url)).rejects.toThrow('Failed to clone repository');
+      await expectNoPrivateClone(storage);
+
+      await fsPromises.rename(`${bare}.away`, bare);
+      expect(await cloneRepository(store, url)).toMatchObject({ codebaseId, defaultCwd: source });
+      expectCompleteCheckout(source);
+    }
+  );
+
+  /** A store where `change` commits after the clone finished and before it is placed. */
+  function changedAfterClone(store: Store, change: () => Promise<unknown>): Store {
+    let locks = 0;
+    return {
+      ...store,
+      withRegistrationLock: async work => {
+        // The first lock makes the storage directories, before the clone.
+        if (++locks === 2) await change();
+        return store.withRegistrationLock(work);
+      },
+    };
+  }
+
+  test.each(['removed', 'moved', 'repointed'] as const)(
+    'a project %s while its checkout is cloned gets no checkout',
+    async change => {
+      const { root, store, url, codebaseId, source, storage } = await deletedCheckout('sql');
+      const project = { id: codebaseId, name: 'acme/api' };
+      const racing = changedAfterClone(store, () =>
+        change === 'removed'
+          ? codebases.deleteCodebase(codebaseId)
+          : store.updateCodebase(
+              project,
+              change === 'moved'
+                ? { default_cwd: join(root, 'elsewhere') }
+                : { repository_url: 'https://github.com/acme/other.git' }
+            )
+      );
+
+      await expect(cloneRepository(racing, url)).rejects.toThrow('the clone was not used');
+
+      expect(await fsPromises.readdir(source)).toEqual([]);
+      await expectNoPrivateClone(storage);
+    }
+  );
+
+  test.each([
+    { backend: 'sql', when: 'before the add' },
+    { backend: 'file', when: 'during the clone' },
+  ] as const)(
+    'a source/ that something else fills $when is refused and stays untouched ($backend)',
+    async ({ backend, when }) => {
+      const { store, url, source, storage } = await deletedCheckout(backend);
+      const fill = async (): Promise<void> => {
+        await mkdir(source, { recursive: true });
+        await writeFile(join(source, 'operator-work.txt'), 'keep my work');
+      };
+      if (when === 'before the add') await fill();
+
+      await expect(
+        cloneRepository(when === 'before the add' ? store : changedAfterClone(store, fill), url)
+      ).rejects.toThrow(`Cannot verify checkout ownership at ${source}`);
+
+      expect(await fsPromises.readdir(source)).toEqual(['operator-work.txt']);
+      expect(await readFile(join(source, 'operator-work.txt'), 'utf8')).toBe('keep my work');
+      await expectNoPrivateClone(storage);
+    }
+  );
+
+  test('a placement PostgreSQL runs again after a conflict moves the checkout once', async () => {
+    const { store, url, codebaseId, source, storage } = await deletedCheckout('sql');
+    const repeating: Store = {
+      ...store,
+      withRegistrationLock: async work => {
+        await store.withRegistrationLock(work);
+        return store.withRegistrationLock(work);
+      },
+    };
+
+    expect(await cloneRepository(repeating, url)).toMatchObject({ codebaseId });
+
+    expectCompleteCheckout(source);
+    await expectNoPrivateClone(storage);
+  });
+
+  test('a renamed project is cloned again where its storage key puts it', async () => {
+    const { store, url, codebaseId, source } = await deletedCheckout('sql');
+    await codebases.renameCodebase(codebaseId, 'team/renamed');
+
+    expect(await cloneRepository(store, url)).toMatchObject({
+      codebaseId,
+      name: 'team/renamed',
+      defaultCwd: source,
+    });
+    expectCompleteCheckout(source);
+    await expect(access(getProjectSourcePath('team', 'renamed'))).rejects.toThrow();
+  });
 });
 
 describe('clone sources the remote parser does not read', () => {

@@ -1,8 +1,10 @@
 /**
  * The checkout Archon makes for a project it clones: cloned beside the project's `source/`,
- * moved there under the registration lock, and removed when its registration fails.
+ * moved there under the registration lock, and removed when it could not be placed.
  */
+import { randomUUID } from 'node:crypto';
 import { rename, rm, rmdir } from 'fs/promises';
+import { basename, dirname, join, resolve } from 'path';
 import {
   cloneRepository as cloneGitRepository,
   addSafeDirectory,
@@ -10,8 +12,19 @@ import {
   toRepoPath,
   type CloneCredentials,
 } from '@archon/git';
-import { createLogger, ensureProjectStructure, ProjectSourceOccupiedError } from '@archon/paths';
-import { ProjectRegistrationError } from '../services/registration-remote';
+import {
+  createLogger,
+  ensureProjectStorage,
+  getManagedSourcePath,
+  ProjectSourceOccupiedError,
+} from '@archon/paths';
+import { removeCheckoutUnlessRegistered } from '../services/project-registration-identity';
+import {
+  assertSavedCheckoutRemote,
+  ProjectRegistrationError,
+  savedCheckoutState,
+} from '../services/registration-remote';
+import type { Codebase } from '../schemas/codebase';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -30,7 +43,7 @@ export function refuseOccupiedSource(error: unknown): never {
   );
 }
 
-export async function cloneCheckout(
+async function cloneCheckout(
   workingUrl: string,
   targetPath: string,
   credentials: CloneCredentials | undefined
@@ -63,16 +76,51 @@ export async function cloneCheckout(
   }
 }
 
+/** What a private clone is made from. `prepare` finishes it before anyone else can see it. */
+export interface CloneSource {
+  url: string;
+  credentials: CloneCredentials | undefined;
+  prepare: (clonePath: string) => Promise<void>;
+}
+
 /**
- * Move a finished clone to its empty `source/`. Runs under the registration lock, so no other
- * clone creates or fills `source/` between these steps.
+ * Clone into a hidden sibling of `targetPath` that belongs to this caller alone, and return its
+ * path. A clone that fails is removed; one that is killed leaves a sibling no later call reads.
+ */
+export async function clonePrivately(
+  codebases: IWorkflowHostStore['codebases'],
+  targetPath: string,
+  { url, credentials, prepare }: CloneSource
+): Promise<string> {
+  // A sibling, so the move is one rename. The suffix is short because Windows limits the
+  // length of every path the clone writes.
+  const clonePath = join(
+    dirname(targetPath),
+    `.${basename(targetPath)}.cloning-${randomUUID().slice(0, 8)}`
+  );
+  try {
+    await withTemporaryTrust(clonePath, async () => {
+      await cloneCheckout(url, clonePath, credentials);
+      await prepare(clonePath);
+    });
+  } catch (error) {
+    await removeFailedCheckout(codebases, { clonePath }, error);
+    throw error;
+  }
+  return clonePath;
+}
+
+/**
+ * Move a finished clone to its empty `source/`, once `ensureStorage` has made the project's
+ * directories. Runs under the registration lock, so no other clone creates or fills `source/`
+ * between these steps.
  */
 export async function placeCheckout(
   clonePath: string,
   targetPath: string,
-  project: { owner: string; repo: string }
+  ensureStorage: () => Promise<void>
 ): Promise<void> {
-  await ensureProjectStructure(project.owner, project.repo).catch(refuseOccupiedSource);
+  await ensureStorage().catch(refuseOccupiedSource);
   try {
     // Windows refuses to rename onto an existing directory, even an empty one.
     await rmdir(targetPath);
@@ -81,18 +129,84 @@ export async function placeCheckout(
     // ENOTDIR: a link to a directory. Windows and Linux report a full directory differently.
     if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'ENOTDIR') throw error;
     throw new ProjectRegistrationError(
-      `Directory already exists: ${targetPath}\n\nNo matching codebase found in database. Remove the directory and re-clone.`,
+      `Directory already exists: ${targetPath}\n\nSomething other than an empty directory is there, ` +
+        'so Archon left it in place. Check what it holds, move or remove it, then add the project again.',
       { cause: error }
     );
   }
   await rename(clonePath, targetPath);
 }
 
+/** The managed `source/` a project is registered at, or null when its checkout is not Archon's. */
+export function managedCheckoutPath(project: Codebase): string | null {
+  const managedSource = getManagedSourcePath(project);
+  if (managedSource === null) return null;
+  const path = resolve(project.default_cwd);
+  return path === resolve(managedSource) ? path : null;
+}
+
+/**
+ * Clone a registered project again into its missing or empty managed checkout at `targetPath`,
+ * and return its current row once a complete checkout is there: this caller's, or the one
+ * another caller placed first.
+ */
+export async function restoreManagedCheckout(
+  codebases: IWorkflowHostStore['codebases'],
+  existing: Codebase,
+  targetPath: string,
+  source: CloneSource
+): Promise<Codebase> {
+  // Refuses an occupied `source/` before a long clone. A clone that then fails leaves the empty
+  // `source/` that `project rename --repository` accepts. Locked, because Windows cannot move
+  // another caller's clone onto a `source/` made meanwhile.
+  await codebases
+    .withRegistrationLock(() => ensureProjectStorage(existing))
+    .catch(refuseOccupiedSource);
+  await addSafeDirectory(toRepoPath(targetPath));
+  const clonePath = await clonePrivately(codebases, targetPath, source);
+
+  let placed = false;
+  let current: Codebase;
+  try {
+    current = await codebases.withRegistrationLock(async registered => {
+      const row = registered.find(({ id }) => id === existing.id);
+      if (
+        !row ||
+        managedCheckoutPath(row) !== targetPath ||
+        row.repository_url !== existing.repository_url
+      ) {
+        throw new ProjectRegistrationError(
+          `Project "${existing.name}" was removed, moved or pointed at another repository while ` +
+            'its checkout was cloned, so the clone was not used. Add the project again.'
+        );
+      }
+      // PostgreSQL can run this again; the checkout this placed is then present.
+      if ((await savedCheckoutState(targetPath, targetPath)) !== 'present') {
+        await placeCheckout(clonePath, targetPath, () => ensureProjectStorage(row));
+        placed = true;
+      }
+      return row;
+    });
+  } catch (error) {
+    // A placed checkout is complete and its row owns it, whatever failed after the move.
+    if (!placed) await removeFailedCheckout(codebases, { clonePath }, error);
+    throw error;
+  }
+  if (placed) return current;
+
+  await rm(clonePath, { recursive: true, force: true }).catch((err: unknown) => {
+    // The project is ready; only this caller's spare clone is left.
+    getLog().warn({ err, path: clonePath }, 'registration.spare_clone_left');
+  });
+  await assertSavedCheckoutRemote(targetPath, current.repository_url ?? source.url, targetPath);
+  return current;
+}
+
 /**
  * Run `work` on the checkout at `path` with Git trusting it, as checkout hooks and later Git
  * commands need where another user owns it (a bind mount), and take back a grant this added.
  */
-export async function withTemporaryTrust(path: string, work: () => Promise<void>): Promise<void> {
+async function withTemporaryTrust(path: string, work: () => Promise<void>): Promise<void> {
   const granted = await addSafeDirectory(toRepoPath(path));
   try {
     await work();
@@ -126,7 +240,7 @@ export async function removeFailedCheckout(
   };
   try {
     if ('clonePath' in checkout) await remove(checkout.clonePath);
-    else await codebases.removeUnregisteredCheckout(checkout.targetPath, remove);
+    else await removeCheckoutUnlessRegistered(codebases, checkout.targetPath, remove);
   } catch (cleanupError) {
     getLog().error({ path: leftover, err: cleanupError }, 'registration.checkout_cleanup_failed');
     throw new AggregateError(

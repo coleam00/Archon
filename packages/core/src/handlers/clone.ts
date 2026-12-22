@@ -7,7 +7,6 @@ import {
   type CodebaseSource,
   type ProjectBaseBranchInspection,
 } from '../schemas/codebase';
-import { randomUUID } from 'node:crypto';
 import { access, stat } from 'fs/promises';
 import { join, basename, dirname, isAbsolute, resolve } from 'path';
 import type { IWorkflowHostStore } from '../workflows/host-store';
@@ -52,7 +51,7 @@ import {
   expandTilde,
   getCommandFolderSearchPaths,
   ensureProjectStorage,
-  getManagedSourcePath,
+  ensureProjectStructure,
   getProjectSourcePath,
   getProjectStoragePaths,
   createProjectSourceSymlink,
@@ -68,11 +67,12 @@ import { createLogger } from '@archon/paths';
 import type { IGitHubAppAuthProvider } from '../github-auth/types';
 import { installCredentialHelper } from '../github-auth/credential-helper-install';
 import {
-  cloneCheckout,
+  clonePrivately,
+  managedCheckoutPath,
   placeCheckout,
   refuseOccupiedSource,
   removeFailedCheckout,
-  withTemporaryTrust,
+  restoreManagedCheckout,
 } from './managed-checkout';
 import { resolveForgeAuth } from './forge-auth';
 export { resolveForgeAuth } from './forge-auth';
@@ -378,10 +378,8 @@ async function reuseRegisteredCheckout(
   appSource: ReturnType<typeof appRepository>
 ): Promise<RegisterResult> {
   rejectExistingChoice(existing, options);
-  const managedSource = getManagedSourcePath(existing);
-  const isManaged =
-    managedSource !== null && resolve(existing.default_cwd) === resolve(managedSource);
-  const checkoutPath = isManaged ? resolve(existing.default_cwd) : existing.default_cwd;
+  const managedPath = managedCheckoutPath(existing);
+  const checkoutPath = managedPath ?? existing.default_cwd;
   let missing = false;
   try {
     await access(join(checkoutPath, '.git'));
@@ -389,25 +387,28 @@ async function reuseRegisteredCheckout(
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
     missing = true;
   }
+  if (missing && !managedPath)
+    throw new ProjectRegistrationError(missingCheckoutMessage(existing.name, existing.default_cwd));
+  const remoteUrl = existing.repository_url ?? (missing ? workingUrl : null);
+  if (remoteUrl) await assertSavedCheckoutRemote(existing.default_cwd, remoteUrl, managedPath);
+
+  const prepare = async (path: string): Promise<void> => {
+    if (appSource) await setupAppRepository(path);
+  };
+  let project = existing;
   if (missing) {
-    if (!isManaged)
-      throw new ProjectRegistrationError(
-        missingCheckoutMessage(existing.name, existing.default_cwd)
-      );
-    const remoteUrl = existing.repository_url ?? workingUrl;
-    await assertSavedCheckoutRemote(existing.default_cwd, remoteUrl, managedSource);
-    const credentials = await repositoryCredentials(workingUrl, options);
-    await ensureProjectStorage(existing).catch(refuseOccupiedSource);
-    await addSafeDirectory(toRepoPath(checkoutPath));
-    await cloneCheckout(workingUrl, checkoutPath, credentials);
-  } else if (existing.repository_url) {
-    await assertSavedCheckoutRemote(existing.default_cwd, existing.repository_url, managedSource);
+    project = await restoreManagedCheckout(codebases, existing, checkoutPath, {
+      url: workingUrl,
+      credentials: await repositoryCredentials(workingUrl, options),
+      prepare,
+    });
+  } else {
+    await prepare(checkoutPath);
   }
-  if (appSource) await setupAppRepository(checkoutPath);
-  if (checkoutPath !== existing.default_cwd) {
-    await codebases.updateCodebase(existing, { default_cwd: checkoutPath });
+  if (checkoutPath !== project.default_cwd) {
+    await codebases.updateCodebase(project, { default_cwd: checkoutPath });
   }
-  return loadRepositoryCommands(codebases, existing, checkoutPath, existing.repository_url, true);
+  return loadRepositoryCommands(codebases, project, checkoutPath, project.repository_url, true);
 }
 
 async function validateBaseBranchSyntax(baseBranch: string | undefined): Promise<void> {
@@ -500,19 +501,16 @@ async function createClonedRow(
   const credentials = await repositoryCredentials(workingUrl, options);
   await addSafeDirectory(toRepoPath(targetPath));
 
-  // A sibling, so the move is one rename. The suffix is short because Windows limits the
-  // length of every path the clone writes.
-  const clonePath = join(
-    dirname(targetPath),
-    `.${basename(targetPath)}.cloning-${randomUUID().slice(0, 8)}`
-  );
+  const clonePath = await clonePrivately(codebases, targetPath, {
+    url: workingUrl,
+    credentials,
+    prepare: async path => {
+      if (appSource) await setupAppRepository(path);
+      if (options.baseBranch !== undefined) await validateBaseBranch(path, options.baseBranch);
+    },
+  });
   let placed = false;
   try {
-    await withTemporaryTrust(clonePath, async () => {
-      await cloneCheckout(workingUrl, clonePath, credentials);
-      if (appSource) await setupAppRepository(clonePath);
-      if (options.baseBranch !== undefined) await validateBaseBranch(clonePath, options.baseBranch);
-    });
     const codebase = await codebases.createCodebase(
       {
         name,
@@ -522,7 +520,9 @@ async function createClonedRow(
       },
       {
         place: async () => {
-          await placeCheckout(clonePath, targetPath, project);
+          await placeCheckout(clonePath, targetPath, () =>
+            ensureProjectStructure(project.owner, project.repo)
+          );
           placed = true;
         },
       }

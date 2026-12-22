@@ -833,10 +833,10 @@
       "listCodebaseRegistrations",
       "listCodebases",
       "moveCodebase",
-      "removeUnregisteredCheckout",
       "renameCodebase",
       "updateCodebase",
-      "updateCodebaseCommands"
+      "updateCodebaseCommands",
+      "withRegistrationLock"
     ],
     "packages/core/src/db/connection.ts": [
       "closeDatabase",
