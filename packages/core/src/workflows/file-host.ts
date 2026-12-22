@@ -144,8 +144,7 @@ export async function createFileWorkflowHost(
     codebases: {
       getCodebase: async id => (await readPublicCodebases()).find(row => row.id === id) ?? null,
       // Unlike the database, this fails on a relative stored path: the store refuses one on
-      // every write and validates the whole document on every read, so a row holding one was
-      // edited by hand, and no version of Archon stored it.
+      // every write and validates the whole document on every read, so it lists none.
       listCodebaseClaims: async () =>
         (await readPublicCodebases()).sort((a, b) => a.name.localeCompare(b.name)),
       findCodebaseByDefaultCwd: async cwd =>

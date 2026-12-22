@@ -554,11 +554,10 @@ async function refuseMissingCwdOverride(
 // `conversation.cwd` holds: discovery reads the project's workflows and config from the stored
 // path and swallows the refusal, so the turn would otherwise run without them and say nothing.
 //
-// The missing-directory check is scoped to `conversation.cwd === null` on purpose. A conversation WITH a cwd
-// override is a different situation with different recovery advice, handled by
-// `refuseMissingCwdOverride` (#2551). The two conditions are disjoint on
-// the same field with no mutation between the reads, which is what lets them sit
-// side by side.
+// The missing-directory check is scoped to `conversation.cwd === null` on purpose. A
+// conversation WITH a cwd override is a different situation with different recovery advice,
+// handled by `refuseMissingCwdOverride` (#2551). Those two conditions are disjoint on the same
+// field with no mutation between the reads, which is what lets them sit side by side.
 //
 // `&& conversation.cwd === null` is load-bearing. Dropping it while leaving the
 // target as `default_cwd` refuses a healthy turn: a conversation working in a

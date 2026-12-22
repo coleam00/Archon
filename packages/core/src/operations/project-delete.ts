@@ -199,8 +199,8 @@ function refusalKindOf(error: Error): ProjectRemovalRefusal['kind'] | undefined 
  * initialized submodules, uncommitted work, or absent while Git still registers it;
  * ProjectWorktreeCleanupError). Then removes every worktree, deletes the row, and removes the
  * managed clone. A project whose stored path is not absolute is kept while it has worktrees
- * (ProjectWorktreeCleanupError). `force` skips the holder reads and nothing else: a worktree that cannot be
- * removed still keeps the project.
+ * (ProjectWorktreeCleanupError). `force` skips the holder reads and nothing else: a worktree
+ * that cannot be removed still keeps the project.
  *
  * Every worktree's removal claim is taken, and its holders read inside it, before the
  * first worktree is removed, so a holder that appears on any of them after the early read
