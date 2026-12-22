@@ -436,9 +436,9 @@ export async function resolveWorktreeBase(
 }
 
 /**
- * `start` is a base the start itself carries (`landing` or `baseOverride`): core writes an
- * operator's `--base`, an item's landing branch, a trigger file's base or a restart's recorded
- * base there, and isolation cannot tell which.
+ * `start` is a base the start itself carries. A cut gets an item's landing branch as `landing`;
+ * the definitions read (`resolveWorktreeBase`) gets it as `baseOverride`, like an operator's
+ * `--base`, a trigger file's base or a restart's recorded one, and cannot tell which it is.
  */
 export type BaseBranchSource = 'start' | 'worktree_config' | 'project';
 
