@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fireItemKey } from '@archon/core/workflows/fire-binding';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { StartBindingInspection } from '@archon/workflows/resource-start-store';
@@ -10,7 +11,7 @@ import {
   triggerConfigSchema,
 } from '@archon/workflows/schemas/resource-start';
 import { createScratchWorkflowHost } from '../test-support/workflow-store';
-import { fireItemKey, refusedBindingsOf, triggerCommand } from './trigger';
+import { refusedBindingsOf, triggerCommand } from './trigger';
 
 const binding = {
   bindingId: 'proof',

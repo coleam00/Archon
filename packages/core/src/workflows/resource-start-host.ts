@@ -133,7 +133,7 @@ interface BindingIdentity {
 
 /** The project `cwd` resolved to, registering its repository when no project owns it yet. */
 export async function findOrRegisterCodebase(
-  host: WorkflowHost,
+  host: Pick<WorkflowHost, 'records'>,
   cwd: string,
   { codebase: found, repoRoot }: Awaited<ReturnType<typeof resolveCodebaseForPath>>
 ): Promise<Codebase> {

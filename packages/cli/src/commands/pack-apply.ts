@@ -26,6 +26,7 @@ import { basename, join, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import { readSourceConfig } from '@archon/core/workflows/source-config-file';
 import { isTriggerFileName, readListedFile } from '@archon/core/workflows/trigger-files';
+import { assertKnownRunAsUser } from '@archon/core/workflows/fire-binding';
 import { rememberTriggerFileHosts } from '@archon/core/workflows/trigger-host';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
@@ -44,13 +45,7 @@ import {
   scheduleId,
 } from '../triggers/native-schedule';
 import { timerConfigPath } from '../triggers/timer-job';
-import {
-  assertKnownRunAsUser,
-  checkTimer,
-  installTimer,
-  replaceTimer,
-  unscheduleJob,
-} from './trigger-schedule';
+import { checkTimer, installTimer, replaceTimer, unscheduleJob } from './trigger-schedule';
 import type { Generated } from './pack-next-steps';
 import type { PackBindingsOptions } from './pack-target';
 
