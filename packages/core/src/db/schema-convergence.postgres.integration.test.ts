@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { setLogSink } from '@archon/paths';
 import { Pool } from 'pg';
 import { PostgresAdapter } from './adapters/postgres';
 import { DatabaseSchemaNotCurrentError } from './adapters/read-only';
@@ -22,6 +23,20 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     } finally {
       await adapter.close();
     }
+  }
+
+  /** Boots and returns the warnings about recreated tables that the boot logged. */
+  async function bootWarnings(): Promise<{ tables: string[]; detail: string }[]> {
+    const lines: string[] = [];
+    setLogSink(line => lines.push(line));
+    try {
+      await boot();
+    } finally {
+      setLogSink(undefined);
+    }
+    return lines
+      .map(line => JSON.parse(line))
+      .filter(entry => entry.msg === 'db.postgres_missing_tables_recreated');
   }
 
   // DROP/CREATE TRIGGER gives the trigger a new oid, so an unchanged oid proves the
@@ -105,13 +120,35 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
       await reader.close();
     }
 
-    await boot();
+    // The new table is empty, so the boot says what was lost.
+    expect(await bootWarnings()).toMatchObject([
+      { tables: ['remote_agent_web_push_subscriptions'] },
+    ]);
     expect(await tableExists()).toBe(true);
     const converged = await notifyTriggerOid();
     expect(converged).not.toBe(before);
 
     await boot();
     expect(await notifyTriggerOid()).toBe(converged);
+  });
+
+  test('a table an upgrade adds causes no warning', async () => {
+    await scratch.query('DROP TABLE remote_agent_web_push_subscriptions');
+    await scratch.query("UPDATE remote_agent_schema_version SET schema_fingerprint = 'older'");
+    expect(await bootWarnings()).toEqual([]);
+  });
+
+  test('a lost version table leaves the cause unknown, and the warning still names every table', async () => {
+    await scratch.query(
+      'DROP TABLE remote_agent_schema_version, remote_agent_web_push_subscriptions'
+    );
+    const [warning, ...rest] = await bootWarnings();
+    expect(rest).toEqual([]);
+    expect(warning.tables).toEqual([
+      'remote_agent_schema_version',
+      'remote_agent_web_push_subscriptions',
+    ]);
+    expect(warning.detail).toContain('no record of its schema version');
   });
 
   test('waiting boots take no relation locks and converge only once', async () => {

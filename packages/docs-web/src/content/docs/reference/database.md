@@ -208,8 +208,9 @@ The app converges the schema automatically on startup (see the note above for re
 archon doctor
 # The Database check reports whether the database is reachable, its schema vintage,
 # and every table the engine expects that is missing. Any command that opens the database
-# to write, this one included, first recreates a missing table, empty. A table named here
-# is one Archon did not create: report it as a bug.
+# to write, this one included, first recreates a missing table, empty; the rows it held
+# come back only from a backup. A table named here is one Archon did not create: report it
+# as a bug.
 ```
 
 ## Schema Overview
@@ -501,8 +502,12 @@ the bundled schema SQL, the notify trigger, and the Archon build. The database i
 fingerprint is recorded, the recorded applied build is this build (an older released build
 that converged since stamps its own version), every table the bundled schema creates exists,
 no legacy provider ids remain, and the event-sequence head is not behind. So a table dropped
-by hand or lost in a partial restore is recreated, empty, on the next start; dropped indexes
-and triggers are not. A current database releases the lock without DDL.
+by hand or lost in a partial restore is recreated, empty, on the next start. Its rows come back only
+from a backup. Dropped indexes and triggers are not recreated, nor are the foreign keys other
+tables had on the dropped table. The start that recreates tables logs the warning
+`db.postgres_missing_tables_recreated` with their names; a command run with `--json` prints no
+logs. A table an upgrade adds causes no warning, except on a database with no recorded schema
+version, where Archon cannot tell the two apart and the warning says so. A current database releases the lock without DDL.
 Waiting boots take no table locks before acquiring the advisory lock, then recheck the
 fingerprint, so only the first boot converges. When convergence is needed, the version table
 is locked exclusively before events DDL, preserving the version/events order of live readers.

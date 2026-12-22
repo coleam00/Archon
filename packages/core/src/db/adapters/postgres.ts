@@ -297,9 +297,16 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
       }
       // Probe before applying: afterwards every table exists, and a database that
       // predates schema-version tracking is indistinguishable from a fresh one.
-      const probe = await client.query<{ exists: boolean; version_exists: boolean }>(
+      const probe = await client.query<{
+        exists: boolean;
+        version_exists: boolean;
+        missing: string[];
+      }>(
         `SELECT to_regclass('remote_agent_codebases') IS NOT NULL AS exists,
-                to_regclass('remote_agent_schema_version') IS NOT NULL AS version_exists`
+                to_regclass('remote_agent_schema_version') IS NOT NULL AS version_exists,
+                ARRAY(SELECT unnest($1::text[]) EXCEPT ${POSTGRES_PRESENT_TABLES_SQL} ORDER BY 1)
+                  AS missing`,
+        [postgresTables()]
       );
       const preExisting = probe.rows[0]?.exists ?? false;
       if (probe.rows[0]?.version_exists) {
@@ -310,9 +317,15 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
       // The SQL is fully idempotent (CREATE TABLE IF NOT EXISTS,
       // ADD COLUMN IF NOT EXISTS, CREATE INDEX IF NOT EXISTS).
       await client.query(sql);
+      const recreated = await this.recreatedTables(
+        client,
+        probe.rows[0]?.missing ?? [],
+        fingerprint
+      );
       await this.completeSchema(client, preExisting, fingerprint);
       await client.query('COMMIT');
       getLog().info('db.postgres_schema_init_completed');
+      if (recreated) getLog().warn(recreated, 'db.postgres_missing_tables_recreated');
     } catch (e) {
       if (client) {
         try {
@@ -368,6 +381,43 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
       if (code === '42P01' || code === '42703') return false;
       throw error;
     }
+  }
+
+  /**
+   * What to warn when convergence created tables that an existing store had lost: they are
+   * empty now, and no later check can tell. The version row says whether they were lost or an
+   * upgrade added them: a store already completed at this build and fingerprint had them all.
+   * Without a row (that table was lost too, or the store predates it) the cause is unknown, and
+   * the warning says so. Call after the bundled SQL, which adds the fingerprint column older
+   * stores lack, and before completeSchema overwrites the row.
+   */
+  private async recreatedTables(
+    client: PoolClient,
+    missing: string[],
+    fingerprint: string
+  ): Promise<{ tables: string[]; detail: string } | undefined> {
+    // Nothing was missing, or everything was: a complete store or a fresh one.
+    if (missing.length === 0 || missing.length === postgresTables().length) return undefined;
+    const { rows } = await client.query<{ completed: boolean }>(
+      `SELECT schema_fingerprint IS NOT DISTINCT FROM $1 AND app_version = $2 AS completed
+       FROM remote_agent_schema_version WHERE id = 1`,
+      [fingerprint, APP_VERSION]
+    );
+    if (rows.length === 0) {
+      return {
+        tables: missing,
+        detail:
+          'This database has no record of its schema version, so these tables were either added by ' +
+          'an upgrade or lost. They are empty: if they held rows, restore those from a backup.',
+      };
+    }
+    if (!rows[0].completed) return undefined;
+    return {
+      tables: missing,
+      detail:
+        'These tables were missing from a database that had them, and were recreated empty. ' +
+        'Any rows they held must come from a backup.',
+    };
   }
 
   /**

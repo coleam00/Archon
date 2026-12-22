@@ -157,8 +157,9 @@ The adapter does not start, and the `/webhooks/gitea` and `/webhooks/gitlab` rou
 archon doctor
 # The Database check reports whether the database is reachable, its schema vintage,
 # and every table the engine expects that is missing. Any command that opens the database
-# to write, this one included, first recreates a missing table, empty. A table named here
-# is one Archon did not create: report it as a bug.
+# to write, this one included, first recreates a missing table, empty; the rows it held
+# come back only from a backup. A table named here is one Archon did not create: report it
+# as a bug.
 ```
 
 **For SQLite (default):**
