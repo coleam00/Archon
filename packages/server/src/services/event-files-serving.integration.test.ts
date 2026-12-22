@@ -12,7 +12,7 @@ import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
-import { readEventWatchers } from '@archon/core/workflows/event-watchers';
+import { eventWatcherStanding, readEventWatchers } from '@archon/core/workflows/event-watchers';
 import { trackTempRoots } from '@archon/paths/test-utils';
 
 const trackTempRoot = trackTempRoots();
@@ -119,7 +119,11 @@ test('a running server uses the event sources dropped into its home, and names t
 
     server.kill('SIGTERM');
     await server.exited;
-    expect((await record())?.stoppedAt).toEqual(expect.any(String));
+    const ended = await record();
+    // Windows ends a process on SIGTERM without running its handler, so nothing records a clean
+    // stop there: that the process is gone is what tells a reader.
+    if (process.platform !== 'win32') expect(ended?.stoppedAt).toEqual(expect.any(String));
+    expect(ended && eventWatcherStanding(ended)).toBe('ended');
   } finally {
     server.kill('SIGKILL');
     await server.exited;

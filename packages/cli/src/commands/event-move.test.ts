@@ -21,19 +21,18 @@ import {
 } from '@archon/core/workflows/source-plugins';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { removeTempTree } from '@archon/paths/test-utils';
 import { inspectInstalledSchedule, installNativeSchedule } from '../triggers/native-schedule';
 import { moveEventSources } from './event-move';
 import { workflowWakeScheduleConfig, workflowWakeScheduleTarget } from './wake-schedule';
 
-const trackTempRoot = trackTempRoots();
 const saved = { ...process.env };
 let root: string;
 let home: string;
 let oldFile: string;
 
 beforeEach(async () => {
-  root = trackTempRoot(await realpath(await mkdtemp(join(tmpdir(), 'archon-event-move-'))));
+  root = await realpath(await mkdtemp(join(tmpdir(), 'archon-event-move-')));
   home = join(root, 'home');
   oldFile = join(root, 'sources.json');
   await mkdir(home);
@@ -45,6 +44,8 @@ afterEach(async () => {
   for (const key of ['ARCHON_HOME', 'DATABASE_URL', 'ARCHON_WEBHOOK_SOURCES'])
     if (saved[key] === undefined) delete process.env[key];
     else process.env[key] = saved[key];
+  // Last: Windows removes no tree that holds an open database.
+  await removeTempTree(root);
 });
 
 /** One project's bindings as `pack bindings --labellers` wrote them and an operator copied them. */
@@ -227,11 +228,14 @@ describe('event move', () => {
     );
     await chmod(envFile, 0o640);
     process.env.ARCHON_WEBHOOK_SOURCES = oldFile;
+    // This host's own scheduler, whose paths are this host's; its commands do nothing.
     const schedules = {
-      ...({ platform: 'darwin', uid: 501, runCommand: async () => undefined } as const),
       launchAgentsDirectory: join(root, 'LaunchAgents'),
+      systemdUserDirectory: join(root, 'systemd'),
+      runCommand: async () => undefined,
     };
-    const job = workflowWakeScheduleConfig(30);
+    // Task Scheduler counts in whole minutes, and 120 is no platform's default.
+    const job = workflowWakeScheduleConfig(120);
     const [executable, ...rest] = job.programArguments;
     const programArguments = [executable, ...rest, '--sources', oldFile] as const;
     await installNativeSchedule({ ...job, programArguments }, schedules);
@@ -255,7 +259,7 @@ describe('event move', () => {
     expect(await readFile(`${oldFile}.moved`, 'utf8')).toBe(before.old);
     const installed = await inspectInstalledSchedule(workflowWakeScheduleTarget(), schedules);
     expect(installed?.job?.programArguments).toEqual([...job.programArguments]);
-    expect(installed?.status.intervalSeconds).toBe(30);
+    expect(installed?.status.intervalSeconds).toBe(120);
   });
 
   test('run again it changes nothing, and does not bring back a binding removed since', async () => {

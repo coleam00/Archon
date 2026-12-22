@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
-import { readEventWatchers } from '@archon/core/workflows/event-watchers';
+import { eventWatcherStanding, readEventWatchers } from '@archon/core/workflows/event-watchers';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
   inspectInstalledSchedule,
@@ -95,7 +95,8 @@ test.concurrent.each(['watch', 'job'] as const)(
     let argv = [process.execPath, CLI_ENTRY, 'workflow', 'wake', '--watch', '--json'];
     let key = '';
     if (kind === 'job') {
-      const installed = Bun.spawnSync(
+      // Not `spawnSync`, which would stop the other test's clock and reads with this one's.
+      const install = Bun.spawn(
         [
           process.execPath,
           '--preload',
@@ -103,9 +104,11 @@ test.concurrent.each(['watch', 'job'] as const)(
           CLI_ENTRY,
           ...['workflow', 'wake', 'schedule', 'install'],
         ],
-        { cwd: home, env }
+        { cwd: home, env, stdout: 'ignore', stderr: 'pipe' }
       );
-      if (installed.exitCode !== 0) throw new Error(installed.stderr.toString());
+      children.push(install);
+      const failure = await new Response(install.stderr).text();
+      if ((await install.exited) !== 0) throw new Error(failure);
       const schedules: NativeScheduleOptions = {
         launchAgentsDirectory: join(user, 'Library', 'LaunchAgents'),
         systemdUserDirectory: join(user, '.config', 'systemd', 'user'),
@@ -158,8 +161,15 @@ test.concurrent.each(['watch', 'job'] as const)(
     });
 
     child.kill('SIGTERM');
-    expect(await child.exited).toBe(0);
-    expect((await record())?.stoppedAt).toEqual(expect.any(String));
+    const exitCode = await child.exited;
+    const ended = await record();
+    // Windows ends a process on SIGTERM without running its handler, so nothing records a clean
+    // stop there: that the process is gone is what tells a reader.
+    if (process.platform !== 'win32') {
+      expect(exitCode).toBe(0);
+      expect(ended?.stoppedAt).toEqual(expect.any(String));
+    }
+    expect(ended && eventWatcherStanding(ended)).toBe('ended');
   },
   60_000
 );
