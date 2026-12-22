@@ -306,7 +306,9 @@ export function maybeShowFirstRunNotice(): void {
     'usage totals (token counts, cost, durations, loop iterations), approval\n' +
     'decisions (approved/rejected only), deployment shape, a categorical failure\n' +
     'class, workflow name, run outcome, OS/arch, and version.\n' +
-    'Still no code, prompts, file paths, IP, or personal data — see README "Telemetry".\n' +
+    "A plugin id starts with its publisher's GitHub name, which is yours if you install\n" +
+    'a plugin you published. Still no code, prompts, file paths, or IP — see README\n' +
+    '"Telemetry".\n' +
     'Opt out anytime: DO_NOT_TRACK=1 or ARCHON_TELEMETRY_DISABLED=1\n';
   try {
     process.stderr.write(`\n${message}\n`);

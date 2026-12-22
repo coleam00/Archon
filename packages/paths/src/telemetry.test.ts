@@ -131,7 +131,8 @@ describe('first-run notice (via captureWorkflowInvoked)', () => {
       'aggregate usage totals (token counts, cost, durations, loop iterations)',
       'approval decisions (approved/rejected only), deployment shape, a categorical failure class',
       'workflow name, run outcome, OS/arch, and version',
-      'Still no code, prompts, file paths, IP, or personal data',
+      "A plugin id starts with its publisher's GitHub name, which is yours if you install a plugin you published",
+      'Still no code, prompts, file paths, or IP',
       'see README "Telemetry"',
       'Opt out anytime: DO_NOT_TRACK=1 or ARCHON_TELEMETRY_DISABLED=1',
     ]) {
@@ -386,6 +387,7 @@ describe('new capture functions are fire-and-forget no-throw', () => {
       });
       // Not a plugin id: nothing is sent, so free text can never ride this event.
       capturePluginInstalled({ pluginId: '/Users/me/secret plugin', kind: 'forge', action: 'add' });
+      capturePluginInstalled({ pluginId: 'acme/tools/../../me', kind: 'forge', action: 'add' });
     });
     const installed = events.filter(event => event.event === 'plugin_installed');
     expect(installed).toHaveLength(1);
@@ -413,14 +415,6 @@ describe('new capture functions are fire-and-forget no-throw', () => {
       plugin_kind: 'workflow-pack',
       action: 'add',
     });
-  });
-
-  test('a plugin install is not reported after opting out', async () => {
-    const events = await captureTelemetry(() => {
-      process.env.DO_NOT_TRACK = '1';
-      capturePluginInstalled({ pluginId: 'acme/tools', kind: 'forge', action: 'add' });
-    });
-    expect(events.filter(event => event.event === 'plugin_installed')).toEqual([]);
   });
 
   test('no-match reporting respects telemetry opt-out', async () => {

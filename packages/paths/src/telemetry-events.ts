@@ -6,6 +6,7 @@
 import { createHash } from 'crypto';
 import { resolveInstallKind, type InstallKind } from './install-kind';
 import { BUNDLED_GIT_COMMIT, BUNDLED_IS_BINARY, BUNDLED_VERSION } from './bundled-build';
+import { isPluginId } from './plugin-id';
 import { readSourceCommit } from './source-commit';
 import { getTelemetryId } from './telemetry-consent';
 import type { WORKFLOW_SOURCES } from './workflow-source';
@@ -391,14 +392,11 @@ export interface PluginInstalledProperties {
   action: 'add' | 'update';
 }
 
-/** A plugin id as `parsePluginRef` accepts it; anything else is not sent. */
-const PLUGIN_ID = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
-
 /** Wire properties of `plugin_installed`, or undefined when the id is not a plugin id. */
 export function pluginInstalledEventProperties(
   props: PluginInstalledProperties
 ): EventProperties | undefined {
-  if (!PLUGIN_ID.test(props.pluginId)) return undefined;
+  if (!isPluginId(props.pluginId)) return undefined;
   return {
     schema_version: TELEMETRY_SCHEMA_VERSION,
     plugin_id: props.pluginId,
