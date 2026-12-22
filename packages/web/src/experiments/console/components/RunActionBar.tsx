@@ -4,6 +4,7 @@ import { continuePath, rerunPath } from '../lib/rerun';
 import { shortRunId } from '../lib/format';
 import { workflowEnding } from '../lib/run-status';
 import { useRunActions } from '../lib/use-run-actions';
+import type { RunAction } from '../lib/use-run-actions';
 import { runDetailPath, type Run } from '../primitives/run';
 import {
   AbandonButton,
@@ -41,6 +42,22 @@ function SubRunPauseHint({ run, parentRunId }: { run: Run; parentRunId: string }
   );
 }
 
+function PauseAction({
+  run,
+  busy,
+  onPause,
+}: {
+  run: Run;
+  busy: RunAction | null;
+  onPause: () => void;
+}): ReactElement | null {
+  if (run.operatorPause?.state === 'requested') return null;
+  if (run.operatorActions?.pause !== false) {
+    return <PauseButton busy={busy} onClick={onPause} />;
+  }
+  return run.parentRunId ? <SubRunPauseHint run={run} parentRunId={run.parentRunId} /> : null;
+}
+
 /**
  * Sticky bottom action bar. Contents are state-sensitive:
  *   running   → Pause, until a pause is requested · Cancel; Abandon too when the server reports the owner unreachable or
@@ -69,12 +86,8 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
   return (
     <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
       <div className="flex flex-wrap items-center gap-2.75">
-        {run.status === 'running' && run.operatorPause?.state !== 'requested' ? (
-          run.operatorActions?.pause !== false ? (
-            <PauseButton busy={busy} onClick={() => void call('pause')} />
-          ) : run.parentRunId ? (
-            <SubRunPauseHint run={run} parentRunId={run.parentRunId} />
-          ) : null
+        {run.status === 'running' ? (
+          <PauseAction run={run} busy={busy} onPause={() => void call('pause')} />
         ) : null}
 
         {run.status === 'running' ? (
