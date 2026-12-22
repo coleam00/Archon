@@ -61,6 +61,7 @@ function deps(over: Partial<SourceDependencies> = {}): SourceDependencies {
     isKnownUser: async () => true,
     hasDeliveryReceipt: async () => false,
     getReceipt: async () => null,
+    bells: { ring: async () => undefined, recent: async () => [] },
     ...over,
   };
 }
@@ -260,6 +261,75 @@ describe('webhook source plugin host', () => {
     // The store, not the lookup, still decides replay versus conflict.
     expect(acceptReceipt).toHaveBeenCalledTimes(1);
     expect(isKnownUser).not.toHaveBeenCalled();
+  });
+
+  const change = {
+    kind: 'commit' as const,
+    repo: { host: 'github.com', path: 'owner/repo' },
+    revision: 'c0ffee',
+  };
+
+  test('a delivery rings for what it says changed, also when it is a replay, once it is recorded', async () => {
+    const { configPath } = await fixture({
+      status: 'received',
+      acceptance: acceptance(),
+      changes: [change],
+    });
+    const steps: unknown[] = [];
+    let replay = false;
+    const host = await loadWebhookSourcePlugins(
+      configPath,
+      deps({
+        acceptReceipt: async () => {
+          steps.push('recorded');
+          return { receiptId: 'first', replay };
+        },
+        bells: { ring: async (...rung) => void steps.push(rung), recent: async () => [] },
+      })
+    );
+    await host.receive('source-1', delivery());
+    replay = true;
+    await host.receive('source-1', delivery());
+    const rung = ['source-1', [change]];
+    expect(steps).toEqual(['recorded', rung, 'recorded', rung]);
+  });
+
+  test('a delivery whose bell cannot be rung is not acknowledged', async () => {
+    const { configPath } = await fixture({
+      status: 'received',
+      acceptance: acceptance(),
+      changes: [change],
+    });
+    const ring = async (): Promise<never> => {
+      throw new Error('the store is away');
+    };
+    const host = await loadWebhookSourcePlugins(
+      configPath,
+      deps({ bells: { ring, recent: async () => [] } })
+    );
+    await expect(host.receive('source-1', delivery())).rejects.toThrow('the store is away');
+  });
+
+  test('a source whose deliveries only ring is refused without observe, naming the fix', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
+    roots.push(root);
+    const module = join(root, 'source.ts');
+    await writeFile(
+      module,
+      'export default () => ({ receive: async () => ({}), observe: async () => ({}), bells: { remoteAliases: {} } });\n'
+    );
+    const load = async (observe?: { everySeconds: number }) => {
+      const configPath = join(root, 'sources.json');
+      const source = { sourceInstanceId: 'source-1', module, config: {}, observe };
+      await writeFile(configPath, JSON.stringify({ version: 1, sources: [source] }));
+      return loadWebhookSourcePlugins(configPath, deps());
+    };
+    await expect(load()).rejects.toThrow(
+      'Webhook source \'source-1\' receives deliveries that only say what to read. Add "observe": {"everySeconds": 180} to its entry in the sources file.'
+    );
+    expect((await load({ everySeconds: 180 })).observing).toMatchObject([
+      { bells: { remoteAliases: {} } },
+    ]);
   });
 
   test('maps only typed delivery conflicts', async () => {
@@ -944,6 +1014,7 @@ function receiptStore(knownUser: (id: string) => boolean = () => true) {
       },
       isKnownUser: async (id: string) => knownUser(id),
       hasDeliveryReceipt: async (_source: string, deliveryId: string) => receipts.has(deliveryId),
+      bells: { ring: async () => undefined, recent: async () => [] },
       getReceipt: async (id: string) => {
         const found = [...receipts.values()].find(receipt => receipt.receipt.id === id);
         return found
@@ -972,7 +1043,7 @@ async function overdueObserver(waits: Partial<StoredItemWait>[], readPastDeadlin
     sources: {
       ...sources,
       observe: (sourceInstanceId, passed, reader, pinnedRead) => {
-        observed.push([...passed]);
+        observed.push([...passed.waits]);
         return sources.observe(sourceInstanceId, passed, reader, pinnedRead);
       },
     },
@@ -1434,6 +1505,7 @@ describe('observing label bindings', () => {
     expect(await observer?.pass(new Date())).toEqual([
       {
         source: 'source-1',
+        cause: 'interval',
         waits: 0,
         labels: 0,
         openedIssues: 0,

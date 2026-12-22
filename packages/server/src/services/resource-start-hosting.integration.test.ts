@@ -264,6 +264,7 @@ async function fixture(
       isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
       hasDeliveryReceipt: hasStartReceiptForDelivery,
       getReceipt: getStartReceipt,
+      bells: { ring: async () => undefined, recent: async () => [] },
     }),
     autoDrain ? (): void => void host.requestDrain() : undefined
   );

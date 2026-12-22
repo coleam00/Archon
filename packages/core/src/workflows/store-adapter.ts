@@ -60,7 +60,7 @@ import {
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
 import { pendingRunSlotFull } from '../db/resource-slots';
-import { acceptStartReceipt } from '../db/start-receipt-writes';
+import { acceptStartReceipt, countItemStartReceipts } from '../db/start-receipt-writes';
 import { completeHandOff } from '../db/handoff-completion';
 import { createWakeMapping } from './wake-start';
 import {
@@ -82,6 +82,7 @@ import {
   listWorkflowRunNodeSessions,
   upsertWorkflowRunNodeSession,
 } from '../db/workflow-run-node-sessions';
+import { getProjectByKey } from '../db/codebase-project-key';
 import * as codebaseDb from '../db/codebases';
 import type { Codebase } from '../schemas/codebase';
 import * as isolationEnvironmentsDb from '../db/isolation-environments';
@@ -447,6 +448,7 @@ export function createWorkflowStore(): IWorkflowStore {
     setToolCallAttention: workflowDb.setToolCallAttention,
     listHolds: holdsDb.listHolds,
     setHold: holdsDb.setHold,
+    setRunHold: holdsDb.setRunHold,
     allowHold: holdsDb.allowHold,
     withdrawHold: holdsDb.withdrawHold,
     holdsKeeping: holdsDb.holdsKeeping,
@@ -466,7 +468,10 @@ export function createWorkflowStore(): IWorkflowStore {
     hasStartReceiptForDelivery: resourceStarts.hasStartReceiptForDelivery,
     acceptStartReceipt: input => acceptStartReceipt(input, launchProjectKeyOf, wakes),
     acceptGrantedRetry: (input, grant) =>
-      acceptStartReceipt(input, launchProjectKeyOf, wakes, grant),
+      acceptStartReceipt(input, launchProjectKeyOf, wakes, { grant }),
+    countItemStartReceipts,
+    acceptStartReceiptIfUnmoved: (input, startsSeen) =>
+      acceptStartReceipt(input, launchProjectKeyOf, wakes, { startsSeen }),
     refusedStartStanding,
     completeHandOff,
     getStartReceipt: resourceStarts.getStartReceipt,
@@ -581,6 +586,7 @@ export function createWorkflowStore(): IWorkflowStore {
     releaseRunForUnreadableSource: workflowDb.releaseRunForUnreadableSource,
     pauseWorkflowRunForOperator: workflowDb.pauseWorkflowRunForOperator,
     requestOperatorPause: workflowDb.requestOperatorPause,
+    requestRunStop: workflowDb.requestRunStop,
     answerAttentionWait: workflowDb.answerAttentionWait,
     labelAttentionWait: workflowDb.labelAttentionWait,
     listAttentionQueueRows: () => workflowDb.listAttentionQueueRows(),
@@ -623,6 +629,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listUsageHistories: workflowEventDb.listUsageHistories,
     listProviderEvents: workflowEventDb.listProviderEvents,
     getCodebase: codebaseDb.getCodebase,
+    getProjectByKey,
     getCodebaseEnvVars: envVarDb.getCodebaseEnvVars,
     listWorkflowNodeSessions: workflowNodeSessionDb.listWorkflowNodeSessions,
     upsertWorkflowNodeSession: workflowNodeSessionDb.upsertWorkflowNodeSession,

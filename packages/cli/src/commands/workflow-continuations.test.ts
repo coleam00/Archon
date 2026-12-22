@@ -21,7 +21,8 @@ import {
   type WakeLastPass,
 } from '@archon/core/workflows/wake-last-pass';
 import type { InstalledJob } from '../triggers/native-schedule';
-import { cliProgramArguments, installationOf } from '../utils/cli-program-arguments';
+import { archonCliInvocation } from '@archon/paths/cli-command';
+import { installationOf } from '../utils/cli-program-arguments';
 function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   return {
     origin: { conversationId: 'conv' },
@@ -929,9 +930,9 @@ test("status says whether the installed job's own watch passed a wake on this ar
         executable: null,
         executableMissing: false,
       });
-      installedJob = { archonHome: home, programArguments: cliProgramArguments(), key: JOB_KEY };
+      installedJob = { archonHome: home, programArguments: archonCliInvocation(), key: JOB_KEY };
       const at = '2026-12-11T10:00:00.000Z';
-      const installation = installationOf(cliProgramArguments());
+      const installation = installationOf(archonCliInvocation());
       await writeWakeLastPass(wakeLastPassPath(workflowWakeScheduleTarget()), {
         at,
         pid: 7,
@@ -1229,6 +1230,7 @@ function observation(receipts: string[]) {
   const pass = mock(async () => [
     {
       source: 'github',
+      cause: 'interval' as const,
       waits: 2,
       labels: 1,
       openedIssues: 0,
@@ -1240,9 +1242,11 @@ function observation(receipts: string[]) {
       unservedBindings,
     },
   ]);
+  const rung = mock(async () => false);
   return {
     dispatch,
     pass,
+    rung,
     unserved,
     unservedBindings,
     value: {
@@ -1259,6 +1263,7 @@ function observation(receipts: string[]) {
           },
         ],
         pass,
+        rung,
       },
       dispatch,
     },
@@ -1292,6 +1297,7 @@ test('watch says what it observes, and starts what an observed wait admitted on 
     ok: true,
     action: 'observe',
     source: 'github',
+    cause: 'interval' as const,
     waits: 2,
     labels: 1,
     openedIssues: 0,
@@ -1326,6 +1332,7 @@ test('a host whose drain failed is drained again on the next pass, with no new o
     .mockImplementationOnce(async () => [
       {
         source: 'github',
+        cause: 'interval' as const,
         waits: 1,
         labels: 0,
         openedIssues: 0,
@@ -1368,6 +1375,7 @@ test('a host whose start is still queued is drained again while its label is obs
   const observed = observation([]);
   const report = {
     source: 'github',
+    cause: 'interval' as const,
     waits: 0,
     labels: 1,
     openedIssues: 0,
@@ -1444,6 +1452,28 @@ test('watch keeps observing at its interval while a resumed run is still running
       })
     );
   });
+});
+
+test('a watch observes at once when a delivery rang, without waiting for its next pass', async () => {
+  const observed = observation([]);
+  observed.rung.mockImplementationOnce(async () => false).mockImplementation(async () => true);
+  let passes = 0;
+  observed.pass.mockImplementation(async () => {
+    passes += 1;
+    if (passes === 2) process.emit('SIGTERM');
+    return [];
+  });
+  await withoutSleeps(async () => {
+    await workflowContinuationCommand(
+      host,
+      [],
+      { json: true, watch: true },
+      async () => observed.value
+    );
+  });
+  // Asked after one second and after two; the interval between passes is five.
+  expect(observed.rung).toHaveBeenCalledTimes(2);
+  expect(passes).toBe(2);
 });
 
 test('an engine update stops observation too, while a resumed run is still running', async () => {

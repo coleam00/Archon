@@ -187,6 +187,7 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       releasePausedRunSlot: mock(async () => ({ released: false })),
       findWorkflowRunsByIdPrefix: mock(async () => []),
       findChildRuns: mock(async () => []),
+      listHolds: mock(async () => ({ holds: [], allows: [] })),
       getRunAncestry: mock(async () => []),
       createWorkflowRun: mock(async () => makeRun()),
       listCheckoutPaths: mock(async () => []),
@@ -360,6 +361,7 @@ export const repoCodebase = {
   name: 'acme/widget',
   repository_url: 'https://github.com/acme/widget',
   default_cwd: '/repos/widget',
+  storage_key: null,
   kind: 'repo' as const,
 };
 

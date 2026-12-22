@@ -103,6 +103,7 @@ test("locates a run without a recorded root through its project, and reports one
         name: 'owner/repo',
         repository_url: 'https://github.com/owner/repo',
         default_cwd: join(projectRoot, 'source'),
+        storage_key: null,
         kind: 'repo',
       }),
     }

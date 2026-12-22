@@ -57,6 +57,7 @@ const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
     name: 'owner/repo',
     repository_url: 'https://github.com/owner/repo',
     default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -262,6 +263,7 @@ function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
     name: 'owner/repo',
     repository_url: 'https://github.com/owner/repo',
     default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -1158,6 +1160,7 @@ describe('cloneRepository', () => {
         name: 'owner/repo',
         repository_url: 'https://github.com/owner/repo',
         default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+        storage_key: null,
       });
       mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
 
@@ -1389,6 +1392,8 @@ describe('registerRepository', () => {
 
     expect(mockFindCodebaseByDefaultCwd).toHaveBeenCalledWith(canonical);
     expect(mockCreateProjectSourceSymlink).toHaveBeenCalledWith('_local', 'myrepo', canonical);
+    // It creates the source directory the link replaces, which breaks parallel registrations.
+    expect(mockEnsureProjectStructure).not.toHaveBeenCalled();
     expect(mockCreateCodebase).toHaveBeenCalledWith(
       expect.objectContaining({ default_cwd: canonical })
     );
@@ -1408,9 +1413,11 @@ describe('registerRepository', () => {
     });
     mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
     mockCreateCodebase.mockResolvedValueOnce(
-      makeCodebase({ name: 'owner/repo', default_cwd: '/home/user/myrepo' }) as ReturnType<
-        typeof makeCodebase
-      >
+      makeCodebase({
+        name: 'owner/repo',
+        default_cwd: '/home/user/myrepo',
+        storage_key: null,
+      }) as ReturnType<typeof makeCodebase>
     );
 
     const result = await registerRepository('/home/user/myrepo');
@@ -1509,7 +1516,12 @@ describe('registerRepository', () => {
 
   test('refuses a worktree whose primary checkout is a folder project', async () => {
     const primary = resolve('/home/user/primary-checkout');
-    const folder = makeCodebase({ name: 'notes', kind: 'folder', default_cwd: primary });
+    const folder = makeCodebase({
+      name: 'notes',
+      kind: 'folder',
+      default_cwd: primary,
+      storage_key: null,
+    });
     spyExecFileAsync.mockResolvedValue({ stdout: '.git', stderr: '' });
     spyGetCanonicalRepoPath.mockResolvedValue(gitUtils.toRepoPath(primary));
     mockFindCodebaseByDefaultCwd.mockImplementation(async path =>
@@ -1541,9 +1553,11 @@ describe('registerRepository', () => {
     });
     mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
     mockCreateCodebase.mockResolvedValueOnce(
-      makeCodebase({ name: 'myrepo', default_cwd: '/home/user/myrepo' }) as ReturnType<
-        typeof makeCodebase
-      >
+      makeCodebase({
+        name: 'myrepo',
+        default_cwd: '/home/user/myrepo',
+        storage_key: null,
+      }) as ReturnType<typeof makeCodebase>
     );
 
     await registerRepository('/home/user/myrepo');
@@ -1593,6 +1607,7 @@ describe('registerFolder', () => {
         name: 'platform',
         repository_url: null,
         default_cwd: resolvedPath,
+        storage_key: null,
       }) as ReturnType<typeof makeCodebase>
     );
 
@@ -1673,6 +1688,7 @@ describe('remote registration identity', () => {
       name: 'owner/repo',
       repository_url: 'https://github.com/owner/repo',
       default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+      storage_key: null,
     });
     spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
       if (args.includes('--git-dir')) return Promise.resolve({ stdout: '.git', stderr: '' });
@@ -1702,6 +1718,7 @@ describe('remote registration identity', () => {
       id: 'existing-id',
       name: 'owner/repo',
       default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+      storage_key: null,
     });
     spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
       if (args.includes('--git-dir')) return Promise.resolve({ stdout: '.git', stderr: '' });
@@ -1728,6 +1745,7 @@ describe('remote registration identity', () => {
       name: 'owner/repo',
       repository_url: 'https://github.com/owner/repo',
       default_cwd: '/home/user/repo',
+      storage_key: null,
     });
     spyFsAccess.mockResolvedValue(undefined);
     // A matching remote reuses the registered checkout before cloning.
@@ -1779,6 +1797,7 @@ describe('RegisterResult shape', () => {
         name: 'owner/repo',
         repository_url: 'https://github.com/owner/repo',
         default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+        storage_key: null,
       }) as ReturnType<typeof makeCodebase>
     );
 

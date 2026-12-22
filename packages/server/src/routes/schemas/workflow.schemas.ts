@@ -1,5 +1,9 @@
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import { operatorPauseSchema } from '@archon/workflows/schemas/operator-pause';
+import {
+  runStopRequestSchema,
+  STOP_REQUEST_METADATA_KEY,
+} from '@archon/workflows/schemas/run-stop-request';
 import { START_WAIT_METADATA_KEY, startWaitSchema } from '@archon/workflows/schemas/start-wait';
 import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
@@ -105,6 +109,10 @@ export const workflowRunMetadataSchema = z
     [TOOL_CALL_ATTENTION_METADATA_KEY]: toolCallAttentionArraySchema.optional(),
     wait: workflowWaitContextSchema.optional(),
     [RUN_STOP_REASON_METADATA_KEY]: runStopReasonSchema.optional(),
+    [STOP_REQUEST_METADATA_KEY]: runStopRequestSchema.optional().openapi({
+      description:
+        'An operator cancelled the running run and its executor has not stopped it yet. Read it only while the run is running.',
+    }),
     [CANCELLED_BY_NODE_METADATA_KEY]: cancelledByNodeMetadataSchema.optional(),
     [START_WAIT_METADATA_KEY]: startWaitSchema.optional(),
     ...runCostMetadataShape,

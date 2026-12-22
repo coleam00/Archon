@@ -16,6 +16,14 @@ export function formatRunCommand(
   return spellWorkflowCommand(platform, shortId ? `${action} ${shortId}` : action);
 }
 
+/** A paused run mostly has no process, but a node beside its gate may still run: then cancel ends it. */
+export function endPausedRunCommands(platform: IWorkflowPlatform, runId: string): string {
+  return (
+    `\`${spellRunCommand(platform, 'abandon', runId)}\`, or ` +
+    `\`${spellRunCommand(platform, 'cancel', runId)}\` while a process still runs it`
+  );
+}
+
 /** Explain which run holds the checkout and what the user can do about it. */
 export function checkoutInUseMessage(
   platform: IWorkflowPlatform,
@@ -29,8 +37,7 @@ export function checkoutInUseMessage(
   if (activeWorkflow.status === 'paused') {
     ({ stateLine, actionLines } = pausedCheckoutState(platform, activeWorkflow));
     actionLines +=
-      // Cancel stops live work, and a paused run has none: abandon discards it.
-      `• Discard it: \`${spellRunCommand(platform, 'abandon', activeWorkflow.id)}\`\n` +
+      `• Discard it: ${endPausedRunCommands(platform, activeWorkflow.id)}\n` +
       '• Use a different branch: `--branch <other>`';
   } else {
     const verb = activeWorkflow.status === 'pending' ? 'starting' : 'running';

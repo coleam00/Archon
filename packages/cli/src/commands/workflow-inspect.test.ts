@@ -358,6 +358,7 @@ describe('workflowStatusCommand', () => {
             id: 'cb-project-a',
             name: 'owner/project-a',
             default_cwd: canonical,
+            storage_key: null,
           }
         : null
     );
@@ -391,6 +392,7 @@ describe('workflowStatusCommand', () => {
         id: 'cb-project-a',
         name: 'owner/project-a',
         default_cwd: '/workspace/project-a',
+        storage_key: null,
         kind: 'repo',
       });
     mockListDashboardRuns.mockResolvedValueOnce(statusRuns([]));
@@ -459,6 +461,7 @@ describe('workflowStatusCommand', () => {
       id: 'cb-project-a',
       name: 'owner/project-a',
       default_cwd: '/workspace/project-a',
+      storage_key: null,
     });
     mockListDashboardRuns.mockResolvedValueOnce(
       statusRuns([
@@ -1771,6 +1774,7 @@ describe('workflowGetCommand', () => {
         kind: 'repo',
         name: 'new/widget',
         default_cwd: '/repos/widget',
+        storage_key: null,
       });
 
       await workflowGetCommand(createTestWorkflowHost(), runId, true);

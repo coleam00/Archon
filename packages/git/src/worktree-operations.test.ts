@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 
 import { mkdtemp, mkdir as realMkdir, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import type * as Git from './index';
 import {
   clearLogger,
@@ -234,7 +235,7 @@ describe('git utilities', () => {
       expect(execSpy).toHaveBeenCalledWith(
         'git',
         ['-C', '/workspace/repo', 'worktree', 'remove', '/workspace/worktrees/issue-42'],
-        { timeout: 30000 }
+        { timeout: GIT_TREE_TIMEOUT_MS }
       );
     });
   });

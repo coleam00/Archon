@@ -57,6 +57,7 @@ export function toApiConversation(row: Conversation): ApiConversation {
 }
 
 export function toApiCodebase(row: Codebase): ApiCodebase {
+  const { storage_key: _storageKey, ...project } = row;
   let commands = row.commands;
   if (typeof commands === 'string') {
     try {
@@ -69,7 +70,7 @@ export function toApiCodebase(row: Codebase): ApiCodebase {
     }
   }
   return {
-    ...row,
+    ...project,
     repository_url: row.repository_url && maskRemoteCredentials(row.repository_url),
     commands,
     created_at: toISOString(row.created_at),

@@ -1,6 +1,6 @@
 /**
- * GET /api/observing: what this install reads for event bindings without receiving
- * webhooks. The sources this server loaded that observe, with the label reads their
+ * GET /api/observing: what this install reads for its event bindings, on a poll and when a
+ * webhook delivery says something changed. The sources this server loaded that observe, with the label reads their
  * bindings name and the label bindings they cannot serve, and the last pass the wake
  * watcher recorded. It does not say whether a scheduler job runs the watcher:
  * `archon workflow wake schedule status` does.

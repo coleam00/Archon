@@ -40,6 +40,7 @@ import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.con
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
 import { describeSqlItemEndConformance } from './item-ends.conformance';
+import { describeSqlGuardedStartConformance } from './guarded-starts.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeRefusalStandingConformance } from './refused-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
@@ -117,6 +118,7 @@ describeSqlItemEndConformance(makeHarness);
 describeSqlItemAskStartConformance(makeHarness);
 describeSqlRunEventRetentionConformance(makeHarness);
 describeSqlUsageHistoryConformance(makeHarness);
+describeSqlGuardedStartConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
 describeRefusalStandingConformance(makeHarness);
 describeSqlLaunchRecordConformance(makeHarness);

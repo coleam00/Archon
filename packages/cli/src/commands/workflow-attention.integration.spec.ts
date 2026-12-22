@@ -120,7 +120,7 @@ test('the queue scopes by project the way archon state names it, across a rename
   const rootFor = (name: string | null, cwd: string): string =>
     getProjectStoragePaths(
       resolveProjectStorageKey(
-        name === null ? null : { name, kind: 'folder', default_cwd: cwd },
+        name === null ? null : { name, kind: 'folder', default_cwd: cwd, storage_key: null },
         cwd
       )
     ).root;

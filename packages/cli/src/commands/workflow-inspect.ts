@@ -1,3 +1,4 @@
+import { runStatusText } from '@archon/workflows/schemas/run-stop-request';
 import { formatAge, formatDuration } from '@archon/paths/duration';
 import type { RunThroughput } from '@archon/workflows/throughput';
 import { printRunThroughput } from './workflow-throughput';
@@ -96,7 +97,7 @@ export async function printStatusRun(
   console.log(`  Name:   ${run.workflow_name}`);
   printItemLine(run.item_key);
   console.log(`  Path:   ${run.working_path ?? '(none)'}`);
-  console.log(`  Status: ${run.status}`);
+  console.log(`  Status: ${runStatusText(run)}`);
   // Only a run reported unreachable has a move to name; `unknown` has none.
   const ownerLine =
     owner === 'unreachable'
@@ -530,7 +531,7 @@ export function printRunDetail(
   console.log(`  Start:  ${describeCheckoutBaseline(run.checkout_baseline)}`);
   printDefinitions(run);
   console.log(`  Transcript: ${transcriptPath ?? '(unavailable)'}`);
-  console.log(`  Status: ${run.status}`);
+  console.log(`  Status: ${runStatusText(run)}`);
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
   printRefusedStart(run);

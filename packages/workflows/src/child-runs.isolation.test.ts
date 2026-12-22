@@ -260,6 +260,7 @@ ${isolation ? '    isolation: inherit' : ''}
             name: 'folder',
             repository_url: null,
             default_cwd: cwd,
+            storage_key: null,
             kind: 'folder',
           });
         }

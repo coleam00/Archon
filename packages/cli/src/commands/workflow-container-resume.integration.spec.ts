@@ -765,7 +765,9 @@ test('a signal during an admitted container resume fails the run under its claim
       await exited.promise;
       return execute(...args);
     });
-    await f.command(candidate).catch(() => undefined);
+    // The signal keeps the execution unsettled until the process exits, so the command never returns.
+    void f.command(candidate).catch(() => undefined);
+    await exited.promise;
     const claim = fail.mock.calls[0]?.[2]?.expectedExecutionClaim;
     expect(typeof claim).toBe('string');
     expect(claim).not.toBe(executionClaim(candidate.metadata));

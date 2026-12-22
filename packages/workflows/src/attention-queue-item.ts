@@ -2,6 +2,7 @@
  * The attention queue item's schema: one variant per kind, each named for the API, and the
  * union every reader and surface parses. `./attention-queue` derives items and re-exports it.
  */
+import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
 import { itemWaitAboutSchema } from './schemas/item-wait';
@@ -232,11 +233,30 @@ const ownerLostItemSchema = z
      * host `archon trigger execute <requestId> --host <hostId>` runs it once with.
      */
     start: z.object({ requestId: z.string(), hostId: z.string() }).optional(),
+    /**
+     * Set when the running run was asked to stop (`runStopRequestSchema`): its executor, which
+     * records the cancel, is gone, so only abandon (`runAbandon`) ends it.
+     */
+    stopRequested: runStopRequestSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueOwnerLostItem',
     description:
       'A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is.',
+  });
+
+const stoppingItemSchema = z
+  .object({
+    kind: z.literal('stopping'),
+    ...itemBase,
+    run: z.object(heldRunFields),
+    /** The request; `pausedAt` is when it was made. */
+    stopRequested: runStopRequestSchema,
+  })
+  .meta({
+    id: 'AttentionQueueStoppingItem',
+    description:
+      'A running run that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead.',
   });
 
 const overdueWaitItemSchema = z
@@ -610,6 +630,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   stalledItemSchema,
   unreadableItemSchema,
   ownerLostItemSchema,
+  stoppingItemSchema,
   overdueWaitItemSchema,
   stoppedItemSchema,
   runFailedItemSchema,
@@ -638,6 +659,7 @@ export const attentionQueueItemVariants = {
   stalled: stalledItemSchema,
   unreadable: unreadableItemSchema,
   owner_lost: ownerLostItemSchema,
+  stopping: stoppingItemSchema,
   overdue_wait: overdueWaitItemSchema,
   stopped: stoppedItemSchema,
   run_failed: runFailedItemSchema,

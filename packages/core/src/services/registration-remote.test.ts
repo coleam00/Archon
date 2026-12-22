@@ -73,7 +73,10 @@ for (const suffix of ['/', '/../missing/../source']) {
     const source = getProjectSourcePath('owner', 'repo');
     await mkdir(source, { recursive: true });
     const saved = source + suffix;
-    const checkout = await resolveSavedCheckout({ name: 'owner/repo', default_cwd: saved }, remote);
+    const checkout = await resolveSavedCheckout(
+      { kind: 'repo', name: 'owner/repo', default_cwd: saved, storage_key: null },
+      remote
+    );
     expect(checkout).toBe(source);
     execFileSync('git', ['-C', checkout, 'init', '-q']);
   });

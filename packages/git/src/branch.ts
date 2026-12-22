@@ -5,9 +5,11 @@ import { GitFailure } from './errors';
 import { inspectRemoteDefaultBranch } from './remote-branches';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
+import { fetchWithRetry } from './fetch';
 import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import type { RepoPath, BranchName, WorktreePath } from './types';
 import { toBranchName } from './types';
+import { runWorktreeCommand } from './worktree-command';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -253,13 +255,10 @@ export async function isBranchMerged(
   mainBranch: BranchName
 ): Promise<boolean> {
   try {
-    const { stdout } = await execFileAsync('git', [
-      '-C',
-      repoPath,
-      'branch',
-      '--merged',
-      mainBranch,
-    ]);
+    const stdout = await runWorktreeCommand(repoPath, {
+      run: 'list-merged-branches',
+      into: mainBranch,
+    });
     const mergedBranches = stdout.split('\n').map(b => b.trim().replace(/^\* /, ''));
     return mergedBranches.includes(branchName);
   } catch (error) {
@@ -381,9 +380,7 @@ export async function isRevCoveredBy(
 ): Promise<boolean> {
   if (!(await hasCommitObject(workingPath, headSha))) {
     try {
-      await execFileAsync('git', ['-C', workingPath, 'fetch', '--no-tags', remote, headSha], {
-        timeout: 60000,
-      });
+      await fetchWithRetry(workingPath, ['--no-tags', remote, headSha], { timeout: 60000 });
     } catch (error) {
       throw new GitFailure(
         'coverage_fetch',

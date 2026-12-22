@@ -42,6 +42,7 @@ import type { RunPhase } from './executor-shared';
 import { runWithAdoptedRunDir, runWithRunRepository } from './workflow-variables';
 import { withContainerArtifactsRoot } from './artifact-writes';
 import { withContainerRelease } from './dag/container-gate';
+import { withOwnRun } from './own-run';
 import { announceRunStart } from './run-start';
 import { WorkflowExecutionHandoffError } from './engine-port';
 import {
@@ -303,15 +304,16 @@ export async function executeWorkflow(
   origin?: WorkflowRunOrigin,
   opts: ExecuteWorkflowOptions = {}
 ): Promise<WorkflowExecutionResult> {
-  const { deps, releaseContainerIfEnded } = withContainerRelease(
-    callerDeps,
-    opts.container,
-    opts.preCreatedRun?.id
-  );
+  const container = withContainerRelease(callerDeps, opts.container, opts.preCreatedRun?.id);
+  const { releaseContainerIfEnded } = container;
+  // Outermost, so its writes reach the container release through the store it delegates to.
+  const ownRun = withOwnRun(container.deps);
+  const { deps } = ownRun;
   // The claim this process holds: handed over `running` by a resume, or won at admission.
   let held: HeldClaim | undefined;
   const recordClaim: RecordClaim = claim => {
     held = claim;
+    ownRun.own(claim.runId);
     opts.onExecutionClaimed?.(claim.claim);
   };
   const handedOver = opts.preCreatedRun;
@@ -411,6 +413,9 @@ export async function executeWorkflow(
         )
       )
     );
+    // Before the outcome is read, so a stopped sub-run's parent sees it ended. A DAG that
+    // handed the run to a successor (an object result) leaves the stop to that successor.
+    if (typeof dagResult !== 'object') await ownRun.recordRequestedStop();
     return await settleRunOutcome(
       deps,
       platform,
@@ -431,6 +436,7 @@ export async function executeWorkflow(
       workflowRun,
       paths.logDir,
       error,
+      ownRun,
       exit
     );
   } finally {
@@ -439,6 +445,9 @@ export async function executeWorkflow(
     // exit path (success, thrown error, or backstop failure).
     keepAwake.release();
     leaveRunExecution();
+    // Before the backstop: a run left running is held before it is failed, and a stop an
+    // operator requested ends it cancelled, not failed.
+    await ownRun.exit(exit.executionStopped);
     if (!exit.terminalStatusWriteFailed) {
       if (!exit.executionStopped) await failRunLeftRunning(deps, workflowRun.id);
       await releaseContainerIfEnded?.();
@@ -705,8 +714,8 @@ function onceObservedMerge(
   config: RunDispatch['prepared']['config']
 ): () => Promise<void> {
   let observed: Promise<void> | undefined;
-  // The env the run's own script nodes reach the forge with: the host's, under the run's
-  // prepared env (project config, stored project env, run config and GitHub credential).
+  // The host's env under the run's prepared env (project config, stored project env, run config
+  // and GitHub credential), as its script nodes get; `forgeThroughCli` adds the install's home.
   const runEnv = async () => ({ ...process.env, ...config.envVars });
   return () => (observed ??= observeRunItemMerge(deps.store, workflowRun, runEnv));
 }
@@ -756,7 +765,7 @@ async function failRunLeftRunning(deps: WorkflowDeps, runId: string): Promise<vo
 
 /**
  * The executor releases the scratch of every run it ends or sees ended while executing:
- * a terminal write it did not make (a cooperative cancel, a fan-out cancel) commits while
+ * a terminal write it did not make (a fan-out cancel) commits while
  * its nodes may still write. They have stopped now. A run released and resumed by another
  * executor names that executor as its owner, so `releaseRunScratch` keeps its scratch
  * while that executor may still run.
@@ -771,7 +780,7 @@ async function releaseScratchOnExit(
       getLog().warn({ workflowRunId: executed.id, err }, 'executor.exit_scratch_lookup_failed');
       return null;
     });
-    if (run && isTerminalRunStatus(run.status)) await releaseRunScratch(run);
+    if (run && isTerminalRunStatus(run.status)) await releaseRunScratch(deps.store, run);
   };
   if (deferCleanup) deferCleanup(cleanup);
   else await cleanup();

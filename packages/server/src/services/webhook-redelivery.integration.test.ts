@@ -8,12 +8,13 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
+import { sourceBells } from '@archon/core/db/source-bells';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { retryRefusedStart } from '@archon/core/workflows/retry-start';
 import { loadWebhookSourceEntries } from '@archon/core/workflows/source-plugins';
@@ -92,6 +93,8 @@ function github(bindings: JsonValue[]) {
         sourceInstanceId: 'github',
         module: 'archon:github',
         config: { version: 1, webhookSecretEnv: 'REDELIVERY_GITHUB', host: 'github.com', bindings },
+        // Nothing observes here; a source with a binding a read serves must declare it.
+        observe: { everySeconds: 180 },
       },
     ],
     {
@@ -100,6 +103,7 @@ function github(bindings: JsonValue[]) {
       hasDeliveryReceipt: (source, delivery) =>
         store().hasStartReceiptForDelivery(source, delivery),
       getReceipt: id => store().getStartReceipt(id),
+      bells: sourceBells,
     },
     { bundled: bundledSourcePlugins }
   );
@@ -163,9 +167,13 @@ async function preparationError(receiptId: string): Promise<string | undefined> 
   return row.rows[0]?.preparation_error;
 }
 
+/** The delivery a body is, whatever id GitHub sends it under. */
+const deliveryOf = (body: string): string =>
+  `payload:${createHash('sha256').update(body).digest('hex')}`;
+
 /** The reason of a check wake that looked for its wait and found none open. */
 const NO_OPEN_WAIT =
-  "no open wait 'checks' about 'opaque-revision-id' from 'host' on item 'check-build' in github.com/owner/repo";
+  "no open wait 'checks' about 'build' from 'host' on item 'check-build' in github.com/owner/repo";
 
 const refusedStarts = async () =>
   (
@@ -208,7 +216,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
       broken: { wake: { workflow: 'host', wait: 'checks', about: { field: 'check.result' } } },
       fixed: { wake: { workflow: 'host', wait: 'checks', about: { field: 'check.revision' } } },
       reason: "Wake: field 'check.result' is missing",
-      // Mapped now, the wake meets the open waits; with none open it starts nothing.
+      // About the commit now, the wake is left to the source's read of it.
       started: 'unmatched',
     },
   ])(
@@ -239,7 +247,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
       });
       expect((await bindingOf(retry?.id ?? '')).status).toBe(started);
       if (started === 'unmatched')
-        expect(await preparationError(retry?.id ?? '')).toBe(NO_OPEN_WAIT);
+        expect(await preparationError(retry?.id ?? '')).toBe('left_to_read');
 
       // A second redelivery after the one that evaluated it is a replay.
       expect(await fixedHost.receive('github', delivery('d-1'))).toBe('accepted');
@@ -347,7 +355,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     await getDatabase().query('DELETE FROM remote_agent_codebases');
     const host = await github([
       checkBinding({
-        wake: { workflow: 'host', wait: 'checks', about: { field: 'check.revision' } },
+        wake: { workflow: 'host', wait: 'checks', about: { field: 'check.unit.name' } },
       }),
     ]);
     await host.receive('github', delivery('d-1'));
@@ -381,15 +389,18 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     expect(await preparationError(all[1]?.id ?? '')).toBe(NO_OPEN_WAIT);
   });
 
-  test('a redelivery with a different body under the same id is a conflict', async () => {
-    await (await github([checkBinding({ item: { field: 'check.result' } })])).receive(
-      'github',
-      delivery('d-1')
-    );
-    const fixed = await github([checkBinding({})]);
+  test('a delivery is its body: another body is another delivery, whatever id it comes under', async () => {
+    const host = await github([checkBinding({})]);
     const changed = JSON.stringify({ ...JSON.parse(checkRun), action: 'completed' });
-    expect(await fixed.receive('github', delivery('d-1', changed))).toBe('conflict');
-    expect(await receipts()).toHaveLength(1);
+    await host.receive('github', delivery('d-1'));
+    // Sent again as it was, under its own id and under a new one, it starts nothing more.
+    await host.receive('github', delivery('d-1'));
+    await host.receive('github', delivery('d-2'));
+    expect(await host.receive('github', delivery('d-1', changed))).toBe('accepted');
+    expect((await receipts()).map(entry => entry.delivery_id)).toEqual([
+      deliveryOf(checkRun),
+      deliveryOf(changed),
+    ]);
   });
 });
 
@@ -408,7 +419,10 @@ describe('a redelivery of a delivery not refused while mapped stays a replay', (
     await fixed.receive('github', delivery('d-1'));
     const all = await receipts();
     // Only the refused binding is retried; the started one stays a replay.
-    expect(all.map(entry => entry.delivery_id)).toEqual(['d-1', `${recorded?.id}:other`]);
+    expect(all.map(entry => entry.delivery_id)).toEqual([
+      deliveryOf(checkRun),
+      `${recorded?.id}:other`,
+    ]);
   });
 
   test('one refused at preparation', async () => {
@@ -443,6 +457,7 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
         isKnownUser: async id => id === USER_ID,
         hasDeliveryReceipt: (source, id) => store().hasStartReceiptForDelivery(source, id),
         getReceipt: id => store().getStartReceipt(id),
+        bells: sourceBells,
       },
       { bundled: bundledSourcePlugins }
     );

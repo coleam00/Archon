@@ -147,6 +147,7 @@ test('a green head wakes the waiting run once, and wakes a later run waiting on 
       hasDeliveryReceipt: (source, delivery) =>
         harness.store.hasStartReceiptForDelivery(source, delivery),
       getReceipt: id => harness.store.getStartReceipt(id),
+      bells: { ring: async () => undefined, recent: async () => [] },
     });
     const reads: string[] = [];
     const observer = createItemWaitObserver({
@@ -246,6 +247,7 @@ async function observeTwoProjects(
       hasDeliveryReceipt: (source, delivery) =>
         harness.store.hasStartReceiptForDelivery(source, delivery),
       getReceipt: id => harness.store.getStartReceipt(id),
+      bells: { ring: async () => undefined, recent: async () => [] },
     });
     const reads: string[] = [];
     const observer = createItemWaitObserver({

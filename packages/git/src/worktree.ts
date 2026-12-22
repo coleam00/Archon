@@ -8,16 +8,18 @@ import {
   getProjectWorktreesPath,
   isInsideArchonWorkspaces,
   parseOwnerRepo,
+  resolveProjectStorageKey,
   resolveRepoProjectIdentity,
+  type ProjectStorageIdentity,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { isMissingPathError } from '@archon/paths/missing-path';
 import { readIndexHiding, readRemovalWork, removalWorkReason } from './branch';
 import { execFileAsync } from './exec';
 import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
-import { waitOutGitLocks } from './lock-wait';
 import type { RepoPath, BranchName, WorktreePath, WorktreeInfo } from './types';
 import { toRepoPath, toBranchName, toWorktreePath } from './types';
+import { runWorktreeCommand } from './worktree-command';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -53,46 +55,41 @@ export interface WorktreeBaseOverride {
   repoLocal?: string;
 }
 
+/** What a project's worktree base resolves from, besides its repository path. */
+export type WorktreeProject = Pick<ProjectStorageIdentity, 'name' | 'storage_key'>;
+
 /**
  * Resolve the `{ owner, repo }` identity used to scope archon-managed worktrees.
  *
  * Precedence:
- *   1. Explicit `codebaseName` in strict `owner/repo` format (from the database /
- *      web UI), validated by the shared `parseOwnerRepo()`
+ *   1. The project's own storage identity: its recorded `storage_key`, or a name in
+ *      strict `owner/repo` format (`resolveProjectStorageKey()` in `@archon/paths`)
  *   2. Path segments when `repoPath` is already under `~/.archon/workspaces/owner/repo/`
  *   3. The shared project-identity fallback: `_local/<basename(repoPath)>`
- *      (`resolveRepoProjectIdentity()` in `@archon/paths`)
  *
- * Identity decisions are delegated to `@archon/paths` so the worktree base
- * always agrees with the storage identity that registration writes to disk and
- * that log/artifact path resolution uses (#2227, #2132).
+ * 2 and 3 serve only rows an older version wrote without a recorded key: their
+ * worktrees are already under that base.
  */
 function resolveOwnerRepo(
   repoPath: RepoPath,
-  codebaseName?: string
+  project: WorktreeProject
 ): { owner: string; repo: string } {
-  if (codebaseName) {
-    // Reject names containing ':' or '@' — they would become path segments and
-    // break docker-compose short-form volume specs (HOST:CONTAINER:OPT) (#1583).
-    const parsed = parseOwnerRepo(codebaseName);
-    if (parsed) return parsed;
-    // A bare name is how a repository with no remote is registered, so only a name
-    // that tried to be `owner/repo` (or carries ':' / '@') is worth a warning.
-    if (/[/:@]/.test(codebaseName))
-      getLog().warn({ codebaseName }, 'worktree.invalid_codebase_name_format');
+  if (project.storage_key !== null || parseOwnerRepo(project.name)) {
+    const key = resolveProjectStorageKey({ ...project, default_cwd: repoPath }, repoPath);
+    if (key.kind === 'repo') return key;
   }
+  // A bare name is how a repository with no remote is registered, so only a name
+  // that tried to be `owner/repo` (or carries ':' / '@', which would break
+  // docker-compose short-form volume specs, #1583) is worth a warning.
+  if (/[/:@]/.test(project.name))
+    getLog().warn({ codebaseName: project.name }, 'worktree.invalid_codebase_name_format');
   if (isInsideArchonWorkspaces(repoPath)) {
     const parts = relative(resolve(getArchonWorkspacesPath()), resolve(repoPath)).split(/[/\\]/);
     if (parts.length >= 2) {
       return { owner: parts[0], repo: parts[1] };
     }
   }
-  // Fallback: the shared storage-identity resolver — the same
-  // `_local/<basename>` identity that registration creates on disk and that
-  // the workflow executor uses for logs/artifacts, so all project paths agree.
-  // The name (if any) was already rejected above, so this resolves purely from
-  // the path.
-  const identity = resolveRepoProjectIdentity(codebaseName ?? '', repoPath);
+  const identity = resolveRepoProjectIdentity(project.name, repoPath);
   if (!identity) {
     throw new Error(
       `Cannot derive a project identity from path "${repoPath}": basename is empty or a dot segment`
@@ -115,13 +112,13 @@ function resolveOwnerRepo(
  */
 export function getWorktreeBase(
   repoPath: RepoPath,
-  codebaseName?: string,
+  project: WorktreeProject,
   override?: WorktreeBaseOverride
 ): { base: string; layout: WorktreeLayout } {
   if (override?.repoLocal) {
     return { base: join(repoPath, override.repoLocal), layout: 'repo-local' };
   }
-  const { owner, repo } = resolveOwnerRepo(repoPath, codebaseName);
+  const { owner, repo } = resolveOwnerRepo(repoPath, project);
   return {
     base: getProjectWorktreesPath(owner, repo),
     layout: 'workspace-scoped',
@@ -167,27 +164,6 @@ export async function worktreeExists(worktreePath: WorktreePath): Promise<boolea
 }
 
 /**
- * How long a worktree list waits out another `git worktree add` on the same clone.
- * That add writes its admin entry's files one at a time, and a list that reads the
- * entry in between exits nonzero. Git completes the entry within milliseconds, while a
- * failure that never clears should still be reported quickly.
- */
-const WORKTREE_LIST_WAIT_MS = 1_000;
-
-/** Git's porcelain worktree listing for `repoPath`, read once no other writer is mid-entry. */
-async function readWorktreeListing(repoPath: RepoPath): Promise<string> {
-  const { stdout } = await waitOutGitLocks(
-    () =>
-      execFileAsync('git', ['-C', repoPath, 'worktree', 'list', '--porcelain', '-z'], {
-        timeout: 10000,
-      }),
-    { event: 'worktree_list', path: repoPath },
-    WORKTREE_LIST_WAIT_MS
-  );
-  return stdout;
-}
-
-/**
  * List worktrees on local branches for a repository.
  * Detached checkouts and symbolic HEAD refs outside refs/heads/ are excluded.
  * Returns array of {path, branch} objects parsed from git worktree list --porcelain
@@ -197,7 +173,7 @@ async function readWorktreeListing(repoPath: RepoPath): Promise<string> {
  */
 export async function listWorktrees(repoPath: RepoPath): Promise<WorktreeInfo[]> {
   try {
-    const stdout = await readWorktreeListing(repoPath);
+    const stdout = await runWorktreeCommand(repoPath, { run: 'list' });
 
     const worktrees: WorktreeInfo[] = [];
     let currentPath = '';
@@ -281,7 +257,7 @@ export interface WorktreeLock {
 }
 
 /**
- * Release a worktree lock. Throws if the worktree is not locked.
+ * Release a worktree lock. Throws when the worktree is not locked.
  *
  * There is no counterpart that takes a lock: a worktree Archon creates is locked
  * by `git worktree add --lock`, because taking the lock as a separate step
@@ -291,9 +267,7 @@ export async function unlockWorktree(
   repoPath: RepoPath,
   worktreePath: WorktreePath
 ): Promise<void> {
-  await execFileAsync('git', ['-C', repoPath, 'worktree', 'unlock', worktreePath], {
-    timeout: 15000,
-  });
+  await runWorktreeCommand(repoPath, { run: 'unlock', path: worktreePath });
 }
 
 /**
@@ -431,11 +405,15 @@ export async function removeWorktree(
   repoPath: RepoPath,
   worktreePath: WorktreePath
 ): Promise<void> {
-  if ((await readIndexHiding(worktreePath)).flaggedFile) {
-    throw new Error(`Worktree ${worktreePath} ${removalWorkReason('flagged_file')}`);
-  }
-  await execFileAsync('git', ['-C', repoPath, 'worktree', 'remove', worktreePath], {
-    timeout: 30000,
+  await runWorktreeCommand(repoPath, {
+    run: 'remove',
+    path: worktreePath,
+    force: async () => {
+      if ((await readIndexHiding(worktreePath)).flaggedFile) {
+        throw new Error(`Worktree ${worktreePath} ${removalWorkReason('flagged_file')}`);
+      }
+      return 'none';
+    },
   });
 }
 
@@ -506,14 +484,12 @@ async function resolvePrimaryCheckout(
   path: string,
   identity: GitCheckoutIdentity
 ): Promise<RepoPath> {
-  const { stdout: worktreeList } = await execFileAsync('git', [
-    '--git-dir',
-    identity.commonGitDir,
-    'worktree',
-    'list',
-    '--porcelain',
-  ]);
-  const firstWorktree = /^worktree (.+)$/m.exec(worktreeList)?.[1];
+  const listing = await runWorktreeCommand({ gitDir: identity.commonGitDir }, { run: 'list' });
+  // Git lists the primary checkout first.
+  const firstWorktree = listing
+    .split('\0')
+    .find(field => field.startsWith('worktree '))
+    ?.slice('worktree '.length);
   if (firstWorktree && resolve(firstWorktree) !== resolve(identity.commonGitDir)) {
     return toRepoPath(firstWorktree);
   }
@@ -706,7 +682,7 @@ export async function readWorktreeRegistration(
   repoPath: RepoPath,
   worktreePath: string
 ): Promise<{ lockReason: string | null } | null> {
-  const stdout = await readWorktreeListing(repoPath);
+  const stdout = await runWorktreeCommand(repoPath, { run: 'list' });
   // Resolved before the loop, so a path whose form cannot be known fails even when Git lists none.
   const target = await canonicalPath(worktreePath);
   // -z ends each field with NUL and each record with an extra NUL.

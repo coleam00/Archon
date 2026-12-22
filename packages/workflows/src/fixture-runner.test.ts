@@ -1921,8 +1921,8 @@ describe('runFixtures exec-code isolation (#2851)', () => {
       // Node scratch release lists worktrees once per node end, whatever the fixture's
       // isolation does; it is not the preflight this guards against.
       const isolationCalls = execSpy.mock.calls
-        .filter(([cmd, args]) => cmd === 'git' && !(args[0] === '-C' && args[3] === 'list'))
-        .map(([, args]) => args.slice(0, 2));
+        .filter(([cmd, args]) => cmd === 'git' && args[3] !== 'list')
+        .map(([, args]) => args.slice(2, 4));
       expect(isolationCalls).toEqual([
         ['worktree', 'add'],
         ['worktree', 'remove'],

@@ -6,6 +6,8 @@
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { startCauseText } from '@archon/workflows/schemas/start-origin-text';
 import { describeHolds } from '@archon/workflows/schemas/hold';
+import { projectLabel } from '@archon/workflows/schemas/registered-project';
+import type { ItemReadLink } from '@archon/workflows/schemas/item-link';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import { describeRunLimit, fullRunLimit } from '@archon/workflows/schemas/run-limit';
 import type {
@@ -13,7 +15,6 @@ import type {
   ItemHeldBehind,
   ItemQueuedStart,
   ItemRead,
-  ItemReadLink,
   ItemRun,
   WindowItem,
   WindowItemRun,
@@ -313,11 +314,8 @@ function startLimitLine(limit: ItemRead['startLimits'][number]): string {
  * One link, read from the item it is printed under: `→` points at what this item depends
  * on, is part of or duplicates; `←` names an item that points at this one.
  */
-function linkLine(link: ItemReadLink, projectKey: string): string {
-  const other =
-    link.other.projectKey === projectKey
-      ? link.other.key
-      : `${link.other.projectKey}/${link.other.key}`;
+function linkLine(link: ItemReadLink): string {
+  const other = link.other.key;
   const relation =
     link.direction === 'outgoing'
       ? `this item ${link.kind} → ${other}`
@@ -349,11 +347,6 @@ function waitLines(read: WindowItem): string[] {
   );
 }
 
-/** Another item's key, qualified by its project when that is not the read item's. */
-function otherItemName(read: WindowItem, item: ItemRead['item']): string {
-  return item.projectKey === read.item.projectKey ? item.key : `${item.projectKey}/${item.key}`;
-}
-
 /**
  * A work order's state and the members it names: those open, or those whose state cannot be
  * told. Each member part that could not be read gets its own line, whatever the state.
@@ -361,9 +354,8 @@ function otherItemName(read: WindowItem, item: ItemRead['item']): string {
 function workOrderLines(read: WindowItem): string[] {
   const order = read.workOrder;
   if (order === null) return [];
-  const name = (item: ItemRead['item']) => otherItemName(read, item);
   const keys = (state: (typeof order.members)[number]['state']) =>
-    order.members.filter(member => member.state === state).map(({ item }) => name(item));
+    order.members.filter(member => member.state === state).map(({ item }) => item.key);
   const total = String(order.members.length);
   const lines: string[] = [];
   switch (order.state) {
@@ -390,7 +382,7 @@ function workOrderLines(read: WindowItem): string[] {
   for (const report of read.degraded)
     if (report.reason === 'member_unreadable')
       lines.push(
-        `  The ${part[report.report.reason]} recorded on member ${name(report.member)} could not be read.`
+        `  The ${part[report.report.reason]} recorded on member ${report.member.key} could not be read.`
       );
   return lines;
 }
@@ -401,7 +393,7 @@ function workOrderLines(read: WindowItem): string[] {
  */
 function dependsOnLines(read: WindowItem): string[] {
   if (read.dependsOn.length === 0) return [];
-  const deps = read.dependsOn.map(dep => `${otherItemName(read, dep.item)} (${dep.state})`);
+  const deps = read.dependsOn.map(dep => `${dep.item.key} (${dep.state})`);
   return [`Depends on: ${deps.join(', ')}`];
 }
 
@@ -443,7 +435,7 @@ function itemFactLines(read: WindowItem): string[] {
 export function itemReadLines(read: ItemRead | WindowItem, served: ReadonlySet<string>): string[] {
   const title = read.item.title == null ? '' : `: ${read.item.title}`;
   const lines = [
-    `Item ${read.item.key} (${read.item.projectKey})${title}`,
+    `Item ${read.item.key} (${projectLabel(read.item.projectKey, read.project)})${title}`,
     ...itemFactLines(read),
     ...('spend' in read ? spendLines(read.spend, 'item') : []),
   ];
@@ -456,7 +448,7 @@ export function itemReadLines(read: ItemRead | WindowItem, served: ReadonlySet<s
   const active = read.links.filter(link => link.ended === null);
   const ended = read.links.filter(link => link.ended !== null);
   if (read.links.length === 0) lines.push('  none');
-  for (const link of [...active, ...ended]) lines.push(linkLine(link, read.item.projectKey));
+  for (const link of [...active, ...ended]) lines.push(linkLine(link));
   const links = read.degraded.flatMap(report => ('linkId' in report ? [report.linkId] : []));
   if (links.length > 0)
     lines.push(

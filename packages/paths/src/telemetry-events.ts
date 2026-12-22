@@ -6,6 +6,7 @@
 import { createHash } from 'crypto';
 import { resolveInstallKind, type InstallKind } from './install-kind';
 import { BUNDLED_GIT_COMMIT, BUNDLED_IS_BINARY, BUNDLED_VERSION } from './bundled-build';
+import { isPluginId } from './plugin-id';
 import { readSourceCommit } from './source-commit';
 import { getTelemetryId } from './telemetry-consent';
 import type { WORKFLOW_SOURCES } from './workflow-source';
@@ -14,7 +15,7 @@ import type { WORKFLOW_SOURCES } from './workflow-source';
  * Bumped when the captured property set changes (documented in README). 7 is
  * skipped: a fork shipping this embedded key already sends it.
  */
-export const TELEMETRY_SCHEMA_VERSION = 14;
+export const TELEMETRY_SCHEMA_VERSION = 15;
 
 /**
  * Privacy invariants attached to EVERY telemetry event by the transport, not
@@ -376,6 +377,31 @@ function workflowShapeWireProps(shape: WorkflowShapeProperties): Record<string, 
     max_fan_out: shape.maxFanOut,
     command_refs: shape.commandRefs,
     prompt_chars_bucket: shape.promptCharsBucket,
+  };
+}
+
+export interface PluginInstalledProperties {
+  /**
+   * `owner/repo[/path]` on GitHub. The one identifier telemetry sends, and only because it
+   * is already public: `archon plugin add` reads the manifest without credentials, so a
+   * private repository cannot be installed (see `packages/cli/src/commands/plugin.ts`).
+   */
+  pluginId: string;
+  /** The manifest's `kind`. */
+  kind: string;
+  action: 'add' | 'update';
+}
+
+/** Wire properties of `plugin_installed`, or undefined when the id is not a plugin id. */
+export function pluginInstalledEventProperties(
+  props: PluginInstalledProperties
+): EventProperties | undefined {
+  if (!isPluginId(props.pluginId)) return undefined;
+  return {
+    schema_version: TELEMETRY_SCHEMA_VERSION,
+    plugin_id: props.pluginId,
+    plugin_kind: props.kind,
+    action: props.action,
   };
 }
 

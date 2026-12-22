@@ -158,8 +158,9 @@ function passLine(lastPass: NonNullable<Observing['lastPass']>, now: number): st
 }
 
 /**
- * What reads event bindings on an install that receives no webhooks. It is the whole
- * install's: the engine cannot tell which project or pack a source's binding belongs to.
+ * What this install reads for its event bindings, on a poll and when a webhook delivery says
+ * something changed. It is the whole install's: the engine cannot tell which project or pack
+ * a source's binding belongs to.
  */
 function ObservingCheck(): ReactElement | null {
   const { data } = useEntity<Observing>(K.observing, getObserving);
@@ -167,7 +168,7 @@ function ObservingCheck(): ReactElement | null {
   const failing = data.lastPassUnreadable !== null || (data.lastPass !== null && !data.lastPass.ok);
   return (
     <div data-observing className="mt-4 text-console-12 text-text-secondary">
-      <h3 className="font-semibold">Event bindings read without webhooks, on this install</h3>
+      <h3 className="font-semibold">Event bindings this install reads</h3>
       {data.sources.length === 0 ? (
         <p className="mt-1 text-text-tertiary">
           This server was started with no sources file that observes, so it reads none.
@@ -179,8 +180,9 @@ function ObservingCheck(): ReactElement | null {
         <ul className="mt-1 flex flex-col gap-1">
           {data.sources.map(source => (
             <li key={source.source} data-source={source.source}>
-              <span className="font-mono text-text-primary">{source.source}</span>: read every{' '}
-              {source.everySeconds} s while this server runs
+              <span className="font-mono text-text-primary">{source.source}</span>: polled every{' '}
+              {source.everySeconds} s while this server runs, and read sooner when a webhook
+              delivery says something changed
               <ul className="ml-4">
                 {source.labels.map(read => (
                   <li key={`${read.bindingId}|${read.repo.path}|${read.label}`} data-read>
@@ -464,8 +466,9 @@ export function PackSetup({ graph }: { graph: PackGraph }): ReactElement {
           <ul className="mt-2 flex flex-col gap-1 text-console-12 text-text-secondary">
             {graph.entries.map(entry => (
               <li key={entry.binding} data-entry={entry.binding}>
-                <span className="font-mono text-text-primary">{entry.binding}</span>: a {entry.kind}{' '}
-                binding that starts <span className="font-mono">{entry.stage}</span>
+                <span className="font-mono text-text-primary">{entry.binding}</span>:{' '}
+                {entry.kind === 'event' ? 'an' : 'a'} {entry.kind} binding that starts{' '}
+                <span className="font-mono">{entry.stage}</span>
               </li>
             ))}
           </ul>

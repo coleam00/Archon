@@ -365,7 +365,14 @@ describe('watchAttentionQueue', () => {
         };
         failing.getCodebase = async id => {
           if (boundary === 'codebase') fault();
-          return { id, name: 'alpha', repository_url: null, default_cwd: '/alpha', kind: 'repo' };
+          return {
+            id,
+            name: 'alpha',
+            repository_url: null,
+            default_cwd: '/alpha',
+            storage_key: null,
+            kind: 'repo',
+          };
         };
         const stream = await watch(
           failing,

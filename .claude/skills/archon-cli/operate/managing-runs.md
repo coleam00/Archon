@@ -164,7 +164,8 @@ classification without answering. Archon never routes by them.
 
 Only `ask` (a question or approval a live run holds, or an ask a completed run left)
 takes an answer, and
-its lines carry `needs: "answer"`. Every other kind is `needs: "look"`: read the item
+its lines carry `needs: "answer"`. A `stopping` item (a cancelled run its executor has not
+stopped yet) needs nothing and closes by itself. Every other kind is `needs: "look"`: read the item
 and the run, then act with the verbs above. The kinds name what happened, for example
 `run_failed`, `stopped`, `owner_lost`, `refused_start`, `stalled` or
 `usage_limited_start` (a queued start a provider usage limit holds until `resetAt`;
@@ -269,25 +270,25 @@ Nothing resumes, answers or fails it. Tell the user; with their decision, end it
 
 ## Cancel vs abandon
 
-- `cancel` stops a running run, or a queued one before it starts. When another process owns it, that process is
-  stopped and its tree confirmed gone before `cancelled` is recorded. A run the
-  cancelling server executes itself, and a `workflow:` sub-run with no owner of
-  its own (it runs inside its root), is marked `cancelled` and stops at its
-  executor's next status check. Otherwise it refuses and changes nothing when no
-  owner answers. Use this to kill real work. Cancel still ends the run, and prints a
-  warning (`cleanupWarnings` in `--json`), when a process outside the run's process
-  group still holds a node's output, and on macOS and Linux when a host `bash:` or
-  `script:` command started or completed, because it may have left background work
-  running. The warning confirms neither a survivor nor cleanup, and Archon does not
-  signal or name such a process. Find it with `lsof` on the run's checkout, check whose
-  it is, and stop it before you reuse or remove the checkout.
+- `cancel` ends a run some process executes, with its sub-runs, or a queued one before it starts.
+  Detached processes are stopped and confirmed gone before `cancelled` is recorded. When a
+  server, a foreground run or a process that also executes another run is among them, nothing
+  is stopped: cancel answers `stopping`, and each executor ends its own runs at its next status
+  check. It works on a paused run while a node beside its gate still runs. When no process
+  executes the run it refuses, changes nothing and points at `abandon`. Use this to kill real work.
+- When a run ends (completed, failed or cancelled) and the engine cannot confirm the
+  processes its host `bash:` or `script:` nodes left are gone, it sets a run hold: the
+  run keeps its resource slots and checkout, so the next start on them stays queued.
+  `archon hold list` and `workflow attention` show it, naming the processes. Find them
+  with `lsof` on the run's checkout, stop them, then `archon hold withdraw --run <run-id>`
+  starts what waited.
 - `abandon` is for paused or failed runs, or a "running" row whose owner is gone
-  (crashed host). If an owner still answers on this host, it stops it first, like
-  `cancel`. If none answers, it records `cancelled` and prints the host and pid the
+  (crashed host). If a detached owner still answers on this host, it stops it first, like
+  `cancel`; for a process that must stay it refuses and names the `cancel` that works. If none answers, it records `cancelled` and prints the host and pid the
   run recorded; when that host is another machine, check there before abandoning.
   It also removes the worktree the run created, uncommitted files included, and keeps
   the branch (a branch with no commits is deleted). Commit or copy anything you need from the worktree first. When stopping
-  the owner produced one of cancel's warnings, abandon keeps the checkout for you to
+  the owner could not confirm its processes gone, abandon keeps the checkout for you to
   inspect instead.
 
 ## A stalled turn: end-turn, cancel or resume

@@ -4,6 +4,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getArchonHome, getRunArtifactsDirForRoot } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { NO_RUN_HOLDS } from '@archon/workflows/test-utils';
 import { mockWorkflowRun } from '../../test/mocks/workflow-run';
 import { createRunResourceRelease, VERIFICATION_IMAGE_RECORD_DIR } from './run-verification-images';
 
@@ -107,7 +108,10 @@ test.skipIf(process.env.ARCHON_TEST_DOCKER !== '1')(
         output_root: outputRoot,
         metadata: { execution_owner: { host: hostname(), pid: process.pid } },
       };
-      const release = createRunResourceRelease({ getWorkflowRun: async () => run });
+      const release = createRunResourceRelease({
+        ...NO_RUN_HOLDS,
+        getWorkflowRun: async () => run,
+      });
       await expect(release(runId)).rejects.toThrow('cleanup failed');
       expect(await imageId(unused)).not.toBeNull();
       expect(await imageId(second)).toBe(await imageId(unused));

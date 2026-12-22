@@ -145,6 +145,9 @@ function mcpOAuthPlugins(
     clientPrivileges: () => false,
     allowDynamicClientRegistration: true,
     allowUnauthenticatedClientRegistration: true,
+    // Clients on a person's own machine often omit `application_type`; the provider's default,
+    // `web`, refuses their http loopback redirect.
+    clientRegistrationDefaultApplicationType: 'infer',
     schema: {
       oauthClient: { modelName: 'remote_agent_auth_oauth_client' },
       oauthResource: { modelName: 'remote_agent_auth_oauth_resource' },
