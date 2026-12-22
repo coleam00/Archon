@@ -131,8 +131,12 @@ interface BindingIdentity {
   ownerId: string;
 }
 
-export async function findOrRegisterCodebase(host: WorkflowHost, cwd: string): Promise<Codebase> {
-  const { codebase: found, repoRoot } = await resolveCodebaseForPath(cwd, host.records.codebases);
+/** The project `cwd` resolved to, registering its repository when no project owns it yet. */
+export async function findOrRegisterCodebase(
+  host: WorkflowHost,
+  cwd: string,
+  { codebase: found, repoRoot }: Awaited<ReturnType<typeof resolveCodebaseForPath>>
+): Promise<Codebase> {
   if (found) return found;
   const registered = repoRoot
     ? await host.records.codebases.getCodebase(
@@ -209,12 +213,12 @@ async function prepareBinding(
   host: WorkflowHost,
   intent: ResourceStartBindingIntent,
   identity: BindingIdentity,
+  codebase: Codebase,
   { itemKey, item }: { itemKey: string | undefined; item: WorkflowItem | null },
   { runConfig, models, replay }: Awaited<ReturnType<typeof startConfiguration>>
 ): Promise<PreparationResult> {
   const cwd = await canonicalPath(intent.launch.cwd);
   return await withCapturedSource(async owner => {
-    const codebase = await findOrRegisterCodebase(host, cwd);
     const captured = await captureBindingDefinitions(host, intent, cwd, codebase, item);
     let { source } = captured;
     owner.hold(source);
@@ -333,11 +337,13 @@ async function prepareClaimedBinding(
     }
     stage = 'run_configuration';
     const itemKey = await bindingItemKey(host, intent, identity.receiptId);
-    const place = itemKey === undefined ? null : await bindingItem(host, intent, itemKey);
+    const project = await resolveCodebaseForPath(intent.launch.cwd, host.records.codebases);
+    const place = itemKey === undefined ? null : await bindingItem(host, project.codebase, itemKey);
     const configuration = await startConfiguration(host.deps.store, intent, place);
     stage = 'launch_preparation';
+    const codebase = await findOrRegisterCodebase(host, intent.launch.cwd, project);
     const on = { itemKey, item: place?.item ?? null };
-    return await prepareBinding(host, intent, identity, on, configuration);
+    return await prepareBinding(host, intent, identity, codebase, on, configuration);
   } catch (error) {
     if (host.engineChanged?.())
       return await leaveForInstalledEngine(

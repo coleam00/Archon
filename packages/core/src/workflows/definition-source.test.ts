@@ -216,6 +216,20 @@ describe("a run's definitions", () => {
     expect(snapshot(checkout)).toBe(before);
   });
 
+  test('from a checkout below the repository root come from that directory of the base', async () => {
+    const { checkout, upstream } = project();
+    land(upstream, { 'pkg/.archon/workflows/build.yaml': 'name: build\nversion: pkg\n' });
+    write(checkout, 'pkg/.archon/workflows/trial.yaml', 'name: trial\n');
+
+    const { definitions, read } = await compose(join(checkout, 'pkg'));
+
+    expect(read('.archon/workflows/build.yaml')).toBe('name: build\nversion: pkg\n');
+    expect(read('.archon/workflows/trial.yaml')).toBe('name: trial\n');
+    expect(definitions.local_files).toEqual([
+      { path: '.archon/workflows/trial.yaml', change: 'added' },
+    ]);
+  });
+
   test('refuse a file changed both in the checkout and on the base, naming both sides', async () => {
     const { checkout, upstream } = project();
     land(upstream, {

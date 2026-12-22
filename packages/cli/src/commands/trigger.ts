@@ -15,7 +15,10 @@ import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
-import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
+import {
+  registeredProjectKeyForPath,
+  resolveCodebaseForPath,
+} from '@archon/core/services/codebase-checkout-resolver';
 import { observeStartExecutor } from '@archon/core/services/run-attention-watch';
 import { readRunItemId } from '@archon/workflows/item-of-run';
 import {
@@ -278,7 +281,11 @@ async function firePriority(
     throw new Error(
       '--priority needs an item: pass --item <key>. Nothing was recorded or started.'
     );
-  await findOrRegisterCodebase(host, cwd);
+  await findOrRegisterCodebase(
+    host,
+    cwd,
+    await resolveCodebaseForPath(cwd, host.records.codebases)
+  );
   return true;
 }
 

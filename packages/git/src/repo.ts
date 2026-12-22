@@ -215,10 +215,10 @@ export async function syncWorkspace(
 
   await fetchWorkspaceBranch(workspacePath, branchToSync, remote, baseBranch, options?.env);
 
-  const previousHead = await readShortSha(workspacePath, 'HEAD');
-
+  let previousHead: string;
   if (mode !== 'reset') {
-    const state = await classifyWorkspaceState(workspacePath, branchToSync, remote);
+    const { state, head } = await classifyWorkspaceState(workspacePath, branchToSync, remote);
+    previousHead = head;
 
     if (mode === 'fetch-only' || state !== 'behind') {
       return unchangedSyncResult(branchToSync, mode, state, previousHead);
@@ -244,6 +244,7 @@ export async function syncWorkspace(
       });
     }
   } else {
+    previousHead = await readShortSha(workspacePath, 'HEAD');
     // Hard-reset local working tree to match the remote — only safe for Archon-managed
     // clones, never for a user's local working directory. Two runs starting on one
     // project reset the same clone at once; the second waits for the first's index lock.
@@ -373,29 +374,34 @@ async function isAncestor(
   }
 }
 
+/**
+ * The checkout's state against the remote branch, with its HEAD as eight hex digits, read
+ * once. A dirty checkout's HEAD may be unborn, so it reads as '' there rather than failing.
+ */
 async function classifyWorkspaceState(
   workspacePath: RepoPath,
   branchToSync: BranchName,
   remote = 'origin'
-): Promise<WorkspaceSyncState> {
+): Promise<{ state: WorkspaceSyncState; head: string }> {
   if (await hasTrackedModifications(workspacePath)) {
-    return 'dirty';
+    return { state: 'dirty', head: await readShortSha(workspacePath, 'HEAD') };
   }
 
   const localSha = await readSha(workspacePath, 'HEAD');
   const remoteRef = `${remote}/${branchToSync}`;
   const remoteSha = await readSha(workspacePath, remoteRef);
+  const head = localSha.slice(0, 8);
 
   if (localSha === remoteSha) {
-    return 'in_sync';
+    return { state: 'in_sync', head };
   }
   if (await isAncestor(workspacePath, localSha, remoteSha)) {
-    return 'behind';
+    return { state: 'behind', head };
   }
   if (await isAncestor(workspacePath, remoteSha, localSha)) {
-    return 'ahead';
+    return { state: 'ahead', head };
   }
-  return 'diverged';
+  return { state: 'diverged', head };
 }
 
 /**

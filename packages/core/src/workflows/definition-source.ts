@@ -108,8 +108,12 @@ export async function withLayeredDefinitions<T>(
   input: LayeredDefinitionsInput,
   use: (composed: ComposedDefinitions) => Promise<T>
 ): Promise<T> {
-  const top = (await git(input.checkout, ['rev-parse', '--show-toplevel'])).trim();
-  const prefix = (await git(input.checkout, ['rev-parse', '--show-prefix'])).trim();
+  // One line each; the prefix line is empty at the top of the repository.
+  const [top = '', prefix = ''] = (
+    await git(input.checkout, ['rev-parse', '--show-toplevel', '--show-prefix'])
+  )
+    .split('\n')
+    .map(line => line.trim());
   const { remote, branch, commit } = await fetchBase(input);
   const head = await readHead(top, input.checkout);
   const ref = baseRefName({ remote, branch });
@@ -132,12 +136,23 @@ export async function withLayeredDefinitions<T>(
     const root = join(tree, prefix);
     const paths = definitionPaths(prefix, [localFolder, await readCommandFolder(root)]);
     // One enumeration for every layer: each view resolves links and submodules alike.
-    const base = await readView(() => commitView(top, commit, paths));
+    // A commit's tree never changes, so each distinct commit is read once: the checkout
+    // usually sits on the base commit or its merge base. No view is mutated after reading.
+    const commitViews = new Map<string, Promise<DefinitionView>>();
+    const viewAt = (at: string): Promise<DefinitionView> => {
+      let view = commitViews.get(at);
+      if (view === undefined) {
+        view = readView(() => commitView(top, at, paths));
+        commitViews.set(at, view);
+      }
+      return view;
+    };
+    const base = await viewAt(commit);
     const worktree = await readView(() => worktreeView(top, paths));
-    const committed = await readView(() => commitView(top, head, paths));
+    const committed = await viewAt(head);
     const local = changedPaths(committed, worktree);
     if (local.length > 0) {
-      const mergeBaseView = await readView(() => commitView(top, mergeBase, paths));
+      const mergeBaseView = await viewAt(mergeBase);
       refuseConflicts(
         input.checkout,
         local,
