@@ -9,7 +9,6 @@
  * SQLite. Only `wake --watch` keeps a process: its recurring passes and its SIGTERM handling are the proof.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import {
   mkdirSync,
   mkdtempSync,
@@ -45,6 +44,7 @@ import { captureCli, captureWorkflowCommand } from '../test-support/command';
 import { spyOnJsonStdout } from '../test-support/workflow-harness-output';
 import { operatorOperationCommand } from './operator-operations';
 import { workflowContinuationCommand } from './workflow-continuations';
+import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
 
 const roots: string[] = [];
 const children = new Set<Bun.Subprocess>();
@@ -73,16 +73,8 @@ interface RunRow {
 const HOST_ENV = { TOKEN_ENCRYPTION_KEY: 'ab'.repeat(32) };
 const FROZEN = 'frozen-original-input-original-config\n';
 
-/** Read-only handle that waits out a lock held by a live writer instead of throwing SQLITE_BUSY. */
-function openReadOnly(databasePath: string): Database {
-  const database = new Database(databasePath, { readonly: true });
-  database.run('PRAGMA busy_timeout = 5000');
-  return database;
-}
-
 function row(f: Fixture): RunRow {
-  const db = openReadOnly(join(f.home, 'archon.db'));
-  try {
+  return readArchonDb(f.home, db => {
     const run = db
       .query<RunRow, []>(
         'SELECT * FROM remote_agent_workflow_runs ORDER BY started_at DESC LIMIT 1'
@@ -90,9 +82,7 @@ function row(f: Fixture): RunRow {
       .get();
     if (!run) throw new Error('no run');
     return run;
-  } finally {
-    db.close();
-  }
+  });
 }
 
 /** Run one command in this process with a fresh CLI host, capturing its `--json` documents. */
@@ -129,14 +119,11 @@ async function wake(f: Fixture): Promise<{ exitCode: number; doc: Record<string,
 }
 
 function setMetadata(f: Fixture, path: string, value: string): void {
-  const db = new Database(join(f.home, 'archon.db'));
-  try {
+  writeArchonDb(f.home, db =>
     db.run(`UPDATE remote_agent_workflow_runs SET metadata = json_set(metadata, '${path}', ?)`, [
       value,
-    ]);
-  } finally {
-    db.close();
-  }
+    ])
+  );
 }
 
 /** Make the paused wait due now, instead of sleeping until its recorded deadline. */
@@ -252,8 +239,7 @@ function pastRetry(f: Fixture): void {
 
 /** The structured output node `nodeId` of the fixture's run completed with. */
 function nodeOutput(f: Fixture, nodeId: string): unknown {
-  const db = openReadOnly(join(f.home, 'archon.db'));
-  try {
+  return readArchonDb(f.home, db => {
     const data = db
       .query<{ data: string }, [string]>(
         "SELECT data FROM remote_agent_workflow_events WHERE event_type = 'node_completed' AND step_name = ? ORDER BY created_at DESC LIMIT 1"
@@ -262,14 +248,11 @@ function nodeOutput(f: Fixture, nodeId: string): unknown {
     if (data === undefined) return undefined;
     const { node_output: output } = JSON.parse(data) as { node_output?: unknown };
     return typeof output === 'string' ? (JSON.parse(output) as unknown) : output;
-  } finally {
-    db.close();
-  }
+  });
 }
 
 function events(f: Fixture, type: string): number {
-  const db = openReadOnly(join(f.home, 'archon.db'));
-  try {
+  return readArchonDb(f.home, db => {
     return (
       db
         .query<{ count: number }, [string]>(
@@ -277,9 +260,7 @@ function events(f: Fixture, type: string): number {
         )
         .get(type)?.count ?? 0
     );
-  } finally {
-    db.close();
-  }
+  });
 }
 
 describe('cold CLI continuation host', () => {

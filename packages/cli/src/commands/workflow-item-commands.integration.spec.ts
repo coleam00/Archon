@@ -10,7 +10,6 @@
  * hand start cut from an item's landing branch is in `workflow-item-landing-base`.
  */
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import {
   cpSync,
   existsSync,
@@ -48,6 +47,7 @@ import { workflowAttentionCommand } from './workflow-attention';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { route, runRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
+import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
@@ -61,7 +61,6 @@ const savedEnv = Object.fromEntries(Object.keys(callerEnv).map(key => [key, proc
 let root = '';
 let projectRoot = '';
 let archonHome = '';
-let database = '';
 
 let seeded = '';
 const PROJECT = 'item-commands';
@@ -77,7 +76,6 @@ beforeAll(async () => {
   seeded = realpathSync(mkdtempSync(join(tmpdir(), 'archon-item-commands-seed-')));
   projectRoot = join(root, 'project');
   archonHome = join(root, 'home');
-  database = join(archonHome, 'archon.db');
   mkdirSync(join(projectRoot, '.archon', 'workflows'), { recursive: true });
   writeFileSync(
     join(projectRoot, '.archon', 'workflows', 'item-proof.yaml'),
@@ -235,12 +233,7 @@ const readItemJson = async (key: string) =>
   );
 
 function rows<T>(sql: string): T[] {
-  const db = new Database(database, { readonly: true });
-  try {
-    return db.query<T, []>(sql).all();
-  } finally {
-    db.close();
-  }
+  return readArchonDb(archonHome, db => db.query<T, []>(sql).all());
 }
 
 const runsWithItems = () =>
@@ -356,14 +349,11 @@ test.serial(
       workflowRunsCommand(host, projectRoot, { item: 'item-8' })
     );
     expect(refusedText.stderr).toContain('archon ai default <provider>');
-    const writable = new Database(database);
-    try {
+    writeArchonDb(archonHome, writable =>
       writable.run(
         "INSERT INTO remote_agent_items (project_key, key) SELECT project_key, 'item-3' FROM remote_agent_items WHERE key = 'item-1'"
-      );
-    } finally {
-      writable.close();
-    }
+      )
+    );
     expect(await readItemJson('item-3')).toMatchObject({
       item: { key: 'item-3' },
       runs: [],

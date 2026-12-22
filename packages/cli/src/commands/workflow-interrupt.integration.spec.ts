@@ -11,12 +11,12 @@
  * call shape, which was already "correct" while no operator surface could see the result.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { processHasExited, removeTempTree } from '@archon/paths/test-utils';
+import { archonDbPath, readArchonDb } from '../test-support/archon-db';
 
 const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
 const WORKFLOW_NAME = 'interrupt-resume';
@@ -134,18 +134,6 @@ function exited(what: string, pid: number, timeoutMs = 15_000): Promise<true> {
   return waitFor(what, () => (processHasExited(pid) ? true : undefined), timeoutMs);
 }
 
-/**
- * Open the fixture database for reading, willing to wait out the owner's own writes.
- *
- * These reads happen while the owner process is live, so a bare open raced its commits
- * and failed with `SQLITE_BUSY` on a loaded runner.
- */
-function openDatabase(fixture: Fixture): Database {
-  const database = new Database(join(fixture.archonHome, 'archon.db'), { readonly: true });
-  database.exec('PRAGMA busy_timeout = 15000');
-  return database;
-}
-
 interface RunRow {
   id: string;
   status: string;
@@ -159,21 +147,20 @@ function readRun(fixture: Fixture, workflow = WORKFLOW_NAME): RunRow | undefined
 
 /** Every run of a workflow, newest first. */
 function readRuns(fixture: Fixture, workflow: string): RunRow[] | undefined {
-  if (!existsSync(join(fixture.archonHome, 'archon.db'))) return undefined;
-  const database = openDatabase(fixture);
-  try {
-    return database
-      .query<RunRow, [string]>(
-        'SELECT id, status, item_id FROM remote_agent_workflow_runs WHERE workflow_name = ? ORDER BY started_at DESC'
-      )
-      .all(workflow);
-  } catch {
-    // The owner creates archon.db before applying the schema, so an early read throws
-    // `no such table` rather than returning nothing. The caller polls.
-    return undefined;
-  } finally {
-    database.close();
-  }
+  if (!existsSync(archonDbPath(fixture.archonHome))) return undefined;
+  return readArchonDb(fixture.archonHome, database => {
+    try {
+      return database
+        .query<RunRow, [string]>(
+          'SELECT id, status, item_id FROM remote_agent_workflow_runs WHERE workflow_name = ? ORDER BY started_at DESC'
+        )
+        .all(workflow);
+    } catch {
+      // The owner creates archon.db before applying the schema, so an early read throws
+      // `no such table` rather than returning nothing. The caller polls.
+      return undefined;
+    }
+  });
 }
 
 /** Poll `read` until it produces a value. */

@@ -10,7 +10,6 @@
  * workflow-wait.integration.spec.ts.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,6 +22,7 @@ import { settle } from '../test-support/in-process-executor';
 import { spyOnJsonStdout } from '../test-support/workflow-harness-output';
 import { continueResumedRun } from './workflow-control';
 import { workflowWaitCommand } from './workflow-query';
+import { readArchonDb } from '../test-support/archon-db';
 
 const cleanupPaths: string[] = [];
 afterEach(async () => {
@@ -98,12 +98,9 @@ async function resumeOwned(fixture: Fixture, name: string): Promise<string> {
 const GATE = '  - id: gate\n    wait:\n      attention: "Resume me."\n';
 
 function query<T>(fixture: Fixture, sql: string, ...params: string[]): T[] {
-  const database = new Database(join(fixture.archonHome, 'archon.db'), { readonly: true });
-  try {
-    return database.query<T, string[]>(sql).all(...params);
-  } finally {
-    database.close();
-  }
+  return readArchonDb(fixture.archonHome, database =>
+    database.query<T, string[]>(sql).all(...params)
+  );
 }
 
 function latestRun(fixture: Fixture): { id: string; status: string } {

@@ -1,5 +1,4 @@
 import { expect, setDefaultTimeout } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import {
   existsSync,
   mkdirSync,
@@ -17,6 +16,7 @@ import type { CommandOutput } from './command';
 import { type CliRoute, route, runRoute } from './cli-route';
 import { captureCommand, captureWorkflowCommand } from './command';
 import { settle } from './in-process-executor';
+import { archonDbPath, readArchonDb } from './archon-db';
 
 // Every spec that imports this fixture runs its CLI commands in process, several runs per
 // test. That takes a few seconds on macOS and four to six times longer on Windows, past the
@@ -239,15 +239,8 @@ export async function makeFixture(
   if (whoami.exitCode !== 0) throw new Error(whoami.stderr);
   const { runAsUserId } = JSON.parse(whoami.stdout) as { runAsUserId: string };
   const rows = <T>(sql: string): T[] => {
-    const path = join(home, 'archon.db');
-    if (!existsSync(path)) return [];
-    const database = new Database(path, { readonly: true });
-    try {
-      database.run('PRAGMA busy_timeout = 5000');
-      return database.query<T, []>(sql).all();
-    } finally {
-      database.close();
-    }
+    if (!existsSync(archonDbPath(home))) return [];
+    return readArchonDb(home, database => database.query<T, []>(sql).all());
   };
   const bindFile = (name: string, stage: string, on: Record<string, unknown>): void => {
     mkdirSync(join(home, 'triggers'), { recursive: true });
