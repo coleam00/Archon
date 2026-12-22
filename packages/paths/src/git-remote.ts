@@ -175,13 +175,28 @@ export function isMaskedRemote(address: string): boolean {
   return /(?:^|:\/\/)\*{3}(?:@|$)|[?#]\*{3}$/.test(address.trim());
 }
 
-/** The parts of an address that may be secret, also as ssh receives them: percent-decoded. */
+/**
+ * The parts of an address that may be secret, also as ssh receives them: percent-decoded.
+ * They cover every login a client may read from a URL, ending at any `@` before the
+ * first `/`, `?` or `#` (git takes the first, a URL parser the last), plus the wider
+ * login of {@link splitLogin}.
+ */
 function secretParts(address: string): string[] {
   const split = splitLogin(address);
   if (!split) return [];
-  const login = split.login.slice(0, -1);
+  const logins = [split.login.slice(0, -1)];
+  if (split.scheme !== '') {
+    const body = split.login + split.rest;
+    const end = body.search(/[/?#]/);
+    for (let at = body.indexOf('@'); at !== -1 && (end === -1 || at < end); ) {
+      logins.push(body.slice(0, at));
+      at = body.indexOf('@', at + 1);
+    }
+  }
   const parts = [
-    ...(login === 'git' ? [] : [login, login.slice(login.indexOf(':') + 1)]),
+    ...logins.flatMap(login =>
+      login === 'git' ? [] : [login, login.slice(login.indexOf(':') + 1)]
+    ),
     /[?#](.+)$/s.exec(split.rest)?.[1] ?? '',
   ];
   const decoded = parts.map(part => {
