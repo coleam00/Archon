@@ -623,7 +623,7 @@ async function packBindings(
           dryRun,
           runChecksSkipped,
         },
-        { triggers: getTriggersPath(), out: target.outDir },
+        target.outDir,
         schedules
       )
     : undefined;
