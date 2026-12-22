@@ -125,6 +125,8 @@ When you write the factory's bindings (`archon pack bindings <pack> --repo
 operator's own forge login (`gh api user --jq .login`). Pass the answer as
 `--labellers <login,...>`. Without it, anyone who can label an issue or pull request
 in the repository starts work on this machine, with its accounts.
+Register each event binding file with `archon event add <file>`; `archon event set
+<binding-id> --labellers <login,...>` changes the answer later.
 
 ## Shared installs
 

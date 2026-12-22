@@ -79,10 +79,7 @@ export async function createWorktreeEnvironment(
   setupExecutor: WorktreeSetupExecutor | undefined
 ): Promise<WorktreeCreationEnvironment> {
   if (!(await projectDirectoryExists(request.canonicalRepoPath))) {
-    throw new MissingProjectDirectoryError(
-      request.canonicalRepoPath,
-      request.codebaseName ?? request.codebaseId
-    );
+    throw new MissingProjectDirectoryError(request.canonicalRepoPath, request.project.name);
   }
 
   const repoConfig = await loadRepoConfig(
@@ -199,7 +196,7 @@ async function createWorktree(
 
   // In both layouts the base already carries repo context — creating it
   // recursively is enough.
-  await mkdirAsync(worktreeBaseFor(repoPath, request.codebaseName, worktreeConfig), {
+  await mkdirAsync(worktreeBaseFor(repoPath, request.project, worktreeConfig), {
     recursive: true,
   });
 
@@ -286,7 +283,8 @@ async function checkOutBranch(
   // A pull request's head is cut as the task's `fromBranch`; bring it here first. Without
   // a remote, `checkWorktreeStart` has already refused a head that is not here.
   const prHead = request.workflowType === 'task' ? request.prHead : undefined;
-  if (prHead && remote.kind === 'remote') await fetchPrHead(repoPath, remote.name, prHead);
+  if (prHead && remote.kind === 'remote')
+    await fetchPrHead(repoPath, remote.name, prHead, request.landing?.remoteEnv);
 
   // A start commit was read when the run's definitions were captured; fetching again
   // here could cut the code from a newer commit than the definitions.
@@ -363,7 +361,7 @@ async function finishWorktreeSetup(
   // without submodules pay nothing. Default-on matches git's own intent
   // with `clone --recurse-submodules` / `submodule.recurse`.
   if (worktreeConfig?.initSubmodules !== false) {
-    await initSubmodules(worktreePath);
+    await initSubmodules(worktreePath, request.landing?.remoteEnv);
   }
 
   const copied = await copyConfiguredFiles(repoPath, worktreePath, worktreeConfig?.copyFiles ?? []);
@@ -435,9 +433,9 @@ export async function resolveWorktreeBase(
 }
 
 /**
- * `start` is a base the start itself carries (`landing` or `baseOverride`): core writes an
- * operator's `--base`, an item's landing branch, a trigger file's base or a restart's recorded
- * base there, and isolation cannot tell which.
+ * `start` is a base the start itself carries. A cut gets an item's landing branch as `landing`;
+ * the definitions read (`resolveWorktreeBase`) gets it as `baseOverride`, like an operator's
+ * `--base`, a trigger file's base or a restart's recorded one, and cannot tell which it is.
  */
 export type BaseBranchSource = 'start' | 'worktree_config' | 'project';
 
@@ -762,7 +760,7 @@ async function linkConfiguredFiles(
  * the same as a failed git op. The thrown error is classified by
  * `classifyIsolationError` into an actionable message.
  */
-async function initSubmodules(worktreePath: string): Promise<void> {
+async function initSubmodules(worktreePath: string, env?: NodeJS.ProcessEnv): Promise<void> {
   try {
     await access(join(worktreePath, '.gitmodules'));
   } catch (error) {
@@ -782,9 +780,7 @@ async function initSubmodules(worktreePath: string): Promise<void> {
     await execFileAsync(
       'git',
       ['-C', worktreePath, 'submodule', 'update', '--init', '--recursive'],
-      {
-        timeout: 120000,
-      }
+      { timeout: 120000, env }
     );
     getLog().info({ worktreePath }, 'worktree.submodule_init_completed');
   } catch (error) {

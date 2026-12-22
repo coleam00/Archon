@@ -43,12 +43,8 @@ export async function readConfigFile(path: string): Promise<string> {
   return fsReadFile(path, 'utf-8');
 }
 
-export async function writeConfigFile(
-  path: string,
-  content: string,
-  options?: { flag?: string }
-): Promise<void> {
-  await writeFile(path, content, { encoding: 'utf-8', ...options });
+export async function writeConfigFile(path: string, content: string): Promise<void> {
+  await writeFile(path, content, { encoding: 'utf-8' });
 }
 
 /**
@@ -128,69 +124,6 @@ function getLog(): ReturnType<typeof createLogger> {
 let cachedGlobalConfig: GlobalConfig | null = null;
 
 /**
- * Default config file content
- */
-const DEFAULT_CONFIG_CONTENT = `# Archon Global Configuration
-# See: https://github.com/coleam00/Archon/blob/main/docs/configuration.md
-
-# Bot display name (shown in messages)
-# botName: Archon
-
-# Default AI assistant (must match a registered provider, e.g. claude, codex)
-# defaultAssistant: claude
-
-# Assistant defaults
-# assistants:
-#   claude:
-#     model: sonnet
-#   codex:
-#     model: gpt-6.1-sol
-#     modelReasoningEffort: medium
-#     webSearchMode: disabled
-#     additionalDirectories:
-#       - /absolute/path/to/other/repo
-
-# Model tier presets (usable as model: small / medium / large)
-# tiers:
-#   large: { provider: claude, model: opus }
-#   medium: { provider: codex, model: gpt-6.1-terra, effort: high }
-#   small: { provider: pi, model: minimax-m3 }
-
-# Streaming mode per platform (stream or batch)
-# streaming:
-#   slack: batch
-
-# Concurrency settings
-# concurrency:
-#   maxConversations: 10
-#   providers:        # optional cap on simultaneous attempts per provider; unlisted = unlimited
-#     pi: 1
-#   runs: 6           # optional number of run trees this install executes at once; unset = no limit
-
-# Days an ended run keeps its workflow source snapshot, artifacts, log and streamed
-# provider text; its row and every other event stay
-# retention:
-#   days: 14          # the default; false turns retention off
-`;
-
-/**
- * Create default config file if it doesn't exist
- */
-async function createDefaultConfig(configPath: string): Promise<void> {
-  try {
-    await mkdir(dirname(configPath), { recursive: true });
-    await writeConfigFile(configPath, DEFAULT_CONFIG_CONTENT, { flag: 'wx' }); // wx = fail if exists
-    getLog().info({ configPath }, 'default_config_created');
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    if (err.code !== 'EEXIST') {
-      // Only log if it's not a "file exists" error
-      getLog().warn({ err, configPath }, 'default_config_create_failed');
-    }
-  }
-}
-
-/**
  * Read a config file, or `undefined` when it does not exist.
  *
  * Only a missing file falls back to defaults. An unreadable file fails the load,
@@ -207,16 +140,13 @@ async function readConfigFileIfPresent(configPath: string): Promise<string | und
 }
 
 /**
- * Read ~/.archon/config.yaml through its schema (`config-file.ts`). A missing file loads
- * as empty and, unless `readOnly`, is created from the documented template. Every other
- * failure throws, naming the file and the key. Warnings are logged once per process.
+ * Read ~/.archon/config.yaml through its schema (`config-file.ts`), or `undefined` when it
+ * does not exist. Every other failure throws, naming the file and the key. Warnings are
+ * logged once per process.
  */
-async function readGlobalConfig(configPath: string, readOnly: boolean): Promise<GlobalConfig> {
+async function readGlobalConfig(configPath: string): Promise<GlobalConfig | undefined> {
   const content = await readConfigFileIfPresent(configPath);
-  if (content === undefined) {
-    if (!readOnly) await createDefaultConfig(configPath);
-    return {};
-  }
+  if (content === undefined) return undefined;
   const { config, warnings } = validateConfigMapping(
     parseConfigMapping(content, configPath, 'global'),
     configPath,
@@ -226,36 +156,22 @@ async function readGlobalConfig(configPath: string, readOnly: boolean): Promise<
   return config;
 }
 
-/** Options for config reads. */
-export interface LoadConfigOptions {
-  /**
-   * Leave a missing ~/.archon/config.yaml missing instead of creating it from
-   * the template, so the read writes nothing. The result is not cached, so a
-   * later default load still creates the file.
-   */
-  readOnly?: boolean;
-}
-
 /**
- * Load global config from ~/.archon/config.yaml, creating it from the template
- * when missing unless `readOnly` is set.
+ * Load global config from ~/.archon/config.yaml. A missing file loads as `{}`; loading
+ * writes nothing.
  *
  * Throws when the file cannot be read or parsed, or when any block, including
  * `assistants.*`, names a value Archon cannot honour.
  */
-export async function loadGlobalConfig(
-  forceReload = false,
-  { readOnly = false }: LoadConfigOptions = {}
-): Promise<GlobalConfig> {
+export async function loadGlobalConfig(forceReload = false): Promise<GlobalConfig> {
   if (cachedGlobalConfig && !forceReload) {
     return cachedGlobalConfig;
   }
 
-  const configPath = getArchonConfigPath();
-  const parsed = await readGlobalConfig(configPath, readOnly);
-  if (readOnly) return parsed;
-  cachedGlobalConfig = parsed;
-  return cachedGlobalConfig;
+  const parsed = await readGlobalConfig(getArchonConfigPath());
+  // A missing file is not cached, so one the operator creates later is seen by the next load.
+  cachedGlobalConfig = parsed ?? null;
+  return parsed ?? {};
 }
 
 async function readRepoConfig(configPath: string): Promise<RepoConfig> {
@@ -284,18 +200,14 @@ export async function loadRepoConfig(repoPath: string): Promise<RepoConfig> {
  * Load fully merged configuration
  *
  * @param repoPath - Optional repository path for repo-level config
- * @param options - `readOnly` reads without creating a missing global config
  * @returns Merged configuration with all overrides applied
  */
-export async function loadConfig(
-  repoPath?: string,
-  options: LoadConfigOptions = {}
-): Promise<MergedConfig> {
+export async function loadConfig(repoPath?: string): Promise<MergedConfig> {
   // 1. Start with defaults
   let config = getDefaults();
 
   // 2. Apply global config
-  const globalConfig = await loadGlobalConfig(false, options);
+  const globalConfig = await loadGlobalConfig();
   config = mergeGlobalConfig(config, globalConfig);
 
   // 3. Apply repo config if path provided

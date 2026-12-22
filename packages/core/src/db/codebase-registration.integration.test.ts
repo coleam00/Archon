@@ -10,6 +10,9 @@ import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
 const root = await mkdtemp(join(tmpdir(), 'archon-registration-'));
 const path = join(root, 'registry.sqlite');
 const databases = [new SqliteAdapter(path), new SqliteAdapter(path)];
+// The two connections share one event loop: with a zero busy timeout a blocked claim waits
+// in the adapter's async backoff instead of stopping the lock holder from committing.
+for (const db of databases) await db.query('PRAGMA busy_timeout = 0');
 let connection = 0;
 mock.module('./connection', () => ({
   pool: databases[0],
@@ -17,8 +20,12 @@ mock.module('./connection', () => ({
   getDialect: () => sqliteDialect,
   getDatabaseType: () => 'sqlite',
 }));
-const { createCodebase, createManagedCodebase, listCodebases, removeUnregisteredCheckout } =
-  await import('./codebases');
+const { createCodebase, createManagedCodebase, listCodebases, withRegistrationLock } = await import(
+  './codebases'
+);
+const { removeCheckoutUnlessRegistered } = await import(
+  '../services/project-registration-identity'
+);
 
 afterAll(async () => {
   for (const db of databases) await db.close();
@@ -91,7 +98,7 @@ test('checkout cleanup lets another connection write while it removes the checko
       await expect(access(checkout)).rejects.toMatchObject({ code: 'ENOENT' });
       await rm(detached, { recursive: true });
     });
-    await removeUnregisteredCheckout(checkout, remove);
+    await removeCheckoutUnlessRegistered({ withRegistrationLock }, checkout, remove);
     expect(remove).toHaveBeenCalledTimes(1);
   } finally {
     contender.close();
@@ -103,7 +110,7 @@ test('checkout cleanup leaves a checkout registered on another connection', asyn
   await mkdir(checkout);
   await createCodebase({ name: 'owner', kind: 'folder', default_cwd: checkout });
   const remove = mock(async () => {});
-  await removeUnregisteredCheckout(checkout, remove);
+  await removeCheckoutUnlessRegistered({ withRegistrationLock }, checkout, remove);
   expect(remove).not.toHaveBeenCalled();
   await access(checkout);
 });

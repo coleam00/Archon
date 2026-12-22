@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { type RecordedRoute, recordedRouteSchema } from './refusal-route';
-import { shellWord } from '../shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { withdrawCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import { type CheckoutHeld, checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
@@ -174,9 +174,8 @@ export function refusalRouteLine(
   refusal: { reason: string; route?: RecordedRoute } | null | undefined
 ): string {
   const route = refusalRoute(refusal);
-  // A process reads the sources file once, when it starts.
   const mapped =
-    "it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names, where a change to the sources file applies once the process that loads it restarts: the Archon server, or the wake watcher for an observed label (on the CLI: `archon serve` or `archon workflow wake --watch`); then";
+    "it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names, where a change to an event binding (on the CLI: `archon event list` names its file) applies on the running watcher's next pass, with no restart; then";
   switch (route.kind) {
     case 'redeliver':
       return `${mapped} redeliver delivery ${route.deliveryId} from the GitHub webhook's Recent Deliveries, which maps it for this binding again`;

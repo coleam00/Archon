@@ -6,7 +6,7 @@ import { type NodeExecutionRecord } from '../../../schemas/node-execution';
 import { NodeEventWriteError, recordNodeState } from '../../../node-event-write';
 import type { DagNode, LoopGroupNode, NodeOutput } from '../../../schemas';
 import { nodeInvocationKey } from '../../../node-record-reader';
-import { loopBodyStepNamePrefix, resolvedBodyNodes } from '../../../graph-plan';
+import { loopBodyStepNamePrefix } from '../../../graph-plan';
 import { type ModelAliasPreset, type TierName } from '../../../model-validation';
 import { getLog } from '../../log';
 import { RunSourceUnreadableError } from '../../node-source';
@@ -201,7 +201,7 @@ async function executeLoopGroupBody(
   workflowPreset: ModelAliasPreset | undefined
 ): Promise<LoopGroupBodyResult> {
   const { workflowRun } = ctx;
-  const bodyNodes = resolvedBodyNodes(node.loop_group);
+  const bodyNodes = node.loop_group.nodes;
   const msgContext = { workflowId: workflowRun.id, nodeName: node.id };
   const stepName = ctx.stepNamePrefix + node.id;
   const run: LoopGroupRun = {

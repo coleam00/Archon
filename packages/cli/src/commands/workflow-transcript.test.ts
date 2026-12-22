@@ -91,6 +91,7 @@ describe('workflowLogsCommand', () => {
       kind: 'repo',
       name: 'acme/widget',
       default_cwd: '/repo',
+      storage_key: null,
     });
     (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockResolvedValueOnce([
       { id: run('completed').id },
@@ -121,6 +122,7 @@ describe('workflowLogsCommand', () => {
       kind: 'repo',
       name: 'acme/widget',
       default_cwd: '/home/u/widget',
+      storage_key: null,
     });
 
     expect(await workflowLogsCommand(createTestWorkflowHost(), run('completed').id, false)).toBe(0);
@@ -291,6 +293,7 @@ describe('workflowLogsCommand', () => {
         },
       },
       { type: 'workflow_resume', workflow_name: 'fix-issue' },
+      { type: 'notice', content: 'The worktree is still locked.' },
       { type: 'workflow_error', error: 'lint failed' },
       { type: 'workflow_complete' },
     ];
@@ -341,6 +344,7 @@ describe('workflowLogsCommand', () => {
         '  Still open.',
         "[ci] provider codex refused the engine's message (1 of 2): no active turn",
         '[workflow] Resumed fix-issue',
+        '[workflow] Notice: The worktree is still locked.',
         '[workflow] Failed: lint failed',
         '[workflow] Completed',
         '',

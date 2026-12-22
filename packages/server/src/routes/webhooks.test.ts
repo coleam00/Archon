@@ -323,7 +323,8 @@ async function authenticatedApp(route: 'github' | 'sources/configured', bytes: U
       process.env[envKey] = signingSecret;
       plugin = await createGitHubWebhookSource({
         sourceInstanceId: 'configured',
-        config: { version: 1, webhookSecretEnv: envKey, host: 'github.com', bindings: [] },
+        config: { version: 1, webhookSecretEnv: envKey, host: 'github.com' },
+        bindings: [],
       });
     } finally {
       if (prior === undefined) delete process.env[envKey];

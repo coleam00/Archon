@@ -67,7 +67,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
   test('a run that closes the last open member of a nested work order shows the stop that waited on it, on that tick', async () => {
     const harness = await makeHarness();
     const projectKey = projectKeyForCodebase(
-      { name: 'conformance', default_cwd: '/conformance' },
+      { name: 'conformance', default_cwd: '/conformance', storage_key: null },
       ''
     );
     const link = (fromKey: string, toKey: string, kind: 'depends_on' | 'part_of') =>
@@ -149,7 +149,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
       // A changed run whose row does not read still names its item: the run that ended pr-4
       // releases the stop on pr-3, which depends on pr-4, on that tick.
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       await harness.store.recordItemLink({
@@ -208,7 +208,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
     const links = spyOn(harness.store, 'listItemLinks');
     try {
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const byCli = {
@@ -263,7 +263,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
     const harness = await makeHarness();
     try {
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const link = async (fromKey: string, toKey: string, kind: 'depends_on' | 'part_of') =>

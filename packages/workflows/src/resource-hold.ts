@@ -10,6 +10,7 @@ import { spellRunCommand, type IWorkflowPlatform, type WorkflowDeps } from './de
 import {
   checkoutInUseMessage,
   formatRunCommand,
+  endPausedRunCommands,
   pausedRunActionLines,
 } from './checkout-in-use-message';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
@@ -22,10 +23,10 @@ import type {
 } from './schemas';
 import {
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
-  DEFAULT_RESOURCE_CAPACITY,
   type PreparedWorkflowLaunch,
 } from './schemas/resource-start';
 import { describeRunLimit, type RunLimit } from './schemas/run-limit';
+import { runStopRequest } from './schemas/run-stop-request';
 import { START_WAIT_METADATA_KEY, type StartWait } from './schemas/start-wait';
 import { StartHeldError, RunLimitError } from './store/errors';
 import { describeHolds, type Hold } from './schemas/hold';
@@ -83,9 +84,9 @@ export async function checkoutHold(
   const holder = await deps.store.getWorkflowRun(holderRunId);
   const by = `run ${holderRunId}${holder ? ` of workflow '${holder.workflow_name}'` : ''}`;
   const cancel = spellRunCommand(platform, 'cancel', workflowRun.id);
-  // A paused holder ends only once it is answered, so the wait says how.
+  // A paused holder ends only once it is answered, so the wait says how; one asked to stop ends itself.
   const answer =
-    holder?.status === 'paused'
+    holder?.status === 'paused' && runStopRequest(holder) === undefined
       ? ` That run is paused; to let it continue:\n${pausedRunActionLines(platform, holder)}`
       : ' ';
   return {
@@ -94,12 +95,11 @@ export async function checkoutHold(
       holder
         ? `Workflow already active on this path (${holder.status}): ${holder.workflow_name}, run ${holderRunId}`
         : `This checkout is held by run ${holderRunId}`
-    }. Start again once it ends, or stop it: \`${
-      // Cancel stops live work; a pending or paused run has none, so it is abandoned.
-      holder?.status === 'running'
-        ? spellRunCommand(platform, 'cancel', holderRunId)
-        : spellRunCommand(platform, 'abandon', holderRunId)
-    }\``,
+    }. Start again once it ends, or stop it: ${
+      holder?.status === 'paused'
+        ? endPausedRunCommands(platform, holderRunId)
+        : `\`${spellRunCommand(platform, holder?.status === 'running' ? 'cancel' : 'abandon', holderRunId)}\``
+    }`,
     ...(holder ? { message: checkoutInUseMessage(platform, holder) } : {}),
     wait: { kind: 'checkout', heldBy: holderRunId },
     log: { holderRunId },
@@ -315,7 +315,7 @@ export async function holdWorkflowResource(
   noWait: boolean
 ): Promise<WorkflowExecutionResult | undefined> {
   if (workflow.resource === undefined) return undefined;
-  const { name: resource, capacity = DEFAULT_RESOURCE_CAPACITY } = workflow.resource;
+  const { name: resource, capacity } = workflow.resource;
   const refuse = (error: string): Promise<WorkflowExecutionResult> =>
     refuseStart(deps, platform, conversationId, workflowRun, error);
   try {

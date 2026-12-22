@@ -4,13 +4,10 @@
 import { afterAll, afterEach } from 'bun:test';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths/archon-paths';
-import {
-  installNetworkGuard,
-  NETWORK_GUARD_ENV,
-  takeNetworkViolations,
-} from '@archon/paths/network-guard';
+import '@archon/paths/test-process-preload';
+import { NETWORK_GUARD_ENV, takeNetworkViolations } from '@archon/paths/network-guard';
 import {
   GH_DOTCOM_TOKEN_KEYS,
   GH_ENTERPRISE_TOKEN_KEYS,
@@ -96,11 +93,10 @@ process.env.GIT_CONFIG_COUNT = '';
 // path CI never takes. A test of that path sets its own; '' for the reason given below.
 process.env[GIT_CREDENTIAL_ENV_KEY] = '';
 process.env[GIT_CREDENTIAL_PORT_ENV] = '';
-// An operator's shell, or the Archon node a suite runs in, can name a real sources file.
-// `workflow wake`, `trigger check`, the wake-schedule install and a server boot would then
-// observe the operator's tracker with the operator's credentials (#6124). A test that
-// covers observation sets its own fixture file. '' rather than delete: a Bun child's .env
-// loading would restore a deleted key.
+// An operator's shell, or the Archon node a suite runs in, can still name the old sources file.
+// `workflow wake`, `trigger check` and attention would then report it, and `event move` would
+// move the operator's file. A test of the move names its own. '' rather than delete: a Bun
+// child's .env loading would restore a deleted key.
 process.env.ARCHON_WEBHOOK_SOURCES = '';
 // An operator's GitHub App or PAT would make every host start refuse (an App next to a PAT
 // is a selectGitHubAuthMode conflict) or act on GitHub with real credentials. The private
@@ -142,12 +138,12 @@ for (const name of ['spawn', 'spawnSync'] as const) {
 }
 
 // Tests reach only loopback and local sockets unless a file calls allowNetwork(); every Bun
-// child of the run, the Claude Code binary included, loads the same guard (#6995). Recorded
-// refusals are raised here because code under test may swallow its own network errors.
+// child of the run, the Claude Code binary included, loads the same guard (#6995) and the same
+// fsync skip from test-process-preload. Recorded refusals are raised here because code under
+// test may swallow its own network errors.
 process.env[NETWORK_GUARD_ENV] = 'blocked';
 // `--preload=<path>`, not two words: with a space, `bun test` in a child reads `test` as a script.
-process.env.BUN_OPTIONS = `--preload=${join(dirname(require.resolve('@archon/paths/network-guard')), 'network-guard-preload.ts')}`;
-installNetworkGuard();
+process.env.BUN_OPTIONS = `--preload=${require.resolve('@archon/paths/test-process-preload')}`;
 afterEach(() => {
   const refused = takeNetworkViolations();
   if (refused.length === 0) return;

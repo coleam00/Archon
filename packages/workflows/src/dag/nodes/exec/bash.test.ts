@@ -921,6 +921,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       ARCHON_NODE_EXECUTION: '{"runId":"project-run","path":"elsewhere"}',
       ARCHON_CLI_COMMAND: '["project-archon"]',
       ARCHON_HOME: resolve('/project-home'),
+      ARCHON_DOCKER: 'true',
       ARTIFACTS_DIR: '/project/artifacts',
     };
     // Not the checkout and not the fixture default, so a wrong source cannot pass.
@@ -973,6 +974,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       ).toEqual([
         'ARCHON_AGENT_SHELL',
         'ARCHON_CLI_COMMAND',
+        'ARCHON_DOCKER',
         'ARCHON_HOME',
         'ARCHON_INSTALL_HOME',
         'ARCHON_NODE_EXECUTION',
@@ -1003,6 +1005,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       expect(env.ARCHON_HOME).toBe('');
       // Project env cannot move the install either: the carrier is the engine's own home.
       expect(env.ARCHON_INSTALL_HOME).toBe(process.env.ARCHON_HOME ?? '');
+      expect(env.ARCHON_DOCKER).toBe('false');
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
     });
 

@@ -6,6 +6,7 @@ import type { DashboardWorkflowRun, RunOwnerObservation } from '@archon/core/sch
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import type { RunProgress } from '@archon/workflows/schemas/run-progress';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
@@ -57,6 +58,7 @@ export function toApiConversation(row: Conversation): ApiConversation {
 }
 
 export function toApiCodebase(row: Codebase): ApiCodebase {
+  const { storage_key: _storageKey, ...project } = row;
   let commands = row.commands;
   if (typeof commands === 'string') {
     try {
@@ -69,7 +71,7 @@ export function toApiCodebase(row: Codebase): ApiCodebase {
     }
   }
   return {
-    ...row,
+    ...project,
     repository_url: row.repository_url && maskRemoteCredentials(row.repository_url),
     commands,
     created_at: toISOString(row.created_at),
@@ -125,6 +127,7 @@ function toApiRunFields<T extends WorkflowRun>(row: T) {
     ...row,
     attention: toApiRunAttention(row),
     operator_pause: operatorPause(row),
+    stop_request: runStopRequest(row) ?? null,
     event_wait_ref: eventWaitRef(row) ?? null,
     resume_refusal: recordedResumeRefusal(row) ?? null,
     started_at: toISOString(row.started_at),

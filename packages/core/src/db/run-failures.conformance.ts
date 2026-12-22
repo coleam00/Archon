@@ -280,6 +280,21 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
     }
   );
 
+  withHarness('a start refused in preflight is listed with its own message', async harness => {
+    const id = await createOffItem(harness, 'inspect');
+    const refusal = "Credential preflight failed for provider 'codex': not logged in";
+    await harness.store.failWorkflowRun(id, refusal, {
+      pendingOnly: true,
+      exitReason: 'launch_failed',
+      preflightRefusal: true,
+    });
+    const [item] = await listed(harness);
+    if (item?.kind !== 'run_failed') throw new Error('Expected the refused run as run_failed');
+    expect(item.failed).toEqual({ error: refusal });
+    // The lines the console's card and `workflow attention` print.
+    expect(runFailedLines(item).join('\n')).toContain(refusal);
+  });
+
   withHarness('an abandoned launch failure on an item is its cancelled stop', async harness => {
     const { store } = harness;
     const id = await createOnItem(harness, 'discoveries', 'pr-9');

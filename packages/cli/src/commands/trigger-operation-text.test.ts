@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 import type { AttentionStart } from '@archon/core/operations/attention-operations';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
+const store = operationTextStore();
 
 type Binding = AttentionStart['bindings'][number];
 function binding(bindingId: string, fields: Partial<Binding> & Pick<Binding, 'status'>): Binding {

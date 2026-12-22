@@ -118,6 +118,31 @@ test('standalone setup merges project variables over file configuration', async 
   expect(rows).toHaveLength(0);
 });
 
+test('standalone setup reads the project PostHog host, with telemetry off for the archon it runs', async () => {
+  fileEnv.POSTHOG_HOST = 'https://repo.test';
+  await executeStandaloneWorktreeSetup(
+    input(['printf "%s|%s" "$POSTHOG_HOST" "$ARCHON_TELEMETRY_PARENT_OFF" > environment'])
+  );
+  expect(await readFile(join(root, 'environment'), 'utf8')).toBe('https://repo.test|1');
+});
+
+test("standalone and run setup keep the operator's home whatever the project's env names", async () => {
+  const project = {
+    ARCHON_HOME: '/project/home',
+    ARCHON_DOCKER: 'true',
+    WORKSPACE_PATH: '/workspace',
+  };
+  const probe = 'printf "%s|%s|%s" "$ARCHON_HOME" "$ARCHON_DOCKER" "$WORKSPACE_PATH" > environment';
+  const expected = `${process.env.ARCHON_HOME}|false|/workspace`;
+  Object.assign(fileEnv, project);
+  await executeStandaloneWorktreeSetup(input([probe]));
+  expect(await readFile(join(root, 'environment'), 'utf8')).toBe(expected);
+  await createRunWorktreeSetupExecutor(deps, run, { envVars: project })(
+    input([`rm environment; ${probe}`])
+  );
+  expect(await readFile(join(root, 'environment'), 'utf8')).toBe(expected);
+});
+
 test('setup stdin is empty rather than waiting for its timeout', async () => {
   await createRunWorktreeSetupExecutor(
     deps,
@@ -393,6 +418,7 @@ for (const scenario of [
             name: 'acme/demo',
             repository_url: 'https://github.com/acme/demo',
             default_cwd: root,
+            storage_key: null,
             kind: 'repo' as const,
           }),
         },
@@ -575,6 +601,7 @@ async function appModeSetup({
         name: 'acme/project',
         repository_url: 'https://github.com/acme/project',
         default_cwd: root,
+        storage_key: null,
         kind: 'repo' as const,
       }),
     },
@@ -722,6 +749,7 @@ test.skipIf(process.platform === 'win32')(
               id: 'project',
               name: 'acme/project',
               default_cwd: root,
+              storage_key: null,
               ...project,
             }),
           },

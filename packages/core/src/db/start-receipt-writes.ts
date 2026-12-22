@@ -1,16 +1,16 @@
 import { storedBindingRefusal, storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
+import { ItemStartsMovedError } from '@archon/workflows/schemas/start-acceptance';
 import { ObservationMetNoWaitError } from '@archon/workflows/webhook-source-plugin';
 import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schemas/start-grant';
 import {
-  type BindingWake,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
   startCause,
 } from '@archon/workflows/schemas/resource-start';
 import { splitEventDerived } from '@archon/workflows/schemas/event-derived-intent';
-import { checkoutHasRemote } from '../services/registration-remote';
-import { getDatabase } from './connection';
+import { foreignRepo } from '../services/registration-remote';
+import { getDatabase, getDatabaseType } from './connection';
 import { ACT_COLUMNS, actColumns } from './item-act';
 import { giveItemPriority } from './item-priorities';
 import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } from './item-waits';
@@ -33,13 +33,15 @@ import type { TransactionQuery as Query } from './resource-slots';
  * With `grant`, the receipt is a retry an operator granted one more start past its limit
  * (`IResourceStartStore.acceptGrantedRetry`), and the grant is recorded in the same write
  * (`recordStartGrant`); a replay records none and throws, rolling back.
+ * With `startsSeen`, it is recorded only while its item still has that many receipts
+ * (`assertItemUnmoved`).
  */
 export async function acceptStartReceipt(
   input: SourceReceiptAcceptance,
   projectKeyOf: (cwd: string) => Promise<string | null> = async () => null,
   /** What a wake binding carries from the waiting run; see `WakeMapping`. */
   wakes?: WakeMapping,
-  grant?: StartGrant
+  { grant, startsSeen }: { grant?: StartGrant; startsSeen?: number } = {}
 ): Promise<{ receiptId: string; replay: boolean }> {
   const prepared = new Map<string, PreparedWake>();
   for (const binding of input.bindings) {
@@ -62,6 +64,7 @@ export async function acceptStartReceipt(
   }
   const priority = await priorityTargets(input, projectKeyOf);
   return getDatabase().withTransaction(async query => {
+    await assertItemUnmoved(query, input, startsSeen);
     const accepted = await insertStartReceipt(
       query,
       input,
@@ -99,6 +102,44 @@ export async function acceptStartReceipt(
   });
 }
 
+async function countItemReceipts(query: Query, itemKey: string): Promise<number> {
+  const counted = await query<{ receipts: number | string }>(
+    `SELECT COUNT(*) AS receipts FROM remote_agent_start_receipts r
+     WHERE r.item_key = $1 OR EXISTS (
+       SELECT 1 FROM remote_agent_start_receipt_bindings b
+       WHERE b.receipt_id = r.id AND b.item_key = $1)`,
+    [itemKey]
+  );
+  // PostgreSQL counts in a bigint, which its driver returns as text.
+  return Number(counted.rows[0]?.receipts);
+}
+
+/** See `IStartAcceptanceStore.countItemStartReceipts`. */
+export function countItemStartReceipts(itemKey: string): Promise<number> {
+  return countItemReceipts((sql, params) => getDatabase().query(sql, params), itemKey);
+}
+
+/**
+ * Refuses a guarded write (one with `startsSeen`) unless the receipt's item key still has that
+ * many receipts. Guarded writes on one key take turns: on PostgreSQL by the lock, whose holder's
+ * receipt the count after it sees; on SQLite by the writer lock the transaction already holds.
+ */
+async function assertItemUnmoved(
+  query: Query,
+  input: SourceReceiptAcceptance,
+  startsSeen: number | undefined
+): Promise<void> {
+  if (startsSeen === undefined) return;
+  const { itemKey } = input.receipt;
+  if (itemKey === undefined) throw new Error('A guarded start must name its item.');
+  if (getDatabaseType() === 'postgresql')
+    await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      JSON.stringify(['item-starts', itemKey]),
+    ]);
+  if ((await countItemReceipts(query, itemKey)) !== startsSeen)
+    throw new ItemStartsMovedError(itemKey);
+}
+
 /**
  * `resolved`, unless `input` is an observation that met no wait: then the receipt's
  * transaction rolls back (`ObservationMetNoWaitError`). A refused start is still recorded.
@@ -115,26 +156,6 @@ function metSomeWait(
     (resolved.evaluatedBindings ?? []).every(binding => binding.status === 'unmatched');
   if (observed && unmet) throw new ObservationMetNoWaitError(resolved.reason ?? 'no open wait');
   return resolved;
-}
-
-/**
- * Why `repo` is not the repository of the checkout at `cwd`, or undefined when one of its
- * remotes points there, also through an address its forge declares as an alias
- * (`remoteAliases`): any remote counts, so a fork clone whose bindings pin its upstream
- * keeps matching.
- */
-async function foreignRepo(
-  cwd: string,
-  repo: { host: string; path: string },
-  remoteAliases: BindingWake['remoteAliases']
-): Promise<string | undefined> {
-  const named = `${repo.host}/${repo.path}`;
-  try {
-    if (await checkoutHasRemote(cwd, `https://${named}`, remoteAliases)) return undefined;
-    return `no remote of launch.cwd '${cwd}' points at ${named}`;
-  } catch (error) {
-    return `the remotes of launch.cwd '${cwd}' cannot be read: ${(error as Error).message}`;
-  }
 }
 
 /**

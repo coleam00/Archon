@@ -1,6 +1,6 @@
 import * as hostPath from 'node:path';
 import type { PlatformPath } from 'node:path';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { z } from 'zod';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { checkoutExists } from '../services/cleanup/checkout-presence';

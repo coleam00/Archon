@@ -15,6 +15,7 @@ import {
   workflowRunStatusSchema,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
+import { NO_RUN_HOLDS } from '@archon/workflows/test-utils';
 import { mockWorkflowRun } from '../../test/mocks/workflow-run';
 import { createRunResourceRelease, VERIFICATION_IMAGE_RECORD_DIR } from './run-verification-images';
 
@@ -41,6 +42,7 @@ function recordedRun<T extends Partial<WorkflowRun>>(overrides: T): WorkflowRun 
 function withRecordedImage(store: Pick<IWorkflowStore, 'getWorkflowRun'>, runId: string) {
   const output_root = recordImage(runId);
   return {
+    ...NO_RUN_HOLDS,
     getWorkflowRun: async (id: string) => {
       const run = await store.getWorkflowRun(id);
       return run && { ...run, output_root };
@@ -82,7 +84,10 @@ test.each([
     const warning = spyOn(console, 'error').mockImplementation(() => {});
     const ownerRelease = mock(async (_id: string, _env: string) => {});
     try {
-      const cleanup = createRunResourceRelease({ getWorkflowRun: async () => run }, hostRelease);
+      const cleanup = createRunResourceRelease(
+        { ...NO_RUN_HOLDS, getWorkflowRun: async () => run },
+        hostRelease
+      );
       await expect(cleanup(run.id, ownerRelease)).resolves.toBeUndefined();
       expect(hostRelease).not.toHaveBeenCalled();
       expect(ownerRelease).not.toHaveBeenCalled();
@@ -101,7 +106,10 @@ test.each(workflowRunStatusSchema.options)(
       metadata: { execution_owner: { host: hostname(), pid: process.pid } },
     });
     const release = mock(async (_id: string, _env?: string) => {});
-    await createRunResourceRelease({ getWorkflowRun: async () => run }, release)(run.id);
+    await createRunResourceRelease(
+      { ...NO_RUN_HOLDS, getWorkflowRun: async () => run },
+      release
+    )(run.id);
     expect(release.mock.calls).toEqual(
       isTerminalRunStatus(status) && !RESUMABLE_WORKFLOW_STATUSES.includes(status)
         ? [[run.id, undefined]]
@@ -117,7 +125,10 @@ test.each([
 ])('ambiguous or live owner keeps images', async metadata => {
   const release = mock(async (_id: string, _env?: string) => {});
   const run = recordedRun({ status: 'completed' as const, metadata });
-  await createRunResourceRelease({ getWorkflowRun: async () => run }, release)(run.id);
+  await createRunResourceRelease(
+    { ...NO_RUN_HOLDS, getWorkflowRun: async () => run },
+    release
+  )(run.id);
   expect(release).not.toHaveBeenCalled();
 });
 
@@ -131,7 +142,10 @@ test('nested executions retain images until both leave, with precise container i
     },
   });
   const release = mock(async (_id: string, _env?: string) => {});
-  const cleanup = createRunResourceRelease({ getWorkflowRun: async () => run }, release);
+  const cleanup = createRunResourceRelease(
+    { ...NO_RUN_HOLDS, getWorkflowRun: async () => run },
+    release
+  );
   const outer = enterRunExecution(run.id);
   const inner = enterRunExecution(run.id);
   try {
@@ -159,7 +173,10 @@ test.each([undefined, '', 42])(
       },
     });
     await expect(
-      createRunResourceRelease({ getWorkflowRun: async () => run }, release)(run.id)
+      createRunResourceRelease(
+        { ...NO_RUN_HOLDS, getWorkflowRun: async () => run },
+        release
+      )(run.id)
     ).rejects.toThrow('Missing container identity');
     expect(release).not.toHaveBeenCalled();
   }
@@ -169,11 +186,15 @@ test('missing rows skip cleanup while lookup and Docker errors reach the caller'
   const release = mock(async (_id: string) => {
     throw new Error('Docker unavailable');
   });
-  await createRunResourceRelease({ getWorkflowRun: async () => null }, release)('missing');
+  await createRunResourceRelease(
+    { ...NO_RUN_HOLDS, getWorkflowRun: async () => null },
+    release
+  )('missing');
   expect(release).not.toHaveBeenCalled();
   await expect(
     createRunResourceRelease(
       {
+        ...NO_RUN_HOLDS,
         getWorkflowRun: async () => {
           throw new Error('store unavailable');
         },
@@ -186,7 +207,7 @@ test('missing rows skip cleanup while lookup and Docker errors reach the caller'
     metadata: { execution_owner: { host: hostname(), pid: process.pid } },
   });
   await expect(
-    createRunResourceRelease({ getWorkflowRun: async () => run }, release)(run.id)
+    createRunResourceRelease({ ...NO_RUN_HOLDS, getWorkflowRun: async () => run }, release)(run.id)
   ).rejects.toThrow('Docker unavailable');
   expect(release).toHaveBeenCalledWith(run.id, undefined);
 });
@@ -251,7 +272,10 @@ test.each([...FAN_OUT_CANCEL_REASONS])(
       },
     });
     const release = mock(async (_id: string, _env?: string) => {});
-    await createRunResourceRelease({ getWorkflowRun: async () => run }, release)(run.id);
+    await createRunResourceRelease(
+      { ...NO_RUN_HOLDS, getWorkflowRun: async () => run },
+      release
+    )(run.id);
     expect(release.mock.calls).toEqual([[run.id, undefined]]);
   }
 );
@@ -273,7 +297,10 @@ test.each([
         status,
         metadata: { execution_owner: { host: hostname(), pid: process.pid } },
       });
-      const cleanup = createRunResourceRelease({ getWorkflowRun: async () => run }, hostRelease);
+      const cleanup = createRunResourceRelease(
+        { ...NO_RUN_HOLDS, getWorkflowRun: async () => run },
+        hostRelease
+      );
       const warnings = await cleanup(run.id);
       expect(warnings).toEqual([expect.any(String)]);
       const text = warning.mock.calls.flat().join(' ');
@@ -299,7 +326,7 @@ test.each(workflowRunStatusSchema.options)(
         isolation_env_id: 'env-a',
       },
     });
-    const cleanup = createRunResourceRelease({ getWorkflowRun: async () => run });
+    const cleanup = createRunResourceRelease({ ...NO_RUN_HOLDS, getWorkflowRun: async () => run });
     if (isTerminalRunStatus(status) && !RESUMABLE_WORKFLOW_STATUSES.includes(status)) {
       await expect(cleanup(run.id)).rejects.toThrow('Missing container resource owner');
     } else {
@@ -341,8 +368,9 @@ test.each(['inspect', 'container-use', 'removal', 'container-inventory', 'isolat
       };
     };
     try {
-      const cleanup = createRunResourceRelease({ getWorkflowRun: async () => run }, (id, env) =>
-        isolation.releaseRunVerificationImages(id, env, runner)
+      const cleanup = createRunResourceRelease(
+        { ...NO_RUN_HOLDS, getWorkflowRun: async () => run },
+        (id, env) => isolation.releaseRunVerificationImages(id, env, runner)
       );
       const error = await cleanup(run.id).catch((err: unknown) => err);
       expect(error).toBeInstanceOf(AggregateError);
@@ -371,7 +399,10 @@ test.each([false, true])('container owner overrides host cleanup (failure=%s)', 
   const ownerRelease = mock(async (_id: string, _env: string) => {
     if (fails) throw failure;
   });
-  const cleanup = createRunResourceRelease({ getWorkflowRun: async () => run }, hostRelease);
+  const cleanup = createRunResourceRelease(
+    { ...NO_RUN_HOLDS, getWorkflowRun: async () => run },
+    hostRelease
+  );
   const result = cleanup(run.id, ownerRelease);
   if (fails) await expect(result).rejects.toBe(failure);
   else await result;
@@ -386,7 +417,7 @@ test('container callback cannot change host cleanup ownership', async () => {
   });
   const hostRelease = mock(async (_id: string, _env?: string) => {});
   const ownerRelease = mock(async (_id: string, _env: string) => {});
-  await createRunResourceRelease({ getWorkflowRun: async () => run }, hostRelease)(
+  await createRunResourceRelease({ ...NO_RUN_HOLDS, getWorkflowRun: async () => run }, hostRelease)(
     run.id,
     ownerRelease
   );
@@ -409,7 +440,10 @@ test.each(workflowRunStatusSchema.options)(
       throw new Error('wrong daemon');
     });
     const ownerRelease = mock(async (_id: string, _env: string) => {});
-    const cleanup = createRunResourceRelease({ getWorkflowRun: async () => run }, hostRelease);
+    const cleanup = createRunResourceRelease(
+      { ...NO_RUN_HOLDS, getWorkflowRun: async () => run },
+      hostRelease
+    );
     const leave = enterRunExecution(run.id);
     try {
       await cleanup(run.id, ownerRelease);
@@ -426,3 +460,32 @@ test.each(workflowRunStatusSchema.options)(
     expect(hostRelease).not.toHaveBeenCalled();
   }
 );
+
+test('a run a run hold names, or a sub-run of one, keeps its images', async () => {
+  const run = recordedRun({
+    status: 'completed' as const,
+    metadata: { execution_owner: { host: hostname(), pid: process.pid } },
+  });
+  const release = mock(async () => undefined);
+  for (const held of [run.id, 'parent']) {
+    const store = {
+      getWorkflowRun: async () => run,
+      getRunAncestry: async () => [{ ...run, id: 'parent' }],
+      listHolds: async () => ({
+        holds: [
+          {
+            id: 'hold',
+            target: { scope: 'run' as const, runId: held },
+            setBy: 'engine',
+            setAt: new Date().toISOString(),
+            reason: null,
+            setId: 'hold',
+          },
+        ],
+        allows: [],
+      }),
+    };
+    await createRunResourceRelease(store, release)(run.id);
+  }
+  expect(release).not.toHaveBeenCalled();
+});

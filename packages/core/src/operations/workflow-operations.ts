@@ -60,7 +60,8 @@ export {
   type AbandonRefusal,
   type AbandonConversationRunsResult,
 } from './workflow/abandon';
-export { CancelRefusedError, isCancellableRun, type CancelWorkflowResult } from './workflow/cancel';
+export { CancelRefusedError, type CancelWorkflowResult } from './workflow/cancel';
+export { isCancellableRun } from './workflow/run-executor-probe';
 export { PauseRefusedError, type PauseWorkflowResult } from './workflow/pause';
 export {
   ReleaseContainerRefusedError,

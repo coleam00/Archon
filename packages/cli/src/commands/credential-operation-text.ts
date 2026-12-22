@@ -7,7 +7,7 @@ import type { OperationText } from './operator-operations';
 
 type CredentialEntries = typeof credentialOperationEntries;
 
-function scopeOf(projectKey: string | null, projectName: string | null = null): string {
+function scopeOf(projectKey: string | null, projectName: string | null): string {
   if (projectKey === null) return 'the install';
   return `project ${projectName ?? projectKey}`;
 }
@@ -17,8 +17,10 @@ export const CREDENTIAL_OPERATION_TEXT: {
   [Name in keyof CredentialEntries]: OperationText<CredentialEntries[Name]>;
 } = {
   credentialUse: {
-    text: async result => {
-      const scope = scopeOf(result.projectKey);
+    text: async (result, store) => {
+      const project =
+        result.projectKey === null ? null : await store.getProjectByKey(result.projectKey);
+      const scope = scopeOf(result.projectKey, project?.name ?? null);
       const was = result.previous === null ? '' : ` (was '${result.previous}')`;
       if (result.default === null) {
         return result.previous === null

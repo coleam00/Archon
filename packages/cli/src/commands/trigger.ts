@@ -1,40 +1,25 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { toPersistedMessageMetadata } from '@archon/core/types';
-import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { assertKnownRunAsUser, fireBinding, fireConfig } from '@archon/core/workflows/fire-binding';
 import {
   drainResourceStartHost,
-  findOrRegisterCodebase,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
-import { firedSource } from '@archon/core/workflows/trigger-files';
-import { installTriggerHost, rememberTriggerFileHosts } from '@archon/core/workflows/trigger-host';
+import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { hostDrainCause } from '@archon/core/workflows/host-drain-record';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
-import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
-import {
-  registeredProjectKeyForPath,
-  resolveCodebaseForPath,
-} from '@archon/core/services/codebase-checkout-resolver';
 import { observeStartExecutor } from '@archon/core/services/run-attention-watch';
-import { readRunItemId } from '@archon/workflows/item-of-run';
 import {
   awaitingExecution,
-  SourceReceiptDigestConflictError,
   type AwaitingExecution,
   type StartBindingInspection,
 } from '@archon/workflows/resource-start-store';
 import { describeHolds } from '@archon/workflows/schemas/hold';
-import {
-  mappedItemKey,
-  RUN_SOURCE_ACTOR,
-  requestingRun,
-  type SourceReceiptInput,
-  type TriggerConfig,
-} from '@archon/workflows/schemas/resource-start';
+import type { TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   refusedBindingRetryable,
   type BindingRefusal,
@@ -55,12 +40,11 @@ import {
 import { registerOwnedRunTermination } from '../utils/owned-run-termination';
 import { addTriggerFile, removeTriggerFile } from '../triggers/add-trigger-file';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
-import { fireConfig } from '../triggers/fire-binding-check';
 import { cliRunAsUser } from '../utils/cli-run-as';
-import { readCallingNode } from '../utils/calling-node';
+import { type CallingNode, readCallingNode } from '../utils/calling-node';
 import { requestedBy } from '../utils/requested-by';
 import { checkTriggers } from './trigger-check';
-import { assertKnownRunAsUser, scheduleTimer } from './trigger-schedule';
+import { scheduleTimer } from './trigger-schedule';
 import {
   awaitOthersPreparation,
   drainReceipt,
@@ -72,12 +56,6 @@ import {
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 import { spawnAdmitted } from '../utils/spawn-admitted';
-
-/** The input names a binding maps, for a message that tells the operator what to pass. */
-function mappedNames(inputs: Readonly<Record<string, unknown>> | undefined): string {
-  const names = Object.keys(inputs ?? {});
-  return names.length === 0 ? 'it maps none' : names.join(', ');
-}
 
 async function loadFireConfig(path: string): Promise<TriggerConfig> {
   return fireConfig(JSON.parse(await readFile(path, 'utf8')) as unknown);
@@ -135,6 +113,7 @@ async function triggerWhoami(host: WorkflowHost): Promise<void> {
  * `holds` are the holds that keep the receipt's waiting starts (a binding not yet prepared,
  * or a queued request), each once; empty when none does. `runLimit` is the run limit while one of the
  * receipt's queued starts waits only for it (`RunLimitState.waiting`), else null.
+ * `damagedBindings` are its bindings that do not read, never prepared or run.
  */
 async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise<void> {
   const receipts = await host.deps.store.listStartReceipts(
@@ -145,9 +124,11 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
   await writeJsonLine(
     await Promise.all(
       receipts.map(async receipt => {
-        const bindings = (await host.deps.store.getStartReceipt(receipt.id))?.bindings ?? [];
+        const inspection = await host.deps.store.getStartReceipt(receipt.id);
+        const bindings = inspection?.bindings ?? [];
         return {
           ...receipt,
+          damagedBindings: inspection?.damagedBindings ?? [],
           awaitingExecution: await receiptAwaitingExecution(host, bindings),
           refusedBindings: refusedBindingsOf(receipt.id, bindings),
           holds: receiptHolds(held, receipt.id, bindings),
@@ -217,108 +198,15 @@ async function receiptAwaitingExecution(
   return awaiting;
 }
 
-/**
- * A fire from inside a workflow node records that run and node as the receipt's source
- * actor, so the started run and an operator can follow the chain. Outside a run: none.
- */
-async function requestingSourceActor(
-  host: WorkflowHost,
-  env: NodeJS.ProcessEnv
-): Promise<SourceReceiptInput['sourceActor']> {
+/** The run and node a fire comes from, when it is made inside a workflow node; else null. */
+async function firingNode(host: WorkflowHost, env: NodeJS.ProcessEnv): Promise<CallingNode | null> {
   if (!env.WORKFLOW_ID) return null;
   const caller = readCallingNode(env.WORKFLOW_ID, env);
   if (!(await host.deps.store.getWorkflowRun(caller.runId)))
     throw new Error(
       `The CLI opened a different store than the engine: it does not know WORKFLOW_ID ${caller.runId}`
     );
-  return { source: RUN_SOURCE_ACTOR, id: caller.runId, display: caller.nodePath };
-}
-
-/**
- * A fire from inside a run stays on that run's item; the root run of a sub-run holds it.
- * The item crosses the fire as its key and is resolved again in the new start's project,
- * so it is the caller's item only when that project is the item's. A start in another
- * project is refused here, where the fire still knows the item was not named: joining the
- * same key there would be a different item, and starting with none would drop the run
- * from the item's history.
- */
-async function inheritedItemKey(
-  host: WorkflowHost,
-  sourceActor: SourceReceiptInput['sourceActor'],
-  cwd: string
-): Promise<string | undefined> {
-  const caller = requestingRun(sourceActor);
-  if (!caller) return undefined;
-  const itemId = await readRunItemId(host.deps.store, caller.runId);
-  const item = itemId === null ? null : await host.deps.store.getItem(itemId);
-  if (!item) return undefined;
-  const project = await registeredProjectKeyForPath(cwd, host.records.codebases);
-  if (project === null)
-    throw new Error(
-      `This run is on item '${item.key}' in project '${item.projectKey}', but the fired start's checkout (${cwd}) is not a registered project, so it cannot be that item's project. The start cannot inherit the item: pass --item <key> to name its item there, or --no-item to start it on no item.`
-    );
-  if (project !== item.projectKey)
-    throw new Error(
-      `This run is on item '${item.key}' in project '${item.projectKey}', but the fired start runs in project '${project}'. An item belongs to one project, so the start cannot inherit it: pass --item <key> to name its item there, or --no-item to start it on no item.`
-    );
-  return item.key;
-}
-
-/**
- * Whether the fire asks its acceptance to give the item priority. The acceptance that records
- * the delivery writes it, so the item must be known and its checkout's project registered
- * first, as preparation would register it. A recorded delivery replays and gives nothing.
- */
-async function firePriority(
-  host: WorkflowHost,
-  options: TriggerOptions,
-  recorded: boolean,
-  itemKey: string | undefined,
-  cwd: string
-): Promise<boolean> {
-  if (options.priority !== true || recorded) return false;
-  if (itemKey === undefined)
-    throw new Error(
-      '--priority needs an item: pass --item <key>. Nothing was recorded or started.'
-    );
-  await findOrRegisterCodebase(
-    host,
-    cwd,
-    await resolveCodebaseForPath(cwd, host.records.codebases)
-  );
-  return true;
-}
-
-/**
- * The item a fire's start is on: `--item` first, none with `--no-item`, then the
- * binding's `item` mapping read from the event inputs (`--inputs` and `--input`), then
- * the calling run's item, read through `inherited` only when nothing before it decides. A binding that maps its item never
- * inherits one, and a fire whose inputs cannot name the item is refused before anything
- * is recorded. A recorded delivery keeps its first acceptance's item, so only `--item` and
- * `--no-item` are read for it.
- */
-export async function fireItemKey(fire: {
-  config: TriggerConfig;
-  explicit: string | undefined;
-  noItem: boolean;
-  eventInputs: Readonly<Record<string, unknown>> | undefined;
-  recorded: boolean;
-  inherited: () => Promise<string | undefined>;
-}): Promise<string | undefined> {
-  const { config } = fire;
-  if (fire.noItem) return undefined;
-  if (fire.explicit !== undefined || fire.recorded) return fire.explicit;
-  if (config.item === undefined) return fire.inherited();
-  const inputs = fire.eventInputs ?? {};
-  const mapped = mappedItemKey(
-    config.item,
-    Object.hasOwn(inputs, config.item.field) ? inputs[config.item.field] : undefined
-  );
-  if (!mapped.ok)
-    throw new Error(
-      `Binding '${config.binding.bindingId}' names its item from the fire's --inputs or --input, but its ${mapped.reason}. Nothing was recorded or started.`
-    );
-  return mapped.key;
+  return caller;
 }
 
 async function triggerFire(
@@ -338,71 +226,17 @@ async function triggerFire(
   const eventInputs = await readEventInputs(options);
   assertItemOptions(options);
   const config = await loadFireConfig(bindingFile);
-  // A fire has no ended or asking run to take the checkout from; starting the stage anyway would
-  // cut it from the base branch, which is the one place this binding must never run.
-  if (config.on?.runEnded?.checkout !== undefined)
-    throw new Error(
-      `${bindingFile} takes its checkout from the run that ended (on.runEnded.checkout), so a fire has none to give it. To start '${config.binding.launch.workflowName}' on a run's checkout by hand, run archon workflow run --workflow ${config.binding.launch.workflowName} --project <project> --adopt <run-id> --item <key>, naming the run that holds the branch: after a read-only check, the run in the check's metadata.checkout_handoff.runId (archon workflow get <check-run-id> --json), not the check.`
-    );
-  if (config.on?.asksSettled?.checkout !== undefined)
-    throw new Error(
-      `${bindingFile} takes its checkout from the run that left the asks (on.asksSettled.checkout), so a fire has none to give it. To start '${config.binding.launch.workflowName}' on that checkout by hand, run archon workflow run --workflow ${config.binding.launch.workflowName} --project <project> --adopt <holder-run-id> --item <key>, naming the run that holds the checkout: metadata.asks_checkout.handoff.runId in archon workflow get <asking-run-id> --json, which after a read-only asking stage is the run it was given, not the asking run. When asks_checkout records a refusal, or none, no checkout is left: run the asking workflow again on the item. Pass an --input <name>=<value> for each input the file maps (${mappedNames(config.on.asksSettled.inputs)}): --adopt carries the checkout, not the answers. Read the answers from archon workflow runs --item <key> --json (its answers of kind 'ask': the asking run's for an input read from { answers: true }; for { item: answers }, all of them and its rulings whose withdrawn is null) and the asking run's inputs from archon workflow get <asking-run-id> --json.`
-    );
-  const sourceActor = await requestingSourceActor(host, env);
-  // A redelivery keeps the binding snapshot of its first acceptance, so today's users
-  // must not turn a recorded delivery into a failure; the store answers replay or
-  // conflict for it. This lookup is the only run-as gate before persistence. It holds
-  // because receipts are never deleted: retention would let a vanished receipt pass
-  // here as an unvalidated first acceptance.
-  const recorded =
-    options.deliveryId !== undefined &&
-    (await host.deps.store.hasStartReceiptForDelivery(config.sourceInstanceId, options.deliveryId));
-  if (!recorded) await assertKnownRunAsUser(host, config);
-  const startOverrides = await fireStartOverrides(options, recorded);
-  const itemKey = await fireItemKey({
+  const receipt = await fireBinding(host, {
+    file: bindingFile,
     config,
-    explicit: options.item,
-    noItem: options.noItem === true,
     eventInputs,
-    recorded,
-    inherited: () => inheritedItemKey(host, sourceActor, config.binding.launch.cwd),
+    item: options.item,
+    noItem: options.noItem,
+    priority: options.priority,
+    deliveryId: options.deliveryId,
+    startOverrides: recorded => fireStartOverrides(options, recorded),
+    caller: await firingNode(host, env),
   });
-  const priority = await firePriority(host, options, recorded, itemKey, config.binding.launch.cwd);
-  const binding = {
-    ...config.binding,
-    ...(eventInputs !== undefined ? { eventInputs } : {}),
-    ...(startOverrides === undefined ? {} : { startOverrides }),
-    bindingRevision: triggerRevision(config),
-  };
-  const receipt = await host.deps.store
-    .acceptStartReceipt({
-      receipt: {
-        id: randomUUID(),
-        sourceInstanceId: config.sourceInstanceId,
-        deliveryId: options.deliveryId ?? null,
-        contentDigest: createHash('sha256')
-          .update(JSON.stringify(options.deliveryId === undefined ? config : (eventInputs ?? {})))
-          .digest('hex'),
-        receivedAt: new Date().toISOString(),
-        occurredAt: null,
-        sourceActor,
-        ...(itemKey === undefined ? {} : { itemKey }),
-        ...(priority ? { priority: true as const } : {}),
-        // Stored with the receipt, so a refusal names this file whichever process drains it.
-        // A replay writes nothing and keeps the file of its first acceptance.
-        firedSource: firedSource({ file: bindingFile, ...config }),
-      },
-      outcome: 'matched',
-      bindings: [binding],
-    })
-    .catch((error: unknown) => {
-      if (error instanceof SourceReceiptDigestConflictError)
-        throw new Error(
-          `Delivery ID '${options.deliveryId}' was already used with different inputs`,
-          { cause: error }
-        );
-      throw error;
-    });
   await drainReceipt(host, receipt.receiptId, hostId => drainHost(host, hostId, dispatch));
   await awaitOthersPreparation(host, receipt, wait);
   await writeFiredReceipt(host, receipt.receiptId);
@@ -597,29 +431,17 @@ async function scheduleTrigger(
   });
 }
 
-/**
- * Registers the file and remembers its host at once, so a start a run causes on that host is
- * judged against the file even if it is removed before any drain reads the hosts.
- */
 async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   const [file, ...rest] = args;
   if (file === undefined || rest.length > 0) throw new Error('Usage: archon trigger add <file>');
-  const added = await addTriggerFile(resolve(file), getTriggersPath());
-  await rememberTriggerFileHosts(host.deps.store);
-  await writeJsonLine({ added });
+  await writeJsonLine({ added: await addTriggerFile(host.deps.store, resolve(file)) });
 }
 
-/**
- * Remembers the hosts the trigger files name before it unlinks one, so a start a run caused on
- * the removed file's host is still judged here, and refused, even when no command read the
- * hosts since the file was placed (by hand, or by an older Archon).
- */
 async function removeTrigger(host: WorkflowHost, args: string[]): Promise<void> {
   const [id, ...rest] = args;
   if (id === undefined || rest.length > 0)
     throw new Error('Usage: archon trigger remove <binding-id>');
-  await rememberTriggerFileHosts(host.deps.store);
-  await writeJsonLine({ removed: await removeTriggerFile(id, getTriggersPath()) });
+  await writeJsonLine({ removed: await removeTriggerFile(host.deps.store, id) });
 }
 
 export interface TriggerDependencies {

@@ -11,28 +11,21 @@ import {
   wakeInputSourceSchema,
 } from './binding-input-source';
 import { itemLinkKindSchema } from './item-link';
+import { itemMappingSchema } from './item-mapping';
 import { queuedItemRoleSchema } from './item-role';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
+import { orderEntrySchema, refineOrder } from './order-entry';
 import { startOverridesField } from './start-overrides';
 import { bindingSourceSchema, handoffRefusalSchema } from './run-metadata';
 import { sourceRefusalRouteSchema } from './refusal-route';
 import { attentionOptionSchema } from './wait-node';
-import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
+import { itemKeySchema } from './workflow-run';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
 import { eventDerivedIntentMask } from './event-derived-intent';
 import { checkoutHandoffSchema, checkoutPrSchema, type CheckoutHandoff } from './start-checkout';
 import { triggerProvenanceSchema } from './trigger-provenance';
-import {
-  DEFAULT_RESOURCE_CAPACITY,
-  declaredCapacitySchema,
-  notProviderResource,
-  resourceNameSchema,
-} from './resource-name';
-export {
-  DEFAULT_RESOURCE_CAPACITY,
-  PROVIDER_RESOURCE_PREFIX,
-  resourceNameSchema,
-} from './resource-name';
+import { declaredCapacitySchema, notProviderResource, resourceNameSchema } from './resource-name';
+export { PROVIDER_RESOURCE_PREFIX, resourceNameSchema } from './resource-name';
 
 export {
   preparedWorkflowLaunchSchema,
@@ -180,13 +173,6 @@ export function requestingRun(
     : null;
 }
 
-/**
- * How many admitted holders a resource slot allows at once, as a start declares it. It
- * defaults to 1, so a resource means "must not overlap" unless configured otherwise. The
- * install config's `concurrency.resources.<resource>` wins at admission.
- */
-export const resourceSlotCapacitySchema = declaredCapacitySchema.default(DEFAULT_RESOURCE_CAPACITY);
-
 export const resourceStartOverlapSchema = z.enum(['skip', 'queue']);
 export const startBindingPreparationStatusSchema = z.enum([
   'pending',
@@ -218,7 +204,8 @@ export const sourceReceiptOutcomeSchema = z.enum([
 export const resourceStartIntentSchema = z
   .object({
     resource: resourceNameSchema,
-    capacity: resourceSlotCapacitySchema,
+    /** What the start declares; omitted, its slot keeps the one it recorded (`recordedResourceCapacity`). */
+    capacity: declaredCapacitySchema.optional(),
     hostId: z.string().trim().min(1),
     overlap: resourceStartOverlapSchema,
     launch: preparedWorkflowLaunchSchema,
@@ -309,39 +296,7 @@ export const sourceReceiptInputSchema = z
   .strict();
 export type SourceReceiptInput = z.infer<typeof sourceReceiptInputSchema>;
 
-/**
- * How a binding names the item its start is on: the value of one field of the start's
- * event, after an optional fixed `prefix`. Data only, no expression; the engine gives the
- * key no meaning. For a source plugin's binding the field is one of the plugin's event
- * fields; for a fire-only trigger file it is a key of the fire's `--inputs`.
- */
-export const itemMappingSchema = z
-  .object({ field: z.string().min(1), prefix: z.string().min(1).optional() })
-  .strict();
-export type ItemMapping = z.infer<typeof itemMappingSchema>;
-
-/**
- * The item key `mapping` makes of the field's value: text as it is, a finite number in
- * decimal. Anything else, a missing or empty value included, is refused with a reason
- * that names the field, so a start never falls through to no item.
- */
-export function mappedItemKey(
-  mapping: ItemMapping,
-  value: unknown
-): { ok: true; key: string } | { ok: false; reason: string } {
-  const field = `field '${mapping.field}'`;
-  if (value === undefined || value === null) return { ok: false, reason: `${field} is missing` };
-  if (value === '') return { ok: false, reason: `${field} is empty` };
-  if (typeof value !== 'string' && !(typeof value === 'number' && Number.isFinite(value)))
-    return { ok: false, reason: `${field} is not text or a number` };
-  const key = `${mapping.prefix ?? ''}${String(value)}`;
-  if (!itemKeySchema.safeParse(key).success)
-    return {
-      ok: false,
-      reason: `${field} makes an item key longer than ${String(ITEM_KEY_MAX_LENGTH)} characters`,
-    };
-  return { ok: true, key };
-}
+export { itemMappingSchema, type ItemMapping, mappedItemKey } from './item-mapping';
 
 export {
   checkoutHandoffSchema,
@@ -407,7 +362,7 @@ export const resourceStartBindingIntentSchema = z
     hostId: z.string().min(1),
     runAsUserId: z.string().min(1),
     resource: z.string().min(1).refine(notProviderResource.check, notProviderResource.message),
-    /** Omitted, the start takes its workflow's declared capacity, else 1. */
+    /** Omitted, the start takes its workflow's declared capacity, else declares none. */
     capacity: declaredCapacitySchema.optional(),
     overlap: resourceStartOverlapSchema,
     launch: z
@@ -777,6 +732,7 @@ const triggerConfigShape = {
     startOverrides: true,
   }),
   item: itemMappingSchema.optional(),
+  order: orderEntrySchema.optional(),
   schedule: z
     .object({ intervalSeconds: z.number().int().positive(), runAtLoad: z.boolean() })
     .strict()
@@ -819,6 +775,9 @@ export function unknownTriggerKeys(value: unknown): string[] {
  * `item` names a fire-only binding's item from a field of the fire's `--inputs`. It sits
  * beside `binding`, not in it, because the launch intent is what the store persists. A
  * timer tick, a run's end and a settled set are about no event the file could map.
+ *
+ * `order` says an operator orders an item through the binding (`order-entry`). It needs `item`,
+ * so only a fire-only binding has one.
  */
 export const triggerConfigSchema = z
   .object(triggerConfigShape)
@@ -834,6 +793,7 @@ export const triggerConfigSchema = z
     message: 'An on binding maps no item: its start is on the item of the run its event names',
     path: ['item'],
   })
+  .superRefine(refineOrder)
   .refine(config => config.binding.grants === undefined || config.on?.asksSettled !== undefined, {
     message: 'Only an asks-settled binding grants: an answer is how an operator allows one more',
     path: ['binding', 'grants'],

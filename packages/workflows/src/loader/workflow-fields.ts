@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { DagNode, IncludeDirective } from '../schemas';
+import type { AuthoredNode } from '../schemas';
 import { effortLevelSchema, betasSchema } from '../schemas/dag-node';
 import { INPUT_NAME_PATTERN, inputEnvKey } from '../schemas/node-bindings';
 import type { EffortLevel } from '../schemas/effort';
@@ -392,7 +392,7 @@ const returnsObjectSchema = z.strictObject({
  */
 export function parseReturns(
   raw: unknown,
-  dagNodes: readonly (DagNode | IncludeDirective)[],
+  dagNodes: readonly AuthoredNode[],
   filename: string
 ): ParsedField<ParsedReturns> {
   if (raw === undefined) return { value: undefined };

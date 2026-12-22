@@ -2612,7 +2612,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectListResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2672,7 +2672,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectAddResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2736,7 +2736,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Rename a registered project */
+    /** Rename a registered project; with repository, also follow a repository its forge renamed or transferred, which rewrites the git remotes of its checkout */
     post: {
       parameters: {
         query?: never;
@@ -2759,7 +2759,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRenameResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2786,7 +2786,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name or holds the new path, or the new name or path would move its storage; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /** @description The project is kept: another project has the new name or holds the new repository or path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2862,7 +2862,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectMoveResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2889,7 +2889,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name or holds the new path, or the new name or path would move its storage; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /** @description The project is kept: another project has the new name or holds the new repository or path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2967,7 +2967,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectSetResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3061,7 +3061,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRemoveResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3088,7 +3088,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name or holds the new path, or the new name or path would move its storage; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /** @description The project is kept: another project has the new name or holds the new repository or path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3425,6 +3425,71 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/event/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List each project's event bindings with the workflow it starts, whether it is observed or delivered, when it was last read and what is wrong with it; its fire-only bindings with the command that starts each; and the watchers that run them */
+    get: {
+      parameters: {
+        query?: {
+          project?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['EventListResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or the input does not fit */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['EventListRefusalError'];
+          };
+        };
+        /** @description No project matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['EventListRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/run/cancel': {
     parameters: {
       query?: never;
@@ -3434,7 +3499,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Cancel a pending or running run, by run id or by item */
+    /** Cancel a run that has not ended, by run id or by item */
     post: {
       parameters: {
         query?: never;
@@ -3896,7 +3961,7 @@ export interface paths {
             'application/json': components['schemas']['RunRestartRefusalError'];
           };
         };
-        /** @description The run has not ended, its record cannot describe a restart, its start was refused, or the item names no one stopped run */
+        /** @description The run has not ended, its record cannot describe a restart, its start was refused or does not read, or the item names no one stopped run */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3999,7 +4064,7 @@ export interface paths {
             'application/json': components['schemas']['RunStartRefusalError'];
           };
         };
-        /** @description The run it continues cannot be continued, or its start was refused */
+        /** @description The run it continues cannot be continued, or its start was refused or does not read */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4716,6 +4781,109 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/item/order': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Order an issue or pull request by its URL: fires its project's registered order binding, as a fire of that file by hand would, unless the item is already in work */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemOrderInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderResult'];
+          };
+        };
+        /** @description The URL names nothing the binding takes orders for, or an input it does not accept */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may order an item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderRefusalError'];
+          };
+        };
+        /** @description The URL's repository, or its binding's checkout, is not a registered project */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderRefusalError'];
+          };
+        };
+        /** @description The project has no one usable order binding, the item is already in work, or its start was refused */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/item/title-set': {
     parameters: {
       query?: never;
@@ -5274,6 +5442,82 @@ export interface paths {
         };
         /** @description The caller could not be looked up */
         503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/item/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** List a project's items, run or not, by where they stand now, most recently active first; without state, every item not done or resting */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemListInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemListResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or a state is not one an item stands in */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemListRefusalError'];
+          };
+        };
+        /** @description No project matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemListRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
           headers: {
             [name: string]: unknown;
           };
@@ -6851,6 +7095,100 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/database/recreate-tables': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Recreate the engine tables the PostgreSQL database has lost, empty */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['DatabaseRecreateTablesInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['DatabaseRecreateTablesResult'];
+          };
+        };
+        /** @description The input does not fit: it takes nothing */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['DatabaseRecreateTablesRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may recreate tables */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['DatabaseRecreateTablesRefusalError'];
+          };
+        };
+        /** @description The install does not use PostgreSQL */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['DatabaseRecreateTablesRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/hold/set': {
     parameters: {
       query?: never;
@@ -7066,7 +7404,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install (with setId, only that set of the hold; without it, whoever set it), then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
+    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install, or the engine's hold on an ended run (run) whose host commands were not confirmed stopped, once they have stopped (with setId, only that set of the hold; without it, whoever set it), then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;
@@ -7167,7 +7505,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Every hold on the install, a project or an item, and every allow through one */
+    /** Every hold on the install, a project or an item, every allow through one, and every hold the engine set on an ended run whose host commands were not confirmed stopped */
     get: {
       parameters: {
         query?: never;
@@ -8600,7 +8938,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The sources this install observes and the last pass its wake watcher recorded */
+    /** The last pass the installed wake watcher recorded */
     get: {
       parameters: {
         query?: never;
@@ -11135,6 +11473,12 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
@@ -11143,7 +11487,7 @@ export interface components {
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
       /**
-       * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
+       * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
        */
       owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
@@ -11175,6 +11519,12 @@ export interface components {
       }[];
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
+      /** @description The stored record of a cancel, which an ended run may keep. Read `stop_request` to know whether the run is stopping. */
+      stop_requested?: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      };
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
       start_wait?: components['schemas']['StartWait'];
       total_cost_usd?: number;
@@ -11509,6 +11859,8 @@ export interface components {
         | 'checkout_off_branch';
       /** @enum {string} */
       signal?: 'SIGINT' | 'SIGTERM';
+      /** @enum {boolean} */
+      preflight_refusal?: true;
     };
     CancelledByNodeMetadata: {
       node_id: string;
@@ -11558,6 +11910,7 @@ export interface components {
       | components['schemas']['AttentionQueueStalledItem']
       | components['schemas']['AttentionQueueUnreadableItem']
       | components['schemas']['AttentionQueueOwnerLostItem']
+      | components['schemas']['AttentionQueueStoppingItem']
       | components['schemas']['AttentionQueueOverdueWaitItem']
       | components['schemas']['AttentionQueueStoppedItem']
       | components['schemas']['AttentionQueueRunFailedItem']
@@ -11569,6 +11922,7 @@ export interface components {
       | components['schemas']['AttentionQueueUsageLimitedStartItem']
       | components['schemas']['AttentionQueueNoWakerItem']
       | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
+      | components['schemas']['AttentionQueueEventSourcesItem']
       | components['schemas']['AttentionQueueContainerLeakedItem'];
     /** @description A question or approval a run holds, or an ask a completed run left, with its options and context. An answer closes it. */
     AttentionQueueAskItem: {
@@ -11887,6 +12241,59 @@ export interface components {
         requestId: string;
         hostId: string;
       };
+      stopRequested?: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      };
+    };
+    /** @description A run, running or paused, that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. Any question it had is withdrawn. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead. */
+    AttentionQueueStoppingItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'stopping';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+      };
+      stopRequested: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      };
     };
     /** @description An item whose waits a completed run left are still open past their deadline. The awaited event, another run of the waiting workflow on the item, or a withdrawal (`attentionWithdraw`) closes it. */
     AttentionQueueOverdueWaitItem: {
@@ -12202,6 +12609,7 @@ export interface components {
         workflow: string | null;
         itemKey: string | null;
         ownerId: string;
+        unread?: string;
       };
     };
     /** @description A queued start whose stored launch does not read, which holds up the starts queued behind it, shown in every scope. Withdrawing it (`triggerWithdraw`) closes it. Every drain of its host fails while it is queued: once one has, `drainFailed` carries that host's recorded failure and this item stands for the host's `drain_failed`; after withdrawing, the operator drains the host again (on the CLI: `archon trigger drain --host`). */
@@ -12453,6 +12861,38 @@ export interface components {
         fix: string;
       }[];
     };
+    /** @description Event source and binding files that do not load, or an old sources file the install still names. It closes once each file loads or is removed, or the old file is moved. */
+    AttentionQueueEventSourcesItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'event_sources';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      files: {
+        file: string;
+        reason: string;
+        fix: string;
+      }[];
+    };
     /** @description A managed container an ended run left because its removal failed. `runReleaseContainer` retries the removal; it closes once the container is removed. */
     AttentionQueueContainerLeakedItem: {
       /**
@@ -12576,6 +13016,7 @@ export interface components {
             | components['schemas']['AttentionQueueStalledItem']
             | components['schemas']['AttentionQueueUnreadableItem']
             | components['schemas']['AttentionQueueOwnerLostItem']
+            | components['schemas']['AttentionQueueStoppingItem']
             | components['schemas']['AttentionQueueOverdueWaitItem']
             | components['schemas']['AttentionQueueStoppedItem']
             | components['schemas']['AttentionQueueRunFailedItem']
@@ -12587,6 +13028,7 @@ export interface components {
             | components['schemas']['AttentionQueueUsageLimitedStartItem']
             | components['schemas']['AttentionQueueNoWakerItem']
             | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
+            | components['schemas']['AttentionQueueEventSourcesItem']
             | components['schemas']['AttentionQueueContainerLeakedItem'];
         }
       | {
@@ -13239,6 +13681,16 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'remote_held';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'follow_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'storage_would_move';
           message: string;
         }
@@ -13295,10 +13747,13 @@ export interface components {
         id: string;
         name: string;
       };
+      repository?: string;
+      remotes?: string[];
     };
     ProjectRenameInput: {
       project: string;
       name: string;
+      repository?: string;
     };
     ProjectMoveResult: {
       project: {
@@ -13703,6 +14158,12 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'not_grantable';
           message: string;
         }
@@ -13840,6 +14301,128 @@ export interface components {
        */
       yes: true;
     };
+    EventListResult: {
+      directory: string;
+      sources: {
+        sourceInstanceId: string;
+        file: string;
+        module: string;
+        everySeconds: number | null;
+        loaded: boolean;
+      }[];
+      projects: {
+        project: {
+          id: string;
+          name: string;
+        } | null;
+        events: {
+          sourceInstanceId: string;
+          bindingId: string;
+          file: string;
+          described: boolean;
+          event: string | null;
+          repo: {
+            host: string;
+            path: string;
+          } | null;
+          workflow: string | null;
+          cwd: string | null;
+          labels: {
+            label: string;
+            labellers: string[] | null;
+          }[];
+          settings: {
+            label?: string;
+            labellers?: string[];
+          };
+          pack: {
+            key: string;
+            repository: string;
+            binding: string;
+            version?: string;
+          } | null;
+          observed: boolean | null;
+          everySeconds: number | null;
+          delivered: boolean | null;
+          keptBy: string[];
+          reason: string | null;
+          lastRead: string | null;
+          lastFailure: {
+            at: string;
+            error: string;
+          } | null;
+          fault: {
+            file: string;
+            reason: string;
+            fix: string;
+          } | null;
+        }[];
+        fires: {
+          bindingId: string;
+          file: string;
+          workflow: string;
+          cwd: string;
+          pack: {
+            key: string;
+            repository: string;
+            binding: string;
+            version?: string;
+          } | null;
+          command: string;
+        }[];
+      }[];
+      watchers: {
+        name: string;
+        kind: string;
+        /** @enum {string} */
+        standing: 'running' | 'ended' | 'unconfirmed';
+        at: string;
+        record: string;
+        differences: string[];
+      }[];
+      faults: {
+        file: string;
+        reason: string;
+        fix: string;
+      }[];
+      oldSources: {
+        file: string;
+        reason: string;
+        fix: string;
+      }[];
+      olderWakers: {
+        pid: number;
+        at: string;
+      }[];
+      unknownKeys: {
+        file: string;
+        keys: string[];
+      }[];
+    };
+    EventListRefusalError: {
+      error: string;
+      refusal: components['schemas']['EventListRefusal'];
+    };
+    EventListRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
     RunCancelResult: {
       runs: (
         | {
@@ -13854,7 +14437,7 @@ export interface components {
             workflowName: string;
             cleanupWarnings: string[];
             /** @enum {string} */
-            stop: 'cooperative';
+            stop: 'stopping';
             cascadeFailures?: number;
           }
         | {
@@ -13974,7 +14557,7 @@ export interface components {
                 workflowName: string;
                 cleanupWarnings: string[];
                 /** @enum {string} */
-                stop: 'cooperative';
+                stop: 'stopping';
                 cascadeFailures?: number;
               }
             | {
@@ -14534,6 +15117,10 @@ export interface components {
                   /** @enum {string} */
                   scope: 'project';
                   projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 }
               | {
                   /** @enum {string} */
@@ -14544,6 +15131,15 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
                 };
             setBy: string;
             /** Format: date-time */
@@ -14703,6 +15299,10 @@ export interface components {
                           /** @enum {string} */
                           scope: 'project';
                           projectKey: string;
+                          project: {
+                            id: string;
+                            name: string;
+                          } | null;
                         }
                       | {
                           /** @enum {string} */
@@ -14713,6 +15313,15 @@ export interface components {
                             key: string;
                             title?: string | null;
                           };
+                          project: {
+                            id: string;
+                            name: string;
+                          } | null;
+                        }
+                      | {
+                          /** @enum {string} */
+                          scope: 'run';
+                          runId: string;
                         };
                     setBy: string;
                     /** Format: date-time */
@@ -15072,6 +15681,12 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'input_invalid';
           message: string;
         };
@@ -15313,6 +15928,12 @@ export interface components {
             problem?: string;
             inputs?: string[];
           };
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
         }
       | {
           /** @enum {string} */
@@ -15768,6 +16389,7 @@ export interface components {
         /** @enum {string} */
         reason:
           | 'not_ended'
+          | 'run_hold'
           | 'open_asks_or_waits'
           | 'live_sub_run'
           | 'live_continuation'
@@ -15837,6 +16459,7 @@ export interface components {
               /** @enum {string} */
               reason:
                 | 'not_ended'
+                | 'run_hold'
                 | 'open_asks_or_waits'
                 | 'live_sub_run'
                 | 'live_continuation'
@@ -16015,6 +16638,277 @@ export interface components {
       project: string;
       item?: string;
       config: string;
+    };
+    ItemOrderResult: {
+      receiptId: string;
+      project: {
+        id: string;
+        name: string;
+      };
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      bindingId: string;
+      workflowName: string;
+      /** @enum {string} */
+      status: 'admitted' | 'queued' | 'pending';
+      runId: string | null;
+      start: {
+        receiptId: string;
+        /** @enum {string} */
+        outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+        reason?: string;
+        bindings: {
+          bindingId: string;
+          hostId: string | null;
+          workflow: string | null;
+          /** @enum {string} */
+          status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+          error: string | null;
+          retryable: boolean;
+          refusal: {
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            problem?: string;
+            inputs?: string[];
+          } | null;
+          disposition:
+            | {
+                /** @enum {string} */
+                status: 'admitted';
+                /** Format: uuid */
+                requestId: string;
+                /** Format: uuid */
+                runId: string;
+              }
+            | {
+                /** @enum {string} */
+                status: 'queued';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | {
+                /** @enum {string} */
+                status: 'skipped';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | unknown;
+        }[];
+        unread?: string;
+      };
+    };
+    ItemOrderRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemOrderRefusal'];
+    };
+    ItemOrderRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'url_unresolved';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'wrong_subject';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'undeclared_input';
+          message: string;
+          accepts: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_repository';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_order_binding';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_order_bindings';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_open';
+          message: string;
+          item: {
+            projectKey: string;
+            key: string;
+          };
+          standing: {
+            runId: string | null;
+            /** @enum {string} */
+            state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
+            pack: string | null;
+          } | null;
+          receiptId?: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'binding_unusable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'refused';
+          message: string;
+          receiptId: string;
+          reason: string;
+          refusal?: {
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'wake';
+                };
+            problem?: string;
+            inputs?: string[];
+          };
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemOrderInput: {
+      url: string;
+      priority?: boolean;
+      inputs?: {
+        [key: string]: string;
+      };
     };
     ItemTitleSetResult: {
       item: {
@@ -16345,6 +17239,226 @@ export interface components {
       project: string;
       item: string;
       reason: string;
+    };
+    ItemListResult: {
+      states: ('running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting')[];
+      items: components['schemas']['ItemListEntry'][];
+      totals: {
+        running: number;
+        waiting: number;
+        queued: number;
+        failed: number;
+        stopped: number;
+        done: number;
+        resting: number;
+      };
+    };
+    ItemListEntry: {
+      item: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      standing: {
+        runId: string | null;
+        /** @enum {string} */
+        state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
+        pack: string | null;
+      };
+      run: {
+        id: string;
+        workflow: string;
+        pack: {
+          key: string;
+          workflow: string;
+        } | null;
+        /** @enum {string} */
+        status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+        outcome: string | null;
+        /** Format: date-time */
+        startedAt: string;
+        /** Format: date-time */
+        completedAt: string | null;
+        cancelledByNode: {
+          nodeId: string;
+          reason: string;
+        } | null;
+      } | null;
+      waitsOn: (
+        | {
+            /** @enum {string} */
+            on: 'attention';
+            /** @enum {string} */
+            kind:
+              | 'ask'
+              | 'usage_limit'
+              | 'stalled'
+              | 'unreadable'
+              | 'owner_lost'
+              | 'stopping'
+              | 'overdue_wait'
+              | 'stopped'
+              | 'run_failed'
+              | 'refused_start'
+              | 'preparation_lost'
+              | 'unreadable_start'
+              | 'undrained_start'
+              | 'drain_failed'
+              | 'usage_limited_start'
+              | 'no_waker'
+              | 'unread_trigger_files'
+              | 'event_sources'
+              | 'container_leaked';
+            ref: string;
+            text: string;
+          }
+        | {
+            event: string;
+            /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+            about:
+              | string
+              | {
+                  /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+                  branch: string;
+                };
+            subject: {
+              /**
+               * @description 'pr' for a pull request, 'issue' for an issue.
+               * @enum {string}
+               */
+              kind: 'pr' | 'issue';
+              /** @description The number of the pull request or issue on the forge. */
+              number: number;
+            } | null;
+            /** Format: date-time */
+            deadline: string;
+            overdue: boolean;
+            /** @enum {string} */
+            on: 'event';
+          }
+        | {
+            /** @enum {string} */
+            on: 'item';
+            item: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+          }
+        | {
+            /** @enum {string} */
+            on: 'start';
+            /** @enum {string} */
+            state: 'held' | 'preparing' | 'queued' | 'admitted';
+            id: string;
+            workflow: string | null;
+            ahead?: number;
+            /** @enum {string} */
+            waitsFor?: 'checkout' | 'resource' | 'item' | 'install_hold' | 'hold' | 'run_limit';
+          }
+        | {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
+                };
+            /** @enum {string} */
+            on: 'hold';
+          }
+        | {
+            /** @enum {string} */
+            on: 'time';
+            runId: string;
+            /** Format: date-time */
+            until: string;
+          }
+        | {
+            /** @enum {string} */
+            on: 'signal';
+            runId: string;
+            event: string;
+            ref: string;
+            /** Format: date-time */
+            until: string;
+          }
+        | {
+            /** @enum {string} */
+            on: 'sub_runs';
+            runId: string;
+            count: number;
+          }
+        | {
+            /** @enum {string} */
+            on: 'resume';
+            runId: string;
+          }
+      )[];
+      degraded: {
+        /** @enum {string} */
+        type: 'degraded';
+        /** @enum {string} */
+        reason: 'run_unreadable';
+        runId?: string;
+      }[];
+    };
+    ItemListRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemListRefusal'];
+    };
+    ItemListRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemListInput: {
+      project: string;
+      state?: ('running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting')[];
     };
     RulingRecordResult: {
       ruling: {
@@ -17514,6 +18628,31 @@ export interface components {
       quickCheck: 'ok';
     };
     BackupCompactInput: Record<string, never>;
+    DatabaseRecreateTablesResult: {
+      recreated: string[];
+      message: string;
+    };
+    DatabaseRecreateTablesRefusalError: {
+      error: string;
+      refusal: components['schemas']['DatabaseRecreateTablesRefusal'];
+    };
+    DatabaseRecreateTablesRefusal:
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'store_not_postgresql';
+          message: string;
+        };
+    DatabaseRecreateTablesInput: Record<string, never>;
     HoldSetResult: {
       hold: {
         id: string;
@@ -17526,6 +18665,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -17536,6 +18679,15 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
             };
         setBy: string;
         /** Format: date-time */
@@ -17612,6 +18764,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -17622,6 +18778,10 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
             };
         setBy: string;
         /** Format: date-time */
@@ -17638,6 +18798,10 @@ export interface components {
                 /** @enum {string} */
                 scope: 'project';
                 projectKey: string;
+                project: {
+                  id: string;
+                  name: string;
+                } | null;
               }
             | {
                 /** @enum {string} */
@@ -17648,6 +18812,15 @@ export interface components {
                   key: string;
                   title?: string | null;
                 };
+                project: {
+                  id: string;
+                  name: string;
+                } | null;
+              }
+            | {
+                /** @enum {string} */
+                scope: 'run';
+                runId: string;
               };
           setBy: string;
           /** Format: date-time */
@@ -17672,6 +18845,10 @@ export interface components {
                     /** @enum {string} */
                     scope: 'project';
                     projectKey: string;
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   }
                 | {
                     /** @enum {string} */
@@ -17682,6 +18859,15 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'run';
+                    runId: string;
                   };
               setBy: string;
               /** Format: date-time */
@@ -17711,6 +18897,10 @@ export interface components {
                     /** @enum {string} */
                     scope: 'project';
                     projectKey: string;
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   }
                 | {
                     /** @enum {string} */
@@ -17721,6 +18911,15 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'run';
+                    runId: string;
                   };
               setBy: string;
               /** Format: date-time */
@@ -17764,6 +18963,10 @@ export interface components {
                   /** @enum {string} */
                   scope: 'project';
                   projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 }
               | {
                   /** @enum {string} */
@@ -17774,6 +18977,15 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
                 };
             setBy: string;
             /** Format: date-time */
@@ -17788,6 +19000,10 @@ export interface components {
                   /** @enum {string} */
                   scope: 'project';
                   projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 }
               | {
                   /** @enum {string} */
@@ -17798,6 +19014,10 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 };
             setBy: string;
             /** Format: date-time */
@@ -17814,6 +19034,10 @@ export interface components {
                     /** @enum {string} */
                     scope: 'project';
                     projectKey: string;
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   }
                 | {
                     /** @enum {string} */
@@ -17824,6 +19048,15 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'run';
+                    runId: string;
                   };
               setBy: string;
               /** Format: date-time */
@@ -17847,6 +19080,10 @@ export interface components {
                         /** @enum {string} */
                         scope: 'project';
                         projectKey: string;
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       }
                     | {
                         /** @enum {string} */
@@ -17857,6 +19094,15 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'run';
+                        runId: string;
                       };
                   setBy: string;
                   /** Format: date-time */
@@ -17886,6 +19132,10 @@ export interface components {
                         /** @enum {string} */
                         scope: 'project';
                         projectKey: string;
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       }
                     | {
                         /** @enum {string} */
@@ -17896,6 +19146,15 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'run';
+                        runId: string;
                       };
                   setBy: string;
                   /** Format: date-time */
@@ -17927,6 +19186,10 @@ export interface components {
                   /** @enum {string} */
                   scope: 'project';
                   projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 }
               | {
                   /** @enum {string} */
@@ -17937,6 +19200,10 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 };
             setBy: string;
             /** Format: date-time */
@@ -17953,6 +19220,10 @@ export interface components {
                     /** @enum {string} */
                     scope: 'project';
                     projectKey: string;
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   }
                 | {
                     /** @enum {string} */
@@ -17963,6 +19234,15 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'run';
+                    runId: string;
                   };
               setBy: string;
               /** Format: date-time */
@@ -17986,6 +19266,10 @@ export interface components {
                         /** @enum {string} */
                         scope: 'project';
                         projectKey: string;
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       }
                     | {
                         /** @enum {string} */
@@ -17996,6 +19280,15 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'run';
+                        runId: string;
                       };
                   setBy: string;
                   /** Format: date-time */
@@ -18025,6 +19318,10 @@ export interface components {
                         /** @enum {string} */
                         scope: 'project';
                         projectKey: string;
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       }
                     | {
                         /** @enum {string} */
@@ -18035,6 +19332,15 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'run';
+                        runId: string;
                       };
                   setBy: string;
                   /** Format: date-time */
@@ -18066,6 +19372,8 @@ export interface components {
        * @enum {boolean}
        */
       install?: true;
+      /** @description The ended run whose hold to withdraw, once what its commands left running has stopped */
+      run?: string;
       /** @description Withdraw only the scope's hold, and only while its setId is this one */
       setId?: string;
     };
@@ -18081,6 +19389,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -18091,6 +19403,15 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
             };
         setBy: string;
         /** Format: date-time */
@@ -18104,6 +19425,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -18114,6 +19439,10 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
             };
         setBy: string;
         /** Format: date-time */
@@ -18130,6 +19459,10 @@ export interface components {
                 /** @enum {string} */
                 scope: 'project';
                 projectKey: string;
+                project: {
+                  id: string;
+                  name: string;
+                } | null;
               }
             | {
                 /** @enum {string} */
@@ -18140,6 +19473,15 @@ export interface components {
                   key: string;
                   title?: string | null;
                 };
+                project: {
+                  id: string;
+                  name: string;
+                } | null;
+              }
+            | {
+                /** @enum {string} */
+                scope: 'run';
+                runId: string;
               };
           setBy: string;
           /** Format: date-time */
@@ -18351,6 +19693,10 @@ export interface components {
         key: string;
         title?: string | null;
       };
+      project: {
+        id: string;
+        name: string;
+      } | null;
       standing: {
         runId: string | null;
         /** @enum {string} */
@@ -18702,6 +20048,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -18712,6 +20062,15 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
             };
         setBy: string;
         /** Format: date-time */
@@ -19354,6 +20713,10 @@ export interface components {
         key: string;
         title?: string | null;
       };
+      project: {
+        id: string;
+        name: string;
+      } | null;
       standing: {
         runId: string | null;
         /** @enum {string} */
@@ -19607,6 +20970,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -19617,6 +20984,15 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
             };
         setBy: string;
         /** Format: date-time */
@@ -20401,6 +21777,12 @@ export interface components {
       }[];
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
+      /** @description The stored record of a cancel, which an ended run may keep. Read `stop_request` to know whether the run is stopping. */
+      stop_requested?: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      };
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
       start_wait?: components['schemas']['StartWait'];
       total_cost_usd?: number;
@@ -20534,6 +21916,12 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
@@ -20542,7 +21930,7 @@ export interface components {
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
       /**
-       * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
+       * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
        */
       owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
@@ -20678,6 +22066,12 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+      } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
       } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
@@ -20879,7 +22273,7 @@ export interface components {
         parent_platform_id?: string;
         conversation_platform_id: string | null;
         /**
-         * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
+         * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
          * @enum {string|null}
          */
         owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
@@ -21634,6 +23028,12 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
@@ -22139,23 +23539,6 @@ export interface components {
       }[];
     };
     Observing: {
-      sources: {
-        source: string;
-        everySeconds: number;
-        labels: {
-          bindingId: string;
-          repo: {
-            host: string;
-            path: string;
-          };
-          label: string;
-          labellers?: string[];
-        }[];
-        unserved: {
-          bindingId: string;
-          reason: string;
-        }[];
-      }[];
       lastPass: {
         at: string;
         pid: number;

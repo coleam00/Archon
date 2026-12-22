@@ -34,6 +34,24 @@ export const itemLinkSchema = z.object({
 });
 export type ItemLink = z.infer<typeof itemLinkSchema>;
 
+/** A link as the read of one of its two items shows it: its direction, and the other item. */
+export const itemReadLinkSchema = z.object({
+  id: z.string(),
+  kind: itemLinkKindSchema,
+  direction: z.enum(['outgoing', 'incoming']),
+  other: workflowItemSchema,
+  ...itemActFields,
+  ended: z.object(itemActFields).nullable(),
+});
+export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
+
+export function itemReadLink(itemId: string, link: ItemLink): ItemReadLink {
+  const { from, to, ...rest } = link;
+  // A link joins two different items, so exactly one side is this item.
+  const outgoing = from.id === itemId;
+  return { ...rest, direction: outgoing ? 'outgoing' : 'incoming', other: outgoing ? to : from };
+}
+
 /** A link row the store could not read; the rest of the item still reads. */
 export const itemLinkDegradedSchema = z.object({
   type: z.literal('degraded'),

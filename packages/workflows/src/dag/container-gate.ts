@@ -642,7 +642,7 @@ async function recordTeardownWarning(
  * container still there, whichever process drained it. Only the three methods that commit
  * a run's terminal status are wrapped, and only for this run's id: a child run's writes
  * pass straight through. The executor's exit releases for a run another writer ended (a
- * cooperative cancel) once its status reads terminal. Both share one release per
+ * fan-out cancel) once its status reads terminal. Both share one release per
  * execution, so the container is destroyed once.
  *
  * A container run always executes a pre-created row (the start drain and resume both pass

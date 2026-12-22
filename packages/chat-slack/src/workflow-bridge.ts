@@ -271,8 +271,8 @@ export class SlackWorkflowBridge {
       const result = response.result;
       if (result.kind === 'stopped') {
         await this.postStoppedCancelNote(body, runId, result);
-      } else if (result.kind === 'cooperative') {
-        await this.postCooperativeCancelNote(body, runId, result);
+      } else if (result.kind === 'stopping') {
+        await this.postStoppingCancelNote(body, runId, result);
       } else if (result.kind === 'pending') {
         let note = `Cancelled run \`${runId}\` while it was pending, before its workflow started.`;
         for (const warning of result.cleanupWarnings ?? []) note += `\n:warning: ${warning}`;
@@ -302,18 +302,15 @@ export class SlackWorkflowBridge {
     await this.postActionNote(body, runId, note);
   }
 
-  private async postCooperativeCancelNote(
+  private async postStoppingCancelNote(
     body: BlockButtonAction,
     runId: string,
-    result: Extract<RunActionResult, { kind: 'cooperative' }>
+    result: Extract<RunActionResult, { kind: 'stopping' }>
   ): Promise<void> {
-    const cascade = cascadeFailureWarning(result.cascadeFailures ?? 0);
-    const note = result.cancelled
-      ? [...(result.cleanupWarnings ?? []), ...(cascade ? [cascade] : [])]
-          .map(warning => `:warning: ${warning}`)
-          .join('\n')
-      : `:information_source: Run \`${runId}\` already finished — nothing to cancel.`;
-    if (note) await this.postActionNote(body, runId, note);
+    let note = `Stopping run \`${runId}\`: it stops at its next status check, then reads cancelled.`;
+    const cascade = cascadeFailureWarning(result.cascadeFailures);
+    if (cascade) note += `\n:warning: ${cascade}`;
+    await this.postActionNote(body, runId, note);
   }
 
   private async postActionNote(
@@ -370,7 +367,7 @@ export function resolutionNote(result: RunActionResult): string | undefined {
     case 'resumed':
       return result.resumed ? 'workflow resumed' : notResumedNote(result, false);
     case 'pending':
-    case 'cooperative':
+    case 'stopping':
     case 'stopped':
       return undefined;
   }

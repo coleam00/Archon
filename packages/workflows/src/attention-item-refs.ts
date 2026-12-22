@@ -114,6 +114,9 @@ export const NO_WAKER_REF = 'no-waker';
 /** The ref of the install's one item of trigger files that do not read. */
 export const UNREAD_TRIGGER_FILES_REF = 'unread-trigger-files';
 
+/** The ref of the install's one item of event sources and bindings that do not load. */
+export const EVENT_SOURCES_REF = 'event-sources';
+
 /** True when `ref` has the form of an item no run holds, open or closed. */
 export function isItemWithoutRunRef(ref: string): boolean {
   return (
@@ -131,6 +134,7 @@ export function isItemWithoutRunRef(ref: string): boolean {
       ref.length > CONTAINER_LEAKED_REF_PREFIX.length) ||
     (ref.startsWith(DRAIN_FAILED_REF_PREFIX) && ref.length > DRAIN_FAILED_REF_PREFIX.length) ||
     ref === NO_WAKER_REF ||
-    ref === UNREAD_TRIGGER_FILES_REF
+    ref === UNREAD_TRIGGER_FILES_REF ||
+    ref === EVENT_SOURCES_REF
   );
 }

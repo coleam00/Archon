@@ -5,7 +5,8 @@ import {
   webhookSourceResultSchema,
   type WebhookSourceRequest,
 } from '@archon/workflows/webhook-source-plugin';
-import createSource from './source-plugin';
+import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
+import createSource, { splitConfig } from './source-plugin';
 
 const envName = 'ARCHON_STANDARD_WEBHOOKS_UNIT_SECRET';
 const original = process.env[envName];
@@ -31,7 +32,16 @@ const binding = {
   },
   inputMapping: { count: '/order/count' },
 };
-const config = () => ({ version: 1, signingSecretEnv: envName, bindings: [binding] });
+const config = () => ({ version: 1, signingSecretEnv: envName });
+const create = (
+  bindings: ConfiguredBinding['binding'][] = [binding],
+  sourceConfig: unknown = config()
+) =>
+  createSource({
+    sourceInstanceId: 'orders',
+    config: sourceConfig,
+    bindings: bindings.map(binding => ({ binding })),
+  });
 function signed(
   body = JSON.stringify({ order: { count: 42 } }),
   timestamp = '1791806400'
@@ -48,8 +58,8 @@ function signed(
     },
   };
 }
-async function receive(request: WebhookSourceRequest, sourceConfig: unknown = config()) {
-  const source = await createSource({ sourceInstanceId: 'orders', config: sourceConfig });
+async function receive(request: WebhookSourceRequest, bindings?: ConfiguredBinding['binding'][]) {
+  const source = await create(bindings);
   return webhookSourceResultSchema.parse(await source.receive(request));
 }
 test('maps only configured inputs over literals and retains operator authority', async () => {
@@ -88,13 +98,10 @@ test('maps only configured inputs over literals and retains operator authority',
   });
 });
 test('missing targets reject only their binding and whole-document pointers preserve JSON values', async () => {
-  const result = await receive(signed(), {
-    ...config(),
-    bindings: [
-      { ...binding, bindingId: 'missing', inputMapping: { count: '/absent' } },
-      { ...binding, inputMapping: { payload: '' } },
-    ],
-  });
+  const result = await receive(signed(), [
+    { ...binding, bindingId: 'missing', inputMapping: { count: '/absent' } },
+    { ...binding, inputMapping: { payload: '' } },
+  ]);
   expect(result).toMatchObject({
     status: 'received',
     acceptance: {
@@ -176,20 +183,48 @@ test.each([undefined, '', 'plain-secret', 'whsec_', 'whsec_%%%=', 'whsec_YQ', 'w
   async secretValue => {
     if (secretValue === undefined) delete process.env[envName];
     else process.env[envName] = secretValue;
-    expect(() => createSource({ sourceInstanceId: 'orders', config: config() })).toThrow(
-      'signing secret'
-    );
+    expect(() => create()).toThrow(`signingSecretEnv names ${envName}`);
   }
 );
-test('fails boot for invalid configuration', () => {
-  for (const invalid of [
-    { ...config(), unexpected: true },
-    { ...config(), bindings: [binding, binding] },
-    { ...config(), bindings: [{ ...binding, launch: { ...binding.launch, cwd: 'relative' } }] },
-  ])
-    expect(() => createSource({ sourceInstanceId: 'orders', config: invalid })).toThrow(
-      'configuration'
-    );
+test('an unknown config field fails the source, named', () => {
+  expect(() => create([], { ...config(), unexpected: true })).toThrow('unexpected');
+});
+test('a binding it cannot run is refused by field, and the others are described', async () => {
+  const relative = { ...binding, bindingId: 'relative', launch: { ...binding.launch, cwd: 'x' } };
+  const { bindings } = await create([binding, relative]);
+  expect(bindings).toMatchObject([
+    {
+      bindingId: 'order',
+      workflow: 'process-order',
+      cwd: binding.launch.cwd,
+      delivered: true,
+      reads: [],
+    },
+    { bindingId: 'relative', refused: [{ path: 'binding.launch.cwd' }] },
+  ]);
+  const chosen = await createSource({
+    sourceInstanceId: 'orders',
+    config: config(),
+    bindings: [{ binding, settings: { label: 'urgent' } }],
+  });
+  expect(chosen.bindings).toMatchObject([{ refused: [{ path: 'settings.label' }] }]);
+});
+test('a config that held its bindings splits into the config and the bindings', () => {
+  expect(splitConfig({ ...config(), bindings: [binding] })).toEqual({
+    config: config(),
+    bindings: [{ binding }],
+  });
+});
+test('reads its bindings without the signing secret when it only observes', () => {
+  delete process.env[envName];
+  expect(() =>
+    createSource({
+      sourceInstanceId: 'orders',
+      config: config(),
+      bindings: [],
+      observingOnly: true,
+    })
+  ).not.toThrow();
 });
 
 // Published vector: standard-webhooks/standard-webhooks, libraries/javascript/src/webhook.test.ts.
@@ -206,7 +241,7 @@ test('verifies the published Standard Webhooks signing vector', async () => {
           'webhook-signature': 'v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=',
         },
       },
-      { ...config(), bindings: [] }
+      []
     )
   ).toMatchObject({ status: 'received' });
 });
@@ -224,10 +259,9 @@ test.each([
   ['/toString', undefined],
   ['/constructor', undefined],
 ] as const)('maps pointer %s through own JSON properties', async (pointer, expected) => {
-  const result = await receive(signed(JSON.stringify(pointerDocument)), {
-    ...config(),
-    bindings: [{ ...binding, inputMapping: { payload: pointer } }],
-  });
+  const result = await receive(signed(JSON.stringify(pointerDocument)), [
+    { ...binding, inputMapping: { payload: pointer } },
+  ]);
   if (expected === undefined) {
     expect(result).toMatchObject({
       status: 'received',
@@ -247,11 +281,10 @@ test.each([
     });
   }
 });
-test.each(['abc', '/~', '/~2', '/a~x'])('fails boot for invalid pointer %s', pointer => {
-  expect(() =>
-    createSource({
-      sourceInstanceId: 'orders',
-      config: { ...config(), bindings: [{ ...binding, inputMapping: { payload: pointer } }] },
-    })
-  ).toThrow('configuration');
-});
+test.each(['abc', '/~', '/~2', '/a~x'])(
+  'refuses a binding with the invalid pointer %s',
+  async pointer => {
+    const { bindings } = await create([{ ...binding, inputMapping: { payload: pointer } }]);
+    expect(bindings).toMatchObject([{ refused: [{ path: 'binding.inputMapping.payload' }] }]);
+  }
+);

@@ -22,6 +22,7 @@ import {
   sourceReleasedEvent,
   operatorPauseRequestWrite,
   operatorPauseWrite,
+  runStopRequestWrite,
   PendingClaimRefusedError,
   RunLimitError,
   type FanOutCancelReason,
@@ -32,6 +33,7 @@ import {
   type CheckoutUse,
 } from '@archon/workflows/store';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/schemas/run-ai-configuration';
+import type { RunStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { PAUSE_CAUSE_METADATA_KEY } from '@archon/workflows/schemas/pause-cause';
 import { CHANGE_SIZE_METADATA_KEY } from '@archon/workflows/schemas/change-size';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
@@ -49,6 +51,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { firstFailedNodeState, observeTerminalArtifacts } from '@archon/workflows/terminal-record';
 import type { NodeFailureKind } from '@archon/workflows/schemas/node-execution';
+import { failureEventData, failureStopReason } from '@archon/workflows/workflow-run-failure';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
 import { nameTransaction } from './adapters/transaction-notes';
@@ -498,7 +501,8 @@ export async function completeWorkflowRun(
  *
  * `exitReason` is the run's categorical cause, recorded on the terminal event and — with
  * `signal`, when a signal arriving at the owning process is what stopped the run — on the
- * run row as `metadata.stop_reason` for the operator surfaces to read (#3479).
+ * run row as `metadata.stop_reason` for the operator surfaces to read (#3479). A
+ * `preflightRefusal` is recorded beside it on both.
  */
 export async function failWorkflowRun(
   id: string,
@@ -506,14 +510,13 @@ export async function failWorkflowRun(
   options: NonNullable<Parameters<IWorkflowStore['failWorkflowRun']>[2]> = {}
 ): ReturnType<IWorkflowStore['failWorkflowRun']> {
   const {
-    exitReason,
-    signal,
     pendingLaunchToken,
     expectedExecutionClaim,
     pendingOnly,
     changeSize,
     startReceipts = [],
   } = options;
+  const stopReason = failureStopReason(options);
   const claimed = claimedFailureStatuses(options).map(status => `'${status}'`);
   const dialect = getDialect();
   // Both keys belong to ONE failure: the stop reason is written wholesale below, and a
@@ -558,14 +561,7 @@ export async function failWorkflowRun(
             error,
             ...(locked && runFailedMetadata(locked)),
             ...(changeSize !== undefined ? { [CHANGE_SIZE_METADATA_KEY]: changeSize } : {}),
-            ...(exitReason !== undefined
-              ? {
-                  [RUN_STOP_REASON_METADATA_KEY]: {
-                    reason: exitReason,
-                    ...(signal !== undefined ? { signal } : {}),
-                  },
-                }
-              : {}),
+            ...(stopReason !== undefined ? { [RUN_STOP_REASON_METADATA_KEY]: stopReason } : {}),
           }),
           ...(pendingLaunchToken !== undefined ? [pendingLaunchToken] : []),
           ...(typeof expectedExecutionClaim === 'string' ? [expectedExecutionClaim] : []),
@@ -577,7 +573,7 @@ export async function failWorkflowRun(
           {
             workflow_run_id: id,
             event_type: 'workflow_failed',
-            data: { error, ...(exitReason !== undefined ? { exit_reason: exitReason } : {}) },
+            data: failureEventData(error, options),
           },
           artifacts
         );
@@ -763,6 +759,34 @@ export async function requestOperatorPause(
     const err = error as Error;
     getLog().error({ err, workflowRunId: id }, 'db.workflow_run_operator_pause_request_failed');
     throw new Error(`Failed to record an operator's pause request: ${err.message}`);
+  }
+}
+
+/** Record an operator's stop request, decided on the locked row (see `IWorkflowStore`). */
+export async function requestRunStop(
+  id: string,
+  requested: RunStopRequest
+): Promise<RunStopRequest | undefined> {
+  const dialect = getDialect();
+  try {
+    return await getDatabase().withTransaction(async query => {
+      const row = await lockedRunRow(query, id);
+      const write =
+        row && runStopRequestWrite({ status: row.status, metadata: row.metadata }, requested);
+      if (write?.metadata) {
+        await query(
+          `UPDATE remote_agent_workflow_runs
+           SET metadata = ${dialect.jsonMerge('metadata', 2)}
+           WHERE id = $1`,
+          [id, JSON.stringify(write.metadata)]
+        );
+      }
+      return write?.request;
+    });
+  } catch (error) {
+    const err = error as Error;
+    getLog().error({ err, workflowRunId: id }, 'db.workflow_run_stop_request_failed');
+    throw new Error(`Failed to record an operator's stop request: ${err.message}`);
   }
 }
 

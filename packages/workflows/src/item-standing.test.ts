@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { ItemDependency } from './item-depends-on';
-import { itemStanding } from './item-standing';
+import { itemInWork, itemStanding } from './item-standing';
 import type { QueuedItemRole } from './schemas/item-role';
 import type { WorkflowRun } from './schemas/workflow-run';
 
@@ -371,4 +371,64 @@ test('a stalled run that only observes a resting item does not make the item wai
       dependsOn: [],
     }).state
   ).toBe('resting');
+});
+
+describe('whether an item is in work', () => {
+  type Read = Parameters<typeof itemInWork>[0];
+  const read = (state: Read['standing']['state'], facts: Partial<Read> = {}): Read => ({
+    runs: [],
+    queued: [],
+    held: [],
+    preparing: [],
+    questions: [],
+    degraded: [],
+    workOrder: null,
+    ended: null,
+    standing: { state },
+    ...facts,
+  });
+  const runs = [{ observes: false }] as Read['runs'];
+  const ended = {} as Read['ended'];
+  const workOrder = (state: 'open' | 'done') => ({ workOrder: { state, members: [] } });
+
+  test.each([
+    // Nothing was started: only a title, a landing branch or a link was recorded.
+    ['an item with only facts on it', read('resting'), false],
+    [
+      'an item only an observing run looked at',
+      read('resting', { runs: [{ observes: true }] as Read['runs'] }),
+      false,
+    ],
+    ['a running item', read('running', { runs }), true],
+    ['an item waiting on an answer', read('waiting', { runs }), true],
+    [
+      'an item whose first start is queued',
+      read('queued', { queued: [{ movesItem: true }] as Read['queued'] }),
+      true,
+    ],
+    ['an item whose first start is held', read('queued', { held: [{}] as Read['held'] }), true],
+    ['a failed item', read('failed', { runs }), true],
+    ['a stopped item', read('stopped', { runs }), true],
+    [
+      'an item whose only start was refused',
+      read('stopped', { questions: [{}] as Read['questions'] }),
+      true,
+    ],
+    ['an item that rests with no end', read('resting', { runs }), true],
+    [
+      'an item whose only run does not read',
+      read('resting', { degraded: [{ type: 'degraded', reason: 'run_unreadable' }] }),
+      true,
+    ],
+    ['an item an operator ended', read('resting', { runs, ended }), false],
+    ['a merged item', read('done', { runs }), false],
+    [
+      'a work order with open parts, ended or not',
+      read('resting', { runs, ended, ...workOrder('open') }),
+      true,
+    ],
+    ['a work order whose parts are done', read('resting', { runs, ...workOrder('done') }), false],
+  ])('%s', (_case, item, expected) => {
+    expect(itemInWork(item)).toBe(expected);
+  });
 });

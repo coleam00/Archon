@@ -6,8 +6,10 @@ import { readdir } from 'fs/promises';
 import { join } from 'path';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
-import { GIT_CLONE_TIMEOUT_MS, GIT_FETCH_TIMEOUT_MS } from './git-timeouts';
+import { fetchWithRetry } from './fetch';
+import { GIT_CLONE_TIMEOUT_MS } from './git-timeouts';
 import { waitOutGitLocks } from './lock-wait';
+import { PREVIOUS_REMOTE } from './remote-urls';
 import { getCurrentBranchStrict, getDefaultBranch } from './branch';
 import { isMaskedRemote, maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import type {
@@ -25,37 +27,6 @@ let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('git');
   return cachedLog;
-}
-
-/**
- * Fetch is repeatable, but Git has no distinct ref-contention exit status.
- * Bound recovery for exited subprocess failures without guessing their cause
- * from stderr. Known failures and spawn/termination errors propagate immediately. Each
- * attempt runs under `timeout`, {@link GIT_FETCH_TIMEOUT_MS} when the caller names none.
- */
-export async function fetchWithRetry(
-  repoPath: RepoPath,
-  fetchArgs: string[],
-  options: { timeout?: number; env?: NodeJS.ProcessEnv } = {}
-): Promise<void> {
-  const { timeout = GIT_FETCH_TIMEOUT_MS, env } = options;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await execFileAsync('git', ['-C', repoPath, 'fetch', ...fetchArgs], { timeout, env });
-      return;
-    } catch (error) {
-      if (
-        !(error instanceof GitFailure) ||
-        error.kind !== 'unclassified' ||
-        typeof error.code !== 'number' ||
-        error.code <= 0
-      )
-        throw error;
-      if (attempt === 2) throw error;
-      getLog().warn({ err: error, repoPath, attempt: attempt + 1 }, 'git.fetch_retry');
-      await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
-    }
-  }
 }
 
 /**
@@ -160,10 +131,12 @@ export type RemoteChoice =
 export async function chooseRemote(repoPath: RepoPath): Promise<RemoteChoice> {
   const { stdout } = await execFileAsync('git', ['-C', repoPath, 'remote'], { timeout: 10000 });
   // Split on LF or CRLF (Windows git) and trim each entry defensively
-  const remotes = stdout
+  const listed = stdout
     .split(/\r?\n/)
     .map(r => r.trim())
     .filter(r => r.length > 0);
+  // Counting the remote a follow holds for a moment would make a sole other remote ambiguous.
+  const remotes = listed.length === 1 ? listed : listed.filter(r => r !== PREVIOUS_REMOTE);
   if (remotes.length === 0) return { kind: 'none' };
   if (remotes.includes('origin')) return { kind: 'remote', name: 'origin' };
   if (remotes.length === 1) return { kind: 'remote', name: remotes[0] };
@@ -495,20 +468,21 @@ function stderrOf(error: unknown): string {
 }
 
 /**
- * Git reports these causes only as stderr lines, not exit codes. Matching whole
- * fatal lines keeps a URL, path, or branch name from changing the result. An
- * HTTP 403 matches on curl's status text ending a fatal line, whatever prefix
- * precedes it. The cause only chooses the guidance a GitResult reports; it
- * never decides retry.
+ * Git reports these causes only as stderr lines, not exit codes. Anchoring each
+ * match to its line keeps a URL, path, or branch name from changing the result.
+ * An HTTP 403 matches on curl's status text ending a fatal line, whatever prefix
+ * precedes it. Git ends most SSH and file:// failures with "Could not read from
+ * remote repository." whatever the cause, so that line must not be matched. The
+ * cause only chooses the guidance a GitResult reports; it never decides retry.
  */
 function reportedCause(error: unknown): 'missing' | 'denied' | 'no_space' | undefined {
   const stderr = stderrOf(error);
-  if (/^fatal: repository '.*' not found\r?$/m.test(stderr)) return 'missing';
+  if (/^(?:fatal: repository '.*' not found|ERROR: Repository not found\.)\r?$/m.test(stderr))
+    return 'missing';
   if (
     /^fatal: (?:Authentication failed for|could not read (?:Username|Password) for) '/m.test(
       stderr
     ) ||
-    /^fatal: Could not read from remote repository\.\r?$/m.test(stderr) ||
     /^fatal: .*The requested URL returned error: 403\r?$/m.test(stderr)
   )
     return 'denied';
@@ -553,12 +527,7 @@ export async function cloneRepository(
       { url: shownUrl, targetPath, errorMessage: sanitizedMessage },
       'clone_repository_failed'
     );
-    // GitHub over SSH prints this before the generic "Could not read from remote
-    // repository" line. Dev reported it as not found on clone but as denied on
-    // fetch, so only clone reads it.
-    const cause = /^ERROR: Repository not found\.\r?$/m.test(stderrOf(error))
-      ? 'missing'
-      : reportedCause(error);
+    const cause = reportedCause(error);
     if (cause === 'missing') return { ok: false, error: { code: 'not_a_repo', path: shownUrl } };
     if (cause === 'denied')
       return { ok: false, error: { code: 'permission_denied', path: shownUrl } };

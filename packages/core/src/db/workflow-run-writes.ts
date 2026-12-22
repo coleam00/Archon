@@ -337,6 +337,10 @@ const NO_LIVE_DESCENDANTS = `remote_agent_workflow_runs.id NOT IN (
     SELECT p.id, p.parent_run_id FROM remote_agent_workflow_runs p JOIN up ON p.id = up.parent_run_id)
   SELECT id FROM up)`;
 
+/** A run a run hold names is kept: its row carries the slots and checkout the hold occupies. */
+const NO_RUN_HOLD = `NOT EXISTS (
+  SELECT 1 FROM remote_agent_run_holds rh WHERE rh.run_id = remote_agent_workflow_runs.id)`;
+
 /**
  * A run that a run which has not ended continues from is kept: the adopter reads the
  * source's artifacts as `$ADOPTED_RUN_DIR`, and deleting the source removes them.
@@ -405,6 +409,7 @@ function endedBefore(): string {
  */
 const RETENTION_GUARDS: Record<RunFilesKeptReason, string> = {
   not_ended: `status IN (${terminalList})`,
+  run_hold: NO_RUN_HOLD,
   open_asks_or_waits: NO_OPEN_ASKS,
   live_sub_run: NO_LIVE_DESCENDANTS,
   live_continuation: NO_LIVE_ADOPTERS,

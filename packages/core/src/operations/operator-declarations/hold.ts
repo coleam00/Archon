@@ -2,7 +2,7 @@
 import { declareOperations } from '../operation-names';
 
 /** Why `--chat-project-id` does not apply to a hold operation. */
-const HOLD_SCOPE = 'a hold: its scope is its --project and --item, or --install.';
+const HOLD_SCOPE = 'a hold: its scope is its --project and --item, --install, or --run.';
 
 /** The flags that name a hold's scope. */
 const HOLD_TARGET = {
@@ -82,6 +82,12 @@ export const holdDeclarations = declareOperations({
       input: {
         ...HOLD_TARGET,
         ...HOLD_INSTALL,
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description:
+            'The ended run the engine held because its commands were not confirmed stopped; withdraw once you have stopped them',
+        },
         setId: {
           kind: 'string',
           value: '<id>',
@@ -93,7 +99,7 @@ export const holdDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary: `Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install (with setId, only that set of the hold; without it, whoever set it), ${DRAINS}`,
+      summary: `Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install, or the engine's hold on an ended run (run) whose host commands were not confirmed stopped, once they have stopped (with setId, only that set of the hold; without it, whoever set it), ${DRAINS}`,
       failure: 'Failed to withdraw the hold',
     },
   },
@@ -108,7 +114,8 @@ export const holdDeclarations = declareOperations({
     },
     http: {
       method: 'get',
-      summary: 'Every hold on the install, a project or an item, and every allow through one',
+      summary:
+        'Every hold on the install, a project or an item, every allow through one, and every hold the engine set on an ended run whose host commands were not confirmed stopped',
       failure: 'Failed to read the holds',
     },
   },

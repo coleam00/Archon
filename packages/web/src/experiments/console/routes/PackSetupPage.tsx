@@ -10,7 +10,14 @@ import { useState, type ReactElement } from 'react';
 import { Link, useParams } from 'react-router';
 import * as skill from '../skills';
 import { relativeTime } from '../lib/format';
-import { getObserving, getPackGraph, type Observing, type PackGraph } from '../skills/items';
+import {
+  type EventList,
+  getObserving,
+  getPackGraph,
+  listEvents,
+  type Observing,
+  type PackGraph,
+} from '../skills/items';
 import {
   listCapacity,
   setCapacity,
@@ -157,58 +164,152 @@ function passLine(lastPass: NonNullable<Observing['lastPass']>, now: number): st
   return `${read}. It failed a pass ${relativeTime(lastPass.lastFailure.at, now)}: ${lastPass.lastFailure.errors.join('; ')}.`;
 }
 
+type EventBinding = EventList['projects'][number]['events'][number];
+
+/** How an event binding's events arrive, in words: by a watcher's reads, a delivery, or neither. */
+export function servedText(binding: EventBinding): string {
+  if (!binding.described) return binding.reason ?? 'not described';
+  const ways = [
+    ...(binding.observed ? [`observed every ${String(binding.everySeconds)} s`] : []),
+    ...(binding.delivered ? ['delivered by webhook'] : []),
+  ];
+  return `${ways.join(' and ') || 'nothing starts it'}${binding.reason === null ? '' : ` (${binding.reason})`}`;
+}
+
+/** The label that starts a binding, and who may add it. */
+export function labelText({ label, labellers }: EventBinding['labels'][number]): string {
+  const by =
+    labellers === null
+      ? 'anyone'
+      : labellers.join(', ') || 'nobody: its limits have no login in common';
+  return `label ${label}, added by ${by}`;
+}
+
+function EventRow({ binding }: { binding: EventBinding }): ReactElement {
+  const { bindingId, workflow, event, labels, lastRead, lastFailure, fault } = binding;
+  return (
+    <li data-event={bindingId}>
+      <span className="font-mono text-text-primary">{bindingId}</span>
+      {event === null ? '' : ` on ${event}`}
+      {workflow === null ? '' : ` starts ${workflow}`}: {servedText(binding)}
+      {binding.observed
+        ? `, ${lastRead === null ? 'not read yet' : `last read ${relativeTime(lastRead, Date.now())}`}`
+        : ''}
+      {labels.map(entry => (
+        <p key={entry.label} data-label={entry.label}>
+          {labelText(entry)}
+        </p>
+      ))}
+      {fault === null ? null : (
+        <p data-fault className="text-error">
+          {fault.reason}. Fix: {fault.fix}
+        </p>
+      )}
+      {lastFailure === null ? null : (
+        <p className="text-warning">
+          Last failure {relativeTime(lastFailure.at, Date.now())}: {lastFailure.error}
+        </p>
+      )}
+    </li>
+  );
+}
+
+function EventBindings({ events }: { events: EventBinding[] }): ReactElement {
+  return (
+    <ul className="mt-1 flex flex-col gap-1">
+      {events.map(binding => (
+        <EventRow key={binding.file} binding={binding} />
+      ))}
+    </ul>
+  );
+}
+
 /**
- * What reads event bindings on an install that receives no webhooks. It is the whole
- * install's: the engine cannot tell which project or pack a source's binding belongs to.
+ * One project's event list: its bindings, those that may be its because nothing says which
+ * project they serve, what else is wrong with the install's event files, and each fire-only
+ * command. "None is registered" shows only when nothing at all hides one.
  */
-function ObservingCheck(): ReactElement | null {
-  const { data } = useEntity<Observing>(K.observing, getObserving);
-  if (data === undefined) return null;
-  const failing = data.lastPassUnreadable !== null || (data.lastPass !== null && !data.lastPass.ok);
+export function EventRows({
+  projects,
+  faults,
+  oldSources,
+}: Pick<EventList, 'projects' | 'faults' | 'oldSources'>): ReactElement {
+  const events = projects.flatMap(({ project, events }) => (project === null ? [] : events));
+  const unplaced = projects.flatMap(({ project, events }) => (project === null ? events : []));
+  const fires = projects.flatMap(project => project.fires);
+  const shown = new Set([...events, ...unplaced].map(({ fault }) => fault?.reason));
+  const reports = [...faults, ...oldSources].filter(({ reason }) => !shown.has(reason));
+  return (
+    <>
+      <h3 className="font-semibold">Event bindings of this project</h3>
+      {events.length > 0 ? (
+        <EventBindings events={events} />
+      ) : unplaced.length + reports.length > 0 ? (
+        <p className="mt-1 text-text-tertiary">None that loads names this project.</p>
+      ) : (
+        <p className="mt-1 text-text-tertiary">
+          None is registered. Add one with{' '}
+          <span className="font-mono">archon event add &lt;file&gt;</span>.
+        </p>
+      )}
+      {unplaced.length === 0 ? null : (
+        <>
+          <h3 className="mt-3 font-semibold text-warning">
+            Project not known: these do not load or are not described
+          </h3>
+          <EventBindings events={unplaced} />
+        </>
+      )}
+      {reports.length === 0 ? null : (
+        <>
+          <h3 className="mt-3 font-semibold text-warning">Event files that need you</h3>
+          <ul className="mt-1 flex flex-col gap-1 text-error">
+            {reports.map(({ reason, fix }) => (
+              <li key={reason} data-event-report>
+                {reason}. Fix: {fix}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {fires.length === 0 ? null : (
+        <>
+          <h3 className="mt-3 font-semibold">Fire-only bindings</h3>
+          <ul className="mt-1 flex flex-col gap-1">
+            {fires.map(fire => (
+              <li key={fire.file} data-fire={fire.bindingId}>
+                {fire.workflow}: <span className="font-mono">{fire.command}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
+/** What this project's events start, and the last pass of the install's wake watcher. */
+function EventsCheck({ projectId }: { projectId: string }): ReactElement {
+  const { data: events, error } = useEntity<EventList>(K.events(projectId), () =>
+    listEvents(projectId)
+  );
+  const { data: observing } = useEntity<Observing>(K.observing, getObserving);
+  const failing =
+    observing !== undefined &&
+    (observing.lastPassUnreadable !== null ||
+      (observing.lastPass !== null && !observing.lastPass.ok));
   return (
     <div data-observing className="mt-4 text-console-12 text-text-secondary">
-      <h3 className="font-semibold">Event bindings read without webhooks, on this install</h3>
-      {data.sources.length === 0 ? (
-        <p className="mt-1 text-text-tertiary">
-          This server was started with no sources file that observes, so it reads none.
-          {data.lastPass?.sources === undefined
-            ? ''
-            : ` The wake watcher last loaded ${data.lastPass.sources}.`}
+      {error === undefined ? null : <p className="text-error">{error.message}</p>}
+      {events === undefined ? null : <EventRows {...events} />}
+      {observing === undefined ? null : (
+        <p data-watcher className={`mt-2 ${failing ? 'text-error' : ''}`}>
+          {watcherLine(observing)}
         </p>
-      ) : (
-        <ul className="mt-1 flex flex-col gap-1">
-          {data.sources.map(source => (
-            <li key={source.source} data-source={source.source}>
-              <span className="font-mono text-text-primary">{source.source}</span>: read every{' '}
-              {source.everySeconds} s while this server runs
-              <ul className="ml-4">
-                {source.labels.map(read => (
-                  <li key={`${read.bindingId}|${read.repo.path}|${read.label}`} data-read>
-                    <span className="font-mono">{read.bindingId}</span>: label{' '}
-                    <span className="font-mono">{read.label}</span> on {read.repo.host}/
-                    {read.repo.path}
-                  </li>
-                ))}
-                {source.unserved.map(binding => (
-                  <li key={binding.bindingId} data-unserved className="text-warning">
-                    <span className="font-mono">{binding.bindingId}</span> is not read:{' '}
-                    {binding.reason}
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ul>
       )}
-      <p data-watcher className={`mt-2 ${failing ? 'text-error' : ''}`}>
-        {watcherLine(data)}
-      </p>
       <p className="mt-1 text-console-11 text-text-tertiary">
-        Whether a job runs the watcher on this host:{' '}
-        <span className="font-mono">archon workflow wake schedule status</span>. A fire binding
-        starts with <span className="font-mono">archon trigger fire --config &lt;file&gt;</span>,
-        where the file is the one <span className="font-mono">archon pack bindings</span> wrote to
-        its <span className="font-mono">--out</span> directory.
+        Whether every watcher runs this set: <span className="font-mono">archon trigger check</span>
+        .
       </p>
     </div>
   );
@@ -418,7 +519,13 @@ export function CapacitySection({
   );
 }
 
-export function PackSetup({ graph }: { graph: PackGraph }): ReactElement {
+export function PackSetup({
+  graph,
+  projectId,
+}: {
+  graph: PackGraph;
+  projectId: string;
+}): ReactElement {
   const state = bindingState(graph);
   const heading = 'text-sm font-medium text-text-primary';
   return (
@@ -464,13 +571,14 @@ export function PackSetup({ graph }: { graph: PackGraph }): ReactElement {
           <ul className="mt-2 flex flex-col gap-1 text-console-12 text-text-secondary">
             {graph.entries.map(entry => (
               <li key={entry.binding} data-entry={entry.binding}>
-                <span className="font-mono text-text-primary">{entry.binding}</span>: a {entry.kind}{' '}
-                binding that starts <span className="font-mono">{entry.stage}</span>
+                <span className="font-mono text-text-primary">{entry.binding}</span>:{' '}
+                {entry.kind === 'event' ? 'an' : 'a'} {entry.kind} binding that starts{' '}
+                <span className="font-mono">{entry.stage}</span>
               </li>
             ))}
           </ul>
         )}
-        <ObservingCheck />
+        <EventsCheck projectId={projectId} />
       </section>
       {graph.stages.some(stage => stage.inFlow && stage.roles.length > 0) ? (
         <section data-setup="roles" className="mb-8">
@@ -530,7 +638,7 @@ export function PackSetupPage(): ReactElement {
           <p className="text-console-12 text-text-tertiary">Reading the pack…</p>
         ) : null}
         <ProviderCheck />
-        {graph === undefined ? null : <PackSetup graph={graph} />}
+        {graph === undefined ? null : <PackSetup graph={graph} projectId={projectId} />}
       </div>
     </section>
   );
