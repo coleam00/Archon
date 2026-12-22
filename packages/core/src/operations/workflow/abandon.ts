@@ -1,4 +1,5 @@
 import { hostname } from 'node:os';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { releaseRunScratch } from '@archon/workflows/run-scratch';
 import { readExecutionOwner, readOwnedWorktree } from '@archon/workflows/schemas/workflow-run';
 import type {
@@ -15,6 +16,7 @@ import type { RunActor } from '../run-authorization';
 import { getLog, releaseRunResources, type OperationContext } from './context';
 import { executorRefusal, isCancellableRun, probeRunExecutor } from './run-executor-probe';
 import {
+  abandonObstacle,
   cancelRunAndCleanup,
   collectRunTree,
   findParentBlockedOn,
@@ -23,6 +25,7 @@ import {
   reclaimCancelledRunContainer,
   stopLiveOwner,
   stopRunTree,
+  unreadSubruns,
   type AbandonAttemptResult,
   type AbandonOwnerOutcome,
   type AbandonWorkflowResult,
@@ -349,11 +352,12 @@ export async function releaseRunWorktree(
  *
  * Reset also refuses while a run it would cancel has a pending or running sub-run:
  * cancelling the parent would leave that sub-run running under it, and reset stops no
- * owner. Explicit `workflow abandon` of the parent cascades to its descendants and is the
- * way to stop the whole tree. Sub-runs carry their parent's origin (`createChildRun`), so
- * every row of a tree belongs to this conversation; a tree row can only turn pending or
- * running after this check by a probed row changing status or a new resumable row
- * appearing, and `assertSnapshotProbed` refuses both.
+ * owner. The refusal names what does: abandon of the parent, which cascades to its
+ * descendants, or, while a process under it has to stay, what ends that process. Sub-runs
+ * carry their parent's origin (`createChildRun`), so every row of a tree belongs to this
+ * conversation; a tree row can only turn pending or running after this check by a probed
+ * row changing status or a new resumable row appearing, and `assertSnapshotProbed` refuses
+ * both.
  *
  * The DB owns selection and cancellation in one transaction, and the bulk mutation
  * returns exactly the rows it cancelled, so counts and final parent diagnostics come
@@ -410,24 +414,31 @@ const RESET_REFUSED =
 
 /**
  * Refuse the whole reset, naming each sub-run, while a run it would cancel has a pending or
- * running descendant (a row reset leaves alone), or its descendants could not all be read.
+ * running descendant (a row reset leaves alone), or its descendants could not all be read. It
+ * advises abandoning the run only when abandon would take it now (`abandonObstacle`).
  */
 async function assertNoLiveDescendant(ctx: OperationContext, runs: WorkflowRun[]): Promise<void> {
   const refusals: string[] = [];
   const named = new Set<string>();
   for (const run of runs) {
     const tree = await collectRunTree(ctx, run);
-    for (const row of tree.runs) {
-      if (row.id === run.id || named.has(row.id) || !isCancellableRun(row)) continue;
-      named.add(row.id);
-      refusals.push(
-        `Run ${run.id} (${run.status}) has sub-run ${row.id} still ${row.status}; reset never stops a running run. Abandon run ${run.id} to stop its whole tree (archon workflow abandon --run ${run.id}), or wait for sub-run ${row.id} to end, then retry /reset.`
-      );
+    if (tree.unread[0] !== undefined) {
+      refusals.push(unreadSubruns(run, tree.unread[0]).message);
+      continue;
     }
-    if (tree.unread.length > 0)
-      refusals.push(
-        `The sub-runs of run ${run.id} could not all be read; retry /reset, or abandon run ${run.id} to stop its whole tree.`
-      );
+    const live = tree.runs.filter(
+      row => row.id !== run.id && !named.has(row.id) && isCancellableRun(row)
+    );
+    if (live.length === 0) continue;
+    for (const { id } of live) named.add(id);
+    const obstacle = await abandonObstacle(ctx, run);
+    refusals.push(
+      `Run ${run.id} (${run.status}) has ${live.map(row => `sub-run ${row.id} still ${row.status}`).join(', ')}; ` +
+        'reset never stops a running run. ' +
+        (obstacle === undefined
+          ? `Abandon run ${run.id} with runAbandon (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}\`) to stop its whole tree, or wait for its sub-runs to end, then retry /reset.`
+          : `${obstacle} Then retry /reset.`)
+    );
   }
   if (refusals.length > 0)
     throw new AbandonRefusedError('not_stopped', `${RESET_REFUSED} ${refusals.join(' ')}`);
