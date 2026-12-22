@@ -484,12 +484,13 @@ archon plugin list [--updates] [--json]
 | `update installs <tag or commit>` | `update` would go to this version, and still makes its own checks on the files. It is the latest release, or the default branch head for a workflow pack, so it can be older than a prerelease you installed by tag |
 | `update to <tag or commit> refused: <reason>` | `update` would refuse it, for example because it requires another Archon version. It can name the installed version, after Archon itself changed |
 | `pinned` | A workflow pack you installed at a tag. `update <id>` without a tag moves it to the default branch |
-| `updates with Archon` | A maintained provider, or a forge or chat plugin from the Archon repository. Its version follows Archon's, and [`archon update`](#update) moves it on a release binary |
+| `updates with Archon` | On a quick-installer or Homebrew install: a maintained provider, or a forge or chat plugin from the Archon repository. [`archon update`](#update) moves it |
+| `not used: this Archon runs it from source` | On a source checkout or in Docker: a maintained provider or the GitHub forge plugin. The installed copy is skipped, so `archon plugin remove <id>` is safe. Other Archon plugins, such as Slack, are looked up like any plugin there |
 | `update unknown: <reason>` | GitHub or the repository could not be read. The other rows keep their answer, and the command still exits 0. A repository that does not respond is given up on after 30 to 60 seconds |
 
 A workflow pack that follows the default branch shows an update after any commit to its repository, also one that does not touch the pack. Without `--updates`, `list` contacts nothing.
 
-`list --json` prints `plugins`, `broken` and `configured`. With `--updates` each plugin carries `update`, whose `state` is `current`, `available`, `blocked`, `pinned`, `follows-archon` or `unknown`.
+`list --json` prints `plugins`, `broken` and `configured`. With `--updates` each plugin carries `update`, whose `state` is `current`, `available`, `blocked`, `pinned`, `follows-archon`, `runs-from-source` or `unknown`.
 
 A provider plugin records its descriptor in the receipt and registers on the next CLI invocation or server restart. A workflow names its descriptor id in `provider:`. See [Provider plugins](/guides/publishing-plugins/#provider-plugins) for executable naming, capabilities, credentials, and the process environment.
 

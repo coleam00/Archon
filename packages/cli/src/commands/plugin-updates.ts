@@ -5,9 +5,11 @@
  * with the update it describes. Nothing is downloaded or written, so the checks an install
  * makes on the downloaded files, such as who owns an executable, still happen in `update`.
  */
+import { sourceForgePlugins } from '@archon/forge/host-plugins';
+import { resolveInstallKind } from '@archon/paths/install-kind';
 import type { PluginReceipt } from '@archon/plugin-manifest';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
-import { assertCompatible, type PluginEnvironment } from './plugin-common';
+import { assertCompatible, assertSameKind, type PluginEnvironment } from './plugin-common';
 import { parsePluginRef, resolveSource } from './plugin-source';
 import { pluginsToUpdate } from './update-plugins';
 
@@ -26,8 +28,10 @@ export type PluginUpdate =
   | ({ state: 'blocked'; reason: string } & UpdateTarget)
   /** A workflow pack installed at a tag the operator chose. */
   | { state: 'pinned' }
-  /** Its version follows Archon's own, so it moves with `archon update`. */
+  /** `archon update` moves it with Archon. Only release binaries do that. */
   | { state: 'follows-archon' }
+  /** A source checkout or Docker runs this plugin from its own source and skips the install. */
+  | { state: 'runs-from-source' }
   | { state: 'unknown'; reason: string };
 
 async function updateOf(receipt: PluginReceipt, env: PluginEnvironment): Promise<PluginUpdate> {
@@ -39,9 +43,8 @@ async function updateOf(receipt: PluginReceipt, env: PluginEnvironment): Promise
       ...(source.tag !== undefined ? { tag: source.tag } : {}),
       commit: source.commit,
     };
-    if (source.kind !== kind)
-      return { state: 'blocked', ...target, reason: `it is now a ${source.kind} plugin` };
     try {
+      assertSameKind(receipt.id, kind, source.kind);
       assertCompatible(receipt.id, source.manifest, env.archonVersion);
     } catch (error) {
       return { state: 'blocked', ...target, reason: (error as Error).message };
@@ -54,22 +57,41 @@ async function updateOf(receipt: PluginReceipt, env: PluginEnvironment): Promise
   }
 }
 
+/**
+ * The receipts this install does not leave to `archon plugin update`, with why. A release
+ * binary moves first-party plugins itself. Any other install moves none, and runs the
+ * maintained providers and the GitHub forge from source whatever is installed.
+ */
+function exemptions(scan: ReceiptScan, env: PluginEnvironment): Map<string, PluginUpdate> {
+  const installKind = env.installKind ?? resolveInstallKind();
+  const isBinary = installKind === 'quick-installer' || installKind === 'homebrew';
+  const { plugins, untouched } = pluginsToUpdate(scan);
+  const exempt = scan.receipts.filter(({ id }) => !untouched.includes(id));
+  if (isBinary) return new Map(exempt.map(({ id }) => [id, { state: 'follows-archon' }]));
+  const sourceForges = sourceForgePlugins(isBinary).map(({ name }) => `archon-forge-${name}`);
+  return new Map(
+    exempt
+      .filter(
+        ({ id, manifest }) =>
+          // What is left once the other first-party plugins are out: the maintained providers.
+          !plugins.includes(id) ||
+          (manifest.kind === 'forge' && sourceForges.includes(manifest.executable))
+      )
+      .map(({ id }) => [id, { state: 'runs-from-source' }])
+  );
+}
+
 /** The update of every readable receipt, by plugin id. */
 export async function pluginUpdates(
   scan: ReceiptScan,
   env: PluginEnvironment
 ): Promise<Map<string, PluginUpdate>> {
-  const independent = new Set(pluginsToUpdate(scan).untouched);
+  const exempt = exemptions(scan, env);
   return new Map(
     await Promise.all(
       scan.receipts.map(
         async receipt =>
-          [
-            receipt.id,
-            independent.has(receipt.id)
-              ? await updateOf(receipt, env)
-              : ({ state: 'follows-archon' } as const),
-          ] as const
+          [receipt.id, exempt.get(receipt.id) ?? (await updateOf(receipt, env))] as const
       )
     )
   );
@@ -84,6 +106,8 @@ export function updateLabel(update: PluginUpdate): string {
       return 'pinned';
     case 'follows-archon':
       return 'updates with Archon';
+    case 'runs-from-source':
+      return 'not used: this Archon runs it from source';
     case 'available':
       return `update installs ${targetLabel(update)}`;
     case 'blocked':

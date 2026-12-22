@@ -112,6 +112,11 @@ export async function listPlugins(
     ]).then(rows => rows.flat()),
     updates ? pluginUpdates(scan, env) : undefined,
   ]);
+  const brokenRows = broken.map(entry => ({
+    id: entry.id,
+    state: entry.unavailableReason ? 'unavailable' : 'unreadable',
+    message: brokenReceiptNote(entry),
+  }));
   if (json) {
     await writeJsonLine({
       plugins: receipts.map(receipt => ({
@@ -121,15 +126,10 @@ export async function listPlugins(
         tag: receipt.tag ?? null,
         commit: receipt.commit,
         archon: receipt.manifest.compatibility?.archon ?? null,
-        installedAt: receipt.installedAt,
         ...(isBinaryReceipt(receipt) ? { executable: receipt.manifest.executable } : {}),
         ...(updateOf ? { update: updateOf.get(receipt.id) } : {}),
       })),
-      broken: broken.map(entry => ({
-        id: entry.id,
-        state: entry.unavailableReason ? 'unavailable' : 'unreadable',
-        message: brokenReceiptNote(entry),
-      })),
+      broken: brokenRows,
       configured,
     });
     return;
@@ -148,10 +148,6 @@ export async function listPlugins(
       `${receipt.id}  ${receipt.manifest.kind}  ${receipt.tag ?? '-'}  ${receipt.commit.slice(0, 12)}  archon ${archon}${executable}${update ? `  ${updateLabel(update)}` : ''}`
     );
   }
-  for (const entry of broken) {
-    console.log(
-      `${entry.id}  ${entry.unavailableReason ? 'unavailable' : 'unreadable'}  ${brokenReceiptNote(entry)}`
-    );
-  }
+  for (const { id, state, message } of brokenRows) console.log(`${id}  ${state}  ${message}`);
   for (const row of configured) console.log(configuredLine(row));
 }
