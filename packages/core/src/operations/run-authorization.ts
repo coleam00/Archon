@@ -171,17 +171,8 @@ export async function resolveRunActorRole(
  */
 export async function adminMay(actor: RunActor, userOf: UserOf): Promise<boolean> {
   const known = requireStartActor(actor);
-  return authorizeRunAction(known, null, await userRoleOf(known, userOf));
-}
-
-/** A known actor's user role: a signed-in user's, else undefined. */
-async function userRoleOf(known: StartActor, userOf: UserOf): Promise<UserRole | undefined> {
-  if (known.kind !== 'user') return undefined;
-  try {
-    return (await userOf(known.userId))?.role;
-  } catch (error) {
-    throw new UserLookupFailedError(toError(error));
-  }
+  const role = await resolveRunActorRole(known, async userId => (await userOf(userId))?.role);
+  return authorizeRunAction(known, null, role);
 }
 
 /**
@@ -195,7 +186,9 @@ export type ActorRole = z.infer<typeof actorRoleSchema>;
 /** `actor`'s role. Not knowing who asks throws `UserLookupFailedError`, as {@link adminMay} does. */
 export async function actorRole(actor: RunActor, userOf: UserOf): Promise<ActorRole | undefined> {
   const known = requireStartActor(actor);
-  return known.kind === 'operator' ? 'operator' : await userRoleOf(known, userOf);
+  return known.kind === 'operator'
+    ? 'operator'
+    : await resolveRunActorRole(known, async userId => (await userOf(userId))?.role);
 }
 
 /** How a refused caller gets admin; every `not_permitted` refusal for want of it ends with this. */
