@@ -831,7 +831,6 @@
       "getCodebaseCommands",
       "listCodebaseClaims",
       "listCodebaseRegistrations",
-      "listCodebases",
       "moveCodebase",
       "removeUnregisteredCheckout",
       "renameCodebase",

@@ -52,7 +52,6 @@ import {
   deleteCodebase,
   CodebaseNotFoundError,
   InvalidCodebaseDefaultCwdError,
-  listCodebases,
   listCodebaseRegistrations,
 } from './codebases';
 
@@ -97,7 +96,6 @@ describe('codebases', () => {
       () => getCodebase('id'),
       () => findCodebaseByRepoUrl('url'),
       () => findCodebaseByDefaultCwd('projects/repo'),
-      () => listCodebases(),
     ];
     for (const [index, read] of readers.entries()) {
       test(`reader ${index} rejects legacy values without guessing`, async () => {

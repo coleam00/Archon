@@ -55,7 +55,6 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     () => codebases.getCodebase(project.id),
     () => codebases.findCodebaseByRepoUrl('https://example.test/repo'),
     () => codebases.findCodebaseByDefaultCwd('projects/repo'),
-    () => codebases.listCodebases(),
     () => environments.findStaleEnvironments(7),
     () => environments.findActiveByBranchName(project.id, 'path-contract'),
     () => environments.listAllActiveWithCodebase(),
@@ -102,5 +101,5 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
   ).rejects.toThrow(
     `The checkout ${absolutePath} is already registered as project "${project.name}".`
   );
-  expect((await codebases.listCodebases()).map(row => row.id)).toEqual([project.id]);
+  expect((await codebases.listCodebaseClaims()).map(row => row.id)).toEqual([project.id]);
 }

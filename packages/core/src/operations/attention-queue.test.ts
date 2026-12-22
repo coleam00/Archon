@@ -22,7 +22,7 @@ function codebase(id: string, name: string): Codebase {
 
 /** The project `spec` names among `rows`, or its refusal's message thrown. */
 async function resolve(rows: Codebase[], spec: string): Promise<RegisteredProjectRef> {
-  const resolved = await resolveTargetProject({ listCodebases: async () => rows }, spec);
+  const resolved = await resolveTargetProject({ listCodebaseClaims: async () => rows }, spec);
   if (!resolved.ok) throw new Error(resolved.refusal.message);
   return resolved.project;
 }

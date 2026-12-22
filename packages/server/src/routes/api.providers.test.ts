@@ -131,7 +131,7 @@ mock.module('@archon/core/db/conversations', () => ({
   getConversationById: mock(async () => null),
 }));
 mock.module('@archon/core/db/codebases', () => ({
-  listCodebases: mock(async () => []),
+  listCodebaseClaims: mock(async () => []),
   getCodebase: mock(async () => null),
   deleteCodebase: mock(async () => {}),
 }));

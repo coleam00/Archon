@@ -57,8 +57,13 @@ const { registerFolder, registerRepository, ProjectRegistrationError } = await i
   './sql-registration'
 );
 const codebases = await import('../db/codebases');
-const { createCodebase, createManagedCodebase, findCodebaseByRepoUrl, getCodebase, listCodebases } =
-  codebases;
+const {
+  createCodebase,
+  createManagedCodebase,
+  findCodebaseByRepoUrl,
+  getCodebase,
+  listCodebaseClaims,
+} = codebases;
 const { getProjectStoragePaths, resolveProjectStorageKey } = await import('@archon/paths');
 const { deleteProject } = await import('../operations/project-delete');
 const { getWorktreeBase, toRepoPath } = await import('@archon/git');
@@ -157,7 +162,7 @@ describe('project storage collisions', () => {
           ? cloneRepository(store, 'https://github.com/acme/api.git')
           : registerInStore(store, path)
       ).rejects.toThrow('projectMove');
-      expect((await store.listCodebases()).map(row => row.id)).toEqual([saved.codebaseId]);
+      expect((await store.listCodebaseClaims()).map(row => row.id)).toEqual([saved.codebaseId]);
     }
   );
 
@@ -174,7 +179,7 @@ describe('project storage collisions', () => {
       repository_url: savedUrl,
     });
     await expect(registerInStore(store, path)).rejects.toThrow('projectMove');
-    expect(await store.listCodebases()).toMatchObject([
+    expect(await store.listCodebaseClaims()).toMatchObject([
       { id: saved.id, default_cwd: path, repository_url: savedUrl },
     ]);
   });
@@ -208,7 +213,7 @@ describe('project storage collisions', () => {
       execFileSync('git', ['config', '--global', rewriteKey, savedUrl]);
       execFileSync('git', ['-C', path, 'remote', 'set-url', 'origin', foreignUrl]);
       await expect(reuse()).rejects.toThrow('projectMove');
-      expect(await store.listCodebases()).toMatchObject([
+      expect(await store.listCodebaseClaims()).toMatchObject([
         { id: saved.id, default_cwd: path, repository_url: savedUrl },
       ]);
       // The ownership check leaves the operator's remotes as they were.
@@ -240,7 +245,7 @@ describe('project storage collisions', () => {
         execFileSync('git', ['config', '--global', rewriteKey, requestedUrl]);
         const saved = await cloneRepository(store, requestedUrl);
         expect(saved.alreadyExisted).toBe(false);
-        const rows = await store.listCodebases();
+        const rows = await store.listCodebaseClaims();
         expect(rows).toHaveLength(1);
         const path = rows[0]!.default_cwd;
         expect(
@@ -260,7 +265,7 @@ describe('project storage collisions', () => {
           await mkdir(join(root, 'requested', 'repo.git'), { recursive: true });
           expect(await reuse()).toMatchObject({ ...saved, alreadyExisted: true });
         }
-        expect(await store.listCodebases()).toMatchObject([
+        expect(await store.listCodebaseClaims()).toMatchObject([
           { id: saved.codebaseId, default_cwd: path, repository_url: requestedUrl },
         ]);
         execFileSync('git', ['config', '--global', '--unset', rewriteKey]);
@@ -278,7 +283,7 @@ describe('project storage collisions', () => {
           'https://foreign.invalid/other/repo.git',
         ]);
         await expect(reuse()).rejects.toThrow('projectMove');
-        expect(await store.listCodebases()).toMatchObject([
+        expect(await store.listCodebaseClaims()).toMatchObject([
           { id: saved.codebaseId, default_cwd: path, repository_url: requestedUrl },
         ]);
       });
@@ -329,7 +334,7 @@ describe('project storage collisions', () => {
 
       expect(refusal).toBeInstanceOf(ProjectRegistrationError);
       expect(refusal instanceof Error && refusal.message).toContain(source);
-      expect(await listCodebases()).toHaveLength(0);
+      expect(await listCodebaseClaims()).toHaveLength(0);
     }
   );
 
@@ -358,7 +363,7 @@ describe('project storage collisions', () => {
           repository_url: '../../upstream.git',
         })
       ).rejects.toThrow(firstPath);
-      expect(await store.listCodebases()).toHaveLength(2);
+      expect(await store.listCodebaseClaims()).toHaveLength(2);
     }
   );
 
@@ -389,7 +394,7 @@ describe('project storage collisions', () => {
           repository_url: pathToFileURL(alias).href,
         })
       ).rejects.toThrow(firstPath);
-      expect(await store.listCodebases()).toHaveLength(1);
+      expect(await store.listCodebaseClaims()).toHaveLength(1);
     }
   );
 
@@ -429,7 +434,7 @@ describe('project storage collisions', () => {
           repository_url: alias,
         })
       ).rejects.toThrow(owner.default_cwd);
-      expect(await store.listCodebases()).toHaveLength(1);
+      expect(await store.listCodebaseClaims()).toHaveLength(1);
     }
   );
 
@@ -447,7 +452,7 @@ describe('project storage collisions', () => {
       const result = await registerInStore(store, checkout);
       expect(result.defaultCwd).toBe(checkout);
       expect((await store.findCodebaseByRepoUrl(bundle))?.id).toBe(result.codebaseId);
-      expect(await store.listCodebases()).toHaveLength(1);
+      expect(await store.listCodebaseClaims()).toHaveLength(1);
     }
   );
 
@@ -476,7 +481,7 @@ describe('project storage collisions', () => {
       expect(
         (await store.findCodebaseByRepoUrl(pathToFileURL(join(remote, '.git')).href))?.id
       ).toBe(first.codebaseId);
-      expect(await store.listCodebases()).toHaveLength(1);
+      expect(await store.listCodebaseClaims()).toHaveLength(1);
     }
   );
 
@@ -513,7 +518,7 @@ describe('project storage collisions', () => {
       const candidate = await gitCheckout(join(root, 'candidate'), 'https://github.com/acme/new');
       const result = await registerInStore(store, candidate);
       expect(result.alreadyExisted).toBe(false);
-      expect(await store.listCodebases()).toHaveLength(3);
+      expect(await store.listCodebaseClaims()).toHaveLength(3);
     }
   );
 
@@ -544,7 +549,7 @@ describe('project storage collisions', () => {
         expect(result.codebaseId).toBe(project.id);
         expect(result.defaultCwd).toBe(path);
         await access(join(path, '.git'));
-        expect(await store.listCodebases()).toHaveLength(1);
+        expect(await store.listCodebaseClaims()).toHaveLength(1);
         // A second request reuses the restored checkout instead of cloning again.
         await cloneRepository(store, url);
         expect(clone).toHaveBeenCalledTimes(1);
@@ -583,7 +588,7 @@ describe('project storage collisions', () => {
         repository_url: '../../upstream.git',
       })
     ).rejects.toThrow(project.default_cwd);
-    expect(await listCodebases()).toHaveLength(1);
+    expect(await listCodebaseClaims()).toHaveLength(1);
   });
 
   test('forge registrations allocate distinct names, source paths and storage atomically', async () => {
@@ -661,7 +666,7 @@ describe('project storage collisions', () => {
           repository_url: `https://${host}/acme/api`,
         })
       ).rejects.toThrow(path);
-      expect(await listCodebases()).toHaveLength(1);
+      expect(await listCodebaseClaims()).toHaveLength(1);
     }
   );
 
@@ -700,7 +705,7 @@ describe('project storage collisions', () => {
           repository_url: 'https://github.com/acme/api.git',
         })
       ).rejects.toThrow(first.default_cwd);
-      expect(await store.listCodebases()).toHaveLength(2);
+      expect(await store.listCodebaseClaims()).toHaveLength(2);
     }
   );
 
@@ -824,7 +829,7 @@ describe('project storage collisions', () => {
     await mkdir(join(path, '.archon'));
     await writeFile(join(path, '.archon/config.yaml'), 'worktree: [');
     await expect(registerRepository(path)).rejects.toThrow(path);
-    expect(await listCodebases()).toHaveLength(0);
+    expect(await listCodebaseClaims()).toHaveLength(0);
   });
 
   test.each(['unowned', 'owned'] as const)(
@@ -849,7 +854,7 @@ describe('project storage collisions', () => {
       ]);
       if (owner) {
         await expect(registerRepository(path)).rejects.toThrow(owner.defaultCwd);
-        expect(await listCodebases()).toHaveLength(1);
+        expect(await listCodebaseClaims()).toHaveLength(1);
       } else {
         expect(await registerRepository(path)).toMatchObject({
           name: 'incoming',
@@ -875,7 +880,7 @@ describe('project storage collisions', () => {
           repository_url: 'https://gitlab.example/acme/api',
         })
       ).rejects.toThrow(path);
-      expect(await store.listCodebases()).toHaveLength(1);
+      expect(await store.listCodebaseClaims()).toHaveLength(1);
     }
   );
 
@@ -898,7 +903,7 @@ describe('project storage collisions', () => {
       await expect(
         store.createCodebase({ name: 'Another API', default_cwd: second })
       ).rejects.toThrow(`already registered at ${first.default_cwd}`);
-      expect((await store.listCodebases()).map(row => row.id)).toEqual([first.id]);
+      expect((await store.listCodebaseClaims()).map(row => row.id)).toEqual([first.id]);
       expect((await store.findCodebaseByRepoUrl('https://gitlab.example/acme/api'))?.id).toBe(
         first.id
       );
@@ -969,7 +974,7 @@ describe('project storage collisions', () => {
         expect(reopened).toMatchObject({ codebaseId: known.id, alreadyExisted: true });
         const fresh = await cloneRepository(store, 'https://github.com/acme/new');
         expect(fresh.alreadyExisted).toBe(false);
-        expect(await store.listCodebases()).toHaveLength(4);
+        expect(await store.listCodebaseClaims()).toHaveLength(4);
       } finally {
         clone.mockRestore();
       }
@@ -1014,8 +1019,8 @@ describe('project storage collisions', () => {
         );
         await expect(access(target)).rejects.toThrow();
         expect(await fsPromises.readdir(dirname(target))).toEqual([]);
-        const [owner] = await listCodebases();
-        expect(await listCodebases()).toMatchObject([{ default_cwd: ownerPath }]);
+        const [owner] = await listCodebaseClaims();
+        expect(await listCodebaseClaims()).toMatchObject([{ default_cwd: ownerPath }]);
 
         if (claim === 'remote') await codebases.deleteCodebase(owner.id);
         const retried = await cloneRepository(codebases, url);
@@ -1078,7 +1083,7 @@ describe('project storage collisions', () => {
           expect.stringContaining('.cloning-')
         );
         expect(await readFile(join(target, 'operator-work.txt'), 'utf8')).toBe('keep my work');
-        expect(await listCodebases()).toMatchObject([{ id: ownerId, default_cwd: target }]);
+        expect(await listCodebaseClaims()).toMatchObject([{ id: ownerId, default_cwd: target }]);
       } finally {
         clone.mockRestore();
         safeDirectory.mockRestore();
@@ -1116,7 +1121,7 @@ describe('project storage collisions', () => {
         expect(
           execFileSync('git', ['-C', ownerPath, 'status', '--porcelain'], { encoding: 'utf8' })
         ).toContain('operator-work.txt');
-        expect(await store.listCodebases()).toMatchObject([{ default_cwd: ownerPath }]);
+        expect(await store.listCodebaseClaims()).toMatchObject([{ default_cwd: ownerPath }]);
       } finally {
         clone.mockRestore();
       }
@@ -1162,7 +1167,7 @@ describe('project storage collisions', () => {
         expect(
           execFileSync('git', ['-C', worktree, 'status', '--porcelain'], { encoding: 'utf8' })
         ).toContain('operator-work.txt');
-        expect(await store.listCodebases()).toMatchObject([{ default_cwd: worktree }]);
+        expect(await store.listCodebaseClaims()).toMatchObject([{ default_cwd: worktree }]);
       } finally {
         clone.mockRestore();
       }
@@ -1238,7 +1243,7 @@ describe('project storage collisions', () => {
       registerFolder(join(root, 'a'), 'My App'),
       registerFolder(join(root, 'b'), 'my-app'),
     ]);
-    const projects = await listCodebases();
+    const projects = await listCodebaseClaims();
     const roots = await Promise.all(projects.map(project => storageRoot(project.id)));
     expect(new Set(roots.map(root => root.toLowerCase())).size).toBe(projects.length);
     expect(results.some(result => result.status === 'fulfilled')).toBe(true);
@@ -1259,7 +1264,7 @@ describe('project storage collisions', () => {
     }
     await createCodebase({ name: 'Legacy API', default_cwd: first });
     await expect(registerRepository(second)).rejects.toThrow(`already registered at ${first}`);
-    expect(await listCodebases()).toHaveLength(1);
+    expect(await listCodebaseClaims()).toHaveLength(1);
   });
 
   test('removing a row whose checkout is gone, as its refusal offers, lets registration proceed', async () => {
@@ -1276,7 +1281,7 @@ describe('project storage collisions', () => {
     await deleteProject(gone);
     const registered = await registerRepository(repo);
     expect(registered).toMatchObject({ alreadyExisted: false, defaultCwd: repo });
-    expect((await listCodebases()).map(row => row.default_cwd)).toEqual([repo]);
+    expect((await listCodebaseClaims()).map(row => row.default_cwd)).toEqual([repo]);
   });
 
   test('legacy URL rewriting is resolved by Git before comparing remotes', async () => {
@@ -1286,7 +1291,7 @@ describe('project storage collisions', () => {
     const second = await gitCheckout(join(root, 'second'), 'https://github.com/acme/api.git');
     await createCodebase({ name: 'Legacy API', default_cwd: first });
     await expect(registerRepository(second)).rejects.toThrow(`already registered at ${first}`);
-    expect(await listCodebases()).toHaveLength(1);
+    expect(await listCodebaseClaims()).toHaveLength(1);
   });
 
   test('a project name that differs only by case from another kind gets a suffix', async () => {
@@ -1340,7 +1345,9 @@ describe('project storage collisions', () => {
       const second = await gitCheckout(join(root, 'dev', 'app'), 'git@github.com:acme/app.git');
       const registered = await registerRepository(first);
       await expect(registerRepository(second)).rejects.toThrow(`already registered at ${first}`);
-      expect((await listCodebases()).map(codebase => codebase.id)).toEqual([registered.codebaseId]);
+      expect((await listCodebaseClaims()).map(codebase => codebase.id)).toEqual([
+        registered.codebaseId,
+      ]);
     }
   );
 
@@ -1355,7 +1362,7 @@ describe('project storage collisions', () => {
     await expect(registerRepository(second)).rejects.toThrow(
       `Project "${registered.name}" is already registered at ${gitlab}`
     );
-    expect(await listCodebases()).toHaveLength(2);
+    expect(await listCodebaseClaims()).toHaveLength(2);
   });
 
   test('a no-remote repo can take a free suffix when a managed row owns its basename', async () => {
@@ -1476,7 +1483,7 @@ describe('concurrent registrations of one checkout', () => {
   type Store = IWorkflowHostStore['codebases'];
 
   async function rowsAt(store: Store, path: string): Promise<number> {
-    return (await store.listCodebases()).filter(row => row.default_cwd === path).length;
+    return (await store.listCodebaseClaims()).filter(row => row.default_cwd === path).length;
   }
 
   test.each(['sql', 'file'] as const)(
@@ -1567,7 +1574,7 @@ describe('concurrent registrations of one folder', () => {
   type Registered = Awaited<ReturnType<typeof registerFolderInStore>>;
 
   async function rowsAt(store: Store, path: string): Promise<number> {
-    return (await store.listCodebases()).filter(row => row.default_cwd === path).length;
+    return (await store.listCodebaseClaims()).filter(row => row.default_cwd === path).length;
   }
 
   async function folder(root: string): Promise<string> {
@@ -1730,7 +1737,7 @@ describe('concurrent first clones of one remote', () => {
       expect(new Set(results.map(result => result.codebaseId)).size).toBe(1);
       expect(results.filter(result => !result.alreadyExisted)).toHaveLength(1);
       const source = getProjectSourcePath('acme', 'api');
-      expect(await store.listCodebases()).toMatchObject([
+      expect(await store.listCodebaseClaims()).toMatchObject([
         { repository_url: url, default_cwd: source },
       ]);
       execFileSync('git', ['-C', source, 'fsck'], { stdio: 'pipe' });
@@ -1764,7 +1771,7 @@ describe('concurrent first clones of one remote', () => {
     await expect(cloneRepository(loser, url, { baseBranch: branch })).rejects.toThrow(
       'baseBranch applies only to initial registration'
     );
-    expect(await listCodebases()).toHaveLength(1);
+    expect(await listCodebaseClaims()).toHaveLength(1);
   });
 
   test.each(['checkout', 'link'] as const)(
@@ -1788,7 +1795,7 @@ describe('concurrent first clones of one remote', () => {
       );
 
       expect(await readFile(join(source, 'operator-work.txt'), 'utf8')).toBe('keep my work');
-      expect(await listCodebases()).toHaveLength(0);
+      expect(await listCodebaseClaims()).toHaveLength(0);
       expect(await fsPromises.readdir(dirname(source))).not.toContainEqual(
         expect.stringContaining('.cloning-')
       );

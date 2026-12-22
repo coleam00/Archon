@@ -17,7 +17,7 @@ mock.module('./connection', () => ({
   getDialect: () => sqliteDialect,
   getDatabaseType: () => 'sqlite',
 }));
-const { createCodebase, createManagedCodebase, listCodebases, removeUnregisteredCheckout } =
+const { createCodebase, createManagedCodebase, listCodebaseClaims, removeUnregisteredCheckout } =
   await import('./codebases');
 
 afterAll(async () => {
@@ -56,7 +56,7 @@ test('independent forge claims allocate separate managed roots', async () => {
   ]);
   expect(new Set(projects.map(project => project.name)).size).toBe(2);
   expect(new Set(projects.map(project => project.default_cwd)).size).toBe(2);
-  expect(await listCodebases()).toHaveLength(2);
+  expect(await listCodebaseClaims()).toHaveLength(2);
 });
 
 test('concurrent registrations with distinct names cannot claim the same remote', async () => {

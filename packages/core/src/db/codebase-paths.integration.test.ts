@@ -75,7 +75,7 @@ test('projectMove repairs a legacy repository row from a subdirectory to its roo
   await verifyCodebasePathContract(db);
   const codebases = await import('./codebases');
   const { resolveProjectPaths } = await import('@archon/workflows/run-paths');
-  const project = (await codebases.listCodebases()).find(row => row.name === 'Client "Ops"');
+  const project = (await codebases.listCodebaseClaims()).find(row => row.name === 'Client "Ops"');
   if (!project) throw new Error('Missing contract project');
   // A repository root named like the legacy path, so the repair keeps its storage.
   const repoPath = await canonicalPath(join(root, 'subdir-repair', 'db'));
@@ -118,7 +118,7 @@ test('projectMove repairs a legacy repository row from a subdirectory to its roo
 test('projectMove refuses to repair a legacy row onto a checkout another project already holds', async () => {
   await verifyCodebasePathContract(db);
   const codebases = await import('./codebases');
-  const project = (await codebases.listCodebases()).find(row => row.name === 'Client "Ops"');
+  const project = (await codebases.listCodebaseClaims()).find(row => row.name === 'Client "Ops"');
   if (!project) throw new Error('Missing contract project');
   const repoPath = await canonicalPath(join(root, 'held-repair', 'db'));
   await mkdir(join(repoPath, 'pkg'), { recursive: true });

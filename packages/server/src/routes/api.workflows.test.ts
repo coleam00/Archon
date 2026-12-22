@@ -186,7 +186,6 @@ mock.module('@archon/core/db/codebases', () => ({
       )
       .sort((a, b) => b.default_cwd.length - a.default_cwd.length)[0] ?? null,
   listCodebaseClaims: async () => registered,
-  listCodebases: async () => registered,
 }));
 
 /** Registers `dirs` beside the default project while `act` runs. */

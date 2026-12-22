@@ -157,7 +157,7 @@ mock.module('@archon/core/db/conversations', () => ({
 
 const mockGetCodebase = mock(async () => null);
 mock.module('@archon/core/db/codebases', () => ({
-  listCodebases: mock(async () => []),
+  listCodebaseClaims: mock(async () => []),
   getCodebase: mockGetCodebase,
   deleteCodebase: mock(async () => {}),
 }));

@@ -19,7 +19,7 @@ import {
   mockGetActiveSession,
   mockGetConversationByPlatformId,
   mockGetOrCreateConversation,
-  mockListCodebases,
+  mockListCodebaseClaims,
   mockSelectConversationProject,
   mockUpdateConversation,
   operator,
@@ -41,14 +41,14 @@ spyOn(isolationEnvUsers, 'readLiveProjectRuns').mockResolvedValue([]);
 describe('handleMessage — /setproject dispatch', () => {
   beforeEach(() => {
     mockGetOrCreateConversation.mockReset();
-    mockListCodebases.mockReset();
+    mockListCodebaseClaims.mockReset();
     mockUpdateConversation.mockReset();
     mockSelectConversationProject.mockClear();
     mockGetActiveSession.mockReset();
     mockDeactivateSession.mockReset();
 
     mockUpdateConversation.mockImplementation(() => Promise.resolve());
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
     mockGetActiveSession.mockImplementation(() => Promise.resolve(null));
     mockDeactivateSession.mockImplementation(() => Promise.resolve());
     mockGetOrCreateConversation.mockImplementation(() =>
@@ -58,7 +58,7 @@ describe('handleMessage — /setproject dispatch', () => {
 
   for (const name of ['none', 'clear', '-']) {
     test(`selects a project literally named ${name}`, async () => {
-      mockListCodebases.mockResolvedValue([makeNamedCodebase(name)]);
+      mockListCodebaseClaims.mockResolvedValue([makeNamedCodebase(name)]);
       await handleMessage(makePlatform(), 'conv-1', `/setproject ${name}`, {
         operatorDeps: unusedOperatorDeps,
         actor: operator,
@@ -86,7 +86,7 @@ describe('handleMessage — /setproject dispatch', () => {
         })
       )
     );
-    mockListCodebases.mockImplementation(() => Promise.resolve([makeNamedCodebase(name)]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([makeNamedCodebase(name)]));
 
     await handleMessage(makePlatform(), 'conv-1', `/setproject ${arg}`, {
       operatorDeps: unusedOperatorDeps,
@@ -102,7 +102,7 @@ describe('handleMessage — /setproject dispatch', () => {
     // must update by the DB id, otherwise the UPDATE matches 0 rows and throws
     // "Conversation not found: <platform-id>".
     const cb = makeNamedCodebase('my-app');
-    mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([cb]));
     mockGetOrCreateConversation.mockImplementation(() =>
       Promise.resolve(
         makeConversation({
@@ -130,7 +130,7 @@ describe('handleMessage — /setproject dispatch', () => {
 
   test('treats SessionNotFoundError during deactivation as benign (TOCTOU race)', async () => {
     const cb = makeNamedCodebase('my-app');
-    mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([cb]));
     mockGetActiveSession.mockImplementation(() =>
       Promise.resolve(makeSession({ id: 'session-gone', conversation_id: 'conv-1' }))
     );
@@ -156,7 +156,7 @@ describe('handleMessage — /setproject dispatch', () => {
     // db.updateConversation, so a failure here must leave the conversation
     // untouched (no rebound project with the old session still active).
     const cb = makeNamedCodebase('my-app');
-    mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([cb]));
     mockGetActiveSession.mockImplementation(() => Promise.reject(new Error('db hiccup')));
 
     const platform = makePlatform();
@@ -175,7 +175,7 @@ describe('handleMessage — /setproject dispatch', () => {
 
   test('rethrows non-SessionNotFoundError deactivation failures without rebinding', async () => {
     const cb = makeNamedCodebase('my-app');
-    mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([cb]));
     mockGetActiveSession.mockImplementation(() =>
       Promise.resolve(makeSession({ id: 'session-123', conversation_id: 'conv-1' }))
     );
@@ -212,7 +212,7 @@ describe('handleMessage — /setproject dispatch', () => {
         })
       )
     );
-    mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([cb]));
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/setproject my-app', {
@@ -228,7 +228,7 @@ describe('handleMessage — /setproject dispatch', () => {
   });
 
   test('returns not-found message listing available projects', async () => {
-    mockListCodebases.mockImplementation(() =>
+    mockListCodebaseClaims.mockImplementation(() =>
       Promise.resolve([makeNamedCodebase('project-a'), makeNamedCodebase('project-b')])
     );
 
@@ -247,7 +247,7 @@ describe('handleMessage — /setproject dispatch', () => {
   });
 
   test('returns not-found with how to register when no codebases registered', async () => {
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+    mockListCodebaseClaims.mockImplementation(() => Promise.resolve([]));
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/setproject anything', {
@@ -287,7 +287,7 @@ describe('handleMessage — project references on /setproject and /remove-projec
     );
     mockGetActiveSession.mockReset();
     mockGetActiveSession.mockImplementation(() => Promise.resolve(null));
-    mockListCodebases.mockReset();
+    mockListCodebaseClaims.mockReset();
     mockUpdateConversation.mockReset();
     mockUpdateConversation.mockImplementation(() => Promise.resolve());
     mockSelectConversationProject.mockClear();
@@ -315,13 +315,13 @@ describe('handleMessage — project references on /setproject and /remove-projec
   ];
 
   test.each(surfaces)('/%s: a name part is not found', async (command, args) => {
-    mockListCodebases.mockResolvedValue([acmeWeb, makeNamedCodebase('web-tools')]);
+    mockListCodebaseClaims.mockResolvedValue([acmeWeb, makeNamedCodebase('web-tools')]);
     expect(await send(command, args('web'))).toContain('"web" not found');
     nothingChanged();
   });
 
   test.each(surfaces)('/%s: a shared name is refused, listing both ids', async (command, args) => {
-    mockListCodebases.mockResolvedValue([acmeWeb, twin]);
+    mockListCodebaseClaims.mockResolvedValue([acmeWeb, twin]);
     const reply = await send(command, args('acme/web'));
     expect(reply).toContain('id-acme/web');
     expect(reply).toContain('id-twin');
@@ -330,7 +330,7 @@ describe('handleMessage — project references on /setproject and /remove-projec
   });
 
   test('an id resolves on each command', async () => {
-    mockListCodebases.mockResolvedValue([acmeWeb, twin]);
+    mockListCodebaseClaims.mockResolvedValue([acmeWeb, twin]);
     await send('setproject', ['id-twin']);
     expect(mockSelectConversationProject).toHaveBeenCalledWith(
       expect.any(String),
@@ -505,11 +505,11 @@ describe('handleMessage — project removal', () => {
   beforeEach(() => {
     mockGetOrCreateConversation.mockReset();
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
-    mockListCodebases.mockReset();
+    mockListCodebaseClaims.mockReset();
   });
 
   test('remove-project renders the shared active-container refusal', async () => {
-    mockListCodebases.mockResolvedValue([makeNamedCodebase('my-app')]);
+    mockListCodebaseClaims.mockResolvedValue([makeNamedCodebase('my-app')]);
     mockDeleteCodebase.mockRejectedValueOnce(
       new ActiveContainerEnvironmentsError(['container-one'])
     );
@@ -527,14 +527,14 @@ describe('handleMessage — project removal', () => {
   });
 
   test('remove-project rethrows an unexpected error instead of replying with it', async () => {
-    mockListCodebases.mockResolvedValue([makeNamedCodebase('my-app')]);
+    mockListCodebaseClaims.mockResolvedValue([makeNamedCodebase('my-app')]);
     const unexpected = new Error('internal: connection reset by peer');
     mockDeleteCodebase.mockRejectedValueOnce(unexpected);
     await expect(handleRemoveProject('/remove-project my-app', operator)).rejects.toBe(unexpected);
   });
 
   test('remove-project is refused to a member and to an unidentified sender, and an admin removes', async () => {
-    mockListCodebases.mockResolvedValue([makeNamedCodebase('my-app')]);
+    mockListCodebaseClaims.mockResolvedValue([makeNamedCodebase('my-app')]);
     const asUser = (role: UserRole) =>
       spyOn(userDb, 'getUserById').mockResolvedValue({
         id: 'user-1',
@@ -586,7 +586,7 @@ describe('chat adapter project selection and capability transport', () => {
         codebase_id: null,
       });
       mockGetOrCreateConversation.mockImplementation(async () => conversation);
-      mockListCodebases.mockResolvedValue([project]);
+      mockListCodebaseClaims.mockResolvedValue([project]);
       mockGetCodebase.mockResolvedValue(project);
       mockGetActiveSession.mockResolvedValue(makeSession({ id: 'old-session' }));
       mockDeactivateSession.mockClear();
