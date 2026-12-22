@@ -2,8 +2,7 @@
  * The fields each node kind accepts in YAML but never reads: the loader warns about
  * them, and whether `output_format` is enforced derives from the same lists.
  */
-import type { DagNode } from './dag-node';
-import type { IncludeDirective } from './include-node';
+import type { AuthoredNode } from './dag-node';
 import { loopAiAuthoringSchema } from './loop-node';
 import {
   isComposeFanOutNode,
@@ -149,7 +148,7 @@ export const WORKFLOW_NODE_IGNORED_FIELDS: readonly string[] = [
  * Agent nodes have no such list: every AI field is live there.
  */
 export function ignoredFieldsForNode(
-  node: DagNode | IncludeDirective
+  node: AuthoredNode
 ): { type: string; fields: readonly string[] } | undefined {
   if (isIncludeDirective(node)) return { type: 'include', fields: INCLUDE_NODE_IGNORED_FIELDS };
   // Same execution-less posture as a static include: the composed body's own nodes
@@ -176,7 +175,7 @@ export function ignoredFieldsForNode(
  * node's `output_format` is rejected at load by ownership before this predicate is
  * consulted, so its answer there is never reached.
  */
-export function isOutputFormatEnforced(node: DagNode | IncludeDirective): boolean {
+export function isOutputFormatEnforced(node: AuthoredNode): boolean {
   return !nodeIgnoresField(node, 'output_format');
 }
 
@@ -185,6 +184,6 @@ export function isOutputFormatEnforced(node: DagNode | IncludeDirective): boolea
  * about such a field, and the resource validator skips checking what it names, since
  * the run never loads it.
  */
-export function nodeIgnoresField(node: DagNode | IncludeDirective, field: string): boolean {
+export function nodeIgnoresField(node: AuthoredNode, field: string): boolean {
   return ignoredFieldsForNode(node)?.fields.includes(field) ?? false;
 }

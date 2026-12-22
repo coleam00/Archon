@@ -4,7 +4,7 @@
  * builder copies only the fields its kind carries, and only the ones the author set.
  */
 import type { AgentNode } from './agent-node';
-import type { DagNode, DagNodeFields, LoopGroupNode, NodeMode } from './dag-node';
+import type { AuthoredNode, DagNodeFields, AuthoredLoopGroupNode, NodeMode } from './dag-node';
 import {
   bashExecAuthoringSchema,
   type ExecNode,
@@ -26,10 +26,10 @@ import { loopRetryConfigSchema } from './retry';
 import { type WaitNode, waitOutputFormat } from './wait-node';
 import { type WorkflowNode, workflowNodeSchema } from './workflow-node';
 
-type NodeBuilder = (data: DagNodeFields) => DagNode | IncludeDirective;
+type NodeBuilder = (data: DagNodeFields) => AuthoredNode;
 
 /** Builds the node `mode` selects. The superRefine has already validated `data`. */
-export function normalizeDagNode(data: DagNodeFields, mode: NodeMode): DagNode | IncludeDirective {
+export function normalizeDagNode(data: DagNodeFields, mode: NodeMode): AuthoredNode {
   return NODE_BUILDERS[mode](data);
 }
 
@@ -244,7 +244,7 @@ const NODE_BUILDERS: Record<NodeMode, NodeBuilder> = {
       kind: 'loop_group',
       loop_group: selectedField(data.loop_group, 'loop_group'),
       ...definedFields(data, ['timeout']),
-    }) as LoopGroupNode,
+    }) as AuthoredLoopGroupNode,
   loop: data =>
     ({
       ...executableFields(data),
