@@ -67,6 +67,8 @@ CI is the full validation gate. While working and before you push, run
 with `origin/dev` (`--base <ref>` for another), adds every package that depends on them
 through the manifests, type-checks those packages and the root script and pack projects the
 change reaches in one `tsc -b` build, runs their `test` scripts, then lint and the ratchet.
+Changes to code in `auth-service/` select its standalone `auth-service-tests` check rather
+than the workspace test suite. The full local set runs this check too.
 Lint runs the `bun run lint` checks scoped to that set: the `mock.module()` check reads only
 the packages in scope (and `scripts/` when root scripts are), the workflow persistence check
 runs only when core, cli or server is in scope, and the other checks run whole. A change to a
