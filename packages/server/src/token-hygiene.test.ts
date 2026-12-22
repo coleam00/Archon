@@ -41,7 +41,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import type { Fetch } from '@archon/adapters/forge/github/api';
 import type { PlatformAdapterContext } from './platform-adapters';
-import { rootLogger } from '@archon/paths';
+import { getProjectSourcePath, rootLogger } from '@archon/paths';
 import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import {
   assertTokenAbsent,
@@ -69,6 +69,7 @@ const { ConversationLockManager, createGitHubAppAuthProvider, initializeWorkflow
   await import('@archon/core');
 const { registerGitHubAppAuthProvider } = await import('@archon/core/workflows/store-adapter');
 const clone = await import('@archon/core/handlers/clone');
+const codebaseDb = await import('@archon/core/db/codebases');
 const { installCredentialHelper, installCredentialHelperScript } = await import(
   '@archon/core/github-auth/credential-helper-install'
 );
@@ -500,6 +501,11 @@ function widgetCodebase() {
     repository_url: `${webUrl}/acme/widget.git`,
     default_cwd: join(process.env.ARCHON_HOME ?? '', 'widget'),
     storage_key: null,
+    default_branch: null,
+    ai_assistant_type: null,
+    commands: {},
+    created_at: new Date(),
+    updated_at: new Date(),
   };
 }
 
@@ -665,21 +671,34 @@ const PATHS: TokenPath[] = [
           run: async (token: string, form: GitHubTokenForm, captured: CapturedOutput) => {
             supply(form, token);
             setMode('git-mode', mode);
-            const target = join(process.env.ARCHON_HOME ?? '', 'checkout', 'acme', 'widget');
-            const ready = ensureRepoReady(
-              webUrl,
-              form === 'app' ? { kind: 'app', provider: appProvider() } : { kind: 'pat' },
-              'acme',
-              'widget',
-              'main',
-              { name: 'acme/widget', default_cwd: target, storage_key: null },
-              false
+            const project = {
+              ...widgetCodebase(),
+              default_cwd: getProjectSourcePath('acme', 'widget'),
+            };
+            // The registered project, without a database.
+            const lock = spyOn(codebaseDb, 'withRegistrationLock').mockImplementation(async work =>
+              work([project])
             );
-            if (mode === 'ok') await ready;
-            else {
-              const error = await rejection(captured, ready);
-              if (mode === 'deny')
-                must(errorText(error).includes('Authentication failed'), 'a denied clone');
+            try {
+              const ready = ensureRepoReady(
+                webUrl,
+                form === 'app' ? { kind: 'app', provider: appProvider() } : { kind: 'pat' },
+                'acme',
+                'widget',
+                'main',
+                project,
+                false
+              );
+              if (mode === 'ok') {
+                await ready;
+                must(existsSync(join(project.default_cwd, '.git')), 'a clone');
+              } else {
+                const text = errorText(await rejection(captured, ready));
+                if (mode === 'deny') must(text.includes('Authentication failed'), 'a denied clone');
+                else must(text.includes('remote error: credential'), "git's own failure");
+              }
+            } finally {
+              lock.mockRestore();
             }
           },
         },
