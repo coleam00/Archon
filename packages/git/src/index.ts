@@ -79,6 +79,15 @@ export type { GitHubHost } from './github-host';
 
 export { fetchWithRetry } from './fetch';
 
+export {
+  PREVIOUS_REMOTE,
+  holdPreviousRemote,
+  listRemoteUrls,
+  previousRemote,
+  releasePreviousRemote,
+  replaceRemoteUrl,
+} from './remote-urls';
+
 // Repository operations
 export {
   findRepoRoot,

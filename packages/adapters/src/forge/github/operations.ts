@@ -13,6 +13,7 @@ import {
 import {
   githubErrorDetail,
   githubRemoteAliases,
+  handleGithubRepoIdentity,
   parseRemote,
   parseSubjectUrl,
   type Fetch,
@@ -94,6 +95,7 @@ export const githubPluginMetadata = {
     'attachment.put',
     'actor.self',
     'repo.overview',
+    'repo.identity',
   ],
   display: { name: 'GitHub', icon: Buffer.from(GITHUB_MARK_SVG).toString('base64') },
   mutationConditions: { 'pr.merge': ['head'] },
@@ -149,6 +151,7 @@ const readHandlers: { [Op in ReadOp]: ReadHandler<Op> } = {
   'checks.logs': handleGithubChecksLogs,
   'actor.self': handleGithubActorSelf,
   'repo.overview': handleGithubRepoOverview,
+  'repo.identity': handleGithubRepoIdentity,
 };
 
 type ResolveValue = Extract<
