@@ -9,7 +9,7 @@
  */
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { projectKeyForCodebase } from '@archon/paths';
-import { type ItemRead, type ItemReadSource, readItem } from '@archon/workflows/item-read';
+import { type ItemReadSource, readItem } from '@archon/workflows/item-read';
 import { itemInWork, itemStandingSchema } from '@archon/workflows/item-standing';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import {
@@ -19,8 +19,6 @@ import {
 } from '@archon/workflows/schemas/order-entry';
 import { ItemStartsMovedError } from '@archon/workflows/schemas/start-acceptance';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { LIVE_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
-import { shellWord } from '@archon/workflows/shell-word';
 import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
 import { z } from 'zod';
 import type { Codebase } from '../schemas/codebase';
@@ -35,6 +33,7 @@ import { findOrderBinding, orderBindingFix } from '../workflows/order-binding';
 import type { OrderBinding } from '../workflows/trigger-files';
 import { type AttentionStart, attentionStartSchema } from './attention-operations';
 import { callingRun } from './item-act';
+import { itemOpenMessage, type OpenItem } from './item-open-refusal';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
@@ -134,13 +133,6 @@ type AnyRefusal = z.infer<typeof itemOrderRefusals.schema>;
 type Refusal = Exclude<AnyRefusal, { code: 'input_invalid' | 'not_permitted' }>;
 type Refused = { ok: false; refusal: Refusal };
 
-/** An item in work, as an order is refused for it. */
-interface OpenItem {
-  read: ItemRead | null;
-  /** The receipt of a start on the item that is not yet prepared. */
-  waiting: string | undefined;
-}
-
 /**
  * The item when it is in work, else null. A start that waits to be prepared may have no item
  * row yet, so those are read across the install, and before the item: that is the order a start
@@ -163,30 +155,6 @@ async function openItem(
   const read = await readItem(source, projectKey, key);
   const waiting = (held ?? preparing)?.receiptId;
   return waiting !== undefined || (read !== null && itemInWork(read)) ? { read, waiting } : null;
-}
-
-/** What the open item is at, with the command that shows it. */
-function openItemState({ read, waiting }: OpenItem, project: string, key: string): string {
-  const shown = (what: string, command: string) => `${what} (on the CLI: \`archon ${command}\`)`;
-  if (waiting !== undefined)
-    return shown(
-      `the start of receipt ${waiting} waits to be prepared`,
-      `trigger inspect ${waiting}`
-    );
-  const state = read?.standing.state ?? 'open';
-  if (read && read.questions.length > 0)
-    return shown(`it is ${state}, and attention lists it`, 'workflow attention');
-  const live = read?.runs.find(
-    run => run.id === read.standing.runId && LIVE_WORKFLOW_STATUSES.includes(run.status)
-  );
-  if (live) return shown(`run ${live.id} is ${live.status}`, `workflow get ${live.id}`);
-  const queued = read?.queued.find(start => start.movesItem);
-  if (queued)
-    return shown(`start ${queued.requestId} is queued`, `trigger inspect ${queued.requestId}`);
-  return shown(
-    `it is ${state}`,
-    `workflow runs --item ${shellWord(key)} --project ${shellWord(project)}`
-  );
 }
 
 /** What an order starts: the binding that takes it, its project, and the item and inputs it makes. */
@@ -239,11 +207,11 @@ async function resolveOrder(
 }
 
 /** The refusal of an order for an item that is in work. */
-function itemOpenRefusal({ item, project }: Order, open: OpenItem): Refusal {
-  const { projectKey, key } = item;
+function itemOpenRefusal({ binding, item, project }: Order, open: OpenItem): Refusal {
+  const { cwd } = binding.config.binding.launch;
   return {
     code: 'item_open',
-    message: `Item '${key}' in project ${project.name} is already in work: ${openItemState(open, projectKey, key)}. To order it again, end it first with ${operatorDeclarations.itemEnd.name} (on the CLI: \`archon item end --project ${shellWord(projectKey)} --item ${shellWord(key)} --reason <text>\`), then order it.`,
+    message: itemOpenMessage({ item, project: project.name, cwd }, open),
     item,
     standing: open.read?.standing ?? null,
     ...(open.waiting === undefined ? {} : { receiptId: open.waiting }),

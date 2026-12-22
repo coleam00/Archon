@@ -68,6 +68,8 @@ export function describeSqlGuardedStartConformance(makeHarness: () => Promise<Ha
     const harness = await makeHarness();
     try {
       const { store } = harness;
+      // The PostgreSQL pool opens connections lazily, which would take the writes in turn.
+      await Promise.all([1, 2, 3].map(() => store.countItemStartReceipts(KEY)));
       const settled = await Promise.allSettled(
         [receipt(), receipt(), receipt()].map(input => store.acceptStartReceiptIfUnmoved(input, 0))
       );

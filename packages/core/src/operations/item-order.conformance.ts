@@ -256,7 +256,8 @@ export function itemOrderConformance(host: ConformanceHost): void {
       const { runId } = resultOf(await order('west', 7));
       expect(await order('west', 7)).toEqual(
         refused('item_open', {
-          message: expect.stringContaining(runId),
+          // An end is refused while the run is live, so the run is stopped first.
+          message: expect.stringMatching(new RegExp(`${runId}.*runCancel.*itemEnd`)),
           item: { projectKey: expect.any(String), key: 'ticket-7' },
           standing: expect.objectContaining({ state: 'queued', runId }),
         })
@@ -277,6 +278,36 @@ export function itemOrderConformance(host: ConformanceHost): void {
       const target = { project: 'order-west', item: 'ticket-10' };
       expect(await call('itemEnd', { ...target, reason: 'again' })).toMatchObject({ ok: true });
       expect((await order('west', 10)).ok).toBe(true);
+    });
+
+    test('a work order is refused until its open part is ended, and the refusal names that part', async () => {
+      await projects();
+      const whole = { project: 'order-west', item: 'ticket-30' };
+      const part = { project: 'order-west', item: 'ticket-31' };
+      for (const [number, target] of [
+        [30, whole],
+        [31, part],
+      ] as const) {
+        const { runId } = resultOf(await order('west', number));
+        if (target === part)
+          expect(
+            await call('linkRecord', { ...part, kind: 'part_of', to: whole.item })
+          ).toMatchObject({ ok: true });
+        await host.store.cancelWorkflowRun(runId);
+      }
+      const namesPart = refused('item_open', {
+        message: expect.stringMatching(/open parts, which alone close it: 'ticket-31'\./),
+        item: expect.anything(),
+        standing: expect.anything(),
+      });
+      expect(await order('west', 30)).toEqual(namesPart);
+      // Its own end does not close it; its part's does.
+      expect(await call('itemEnd', { ...whole, reason: 'again' })).toMatchObject({ ok: true });
+      expect(await order('west', 30)).toEqual(namesPart);
+      expect(await call('itemEnd', { ...part, reason: 'done by hand' })).toMatchObject({
+        ok: true,
+      });
+      expect((await order('west', 30)).ok).toBe(true);
     });
 
     test('an item whose first start is not prepared yet is refused, naming the waiting receipt', async () => {
@@ -303,7 +334,26 @@ export function itemOrderRaceConformance(host: ConformanceHost): void {
   test('of two orders made at once, one starts and the other is refused', async () => {
     const { cwd } = await project('race');
     await register('order-race', 'race', cwd, await operatorId());
-    const outcomes = await Promise.all([order('race', 9), order('race', 9)]);
+    // Both orders wait here, past their count and their item read and before their write.
+    const { records } = (host.deps as ItemOrderDeps).itemOrder.host;
+    const { users } = records;
+    const bothRead = Promise.withResolvers<void>();
+    let reading = 0;
+    records.users = {
+      ...users,
+      getUserById: async id => {
+        reading += 1;
+        if (reading === 2) bothRead.resolve();
+        await bothRead.promise;
+        return users.getUserById(id);
+      },
+    };
+    let outcomes: SurfaceOutcome[];
+    try {
+      outcomes = await Promise.all([order('race', 9), order('race', 9)]);
+    } finally {
+      records.users = users;
+    }
     expect(outcomes.filter(outcome => outcome.ok)).toHaveLength(1);
     // Whether the first start is prepared by then decides the other fields.
     expect(outcomes.flatMap(outcome => (outcome.ok ? [] : [outcome.refusal.code]))).toEqual([

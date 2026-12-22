@@ -203,7 +203,7 @@ export function itemInWork(
     read.held.length + read.preparing.length + read.questions.length > 0 ||
     read.degraded.some(report => report.reason === 'run_unreadable');
   if (!started || read.standing.state === 'done') return false;
-  if (read.standing.state !== 'resting') return true;
+  if (UNSETTLED_STANDING_STATES.some(state => state === read.standing.state)) return true;
   return read.workOrder === null ? read.ended === null : read.workOrder.state !== 'done';
 }
 

@@ -2454,9 +2454,19 @@ resource, capacity and run-as user.
 An item already in work is refused (`item_open`), also while its first start still waits to be
 prepared, and of two orders made at once one is refused. An item is in work once anything was
 started on it, until its change merged, an [end](#item-end) holds on it, or, for a work order, its
-parts are done. The refusal says what the item is at; to order it again, end it first. An item that
-only has a title, a priority, a landing branch or a link was never ordered. `trigger fire` keeps
-accepting a repeat, and a start fired by hand does not look at the item.
+parts are done. An item that only has a title, a priority, a landing branch or a link was never
+ordered. `trigger fire` keeps accepting a repeat, and a start fired by hand does not look at the
+item.
+
+The refusal says what the item is at and what frees it, with the commands:
+
+- While a run or a start on it is live, or an ask or a wait is open, let that finish or stop it
+  first; `item end` is refused until then.
+- When a run failed with an unknown outcome, resume or abandon the run first; an end does not
+  close it.
+- A work order is freed by its open parts, which the refusal names: merge or end each. Ending the
+  work order itself does not free it.
+- Anything else, such as a stopped item, is free once you [end](#item-end) it.
 
 `--json` prints `{ receiptId, project, item, bindingId, workflowName, status, runId, start }`:
 `status` is `admitted`, `queued`, or `pending` while no drain of the binding's host has prepared the

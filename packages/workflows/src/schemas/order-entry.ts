@@ -10,9 +10,11 @@
 import { z } from 'zod';
 import { type ItemMapping, itemMappingSchema, mappedItemKey } from './item-mapping';
 
+const orderSubjectKindSchema = z.enum(['issue', 'pr']);
+
 /** The issue or pull request an operator orders, as its forge reads the URL. */
 export interface OrderSubject {
-  kind: 'issue' | 'pr';
+  kind: z.infer<typeof orderSubjectKindSchema>;
   number: number;
   url: string;
 }
@@ -38,7 +40,7 @@ const SUBJECT_FIELDS: Record<
 export const orderEntrySchema = z
   .object({
     /** The kind of subject the binding takes orders for. */
-    kind: z.enum(['issue', 'pr']),
+    kind: orderSubjectKindSchema,
     /** How the subject names the item. */
     item: itemMappingSchema.extend({ field: orderSubjectFieldSchema }),
     /** The start's inputs read from the subject. */
