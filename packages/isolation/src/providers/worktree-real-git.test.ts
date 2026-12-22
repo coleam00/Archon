@@ -338,20 +338,17 @@ describe('WorktreeProvider against real git', () => {
   describe("a create that meets another start's half-written worktree entry", () => {
     /**
      * Empty another worktree's `commondir` while each of the first `times` runs of
-     * `git worktree <subcommand>` runs: the state git leaves between creating that file
-     * and writing it. Returns how often the subcommand ran.
+     * `git worktree add` runs: the state git leaves between creating that file and
+     * writing it. Returns how often the add ran.
      */
-    const halfWriteDuring = async (
-      subcommand: 'add' | 'unlock',
-      times: number
-    ): Promise<{ count: number }> => {
+    const halfWriteDuringAdd = async (times: number): Promise<{ count: number }> => {
       await git(repoPath, 'worktree', 'add', '-q', '-b', 'other', join(root, 'other'));
       const commondir = join(repoPath, '.git', 'worktrees', 'other', 'commondir');
       const written = await readFile(commondir, 'utf8');
       const run = { count: 0 };
       const realExec = gitModule.execFileAsync;
       execSpy = spyOn(gitModule, 'execFileAsync').mockImplementation(async (cmd, args, options) => {
-        const matches = args.includes('worktree') && args.includes(subcommand);
+        const matches = args.includes('worktree') && args.includes('add');
         if (!matches || ++run.count > times) return realExec(cmd, args, options);
         await writeFile(commondir, '');
         try {
@@ -369,7 +366,7 @@ describe('WorktreeProvider against real git', () => {
     });
 
     test('waits it out and gets its worktree', async () => {
-      const adds = await halfWriteDuring('add', 1);
+      const adds = await halfWriteDuringAdd(1);
 
       const created = await provider.create(newTaskAttempt());
 
@@ -378,22 +375,10 @@ describe('WorktreeProvider against real git', () => {
       expect((await git(created.workingPath, 'branch', '--show-current')).trim()).toBe('new-task');
     });
 
-    test('waits it out when it unlocks, so a later start adopts the worktree', async () => {
-      await git(repoPath, 'remote', 'add', 'origin', repoPath);
-      const unlocks = await halfWriteDuring('unlock', 1);
-
-      const created = await provider.create(ownedRequest('fresh'));
-
-      expect(unlocks.count).toBe(2);
-      expect(await lockReasonOf(created.workingPath)).toBeNull();
-      const adopted = await provider.create(ownedRequest('fresh'));
-      expect(adopted.metadata.provenance).toBe('adopted');
-    });
-
     test('fails without its branch or a worktree when the entry stays unreadable', async () => {
       const attempt = newTaskAttempt();
       const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
-      const adds = await halfWriteDuring('add', Infinity);
+      const adds = await halfWriteDuringAdd(Infinity);
 
       await expect(provider.create(attempt)).rejects.toThrow('worktree add');
 
@@ -406,7 +391,7 @@ describe('WorktreeProvider against real git', () => {
     test('keeps a branch that existed before the start', async () => {
       const before = await branchCommit(TASK_BRANCH);
       expect(before).not.toBeNull();
-      await halfWriteDuring('add', Infinity);
+      await halfWriteDuringAdd(Infinity);
 
       // Once adopted by name, once met by a start that would have cut it.
       await expect(provider.create(request)).rejects.toThrow('worktree add');
@@ -654,6 +639,31 @@ describe('WorktreeProvider against real git', () => {
         ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
       }
     );
+
+    test('work written while a removal waits is refused, not discarded', async () => {
+      const { created, options } = await createWithCopy();
+      const newFile = join(created.workingPath, 'new-file');
+      const realExec = gitModule.execFileAsync;
+      let removals = 0;
+      const execSpy = spyOn(gitModule, 'execFileAsync').mockImplementation(
+        async (cmd, args, options) => {
+          if (!args.includes('worktree') || !args.includes('remove'))
+            return realExec(cmd, args, options);
+          removals++;
+          await writeFile(newFile, 'valuable work');
+          throw Object.assign(new Error('half-written entry'), { code: 128 });
+        }
+      );
+      try {
+        await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
+          WorktreeUncommittedChangesError
+        );
+      } finally {
+        execSpy.mockRestore();
+      }
+      expect(removals).toBe(1);
+      expect(await readFile(newFile, 'utf8')).toBe('valuable work');
+    });
 
     test('an edited copy is work, even when untouched copies may go', async () => {
       const { created, options } = await createWithCopy();

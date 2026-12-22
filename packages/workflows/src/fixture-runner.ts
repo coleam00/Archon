@@ -38,7 +38,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { createLogger, getArchonTempPath, isPathInside } from '@archon/paths';
 import { execFileAsync } from '@archon/git';
-import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
+import { runWorktreeCommand } from '@archon/git/worktree-command';
 import {
   RESERVED_FIXTURE_KEYS,
   dryRunStubsSchema,
@@ -457,10 +457,7 @@ async function withExecWorkspace<T>(
   // git worktree add creates the workspace path's leading directories itself.
   const workspace = join(getArchonTempPath(), `fixture-exec-${randomUUID()}`);
   try {
-    await execFileAsync('git', ['worktree', 'add', '--detach', workspace, 'HEAD'], {
-      cwd,
-      timeout: GIT_TREE_TIMEOUT_MS,
-    });
+    await runWorktreeCommand(cwd, { run: 'add', path: workspace, checkout: 'HEAD', detach: true });
   } catch (error) {
     // Successful creation already proves checkout eligibility. Only diagnose a failure:
     // a separate preflight adds a git process to every fixture, while interpreting git's
@@ -496,10 +493,7 @@ async function withExecWorkspace<T>(
  */
 async function disposeExecWorkspace(cwd: string, workspace: string): Promise<void> {
   try {
-    await execFileAsync('git', ['worktree', 'remove', '--force', workspace], {
-      cwd,
-      timeout: GIT_TREE_TIMEOUT_MS,
-    });
+    await runWorktreeCommand(cwd, { run: 'remove', path: workspace, force: 'uncommitted' });
     return;
   } catch (error) {
     getLog().warn(
