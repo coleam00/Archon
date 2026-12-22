@@ -286,10 +286,12 @@ getCommandFolderSearchPaths(configuredFolder?: string): string[]
 
 ```typescript
 function isDocker(): boolean {
+  // An explicit answer wins; anything else, or unset, means detect.
+  if (process.env.ARCHON_DOCKER === 'true') return true;
+  if (process.env.ARCHON_DOCKER === 'false') return false;
   return (
     process.env.WORKSPACE_PATH === '/workspace' ||
-    (process.env.HOME === '/root' && Boolean(process.env.WORKSPACE_PATH)) ||
-    process.env.ARCHON_DOCKER === 'true'
+    (process.env.HOME === '/root' && Boolean(process.env.WORKSPACE_PATH))
   );
 }
 ```

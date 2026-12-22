@@ -508,6 +508,10 @@ uses — with `archon ai tier set`, the console AI Settings -> Model Tiers panel
 `tiers:` block — or resolving `small`, `medium`, or `large` fails with a configuration
 error that names those surfaces.
 
+### Project env and the Archon home
+
+A project's configured env (`env:` here or in a run config file, and the project's environment variables in the console) cannot choose the Archon home for the `archon` commands Archon starts on the host. In workflow nodes, dry runs with `--exec-code`, worktree setup, chat turns and the forge calls Archon makes for a run, those commands act on the install that started them. `ARCHON_HOME`, `ARCHON_INSTALL_HOME` and `ARCHON_DOCKER` are Archon's own there: a project's value for one has no effect on the home. `HOME`, `USERPROFILE` and `WORKSPACE_PATH` arrive as configured and do not move the home. A command that sets `ARCHON_HOME` itself still chooses the home it names.
+
 ### Claude settingSources
 
 Controls which sources the Claude Agent SDK discovers during sessions — `CLAUDE.md`, skills, commands, agents, and hooks. In workflow nodes, discovery does not activate ambient skills: the node's `skills:` list remains the exact active set, and omission/`[]` selects none.
@@ -798,7 +802,7 @@ Environment variables override all other configuration. They are organized by ca
 | Variable | Description | Default |
 | --- | --- | --- |
 | `ARCHON_HOME` | Base directory for all Archon-managed files. **Ignored in Docker** — the container always uses `/.archon`. | `~/.archon` |
-| `ARCHON_INSTALL_HOME` | The install's home, read only when `ARCHON_HOME` is empty or unset. Archon sets it, with `ARCHON_HOME` empty, for workflow agent nodes (see [durable state documents](/reference/workflow-language/#durable-state-documents)); you do not set it yourself. | unset |
+| `ARCHON_INSTALL_HOME` | The install's home, read only when `ARCHON_HOME` is empty or unset. Archon sets it, with `ARCHON_HOME` empty, for workflow agent nodes and chat turns (see [durable state documents](/reference/workflow-language/#durable-state-documents)); you do not set it yourself. | unset |
 | `PORT` | HTTP server listen port | `3090` (auto-allocated in worktrees) |
 | `LOG_LEVEL` | Logging verbosity (`fatal`, `error`, `warn`, `info`, `debug`, `trace`). Read from the environment or from `~/.archon/.env` or `.archon/.env`. CLI commands other than `archon serve` log at `warn` unless `--verbose` or `LOG_LEVEL=debug`/`trace` is set (a quieter `LOG_LEVEL` such as `error` is kept); see [CLI logs](/reference/cli/#logs). At `debug` or `trace`, each DAG run compares the usage totals it writes to the run with the sum of its node events, and logs `dag.run_usage_reconciliation_mismatch` with both figures when they differ. | `info` |
 | `BOT_DISPLAY_NAME` | Bot name shown in batch-mode "starting" messages | `Archon` |
@@ -908,6 +912,7 @@ Signup uses email + password (no email verification by default). **Signup postur
 
 | Variable | Description | Default |
 | --- | --- | --- |
+| `ARCHON_DOCKER` | Whether this is a Docker install, whose Archon home is always `/.archon`. `true` and `false` both decide; unset or any other value means detect it from `WORKSPACE_PATH` and `HOME`. The Compose files set `true`. | detected |
 | `ARCHON_DATA` | Host path for Archon data (workspaces, worktrees, artifacts). Compose-only — read by `docker-compose.yml` to choose the bind-mount source for `/.archon`; not read by Archon source code. | Docker-managed volume |
 | `ARCHON_USER_HOME` | Host path for `/home/appuser` (Claude/Codex/Pi config, `~/.gitconfig`, shell history). Compose-only — read by `docker-compose.yml` to choose the bind-mount source for `/home/appuser`; not read by Archon source code. Persisted by default to a Docker-managed volume so user state survives rebuilds. | Docker-managed volume |
 | `DOMAIN` | Public domain for Caddy reverse proxy (TLS auto-provisioned). `docker-compose.yml` derives `ARCHON_PUBLIC_URL=https://<DOMAIN>` from it; an explicit `ARCHON_PUBLIC_URL` wins. | -- |
@@ -948,7 +953,6 @@ Env configured for a project never steers Archon's telemetry either. That is `en
 
 - Naming `POSTHOG_HOST` or `POSTHOG_API_KEY` turns telemetry off, also when you have your own host and key.
 - A value that opts out turns telemetry off, and no value lifts your opt-out.
-- Naming a variable that decides the Archon home (`ARCHON_HOME`, `ARCHON_INSTALL_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER` or `WORKSPACE_PATH`) turns telemetry off, because the home's `.env` may then be the project's.
 
 An `archon` command inside a [container run](/guides/container-isolation/) sends nothing, because your settings do not reach the container. When an opt-out variable is set in the command's environment, by you or by the project's configured env, `archon telemetry status` names that variable. Otherwise it says that the Archon process that started the command turned telemetry off.
 

@@ -7,7 +7,7 @@
  * Imports no logger, directly or through another module: `strip-cwd-env` applies this rule
  * before anything reads LOG_LEVEL.
  */
-import { envKeyName, namesHomeInput } from './install-only-keys';
+import { envKeyName } from './install-only-keys';
 
 /**
  * Set by the boot strip when it removed telemetry values that may be a repository's, and inherited
@@ -83,8 +83,8 @@ export function telemetryKeysIn(names: readonly string[]): string[] {
  * The env `configured` for a project (`env:` in its config, its stored variables, a run config),
  * as the processes started with it get it. The project's own programs read these values, so only
  * Archon's {@link INTERNAL_OPT_OUTS} are removed. When the rest would choose a host or key, opt
- * out, could lift the `operator`'s opt-out, or decide the Archon home and so which `.env` in it
- * loads, telemetry is off for the `archon` commands among those processes.
+ * out, or could lift the `operator`'s opt-out, telemetry is off for the `archon` commands among
+ * those processes. Which home's `.env` they load is not the project's choice: `archonHomeEnv`.
  *
  * Pass the configured env alone: merged with the process env, the operator's own host would
  * count as the project's.
@@ -96,7 +96,6 @@ export function withoutTelemetryChoice(
   const own = withoutInternal(configured);
   const names = Object.keys(own);
   const off =
-    namesHomeInput(names) ||
     (telemetryKeysIn(names).length > 0 && telemetryOptOut(operator) !== null) ||
     names.some(name => {
       const key = envKeyName(name);

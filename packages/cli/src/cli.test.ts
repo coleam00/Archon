@@ -347,6 +347,9 @@ console.log(JSON.stringify({ operationId: input.operationId, ok: true, result: {
       `forge:\n  plugins:\n    - plugin: marker\n      command: ${JSON.stringify(process.execPath)}\n      args: [${JSON.stringify(plugin)}]\n  hosts:\n    forge.example: marker\n`
     );
     const savedCliCommand = process.env.ARCHON_CLI_COMMAND;
+    const savedHome = process.env.ARCHON_HOME;
+    // The operator's home: the check takes none from the project's env.
+    process.env.ARCHON_HOME = home;
     process.env.ARCHON_CLI_COMMAND = JSON.stringify([process.execPath, CLI_ENTRY]);
     const start = (userToken: string | undefined) =>
       assertRunForgeAccess(
@@ -369,7 +372,6 @@ console.log(JSON.stringify({ operationId: input.operationId, ok: true, result: {
             envVars: {
               HOME: root,
               USERPROFILE: root,
-              ARCHON_HOME: home,
               ARCHON_TELEMETRY_DISABLED: '1',
               WORKFLOW_ID: '',
             },
@@ -391,6 +393,8 @@ console.log(JSON.stringify({ operationId: input.operationId, ok: true, result: {
     } finally {
       if (savedCliCommand === undefined) delete process.env.ARCHON_CLI_COMMAND;
       else process.env.ARCHON_CLI_COMMAND = savedCliCommand;
+      if (savedHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = savedHome;
       await removeTempTree(root);
     }
   });
