@@ -612,7 +612,8 @@ export type AttentionItemRefRead = (
  * Read the item `ref` names: an item no run holds, or else the item of the run it names. A
  * run an older version paused at a removed pause shape (`isRemovedPauseReason`) is one item
  * whatever pause its ref names: an old `legacy:` or gate ref reads that item, with its reason
- * and `abandon`, never as moved. Every operation that takes a ref reads it here.
+ * and `abandon`, never as moved. So is a run asked to stop: its questions are withdrawn, so a
+ * ref to one reads the stop. Every operation that takes a ref reads it here.
  */
 export async function readAttentionQueueItemByRef(
   source: AttentionQueueSource,
@@ -632,7 +633,9 @@ export async function readAttentionQueueItemByRef(
   const { run, items } = read;
   const named =
     items.find(item => item.ref === ref) ??
-    items.find(item => item.kind === 'unreadable' && isRemovedPauseReason(item.reason));
+    (runStopRequest(run) === undefined
+      ? items.find(item => item.kind === 'unreadable' && isRemovedPauseReason(item.reason))
+      : items[0]);
   if (named !== undefined) return { kind: 'found', item: named, run };
   const [other] = items;
   return other === undefined ? { kind: 'none', run } : { kind: 'moved', item: other, run };

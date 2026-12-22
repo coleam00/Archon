@@ -234,7 +234,7 @@ const ownerLostItemSchema = z
      */
     start: z.object({ requestId: z.string(), hostId: z.string() }).optional(),
     /**
-     * Set when the running run was asked to stop (`runStopRequestSchema`): its executor, which
+     * Set when the run, running or paused, was asked to stop (`runStopRequestSchema`): its executor, which
      * records the cancel, is gone, so only abandon (`runAbandon`) ends it.
      */
     stopRequested: runStopRequestSchema.optional(),
@@ -256,7 +256,7 @@ const stoppingItemSchema = z
   .meta({
     id: 'AttentionQueueStoppingItem',
     description:
-      'A running run that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead.',
+      'A run, running or paused, that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. Any question it had is withdrawn. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead.',
   });
 
 const overdueWaitItemSchema = z

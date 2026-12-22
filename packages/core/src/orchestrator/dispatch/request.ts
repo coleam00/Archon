@@ -1,5 +1,6 @@
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { isOperatorPaused } from '@archon/workflows/schemas/pause-cause';
+import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import {
   isWorkflowWaitContext,
   recordedResumeRefusal,
@@ -79,10 +80,11 @@ async function readContinuation(
 
 /**
  * A paused run a new request for its workflow continues without asking. An operator
- * pause ends only on an explicit resume, so that run is offered, not continued.
+ * pause ends only on an explicit resume, and continuing a run asked to stop would undo the
+ * cancel, so either is offered, not continued.
  */
 export function continuesImplicitly(run: WorkflowRun): boolean {
-  return run.status === 'paused' && !isOperatorPaused(run);
+  return run.status === 'paused' && !isOperatorPaused(run) && runStopRequest(run) === undefined;
 }
 
 /**
