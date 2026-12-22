@@ -14,8 +14,6 @@ import {
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
-import type { IWorkflowStore } from '@archon/workflows/store';
-import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
   attentionLabelKeySchema,
   attentionLabelsSchema,
@@ -26,10 +24,7 @@ import {
   startBindingPreparationStatusSchema,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
-import {
-  bindingRefusalSchema,
-  refusedBindingRetryable,
-} from '@archon/workflows/schemas/binding-refusal';
+import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import {
   attentionClaimSchema,
@@ -37,6 +32,7 @@ import {
   type AttentionClaim,
 } from '@archon/workflows/schemas/attention-claim';
 import { z } from 'zod';
+import { startsOf } from './start-read-back';
 import {
   answerAttentionItem,
   labelAttentionItem,
@@ -325,59 +321,6 @@ export const attentionStartSchema = z.object({
   unread: z.string().optional(),
 });
 export type AttentionStart = z.infer<typeof attentionStartSchema>;
-
-/** Where each readable binding of a start stands, as its receipt reads now. */
-export function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bindings'] {
-  return inspected.bindings.map(binding => ({
-    bindingId: binding.bindingId,
-    hostId: binding.hostId,
-    workflow: binding.intent?.launch.workflowName ?? null,
-    status: binding.status,
-    error: binding.error,
-    retryable: refusedBindingRetryable(binding),
-    refusal: binding.refusal ?? null,
-    disposition: binding.disposition,
-  }));
-}
-
-/** Why the bindings of a start that do not read do not, or undefined when each reads. */
-export function unreadBindings({ damagedBindings }: StartReceiptInspection): string | undefined {
-  return damagedBindings.length === 0
-    ? undefined
-    : damagedBindings.map(({ error }) => error).join('; ');
-}
-
-/**
- * Each start a settlement or a hand-off retry wrote, read back once it returned: a refused one
- * too, so its bindings say whether a retry applies. One that does not read says so (`unread`)
- * and leaves the others reported.
- */
-export async function startsOf(
-  getStartReceipt: IWorkflowStore['getStartReceipt'],
-  receipts: readonly SourceReceiptAcceptance[]
-): Promise<AttentionStart[]> {
-  return Promise.all(
-    receipts.map(async (accepted): Promise<AttentionStart> => {
-      const start = {
-        receiptId: accepted.receipt.id,
-        outcome: accepted.outcome,
-        ...(accepted.reason === undefined ? {} : { reason: accepted.reason }),
-      };
-      try {
-        const inspected = await getStartReceipt(accepted.receipt.id);
-        if (inspected === null) return { ...start, bindings: [], unread: 'the receipt is gone' };
-        const unread = unreadBindings(inspected);
-        return {
-          ...start,
-          bindings: startBindingsOf(inspected),
-          ...(unread === undefined ? {} : { unread }),
-        };
-      } catch (error) {
-        return { ...start, bindings: [], unread: (error as Error).message };
-      }
-    })
-  );
-}
 
 /**
  * What a close of an ask (or of a run's waits) did. `unchanged` when it already was so;

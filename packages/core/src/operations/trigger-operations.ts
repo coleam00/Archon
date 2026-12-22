@@ -18,12 +18,12 @@ import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal'
 import { z } from 'zod';
 import type { HandOffFile } from '../workflows/retry-handoff';
 import { withdrawQueuedStart } from '../workflows/queued-launch-source';
-import { attentionStartSchema, startsOf } from './attention-operations';
+import { attentionStartSchema } from './attention-operations';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
-import { readStartBack, startUnreadableRefusalSchema } from './start-read-back';
+import { readStartBack, startsOf, startUnreadableRefusalSchema } from './start-read-back';
 import { snapshotNote, type TriggerRetryDeps } from './trigger-retry';
 
 /** A listed file a hand-off retry could not hand on: it still does not read, or its asks are open. */

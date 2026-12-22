@@ -1,16 +1,72 @@
 /**
  * A start an operation wrote, read back from its receipt once the surface started it: where
- * each binding stands, and why it was refused when it was. `trigger retry` and `runRestart`
- * both answer from it.
+ * each binding stands, and why it was refused when it was. `runStart`, `runRestart`,
+ * `trigger retry` and an ask's settlement answer from it.
  */
 import { z } from 'zod';
 import { bindingRefusalText, refusalFixLines } from '@archon/workflows/attention-text';
-import type { BindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import {
+  refusedBindingRetryable,
+  type BindingRefusal,
+} from '@archon/workflows/schemas/binding-refusal';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { isPreparationStageFailure } from '../workflows/preparation-refusal';
-import { startBindingsOf, unreadBindings, type AttentionStart } from './attention-operations';
+import type { AttentionStart } from './attention-operations';
+
+/** Where each readable binding of a start stands, as its receipt reads now. */
+function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bindings'] {
+  return inspected.bindings.map(binding => ({
+    bindingId: binding.bindingId,
+    hostId: binding.hostId,
+    workflow: binding.intent?.launch.workflowName ?? null,
+    status: binding.status,
+    error: binding.error,
+    retryable: refusedBindingRetryable(binding),
+    refusal: binding.refusal ?? null,
+    disposition: binding.disposition,
+  }));
+}
+
+/** Why the bindings of a start that do not read do not, or undefined when each reads. */
+function unreadBindings({ damagedBindings }: StartReceiptInspection): string | undefined {
+  return damagedBindings.length === 0
+    ? undefined
+    : damagedBindings.map(({ error }) => error).join('; ');
+}
+
+/**
+ * Each start a settlement or a hand-off retry wrote, read back once it returned: a refused one
+ * too, so its bindings say whether a retry applies. One that does not read says so (`unread`)
+ * and leaves the others reported.
+ */
+export async function startsOf(
+  getStartReceipt: IWorkflowStore['getStartReceipt'],
+  receipts: readonly SourceReceiptAcceptance[]
+): Promise<AttentionStart[]> {
+  return Promise.all(
+    receipts.map(async (accepted): Promise<AttentionStart> => {
+      const start = {
+        receiptId: accepted.receipt.id,
+        outcome: accepted.outcome,
+        ...(accepted.reason === undefined ? {} : { reason: accepted.reason }),
+      };
+      try {
+        const inspected = await getStartReceipt(accepted.receipt.id);
+        if (inspected === null) return { ...start, bindings: [], unread: 'the receipt is gone' };
+        const unread = unreadBindings(inspected);
+        return {
+          ...start,
+          bindings: startBindingsOf(inspected),
+          ...(unread === undefined ? {} : { unread }),
+        };
+      } catch (error) {
+        return { ...start, bindings: [], unread: (error as Error).message };
+      }
+    })
+  );
+}
 
 /** Why a written start was refused: its recorded refusal, in words and as data. */
 export interface RefusedStart {
