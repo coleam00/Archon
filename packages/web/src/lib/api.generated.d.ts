@@ -3896,7 +3896,7 @@ export interface paths {
             'application/json': components['schemas']['RunRestartRefusalError'];
           };
         };
-        /** @description The run has not ended, its record cannot describe a restart, its start was refused, or the item names no one stopped run */
+        /** @description The run has not ended, its record cannot describe a restart, its start was refused or does not read, or the item names no one stopped run */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3999,7 +3999,7 @@ export interface paths {
             'application/json': components['schemas']['RunStartRefusalError'];
           };
         };
-        /** @description The run it continues cannot be continued, or its start was refused */
+        /** @description The run it continues cannot be continued, or its start was refused or does not read */
         409: {
           headers: {
             [name: string]: unknown;
@@ -12202,6 +12202,7 @@ export interface components {
         workflow: string | null;
         itemKey: string | null;
         ownerId: string;
+        unread?: string;
       };
     };
     /** @description A queued start whose stored launch does not read, which holds up the starts queued behind it, shown in every scope. Withdrawing it (`triggerWithdraw`) closes it. Every drain of its host fails while it is queued: once one has, `drainFailed` carries that host's recorded failure and this item stands for the host's `drain_failed`; after withdrawing, the operator drains the host again (on the CLI: `archon trigger drain --host`). */
@@ -13703,6 +13704,12 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'not_grantable';
           message: string;
         }
@@ -15072,6 +15079,12 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'input_invalid';
           message: string;
         };
@@ -15313,6 +15326,12 @@ export interface components {
             problem?: string;
             inputs?: string[];
           };
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
         }
       | {
           /** @enum {string} */
@@ -17053,6 +17072,8 @@ export interface components {
               | 'uncommitted_unverified'
               | 'held'
               | 'holder_unverified'
+              | 'remote_ambiguous'
+              | 'remote_unverified'
               | 'open_pull_request'
               | 'pull_request_unverified'
               | 'remote_branch_missing'

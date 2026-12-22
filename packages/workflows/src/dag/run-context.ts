@@ -25,6 +25,7 @@ import type {
   GraphPlan,
   NodeArtifactLoopFrame,
   NodeOutput,
+  NamedSessionRecord,
   SandboxSettings,
   SessionCursor,
   WebSearchMode,
@@ -34,11 +35,7 @@ import type {
 import type { DagResumeSnapshot, PersistedNodeOutput, PriorFailedNode } from '../store';
 import type { ReplayPlan } from './replay-plan';
 import type { RunBudgetLedger } from '../run-budget';
-import {
-  isExportedSessionKey,
-  type NamedSessionRecord,
-  type ResumeLineage,
-} from './resume-lineage';
+import { isExportedSessionKey, type ResumeLineage } from './resume-lineage';
 import type { ModelAliasPreset, ResolvedAiProfile, TierName } from '../model-validation';
 import type { ExecutionContext, ProviderCapabilities, TokenUsage } from '@archon/provider-contract';
 import type { LoopBodyScope } from './loop-scope';

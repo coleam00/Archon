@@ -8,8 +8,10 @@ import {
   requestSchema,
   queuedRequestSchema,
   requestEnvelopeSchema,
-  receiptSchema,
+  readReceiptDocument,
   pathFor,
+  type ReceiptDocument,
+  type StoredReceipt,
   type Request,
   type Slot,
   type Receipt,
@@ -85,6 +87,8 @@ export interface AdmissionTransaction {
   read<S extends z.ZodType>(path: string, schema: S): Promise<z.output<S> | null>;
   request(id: string): Promise<Request | null>;
   receipt(id: string): Promise<Receipt | null>;
+  /** The receipt with the bindings of its document that do not read (`readReceiptDocument`). */
+  receiptDocument(id: string): Promise<ReceiptDocument | null>;
   /** The slot document; a `declaredCapacity` replaces its recorded capacity. */
   slot(resource: string, declaredCapacity?: number): Promise<Slot>;
   /** The slot document with only its live holders, as occupancy counts them. */
@@ -101,6 +105,8 @@ export interface AdmissionTransaction {
     launch: Request['launch']
   ): Promise<StartBlocker | null>;
   binding(input: BindingIdentity): Promise<Binding | undefined>;
+  /** `binding` as stored, whether or not it reads; a change through it is written. */
+  storedBinding(input: BindingIdentity): Promise<StoredReceipt['bindings'][number] | undefined>;
   owned(input: PreparationOwner): Promise<Binding | undefined>;
   canClaim(id: string): Promise<boolean>;
   /**
@@ -120,18 +126,26 @@ export function createAdmissionTransaction(
   const documents: Record<string, unknown> = {};
   const events: WorkflowEventRow[] = [];
   const slots = new Map<string, Slot>();
-  const receipts = new Map<string, z.infer<typeof receiptSchema>>();
+  const receipts = new Map<string, ReceiptDocument>();
   async function read<S extends z.ZodType>(path: string, schema: S): Promise<z.output<S> | null> {
     const raw = path in documents ? documents[path] : await readJson(join(root, path));
     return raw === undefined ? null : schema.parse(raw);
   }
   const request = (id: string): Promise<Request | null> =>
     read(pathFor('requests', id), requestSchema);
-  async function receipt(id: string): Promise<Receipt | null> {
-    const row = receipts.get(id) ?? (await read(pathFor('receipts', id), receiptSchema));
+  async function receiptDocument(id: string): Promise<ReceiptDocument | null> {
+    const path = pathFor('receipts', id);
+    const row =
+      receipts.get(id) ??
+      (await read(
+        path,
+        z.unknown().transform(raw => readReceiptDocument(raw, path))
+      ));
     if (row) receipts.set(id, row);
     return row;
   }
+  const receipt = async (id: string): Promise<Receipt | null> =>
+    (await receiptDocument(id))?.receipt ?? null;
   async function slot(resource: string, declaredCapacity?: number): Promise<Slot> {
     const path = pathFor('slots', resource);
     const schema = slotSchema(join(root, path));
@@ -525,11 +539,19 @@ export function createAdmissionTransaction(
       events.push(...history.slice(-1));
     }
   }
-  async function binding(input: BindingIdentity): Promise<Binding | undefined> {
-    const row = await receipt(input.receiptId);
-    const item = row?.bindings.find(item => item.bindingId === input.bindingId);
-    if (row && item) documents[pathFor('receipts', row.id)] = row;
+  async function storedBinding(
+    input: BindingIdentity
+  ): Promise<StoredReceipt['bindings'][number] | undefined> {
+    const row = await receiptDocument(input.receiptId);
+    const item = row?.document.bindings.find(item => item.bindingId === input.bindingId);
+    // The document, not the readable view: a write keeps a damaged sibling as stored.
+    if (row && item) documents[pathFor('receipts', input.receiptId)] = row.document;
     return item;
+  }
+  async function binding(input: BindingIdentity): Promise<Binding | undefined> {
+    const stored = await storedBinding(input);
+    // A readable binding is the same object in the document and in the view.
+    return (await receipt(input.receiptId))?.bindings.find(item => item === stored);
   }
   async function owned(input: PreparationOwner): Promise<Binding | undefined> {
     const item = await binding(input);
@@ -604,6 +626,7 @@ export function createAdmissionTransaction(
     read,
     request,
     receipt,
+    receiptDocument,
     slot,
     live,
     occupancy,
@@ -611,6 +634,7 @@ export function createAdmissionTransaction(
     admitExisting,
     admitPending,
     binding,
+    storedBinding,
     owned,
     canClaim,
     resume,

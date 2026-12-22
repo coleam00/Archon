@@ -34,7 +34,7 @@ import {
   runTargetRefusalSchemas,
   type RunTargetDeps,
 } from './run-target';
-import { readStartBack } from './start-read-back';
+import { readStartBack, startUnreadableRefusalSchema } from './start-read-back';
 
 /** What `runRestart` reads and writes, beside the run target. */
 export interface RunRestartDeps extends RunTargetDeps {
@@ -127,6 +127,7 @@ export const runRestartRefusalSchema = z.discriminatedUnion('code', [
     reason: z.string(),
     refusal: bindingRefusalSchema.optional(),
   }),
+  startUnreadableRefusalSchema,
   inputInvalidRefusalSchema,
 ]);
 export type RunRestartRefusal = z.infer<typeof runRestartRefusalSchema>;
@@ -145,13 +146,14 @@ export const runRestartRefusals = refusalSet({
     project_missing: 'conflict',
     no_start_user: 'conflict',
     refused: 'conflict',
+    start_unreadable: 'conflict',
     input_invalid: 'invalid',
   },
   described: {
     unknown: 'No run, project or item matches the target',
     forbidden: 'The caller may not restart the run',
     conflict:
-      'The run has not ended, its record cannot describe a restart, its start was refused, or the item names no one stopped run',
+      'The run has not ended, its record cannot describe a restart, its start was refused or does not read, or the item names no one stopped run',
     invalid: 'The target is not one run or one item of one project',
   },
 });
@@ -219,6 +221,7 @@ const runRestart = operation(operatorDeclarations.runRestart, {
       'project_missing',
       'no_start_user',
       'refused',
+      'start_unreadable',
     ],
   },
   run: async (deps, input, actor) => {
@@ -243,11 +246,9 @@ const runRestart = operation(operatorDeclarations.runRestart, {
     const receiptId = acceptance.receipt.id;
     await runRestart.store.acceptStartReceipt(acceptance);
     await runRestart.started([acceptance]);
-    const { start, inspected, refused } = await readStartBack(
-      runRestart.store.getStartReceipt,
-      receiptId,
-      acceptance
-    );
+    const read = await readStartBack(runRestart.store.getStartReceipt, receiptId, acceptance);
+    if ('unreadable' in read) return refuse(read.unreadable);
+    const { start, inspected, refused } = read;
     if (refused !== undefined)
       return refuse({
         code: 'refused',
