@@ -6,6 +6,7 @@ import { DatabaseSchemaNotCurrentError } from './read-only';
 import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
 import type { DbNotificationListener, IDatabase, QueryResult, SqlDialect } from './types';
+import { transactionNotes } from './transaction-notes';
 import { WORKFLOW_EVENT_NOTIFY_CHANNEL } from './types';
 import { POSTGRES_ATTENTION_SEQUENCE_SQL } from './attention-sequence-sql';
 import { createLogger } from '@archon/paths';
@@ -86,47 +87,58 @@ SELECT
 const RETRYABLE_SQLSTATES = new Set(['40P01', '40001']);
 const RETRY_ATTEMPTS = 4;
 
-/** A transaction open longer than this is logged with where its time went (`transactionClock`). */
+/**
+ * A transaction open this long, or kept waiting this long by its own process between two
+ * statements, is logged (`transactionClock`).
+ */
 const SLOW_TRANSACTION_MS = 1000;
 
 /**
- * Where an open transaction's time goes. The longest client-side gap is the time between one
+ * Where an open transaction's time goes. A client-side gap is the time between one
  * statement's result arriving and the next statement being sent: the process was doing other
  * work, or its event loop was busy, while the transaction (and any lock it took) stayed open.
- * Server time and the network are outside the gaps. No SQL text or parameters are kept.
+ * Server time, lock waits and the network are outside the gaps. No SQL text or parameters are
+ * kept.
  */
 function transactionClock() {
   const began = performance.now();
   let statements = 0;
   let idleSince = began;
   let longestGapMs = 0;
-  let gapAfterStatement = 0;
   return {
     sending(): void {
-      const gap = performance.now() - idleSince;
-      if (gap > longestGapMs) {
-        longestGapMs = gap;
-        gapAfterStatement = statements;
-      }
+      longestGapMs = Math.max(longestGapMs, performance.now() - idleSince);
     },
     received(): void {
       statements += 1;
       idleSince = performance.now();
     },
-    /** The log fields of a slow transaction, or undefined for one that was not slow. */
-    slow():
-      | { statements: number; totalMs: number; longestGapMs: number; gapAfterStatement: number }
-      | undefined {
-      const totalMs = performance.now() - began;
-      if (totalMs <= SLOW_TRANSACTION_MS) return undefined;
+    times(): { statements: number; totalMs: number; longestGapMs: number } {
       return {
         statements,
-        totalMs: Math.round(totalMs),
+        totalMs: Math.round(performance.now() - began),
         longestGapMs: Math.round(longestGapMs),
-        gapAfterStatement,
       };
     },
   };
+}
+
+/**
+ * A transaction its own process kept waiting between two statements for `SLOW_TRANSACTION_MS`
+ * or more is a warning, with its name and the advisory locks it held (`transactionNotes`): those
+ * locks waited on this process. One
+ * that was only open that long, with its time in the server, lock waits or the network, is
+ * logged at debug.
+ */
+function logSlowTransaction(
+  times: ReturnType<ReturnType<typeof transactionClock>['times']>,
+  notes: ReturnType<typeof transactionNotes> | undefined
+): void {
+  if (times.totalMs < SLOW_TRANSACTION_MS) return;
+  const fields = { ...(notes ?? { advisoryLocks: [] }), ...times };
+  if (times.longestGapMs >= SLOW_TRANSACTION_MS)
+    getLog().warn(fields, 'db.postgres_transaction_stalled');
+  else getLog().debug(fields, 'db.postgres_transaction_slow');
 }
 
 function isRetryable(error: unknown): error is { code: string } {
@@ -412,9 +424,10 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
       clock.received();
       return result;
     };
+    let txQuery: (<U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) | undefined;
     try {
       await send('BEGIN');
-      const txQuery = async <U>(sql: string, params?: unknown[]): Promise<QueryResult<U>> => {
+      txQuery = async <U>(sql: string, params?: unknown[]): Promise<QueryResult<U>> => {
         try {
           const result = await send(sql, params);
           return {
@@ -446,8 +459,7 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
       throw conflict ?? e;
     } finally {
       client.release();
-      const slow = clock.slow();
-      if (slow) getLog().warn(slow, 'db.postgres_transaction_slow');
+      logSlowTransaction(clock.times(), txQuery && transactionNotes(txQuery));
     }
   }
 

@@ -50,6 +50,7 @@ import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-meta
 import { claimCheckout } from './checkout-claim';
 import { readHoldCover } from './holds';
 import { getDatabase, getDialect, pool } from './connection';
+import { nameTransaction } from './adapters/transaction-notes';
 import {
   addResourceSlotHolder,
   lockAdmission,
@@ -414,6 +415,7 @@ export async function resumeWorkflowRun(
     | { admitted: CheckoutClaimedRun };
   try {
     updateResult = await getDatabase().withTransaction(async query => {
+      nameTransaction(query, 'admission.resume');
       const prior = await lockPriorRun(query, id);
       if (!prior) return { rowCount: 0 };
       // Refused before any admission write: its frozen source is gone. The row lock holds
@@ -497,6 +499,7 @@ export async function recoverCancelledFanOutRun(
 
   try {
     return await getDatabase().withTransaction(async query => {
+      nameTransaction(query, 'admission.fan_out_recovery');
       const released = await runCheckoutReleased(query, id);
       if (released) throw released;
       // Decided before the write (`decideStart`): a child recovered after its whole tree ended

@@ -50,6 +50,7 @@ import { countStartLimits, type StartLimitColumns } from './start-limits';
 export { readItemStartLimits } from './start-limits';
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run';
 import { getDatabase, getDialect } from './connection';
+import { nameTransaction } from './adapters/transaction-notes';
 import {
   addResourceSlotHolder,
   configuredAdmissionCapacity,
@@ -232,7 +233,10 @@ export async function admitResourceStart(
   intent: ResourceStartIntent
 ): Promise<ResourceStartDisposition> {
   const config = await loadAdmissionConfig();
-  return getDatabase().withTransaction(query => admitResourceStartWithQuery(query, config, intent));
+  return getDatabase().withTransaction(query => {
+    nameTransaction(query, 'admission.start');
+    return admitResourceStartWithQuery(query, config, intent);
+  });
 }
 
 export async function admitPendingRun(input: {
@@ -244,6 +248,7 @@ export async function admitPendingRun(input: {
   const id = launch.run.id;
   const config = await loadAdmissionConfig();
   return getDatabase().withTransaction(async query => {
+    nameTransaction(query, 'admission.hand_start');
     await lockAdmission(query);
     // A hand start is checked against its own number and leaves the slot's recorded one.
     await lockResourceSlot(query, input.resource);
@@ -319,6 +324,7 @@ export async function drainResourceStarts(options: {
 }): Promise<(ResourceStartDisposition | ReturnedQueuedStart)[]> {
   const config = await loadAdmissionConfig();
   return getDatabase().withTransaction(async query => {
+    nameTransaction(query, 'admission.drain');
     const facts = await readAdmissionFacts(query, config);
     const { capacity } = await lockResourceSlotForAdmission(query, facts.config, options.resource);
     const slot = await resourceStartOccupancy(query, facts, options.resource, capacity);
@@ -612,6 +618,7 @@ export async function completeStartBindingPreparation(
 ): Promise<ResourceStartDisposition | HeldPreparation | RefusedPreparation | null> {
   const config = await loadAdmissionConfig();
   return getDatabase().withTransaction(async query => {
+    nameTransaction(query, 'admission.binding_start');
     const binding = await query<Record<string, unknown> & { item_key: string | null }>(
       // Every column `readStoredIntent` reads.
       `SELECT * FROM remote_agent_start_receipt_bindings
@@ -740,6 +747,7 @@ export async function returnQueuedStartToPreparation(
   input: QueuedBindingStart
 ): Promise<PreparedWorkflowLaunch | null> {
   return getDatabase().withTransaction(async query => {
+    nameTransaction(query, 'admission.return_to_preparation');
     await lockAdmission(query);
     return returnToPreparation(query, input);
   });

@@ -55,6 +55,7 @@ import {
   type AdmissionConfig,
 } from '../config/concurrency-config';
 import { getDatabase, getDatabaseType, getDialect } from './connection';
+import { forgetAdvisoryXactLock, takeAdvisoryXactLock } from './adapters/transaction-notes';
 import { normalizeMetadata } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
 import {
@@ -80,13 +81,6 @@ const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).joi
 export const ADMISSION_LOCK_KEY = 1797;
 
 /**
- * The admission lock each open transaction holds, by the transaction's query function, which
- * the adapter makes for each transaction (and each retry). Taking the lock again is one more
- * round trip with every other admission of the install waiting behind it.
- */
-const heldAdmission = new WeakMap<TransactionQuery, 'shared' | 'exclusive'>();
-
-/**
  * Serialize admission decisions for the rest of the transaction. Different resource rows
  * can reserve the same checkout, and starts of one workflow on one item can name different
  * resources, so one lock covers every slot. A claim decided by the install hold alone takes
@@ -98,18 +92,12 @@ const heldAdmission = new WeakMap<TransactionQuery, 'shared' | 'exclusive'>();
  * (`readAdmissionFacts`), and each slot adds only its own rows (`resourceStartOccupancy`). The
  * concurrency config is read before the lock and only checked under it
  * (`checkedAdmissionConfig`), and nothing else runs while it is held but this transaction's own
- * statements: no file read, no second pooled connection.
+ * statements: no file read, no second pooled connection. A transaction that already holds it
+ * sends nothing (`takeAdvisoryXactLock`).
  */
 export async function lockAdmission(query: TransactionQuery): Promise<void> {
-  if (getDatabaseType() !== 'postgresql') return;
-  const held = heldAdmission.get(query);
-  if (held === 'exclusive') return;
-  // Advisory locks do not upgrade, and exclusive after shared deadlocks with another holder
-  // doing the same.
-  if (held === 'shared')
-    throw new Error('The admission lock is held shared in this transaction; it cannot upgrade');
-  await query(`SELECT pg_advisory_xact_lock(${ADMISSION_LOCK_KEY})`);
-  heldAdmission.set(query, 'exclusive');
+  if (getDatabaseType() === 'postgresql')
+    await takeAdvisoryXactLock(query, ADMISSION_LOCK_KEY, 'exclusive');
 }
 
 /**
@@ -129,11 +117,10 @@ export async function shareAdmissionWithoutLimit(
 ): Promise<boolean> {
   if (getDatabaseType() !== 'postgresql' || !noRunLimit(config)) return false;
   await query('SAVEPOINT admission_shared');
-  await query(`SELECT pg_advisory_xact_lock_shared(${ADMISSION_LOCK_KEY})`);
-  heldAdmission.set(query, 'shared');
+  await takeAdvisoryXactLock(query, ADMISSION_LOCK_KEY, 'shared');
   if (noRunLimit(await checkedAdmissionConfig(config))) return true;
   await query('ROLLBACK TO SAVEPOINT admission_shared');
-  heldAdmission.delete(query);
+  forgetAdvisoryXactLock(query, ADMISSION_LOCK_KEY);
   return false;
 }
 

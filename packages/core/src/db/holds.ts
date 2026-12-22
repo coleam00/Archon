@@ -26,6 +26,7 @@ import {
 import type { HoldWithdrawal } from '@archon/workflows/resource-start-store';
 import { HoldRefusedError } from '@archon/workflows/store';
 import { getDatabase } from './connection';
+import { nameTransaction } from './adapters/transaction-notes';
 import { ensureItemInProject } from './items';
 import { partOfClosureCte } from './item-priorities';
 import { lockAdmission, type TransactionQuery } from './resource-slots';
@@ -261,6 +262,7 @@ export async function setHold(input: {
   reason: string | null;
 }): Promise<{ hold: Hold; alreadySet: boolean }> {
   return getDatabase().withTransaction(async query => {
+    nameTransaction(query, 'hold.set');
     await lockAdmission(query);
     const { target } = input;
     if (target.scope === 'install') {
@@ -301,6 +303,7 @@ export async function allowHold(input: {
   reason: string | null;
 }): Promise<{ allows: HoldAllow[]; alreadySet: boolean }> {
   return getDatabase().withTransaction(async query => {
+    nameTransaction(query, 'hold.allow');
     await lockAdmission(query);
     const { target } = input;
     const scope = await resolveTarget(query, target, true);
@@ -364,6 +367,7 @@ export async function withdrawHold(
   expected?: { setId: string }
 ): Promise<HoldWithdrawal> {
   return getDatabase().withTransaction(async (query): Promise<HoldWithdrawal> => {
+    nameTransaction(query, 'hold.withdraw');
     await lockAdmission(query);
     const { holds, allows } = await readHolds(query);
     if (target.scope === 'install') {

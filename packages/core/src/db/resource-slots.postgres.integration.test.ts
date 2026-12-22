@@ -18,6 +18,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import type { Pool as PgPool } from 'pg';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { nameTransaction } from './adapters/transaction-notes';
 import { StartHeldError, RunLimitError, WorkflowItemHeldError } from '@archon/workflows/store';
 
 // `retryConflicts` reruns a deadlocked transaction and only warns, so a warning is the one
@@ -547,27 +548,41 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     }
   });
 
-  test('a transaction its own process stalls between statements is logged with that gap', async () => {
+  test('a transaction its own process stalls while it holds the admission lock is a warning naming both', async () => {
     warnings.length = 0;
     await db.withTransaction(async query => {
-      await query('SELECT 1');
+      nameTransaction(query, 'test.stall');
+      await slots.lockAdmission(query);
       // A busy event loop: nothing runs, and the open transaction waits for this process.
       const until = performance.now() + 1100;
       while (performance.now() < until);
-      await query('SELECT 2');
+      await query('SELECT 1');
     });
-    const slow = warnings.filter(([, event]) => event === 'db.postgres_transaction_slow');
-    expect(slow).toHaveLength(1);
-    const fields = slow[0]?.[0] as Record<string, number>;
-    // BEGIN and SELECT 1 had returned when the process stalled; COMMIT is the fourth statement.
-    expect(fields).toMatchObject({ statements: 4, gapAfterStatement: 2 });
-    expect(fields.longestGapMs).toBeGreaterThanOrEqual(1100);
+    const stalled = warnings.filter(([, event]) => event === 'db.postgres_transaction_stalled');
+    expect(stalled).toHaveLength(1);
+    const fields = stalled[0]?.[0] as Record<string, unknown>;
+    // BEGIN, the lock, SELECT 1 and COMMIT. No SQL text or parameters.
     expect(Object.keys(fields).sort()).toEqual([
-      'gapAfterStatement',
+      'advisoryLocks',
       'longestGapMs',
+      'name',
       'statements',
       'totalMs',
     ]);
+    expect(fields).toMatchObject({
+      name: 'test.stall',
+      advisoryLocks: [`${slots.ADMISSION_LOCK_KEY}:exclusive`],
+      statements: 4,
+    });
+    expect(fields.longestGapMs as number).toBeGreaterThanOrEqual(1100);
+  });
+
+  test('a transaction that only waits on the server for a second is not a warning', async () => {
+    warnings.length = 0;
+    await db.withTransaction(async query => {
+      await query('SELECT pg_sleep(1.1)');
+    });
+    expect(warnings).toEqual([]);
   });
 
   test('a held claim reports the hold even when the run limit config is broken', async () => {
@@ -608,8 +623,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
           ).toBe(true);
       }
       expect(settled.filter(result => result.status === 'fulfilled')).toHaveLength(3);
-      // A claim that waited long for the lock is logged slow; only a retry is a deadlock.
-      expect(warnings.filter(([, event]) => event !== 'db.postgres_transaction_slow')).toEqual([]);
+      expect(warnings).toEqual([]);
     } finally {
       await writeRunLimit(undefined);
     }
