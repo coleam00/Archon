@@ -273,7 +273,9 @@ export interface WorktreeLock {
 }
 
 /**
- * Release a worktree lock. Throws if the worktree is not locked.
+ * Release a worktree lock. Git reads every worktree's admin entry to do it, so this
+ * briefly waits out one that a concurrent add is still writing. A failure that lasts,
+ * such as a worktree that is not locked, still throws.
  *
  * There is no counterpart that takes a lock: a worktree Archon creates is locked
  * by `git worktree add --lock`, because taking the lock as a separate step
@@ -283,9 +285,14 @@ export async function unlockWorktree(
   repoPath: RepoPath,
   worktreePath: WorktreePath
 ): Promise<void> {
-  await execFileAsync('git', ['-C', repoPath, 'worktree', 'unlock', worktreePath], {
-    timeout: 15000,
-  });
+  await waitOutGitLocks(
+    () =>
+      execFileAsync('git', ['-C', repoPath, 'worktree', 'unlock', worktreePath], {
+        timeout: 15000,
+      }),
+    { event: 'worktree_unlock', path: repoPath },
+    SHORT_LOCK_WAIT_MS
+  );
 }
 
 /**
