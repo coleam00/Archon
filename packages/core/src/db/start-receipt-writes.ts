@@ -1,5 +1,6 @@
 import { storedBindingRefusal, storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
+import { ObservationMetNoWaitError } from '@archon/workflows/webhook-source-plugin';
 import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schemas/start-grant';
 import {
   type ResourceStartBindingIntent,
@@ -7,6 +8,7 @@ import {
   startCause,
 } from '@archon/workflows/schemas/resource-start';
 import { splitEventDerived } from '@archon/workflows/schemas/event-derived-intent';
+import { checkoutHasRemote } from '../services/registration-remote';
 import { getDatabase } from './connection';
 import { ACT_COLUMNS, actColumns } from './item-act';
 import { giveItemPriority } from './item-priorities';
@@ -18,9 +20,11 @@ import type { TransactionQuery as Query } from './resource-slots';
 
 /**
  * Record a receipt. A binding that wakes a wait is resolved against the open waits in the
- * same transaction (`resolveWakes`), with its launch's project from `projectKeyOf`, and,
+ * same transaction (`resolveWakes`), with its launch's project from `projectKeyOf`, whether
+ * the launch checkout has a remote for the repository the wake names, and,
  * for one that carries `{ input }` reads, the problems `wakes.inputProblems` finds for each
  * run it could wake, both read first.
+ * An observation that meets no wait is not recorded; see `ObservationMetNoWaitError`.
  * The resolution runs only after this transaction has claimed the delivery by writing the
  * receipt's row: a concurrent delivery with the same identity waits on that row and then
  * replays, so it can never close a wait (one opened since, say) for a receipt that is not
@@ -49,6 +53,7 @@ export async function acceptStartReceipt(
         inputProblems.set(waiting.runId, await wakes.inputProblems({ ...binding, wake }, waiting));
     prepared.set(binding.bindingId, {
       projectKey: await projectKeyOf(binding.launch.cwd),
+      ...(wake.repo && { foreignRepo: await foreignRepo(binding.launch.cwd, wake.repo) }),
       inputProblems,
     });
   }
@@ -59,7 +64,8 @@ export async function acceptStartReceipt(
       input,
       prepared.size === 0
         ? undefined
-        : claimed => resolveWakes(query, claimed, prepared, wakes?.start)
+        : async claimed =>
+            metSomeWait(input, await resolveWakes(query, claimed, prepared, wakes?.start))
     );
     if (grant !== undefined) {
       if (accepted.replay)
@@ -88,6 +94,42 @@ export async function acceptStartReceipt(
     }
     return accepted;
   });
+}
+
+/**
+ * `resolved`, unless `input` is an observation that met no wait: then the receipt's
+ * transaction rolls back (`ObservationMetNoWaitError`). A refused start is still recorded.
+ */
+function metSomeWait(
+  input: SourceReceiptAcceptance,
+  resolved: SourceReceiptAcceptance
+): SourceReceiptAcceptance {
+  const observed =
+    input.bindings.length > 0 &&
+    input.bindings.every(binding => binding.wake?.observedItemKey !== undefined);
+  const unmet =
+    resolved.outcome === 'unmatched' &&
+    (resolved.evaluatedBindings ?? []).every(binding => binding.status === 'unmatched');
+  if (observed && unmet) throw new ObservationMetNoWaitError(resolved.reason ?? 'no open wait');
+  return resolved;
+}
+
+/**
+ * Why `repo` is not the repository of the checkout at `cwd`, or undefined when one of its
+ * remotes points there: the rule `archon pack bindings --repo` accepts a checkout by, so a
+ * fork clone whose bindings pin its upstream keeps matching.
+ */
+async function foreignRepo(
+  cwd: string,
+  repo: { host: string; path: string }
+): Promise<string | undefined> {
+  const named = `${repo.host}/${repo.path}`;
+  try {
+    if (await checkoutHasRemote(cwd, `https://${named}`)) return undefined;
+    return `no remote of launch.cwd '${cwd}' points at ${named}`;
+  } catch (error) {
+    return `the remotes of launch.cwd '${cwd}' cannot be read: ${(error as Error).message}`;
+  }
 }
 
 /**
