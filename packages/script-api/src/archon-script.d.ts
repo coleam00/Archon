@@ -3602,6 +3602,9 @@ declare module 'archon:script' {
         readonly kind: 'queued';
         readonly requestId: string;
         readonly resource: string;
+      } | {
+        readonly kind: 'damaged_receipt';
+        readonly document: string;
       }>;
       readonly drainWith: string;
     } | {
@@ -4947,6 +4950,9 @@ declare module 'archon:script' {
           readonly kind: 'queued';
           readonly requestId: string;
           readonly resource: string;
+        } | {
+          readonly kind: 'damaged_receipt';
+          readonly document: string;
         }>;
         readonly drainWith: string;
       } | {
