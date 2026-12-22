@@ -284,7 +284,9 @@ function readRunProvenance(raw: RawWorkflowRun) {
     workerPlatformId: raw.worker_platform_id ?? null,
     origin: raw.platform_type ?? null,
     parentRunId: raw.parent_run_id ?? null,
-    operatorActions: raw.operator_actions ?? { pause: true },
+    // Older servers omit operator_actions. Preserve the safe pre-projection behaviour
+    // for those responses without offering Pause on a sub-run.
+    operatorActions: raw.operator_actions ?? { pause: raw.parent_run_id == null },
     rootRun: raw.root_run ? { id: raw.root_run.id, projectId: raw.root_run.codebase_id } : null,
     continuedFromRunId: raw.continued_from_run_id ?? null,
     adoptedBy: raw.adopted_by ?? [],

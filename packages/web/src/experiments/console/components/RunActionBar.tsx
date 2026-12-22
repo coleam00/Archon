@@ -29,7 +29,7 @@ function SubRunPauseHint({ run, parentRunId }: { run: Run; parentRunId: string }
   const relation = run.rootRun ? 'root' : 'parent';
   return (
     <span className="text-console-12 text-text-tertiary">
-      Pause is available from the root run.{' '}
+      Check the root run for available actions.{' '}
       <Link
         to={runDetailPath(target)}
         title={target.id}

@@ -80,7 +80,7 @@ export async function pauseWorkflow(
 }
 
 function assertPausable(run: WorkflowRun): void {
-  if (run.status === 'running') return;
+  if (pauseRefusalOf(run) === null) return;
   const paused = run.status === 'paused' ? operatorPause(run) : null;
   const reason =
     paused !== null

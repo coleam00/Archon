@@ -292,7 +292,7 @@ test.each([
   );
   expect(link?.getAttribute('title')).toBe(root);
   expect(link?.textContent).toBe('Open root run 4f035b1e');
-  expect(document.body.textContent).toContain('Pause is available from the root run');
+  expect(document.body.textContent).toContain('Check the root run for available actions');
 });
 
 test('a sub-run labels the immediate parent when the root is unavailable', () => {
