@@ -76,7 +76,8 @@ See [Database and file storage](/reference/database/) for file layout, recovery 
 Create `~/.archon/config.yaml` for user-wide preferences:
 
 ```yaml
-# Bot name shown in messages (global config only). BOT_DISPLAY_NAME overrides it.
+# The @mention the GitHub bot answers to (global config only). GITHUB_BOT_MENTION,
+# then BOT_DISPLAY_NAME, override it.
 botName: Archon # the default
 
 # Default AI assistant
