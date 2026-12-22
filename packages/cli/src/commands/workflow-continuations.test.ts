@@ -21,7 +21,8 @@ import {
   type WakeLastPass,
 } from '@archon/core/workflows/wake-last-pass';
 import type { InstalledJob } from '../triggers/native-schedule';
-import { cliProgramArguments, installationOf } from '../utils/cli-program-arguments';
+import { archonCliInvocation } from '@archon/paths/cli-command';
+import { installationOf } from '../utils/cli-program-arguments';
 function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   return {
     origin: { conversationId: 'conv' },
@@ -929,9 +930,9 @@ test("status says whether the installed job's own watch passed a wake on this ar
         executable: null,
         executableMissing: false,
       });
-      installedJob = { archonHome: home, programArguments: cliProgramArguments(), key: JOB_KEY };
+      installedJob = { archonHome: home, programArguments: archonCliInvocation(), key: JOB_KEY };
       const at = '2026-12-11T10:00:00.000Z';
-      const installation = installationOf(cliProgramArguments());
+      const installation = installationOf(archonCliInvocation());
       await writeWakeLastPass(wakeLastPassPath(workflowWakeScheduleTarget()), {
         at,
         pid: 7,
