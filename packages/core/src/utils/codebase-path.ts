@@ -9,13 +9,18 @@ import { quoteCommandArg } from '../utils/command-args';
 /**
  * How an operator is told to move a project to another checkout path: the `projectMove`
  * operation, by its name and input keys, with the CLI spelling beside it. Every refusal and
- * warning that offers a move names it through here.
+ * warning that offers a move names it through here. Without `path` only the CLI spelling shows a
+ * placeholder; the half every surface reads says in words what to give.
  */
-export function moveProjectRemedy(project = '<id|name>', path = '<absolute-path>'): string {
+export function moveProjectRemedy(project = '<id|name>', path?: string): string {
   const { name, cli } = operatorDeclarations.projectMove;
+  const destination =
+    path === undefined
+      ? "path set to its checkout's absolute path"
+      : `path ${quoteCommandArg(path)}`;
   return (
-    `${name} with project ${quoteCommandArg(project)} and path ${quoteCommandArg(path)} ` +
-    `(on the CLI: \`archon ${cli.command.join(' ')} --project ${shellWord(project)} --path ${shellWord(path)}\`)`
+    `${name} with project ${quoteCommandArg(project)} and ${destination} ` +
+    `(on the CLI: \`archon ${cli.command.join(' ')} --project ${shellWord(project)} --path ${shellWord(path ?? '<absolute-path>')}\`)`
   );
 }
 

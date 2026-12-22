@@ -219,6 +219,29 @@ test('invoke_workflow resolves a project registered after the tool was built', a
   expect(launches[0]?.codebase.name).toBe('fresh-app');
 });
 
+test('a project whose stored path is not absolute is refused with its repair, and another still launches', async () => {
+  const launches: ChatLaunch[] = [];
+  const tool = buildInvokeWorkflowTool({
+    workflows: [makeTestWorkflowWithSource({ name: 'archon-ship' })],
+    listCodebaseClaims: () =>
+      Promise.resolve([
+        { ...makeCodebase('broken'), default_cwd: 'code/broken' },
+        makeCodebase('good'),
+      ]),
+    onLaunch: launch => {
+      launches.push(launch);
+      return null;
+    },
+  });
+  const launch = (project: string) =>
+    tool.handler({ workflow: 'archon-ship', project, prompt: 'x' });
+  const refused = await launch('broken');
+  expect(refused).toContain('archon project move --project broken');
+  expect(refused).toEndWith('Nothing was launched.');
+  expect(launches).toEqual([]);
+  expect(await launch('good')).toContain('Queued archon-ship on good');
+});
+
 test('an include-only block is refused and nothing is queued', async () => {
   const launches: ChatLaunch[] = [];
   const tool = buildInvokeWorkflowTool({

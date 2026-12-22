@@ -19,6 +19,8 @@ import {
   LandingBranchCreateError,
   type CreatedLandingBranch,
 } from '../workflows/item-landing';
+import type { Codebase } from '../schemas/codebase';
+import { InvalidCodebaseDefaultCwdError } from '../utils/codebase-path';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import type { RegisteredProjectRef } from './attention-queue';
 import { itemAct } from './item-act';
@@ -71,7 +73,7 @@ export const landingRecordRefusals = refusalSet({
     invalid:
       'The project name is shared by several projects, the branch is not a valid branch name, the start point names no commit, or the input is not a project, an item and a branch',
     failed:
-      "The branch could not be created on the project's remote: the project has no registered checkout or no remote, or the push failed; nothing was recorded",
+      "The branch could not be created on the project's remote: the project has no usable registered checkout or no remote, or the push failed; nothing was recorded",
   },
 });
 
@@ -101,7 +103,16 @@ async function createBranch(
 ): Promise<{ ok: true; create: CreatedLandingBranch } | CreateRefusal> {
   // The file store cannot record a landing, so refuse before the push changes the remote.
   if ((await loadStoreSelection()) === 'files') throw new FileStoreUnsupportedError('items');
-  const codebase = await deps.runTargets.codebases.getCodebase(project.codebaseId);
+  let codebase: Codebase | null;
+  try {
+    codebase = await deps.runTargets.codebases.getCodebase(project.codebaseId);
+  } catch (error) {
+    if (!(error instanceof InvalidCodebaseDefaultCwdError)) throw error;
+    return landingRecordRefusals.refuse({
+      code: 'create_failed',
+      message: `${error.message} Nothing was created or recorded.`,
+    });
+  }
   if (codebase === null)
     return landingRecordRefusals.refuse({
       code: 'create_failed',

@@ -329,6 +329,14 @@ describe('handleMessage — project references on /setproject and /remove-projec
     nothingChanged();
   });
 
+  test('/setproject refuses a project whose stored path is not absolute with its repair, and still selects another', async () => {
+    const broken = { ...makeNamedCodebase('broken'), default_cwd: 'code/broken' };
+    mockListCodebaseClaims.mockResolvedValue([acmeWeb, broken]);
+    expect(await send('setproject', ['broken'])).toContain('archon project move --project broken');
+    nothingChanged();
+    expect(await send('setproject', ['acme/web'])).toContain('Project set to **acme/web**');
+  });
+
   test('an id resolves on each command', async () => {
     mockListCodebaseClaims.mockResolvedValue([acmeWeb, twin]);
     await send('setproject', ['id-twin']);

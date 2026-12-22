@@ -300,6 +300,55 @@ describe('provider cwd resolution', () => {
     });
   });
 
+  describe('a project whose stored path is not absolute', () => {
+    const broken = {
+      ...makeCodebaseForSync(),
+      id: 'broken-id',
+      name: 'broken',
+      default_cwd: 'code/broken',
+    };
+
+    test.each([null, '/worktrees/healthy'])(
+      'refuses its own turn with the repair and writes no user row (cwd override: %s)',
+      async cwd => {
+        mockAddMessage.mockClear();
+        mockGetOrCreateConversation.mockReturnValueOnce(
+          Promise.resolve(makeConversation({ codebase_id: broken.id, cwd }))
+        );
+        mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([broken]));
+        const platform = {
+          ...makePlatform(),
+          capabilities: { messagePersistence: 'core' } as const,
+        };
+        await handleMessage(platform, 'conv-1', 'hello', {
+          operatorDeps: unusedOperatorDeps,
+          actor: operator,
+        });
+
+        expect(mockSendQuery).not.toHaveBeenCalled();
+        const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
+        expect(sent).toContain('archon project move --project broken');
+        expect(sent).toContain('/setproject');
+        expect(mockAddMessage).not.toHaveBeenCalled();
+      }
+    );
+
+    test("does not stop another project's turn", async () => {
+      const codebase = makeCodebaseForSync();
+      mockGetOrCreateConversation.mockReturnValueOnce(
+        Promise.resolve(makeConversation({ codebase_id: codebase.id }))
+      );
+      mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
+      mockListCodebaseClaims.mockReturnValueOnce(Promise.resolve([broken, codebase]));
+      await handleMessage(makePlatform(), 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
+
+      expect(getSendQueryCwd()).toBe('/repos/test-repo');
+    });
+  });
+
   test('unscoped chat uses ensureArchonWorkspacesPath result', async () => {
     const conversation = makeConversation({ codebase_id: null, cwd: null, isolation_env_id: null });
     mockGetActiveSession.mockResolvedValueOnce(null);

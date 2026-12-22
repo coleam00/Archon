@@ -62,6 +62,9 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     await expect(read()).rejects.toBeInstanceOf(codebases.InvalidCodebaseDefaultCwdError);
   }
   expect(await codebases.findCodebaseByPathPrefix(absolutePath)).toBeNull();
+  expect(await codebases.listCodebaseClaims()).toMatchObject([
+    { id: project.id, default_cwd: 'projects/repo' },
+  ]);
   expect(await codebases.listCodebaseRegistrations()).toEqual([
     {
       id: project.id,
@@ -75,7 +78,7 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     [project.id]
   );
   expect(stored.rows[0]?.default_cwd).toBe('projects/repo');
-  await codebases.updateCodebase(project, { default_cwd: absolutePath });
+  await codebases.moveCodebase(project.id, absolutePath);
   expect(await codebases.getCodebase(project.id)).toMatchObject({
     id: project.id,
     name: project.name,

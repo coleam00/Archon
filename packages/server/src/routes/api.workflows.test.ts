@@ -207,6 +207,20 @@ function makeApp(): OpenAPIHono {
   return app;
 }
 
+test('pack discovery is warmed for every project beside one whose stored path is not absolute', async () => {
+  const app = createTestApp();
+  const api = registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
+  const previous = registered;
+  registered = [{ ...codebaseAt(defaultProject), default_cwd: 'code/broken' }, ...previous];
+  mockDiscoverWorkflows.mockClear();
+  try {
+    await api.warmPackDiscovery();
+  } finally {
+    registered = previous;
+  }
+  expect(mockDiscoverWorkflows.mock.calls.map(call => call[0])).toEqual([defaultProject]);
+});
+
 function sendJson(method: string, body: unknown): RequestInit {
   return {
     method,

@@ -5733,7 +5733,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The branch could not be created on the project's remote: the project has no registered checkout or no remote, or the push failed; nothing was recorded; or a server error */
+        /** @description The branch could not be created on the project's remote: the project has no usable registered checkout or no remote, or the push failed; nothing was recorded; or a server error */
         500: {
           headers: {
             [name: string]: unknown;
@@ -13516,7 +13516,7 @@ export interface components {
         name: string;
         /** @enum {string} */
         kind: 'repo' | 'folder';
-        key: string;
+        key: string | null;
         path: string;
         baseBranch: string | null;
         problem?: {

@@ -4644,7 +4644,7 @@ archon project list          # ID, KIND, NAME, KEY and PATH per project
 archon project list --json   # { "ok": true, "projects": [ { id, name, kind, key, path, baseBranch, problem?: { kind, message } } ] }
 ```
 
-Each row is the one [`project add`](#project-add) returns. `id` and `name` are what every command that names a project takes; `key` is the project key, which names the project's storage folder and which the hold, attention and state commands take too. It is fixed when the project is registered, so after a [rename](#project-rename) it differs from `name`. `path` is its checkout, and `baseBranch` the base branch [`project set`](#project-set) pinned, or null to follow the remote default. A refusal that names no registered project (`unknown_project`) points to this command. The list is read-only; register a project with [`project add`](#project-add), rename it with [`project rename`](#project-rename), move it with [`project move`](#project-move), change its base branch with [`project set`](#project-set), and remove it with [`project remove`](#project-remove).
+Each row is the one [`project add`](#project-add) returns. `id` and `name` are what every command that names a project takes; `key` is the project key, which names the project's storage folder and which the hold, attention and state commands take too. It is fixed when the project is registered, so after a [rename](#project-rename) it differs from `name`. It is null (`-` in the text output) only for a project whose relative stored path has no directory name of its own, such as `.`; [`project move`](#project-move) records one. `path` is its checkout, and `baseBranch` the base branch [`project set`](#project-set) pinned, or null to follow the remote default. A refusal that names no registered project (`unknown_project`) points to this command. The list is read-only; register a project with [`project add`](#project-add), rename it with [`project rename`](#project-rename), move it with [`project move`](#project-move), change its base branch with [`project set`](#project-set), and remove it with [`project remove`](#project-remove).
 
 ### `project add`
 
@@ -4686,7 +4686,7 @@ archon project rename --project widget --name acme/widget --repository acme/widg
 
 ### `project move`
 
-`archon project move --project <id|name> --path <path>` moves a registered project to another checkout path, keeping its ID, kind and history. The path is canonicalized as registration canonicalizes it and must exist; a relative path resolves against `--cwd`. A repository project lands on the root of the git repository the path is in, and a folder project on the path itself. It refuses a path in no git repository for a repository project (`not_a_repository`), a checkout another project holds (`path_held`), and a path that would move the project's worktrees (`storage_would_move`), which happens when either checkout's `.archon/config.yaml` keeps them inside the checkout with `worktree.path`. The project keeps its key and storage folder, also when the new directory has another name. A path the project already has changes nothing (`moved: false`). It also repairs a project an older version stored with a relative path. `POST /api/project/move` is the same operation.
+`archon project move --project <id|name> --path <path>` moves a registered project to another checkout path, keeping its ID, kind and history. The path is canonicalized as registration canonicalizes it and must exist; a relative path resolves against `--cwd`. A repository project lands on the root of the git repository the path is in, and a folder project on the path itself. It refuses a path in no git repository for a repository project (`not_a_repository`), a checkout another project holds (`path_held`), and a path that would move the project's worktrees (`storage_would_move`), which happens when either checkout's `.archon/config.yaml` keeps them inside the checkout with `worktree.path`. The project keeps its key and storage folder, also when the new directory has another name. A path the project already has changes nothing (`moved: false`). It also repairs a project an older version stored with a relative path: such a path names no checkout, so that move is never refused with `storage_would_move`, and a project that had no key gets one no other project holds. `POST /api/project/move` is the same operation.
 
 ```bash
 archon project move --project widget --path ~/src/widget
@@ -4715,7 +4715,7 @@ archon project set --project <project-id> --clear-base-branch --json   # { "ok":
 
 ### `project remove`
 
-`archon project remove --project <id|name>` removes a project: its worktrees, its registration, and its clone when Archon manages it (a repository registered from elsewhere stays on disk). `POST /api/project/remove` is the same operation. `--force` skips the holder checks and the other-checkout refusal, and removes the managed clone with anything inside it; containers and a worktree Git would refuse to remove still keep the project.
+`archon project remove --project <id|name>` removes a project: its worktrees, its registration, and its clone when Archon manages it (a repository registered from elsewhere stays on disk). `POST /api/project/remove` is the same operation. `--force` skips the holder checks and the other-checkout refusal, and removes the managed clone with anything inside it; containers and a worktree Git would refuse to remove still keep the project. So does any worktree of a project whose stored path is relative, refused with `worktree_cleanup_failed` and the [`project move`](#project-move) command that repairs it; without worktrees such a project is removed.
 
 ```bash
 archon project remove --project acme/widget
@@ -5411,8 +5411,7 @@ Legacy registrations with a relative stored project path fail with a project-nam
 error. Repair it by moving the project to its checkout:
 `archon project move --project "project-name" --path /absolute/path/to/project`
 (or `projectMove` from chat or the API); changing the CLI's working directory does
-not repair the stored path. A move refuses a path that another project holds or
-that would move managed storage or worktrees.
+not repair the stored path. Commands that name another project are not affected.
 A successful repair preserves the existing project's identity and history. See
 [Stored project path is relative](/reference/troubleshooting/#stored-project-path-is-relative)
 for recovery details.
