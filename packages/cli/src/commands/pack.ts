@@ -16,9 +16,9 @@
  * `archon trigger schedule install`. A run-ended or asks-settled file is read from the
  * triggers directory: `trigger add` registers one. A fire-only file is what a run or an
  * operator passes to `archon trigger fire`; it is registered too, so `archon event list` shows
- * the command that fires it, and `archon item order` finds one with `order`. `--apply` brings the triggers directory, `--out`
- * and the installed timers in step with the pack, and names the event bindings it dropped
- * (`pack-apply`).
+ * the command that fires it, and `archon item order` finds one with `order`. `--apply` brings the
+ * triggers directory, `--out` and the installed timers in step with the pack, and names the event
+ * bindings it dropped (`pack-apply`).
  *
  * A run-ended or asks-settled file with a problem refuses its own starts once it is in the
  * triggers directory, so every such file is checked as `archon trigger check` checks it

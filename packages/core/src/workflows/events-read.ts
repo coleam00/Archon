@@ -206,12 +206,12 @@ async function olderWakers(
 
 /** Why nothing, or no read, starts a binding; null when a read serves it. */
 function reasonOf(
-  file: EventBindingFile,
+  fault: TriggerFileReport | undefined,
   source: LoadedSource | undefined,
   description: DescribedBinding | undefined
 ): string | null {
   if (source === undefined)
-    return file.fault === undefined
+    return fault === undefined
       ? 'its source did not load, so nothing starts it'
       : 'it does not load, so nothing starts it';
   if (description === undefined) return 'its plugin does not say what it is or how it is served';
@@ -228,6 +228,8 @@ function listedBinding(
 ): ListedEventBinding {
   const source = set.sources.find(entry => entry.bindings.some(held => held.file === file.file));
   const description = source?.bindings.find(held => held.file === file.file)?.description;
+  // As loading found it: a plugin may refuse a binding whose file reads.
+  const fault = set.files.find(seen => seen.file === file.file)?.fault;
   const ids = eventFileIds(file.value);
   const { sourceInstanceId = '(unreadable)', bindingId = '(unreadable)' } = ids;
   const last = reads(sourceInstanceId, bindingId);
@@ -246,10 +248,10 @@ function listedBinding(
     observed,
     everySeconds: observed ? (source?.everySeconds ?? null) : null,
     delivered: description?.delivered ?? false,
-    reason: reasonOf(file, source, description),
+    reason: reasonOf(fault, source, description),
     lastRead: last?.lastRead ?? null,
     lastFailure: last?.lastFailure ?? null,
-    fault: set.files.find(seen => seen.file === file.file)?.fault ?? null,
+    fault: fault ?? null,
   };
 }
 

@@ -35,8 +35,9 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
  * `archon event list` reads, with the wake job that observes under `wakeJob`: a source or
  * binding file that does not load, an old sources file still named, and a running watcher that
  * runs another set than the files hold each fail the check. `stops`
- * lists the outcomes after which an item would stop (`runEndedStops`), and fails nothing. `unknownKeys` lists each file in the triggers directory with top-level keys
- * this binary ignores, as a warning that fails nothing.
+ * lists the outcomes after which an item would stop (`runEndedStops`), and fails nothing.
+ * `unknownKeys` lists each file in the triggers directory with top-level keys this binary ignores,
+ * as a warning that fails nothing.
  *
  * `directoryExists` is false when the triggers directory is missing (one that cannot be read
  * fails the check with its error), and `counts` counts the `on` bindings by kind. When none is

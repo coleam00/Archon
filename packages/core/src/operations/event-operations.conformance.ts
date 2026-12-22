@@ -109,7 +109,10 @@ export function eventConformance(host: ConformanceHost): void {
         workflow: null,
         reason: 'its plugin does not say what it is or how it is served',
       });
-      expect(listed.get('broken')?.fault).toMatchObject({ file: files.broken });
+      expect(listed.get('broken')).toMatchObject({
+        reason: 'it does not load, so nothing starts it',
+        fault: { file: files.broken },
+      });
       expect(read.faults.map(({ file }) => file)).toEqual([files.broken ?? '']);
       expect(read.faults[0]?.reason).toContain('binding.cwd: is missing');
     });

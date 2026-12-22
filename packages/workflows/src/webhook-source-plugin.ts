@@ -97,8 +97,9 @@ export interface ObservedItemWait {
   remote: string | null;
   /**
    * The wait's deadline has passed; the poll still reads it because its binding's
-   * `wake.readPastDeadline` says so. Not set when a delivery named the wait: its event is not late to read. A plugin reads it only for a binding whose event no webhook carries,
-   * such as settled checks; the others keep their cutoff at the deadline.
+   * `wake.readPastDeadline` says so. Not set when a delivery named the wait: its event is not late
+   * to read. A plugin reads it only for a binding whose event no webhook carries, such as settled
+   * checks; the others keep their cutoff at the deadline.
    */
   pastDeadline?: true;
 }

@@ -5,13 +5,13 @@
  * one broken while it runs, on its next pass, with the same process. The server's is proved in
  * packages/server/src/services/event-files-serving.integration.test.ts.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
 import { readEventWatchers } from '@archon/core/workflows/event-watchers';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { removeTempTree } from '@archon/paths/test-utils';
 import {
   inspectInstalledSchedule,
   SCHEDULE_KEY_ENV,
@@ -20,16 +20,18 @@ import {
 import { wakeJobId } from '@archon/core/workflows/wake-last-pass';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 
-const trackTempRoot = trackTempRoots();
 const CLI_ENTRY = resolve(import.meta.dir, '..', 'cli.ts');
 const FAKE_SCHEDULER = resolve(import.meta.dir, '..', 'test-support', 'fake-scheduler.preload.ts');
-const children = new Set<Bun.Subprocess>();
-afterEach(async () => {
+const children: Bun.Subprocess[] = [];
+const roots: string[] = [];
+// After both tests, not after each: they run at the same time, so a hook per test would stop
+// the other's watcher and remove its home.
+afterAll(async () => {
   for (const child of children) {
     child.kill('SIGKILL');
     await child.exited;
   }
-  children.clear();
+  for (const root of roots) await removeTempTree(root);
 });
 
 /** Reads the label of each binding without asking the forge, and refuses one with none. */
@@ -57,7 +59,8 @@ async function until<T>(read: () => Promise<T | undefined>, what: string): Promi
 test.concurrent.each(['watch', 'job'] as const)(
   'a %s takes an added binding and keeps the last good version of a broken one, without a restart',
   async kind => {
-    const root = trackTempRoot(realpathSync(mkdtempSync(join(tmpdir(), `archon-event-${kind}-`))));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), `archon-event-${kind}-`)));
+    roots.push(root);
     const [home, user, scheduler] = ['home', 'user', 'scheduler'].map(name => join(root, name)) as [
       string,
       string,
@@ -122,7 +125,7 @@ test.concurrent.each(['watch', 'job'] as const)(
       stdout: 'ignore',
       stderr: 'pipe',
     });
-    children.add(child);
+    children.push(child);
     const record = async () => (await readEventWatchers(join(home, 'event-watchers')))[0]?.watcher;
     const started = await until(async () => {
       if (child.exitCode !== null) throw new Error(await new Response(child.stderr).text());

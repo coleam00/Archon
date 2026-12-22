@@ -721,9 +721,9 @@ export function createItemWaitObserver(input: {
       Date.parse(deadlineAt) <= now.getTime();
     const overdue = open.filter(isOverdue);
     // A wait whose binding says `readPastDeadline` is still read after its deadline, for as long
-    // as it stays open: no webhook delivers its event, so a late event can only be read. Attention lists it as overdue all the same. Any other overdue wait is
-    // not passed to the source and is reported once as no longer polled; a delivery about it
-    // still has it read (`readEvents`).
+    // as it stays open: no webhook delivers its event, so a late event can only be read. Attention
+    // lists it as overdue all the same. Any other overdue wait is not passed to the source and is
+    // reported once as no longer polled; a delivery about it still has it read (`readEvents`).
     const wakes = source.descriptions.flatMap(({ wake }) => (wake === undefined ? [] : [wake]));
     const readPastDeadline = (wait: ObservedItemWait): boolean =>
       wakes.some(
