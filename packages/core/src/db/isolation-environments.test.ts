@@ -15,6 +15,9 @@ mock.module('./connection', () => ({
   pool: {
     query: mockQuery,
   },
+  getDatabase: () => ({
+    withTransaction: <T>(fn: (query: typeof mockQuery) => Promise<T>): Promise<T> => fn(mockQuery),
+  }),
   getDialect: () => mockPostgresDialect,
   getDatabaseType: () => databaseType,
 }));

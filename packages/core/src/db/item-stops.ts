@@ -302,7 +302,7 @@ export async function closeRunFailuresBefore(query: Query, ids: readonly string[
     `UPDATE ${runs} SET metadata = ${merge}
       WHERE ${where}`,
     params,
-    query
+    { query }
   );
 }
 
@@ -603,7 +603,7 @@ async function writeRunStop(
     { table: 'remote_agent_workflow_runs', id: runId },
     `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
     [runId, JSON.stringify({ [ITEM_STOPPED_METADATA_KEY]: changed })],
-    query
+    { query }
   );
 }
 

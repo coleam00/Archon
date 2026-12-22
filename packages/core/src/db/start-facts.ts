@@ -152,8 +152,7 @@ export async function decideClaim(
       codebase_id: string | null;
       hand_start: boolean | number;
     }>(
-      `SELECT w.item_id, w.codebase_id,
-              (w.parent_run_id IS NULL AND NOT EXISTS (
+      `SELECT w.item_id, w.codebase_id, (w.parent_run_id IS NULL AND NOT EXISTS (
                 SELECT 1 FROM remote_agent_resource_start_requests q WHERE q.id = w.id)) AS hand_start
          FROM remote_agent_workflow_runs w WHERE w.id = $1 AND w.status = 'pending'`,
       [id]

@@ -248,7 +248,7 @@ async function resourceBusy(
         run.id,
         JSON.stringify({ [CAPACITY_WAIT_METADATA_KEY]: { since: new Date().toISOString() } }),
       ],
-      query
+      { query }
     );
   return busy;
 }
@@ -561,7 +561,7 @@ export async function recoverCancelledFanOutRun(
            AND files_retired_at IS NULL
            AND ${cancelledReason} IN (${sqlInList(recoverParams, FAN_OUT_CANCEL_REASONS)})`,
         recoverParams,
-        query
+        { query }
       );
       if ((result.rowCount ?? 0) === 0) {
         const current = await query<WorkflowRunRow>(
@@ -644,7 +644,7 @@ export async function releasePausedRunSlot(
         `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)}
           WHERE id = $1`,
         [id, JSON.stringify({ [CAPACITY_WAIT_METADATA_KEY]: null })],
-        query
+        { query }
       );
     return { released };
   });

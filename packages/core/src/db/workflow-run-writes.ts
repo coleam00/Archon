@@ -88,7 +88,7 @@ export async function setToolCallAttention(
         runId,
         JSON.stringify({ [TOOL_CALL_ATTENTION_METADATA_KEY]: combined.length ? combined : null }),
       ],
-      query
+      { query }
     );
     await insertWorkflowEvent(query, {
       workflow_run_id: runId,

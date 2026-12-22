@@ -418,7 +418,7 @@ export async function completeWorkflowRun(
              SET status = 'completed', completed_at = ${dialect.now()}, outcome = $2, completed_outcome = $3, metadata = ${dialect.jsonMerge('metadata', 4)}
              WHERE id = $1 AND status = 'running'`,
             [id, ...outcomeValues, JSON.stringify(mutableRunMetadata(metadata))],
-            query
+            { query }
           )
         : await query(
             `UPDATE remote_agent_workflow_runs
@@ -540,7 +540,7 @@ export async function failWorkflowRun(
           ...(pendingLaunchToken !== undefined ? [pendingLaunchToken] : []),
           ...(typeof expectedExecutionClaim === 'string' ? [expectedExecutionClaim] : []),
         ],
-        query
+        { query }
       );
       if ((update.rowCount ?? 0) > 0) {
         const record = await insertTerminalWorkflowEvent(
@@ -602,7 +602,9 @@ export async function cancelWorkflowRun(
          SET status = 'cancelled', completed_at = ${getDialect().now()}${merge}
          WHERE id = $1 AND status NOT IN (${noop})${options?.pendingOnly ? " AND status = 'pending'" : ''}`;
       const update = merged
-        ? await mergeMetadata({ table: 'remote_agent_workflow_runs', id }, cancelSql, params, query)
+        ? await mergeMetadata({ table: 'remote_agent_workflow_runs', id }, cancelSql, params, {
+            query,
+          })
         : await query(cancelSql, params);
       if ((update.rowCount ?? 0) === 0) return { cancelled: false };
       const nodeEvent = merged && options?.nodeEvent;
@@ -649,7 +651,7 @@ export async function cancelFanOutRun(
              metadata = ${dialect.jsonMerge('metadata', 2)}
          WHERE id = $1 AND status NOT IN (${sqlInList(params, CANCELLATION_NOOP_WORKFLOW_STATUSES)})`,
         params,
-        query
+        { query }
       );
       if ((update.rowCount ?? 0) > 0) {
         await insertTerminalWorkflowEvent(
@@ -699,7 +701,7 @@ export async function releaseRunForUnreadableSource(
           JSON.stringify(sourceReleaseMetadata(release, new Date().toISOString())),
           ...(release.claimId === null ? [] : [release.claimId]),
         ],
-        query
+        { query }
       );
       if ((result.rowCount ?? 0) === 0) return { released: false };
       await beforePublish?.();
@@ -731,7 +733,7 @@ export async function requestOperatorPause(
            SET metadata = ${dialect.jsonMerge('metadata', 2)}
            WHERE id = $1 AND status = 'running'`,
           [id, JSON.stringify(write.metadata)],
-          query
+          { query }
         );
       }
       return write?.request;
@@ -771,7 +773,7 @@ export async function pauseWorkflowRunForOperator(
              metadata = ${dialect.jsonMerge('metadata', 2)}
          WHERE id = $1 AND status = 'running'`,
         [id, JSON.stringify(write.metadata)],
-        query
+        { query }
       );
       await insertWorkflowEvent(query, write.event);
       return { paused: true };

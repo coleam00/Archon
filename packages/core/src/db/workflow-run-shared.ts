@@ -88,6 +88,15 @@ function checkoutRelease(): string {
 }
 
 /**
+ * What `lockRunCheckout` returns when the dialect locks rows (PostgreSQL): the stored raw
+ * `metadata` of the run row it just locked. A caller that writes the run's metadata through
+ * `mergeMetadata` passes this as its `prior`, so `mergeMetadata` reuses this SELECT instead
+ * of running its own FOR UPDATE (one statement, kept out of the admission-lock envelope).
+ * `undefined` on SQLite, where no row lock runs; `mergeMetadata` then reads its own prior.
+ */
+export type LockedRunCheckout = { readonly metadata: unknown } | undefined;
+
+/**
  * Lock run `id`'s row, then the worktree records of the checkout it starts from (its path,
  * or `fallbackPath` for a run created without one), so a start onto the checkout and the
  * removal claim are ordered. Removal's claim is one UPDATE of a record row: it waits for
@@ -100,15 +109,6 @@ function checkoutRelease(): string {
  * (`decideClaim`, `runLimitFact`). Removal holds one record lock at a time.
  * SQLite's write transaction already serializes all of this, so no statement runs there.
  */
-/**
- * What `lockRunCheckout` returns when the dialect locks rows (PostgreSQL): the stored raw
- * `metadata` of the run row it just locked. A caller that writes the run's metadata through
- * `mergeMetadata` passes this as its `prior`, so `mergeMetadata` reuses this SELECT instead
- * of running its own FOR UPDATE (one statement, kept out of the admission-lock envelope).
- * `undefined` on SQLite, where no row lock runs; `mergeMetadata` then reads its own prior.
- */
-export type LockedRunCheckout = { readonly metadata: unknown } | undefined;
-
 export async function lockRunCheckout(
   query: TransactionQuery,
   id: string,
