@@ -53,6 +53,21 @@ function endCloses(question: AttentionQueueItem): boolean {
   );
 }
 
+/** An item attention lists a question for; `live` is its run that has not ended, if any. */
+function listedHold(
+  { standing, questions }: NonNullable<OpenItem['read']>,
+  projectKey: string,
+  live: string | undefined
+): Hold {
+  const at = onCli(
+    `it is ${standing.state}, and attention lists it`,
+    `archon workflow attention --project ${shellWord(projectKey)}`
+  );
+  const settle = 'settle what attention lists for it';
+  if (live !== undefined) return { at, first: `${settle} and let run ${live} finish` };
+  return questions.every(endCloses) ? { at } : { at, first: settle };
+}
+
 function holdOn({ read, waiting }: OpenItem, { item, cwd }: OrderedItem): Hold {
   if (waiting !== undefined)
     return {
@@ -67,20 +82,7 @@ function holdOn({ read, waiting }: OpenItem, { item, cwd }: OrderedItem): Hold {
   const live = read?.runs.find(
     run => run.id === runId && LIVE_WORKFLOW_STATUSES.includes(run.status)
   );
-  if (read && read.questions.length > 0) {
-    const settled = read.questions.every(endCloses);
-    return {
-      at: onCli(
-        `it is ${state}, and attention lists it`,
-        `archon workflow attention --project ${shellWord(item.projectKey)}`
-      ),
-      ...(settled && live === undefined
-        ? {}
-        : {
-            first: `settle what attention lists for it${live === undefined ? '' : ` and let run ${live.id} finish`}`,
-          }),
-    };
-  }
+  if (read && read.questions.length > 0) return listedHold(read, item.projectKey, live?.id);
   if (live) {
     // Only an abandon ends a paused run.
     const [stop, verb] =
