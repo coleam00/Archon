@@ -1,24 +1,28 @@
 /**
  * What `archon workflow run` does after the `runStart` operation recorded and drained its
  * start: follow the run's transcript to its end and exit with its result. Following only reads:
- * Ctrl-C stops the follow and leaves the run running, and `workflow cancel` cancels it.
+ * Ctrl-C stops the follow and leaves the run running or paused, and says how to end it.
  *
- * A run paused on a time or event wait continues by a wake pass. A laptop may have no wake job,
- * so at the wait's deadline the follower starts one pass of `archon workflow wake` detached:
- * the pass's claims make it safe beside a server or a wake job, and the run it continues is not
- * this process's, so Ctrl-C still leaves it running.
+ * A run paused on a time, event or usage-limit wait continues by a wake pass. A laptop may have
+ * no wake job, so at the wait's deadline the follower starts one pass of `archon workflow wake`
+ * detached: the pass's claims make it safe beside a server or a wake job, and the run it
+ * continues is not this process's, so Ctrl-C still leaves it running. A usage-limit wait is also
+ * announced, since an operator can end it sooner by switching the credential.
  */
 import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
+import { runAttentionLines } from '@archon/workflows/attention-text';
+import { readRunLimit, type LimitFailure } from '@archon/workflows/node-record-reader';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import {
   cancelledByNodeLabel,
   preflightRefusalText,
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
+import { pausedUsageLimitWait } from '@archon/workflows/schemas/run-wait';
 import {
   readRunStopReason,
   TERMINAL_WORKFLOW_STATUSES,
@@ -32,7 +36,7 @@ import { writeStderr } from '../utils/stdout';
 import { formatWaitOutcome } from './workflow-inspect';
 import { followRunTranscript } from './workflow-query';
 import { printRefusedStart } from './workflow-run-output';
-import { resolveRunTranscriptPath } from './workflow-shared';
+import { getLog, resolveRunTranscriptPath } from './workflow-shared';
 import {
   drainTranscript,
   finishTranscriptDecode,
@@ -131,11 +135,34 @@ async function admittedRun(
 }
 
 /**
- * Whether `run`, as last read, ends the follow: it ended, or it waits for an operator. A run
- * paused on a time or event wait, or on its child runs, goes on by itself; at a wait's deadline
- * (or once its event is signalled) one detached wake pass is started for it, once per wait.
+ * Say what a run paused on a usage limit waits for, as `workflow get` does, and that this command
+ * wakes it. On stderr: stdout carries the transcript.
  */
-function settlesFollow(cwd: string): (run: WorkflowRun) => Promise<boolean> {
+async function printUsageLimitPause(host: Follow, run: WorkflowRun): Promise<void> {
+  let limit: LimitFailure | undefined;
+  try {
+    limit = await readRunLimit(host.deps.store, run);
+  } catch (error) {
+    // An event row that cannot be read must not end the follow: without a wake job, the follow is
+    // what wakes the run. The lines then name no credential and offer no switch.
+    getLog().warn({ err: error as Error, runId: run.id }, 'cli.follow_usage_limit_read_failed');
+  }
+  console.error('Workflow paused.');
+  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit))
+    console.error(`  ${line}`);
+  console.error(
+    '  This command wakes the run at its deadline; Ctrl-C stops following and leaves the run paused.'
+  );
+}
+
+/**
+ * Whether `run`, as last read, ends the follow: it ended, or it waits for an operator. A run
+ * paused on a time, event or usage-limit wait, or on its child runs, goes on by itself; at a
+ * wait's deadline (or once its event is signalled) one detached wake pass is started for it, once
+ * per wait. A usage-limit wait is announced when first seen, once per wait.
+ */
+function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise<boolean> {
+  const announced = new Set<string>();
   const woken = new Set<string>();
   return async run => {
     if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) return true;
@@ -143,6 +170,10 @@ function settlesFollow(cwd: string): (run: WorkflowRun) => Promise<boolean> {
     const wait = pendingDurableWait(run);
     if (wait === undefined) return runAttention(run)?.kind !== 'blocked_on_children';
     const key = `${wait.stepName}@${wait.cursor.resumeAt}`;
+    if (pausedUsageLimitWait(run) !== undefined && !announced.has(key)) {
+      announced.add(key);
+      await printUsageLimitPause(host, run);
+    }
     const due = wait.signaled || Date.parse(wait.cursor.resumeAt) <= Date.now();
     if (due && !woken.has(key)) {
       woken.add(key);
@@ -184,6 +215,18 @@ function endOf(run: WorkflowRun): { line: string | undefined; code: number } {
   };
 }
 
+/**
+ * What a follow Ctrl-C stopped leaves behind, in the status the run was last read in, and how to
+ * end it. `workflow cancel` refuses a paused run, so a paused one is abandoned.
+ */
+function printStoppedFollowing(runId: string, status?: WorkflowRun['status']): void {
+  console.error(
+    status === 'paused'
+      ? `Stopped following; run ${runId} stays paused. Abandon it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`
+      : `Stopped following; run ${runId} keeps running. Cancel it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'cancel', runId)}`
+  );
+}
+
 /** Follow run `runId`'s transcript until it ends or waits for an operator, or `signal` stops it. */
 async function followRun(
   host: Follow,
@@ -207,12 +250,15 @@ async function followRun(
     runId,
     transcriptPath,
     state,
-    settlesFollow(cwd),
+    settlesFollow(host, cwd),
     signal
   );
   await drainTranscript(transcriptPath, state);
   await finishTranscriptDecode(state);
-  if (signal.aborted) return INTERRUPTED_EXIT;
+  if (signal.aborted) {
+    printStoppedFollowing(runId, run.status);
+    return INTERRUPTED_EXIT;
+  }
   const { line, code } = endOf(run);
   if (line !== undefined) console.error(line);
   // A next stage the run's end could not start, and how to start it.
@@ -224,7 +270,7 @@ async function followRun(
  * Follow the run a start admitted, or will admit once queued, to its end: 0 when it completed or
  * its own `cancel:` node ended it, 1 when it failed or was cancelled otherwise, 0 when it waits
  * for an operator, which the last line says,
- * and 130 when Ctrl-C stopped the follow, which leaves the run running. `onAdmitted` hears the
+ * and 130 when Ctrl-C stopped the follow, which leaves the run as it is. `onAdmitted` hears the
  * run id once the start is admitted, before its transcript.
  */
 export async function followStartedRun(
@@ -242,20 +288,16 @@ export async function followStartedRun(
       console.error(`Error: ${admitted.ended}`);
       return 1;
     }
-    if (admitted !== undefined) await onAdmitted?.(admitted.runId);
-    const code =
-      admitted === undefined
-        ? INTERRUPTED_EXIT
-        : await followRun(host, admitted.runId, cwd, controller.signal);
-    if (code === INTERRUPTED_EXIT) {
-      const runId = admitted?.runId ?? start.runId;
-      console.error(
-        runId === null
-          ? `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}`
-          : `Stopped following; run ${runId} keeps running. Cancel it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'cancel', runId)}`
-      );
+    if (admitted === undefined) {
+      if (start.runId !== null) printStoppedFollowing(start.runId);
+      else
+        console.error(
+          `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}`
+        );
+      return INTERRUPTED_EXIT;
     }
-    return code;
+    await onAdmitted?.(admitted.runId);
+    return await followRun(host, admitted.runId, cwd, controller.signal);
   } finally {
     process.off('SIGINT', stop);
   }
