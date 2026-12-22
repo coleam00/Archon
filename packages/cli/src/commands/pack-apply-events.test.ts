@@ -316,8 +316,11 @@ describe('the event bindings of a pack apply', () => {
         });
         expect(await registered()).toEqual(['opened']);
       }
+      await apply('--labellers', 'octo');
+      // Passed once, it stays with the binding left out.
       const { stdout } = await archon(...applyArgs(WIDGETS, []));
-      const [left] = leftOut(await apply('--labellers', 'octo'));
+      const [left] = leftOut(await apply());
+      expect(left?.labellers).toEqual(['octo']);
       expect(stdout).toContain(left?.register);
 
       await run(left?.register ?? '');
@@ -331,7 +334,76 @@ describe('the event bindings of a pack apply', () => {
       expect((await read(await owned('intake'))).settings).toEqual({ labellers: ['octo'] });
     });
 
+    /** The command's binding is registered with the labellers its line gives. */
+    const registersAsSaid = async (applied: Applied, expected: string[]) => {
+      const [left] = leftOut(applied);
+      expect(left?.labellers).toEqual(expected);
+      await run(left?.register ?? '');
+      expect((await read(await owned('intake'))).settings?.labellers).toEqual(expected);
+    };
+    /** An install that left `intake` out, and has `more` when `labellers` are given. */
+    const without = async (...labellers: string[]) => {
+      await writePack(INTAKE, OPENED, eventBinding('more', LABEL('more')));
+      await apply(...labellers);
+      await did('event', 'remove', idOf(await owned('intake')));
+    };
+
+    test("a command from a dry run registers who its line says: the others' labellers, or the flag's", async () => {
+      await without('--labellers', 'Wirasm,octo');
+      await registersAsSaid(await apply('--dry-run'), ['Wirasm', 'octo']);
+      await did('event', 'remove', idOf(await owned('intake')));
+      await registersAsSaid(await apply('--dry-run', '--labellers', 'Cole'), ['Cole']);
+    });
+
+    test('so does one from an apply that keeps an edited copy', async () => {
+      await without('--labellers', 'Wirasm');
+      await edit(await generated('intake'), ({ binding, ...rest }) => ({
+        ...rest,
+        binding: { ...binding, resource: 'mine' },
+      }));
+      const applied = await apply('--labellers', 'octo');
+      expect(applied.out.edited).toHaveLength(1);
+      expect(await read(await generated('intake'))).not.toHaveProperty('settings');
+      await registersAsSaid(applied, ['octo']);
+    });
+
+    test("labellers taken from the pack's others follow them, while it is left out", async () => {
+      await without('--labellers', 'Wirasm');
+      await apply();
+      await did('event', 'set', idOf(await owned('more')), '--labellers', 'octo');
+      await registersAsSaid(await apply(), ['octo']);
+    });
+
     const plain = applyArgs(WIDGETS, []).filter(flag => flag !== '--apply');
+
+    test('one the pack gained is new although its file was written before the apply', async () => {
+      await writePack(OPENED);
+      await apply();
+      await writePack(OPENED, INTAKE, CLOSED);
+      expect((await archon(...plain, '--only', 'closed')).status).toBe(0);
+      expect((await apply('--dry-run')).events.new).toHaveLength(2);
+      expect((await archon(...plain, '--force')).status).toBe(0);
+      const applied = await apply();
+      expect(applied.events.new).toHaveLength(2);
+      expect(leftOut(applied)).toEqual([]);
+      expect(await registered()).toEqual(['closed', 'intake', 'opened']);
+    });
+
+    test('one whose copy was edited before the first apply stays out, until the edit is dropped', async () => {
+      await writePack(OPENED, CLOSED);
+      expect((await archon(...plain)).status).toBe(0);
+      await edit(await generated('closed'), ({ binding, ...rest }) => ({
+        ...rest,
+        binding: { ...binding, resource: 'mine' },
+      }));
+      await apply();
+      const applied = await apply();
+      expect(leftOut(applied)).toHaveLength(1);
+      expect(await registered()).toEqual(['opened']);
+      expect(applied.out.edited[0]?.drop).toContain('which registers it');
+      expect((await archon(...plain, '--only', 'closed', '--force')).status).toBe(0);
+      expect((await apply()).events.new).toHaveLength(1);
+    });
 
     test('an install that has four of seven keeps four', async () => {
       const ids = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'];
@@ -561,11 +633,12 @@ describe('the event bindings of a pack apply', () => {
       await did('event', 'set', idOf(await owned('more')), '--labellers', 'octo');
 
       await writePack(INTAKE, MORE, eventBinding('third', LABEL('third')));
-      expect(await refusal()).toContain('--only third --labellers');
+      expect(await refusal()).toContain('--only third --force --labellers');
       const flags = applyArgs(WIDGETS, []).filter(flag => flag !== '--apply');
-      expect((await archon(...flags, '--only', 'third', '--labellers', 'Cole')).status).toBe(0);
-      await did('event', 'add', await generated('third'));
-      await apply();
+      expect((await archon(...flags)).status).toBe(1);
+      const only = ['--only', 'third', '--force', '--labellers', 'Cole'];
+      expect((await archon(...flags, ...only)).status).toBe(0);
+      expect((await apply()).events.new).toHaveLength(1);
       expect(await labellers('third')).toEqual(['Cole']);
       expect(await labellers('more')).toEqual(['octo']);
     });

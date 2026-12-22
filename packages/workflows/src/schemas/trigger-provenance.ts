@@ -15,10 +15,11 @@ import { z } from 'zod';
  * keeps it. A file written before the field has none. It is stored in every install's files, so
  * a change to how it is computed makes each of them read as edited.
  *
- * `applied` marks an event binding file an apply wrote. The apply offered the install every
- * event binding the pack had, so a marked file in `--out` says the pack's others were offered
- * too: one that is not registered was left out by the user, and one with no file is new. A file
- * written without `--apply`, or by an Archon before the field, says nothing about the others.
+ * `applied` marks an event binding file an apply wrote, and so a binding the install was offered:
+ * one marked in `--out` and not registered was left out by the user. The apply offered every
+ * event binding the pack had, so beside a marked file, a binding whose own file has no mark, or
+ * that has no file, is new. An unmarked file edited by hand still counts as offered, since an
+ * apply keeps it as it is. With no marked file at all, nothing says what was offered.
  */
 export const triggerProvenanceSchema = z.object({
   key: z.string().min(1),

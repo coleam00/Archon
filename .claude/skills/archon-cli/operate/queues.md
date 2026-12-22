@@ -96,15 +96,16 @@ the commands to set one; walk the user through it only when they ask to change m
 - The pack installs no trigger bindings. Nothing runs on its own until the operator
   enables them. `archon pack bindings sdlc --repo <host>/<owner>/<name>` writes the
   recommended binding per queue as files and registers nothing. With `--apply` it
-  registers the pack's whole set: the run-ended, asks-settled and fire-only files, and the
-  event bindings, which a label, an issue or a check starts. It adds a GitHub source when
-  the install has none, removes the bindings the pack dropped, and reschedules or
-  unschedules its timers; add `--schedule` to install the timers the pack added, and
-  `--dry-run` to print the plan first. Run `--apply` again after every pack update: it
+  registers the run-ended, asks-settled and fire-only files. Of the event bindings, which a
+  label, an issue or a check starts, it registers all on an install that has none, and
+  afterwards keeps to those the user runs and those the pack gained, and prints the command
+  that registers each one left out. It adds a GitHub source when the install has none,
+  removes the bindings the pack dropped, and reschedules or unschedules its timers; add
+  `--schedule` to install the timers the pack added, and `--dry-run` to print the plan
+  first. Run `--apply` again after every pack update: it
   keeps the label and labellers the user set, and any file they edited.
   `archon trigger remove <binding-id>` turns one binding off, and the next `--apply`
-  registers it again. `archon event remove <binding-id>` turns an event binding off for good:
-  later applies leave it out and print the command that registers it.
+  registers it again. `archon event remove <binding-id>` turns an event binding off for good.
   `archon trigger check` lists every binding with its problems, and `archon event list` the
   event bindings.
   Registering a binding starts runs, and the first `--apply` turns on intake for new issues

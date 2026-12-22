@@ -138,7 +138,7 @@ archon trigger whoami
 
 It prints `runAsUserId`, the ID to put in the binding, and `cliIdentity`, the name it resolved from `ARCHON_USER_ID` or `$USER`. It creates the Archon user for that identity when none exists yet. Use the same store for this command and the host that executes the binding: the same `ARCHON_HOME` with `store: files`, or the same `DATABASE_URL` with database storage. User IDs belong to that installation store.
 
-A workflow pack can declare the bindings it recommends. [`archon pack bindings`](/reference/cli/#pack-bindings) writes them as the files described below for one repository. With `--apply` it also registers them all, and brings them in step after a pack update.
+A workflow pack can declare the bindings it recommends. [`archon pack bindings`](/reference/cli/#pack-bindings) writes them as the files described below for one repository. With `--apply` it also registers them: all of them on an install that has none. After a pack update, run it again to bring them in step: of the event bindings, it then keeps to those you run and those the pack gained.
 
 ## Configure a native schedule
 
@@ -425,7 +425,7 @@ The file lives in `ARCHON_HOME/triggers/` (`~/.archon/triggers/` by default), fo
 }
 ```
 
-A workflow pack can declare this hand-off as a [`run_ended:` binding](/reference/workflow-language/#pack-bindings); [`archon pack bindings`](/reference/cli/#pack-bindings) writes it, checked, to its `--out` directory for one repository; `archon trigger add` registers it, and `pack bindings --apply` registers the pack's whole set and removes the files of bindings a pack update dropped, except one you edited, which it keeps and names.
+A workflow pack can declare this hand-off as a [`run_ended:` binding](/reference/workflow-language/#pack-bindings); [`archon pack bindings`](/reference/cli/#pack-bindings) writes it, checked, to its `--out` directory for one repository; `archon trigger add` registers it, and `pack bindings --apply` registers all of the pack's hand-offs and removes the files of bindings a pack update dropped, except one you edited, which it keeps and names.
 
 ```bash
 archon trigger add build-after-plan.json

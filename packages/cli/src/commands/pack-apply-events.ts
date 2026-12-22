@@ -55,8 +55,9 @@ import type { Generated } from './pack-next-steps';
 /** One of the pack's bindings the install does not run, which the apply does not add. */
 export interface LeftOut {
   name: string;
-  /** Its copy in `--out`, which `register` adds. */
+  /** Its copy in `--out`, which is there once the apply has run. */
   file: string;
+  /** Registers `file`, with `labellers` whatever the file has. */
   register: string;
   /** Of a label binding: who alone may start it once registered; null for anyone. */
   labellers?: string[] | null;
@@ -79,7 +80,7 @@ export interface EventsPlan {
   left: LeftBinding[];
   /** New label bindings no list of labellers limits. */
   open: string[];
-  /** The settings the `--out` copy of each binding left out keeps, by id: it alone has them. */
+  /** The settings the user chose for bindings left out, by id: only their `--out` copies keep them. */
   leftSettings: ReadonlyMap<string, Document>;
 }
 
@@ -98,7 +99,7 @@ export interface EventsRequest {
 }
 
 type HeldEvent = RegisteredFile & HeldBinding;
-type Copies = ReadonlyMap<string, PackFile>;
+type Copies = ReadonlyMap<string, PackFile & RegisteredFile>;
 
 export const removeCommand = (id: string, source: string | undefined): string =>
   `archon event remove ${shellWord(id)}${source === undefined ? '' : ` --source ${shellWord(source)}`}`;
@@ -208,7 +209,7 @@ interface EventsRead {
 async function readEvents({ generated, outBefore, scope }: EventsRequest): Promise<EventsRead> {
   const files = await editableFiles();
   const copies = new Map(
-    outBefore.flatMap(file => {
+    withEdits(outBefore).flatMap(file => {
       const id = ownedBy(file, scope) ? eventBindingId(file.value) : undefined;
       return id === undefined ? [] : [[id, file] as const];
     })
@@ -228,28 +229,33 @@ async function readEvents({ generated, outBefore, scope }: EventsRequest): Promi
 }
 
 /**
- * How one of the pack's bindings stands on this install: `registered`; or, when it is not, `add`
- * on an install that has none of them and was never offered any, `new` when an apply offered the
- * pack's bindings and this one was not among them, and otherwise `left`, since the user has not
- * chosen it. A copy in `--out` is what was offered; only one an apply wrote (`pack.applied`)
- * says that the pack had no others. Without one, an install that runs some of the bindings may
- * have left out the rest, so nothing is added.
+ * How one of the pack's bindings stands on this install: `registered`; or, when it is not,
+ * `left` when an apply offered it before, `new` when an apply offered only others, and, when none
+ * has offered any, `add` on an install that has none of them. One that then has some may have
+ * left out the rest, so nothing is added.
+ *
+ * An apply offered the binding whose own `--out` copy it marked (`pack.applied`). A copy without
+ * the mark was written without `--apply`, unless it was edited: an apply keeps such a copy as it
+ * is, unmarked, so it counts as offered.
  */
 function standingOf(
   id: string,
   { copies, siblings }: EventsRead
 ): 'registered' | 'add' | 'new' | 'left' {
   if (siblings.some(({ name }) => name === id)) return 'registered';
-  const offered = [...copies.values()].some(({ pack }) => pack?.applied === true);
-  if (!offered && siblings.length === 0) return 'add';
-  return offered && !copies.has(id) ? 'new' : 'left';
+  const applied = ({ pack }: PackFile) => pack?.applied === true;
+  const copy = copies.get(id);
+  if (copy !== undefined && (applied(copy) || copy.edited)) return 'left';
+  if ([...copies.values()].some(applied)) return 'new';
+  return siblings.length === 0 ? 'add' : 'left';
 }
 
 /**
  * The settings each of the pack's bindings is registered with: what `--labellers` sets now, or
  * what it has. A label binding the install does not have, or has under another event, takes
  * the labellers its `--out` copy was written with, or the one list the pack's others have; when
- * they differ, the user says.
+ * they differ, the user says. `inherited` settings have that one list, which each apply reads
+ * again.
  */
 function chooseSettings(
   { copies, siblings }: EventsRead,
@@ -258,7 +264,7 @@ function chooseSettings(
   id: string,
   item: Generated,
   before: HeldEvent | undefined
-) => { settings: Document | undefined; refused?: string } {
+) => { settings: Document | undefined; inherited?: true; refused?: string } {
   const unregistered = [...copies].flatMap(([id, copy]) =>
     siblings.some(({ name }) => name === id) ? [] : [copy]
   );
@@ -274,29 +280,34 @@ function chooseSettings(
     if (others.length > 0)
       return {
         settings,
-        refused: `New label binding '${item.id}' has no labellers yet, and the pack's others differ (${lists.map(logins => logins.join(', ')).join('; ')}). Say who may start it: run this command without --apply and with --only ${item.id} --labellers <login,...>, then archon event add ${shellWord(item.path)}, then apply again. Or pass --labellers here to set one list on all of them.`,
+        refused: `New label binding '${item.id}' has no labellers yet, and the pack's others differ (${lists.map(logins => logins.join(', ')).join('; ')}). Say who may start it: run this command without --apply and with --only ${item.id} --force --labellers <login,...>, then apply again. Or pass --labellers here to set one list on all of them.`,
       };
-    return { settings: list === undefined ? settings : { ...settings, labellers: list } };
+    return list === undefined
+      ? { settings }
+      : { settings: { ...settings, labellers: list }, inherited: true };
   };
 }
 
 /**
- * A binding the apply leaves out. Its copy in `--out` keeps `settings`, so `event add` of it
- * registers it with them. When several sources could take it, `event add` asks which.
+ * A binding the apply leaves out. The labellers planned for it are both what its line says and
+ * what its command sets: its `--out` copy may lack them, since an apply keeps an edited one. When
+ * several sources could take it, `event add` asks which.
  */
 function leftOut(
   name: string,
   { path, document }: Generated,
-  settings: Document | undefined,
+  { settings, inherited }: ReturnType<ReturnType<typeof chooseSettings>>,
   source: ReturnType<typeof sourceForNew>
 ): LeftOut & { settings?: Document } {
+  const labellers = isLabelBinding(document.binding) ? (labellersOf(settings) ?? null) : undefined;
+  const limit = labellers ? ` --labellers ${shellWord(labellers.join(','))}` : '';
   const named = 'refused' in source ? '' : ` --source ${shellWord(source.id)}`;
   return {
     name,
     file: path,
-    register: `archon event add ${shellWord(path)}${named}`,
-    ...(isLabelBinding(document.binding) && { labellers: labellersOf(settings) ?? null }),
-    ...(settings && { settings }),
+    register: `archon event add ${shellWord(path)}${named}${limit}`,
+    ...(labellers !== undefined && { labellers }),
+    ...(settings && !inherited && { settings }),
   };
 }
 
@@ -348,7 +359,7 @@ function desiredEvents(
     const chosen = settingsFor(id, item, before);
     const standing = standingOf(id, read);
     if (standing === 'left') {
-      left.push(leftOut(id, item, chosen.settings, forNew));
+      left.push(leftOut(id, item, chosen, forNew));
       continue;
     }
     const known = before?.sourceInstanceId;

@@ -325,9 +325,10 @@ function planEdits(
     out: editsOf(out, (present, desired) => {
       // Deleting the copy would make a binding the user left out look new to the next apply.
       const kept = left.find(binding => 'register' in binding && binding.file === present.file);
-      return kept === undefined
-        ? dropOutEdit(present, desired)
-        : `run this command without --apply and with --only ${present.pack?.binding ?? kept.name} --force, and --labellers when you want them kept, then apply again`;
+      if (kept === undefined) return dropOutEdit(present, desired);
+      // One no apply has marked is new to the next apply once its edit is gone.
+      const registers = present.pack?.applied === true ? '' : ', which registers it';
+      return `run this command without --apply and with --only ${present.pack?.binding ?? kept.name} --force, and --labellers when you want them kept, then apply again${registers}`;
     }),
     events: editsOf(events, ({ name, value }, desired) => {
       const { sourceInstanceId } = eventFileIds(value);
@@ -561,7 +562,7 @@ function leftLine(binding: LeftBinding): string {
       : labellers === null
         ? ' (anyone the pack itself does not rule out can then start it by adding its label; to limit it, add --labellers <login,...>)'
         : ` (only ${labellers.join(', ')} can then start it by adding its label)`;
-  return `  left out: ${binding.name} is not registered here, so nothing starts it, and no apply adds it. To register it: ${binding.register}${who}`;
+  return `  left out: ${binding.name} is not registered here, so nothing starts it, and no apply adds it. After the apply, this registers it: ${binding.register}${who}`;
 }
 
 /** The event bindings' plan as lines, with the sources they are with. */
