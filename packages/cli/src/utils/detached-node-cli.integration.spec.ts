@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { processHasExited, removeTempTree } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import { captureWorkflowCommand } from '../test-support/command';
 import { firstJsonPayload, spyOnJsonStdout } from '../test-support/workflow-harness-output';
@@ -32,16 +32,6 @@ async function until(check: () => boolean | Promise<boolean>): Promise<void> {
   while (!(await check())) {
     if (Date.now() > deadline) throw new Error('Detached CLI fixture did not reach expected state');
     await Bun.sleep(20);
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
-    return false;
   }
 }
 
@@ -142,7 +132,7 @@ async function launch(kind: 'bash' | 'script', mode: FixtureMode) {
     for (const role of ['root', 'child', 'grandchild', 'active']) {
       if (existsSync(join(dir, role))) {
         const value = pid(role);
-        if (alive(value)) process.kill(value, 'SIGKILL');
+        if (!processHasExited(value)) process.kill(value, 'SIGKILL');
       }
     }
   };
@@ -175,7 +165,8 @@ posix(
   async () => {
     const run = runs.timeout;
     await until(async () => (await run.store.getWorkflowRun(run.runId))?.status === 'failed');
-    for (const role of ['root', 'child', 'grandchild']) expect(alive(run.pid(role))).toBe(false);
+    for (const role of ['root', 'child', 'grandchild'])
+      expect(processHasExited(run.pid(role))).toBe(true);
     const events = await run.store.listWorkflowEvents(run.runId);
     expect(
       events.some(
@@ -196,9 +187,10 @@ posix(
     const { result } = await run.cancel();
     expect(result.ok).toBe(true);
     expect(result.cleanupWarnings?.join(' ')).toContain('may have left untracked background work');
-    for (const role of ['root', 'child', 'grandchild']) expect(alive(run.pid(role))).toBe(false);
+    for (const role of ['root', 'child', 'grandchild'])
+      expect(processHasExited(run.pid(role))).toBe(true);
     expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
-    expect(alive(other.pid('grandchild'))).toBe(true);
+    expect(processHasExited(other.pid('grandchild'))).toBe(false);
     expect((await other.store.getWorkflowRun(other.runId))?.status).toBe('running');
     const events = await run.store.listWorkflowEvents(run.runId);
     expect(events.some(event => event.event_type === 'workflow_failed')).toBe(false);
@@ -215,7 +207,7 @@ posix(
     const survivor = run.pid('grandchild');
     const { result, signals: controller } = await run.cancel();
     expect(result.ok).toBe(true);
-    expect(alive(survivor)).toBe(true);
+    expect(processHasExited(survivor)).toBe(false);
     expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
     const warning = result.cleanupWarnings?.join('\n') ?? '';
     expect(warning).toContain("outside the run's process group still holds the node's output");
@@ -226,7 +218,7 @@ posix(
     );
     expect(cancelled?.data?.cancel_reason).toBe('operator');
     expect(cancelled?.data?.reason).toBe(warning);
-    expect(alive(root)).toBe(false);
+    expect(processHasExited(root)).toBe(true);
     // The keeper signals from inside the root's group; Archon never signals the group id.
     const signals = [...run.ownerSignals(), ...controller];
     expect(signals.filter(signal => signal.pid === -root)).toEqual([]);
@@ -249,14 +241,14 @@ posix(
     );
     const root = run.pid('root');
     const survivor = run.pid('grandchild');
-    expect(alive(root)).toBe(false);
+    expect(processHasExited(root)).toBe(true);
     const { result, signals: controller } = await run.cancel();
     expect(result.ok).toBe(true);
     const warning = result.cleanupWarnings?.join('\n') ?? '';
     expect(warning).toContain('may have left untracked background work');
     for (const pid of [root, survivor]) expect(warning).not.toContain(String(pid));
-    expect(alive(survivor)).toBe(true);
-    expect(alive(run.pid('active'))).toBe(false);
+    expect(processHasExited(survivor)).toBe(false);
+    expect(processHasExited(run.pid('active'))).toBe(true);
     expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
     const events = await run.store.listWorkflowEvents(run.runId);
     const cancelled = events.find(event => event.event_type === 'workflow_cancelled');

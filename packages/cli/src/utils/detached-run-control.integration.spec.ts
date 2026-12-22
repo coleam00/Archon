@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 import { runLiveOwnerPath } from '@archon/core/services/run-live-owner';
 import { DETACHED_RUN_FAILED_EXIT_CODE } from './workflow-exit-code';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
@@ -64,15 +64,6 @@ function waitForExit(
       reject(error);
     });
   });
-}
-
-function processExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function listen(server: Server, path: string): Promise<void> {
@@ -177,7 +168,7 @@ describe('detached run control integration', () => {
           expect(JSON.parse(readFileSync(errorPath, 'utf8'))).toMatchObject({ code: 'EPIPE' });
         }
       } finally {
-        if (child.pid !== undefined && processExists(child.pid)) child.kill();
+        if (child.pid !== undefined && !processHasExited(child.pid)) child.kill();
       }
     });
   }
@@ -217,7 +208,7 @@ describe('detached run control integration', () => {
       const gonePid = doomed.pid;
       await waitForExit(doomed);
       // The premise, asserted rather than assumed: the terminator is aimed at nothing.
-      await waitForFixtureProcess(() => !processExists(gonePid));
+      await waitForFixtureProcess(() => processHasExited(gonePid));
 
       const server = stubOwner(gonePid);
       await listen(server, path);
@@ -260,7 +251,7 @@ describe('detached run control integration', () => {
       const target = await requestDetachedRunStop(runId);
       const error = await rejectedError(async () => target.stop());
       expect(error.message).toContain('does not own process group');
-      expect(processExists(survivorPid)).toBe(true);
+      expect(processHasExited(survivorPid)).toBe(false);
     } finally {
       survivor.kill('SIGKILL');
       await close(server);
