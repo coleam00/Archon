@@ -762,7 +762,7 @@ export async function requestOperatorPause(
   }
 }
 
-/** Record an operator's stop request on a running run (see `IWorkflowStore`). */
+/** Record an operator's stop request, decided on the locked row (see `IWorkflowStore`). */
 export async function requestRunStop(
   id: string,
   requested: RunStopRequest
@@ -777,7 +777,7 @@ export async function requestRunStop(
         await query(
           `UPDATE remote_agent_workflow_runs
            SET metadata = ${dialect.jsonMerge('metadata', 2)}
-           WHERE id = $1 AND status = 'running'`,
+           WHERE id = $1`,
           [id, JSON.stringify(write.metadata)]
         );
       }

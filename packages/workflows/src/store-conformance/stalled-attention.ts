@@ -106,6 +106,18 @@ export function describeStalledAttentionConformance(getHarness: () => WorkflowSt
       expect(await listed(ids, owners())).toEqual([]);
     });
 
+    // A gate pauses the row while the nodes beside it still run, so its executor must be asked.
+    test('a paused run takes a stop request, keeps the first, and an ended run takes none', async () => {
+      const run = await running(store);
+      await store.pauseWorkflowRunForWait(run.id, wait, { kind: 'started', stepName: 'wait' });
+      const first = { at: '2026-12-07T04:00:00.000Z', by: 'first' };
+      expect(await store.requestRunStop(run.id, first)).toEqual(first);
+      expect(await store.requestRunStop(run.id, { ...first, by: 'second' })).toEqual(first);
+      expect(await store.getWorkflowRunStatus(run.id)).toBe('paused');
+      await store.cancelWorkflowRun(run.id);
+      expect(await store.requestRunStop(run.id, first)).toBeUndefined();
+    });
+
     test('a sub-run is listed under itself until its own owner is proven gone', async () => {
       const parent = await running(store);
       const child = await running(store, { parent_run_id: parent.id });
