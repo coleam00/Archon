@@ -12320,6 +12320,11 @@ export interface components {
             requestId: string;
             resource: string;
           }
+        | {
+            /** @enum {string} */
+            kind: 'damaged_receipt';
+            document: string;
+          }
       )[];
       drainWith: string;
     };

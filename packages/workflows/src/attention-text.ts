@@ -839,10 +839,12 @@ function undrainedStartLines(item: ItemOf<'undrained_start'>): string[] {
 
 /** A host whose last drain failed: since when, why (and what fixes it), what waits, and the drain to run after. */
 function drainFailedLines({ host, starts, drainWith }: ItemOf<'drain_failed'>): string[] {
-  const waits = starts.length === 1 ? '1 start waits' : `${String(starts.length)} starts wait`;
+  const documents = starts.flatMap(s => (s.kind === 'damaged_receipt' ? [s.document] : []));
+  const waiting = starts.length - documents.length;
   return [
     `the drain of host ${host.hostId} has failed since ${host.failedAt}: ${host.cause}`,
-    `${waits} on it for the next drain or wake pass; once what the cause names is fixed, drain it again: ${drainWith}`,
+    ...documents.map(path => `receipt document ${path} does not read; repair or remove it`),
+    `${waiting === 0 ? '' : `${waiting === 1 ? '1 start waits' : `${String(waiting)} starts wait`} on it for the next drain or wake pass; `}once what the cause names is fixed, drain it again: ${drainWith}`,
   ];
 }
 
