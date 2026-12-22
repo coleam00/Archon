@@ -742,8 +742,9 @@ async function executeChildRun(
     // resolution) fires before the child is claimed and before the executor's own
     // failure handling, stranding the pre-created child at 'pending', a non-terminal
     // row that holds its checkout. Fail it here with its own reason, so a resumed parent
-    // re-drives a failed child as it would any other. A child that left 'pending' is
-    // settled or owned by someone else (a read-back failure can follow a pause), so
+    // re-drives a failed child as it would any other. A child that left 'pending' was
+    // claimed, and the executor that claimed it already failed it with its own error;
+    // otherwise it settled (a read-back failure can follow a pause). Either way
     // `pendingOnly` leaves it alone.
     const reason = (err as Error).message;
     await requireTerminalStatusWrite(

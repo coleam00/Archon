@@ -244,8 +244,11 @@ export class InMemoryStore {
     return Promise.resolve({ startReceipts: [] });
   };
 
-  failWorkflowRun = (id: string, error: string): Promise<{ failed: boolean }> => {
+  // Like the real store, a pending-only write leaves a run that already left pending alone.
+  failWorkflowRun: IWorkflowStore['failWorkflowRun'] = (id, error, options) => {
     const r = this.runs.get(id);
+    if (r && options?.pendingOnly && r.status !== 'pending')
+      return Promise.resolve({ failed: false });
     if (r) {
       r.status = 'failed';
       r.completed_at = new Date();
