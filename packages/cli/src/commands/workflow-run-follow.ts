@@ -3,21 +3,25 @@
  * start: follow the run's transcript to its end and exit with its result. Following only reads:
  * Ctrl-C stops the follow and leaves the run running, and `workflow cancel` cancels it.
  *
- * A run paused on a time or event wait continues by a wake pass. A laptop may have no wake job,
- * so at the wait's deadline the follower starts one pass of `archon workflow wake` detached:
- * the pass's claims make it safe beside a server or a wake job, and the run it continues is not
- * this process's, so Ctrl-C still leaves it running.
+ * A run paused on a time, event or usage-limit wait continues by a wake pass. A laptop may have
+ * no wake job, so at the wait's deadline the follower starts one pass of `archon workflow wake`
+ * detached: the pass's claims make it safe beside a server or a wake job, and the run it
+ * continues is not this process's, so Ctrl-C still leaves it running. A usage-limit wait is also
+ * announced, since an operator can end it sooner by switching the credential.
  */
 import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
+import { runAttentionLines } from '@archon/workflows/attention-text';
+import { readRunLimit, type LimitFailure } from '@archon/workflows/node-record-reader';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import {
   cancelledByNodeLabel,
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
+import { pausedUsageLimitWait } from '@archon/workflows/schemas/run-wait';
 import {
   TERMINAL_WORKFLOW_STATUSES,
   type WorkflowRun,
@@ -30,7 +34,7 @@ import { writeStderr } from '../utils/stdout';
 import { formatWaitOutcome } from './workflow-inspect';
 import { followRunTranscript } from './workflow-query';
 import { printRefusedStart } from './workflow-run-output';
-import { resolveRunTranscriptPath } from './workflow-shared';
+import { getLog, resolveRunTranscriptPath } from './workflow-shared';
 import {
   drainTranscript,
   finishTranscriptDecode,
@@ -129,11 +133,34 @@ async function admittedRun(
 }
 
 /**
- * Whether `run`, as last read, ends the follow: it ended, or it waits for an operator. A run
- * paused on a time or event wait, or on its child runs, goes on by itself; at a wait's deadline
- * (or once its event is signalled) one detached wake pass is started for it, once per wait.
+ * Say what a run paused on a usage limit waits for, as `workflow get` does, and that this command
+ * wakes it. On stderr: stdout carries the transcript.
  */
-function settlesFollow(cwd: string): (run: WorkflowRun) => Promise<boolean> {
+async function printUsageLimitPause(host: Follow, run: WorkflowRun): Promise<void> {
+  let limit: LimitFailure | undefined;
+  try {
+    limit = await readRunLimit(host.deps.store, run);
+  } catch (error) {
+    // An event row that cannot be read must not end the follow: without a wake job, the follow is
+    // what wakes the run. The lines then name no credential and offer no switch.
+    getLog().warn({ err: error as Error, runId: run.id }, 'cli.follow_usage_limit_read_failed');
+  }
+  console.error('Workflow paused.');
+  for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit))
+    console.error(`  ${line}`);
+  console.error(
+    '  This command wakes the run at its deadline; Ctrl-C stops following and leaves the run paused.'
+  );
+}
+
+/**
+ * Whether `run`, as last read, ends the follow: it ended, or it waits for an operator. A run
+ * paused on a time, event or usage-limit wait, or on its child runs, goes on by itself; at a
+ * wait's deadline (or once its event is signalled) one detached wake pass is started for it, once
+ * per wait. A usage-limit wait is announced when first seen, once per wait.
+ */
+function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise<boolean> {
+  const announced = new Set<string>();
   const woken = new Set<string>();
   return async run => {
     if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) return true;
@@ -141,6 +168,10 @@ function settlesFollow(cwd: string): (run: WorkflowRun) => Promise<boolean> {
     const wait = pendingDurableWait(run);
     if (wait === undefined) return runAttention(run)?.kind !== 'blocked_on_children';
     const key = `${wait.stepName}@${wait.cursor.resumeAt}`;
+    if (pausedUsageLimitWait(run) !== undefined && !announced.has(key)) {
+      announced.add(key);
+      await printUsageLimitPause(host, run);
+    }
     const due = wait.signaled || Date.parse(wait.cursor.resumeAt) <= Date.now();
     if (due && !woken.has(key)) {
       woken.add(key);
@@ -201,7 +232,7 @@ async function followRun(
     runId,
     transcriptPath,
     state,
-    settlesFollow(cwd),
+    settlesFollow(host, cwd),
     signal
   );
   await drainTranscript(transcriptPath, state);
