@@ -286,7 +286,9 @@ One read can still cost a request when no check changed: the pull request itself
 
 The answers are files under `~/.archon/cache/forge/<plugin>/`, readable only by their owner, because each forge operation runs in a process of its own. They hold what the token could read, including private repository content, and never the token. An answer unused for 6 hours is removed the next time the plugin stores one, at most once an hour. Deleting the directory is always safe: the next pass reads in full.
 
-When the plugin cannot write there, such as on a full disk or in a directory another user owns, the reads still work but cost quota again. The wake or server process then prints `Forge plugin github: GitHub read cache not updated, so reads cost quota: <reason>` on its stderr, once for each forge operation that met it, on every pass until it is fixed.
+When the plugin cannot write there, such as on a full disk or in a directory another user owns, the reads still work but cost quota again. An `archon workflow wake` you run yourself, or `archon serve`, then prints `Forge plugin github: GitHub read cache not updated, so reads cost quota: <reason>` on its stderr, once for each forge operation that met it, on every pass until it is fixed.
+
+The [installed wake job](/reference/cli/#workflow-wake) discards its output, so the line appears nowhere for it, and its last-pass record does not mention it either. To check a job, run `archon workflow wake` once by hand as the job's user, with the job's `ARCHON_HOME` and `ARCHON_WEBHOOK_SOURCES`. It is an ordinary pass: if it reads the forge and the cache cannot be written, it prints the line.
 
 Every other forge read is full, including those of `archon forge` and the merge queue, and so are the reads inside a write.
 

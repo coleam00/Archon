@@ -82,8 +82,9 @@ export function revalidatingFetch(fetchImpl: Fetch, cacheDir: string): Fetch {
   /**
    * A failed store, touch or prune never fails the read, which already has GitHub's answer.
    * That is safe because an entry left behind is only released by GitHub's 304 to its own
-   * ETag, so the cost is a full read later. The host prints this stderr line to the operator;
-   * one says it for every read of the operation. File errors name only hashed paths.
+   * ETag, so the cost is a full read later. The host prints this line on its own stderr, which
+   * an installed wake job discards; one line speaks for every read of the operation. File
+   * errors name only hashed paths.
    */
   const upkeep = async (work: Promise<void>): Promise<void> => {
     try {
