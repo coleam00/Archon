@@ -339,7 +339,6 @@ test.serial(
       await store.failStartBindingPreparation({
         ...identity,
         error: 'launch_preparation_failed',
-        retryable: false,
         refusal: 'no_default_provider',
       });
     });

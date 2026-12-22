@@ -756,7 +756,6 @@ export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
     receiptId: string;
     bindingId: string;
     ownerId: string;
-    retryable: boolean;
     error: string;
     /** A refusal for the pack's forge needs, with the failures it names. */
     forgeRefusal?: ForgeRefusal;

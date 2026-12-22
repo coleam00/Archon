@@ -357,7 +357,6 @@ async function prepareClaimedBinding(
           : undefined;
       await host.deps.store.failStartBindingPreparation({
         ...identity,
-        retryable: false,
         error: preparationStageFailure(stage),
         ...preparationRefusal(error, stage),
         ...forgeRefusalOf(error, intent),
@@ -592,7 +591,6 @@ async function refuseByFile(
   );
   await host.deps.store.failStartBindingPreparation({
     ...identity,
-    retryable: false,
     error: refused.detail,
     problem: storedProblem(refused.detail),
     refusal: refused.reason,

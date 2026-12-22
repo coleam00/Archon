@@ -404,7 +404,6 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       await harness.store.failStartBindingPreparation({
         ...failing,
         error: 'launch_preparation_failed',
-        retryable: false,
         refusal: 'no_default_provider',
       });
       expect(await seen(harness, failing.receiptId)).toEqual([

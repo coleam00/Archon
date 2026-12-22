@@ -58,7 +58,6 @@ export function describeSqlFoldedRefusedStartConformance(
         const identity = await claimed(onItem ? key : undefined, { cwd: checkout }, null);
         const failed = await harness.store.failStartBindingPreparation({
           ...identity,
-          retryable: false,
           error: 'launch_preparation_failed',
           refusal: onItem ? 'no_default_provider' : 'item_missing',
         });
