@@ -2626,7 +2626,7 @@ nodes:
     depends_on: [synthesize]
 ```
 
-- **`inputs:`**: a map of input name → `{ required?, default?, description?, result_of?, at?, history_of?, reset_on? }`. `required: true`
+- **`inputs:`**: a map of input name → `{ required?, default?, description?, result_of?, at?, history_of?, reset_on?, session? }`. `required: true`
   and `default:` are mutually exclusive (a required input has no default; declaring both drops
   the key at load with a warning). `result_of: <workflow>` fills an unsupplied input with what
   the latest completed run of that workflow on the run's item returned (in a pack, a bare name
@@ -2637,8 +2637,10 @@ nodes:
   that holds at this run's commit](#the-result-that-holds-at-this-runs-commit)). `history_of:
   <workflow>` fills an unsupplied input with every completed run of that workflow on the item,
   oldest first, since `reset_on: <workflow>` last completed (see [Reading an item's earlier
-  runs](#reading-an-items-earlier-runs)). Values come from `with:` on the `include:`/`workflow:` node
-  that references this workflow, or, for a direct run, from `--input name=value` on the CLI or
+  runs](#reading-an-items-earlier-runs)). `session: true` declares a session input, which only an
+  `include:` can pass (see [Session input declarations](#session-input-declarations)). Values come
+  from `with:` on the `include:`/`workflow:` node that references this workflow, or, for a direct
+  run of a workflow with no session input, from `--input name=value` on the CLI or
   the run form in the web console (see [Running a workflow that declares
   inputs](#running-a-workflow-that-declares-inputs)). Whichever channel supplies them, the same
   contract applies: a missing **required** input and an **undeclared** key are both rejected, and
@@ -3119,10 +3121,24 @@ evaluation time, while an included block is inlined into the caller's own run an
 input scope left to resolve against.
 :::
 
+### Session input declarations
+
+`session: true` declares a required session reference. It cannot be combined with `default:`,
+`required: false`, `result_of:`, `at:`, `history_of:`, or `reset_on:`. `session: false` declares an ordinary input.
+A session input is not a value: the only place it may be named is a static include's `with:`
+argument for another session input. It cannot be read from prompts, conditions, command or
+script bodies, other value positions, or the environment.
+
+A workflow with a session input runs only through a static include. Every start refuses it on
+its own, before any of its steps runs: a run from the CLI, HTTP or chat, a dry run, a `workflow:`
+child, a trigger and a fixture. To test the block, target a workflow
+that includes it.
+
 ### Running a workflow that declares inputs
 
-Declaring `inputs:` does not make a workflow callable-only. The same file runs on its own **and**
-composes into any number of parents. Supply the values at invocation:
+Declaring `inputs:` does not make a workflow callable-only, unless one of them is a
+[session input](#session-input-declarations). Any other workflow with `inputs:` runs on its own
+**and** composes into any number of parents. Supply the values at invocation:
 
 ```bash
 # one flag per input; repeat it
