@@ -1053,7 +1053,6 @@ describe('a start waiting for a full resource', () => {
       'bad capacity',
       'Resource admissions'
     );
-    const run = makeRun({ codebase_id: 'codebase-1' });
     const { result, store } = await waitWith(
       {
         admitPendingRun: mock(async () => ({
