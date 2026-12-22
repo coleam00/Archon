@@ -895,6 +895,7 @@ function receiptStore(knownUser: (id: string) => boolean = () => true) {
               outcome: found.outcome,
               reason: null,
               bindings: [],
+              damagedBindings: [],
             }
           : null;
       },

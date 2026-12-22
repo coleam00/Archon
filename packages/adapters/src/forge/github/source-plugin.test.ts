@@ -2046,6 +2046,7 @@ describe('GitHub source plugin label bindings, observed through the engine', () 
                 outcome: found.outcome,
                 reason: null,
                 bindings: [],
+                damagedBindings: [],
               }
             : null;
         },

@@ -1,13 +1,15 @@
 /**
  * Decoding a stored start: a binding row's intent (`readStoredIntent`) and a request row's
  * disposition, which admission and the receipt reads share, and the receipt reads themselves
- * (`archon trigger list` and `trigger inspect`). The host's pending-binding list decodes each
- * row on its own, so one unreadable row cannot hide every pending start on the host.
+ * (`archon trigger list` and `trigger inspect`). Both the receipt read and the host's
+ * pending-binding list decode each binding row on its own (`readBindingRow`), so one unreadable
+ * row cannot hide its siblings or every pending start on the host.
  */
 import { z } from 'zod';
 import { storedBindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import { validateStartReceiptLimit } from '@archon/workflows/resource-start-store';
 import type {
+  DamagedStartReceipt,
   PendingStartBindingInspection,
   ResourceStartRequestInspection,
   StartBindingInspection,
@@ -198,6 +200,13 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
   if (!receipt.rows[0]) return null;
   const bindings = await getDatabase().query<Record<string, unknown>>(receiptBindingsSql, [id]);
   const row = receipt.rows[0];
+  const readable: StartBindingInspection[] = [];
+  const damagedBindings: StartReceiptInspection['damagedBindings'] = [];
+  for (const entry of bindings.rows.map(readBindingRow)) {
+    if ('document' in entry)
+      damagedBindings.push({ bindingId: entry.bindingId, error: entry.error.message });
+    else readable.push(entry);
+  }
   return {
     id: String(row.id),
     sourceInstanceId: String(row.source_instance_id),
@@ -216,7 +225,8 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
         : bindingSourceSchema.parse(parseStoredJson(row.fired_source)),
     outcome: row.outcome as StartReceiptInspection['outcome'],
     reason: typeof row.reason === 'string' ? row.reason : null,
-    bindings: bindings.rows.map(inspectBinding),
+    bindings: readable,
+    damagedBindings,
   };
 }
 
@@ -286,7 +296,7 @@ export async function listPendingStartBindings(options: {
       params
     );
     for (const row of rows) {
-      const entry = pendingBinding(row);
+      const entry = readBindingRow(row);
       if (!('document' in entry)) bindings += 1;
       listed.push(entry);
     }
@@ -296,7 +306,10 @@ export async function listPendingStartBindings(options: {
   return listed;
 }
 
-function pendingBinding(row: Record<string, unknown>): PendingStartBindingInspection {
+/** One binding row, or the damaged entry naming it when it does not read. */
+function readBindingRow(
+  row: Record<string, unknown>
+): StartBindingInspection | (DamagedStartReceipt & { bindingId: string }) {
   try {
     return inspectBinding(row);
   } catch (cause) {

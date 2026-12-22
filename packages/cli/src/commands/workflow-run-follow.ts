@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
+import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import {
   cancelledByNodeLabel,
@@ -58,24 +59,44 @@ function pause(signal: AbortSignal): Promise<void> {
 
 type Admission = { runId: string } | { ended: string };
 
-/** Where a queued request stands: the run it admitted, why it ended, or undefined while queued. */
-async function queuedAdmission(host: Follow, requestId: string): Promise<Admission | undefined> {
+/** Why a start whose binding does not read ends its follow: no drain prepares or runs it. */
+function unreadableEnd(receipt: StartReceiptInspection | null): { ended: string } | undefined {
+  const damaged = receipt?.damagedBindings[0];
+  return damaged && { ended: `The start does not read: ${damaged.error}` };
+}
+
+/**
+ * Where a queued request stands: the run it admitted, why it ended, or undefined while queued.
+ * A drain withdraws the request of a binding that does not read, so the receipt says which it was.
+ */
+async function queuedAdmission(
+  host: Follow,
+  receiptId: string,
+  requestId: string
+): Promise<Admission | undefined> {
   // A queued start's request id is the id of the run it creates once admitted.
   const request = await host.deps.store.getResourceStartRequest(requestId);
   if (request?.status === 'admitted') return { runId: requestId };
   if (request?.status === 'queued') return undefined;
-  return { ended: `The queued start ${requestId} was ${request?.status ?? 'removed'}.` };
+  return (
+    unreadableEnd(await host.deps.store.getStartReceipt(receiptId)) ?? {
+      ended: `The queued start ${requestId} was ${request?.status ?? 'removed'}.`,
+    }
+  );
 }
 
 /**
- * Where a start no drain has prepared stands: admitted, queued (its request id), refused, or
- * undefined while it waits for a drain.
+ * Where a start no drain has prepared stands: admitted, queued (its request id), refused,
+ * unreadable, which no drain prepares, or undefined while it waits for a drain.
  */
 async function receiptAdmission(
   host: Follow,
   receiptId: string
 ): Promise<Admission | { queued: string } | undefined> {
-  const binding = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0];
+  const receipt = await host.deps.store.getStartReceipt(receiptId);
+  const unreadable = unreadableEnd(receipt);
+  if (unreadable) return unreadable;
+  const binding = receipt?.bindings[0];
   if (binding?.status === 'rejected')
     return { ended: `The start was refused: ${binding.error ?? 'no reason was recorded'}` };
   const disposition = binding?.disposition;
@@ -99,7 +120,7 @@ async function admittedRun(
     const read =
       queued === null
         ? await receiptAdmission(host, start.receiptId)
-        : await queuedAdmission(host, queued);
+        : await queuedAdmission(host, start.receiptId, queued);
     if (read !== undefined && 'queued' in read) queued = read.queued;
     else if (read !== undefined) return read;
     await pause(signal);
