@@ -23,7 +23,8 @@
  *    (see coleam00/Archon#1097), so the only way to prevent the nested-session
  *    deadlock is to delete the markers from process.env at the entry point.
  *    Auth vars (CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK,
- *    CLAUDE_CODE_USE_VERTEX) are kept.
+ *    CLAUDE_CODE_USE_VERTEX) are kept. `bun test` never runs this boot, so
+ *    scripts/test-preload.ts blanks the same keys (see nestedSessionMarkerKeys).
  */
 import { config } from 'dotenv';
 import { existsSync, realpathSync } from 'fs';
@@ -75,16 +76,23 @@ export function stripCwdEnv(cwd: string = process.cwd()): CwdEnvStrip {
   return { cwd, ...named };
 }
 
+/**
+ * The keys in `env` that describe the Claude Code session Archon was started from, not the
+ * user's provider setup. Pattern-matched (not hardcoded) so new CLAUDE_CODE_* markers added
+ * by future Claude Code versions are automatically handled.
+ */
+export function nestedSessionMarkerKeys(env: NodeJS.ProcessEnv = process.env): string[] {
+  return Object.keys(env).filter(
+    key =>
+      key === 'CLAUDECODE' || (key.startsWith('CLAUDE_CODE_') && !CLAUDE_CODE_AUTH_VARS.has(key))
+  );
+}
+
 function stripNestedSessionMarkers(): void {
-  // Pattern-matched (not hardcoded) so new CLAUDE_CODE_* markers added by
-  // future Claude Code versions are automatically handled.
-  if (process.env.CLAUDECODE) {
-    Reflect.deleteProperty(process.env, 'CLAUDECODE');
-  }
-  for (const key of Object.keys(process.env)) {
-    if (key.startsWith('CLAUDE_CODE_') && !CLAUDE_CODE_AUTH_VARS.has(key)) {
-      Reflect.deleteProperty(process.env, key);
-    }
+  // Deleted, not blanked: the Claude Agent SDK fills some of these (CLAUDE_CODE_ENTRYPOINT)
+  // only when they are absent.
+  for (const key of nestedSessionMarkerKeys()) {
+    Reflect.deleteProperty(process.env, key);
   }
 }
 

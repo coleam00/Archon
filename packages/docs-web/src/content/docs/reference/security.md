@@ -192,6 +192,8 @@ Put install credentials such as `GH_TOKEN` in `~/.archon/.env`. Archon's own env
 - `.archon/config.yaml` `env:` section (per-repo, checked into version control)
 - Web UI: open **Environment variables** from the project row in the console project rail (per-codebase, stored in Archon DB)
 
+For a secret, use the database-stored variables, not a [workflow input](/reference/workflow-language/#running-a-workflow-that-declares-inputs): an input is stored in plain text and shown unmasked, whatever its name.
+
 **CORS:**
 - API routes use `WEB_UI_ORIGIN` to restrict CORS. The default is `*` (allow all), which is appropriate for local single-developer use. Set a specific origin when exposing the server publicly.
 

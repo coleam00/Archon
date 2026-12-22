@@ -34,10 +34,7 @@ export interface WorkflowStoreHarness {
   /** Set the install config's `concurrency.resources.<resource>` for later admissions. */
   setResourceCapacity(resource: string, capacity: number): Promise<void>;
   seedPersistedWait(runId: string, wait: Record<string, unknown>): Promise<void>;
-  /**
-   * Make the stored binding unreadable to this binary. A store that keeps a receipt as one
-   * document damages the whole document.
-   */
+  /** Make the stored binding's intent unreadable to this binary; its receipt and sibling bindings still read. */
   damageStartBinding(receiptId: string, bindingId: string): Promise<void>;
   backdate(
     runId: string,

@@ -9,6 +9,7 @@ import {
 } from '@archon/core/workflows/source-plugins';
 import { type CheckObservation, summarizeChecks } from '@archon/forge/operations';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { githubPluginMetadata } from './operations';
 import createGitHubWebhookSource from './source-plugin';
 import { githubWebhookSourceConfigSchema } from './source-config';
 import type {
@@ -192,6 +193,9 @@ async function adapter(triggerConfig: GitHubTriggerConfig, intake: Intake) {
     },
   };
 }
+
+/** The aliases the GitHub forge plugin declares, which every wake hands the engine. */
+const declaredAliases = githubPluginMetadata.remoteAliases;
 
 describe('GitHub source plugin', () => {
   test('starts every matching binding in configuration order with its own mapped inputs', async () => {
@@ -524,7 +528,7 @@ describe('GitHub source plugin', () => {
     });
   });
 
-  test("a wake names its subject's repository, also when the selector names none", async () => {
+  test("a wake names its event's repository, also when the selector names none", async () => {
     const recorded = recorder();
     const github = await adapter(
       config([
@@ -546,6 +550,31 @@ describe('GitHub source plugin', () => {
       about: 'c0ffee',
       subject: { kind: 'pr', number: 34 },
       repo: { host: 'github.com', path: 'fork/repo' },
+      remoteAliases: declaredAliases,
+    });
+  });
+
+  test('a check wake names its repository too, though the event names no subject', async () => {
+    const recorded = recorder();
+    const github = await adapter(
+      config([
+        binding({
+          bindingId: 'checked',
+          selector: { kind: 'check.changed', actions: ['changed'] },
+          inputMapping: {},
+          wake: { workflow: 'host', wait: 'checks', about: { field: 'check.revision' } },
+        }),
+      ]),
+      recorded.intake
+    );
+    const forked = JSON.stringify(checkRunPayload()).replace('"owner/repo"', '"fork/repo"');
+    await github.receiveWebhook(forked, sign(forked), 'delivery-fork-check', 'check_run');
+    expect(recorded.calls[0]?.bindings[0]?.wake).toEqual({
+      workflowName: 'host',
+      wait: 'checks',
+      about: 'opaque-revision-id',
+      repo: { host: 'github.com', path: 'fork/repo' },
+      remoteAliases: declaredAliases,
     });
   });
 
@@ -1279,6 +1308,8 @@ describe('GitHub source plugin observing a wait about a branch', () => {
           workflowName: 'land',
           wait: 'branch-green',
           about: { branch: 'dev' },
+          repo: { host: 'github.com', path: 'owner/repo' },
+          remoteAliases: declaredAliases,
           observedItemKey: item,
         },
         inputs: { head },
@@ -2015,6 +2046,7 @@ describe('GitHub source plugin label bindings, observed through the engine', () 
                 outcome: found.outcome,
                 reason: null,
                 bindings: [],
+                damagedBindings: [],
               }
             : null;
         },

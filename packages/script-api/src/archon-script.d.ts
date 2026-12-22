@@ -3517,6 +3517,7 @@ declare module 'archon:script' {
         readonly workflow: string | null;
         readonly itemKey: string | null;
         readonly ownerId: string;
+        readonly unread?: string;
       };
     } | {
       readonly kind: 'unreadable_start';
@@ -3602,6 +3603,9 @@ declare module 'archon:script' {
         readonly kind: 'queued';
         readonly requestId: string;
         readonly resource: string;
+      } | {
+        readonly kind: 'damaged_receipt';
+        readonly document: string;
       }>;
       readonly drainWith: string;
     } | {
@@ -4862,6 +4866,7 @@ declare module 'archon:script' {
           readonly workflow: string | null;
           readonly itemKey: string | null;
           readonly ownerId: string;
+          readonly unread?: string;
         };
       } | {
         readonly kind: 'unreadable_start';
@@ -4947,6 +4952,9 @@ declare module 'archon:script' {
           readonly kind: 'queued';
           readonly requestId: string;
           readonly resource: string;
+        } | {
+          readonly kind: 'damaged_receipt';
+          readonly document: string;
         }>;
         readonly drainWith: string;
       } | {

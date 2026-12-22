@@ -16,8 +16,10 @@ import { getLog } from './log';
  * session alone does not deliver it: the execution binding (cwd +
  * isolation env) survives, and so does every resumable run, so the next
  * message can continue an old run on an old worktree instead of starting
- * over. This clears all three, or nothing when a run's executor may still
- * drive it (`abandonResumableRunsForConversation` refuses).
+ * over. This clears all three, or nothing when
+ * `abandonResumableRunsForConversation` refuses: a run's executor may still
+ * drive it, it has a pending or running sub-run, its sub-runs could not be
+ * read, or the runs changed during the check.
  *
  * `codebase_id` is deliberately PRESERVED. The resulting row —
  * {codebase_id: <kept>, cwd: null, isolation_env_id: null} — is byte-for-
@@ -35,7 +37,7 @@ export async function handleResetCommand(
   } catch (error) {
     const err = error as Error;
     if (error instanceof RunActionForbiddenError) return { success: false, message: error.message };
-    // A run whose executor may still drive it: nothing changed, and the refusal names each.
+    // Nothing changed, and the refusal says why.
     if (error instanceof AbandonRefusedError) {
       getLog().info({ conversationId: conversation.id, reason: error.reason }, 'cmd.reset_refused');
       return { success: false, message: error.message };

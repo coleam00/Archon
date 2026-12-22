@@ -15,9 +15,6 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 
-/** The environment key the git credential helper and the `gh` shim read. */
-export const GIT_CREDENTIAL_ENV_KEY = 'ARCHON_GIT_CREDENTIAL';
-
 /** The run metadata key holding the sha256 of the run's current secret. */
 export const GIT_CREDENTIAL_HASH_METADATA_KEY = 'git_credential_sha256';
 

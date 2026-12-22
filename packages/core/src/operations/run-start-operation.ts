@@ -47,7 +47,7 @@ import {
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
-import { readStartBack, type RefusedStart } from './start-read-back';
+import { readStartBack, startUnreadableRefusalSchema, type RefusedStart } from './start-read-back';
 import { WorkflowAdoptionError } from './workflow-adoption';
 import {
   resolveRunContinuation,
@@ -258,6 +258,7 @@ export const runStartRefusalSchema = z.discriminatedUnion('code', [
     reason: z.string(),
     refusal: bindingRefusalSchema.optional(),
   }),
+  startUnreadableRefusalSchema,
   inputInvalidRefusalSchema,
 ]);
 export type RunStartRefusal = z.infer<typeof runStartRefusalSchema>;
@@ -273,12 +274,13 @@ export const runStartRefusals = refusalSet({
     unknown_run: 'unknown',
     continuation_refused: 'conflict',
     refused: 'conflict',
+    start_unreadable: 'conflict',
     input_invalid: 'invalid',
   },
   described: {
     unknown: 'No project, workflow or run matches the one named',
     forbidden: 'The caller may not start the run, or act on the run it continues',
-    conflict: 'The run it continues cannot be continued, or its start was refused',
+    conflict: 'The run it continues cannot be continued, or its start was refused or does not read',
     invalid: 'The input is not a start, a required input has no value, or the project is ambiguous',
   },
 });
@@ -560,6 +562,7 @@ const runStart = operation(operatorDeclarations.runStart, {
       'unknown_run',
       'continuation_refused',
       'refused',
+      'start_unreadable',
     ],
   },
   run: async (deps, input, actor) => {
@@ -571,6 +574,7 @@ const runStart = operation(operatorDeclarations.runStart, {
     await deps.runStart.store.acceptStartReceipt(acceptance);
     await deps.runStart.started([acceptance]);
     const read = await readStartBack(deps.runStart.store.getStartReceipt, receiptId, acceptance);
+    if ('unreadable' in read) return refuse(read.unreadable);
     if (read.refused !== undefined)
       return refuse(
         refusalOfStart(
