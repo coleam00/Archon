@@ -10,6 +10,7 @@ import { spellRunCommand, type IWorkflowPlatform, type WorkflowDeps } from './de
 import {
   checkoutInUseMessage,
   formatRunCommand,
+  endPausedRunCommands,
   pausedRunActionLines,
 } from './checkout-in-use-message';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
@@ -94,12 +95,11 @@ export async function checkoutHold(
       holder
         ? `Workflow already active on this path (${holder.status}): ${holder.workflow_name}, run ${holderRunId}`
         : `This checkout is held by run ${holderRunId}`
-    }. Start again once it ends, or stop it: \`${
-      // Cancel stops live work; a pending or paused run has none, so it is abandoned.
-      holder?.status === 'running'
-        ? spellRunCommand(platform, 'cancel', holderRunId)
-        : spellRunCommand(platform, 'abandon', holderRunId)
-    }\``,
+    }. Start again once it ends, or stop it: ${
+      holder?.status === 'paused'
+        ? endPausedRunCommands(platform, holderRunId)
+        : `\`${spellRunCommand(platform, holder?.status === 'running' ? 'cancel' : 'abandon', holderRunId)}\``
+    }`,
     ...(holder ? { message: checkoutInUseMessage(platform, holder) } : {}),
     wait: { kind: 'checkout', heldBy: holderRunId },
     log: { holderRunId },

@@ -309,6 +309,7 @@ mock.module('@archon/core/db/isolation-env-users', () => ({
 
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
   listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),

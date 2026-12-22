@@ -3274,9 +3274,9 @@ A usage error, such as no input at all, exits `1`.
 
 ### `workflow cancel`
 
-Stop a running workflow, or withdraw a `pending` one before it starts. Every cancel
+Stop a run that has not ended, or withdraw a `pending` one before it starts. Every cancel
 surface (this command, the Web UI's Cancel action,
-[`POST /api/run/cancel`](/reference/api/), and the Slack Cancel button) does the same thing, decided by the run's status and who owns it:
+[`POST /api/run/cancel`](/reference/api/), and the Slack Cancel button) does the same thing, decided by who executes the run and its unfinished `workflow:` sub-runs, at any depth. That is asked of each process, never read from a status: a gate pauses a run while the nodes beside it still run.
 
 - **The run is `pending` and no process holds it** (an admitted start, or a detached
   launch, that no process has picked up; for a `workflow:` sub-run, nothing answers for the
@@ -3298,35 +3298,28 @@ surface (this command, the Web UI's Cancel action,
   preparing the checkout and running setup. Until Archon records preparation in the
   shared store, cancel a pending run only when no other machine starts runs from the same
   database.
-- **The process handling the cancel executes the run** (a run the server started, cancelled
-  from that server): the run and its unfinished sub-runs are marked `cancelled`, and each
-  executor stops at its next status check. On macOS and Linux, cooperative cancellation reports possible
-  background work for every host run, even when no command appears in its history.
-  Commands can start or complete while cancellation is in progress, so history cannot
-  establish their absence. The warning appears in `cleanupWarnings` and the cancellation
-  event and identifies each known host run and its recorded checkout, including isolated
-  child and grandchild checkouts. Inspect descendant checkouts too: new sub-runs can
-  appear during cancellation. This warning confirms neither command execution nor survivors.
-- **Another live process owns it** (a run `workflow run` or a trigger started, each in its own detached executor): cancel
-  contacts that process and stops its owner before recording the run as `cancelled`.
+- **Only detached processes execute the run and its sub-runs** (`workflow run`, a trigger and
+  `workflow resume` each start one): cancel stops them all, then records the runs `cancelled`.
   On macOS and Linux it first stops unfinished node groups whose leaders remain unreaped,
   then confirms those groups and the owner group are gone. A group whose leader was already
-  reaped is never signalled. If a node's output pipes remain held, cancellation still ends
-  the run and reports in `cleanupWarnings` and the run's cancellation event that some
-  process outside the run's process group holds the output and was not signalled.
-  Archon does not identify it; use `lsof` on the run's checkout before reusing or removing
-  that checkout. Background jobs left by completed nodes are outside automatic cleanup.
-  If an earlier host bash or script command exited, cancellation warns that it may have
-  left untracked background work. This warning does not establish that any process
-  survived or confirm cleanup; even an ordinary command with no background jobs can
-  trigger it. Inspect processes using the checkout (for example with `lsof`), verify
-  ownership, and stop any leftovers before reusing or removing it. Windows uses
-  the owner's Job Object, including descendants whose parent exited.
-- **A running run whose owner does not answer, or cannot be stopped:** cancel fails and
-  leaves the run unchanged. When no owner answers, it prints what the run recorded (host, pid, last
-  activity) and the `abandon` command. A foreground `archon workflow run` or a run
-  executing in another Archon server answers but cannot be stopped from here; interrupt
-  the foreground command, or cancel the run on the server that executes it.
+  reaped is never signalled. When a process cannot be confirmed gone (a group that
+  survives, or a process outside the run's process group that still holds a node's
+  output), cancel sets a [run hold](#run-holds) before it records the run `cancelled`, and
+  the cancellation event names what was not confirmed. Windows uses the owner's Job
+  Object, including descendants whose parent exited.
+- **A process that executes one of them must stay**: an Archon server, a foreground
+  `archon workflow run`, or the process of a sub-run that finished and went on to continue its
+  parent. Cancel stops no process then. It records a stop request on the run and on each sub-run a
+  process may still execute, and answers `stopping`. Each executor sees the request at its next
+  status check, stops what its nodes left running and records its run `cancelled` itself, a
+  parent after its sub-runs. Until then the run keeps its status, slots and checkout, and
+  `workflow status`, `workflow get` and `workflow attention` show a running one as
+  `running, stopping since <time>`. A stop request whose run no process owns any more shows in
+  `workflow attention` with `abandon` as the next action; abandoning a sub-run that never ends
+  lets its parent end. Resuming a run clears its stop request.
+- **No process executes the run**, as for most paused runs, **or one cannot be asked or
+  stopped:** cancel fails and leaves the run unchanged. When no owner answers, it prints what
+  the run recorded (host, pid, last activity) and the `abandon` command.
 
 ```bash
 archon workflow cancel --run <run-id> [--json]
@@ -3351,12 +3344,14 @@ other was refused. Cancel also refuses an item with no pending or running run, a
 one of whose runs cannot be read, since that run may be the one to act on.
 
 Under `--json` a cancel prints `{ "ok": true, "runs": [...] }`, one entry per run it
-cancelled, in start order: `{ "runId", "workflowName", "stop", "pid"?, "cleanupWarnings",
-"cascadeFailures"?, "blockedParentRunId"? }`. `stop` is `pending` for a run withdrawn before
-it started (no process was stopped), `cooperative` for a run that, with its unfinished
-sub-runs, stops at its executor's next status check, and `stopped` for a run whose live owner process `pid` was stopped first. Only `stopped`
-carries `pid` and `blockedParentRunId`. `cooperative` and `stopped` carry `cascadeFailures`
-when some of the run's unfinished sub-runs could not be cancelled and may still be running.
+cancelled or asked to stop, in start order: `{ "runId", "workflowName", "stop", "pid"?,
+"cleanupWarnings", "cascadeFailures"?, "blockedParentRunId"? }`. `stop` is `pending` for a
+run withdrawn before it started (no process was stopped), `stopping` for a run that, with
+the sub-runs still executed, carries a stop request its executor honours at its next status check
+(the run reads `cancelled` once it has), and `stopped` for a run whose live owner process
+`pid` was stopped first. Only `stopped` carries `pid` and `blockedParentRunId`. `stopping`
+and `stopped` carry `cascadeFailures` when some of the run's unfinished sub-runs could not
+be cancelled or asked to stop and may still be running.
 
 A refusal exits `2` and leaves each refused run unchanged. Under `--json` it prints
 `{ "ok": false, "refusal": { "code", "message", ... } }`; branch on `code`, never on the
@@ -3373,10 +3368,10 @@ hint read the same field.
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Cancel each run by `--run`. |
 | `no_run`, `several_runs` | The item has no pending or running run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may cancel it. |
-| `not_running` | The run is not pending or running, or it finished before cancel. |
+| `not_running` | The run has ended. A failed one can be abandoned. |
 | `starting` | A live process is starting the pending run. Cancel it again once it is running. |
 | `no_owner_answered` | No owner answered; `next` is `abandon`. |
-| `not_stopped` | The owner, or the run's container, could not be stopped or confirmed. `next` is `abandon` when the container could not be confirmed or the owner's endpoint could not be asked; it is absent when an owner answered that cannot be stopped from here or may still be running, or the stop failed (try again). |
+| `not_stopped` | The owner, or the run's container, could not be stopped or confirmed. `next` is `abandon` when the container could not be confirmed or the owner's endpoint could not be asked; it is absent when an owner may still be running or the stop failed (try again). |
 | `some_refused` | With `--all`: `cancelled` lists the runs cancelled, `refused` each other with its refusal. |
 | `input_invalid` | The input names neither one run nor one item. |
 
@@ -3387,7 +3382,7 @@ item: when the cancelled run is a top-level step and still the item's last, noth
 the item, and [`workflow attention`](#workflow-attention) lists it as `stopped` with
 `cancelled: true` until a new step starts on it or it is [ended](#item-end).
 
-Refusing a running run with no answering owner is deliberate: `cancelled` releases the
+Refusing a run with no answering owner is deliberate: `cancelled` releases the
 run's worktree lock and resource slot, and a database transition cannot prove that host
 work stopped. After verifying that the owner process is gone, use
 `workflow abandon --run <run-id>`. A pending run with no owner needs no abandon; cancel ends it
@@ -3396,25 +3391,15 @@ as described above.
 A process publishes one owner endpoint, for the run it was started on, and executes other
 runs of the tree without one: a `workflow:` sub-run normally executes inside its root run's
 process, and when a sub-run that was resumed on its own finishes, its process goes on to
-continue the parent it was blocking, at any depth. Cancel, resume, pause and
+continue the parent it was blocking, at any depth. Cancel, abandon, resume, pause and
 [`workflow wait`](#workflow-wait) find that process by one rule: an ancestor's endpoint, or
 a finished sub-run's, answers for the run when both record the same process (or the
-ancestor records none). When no owner answers for the run itself but one answers by that
-rule, cancel records the run and its unfinished sub-runs `cancelled`, and that executor
-stops the run at its next status check; the process is not stopped, because it was started
-for another run and may serve others. A sub-run that another process continues apart from
-its parent (a durable wait that `wake` resumes) is cancelled too, so it starts no further
-node. Sub-runs that could not be cancelled are counted in `cascadeFailures`. When the endpoint that
-would answer cannot be asked, cancel refuses `not_stopped` and names that run. When nothing
-answers, cancel refuses and points at abandon, as for any other running run. A sub-run resumed on its own (after a
-durable wait or a scheduled resume) has its own owner, and cancel stops that owner like
-any other run's. Only a `pending` or `running` run can be
-cancelled; abandon a paused or failed run instead.
+ancestor records none). Sub-runs that could not be asked or cancelled are counted in
+`cascadeFailures`. When the endpoint that would answer cannot be asked, cancel refuses
+`not_stopped` and names that run.
 
-After termination is confirmed, `cancel` records cancellation through the same run-tree
-operation as `abandon`. Cancelling a parent therefore attempts descendant cancellation within the
-[500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count)
-and can report the same cascade failures or blocked parent described below.
+`cancel` and `abandon` stop a run tree through one operation, so cancel can report the same
+cascade failures or blocked parent described below.
 
 On Windows a detached owner runs in a Job Object that every process it starts inherits, so
 cancel and abandon stop and confirm the whole tree even when an intermediate process has
@@ -3447,47 +3432,40 @@ the run stays `cancelled`, but container resources may remain allocated. Every c
 surface reports a warning identifying the run and environment; inspect the managed
 containers before retrying cleanup. Each cancelled run in a successful `--json` response
 carries a `cleanupWarnings` array, empty when there are none, for container reclamation
-failures, owner-stop cleanup failures, output pipes still held by an unsignalled process,
-and possible untracked background work from started or completed host commands.
-Owner-stop warnings retain run scratch and owned checkouts for inspection. Inspect
-processes using the checkout, verify ownership, and stop any leftovers before reusing or
-removing it. A cleanup warning does not change `ok: true`.
+failures, image removal failures and the [run hold](#run-holds) the stop set for processes it
+could not confirm gone. A held run keeps its scratch and owned checkouts for inspection, and
+its resource slots and checkout stay occupied, until you stop those processes and run
+`archon hold withdraw --run <run-id>`. A cleanup warning does not change `ok: true`.
 
 ### `workflow abandon`
 
 Discard a workflow run by marking it `cancelled`. `cancelled` releases the run's
-worktree lock and resource slot, so abandon first asks the run's live-owner endpoint on
-this host. When that endpoint is silent, it also asks every endpoint that may answer for
-the run's executor, as `workflow cancel` does: the root whose process runs a sub-run, or a
-finished sub-run whose process continues its parent.
+worktree lock and resource slot, so abandon first finds every process that executes the run or
+one of its unfinished sub-runs on this host, as [`workflow cancel`](#workflow-cancel) does.
 
-- **An owner answers:** abandon stops it through the same path as `workflow cancel`
-  (proves the owner, stops safely targetable groups, waits), then records `cancelled`.
-  The output-holder and possible-leftovers warnings and inspection steps described
-  above apply here too; inspect warnings before reusing or removing the checkout.
-  Abandon retains owned checkouts
-  when owner-stop warnings report held output or possible leftovers, including
-  descendant checkouts and their root. Owner-check warnings learned after cancellation
-  during descendant cleanup or conversation reset are appended to that run as
+- **Only detached processes execute them:** abandon stops them all through the same path as
+  `workflow cancel` (proves the owner, stops its process trees, waits), then records the run and
+  its sub-runs `cancelled`. A process it cannot confirm gone sets the same
+  [run hold](#run-holds), on the sub-run it executed and on the runs above it, which share its
+  slots, and abandon then retains owned checkouts, including descendant checkouts and their root. A hold set
+  while the owner of a descendant is stopped, or during a conversation reset, is appended to that run as
   `workflow_cleanup_warning` events. If writing a warning event fails, cleanup continues
   and the command reports the persistence failure with the cleanup warnings.
   Verification-image inventory warnings are returned in the immediate result only;
   they are not saved as cleanup events. Keep that result for recovery guidance and
   any warnings missing from the run history.
-- **The run's executor answers at another run:** abandon refuses (`not_stopped`), naming
-  that run and the process, and leaves the run unchanged: abandon does not stop a process
-  it was not asked about. Cancel a pending or running run instead, or abandon the run once
-  that process has exited. An endpoint that cannot be asked is refused the same way.
-  A failed or cancelled sub-run is refused the same way while its root's or parent's
-  process answers: that process may still continue the parent from the sub-run's outcome.
-- **Nothing answers for the run's executor:** abandon records `cancelled` and prints what the run recorded:
+- **A process must stay, or cannot be asked or stopped:** abandon refuses (`not_stopped`)
+  before it stops anything, and names the run and the command that ends it. For a server, a
+  foreground run or the process of a finished sub-run that continues its parent, that is
+  `archon workflow cancel --run <id>`, which works on a paused run too while its process
+  answers. A failed or cancelled sub-run is refused while its root's or parent's process
+  answers, since that process may still continue the parent from the sub-run's outcome; abandon
+  it once that process has exited. Sub-runs that cannot all be read are refused the same way.
+- **Nothing answers:** abandon records `cancelled` and prints what the run recorded:
   the host and pid of the process that last executed it, and its last activity. If that
   host is not this one, or the owner ran as another user on this host, it says so:
   abandon can only reach owners on its own host running as its own user. Nothing
   decides the run is dead from its age or pid.
-- **An owner answers but cannot be stopped:** abandon fails with the reason and leaves
-  the run unchanged, as cancel does for a foreground `archon workflow run` or a run inside
-  a live Archon server. Cancel a server-executed run from that server.
 
 ```bash
 archon workflow abandon --run <run-id> [--json]
@@ -3544,7 +3522,7 @@ message. The codes are cancel's for the same states:
 | `no_run`, `several_runs` | The item has no pending, running or paused run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may abandon it. |
 | `not_running` | The run is completed, or cancelled with no worktree left to release (its isolation record says destroyed and the checkout is gone), or it changed while abandon recorded it. |
-| `not_stopped` | A live owner answered but could not be stopped, or the run's executor answers, or cannot be asked, at another run of its tree. |
+| `not_stopped` | A process that executes the run or an unfinished sub-run must stay, cannot be asked, or could not be stopped. The message names the run and what ends it. |
 | `some_refused` | With `--all`: `abandoned` lists the runs abandoned, `refused` each other with its refusal. |
 | `input_invalid` | The input names neither one run nor one item. |
 
@@ -3582,13 +3560,13 @@ another host or as another user, or one under a descendant that could not be acc
 for is also kept.
 
 The run is cancelled even when removal fails; the failure is reported as a cleanup
-warning. Retry `workflow abandon --run <run-id>` on that cancelled run to retry removal
-without repeating cancellation; unresolved sub-run ownership still retains the checkout.
+warning. Retry `workflow abandon --run <run-id>` on that cancelled run to retry removal. The
+retry also ends any sub-run still unfinished; unresolved sub-run ownership still retains the checkout.
 
 Managed container reclamation behaves as it does for [`workflow cancel`](#workflow-cancel). Its
 warnings are in the run's `cleanupWarnings` array.
 
-**Sub-run trees:** abandoning a parent that spawned `workflow:` sub-runs attempts to cancel discovered descendants except completed and cancelled runs, within the [500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count). Completed and cancelled runs are left alone, but the walk still inspects beneath them. These are database transitions, not process termination; an in-flight host command can continue until it returns. The command reports cascade failures for failed child cancellations, failed lookups, or unresolved subtrees beyond the bound, so you know descendants may still be alive. Conversely, abandoning a **child** that its parent is paused-and-blocked on strands that parent (nothing re-fires the auto-resume hook); the command surfaces the blocked parent's run id so you can `resume` it (which fails the sub-run node cleanly) or abandon it too.
+**Sub-run trees:** abandoning a parent that spawned `workflow:` sub-runs cancels every sub-run below it, at any depth, except completed and cancelled runs. Those are left alone, but the walk still looks beneath them. The command reports a cascade failure for each stopped sub-run it could not record `cancelled`. Conversely, abandoning a **child** that its parent is paused-and-blocked on strands that parent (nothing re-fires the auto-resume hook); the command surfaces the blocked parent's run id so you can `resume` it (which fails the sub-run node cleanly) or abandon it too.
 
 ### `workflow end-turn`
 
@@ -3777,7 +3755,8 @@ delete uses. Every latest revision survives, including tombstones:
 removing a tombstone would allow revision numbers to repeat and a stale replacement to overwrite recreated state.
 A run that left asks or waits open on its item is kept, and so is a run with a `workflow:`
 sub-run, at any depth, that has not ended: deleting it would split the run tree the
-[run limit](/reference/configuration/#run-limit) counts as one. A run that a run which has
+[run limit](/reference/configuration/#run-limit) counts as one. A run a [run hold](#run-holds)
+names is kept, at any age, until the hold is withdrawn. A run that a run which has
 not ended continues from is kept too, because an adopter reads its artifacts. A later
 cleanup removes it once they have closed or ended.
 
@@ -3808,7 +3787,7 @@ streamed reply and reasoning text and heartbeats, on PostgreSQL too. The runs ke
 asks and audit records, and a later `--retention` does not list them again. With
 `store: files` it says the file store keeps every event, since its run logs are
 append-only. Each run past the window that
-keeps its files is printed with why: it has not ended, it left asks or waits open on its
+keeps its files is printed with why: it has not ended, a run hold keeps it, it left asks or waits open on its
 item, a sub-run of it has not ended, a run that continues from it has not ended, or one
 of its files or run directories is, or holds, a link Archon does not follow, or this install uses a
 PostgreSQL database other Archon homes may share (then every run is kept). A run whose
@@ -5129,6 +5108,7 @@ archon hold set --project archon                  # none in one project
 archon hold set --project archon --item WO-12     # none on an item, or on any item part_of it
 archon hold allow --project sasha                 # sasha starts despite the install hold
 archon hold withdraw --install | --project <p> [--item <k>] [--set-id <id>]  # remove what that scope has set
+archon hold withdraw --run <run-id>               # release an ended run the engine held
 archon hold list                                  # every hold, with its set id, and every allow
 ```
 
@@ -5139,6 +5119,7 @@ Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdr
 | `--project <id\|name\|key>` | The registered project to hold, allow or withdraw, by its project id, its project name or its project key (the key a hold names it by). `set` and `withdraw` take it or `--install`, one of the two; `allow` requires it, since nothing is broader than the install |
 | `--install` | `set` and `withdraw` only: the whole install, every new run on it, instead of `--project`. The install is never the default of a missing `--project` |
 | `--item <key>` | With `--project`: the item in that project. Its hold covers every item `part_of` it through active links, at any depth, as [priority](#item) is inherited. An item nothing has named yet is written by `set` or `allow`, so a work order can be held before its members have runs |
+| `--run <run-id>` | `withdraw` only: the [run hold](#run-holds) on an ended run, by its full id |
 | `--reason <text>` | Why, recorded with a `set` or `allow` and shown wherever the hold is read |
 | `--set-id <id>` | `withdraw` only: withdraw the scope's hold only while its set id is this one: the `setId` that `hold list` and `hold set --json` show for the set in place. A hold withdrawn or set again since then is left as it is and refused as `nothing_to_withdraw` |
 | `--data-file <path\|->` | Instead of the flags: `{ project?, item?, install?, reason? }` as JSON (`{ project?, item?, install?, setId? }` for `withdraw`), from a file or stdin |
@@ -5147,7 +5128,43 @@ Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdr
 
 A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (a name or project key two projects share, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold and no allow, or with `--set-id`, its hold is not that set), and `input_invalid` (a `set` or `withdraw` with neither `--project` nor `--install`, or with both, an `--item` without `--project`, an item key over 200 characters, an `allow` without `--project`, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. `hold set`, `hold withdraw` and `hold allow` with no flags are a usage error instead: each exits 1 and prints what is missing followed by the command's usage. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`, or `--install`.
 
-Each hold is `{ id, target, setBy, setAt, reason, setId }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey }` or `{ scope: "item", item }`. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. `setId` names the set in place, and `hold withdraw --set-id` takes it to withdraw only that set; it is null for an install hold an older version set. Setting a hold again keeps the first one and says who set it.
+Each hold is `{ id, target, setBy, setAt, reason, setId }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey }`, `{ scope: "item", item }` or `{ scope: "run", runId }`. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. `setId` names the set in place, and `hold withdraw --set-id` takes it to withdraw only that set; it is null for an install hold an older version set. Setting a hold again keeps the first one and says who set it.
+
+#### Run holds
+
+The engine sets a run hold, never an operator, when a run ends and it cannot confirm that
+the processes its host `bash:` and `script:` nodes started are gone. When a run completes,
+fails or is cancelled, its executor stops each process tree a node left running (a
+background job, a detached command) and waits for it to exit. A tree it cannot confirm gone
+(a process that survives the kill, or one outside the node's process group that still holds
+its output) holds the run before its end is recorded. A node that ends the run, such as
+`cancel:`, ends it only once the nodes beside it have stopped. A sub-run works on the resource slots of the run that started it, so a run whose
+sub-run is held when it ends is held too. The same holds when a node was killed by its timeout or a cancel,
+when a CLI run is ended by Ctrl-C or SIGTERM, and when cancel or abandon stops a run's owner
+and cannot confirm what it left. A process that leaves the group and also closes the node's
+output is not seen. A run whose trees are confirmed gone gets no hold.
+
+On Windows a process a node left behind cannot be stopped once the node's own process has
+exited, so the run is held while the process table still shows one, or when a stop failed or
+the table cannot be read. A process whose own parent exited before the node ended is not
+seen there. A detached run on Windows is not held for what its nodes left: it runs in a Job
+Object that ends those processes when the run's process exits.
+
+A held run keeps the resource slots it was admitted to and its checkout occupied, in the
+SQL stores and the file store alike: a start that needs that slot or checkout stays queued
+behind the run, and `trigger drain` does not admit it. A start on another resource or
+checkout is not affected, nor are the item rule and the run limit. The run also keeps its row,
+its scratch and its recorded images: `workflow cleanup` and run-file retention pass it over
+until the hold is withdrawn. The hold's `reason` names
+the run, its checkout and each process tree that was not confirmed, and `setBy` is `engine`.
+The hold is stored, so it survives restarts and is read by every process on the install:
+`hold list`, `workflow attention` and `GET /api/hold/list` show it.
+
+Stop those processes yourself (for example, find them with `lsof` on the checkout), then
+run `archon hold withdraw --run <run-id>`. The withdrawal drains, as any withdrawal does, so
+the start that waited for the slot or checkout starts. A run hold takes no `hold set` or
+`hold allow`. An Archon version older than run holds does not read them: its admission can
+free the held run's slots, though not its checkout.
 
 **Which holds keep a start.** A start's chain is the install, its project, its item and every item that item is `part_of`. Every hold on that chain keeps the start, unless an allow on the chain excepts that hold. A start two holds keep stays held until both are withdrawn or excepted.
 

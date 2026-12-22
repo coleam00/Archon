@@ -66,9 +66,12 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'holdWithdraw',
-      'Withdraw the hold, or the allows, on the --install, a --project or an --item in it,\nthen drain, so what it kept starts'
+      'Withdraw the hold, or the allows, on the --install, a --project or an --item in it,\nor the hold on an ended --run whose commands were not confirmed stopped,\nthen drain, so what it kept starts'
     ),
-    operationEntry('holdList', 'List every hold and every allow through one'),
+    operationEntry(
+      'holdList',
+      'List every hold, every allow through one, and the holds on ended runs'
+    ),
     operationEntry(
       'credentialUse',
       'Set (--name) or --clear the AI credential the install, or a --project, spends for a --vendor'

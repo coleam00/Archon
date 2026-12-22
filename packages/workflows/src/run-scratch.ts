@@ -10,19 +10,19 @@
  * process died).
  *
  * Scratch is removed only once the run is terminal and nothing of it can still write
- * into it. `releaseRunScratch` proves the second half itself: the run's recorded
- * execution owner must be this process, no longer executing the run, or a process on
- * this host that no longer exists. A run can be terminal while its executor still runs
- * nodes: a cooperative cancel, `halt` or a fan-out cancel commits while they write, a
+ * into it. `releaseRunScratch` proves the second half itself (`nothingCanWrite`): no run hold
+ * names the run, and its recorded execution owner must be this process, no longer executing
+ * the run, or a process on this host that no longer exists. A run can be terminal while its executor still runs
+ * nodes: `halt` or a fan-out cancel commits while they write, a
  * wait pauses its run while sibling nodes in the same layer still execute, and a CLI
- * stopped by a signal records `failed` before it ends its node trees.
+ * stopped by a signal records `failed` while its executor still unwinds.
  * - The executor releases scratch when it exits and the run is terminal; its nodes have
  *   stopped by then. A host may defer deletion until it reports the settled outcome,
  *   then drain cleanup before sleeping or shutting down.
  * - Cancel, abandon and a conversation reset release the
  *   scratch of the runs they cancelled. Where the owner proof fails, scratch is kept: an
- *   owner on another host, a recorded owner process still alive, or an output holder a
- *   stop left running.
+ *   owner on another host, a recorded owner process still alive, or commands a run hold is
+ *   set for.
  * - A container run is skipped by all of these: its container mounts the artifacts
  *   directory and lives past the terminal write. The container backend calls
  *   `removeRunScratch` once the container is removed.
@@ -51,6 +51,7 @@ import {
   resolveRunStorageRoot,
 } from '@archon/paths/archon-paths';
 import type { ExecutionContext } from '@archon/provider-contract';
+import { isRunHeld } from './run-hold';
 import { isContainerRun, readExecutionOwner, type WorkflowRun } from './schemas/workflow-run';
 import { probeContainerMarker } from './checkout-observation';
 import { buildSubprocessDockerArgs } from './subprocess';
@@ -95,18 +96,37 @@ export function noExecutorCanWrite(run: Pick<WorkflowRun, 'id' | 'metadata'>): b
 }
 
 /**
- * Remove a terminal run's scratch once no executor can still write it. The caller
- * guarantees the run is terminal and that nothing it left running outside the executor,
- * such as an output holder a stop could not end, still writes. Never throws: the status
+ * True only when nothing of the ended `run` can still write its files: no executor
+ * (`noExecutorCanWrite`), and no command a run hold is set for (`isRunHeld`). Whoever releases
+ * what an ended run used asks here, so a held run keeps it for the operator who looks into it.
+ */
+export async function nothingCanWrite(
+  store: Parameters<typeof isRunHeld>[0],
+  run: Pick<WorkflowRun, 'id' | 'metadata'>
+): Promise<boolean> {
+  return noExecutorCanWrite(run) && !(await isRunHeld(store, run.id));
+}
+
+/**
+ * Remove a terminal run's scratch once nothing of it can still write there
+ * (`nothingCanWrite`). The caller guarantees the run is terminal. Never throws: the status
  * write is authoritative, and a failed removal is only logged.
  */
-export async function releaseRunScratch(run: ScratchRun): Promise<void> {
+export async function releaseRunScratch(
+  store: Parameters<typeof nothingCanWrite>[0],
+  run: ScratchRun
+): Promise<void> {
   if (isContainerRun(run)) {
     getLog().debug({ workflowRunId: run.id }, 'run_scratch.left_to_container_teardown');
     return;
   }
-  if (!noExecutorCanWrite(run)) {
-    getLog().debug({ workflowRunId: run.id }, 'run_scratch.kept_for_live_owner');
+  try {
+    if (!(await nothingCanWrite(store, run))) {
+      getLog().debug({ workflowRunId: run.id }, 'run_scratch.kept_for_writer');
+      return;
+    }
+  } catch (err) {
+    getLog().warn({ workflowRunId: run.id, err }, 'run_scratch.writer_check_failed');
     return;
   }
   // A row with no trusted output_root (created before the column existed, or on the
