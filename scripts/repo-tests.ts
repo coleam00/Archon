@@ -1,7 +1,8 @@
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { archonCliInvocation } from '@archon/paths/cli-command';
+import { removeTempTree, skipCompiledBinaryTests } from '@archon/paths/test-utils';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
 import { compileArchon } from './compile-archon';
 import {
@@ -208,9 +209,17 @@ let testCliArgv: Promise<string[]> | undefined;
  * mode, by the recipe the release uses. A pack test pays a binary start per CLI call instead
  * of loading the engine's TypeScript, which under load cost seconds a call. The working
  * tree's untracked pack files are embedded, so a new pack file does not fail the run.
+ *
+ * Where compiling is off (`skipCompiledBinaryTests`: macOS unless
+ * ARCHON_TEST_COMPILED_BINARIES=1, because local compiles there have preceded a stuck
+ * syspolicyd), pack tests run this checkout's source CLI instead.
  */
 function testCli(): Promise<string[]> {
   testCliArgv ??= (async () => {
+    if (skipCompiledBinaryTests()) {
+      console.log('Pack tests run the source CLI: compiling the test CLI is off on this host.');
+      return archonCliInvocation();
+    }
     testCliDir = mkdtempSync(join(tmpdir(), 'archon-test-cli-'));
     const outfile = join(testCliDir, process.platform === 'win32' ? 'archon.exe' : 'archon');
     const head = Bun.spawnSync(['git', 'rev-parse', '--short', 'HEAD'], { cwd: REPO_ROOT });
