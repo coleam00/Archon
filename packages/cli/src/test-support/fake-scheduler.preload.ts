@@ -10,7 +10,7 @@
 import { mock } from 'bun:test';
 import * as childProcess from 'node:child_process';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, win32 } from 'node:path';
 
 // Taken before the mock below, which replaces it on `childProcess` too.
 const { execFile } = childProcess;
@@ -18,34 +18,49 @@ const state = process.env.ARCHON_FAKE_SCHEDULER_DIR;
 if (!state) throw new Error('fake-scheduler.preload.ts needs ARCHON_FAKE_SCHEDULER_DIR');
 const loaded = (label: string) => join(state, label);
 
+/** For each scheduler command, what its verbs do to a job and which argument names that job. */
+const SCHEDULERS: Record<
+  string,
+  {
+    verb: (args: string[]) => string | undefined;
+    does: Record<string, 'load' | 'unload' | 'query'>;
+    label: (args: string[]) => string;
+  }
+> = {
+  launchctl: {
+    verb: args => args[0],
+    does: { bootstrap: 'load', bootout: 'unload', print: 'query' },
+    label: args => basename(args.at(-1) ?? '', '.plist'),
+  },
+  systemctl: {
+    verb: args => args[1],
+    does: { enable: 'load', disable: 'unload', 'is-active': 'query' },
+    label: args => basename(args.at(-1) ?? '', '.timer'),
+  },
+  'schtasks.exe': {
+    verb: args => args[0],
+    does: { '/Create': 'load', '/Delete': 'unload', '/Query': 'query' },
+    label: args => win32.basename(args[2] ?? ''),
+  },
+};
+
 /** Whether the command succeeds, after applying it to the fake; undefined for a non-scheduler command. */
 function fakeScheduler(file: string, args: string[]): boolean | undefined {
-  const name = basename(file);
-  if (name === 'launchctl') {
-    const [verb, domain, plist] = args;
-    if (verb === 'bootstrap') writeFileSync(loaded(basename(plist ?? '', '.plist')), '');
-    else if (verb === 'bootout') rmSync(loaded(basename(plist ?? '', '.plist')), { force: true });
-    else if (verb === 'print') return existsSync(loaded(basename(domain ?? '')));
-    return true;
+  const scheduler = SCHEDULERS[basename(file)];
+  if (scheduler === undefined) return undefined;
+  const job = loaded(scheduler.label(args));
+  switch (scheduler.does[scheduler.verb(args) ?? '']) {
+    case 'load':
+      writeFileSync(job, '');
+      return true;
+    case 'unload':
+      rmSync(job, { force: true });
+      return true;
+    case 'query':
+      return existsSync(job);
+    default:
+      return true;
   }
-  if (name === 'systemctl') {
-    const [, verb, ...rest] = args;
-    const timer = rest.at(-1) ?? '';
-    const label = basename(timer, '.timer');
-    if (verb === 'enable') writeFileSync(loaded(label), '');
-    else if (verb === 'disable') rmSync(loaded(label), { force: true });
-    else if (verb === 'is-active') return existsSync(loaded(label));
-    return true;
-  }
-  if (name === 'schtasks.exe') {
-    const [verb, , task = ''] = args;
-    const label = task.slice(task.lastIndexOf('\\') + 1);
-    if (verb === '/Create') writeFileSync(loaded(label), '');
-    else if (verb === '/Delete') rmSync(loaded(label), { force: true });
-    else if (verb === '/Query') return existsSync(loaded(label));
-    return true;
-  }
-  return undefined;
 }
 
 type Callback = (error: Error | null, stdout: string, stderr: string) => void;
