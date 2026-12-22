@@ -181,6 +181,7 @@ export function cliResumeRefusalError(
     case 'checkout_released':
     case 'checkout_missing':
     case 'outcome_unknown':
+    case 'source_unavailable':
       text = subject('');
       break;
     default: {

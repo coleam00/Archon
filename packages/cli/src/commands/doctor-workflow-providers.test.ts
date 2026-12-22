@@ -682,18 +682,14 @@ test('a Pi node with no model adds no check that run preflight would not make', 
 
     // The run's side, on the same fixture and the production dependencies.
     const deps = createWorkflowDeps();
-    const { workflows } = await discoverWorkflowsWithConfig(
-      project,
-      () => loadConfig(project),
-      providerRegistry
-    );
+    const { workflows } = await discoverWorkflowsWithConfig(project, () => loadConfig(project));
     const probe = workflows.find(({ workflow }) => workflow.name === 'probe');
     if (!probe) throw new Error('probe did not load');
     const prepared = await prepareRunAiConfiguration(deps, probe.workflow, project, {
       userId: user.id,
     });
     const runModels = prepared.requirements.map(requirement => requirement.model);
-    expect(await assertRunCredentials(deps, prepared, { cwd: project })).toEqual([]);
+    expect((await assertRunCredentials(deps, prepared, { cwd: project })).credentials).toEqual([]);
 
     // The run pins the native default and accepts the stored key the install spends for Google.
     expect(runModels).toEqual(['google/native-default']);

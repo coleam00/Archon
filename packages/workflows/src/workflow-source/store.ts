@@ -7,14 +7,40 @@
  * never remove an entry a publication has just chosen, and an entry whose last link is gone
  * can be reclaimed at once rather than after an age margin. The lock is the file store's
  * cross-process lock, whose holder is a recorded process, not a timer.
+ *
+ * An entry is read-only from publication until it is withdrawn: every write bit is stripped
+ * from its files and directories. Every run on an entry reaches it through its own link, so a
+ * write through one link (a script writing beside itself, Python's bytecode cache) would
+ * change the bytes every other run on that entry verifies, and fail them all. Sealed, the
+ * write fails in the process that tried it. Root ignores the bits, and on Windows a read-only
+ * directory still accepts new files; there the integrity check remains the only guard.
  */
 import { randomUUID } from 'crypto';
-import { lstat, mkdir, readdir, readlink, realpath, rename, rm, symlink } from 'fs/promises';
+import { constants } from 'fs';
+import {
+  access,
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  symlink,
+} from 'fs/promises';
 import { basename, dirname, join, relative } from 'path';
 import { getWorkflowSourceStoreDirForRunDir } from '@archon/paths/archon-paths';
+import { restoreWrite } from '@archon/paths/writable-tree';
 import { withFileStoreLock } from '../file-store/lock';
-import { WorkflowSourceIntegrityError, isSystemError, sourceReadError } from './integrity';
+import {
+  WorkflowSourceGoneError,
+  WorkflowSourceIntegrityError,
+  isSystemError,
+  sourceReadError,
+} from './integrity';
 import { loadWorkflowSource } from './load';
+import { getLog } from './log';
 import { entryKey, readManifest } from './manifest';
 
 /** An entry's name: a content key. */
@@ -33,28 +59,78 @@ const WITHDRAWN_PREFIX = '.removing-';
  * links to it, so a damaged entry refuses a new run rather than serving it. `runRoot` stays
  * the path every reader, container mount and run record uses; removing it (cleanup, a
  * released queued launch, an owner's reclaim) removes only the link. `staging` is consumed:
- * it becomes the entry, or is removed once the run links to an existing one.
+ * it becomes the entry, or is removed once the run links to an existing one. A publication
+ * that fails leaves `staging` writable, as it found it, for the caller to remove.
+ *
+ * The capture's contents are sealed before it is keyed, so the key covers the read-only modes
+ * every later load of the entry sees. Its root is sealed only once it is the entry: moving a
+ * read-only directory to another parent is refused, and the key does not read the root's
+ * own mode. A writable entry an older build stored keeps its own key, and its runs.
  */
 export async function publishCapture(opts: { staging: string; runRoot: string }): Promise<string> {
   const { staging, runRoot } = opts;
   const storeDir = getWorkflowSourceStoreDirForRunDir(runRoot);
   const manifest = await readManifest(staging);
-  const key = await entryKey(staging, manifest);
-  const entry = join(storeDir, key);
-  await mkdir(storeDir, { recursive: true });
-  // A stale per-run directory or link from an earlier attempt is replaced, as the move
-  // into place always did.
-  await rm(runRoot, { recursive: true, force: true });
-  await mkdir(dirname(runRoot), { recursive: true });
-  const stored = await withFileStoreLock(storeDir, async () => {
-    const moved = !(await isStoredEntry(entry));
-    if (moved) await rename(staging, entry);
-    else await loadWorkflowSource(entry, manifest.digest, manifest.source_config, key);
-    await linkEntry(runRoot, entry);
-    return moved;
-  });
-  if (!stored) await rm(staging, { recursive: true, force: true });
+  let key: string;
+  let stored: boolean;
+  try {
+    await sealContents(staging);
+    key = await entryKey(staging, manifest);
+    const entry = join(storeDir, key);
+    await mkdir(storeDir, { recursive: true });
+    // A stale per-run directory or link from an earlier attempt is replaced, as the move
+    // into place always did.
+    await rm(runRoot, { recursive: true, force: true });
+    await mkdir(dirname(runRoot), { recursive: true });
+    stored = await withFileStoreLock(storeDir, async () => {
+      const moved = !(await isStoredEntry(entry));
+      if (moved) {
+        await rename(staging, entry);
+        await seal(entry);
+      } else await loadWorkflowSource(entry, manifest.digest, manifest.source_config, key);
+      await linkEntry(runRoot, entry);
+      return moved;
+    });
+  } catch (error) {
+    // Once moved, `staging` is gone and this is a no-op: the entry stays sealed.
+    await restoreWrite(staging).catch((restoreError: unknown) => {
+      getLog().warn({ staging, err: restoreError }, 'workflow.source_staging_unseal_failed');
+    });
+    throw error;
+  }
+  if (!stored) {
+    await restoreWrite(staging);
+    await rm(staging, { recursive: true, force: true });
+  }
   return key;
+}
+
+/**
+ * Strip every write bit from everything under `dir`, children before their directory.
+ * Captures copy files and never links, but a link is skipped rather than followed all the
+ * same.
+ */
+async function sealContents(dir: string): Promise<void> {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) await sealContents(path);
+    if (entry.isDirectory() || entry.isFile()) await seal(path);
+  }
+}
+
+async function seal(path: string): Promise<void> {
+  await chmod(path, (await lstat(path)).mode & ~0o222);
+}
+
+/**
+ * Fail unless a sweep can withdraw `entry` from the store: withdrawal renames it out of the
+ * store directory, which needs write and search there, and gives write back to the entry
+ * itself (see {@link withdrawUnreferencedEntries}). A dry run asks this rather than whether
+ * the sealed entry could be removed where it stands.
+ */
+export async function assertWithdrawable(entry: string): Promise<void> {
+  await lstat(entry);
+  await access(dirname(entry), constants.W_OK | constants.X_OK);
 }
 
 /**
@@ -83,16 +159,17 @@ async function isStoredEntry(entry: string): Promise<boolean> {
 /**
  * Fail unless the run's source path is its link to the store entry its record names. The
  * entry is resolved from the recorded key first, so a same-named copy elsewhere never stands
- * in for it. A missing entry or a missing link fails the run: the link is the run's one
- * reference to its entry and is never recreated. A link that resolves anywhere but the entry
+ * in for it. A missing entry or a missing link ({@link WorkflowSourceGoneError}) fails the run:
+ * the link is the run's one reference to its entry and is never recreated. A link that resolves anywhere but the entry
  * is refused like any other replaced capture.
  */
 export async function assertRecordedEntry(root: string, key: string): Promise<void> {
   const entry = join(getWorkflowSourceStoreDirForRunDir(root), key);
   if (!(await isStoredEntry(entry))) {
-    throw new WorkflowSourceIntegrityError(
+    throw new WorkflowSourceGoneError(
       `This run's stored workflow source ${entry} is missing.`,
-      entry
+      entry,
+      root
     );
   }
   let linked: string;
@@ -100,8 +177,9 @@ export async function assertRecordedEntry(root: string, key: string): Promise<vo
     linked = await realpath(root);
   } catch (error) {
     if (isSystemError(error) && error.code === 'ENOENT') {
-      throw new WorkflowSourceIntegrityError(
+      throw new WorkflowSourceGoneError(
         `This run's link to its stored workflow source, ${root}, is missing.`,
+        root,
         root
       );
     }
@@ -166,7 +244,8 @@ export async function unreferencedEntries(opts: {
  * Move every entry no run links to out of the store, under the lock, and return the paths to
  * remove: those, and any a reclamation that stopped part way left. Removal happens outside the
  * lock so a large sweep does not hold up publication; a withdrawn entry can no longer be
- * chosen by a publication, which stores the capture afresh.
+ * chosen by a publication, which stores the capture afresh. Each returned path has write
+ * back, so a plain recursive remove takes it.
  */
 export async function withdrawUnreferencedEntries(opts: {
   storeDir: string;
@@ -174,7 +253,7 @@ export async function withdrawUnreferencedEntries(opts: {
   keeping?: ReadonlySet<string>;
 }): Promise<string[]> {
   const { storeDir } = opts;
-  return withFileStoreLock(storeDir, async () => {
+  const withdrawn = await withFileStoreLock(storeDir, async () => {
     const withdrawn: string[] = [];
     for (const entry of await unreferencedEntries(opts)) {
       if (basename(entry).startsWith(WITHDRAWN_PREFIX)) {
@@ -187,6 +266,8 @@ export async function withdrawUnreferencedEntries(opts: {
     }
     return withdrawn;
   });
+  for (const path of withdrawn) await restoreWrite(path);
+  return withdrawn;
 }
 
 async function referencedKeys(

@@ -145,9 +145,7 @@ test('explicit branch is stored and used, preserved on re-registration, and unkn
   } catch (error) {
     registrationMessage = (error as Error).message;
   }
-  expect(registrationMessage).toContain(
-    "Configured base branch 'unknown' not found on remote 'origin'"
-  );
+  expect(registrationMessage).toContain("Base branch 'unknown' not found on remote 'origin'");
   await expect(syncWorkspace(toRepoPath(other.local), toBranchName('unknown'))).rejects.toThrow(
     registrationMessage
   );
@@ -241,7 +239,7 @@ test('prefill distinguishes unavailable remote, unknown HEAD, absent or ambiguou
     reason: 'unknown_head',
   });
   await expect(registerRepository(local, { baseBranch: 'absent' })).rejects.toThrow(
-    "Configured base branch 'absent' not found on remote 'upstream'"
+    "Base branch 'absent' not found on remote 'upstream'"
   );
   expect(await inspectProjectBaseBranch({ path: root })).toEqual({ kind: 'folder' });
   await expect(inspectProjectBaseBranch({ path: join(root, 'missing') })).rejects.toThrow(

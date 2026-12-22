@@ -1,4 +1,5 @@
 import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
+import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, HandleMessageContext } from '@archon/core';
 import { SSEStreamingApi } from 'hono/streaming';
@@ -65,7 +66,7 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   createLogger: () => ({
@@ -107,12 +108,13 @@ mock.module('@archon/paths', () => ({
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
 }));
 
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
@@ -121,7 +123,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mockFindConversationByPlatformId,
   getConversationByPlatformId: (_platform: string, id: string) =>
@@ -157,6 +158,7 @@ mock.module('@archon/core/db/isolation-environments', () => ({
 
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
@@ -168,6 +170,7 @@ mock.module('@archon/core/db/workflows', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),

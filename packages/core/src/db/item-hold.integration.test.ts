@@ -16,7 +16,7 @@ import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { attentionQueueSource } from '../operations/attention-queue';
-import { WorkflowItemHeldError } from '@archon/workflows/store';
+import { type IWorkflowStore, WorkflowItemHeldError } from '@archon/workflows/store';
 import {
   claimPendingWorkflowRun,
   completeWorkflowRun,
@@ -156,7 +156,10 @@ const end = async (id: string): Promise<void> => {
 };
 
 const source = () =>
-  attentionQueueSource(store, { findLatestByCodebaseAndWorkingPath: async () => null });
+  attentionQueueSource(store, {
+    findLatestByCodebaseAndWorkingPath: async () => null,
+    listActive: async () => [],
+  });
 
 /** The item reads of a later start of `build` on issue-1 and the attention list. */
 async function readsOfHeldItem() {
@@ -176,7 +179,8 @@ async function readsOfHeldItem() {
 /** A hand start of `build` on issue-1 from a test platform that calls `onMessage`. */
 function handStart(
   onMessage: (message: string) => Promise<void>,
-  preCreatedRun?: Awaited<ReturnType<typeof getWorkflowRun>>
+  preCreatedRun?: Awaited<ReturnType<typeof getWorkflowRun>>,
+  storeOverrides: Partial<IWorkflowStore> = {}
 ) {
   registerBuiltinProviders();
   const platform: IWorkflowPlatform = {
@@ -185,7 +189,7 @@ function handStart(
     getStreamingMode: () => 'batch',
   };
   const deps: WorkflowDeps = {
-    store,
+    store: { ...store, ...storeOverrides },
     providers: providerRegistry,
     getAgentProvider: () => {
       throw new Error('Unexpected agent work');
@@ -258,7 +262,10 @@ describe('one run of a workflow per item', () => {
     // source, that its owner is gone: this process claimed it and serves no endpoint.
     const item = await store.getItem(String((await getWorkflowRun(holder))?.item_id));
     const read = await readItem(
-      attentionQueueSource(store, { findLatestByCodebaseAndWorkingPath: async () => null }),
+      attentionQueueSource(store, {
+        findLatestByCodebaseAndWorkingPath: async () => null,
+        listActive: async () => [],
+      }),
       String(item?.projectKey),
       'issue-1'
     );
@@ -626,17 +633,30 @@ describe('one run of a workflow per item', () => {
     });
   });
 
-  test('a refused start claimed elsewhere while its refusal is sent is not cancelled', async () => {
+  // The refusal cancels before it tells, so the race is a claim that lands before its cancel.
+  test('a refused start claimed elsewhere before its cancel is neither cancelled nor told it did not start', async () => {
     const holder = await pending('build', 'issue-1');
     await claimPendingWorkflowRun(holder);
-    // Another dispatcher claims the refused run while the refusal message is in flight.
-    const refused = await handStart(async message => {
-      if (!message.includes('not started')) return;
-      await getDatabase().query(
-        "UPDATE remote_agent_workflow_runs SET status = 'running' WHERE status = 'pending'"
-      );
-    })(true);
+    const messages: string[] = [];
+    const refused = await handStart(
+      async message => {
+        messages.push(message);
+      },
+      undefined,
+      {
+        cancelWorkflowRun: async (...args) => {
+          // Another dispatcher claims the refused run just before its cancel is written.
+          await getDatabase().query(
+            "UPDATE remote_agent_workflow_runs SET status = 'running' WHERE status = 'pending'"
+          );
+          return store.cancelWorkflowRun(...args);
+        },
+      }
+    )(true);
+    if (refused.success) throw new Error('the start was not refused');
+    expect(refused.error).toBe('Workflow run is no longer pending');
     expect((await getWorkflowRun(String(refused.workflowRunId)))?.status).toBe('running');
+    expect(messages.filter(message => message.includes('not started'))).toEqual([]);
   });
 
   test('an unreadable holder is reported once in the attention list, which still lists the rest', async () => {

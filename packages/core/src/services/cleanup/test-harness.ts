@@ -14,7 +14,7 @@ import {
   WorktreeRemovalInProgressError,
 } from '@archon/isolation/types';
 import { createMockLogger } from '../../test/mocks/logger';
-import { GitFailure, toBranchName } from '@archon/git';
+import { GitFailure, removalWorkReason, toBranchName } from '@archon/git';
 import type {
   CheckoutRemoval,
   CheckoutRemovalLease,
@@ -176,7 +176,7 @@ mock.module('@archon/paths', () => ({
 // Every mock's default is installed by the top-level beforeEach, so no test sees
 // another's leftovers.
 export const mockExecFileAsync = mock<typeof Git.execFileAsync>();
-export const mockHasUncommittedChanges = mock<typeof Git.hasUncommittedChangesStrict>();
+export const mockReadRemovalWork = mock<typeof Git.readRemovalWork>();
 export const mockWorktreeExists = mock<typeof Git.worktreeExists>();
 export const mockGetDefaultBranch = mock<typeof Git.getDefaultBranch>();
 export const mockGetDefaultRemote = mock<typeof Git.getDefaultRemote>();
@@ -186,7 +186,9 @@ export const mockLocalBranchExists = mock<typeof Git.localBranchExists>();
 export const mockGetLastCommitDate = mock<typeof Git.getLastCommitDate>();
 export const mockIsRevCoveredBy = mock<typeof Git.isRevCoveredBy>();
 export const mockCountCommitsNotReachedBy = mock<typeof Git.countCommitsNotReachedBy>();
+export const mockInspectRemoteBranch = mock<typeof Git.inspectRemoteBranch>();
 mock.module('@archon/git', () => ({
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   GitFailure,
   getGitCheckoutIdentity: async () => ({
@@ -196,13 +198,14 @@ mock.module('@archon/git', () => ({
   }),
   countCommitsNotReachedBy: mockCountCommitsNotReachedBy,
   execFileAsync: mockExecFileAsync,
-  hasUncommittedChangesStrict: mockHasUncommittedChanges,
+  readRemovalWork: mockReadRemovalWork,
   // The copy-aware read answers as the strict mock does; real git proves the copy rule.
-  readUncommittedWork: async (path: Git.WorktreePath) =>
-    (await mockHasUncommittedChanges(path)) ? 'work' : 'none',
+  readUncommittedWork: mockReadRemovalWork,
+  removalWorkReason,
   worktreeExists: mockWorktreeExists,
   getDefaultBranch: mockGetDefaultBranch,
   getDefaultRemote: mockGetDefaultRemote,
+  inspectRemoteBranch: mockInspectRemoteBranch,
   isBranchMerged: mockIsBranchMerged,
   isPatchEquivalent: mockIsPatchEquivalent,
   localBranchExists: mockLocalBranchExists,
@@ -241,6 +244,7 @@ const {
 } = await import('@archon/isolation');
 const { handoffHolder, runHolder } = await import('@archon/isolation/types');
 mock.module('@archon/isolation', () => ({
+  baseBranchFix: mock(() => ''),
   IsolationFailure,
   checkWorktreeStartable: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
@@ -346,6 +350,7 @@ export const mockGetRunIdsByIsolationEnvId = mock<typeof WorkflowDb.getRunIdsByI
 export const mockGetRunByIsolationEnvId = mock<typeof WorkflowDb.getRunByIsolationEnvId>();
 mock.module('../../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getWorkflowRun: mockGetWorkflowRun,
   getWorkflowRunsByIds: mock(async () => []),
@@ -359,7 +364,6 @@ export const mockGetConversationByPlatformId =
 export const mockUpdateConversation = mock<typeof ConversationDb.updateConversation>();
 mock.module('../../db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   getConversationByPlatformId: mockGetConversationByPlatformId,
   updateConversation: mockUpdateConversation,
@@ -414,10 +418,11 @@ export function resetCleanupMocks(): void {
   ]);
   mockLogger.warn.mockClear();
   mockRunConfiguredRetention.mockReset().mockResolvedValue(undefined);
-  mockHasUncommittedChanges.mockReset().mockResolvedValue(false);
+  mockReadRemovalWork.mockReset().mockResolvedValue('none');
   mockWorktreeExists.mockReset().mockResolvedValue(false);
   mockGetDefaultBranch.mockReset().mockResolvedValue(toBranchName('main'));
   mockGetDefaultRemote.mockReset().mockResolvedValue('origin');
+  mockInspectRemoteBranch.mockReset().mockResolvedValue({ status: 'available', exists: false });
   mockIsBranchMerged.mockReset().mockResolvedValue(false);
   mockIsPatchEquivalent.mockReset().mockImplementation(branchUnmergedHeadAtTip);
   mockLocalBranchExists.mockReset().mockResolvedValue(true);
@@ -428,7 +433,6 @@ export function resetCleanupMocks(): void {
   mockDestroy.mockReset().mockResolvedValue({
     worktreeRemoved: true,
     branchDeleted: true,
-    remoteBranchDeleted: true,
     directoryClean: true,
     warnings: [],
   });

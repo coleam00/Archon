@@ -15,8 +15,10 @@ import {
 import type { getConversationById } from '@archon/core/db/conversations';
 import type { resolveRunWorkflow } from '@archon/core/workflows/resolve-run-workflow';
 import {
+  WorkflowSourceGoneError,
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
+  capturedSourceFailureMessage,
 } from '@archon/workflows/run-source';
 import { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import { wakeDueWorkflowContinuations } from '@archon/core/workflows/continuation-resume';
@@ -100,7 +102,6 @@ mock.module('@archon/core/services/run-live-owner', () => ({
 }));
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   getConversationById: mockGetConversationById,
 }));
@@ -114,7 +115,9 @@ mock.module('@archon/paths', () => ({
   getArchonWorkspacesPath: () => '/tmp/workspaces',
 }));
 mock.module('@archon/workflows/run-source', () => ({
+  WorkflowSourceGoneError,
   WorkflowSourceUnavailableError,
+  capturedSourceFailureMessage,
   resolveContinuationWorkflow: mock(async () => undefined),
 }));
 mock.module('@archon/workflows/executor', () => ({
@@ -463,7 +466,7 @@ describe('workflow continuation scanner', () => {
     });
   });
 
-  test('resolves a persisted run to its owning platform destination', async () => {
+  test('resolves a persisted run to its owning platform destination, which reads its result', async () => {
     const slackPlatform = testPlatform('slack');
     mockGetConversationById.mockResolvedValue({
       platform_type: 'slack',
@@ -481,6 +484,7 @@ describe('workflow continuation scanner', () => {
       destination: {
         platform: slackPlatform,
         conversationId: 'C1:111.0',
+        resultConversationId: 'C1:111.0',
       },
     });
     expect(mockGetConversationById).toHaveBeenCalledWith('conv-1');

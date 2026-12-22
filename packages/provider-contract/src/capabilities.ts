@@ -57,8 +57,9 @@ export const providerCapabilitiesSchema = z.object({
   /**
    * Structured-output guarantee tier for `output_format`:
    *  - `'enforced'`    — SDK/backend grammar-constrains decoding (Claude, Codex).
-   *    The request path is native; Archon still validates post-parse
-   *    as a net for the refusal / `max_tokens`-truncation edges.
+   *    The request path is native; Archon still validates every payload
+   *    post-parse (a refusal bypasses the grammar), and refuses one from a
+   *    turn whose stop reason is `max_tokens`, which needs `stopReasonReporting`.
    *  - `'best-effort'` — prompt-augmentation + repair + post-parse validate (Pi).
    *    No backend grammar.
    *  - `false`         — the provider cannot produce structured output at all.

@@ -17,6 +17,7 @@ import { buildPackGraph, declaredStops, nearestPackBindings } from '@archon/work
 import {
   misnamedPackSettingsFiles,
   misnamedPackSettingsMessage,
+  PACK_DECLARATION_PATH,
 } from '@archon/workflows/pack-settings';
 import { writeStdout } from '../utils/stdout';
 import {
@@ -35,18 +36,11 @@ import type {
   ScriptValidationResult,
   CommandValidationResult,
 } from '@archon/workflows/validator';
-import { loadConfig, loadRepoConfig } from '@archon/core';
+import { loadConfig } from '@archon/core';
 import { packWakeInputProblems } from '@archon/core/workflows/declared-inputs';
 import { workflowValidationConfig } from '@archon/workflows/validation-config';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
-import {
-  manifestBindingRefusals,
-  rootPackDirs,
-  type PackBindingRefusal,
-} from '@archon/workflows/pack-binding-rule';
-import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
-import { canonicalPath } from '@archon/paths/canonical-path';
 import { discoverInstalledForgePlugins } from './forge';
 import {
   checkGroups,
@@ -60,36 +54,14 @@ import {
   unlabelled,
 } from '@archon/workflows/pack-graph-words';
 import { displayDeclarationIssues, withDisplayIssues } from './validate-display';
+import { packBindingResults } from './validate-pack-bindings';
 import {
   PLUGIN_MANIFEST_FILE,
   unknownManifestKeys,
   workflowPackManifestSchema,
 } from '@archon/plugin-manifest';
 import { access, readFile, stat } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
-
-/**
- * Build ValidationConfig from the repo's .archon/config.yaml; with `withRunEnv`, also the run's
- * `env:` from the merged config, read-only. A malformed config falls back to defaults.
- */
-async function buildValidationConfig(cwd: string, withRunEnv = false): Promise<ValidationConfig> {
-  try {
-    const repoConfig = await loadRepoConfig(cwd);
-    return {
-      loadDefaultCommands: repoConfig?.defaults?.loadDefaultCommands,
-      commandFolder: repoConfig?.commands?.folder,
-      env: withRunEnv
-        ? workflowValidationConfig(await loadConfig(cwd, { readOnly: true })).env
-        : undefined,
-    };
-  } catch (e) {
-    const err = e as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') return {};
-    console.error(`Warning: failed to load .archon/config.yaml: ${(e as Error).message}`);
-    console.error('Validation will proceed with defaults (your config settings will not apply)');
-    return {};
-  }
-}
+import { join } from 'node:path';
 
 // =============================================================================
 // Output formatting
@@ -153,11 +125,10 @@ export async function validateWorkflowsCommand(
   source?: string,
   userAiPrefs?: ValidationConfig['userAiPrefs']
 ): Promise<number> {
-  const config = { ...(await buildValidationConfig(source ?? cwd)), userAiPrefs };
   const { results, workflowEntries } = await collectWorkflowResults(
     cwd,
     source,
-    config,
+    userAiPrefs,
     forgeTrustedEnv
   );
   if (source !== undefined && results.length === 0) {
@@ -179,7 +150,11 @@ export async function validateWorkflowsCommand(
   // A pack's bindings, the manifest and the pack document are not workflows, so the name filter
   // does not apply to them.
   filteredResults.push(
-    ...(await packBindingResults(source ?? cwd, source === undefined ? pluginRoot : undefined)),
+    ...(await packBindingResults(
+      source ?? cwd,
+      source === undefined ? pluginRoot : undefined,
+      workflowEntries
+    )),
     ...(await manifestResults(source ?? pluginRoot)),
     ...(await packDocumentResults(source ?? pluginRoot, workflowEntries))
   );
@@ -203,47 +178,66 @@ export async function validateWorkflowsCommand(
 }
 
 /**
- * The workflows to report and the load errors. Under an explicit source this is the split a
- * fresh run makes (`prepareWorkflowSource`): the project is discovery's cwd, the source
- * supplies the roots and its own source settings, and only the source's own workflows are
- * reported. Other scopes stay in discovery so source workflows still resolve against them.
+ * The validation config, the workflows to report and the load errors. Each directory's config
+ * is read once, read-only: a missing global config.yaml stays missing, and a malformed one
+ * fails here with the loader's error, as a run would.
+ *
+ * Under an explicit source this is the split a fresh run makes (`prepareWorkflowSource`): the
+ * project is discovery's cwd and supplies the config, the source supplies the roots and its own
+ * source settings, and only the source's own workflows are reported. Other scopes stay in
+ * discovery so source workflows still resolve against them.
  */
 async function discoverForValidation(
   cwd: string,
-  workflowSource: string | undefined
+  source: string | undefined,
+  userAiPrefs: ValidationConfig['userAiPrefs']
 ): Promise<{
+  config: ValidationConfig;
   workflowEntries: readonly WorkflowWithSource[];
   loadErrors: readonly WorkflowLoadError[];
 }> {
-  if (workflowSource === undefined) {
-    const { workflows, errors } = await discoverWorkflowsWithConfig(
-      cwd,
-      loadConfig,
-      providerRegistry
-    );
-    return { workflowEntries: workflows, loadErrors: errors };
+  const projectConfig = await loadConfig(cwd, { readOnly: true });
+  // The source's own settings decide its commands and roots, as a fresh `workflow try --source` run does.
+  const settings = workflowSourceConfigFrom(
+    source === undefined ? projectConfig : await loadConfig(source, { readOnly: true })
+  );
+  const config = workflowValidationConfig(projectConfig, {
+    loadDefaultCommands: settings.load_default_commands,
+    commandFolder: settings.command_folder,
+    userAiPrefs,
+  });
+  // Discovery reads the config already loaded, so it is neither read again nor written.
+  const loaded = async () => projectConfig;
+  if (source === undefined) {
+    const { workflows, errors } = await discoverWorkflowsWithConfig(cwd, loaded);
+    return { config, workflowEntries: workflows, loadErrors: errors };
   }
-  const sourceConfig = workflowSourceConfigFrom(await loadConfig(workflowSource));
   const { workflows, errors } = await discoverWorkflowsWithConfig(
     cwd,
-    loadConfig,
-    providerRegistry,
-    liveSourceRoots(workflowSource, sourceConfig)
+    loaded,
+    liveSourceRoots(source, settings)
   );
-  return { workflowEntries: workflows.filter(e => e.source === 'project'), loadErrors: errors };
+  return {
+    config,
+    workflowEntries: workflows.filter(e => e.source === 'project'),
+    loadErrors: errors,
+  };
 }
 
 async function collectWorkflowResults(
   cwd: string,
   workflowSource: string | undefined,
-  config: ValidationConfig,
+  userAiPrefs: ValidationConfig['userAiPrefs'],
   forgeTrustedEnv: NodeJS.ProcessEnv
 ): Promise<{
   results: WorkflowValidationResult[];
   workflowEntries: readonly WorkflowWithSource[];
 }> {
-  const mergedConfig = await loadConfig(cwd);
-  const { workflowEntries, loadErrors } = await discoverForValidation(cwd, workflowSource);
+  const { config, workflowEntries, loadErrors } = await discoverForValidation(
+    cwd,
+    workflowSource,
+    userAiPrefs
+  );
 
   const results: WorkflowValidationResult[] = [];
   // Discovered once, and only when some pack declares forge needs: it starts each plugin.
@@ -264,7 +258,7 @@ async function collectWorkflowResults(
   const wakeInputs = wakeInputIssues(workflowEntries);
   for (const { workflow, source, parseWarnings } of workflowEntries) {
     const issues = await validateWorkflowResources(workflow, cwd, providerRegistry, {
-      ...workflowValidationConfig(mergedConfig, config),
+      ...config,
       // Undefined without a source: the validator then reads commands and scripts from cwd.
       sourceRoot: workflowSource,
       workflowSource: source,
@@ -306,7 +300,7 @@ function packGroups(entries: readonly WorkflowWithSource[]): Map<string, Workflo
  * Each input a pack's wake binding reads, as `{ input }`, that its `wake.workflow` does not
  * declare, by that workflow's name: the run that left the wait has no such input, so the
  * read maps nothing on every start. An error, as `archon pack bindings` refuses it. A
- * `wake.workflow` that is not a stage of the pack is `packBindingResults`'.
+ * `wake.workflow` the pack's manifest does not list is `packBindingResults`'.
  */
 function wakeInputIssues(entries: readonly WorkflowWithSource[]): Map<string, ValidationIssue[]> {
   const issues = new Map<string, ValidationIssue[]>();
@@ -531,61 +525,6 @@ async function manifestResults(cwd: string): Promise<WorkflowValidationResult[]>
     : [];
 }
 
-/**
- * Each pack whose `.pack/pack.yaml` breaks a rule of `manifestBindingRefusals` (a binding to
- * a workflow not listed as an entrypoint, or a run-ended self-start), with the refusal
- * `archon pack bindings` gives. The packs checked are those of `root`, the project or
- * explicit source, and the pack folder at or above `pluginRoot` that holds the nearest
- * `archon-plugin.json` (a plugin kept in a repository subdirectory, which discovery does not
- * read). Each directory is read once, so the result is the same from whatever directory of
- * the project validation runs in.
- */
-async function packBindingResults(
-  root: string,
-  pluginRoot: string | undefined
-): Promise<WorkflowValidationResult[]> {
-  const dirs = new Map<string, string | undefined>();
-  for (const { dir, key } of await rootPackDirs(root)) dirs.set(await canonicalPath(dir), key);
-  const located = pluginRoot === undefined ? undefined : await nearestManifestDir(pluginRoot, root);
-  if (located !== undefined && !dirs.has(located)) dirs.set(located, undefined);
-  const results: WorkflowValidationResult[] = [];
-  for (const [dir, key] of dirs) {
-    const found = await manifestBindingRefusals(dir, key);
-    if (found !== undefined) results.push(...refusalResult(found.key, found.refusals));
-  }
-  return results;
-}
-
-/** One pack's refusals as a result under its declaration, or nothing when there are none. */
-function refusalResult(
-  key: string,
-  all: readonly PackBindingRefusal[]
-): WorkflowValidationResult[] {
-  const issues = all.map(
-    (r): ValidationIssue => ({ level: 'error', field: 'pack_bindings', ...r })
-  );
-  return issues.length > 0 ? [makeWorkflowResult(`${key}: ${PACK_DECLARATION_PATH}`, issues)] : [];
-}
-
-/**
- * The nearest directory at or above `from`, up to `root`, holding an `archon-plugin.json`;
- * only `from` itself when it lies outside `root`. Canonical, as the root from git is.
- */
-async function nearestManifestDir(from: string, root: string): Promise<string | undefined> {
-  const top = await canonicalPath(root);
-  let dir = await canonicalPath(from);
-  const inside = !relative(top, dir).startsWith('..');
-  for (;;) {
-    const present = await stat(join(dir, PLUGIN_MANIFEST_FILE)).then(
-      () => true,
-      () => false
-    );
-    if (present) return dir;
-    if (!inside || dir === top || dirname(dir) === dir) return undefined;
-    dir = dirname(dir);
-  }
-}
-
 /** Run start's checks of the pack's settings, and a warning when they sit under another key. */
 async function packSettingsIssues(
   cwd: string,
@@ -724,8 +663,7 @@ export async function validateCommandsCommand(
   name?: string,
   jsonOutput?: boolean
 ): Promise<number> {
-  // Only the all-commands path checks scripts and needs the run's env; it tests `name` as below.
-  const config = await buildValidationConfig(cwd, !name);
+  const config = workflowValidationConfig(await loadConfig(cwd, { readOnly: true }));
 
   if (name) {
     const result = await validateCommand(name, cwd, config);

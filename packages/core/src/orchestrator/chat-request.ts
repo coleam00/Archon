@@ -38,6 +38,7 @@ import { getCodebaseEnvVars } from '../db/env-vars';
 import { generateTitle } from '../services/title-credential';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
 import { getLog } from './agent-log';
+import { TURN_CREDENTIAL_ENV } from '@archon/paths/turn-credential-env';
 
 export function applyPresetToRequestOptions(
   provider: string,
@@ -345,6 +346,17 @@ interface ChatTurnRequestInput {
    * provider through its own contract, so every provider aborts the same way.
    */
   abortSignal: AbortSignal | undefined;
+  /**
+   * The chatting member's turn credential (`withTurnCredential` in orchestrator-agent.ts), or
+   * undefined when the assistant's shell acts as the operator. Its presence is also what makes
+   * the prompt a member's.
+   */
+  turnCredential: string | undefined;
+  /**
+   * Whether the user the turn acts as may use `admin` operations (`adminMay`); decides which
+   * operations the prompt teaches. Independent of `turnCredential`: an admin's turn carries one.
+   */
+  mayAdmin: boolean;
 }
 
 export interface ChatTurnRequest {
@@ -404,7 +416,8 @@ export async function prepareChatTurnRequest(
     conversation,
     codebases,
     workflows,
-    caps.nativeTools ? 'tools' : 'cli'
+    caps.nativeTools ? 'tools' : 'cli',
+    { member: input.turnCredential !== undefined, mayAdmin: input.mayAdmin }
   );
   const requestOptions: SendQueryOptions = withUserCredentials(
     {
@@ -416,6 +429,7 @@ export async function prepareChatTurnRequest(
     },
     delivery.providers[providerKey]
   );
+  withTurnCredentialEnv(requestOptions, providerKey, caps, input.turnCredential);
   // Warn if provider doesn't support env injection but env vars are configured
   const envVarCount = Object.keys(requestOptions.env ?? {}).length;
   if (envVarCount > 0 && !caps.envInjection) {
@@ -436,6 +450,25 @@ export async function prepareChatTurnRequest(
     void generateTitle(conversation.id, message, titleRequest, cwd, conversation.codebase_id);
   }
   return { providerKey, requestOptions, caps };
+}
+
+/**
+ * Set the member's turn credential last in the turn's env, so neither project env nor a
+ * delivered credential replaces or blanks it. A provider that takes no env would give the
+ * member's assistant a shell acting as the operator, so that turn fails before it runs.
+ */
+function withTurnCredentialEnv(
+  requestOptions: SendQueryOptions,
+  providerKey: string,
+  caps: ProviderCapabilities,
+  turnCredential: string | undefined
+): void {
+  if (turnCredential === undefined) return;
+  if (!caps.envInjection)
+    throw new Error(
+      `The '${providerKey}' assistant cannot be given this chat's identity, so its shell would act as the install operator. Ask an admin to choose an assistant that takes environment variables for this install.`
+    );
+  requestOptions.env = { ...(requestOptions.env ?? {}), [TURN_CREDENTIAL_ENV]: turnCredential };
 }
 
 function resolveChatExecutionUser(

@@ -1,9 +1,13 @@
-import { isWorkflowExecutionInterruption } from './execution-interruption';
 import { runChildWorkflow } from './child-runs';
 import { layerRunCredentials } from './run-credential-env';
 import { runRepositorySource } from './run-forge-access';
 import { observeRunItemMerge } from './item-merge-observe';
-import { admitWorkflowRun, recordRunCheckoutBaseline } from './run-admission';
+import {
+  admitWorkflowRun,
+  recordRunCheckoutBaseline,
+  type HeldClaim,
+  type RecordClaim,
+} from './run-admission';
 import { resolveRunDispatch, type RunDispatch } from './run-dispatch';
 import { prepareRunPaths, type PreparedRunPaths } from './run-paths';
 import type { PreparedRunAiConfiguration } from './run-preflight';
@@ -37,9 +41,15 @@ import type { IWorkflowPlatform, ReleaseVerificationImages, WorkflowDeps } from 
 import type { RunPhase } from './executor-shared';
 import { runWithAdoptedRunDir, runWithRunRepository } from './workflow-variables';
 import { withContainerArtifactsRoot } from './artifact-writes';
+import { withContainerRelease } from './dag/container-gate';
 import { announceRunStart } from './run-start';
 import { WorkflowExecutionHandoffError } from './engine-port';
-import { recordUnhandledRunFailure, settleRunOutcome, type RunExitState } from './run-outcome';
+import {
+  recordStartFailure,
+  recordUnhandledRunFailure,
+  settleRunOutcome,
+  type RunExitState,
+} from './run-outcome';
 import type {
   ResolvedWorkflow,
   WorkflowExecutionResult,
@@ -65,7 +75,6 @@ import {
 } from './store';
 import type { ResumeCause } from './run-resume';
 import { requireTerminalStatusWrite } from './terminal-status-write';
-import { PackSettingsError } from './pack-settings';
 import { enterRunExecution, releaseRunScratch } from './run-scratch';
 import { keepAwake } from './utils/keep-awake';
 import { defaultRunInputs } from './workflow-inputs';
@@ -80,8 +89,8 @@ function getLog(): ReturnType<typeof createLogger> {
 /**
  * Resume state may only appear together with `preCreatedRun` — passing prior
  * outputs or usage without the resumed row would silently inject state into a
- * freshly-created run. A fresh run a dispatch pre-created
- * (`dispatch/launch.ts` in core) supplies `preCreatedRun` alone.
+ * freshly-created run. A fresh run a host pre-created (an admitted start, in core's
+ * `resource-start-host.ts`) supplies `preCreatedRun` alone.
  */
 type ResumePayload =
   | {
@@ -194,8 +203,9 @@ export type ExecuteWorkflowOptions = ResumePayload & {
   /**
    * Container run context (folder-project container backend, Phase C). Present
    * only when `execContext.kind === 'container'`; carries the prepared env id, the
-   * write-back policy, and the backend port the engine drives for suspend +
-   * write-back. Absent for host runs.
+   * write-back policy, and the backend port the engine drives for suspend,
+   * write-back and teardown. Absent for host runs. A container run executes a
+   * `preCreatedRun`: the engine releases its container before the run's terminal write.
    */
   container?: ContainerRunContext;
   /**
@@ -284,7 +294,7 @@ export type ExecuteWorkflowOptions = ResumePayload & {
  * the executor does not perform resume detection on its own.
  */
 export async function executeWorkflow(
-  deps: WorkflowDeps,
+  callerDeps: WorkflowDeps,
   platform: IWorkflowPlatform,
   conversationId: string,
   cwd: string,
@@ -293,8 +303,20 @@ export async function executeWorkflow(
   origin?: WorkflowRunOrigin,
   opts: ExecuteWorkflowOptions = {}
 ): Promise<WorkflowExecutionResult> {
-  if (opts.preCreatedRun?.status === 'running')
-    opts.onExecutionClaimed?.(executionClaim(opts.preCreatedRun.metadata));
+  const { deps, releaseContainerIfEnded } = withContainerRelease(
+    callerDeps,
+    opts.container,
+    opts.preCreatedRun?.id
+  );
+  // The claim this process holds: handed over `running` by a resume, or won at admission.
+  let held: HeldClaim | undefined;
+  const recordClaim: RecordClaim = claim => {
+    held = claim;
+    opts.onExecutionClaimed?.(claim.claim);
+  };
+  const handedOver = opts.preCreatedRun;
+  if (handedOver?.status === 'running')
+    recordClaim({ runId: handedOver.id, claim: executionClaim(handedOver.metadata) });
 
   const started = await startRun(
     deps,
@@ -304,30 +326,10 @@ export async function executeWorkflow(
     workflow,
     userMessage,
     origin,
-    opts
+    opts,
+    recordClaim
   ).catch(async (error: unknown) => {
-    const run = opts.preCreatedRun;
-    if (
-      run?.status === 'running' &&
-      !isWorkflowExecutionInterruption(error) &&
-      !(error instanceof WorkflowExecutionHandoffError)
-    ) {
-      await requireTerminalStatusWrite(
-        deps.store.failWorkflowRun(run.id, error instanceof Error ? error.message : String(error), {
-          expectedExecutionClaim: executionClaim(run.metadata),
-        }),
-        { workflowRunId: run.id, site: 'workflow.setup_failed', failure: error }
-      );
-    }
-    // A pending row handed over for a fresh dispatch that its project's pack settings
-    // refuse can never start: nothing claimed it, and no retry would read the file any
-    // differently. Fail it here, so no launching surface leaves it pending.
-    if (run?.status === 'pending' && error instanceof PackSettingsError) {
-      await requireTerminalStatusWrite(
-        deps.store.failWorkflowRun(run.id, error.message, { exitReason: 'launch_failed' }),
-        { workflowRunId: run.id, site: 'workflow.pack_settings_refused', failure: error }
-      );
-    }
+    await recordStartFailure(deps, error, held, handedOver);
     throw error;
   });
   if (started.stopped) return started.result;
@@ -439,6 +441,7 @@ export async function executeWorkflow(
     leaveRunExecution();
     if (!exit.terminalStatusWriteFailed) {
       if (!exit.executionStopped) await failRunLeftRunning(deps, workflowRun.id);
+      await releaseContainerIfEnded?.();
       if (!exit.executionStopped && observeMerge)
         await observeMergeAfterEnd(deps, workflowRun.id, observeMerge);
       await releaseScratchOnExit(deps, workflowRun, opts.deferScratchCleanup);
@@ -477,7 +480,8 @@ async function startRun(
   workflow: ResolvedWorkflow,
   userMessage: string,
   origin: WorkflowRunOrigin | undefined,
-  opts: ExecuteWorkflowOptions
+  opts: ExecuteWorkflowOptions,
+  recordClaim: RecordClaim
 ): Promise<RunPhase<StartedRun>> {
   const dispatched = await resolveRunDispatch(
     deps,
@@ -500,7 +504,8 @@ async function startRun(
     userMessage,
     origin,
     opts,
-    dispatch
+    dispatch,
+    recordClaim
   );
   if (admitted.stopped) return admitted;
   const { workflowRun, checkoutBaselineSample, checkoutExclusive } = admitted.value;

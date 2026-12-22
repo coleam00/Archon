@@ -97,7 +97,7 @@ test('the CLI list, the watch and the API route list the same items, and the pau
   const held = item?.run;
   if (item === undefined || held?.occurrence === undefined)
     throw new Error(`expected one item a paused run holds: ${JSON.stringify(items)}`);
-  expect(item).toMatchObject({ kind: 'attention', ref: `${held.id}:${held.occurrence}` });
+  expect(item).toMatchObject({ kind: 'ask', ref: `${held.id}:${held.occurrence}` });
   expect(await watched()).toEqual(items);
   expect(lastJson(run([ROUTE]))).toEqual(items);
 

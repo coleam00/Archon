@@ -8,6 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { unreadableStartRef } from '@archon/workflows/attention-item-refs';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { route } from '../test-support/cli-route';
 import { queuedStarts } from '../test-support/in-process-executor';
@@ -16,20 +17,40 @@ import {
   type Fixture,
   HOST,
   makeFixture,
+  PROJECT,
   RUN_ENDED,
   runOf,
 } from '../test-support/run-ended-fixture';
+import { writeArchonDb } from '../test-support/archon-db';
 
 const track = trackTempRoots();
 
+/** The items of `kind` `workflow attention` lists, across the install or in `scope`'s flags. */
+async function listed(
+  fixture: Fixture,
+  kind: string,
+  env: Record<string, string> = {},
+  scope: string[] = ['--all']
+): Promise<Record<string, unknown>[]> {
+  const { items } = JSON.parse(
+    await fixture.cli(route.attention, ['workflow', 'attention', ...scope, '--json'], env)
+  ) as { items: { kind: string }[] };
+  return items.filter(item => item.kind === kind);
+}
+
 /**
- * Start the `held` workflow by hand; it holds the pool slot until `release` is written.
+ * Start the `held` workflow, by hand unless `args` fire a binding of it, with `env` added;
+ * it holds the pool slot until `release` is written.
  * Resolves once it holds it, with the exit codes of its executor and of every start handed
  * off after it, in order, once they have all run.
  */
-async function startHeld(fixture: Fixture): Promise<{ ended: Promise<number[]> }> {
-  await fixture.cli(route.run, runOf('held'));
-  const ended = fixture.settleOutputs().then(ran => ran.map(({ exitCode }) => exitCode));
+async function startHeld(
+  fixture: Fixture,
+  args: string[] = runOf('held'),
+  env: Record<string, string> = {}
+): Promise<{ ended: Promise<number[]> }> {
+  await fixture.cli(args[0] === 'trigger' ? route.trigger : route.run, args, env);
+  const ended = fixture.settleOutputs(env).then(ran => ran.map(({ exitCode }) => exitCode));
   const started = join(fixture.projectRoot, 'held-started');
   for (let waited = 0; waited < 30_000 && !existsSync(started); waited += 25) await Bun.sleep(25);
   expect(existsSync(started)).toBe(true);
@@ -37,6 +58,42 @@ async function startHeld(fixture: Fixture): Promise<{ ended: Promise<number[]> }
 }
 
 describe('a run end on a trigger host', () => {
+  // Every CLI run end drains the install's trigger host, the one a hand start records on, so
+  // a hand start queued behind a trigger start's run is admitted when that run ends, ahead
+  // of a newer trigger start on the resource.
+  test.each([
+    ['the trigger host file', {}],
+    ['ARCHON_TRIGGER_HOST', { ARCHON_TRIGGER_HOST: 'override-host' }],
+  ])(
+    'a hand start queued behind a trigger run is admitted when it ends, on %s',
+    async (_label, env: Record<string, string>) => {
+      const fixture = await makeFixture(track, 'hand-queued');
+      const starts = () =>
+        fixture.rows<{ status: string }>(
+          "SELECT status FROM remote_agent_resource_start_requests WHERE resource_key = 'pool' ORDER BY queue_position"
+        );
+      const held = fixture.fireConfig('held', 'held', 'pool', 1, HOST, true);
+      const ended = await startHeld(fixture, ['trigger', 'fire', '--binding', held], env);
+      try {
+        expect(await fixture.during(route.run, [...runOf('quick'), '--no-follow'])).toBe(0);
+        expect(starts()).toEqual([{ status: 'admitted' }, { status: 'queued' }]);
+        // It waits for its slot on a host this install drains: nothing for attention.
+        expect(await listed(fixture, 'undrained_start', env)).toEqual([]);
+      } finally {
+        writeFileSync(join(fixture.projectRoot, 'release'), '');
+      }
+      expect(await ended.ended).toEqual([0, 0]);
+      expect(starts()).toEqual([{ status: 'admitted' }, { status: 'admitted' }]);
+
+      // A newer start on the resource is admitted after it, not ahead of it.
+      const quick = fixture.fireConfig('quick', 'quick', 'pool', 1, HOST, true);
+      await fixture.cli(route.trigger, ['trigger', 'fire', '--binding', quick], env);
+      await fixture.settle(env);
+      expect(starts()).toEqual(Array(3).fill({ status: 'admitted' }));
+      expect(readFileSync(join(fixture.projectRoot, 'quick-ran'), 'utf8')).toBe('ran\nran\n');
+    }
+  );
+
   test('a hand-started run admits, when it ends, a start queued behind it on a host this install names', async () => {
     const fixture = await makeFixture(track, 'hand-frees');
     const held = await startHeld(fixture);
@@ -57,6 +114,82 @@ describe('a run end on a trigger host', () => {
     expect(await held.ended).toEqual([0, 0]);
     expect(queued()).toEqual([{ status: 'admitted' }]);
     expect(readFileSync(join(fixture.projectRoot, 'quick-ran'), 'utf8')).toBe('ran\n');
+  });
+
+  test('a run end whose drain fails on an unreadable start lists one item until a later drain admits the start', async () => {
+    const fixture = await makeFixture(track, 'drain-fails');
+    const held = await startHeld(fixture);
+    const requests = () =>
+      fixture.rows<{ id: string; status: string; launch: string }>(
+        `SELECT id, status, launch FROM remote_agent_resource_start_requests WHERE host_id = '${HOST}'`
+      );
+    const setLaunch = (id: string, launch: string): void => {
+      writeArchonDb(fixture.archonHome, database =>
+        database.run('UPDATE remote_agent_resource_start_requests SET launch = ? WHERE id = ?', [
+          launch,
+          id,
+        ])
+      );
+    };
+    let queued: { id: string; launch: string } | undefined;
+    try {
+      const config = fixture.fireConfig('quick', 'quick', 'pool', 1, HOST, true);
+      expect(await fixture.during(route.trigger, ['trigger', 'fire', '--binding', config])).toBe(0);
+      [queued] = requests();
+      expect(queued).toMatchObject({ status: 'queued' });
+      // Its launch no longer reads, so the drain the held run's end runs fails.
+      if (queued) setLaunch(queued.id, '{');
+    } finally {
+      writeFileSync(join(fixture.projectRoot, 'release'), '');
+    }
+    expect(await held.ended).toEqual([0]);
+    if (queued === undefined) throw new Error('nothing was queued');
+    // The failed drain marks nothing: the start waits, queued, for the next drain.
+    expect(requests()).toEqual([expect.objectContaining({ id: queued.id, status: 'queued' })]);
+    const drainWith = `archon trigger drain --host ${HOST}`;
+    const withdraw = `withdraw it: archon trigger withdraw --request ${queued.id}`;
+    // One fault, one item: the unreadable start carries its host's failed drain, so the host
+    // lists no drain_failed of its own.
+    expect(await listed(fixture, 'drain_failed')).toEqual([]);
+    const unreadable = [
+      expect.objectContaining({
+        ref: unreadableStartRef(queued.id),
+        drainFailed: {
+          cause: expect.stringContaining(withdraw),
+          failedAt: expect.any(String),
+        },
+      }),
+    ];
+    expect(await listed(fixture, 'unreadable_start')).toEqual(unreadable);
+    // It stands for the host's failure, which is the install's, so a project's list shows it too.
+    expect(await listed(fixture, 'unreadable_start', {}, ['--project', PROJECT])).toEqual(
+      unreadable
+    );
+    // Its text names the recorded cause, the withdrawal and the drain to run after.
+    const scoped = await fixture.cli(route.attention, [
+      'workflow',
+      'attention',
+      '--project',
+      PROJECT,
+    ]);
+    expect(scoped).toContain(`Queued request '${queued.id}' is invalid`);
+    expect(scoped).toContain(withdraw);
+    expect(scoped).toContain(drainWith);
+    // The operator's own retry fails the same way and prints the cause it recorded.
+    const retried = await fixture.attempt(route.trigger, ['trigger', 'drain', '--host', HOST]);
+    expect(retried.exitCode).not.toBe(0);
+    expect(retried.stderr).toContain(`The drain of host ${HOST} failed:`);
+    expect(retried.stderr).toContain(`Queued request '${queued.id}' is invalid`);
+    expect(retried.stderr).toContain(withdraw);
+
+    // Once its launch reads again, the drain attention names admits it and the item closes.
+    setLaunch(queued.id, queued.launch);
+    await fixture.cli(route.trigger, ['trigger', 'drain', '--host', HOST]);
+    await fixture.settle();
+    expect(requests()).toEqual([expect.objectContaining({ status: 'admitted' })]);
+    expect(readFileSync(join(fixture.projectRoot, 'quick-ran'), 'utf8')).toBe('ran\n');
+    expect(await listed(fixture, 'drain_failed')).toEqual([]);
+    expect(await listed(fixture, 'unreadable_start')).toEqual([]);
   });
 
   test('a hand start takes a free slot even when another host has a start queued on it', async () => {
@@ -89,11 +222,29 @@ describe('a run end on a trigger host', () => {
     expect(readFileSync(join(fixture.projectRoot, 'quick-ran'), 'utf8')).toBe('ran\n');
     expect(queued()).toEqual([{ status: 'queued' }]);
 
-    // A wake pass does not take a host from ARCHON_TRIGGER_HOST either: no trigger file
-    // here names other-host, so its start stays queued for that host's own drain.
-    await fixture.cli(route.wake, ['workflow', 'wake'], { ARCHON_TRIGGER_HOST: 'other-host' });
-    expect(queued()).toEqual([{ status: 'queued' }]);
-    expect(queuedStarts()).toEqual([]);
+    // Nothing here drains other-host, so attention lists its start with the drain that admits it.
+    const [request] = fixture.rows<{ id: string }>(
+      "SELECT id FROM remote_agent_resource_start_requests WHERE host_id = 'other-host'"
+    );
+    expect(await listed(fixture, 'undrained_start')).toEqual([
+      expect.objectContaining({
+        start: {
+          requestId: request?.id,
+          resource: 'pool',
+          hostId: 'other-host',
+          blockerRunId: expect.any(String),
+        },
+      }),
+    ]);
+    const text = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
+    expect(text).toContain('archon trigger drain --host other-host');
+
+    // ARCHON_TRIGGER_HOST makes other-host this install's own, so a wake pass drains it.
+    const pinned = { ARCHON_TRIGGER_HOST: 'other-host' };
+    await fixture.cli(route.wake, ['workflow', 'wake'], pinned);
+    expect(queued()).toEqual([{ status: 'admitted' }]);
+    await fixture.settle(pinned);
+    expect(readFileSync(join(fixture.projectRoot, 'quick-ran'), 'utf8')).toBe('ran\nran\n');
   });
 });
 
@@ -184,8 +335,9 @@ describe('a start limit', () => {
   });
 
   // A healthy sibling of the same end moves the item past the run whose stop holds the limit;
-  // the refusal is then listed on its own, naming that run, and the sibling does not close it.
-  test('a start refused at its limit stays listed after a sibling binding of the same end moves the item on', async () => {
+  // the refusal then shows on the sibling's stop, naming the run that caused it, and the sibling
+  // does not close it.
+  test('a start refused at its limit shows on the stop of a sibling binding of the same end that moved the item on', async () => {
     const fixture = await makeFixture(track, 'limit-sibling');
     writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'check.yaml'), CHECK);
     const again = { runEnded: { workflowName: 'check', outcome: 'again' } };
@@ -208,16 +360,20 @@ describe('a start limit', () => {
     const items = (
       JSON.parse(
         await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json'])
-      ) as { items: { kind: string; start?: Record<string, unknown> }[] }
-    ).items.filter(item => item.kind === 'refused_start');
+      ) as { items: { kind: string; stoppedIn?: { workflow: string } }[] }
+    ).items.filter(item => item.kind === 'refused_start' || item.kind === 'stopped');
     expect(items).toMatchObject([
       {
-        start: {
-          bindingId: 'check-again',
-          reason: 'start_limit',
-          limit: { name: 'check-again-limit', used: 1 },
-          causedBy: { runId: checks[1], workflow: 'check' },
-        },
+        kind: 'stopped',
+        stoppedIn: { workflow: 'quick' },
+        refusedStarts: [
+          {
+            bindingId: 'check-again',
+            reason: 'start_limit',
+            limit: { name: 'check-again-limit', used: 1 },
+            causedBy: { runId: checks[1], workflow: 'check' },
+          },
+        ],
       },
     ]);
   });

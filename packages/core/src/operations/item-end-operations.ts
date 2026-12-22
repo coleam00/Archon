@@ -79,8 +79,9 @@ export const itemEndRefusals = refusalSet({
 });
 
 /**
- * A refused start on the ended item. It leaves attention while the end holds and shows again
- * once a step, a start or a resume opens the item, unless that clears it.
+ * A refused start on the ended item. It leaves attention while the end holds. Work that opens
+ * the item usually clears it too (`refusalStanding`), but not a step a sibling binding of the
+ * same event started: that step opens the end and leaves the refusal outstanding again.
  */
 const endedRefusedStartSchema = z.object({
   ref: z.string(),
@@ -119,6 +120,17 @@ const itemEnd = operation(operatorDeclarations.itemEnd, {
     const found = await store.getItemRuns(project.project.key, input.item);
     if (found === null)
       return itemEndRefusals.refuse(unknownItemRefusal(project.project, input.item));
+    // Read before the write: the refused starts that still stop the item, which the end hides.
+    // After it, the store lists none, since the end holds over each of them.
+    const refusedStarts = (await store.listRefusedStarts())
+      .filter(start => start.item?.id === found.item.id)
+      .map(({ receiptId, bindingId, workflow, refusedAt }) => ({
+        ref: refusedStartRef(receiptId, bindingId),
+        receiptId,
+        bindingId,
+        workflow,
+        refusedAt,
+      }));
     let end: ItemEnd;
     try {
       end = await store.recordItemEnd({
@@ -135,16 +147,6 @@ const itemEnd = operation(operatorDeclarations.itemEnd, {
         blocker: error.blocker,
       });
     }
-    // Read after the write: the store's uncleared refused starts on this item.
-    const refusedStarts = (await store.listRefusedStarts())
-      .filter(start => start.item?.id === found.item.id)
-      .map(({ receiptId, bindingId, workflow, refusedAt }) => ({
-        ref: refusedStartRef(receiptId, bindingId),
-        receiptId,
-        bindingId,
-        workflow,
-        refusedAt,
-      }));
     return {
       ok: true,
       result: { end, item: { projectKey: project.project.key, key: input.item }, refusedStarts },

@@ -17,6 +17,7 @@ import { mkdtemp, mkdir, writeFile, readFile, stat, unlink } from 'node:fs/promi
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
+import { getLogLevel, setLogLevel } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import * as connection from '@archon/core/db/connection';
 import { SqliteAdapter, sqliteDialect } from '@archon/core/db/adapters/sqlite';
@@ -167,10 +168,6 @@ test('admission preserves FIFO, skips overlap, deduplicates receipts and fences 
   expect(await store.resetStartBindingPreparation({ ...owner, ownerId: 'loser' })).toBe(false);
   expect(await store.resetStartBindingPreparation(owner)).toBe(true);
   expect(await store.claimStartBindingPreparation(owner)).toBe(true);
-  expect(
-    await store.failStartBindingPreparation({ ...owner, error: 'retry', retryable: true })
-  ).toBe(true);
-  expect(await store.claimStartBindingPreparation(owner)).toBe(true);
   const prepared = launch(codebase.id);
   expect(await store.completeStartBindingPreparation({ ...owner, launch: prepared })).toEqual({
     status: 'queued',
@@ -210,11 +207,14 @@ async function runPrinted(
   command: string
 ): Promise<{ exitCode: number; printed: Record<string, unknown> }> {
   const ctx = routeContext(process.cwd(), command.split(' ').slice(1));
-  const name = operationOf(operatorDeclarations, ctx.command, ctx.subcommand, ctx.values);
+  const name = operationOf(operatorDeclarations, ctx.positionals, ctx.values);
   if (name === undefined) throw new Error(`No operation serves '${command}'`);
+  // Silent, as the CLI makes every --json command, so a log line cannot reach the payload.
+  const level = getLogLevel();
+  setLogLevel('silent');
   const { value, stdout } = await captureStreams(() =>
     operatorOperationCommand(host, name, { ...ctx.values, json: undefined }, true, process.env)
-  );
+  ).finally(() => setLogLevel(level));
   return { exitCode: value, printed: JSON.parse(stdout) as Record<string, unknown> };
 }
 
@@ -465,7 +465,6 @@ test('trigger list shows a refused binding with its forge refusal and omits the 
   expect(
     await host.deps.store.failStartBindingPreparation({
       ...identity,
-      retryable: false,
       error: 'launch_preparation_failed',
       forgeRefusal,
     })
@@ -479,6 +478,7 @@ test('trigger list shows a refused binding with its forge refusal and omits the 
       refusal: null,
       // A fire records its start, so a retry can start it again.
       retry: `archon trigger retry --receipt ${accepted.receipt.id} --binding refused`,
+      retriedBy: null,
     },
   ]);
 });
@@ -517,7 +517,6 @@ test('trigger list shows the typed refusal a database store recorded beside its 
     expect(
       await host.deps.store.failStartBindingPreparation({
         ...identity,
-        retryable: false,
         error: 'launch_preparation_failed',
         refusal: 'no_default_provider',
       })
@@ -530,6 +529,7 @@ test('trigger list shows the typed refusal a database store recorded beside its 
         forgeRefusal: null,
         refusal: { reason: 'no_default_provider' },
         retry: `archon trigger retry --receipt ${accepted.receipt.id} --binding refused`,
+        retriedBy: null,
       },
     ]);
   } finally {
@@ -713,7 +713,6 @@ test("fire fails when another process's preparation of its binding fails", async
     await store.claimStartBindingPreparation(identity);
     await store.failStartBindingPreparation({
       ...identity,
-      retryable: false,
       error: 'launch_preparation_failed',
     });
     return accepted;
@@ -925,7 +924,9 @@ test.each([true, false])(
       expect(stderr).toContain(request.id);
       await expect(
         triggerCommand(host, 'drain', [], { host: 'host' }, { dispatch: noDispatch })
-      ).rejects.toThrow('resource start operation');
+      ).rejects.toThrow(
+        `The drain of host host failed: Queued request '${request.id}' is invalid; withdraw it: archon trigger withdraw --request ${request.id}`
+      );
     } finally {
       restore();
     }

@@ -1,10 +1,11 @@
 /**
  * The rules a binding follows wherever it is read, each refused with one message:
  * - a pack's binding may name only a workflow the pack's `archon-plugin.json` lists as an
- *   entrypoint (`archon pack bindings` and `archon validate workflows`);
+ *   entrypoint, or any of its stages when it has none (`bindableNames`: `archon pack
+ *   bindings`; `archon validate workflows` checks it only for a pack with a manifest);
  * - a binding may not start, on the same item, the workflow whose end or failure fires it
  *   (`selfStartRefusal`: `archon pack bindings` and `archon trigger check` through core's
- *   trigger checks, `archon validate workflows` through `manifestBindingRefusals`).
+ *   trigger checks, `archon validate workflows` through `packBindingRefusals`, for every pack).
  */
 import { readFile } from 'fs/promises';
 import { join } from 'path';
@@ -30,17 +31,27 @@ import { liveFiles } from './workflow-discovery/files';
 export async function packBindingScope(
   roots: WorkflowSourceRoots,
   workflows: readonly WorkflowWithSource[]
-): Promise<{ bindings: Readonly<Record<string, PackBinding>>; names: string[] } | undefined> {
+): Promise<
+  { bindings: Readonly<Record<string, PackBinding>>; names: readonly string[] } | undefined
+> {
   const pack = declaringPack(workflows);
   if (pack?.bindings === undefined) return undefined;
   const all = workflows.map(entry => entry.workflow.name);
   const dir = await packDirectory(roots, pack);
   const manifest = dir === null ? undefined : await readPackManifest(dir);
-  const names =
-    manifest === undefined
-      ? all
-      : manifest.entrypoints.flatMap(key => packWorkflowName(all, key) ?? []);
-  return { bindings: pack.bindings, names };
+  const listed = manifest?.entrypoints.flatMap(key => packWorkflowName(all, key) ?? []);
+  return { bindings: pack.bindings, names: bindableNames(listed, all) };
+}
+
+/**
+ * What a pack's bindings may name: what its workflow-pack manifest lists, or every stage of
+ * the pack when it has none.
+ */
+function bindableNames(
+  listed: readonly string[] | undefined,
+  stages: readonly string[]
+): readonly string[] {
+  return listed ?? stages;
 }
 
 /**
@@ -90,32 +101,38 @@ const SELF_START_HINT =
 
 /**
  * The refusals of the bindings `dir`'s `.pack/pack.yaml` declares, under `key` or the
- * manifest name: each workflow its workflow-pack manifest does not list as an entrypoint,
- * and each run-ended binding that starts the workflow whose end fires it. Undefined when
- * `dir` has no workflow-pack manifest or no valid declaration (an invalid one is a load
- * error of every workflow of the pack). Whether a listed workflow loaded is not
- * this rule's business. A manifest or declaration that cannot be read is one refusal, under
- * `key` or `dir`.
+ * manifest name. With a workflow-pack manifest: each workflow it does not list as an
+ * entrypoint (whether a listed workflow loaded is not this rule's business). In every pack:
+ * each run-ended binding that starts the workflow whose end fires it, with names resolved
+ * against the manifest's entrypoints or, without one, `stages`, the names of the workflows
+ * discovery loaded from `dir`'s pack. Undefined when `dir` is no pack or has no valid
+ * declaration (an invalid one is a load error of every workflow of the pack). A manifest or
+ * declaration that cannot be read is one refusal, under `key` or `dir`.
  */
-export async function manifestBindingRefusals(
+export async function packBindingRefusals(
   dir: string,
+  stages: readonly string[],
   key?: string
 ): Promise<{ key: string; refusals: PackBindingRefusal[] } | undefined> {
   try {
-    return await readBindingRefusals(dir, key);
+    return await readBindingRefusals(dir, key, stages);
   } catch (error) {
     const message = (error as Error).message;
     return { key: key ?? dir, refusals: [{ message, hint: UNPROVIDED_BINDING_HINT }] };
   }
 }
 
-/** `manifestBindingRefusals`, throwing when the manifest or declaration cannot be read. */
+/** `packBindingRefusals`, throwing when the manifest or declaration cannot be read. */
 async function readBindingRefusals(
   dir: string,
-  key: string | undefined
+  key: string | undefined,
+  stages: readonly string[]
 ): Promise<{ key: string; refusals: PackBindingRefusal[] } | undefined> {
   const manifest = await readPackManifest(dir);
-  if (manifest === undefined) return undefined;
+  const packKey = key ?? manifest?.name;
+  // Without a manifest the pack is what discovery loaded from `dir`: a directory with
+  // neither is no pack.
+  if (packKey === undefined || (manifest === undefined && stages.length === 0)) return undefined;
   let bindings: Readonly<Record<string, PackBinding>>;
   try {
     bindings = (await loadPackDeclaration(dir, '.')).bindings ?? {};
@@ -123,15 +140,15 @@ async function readBindingRefusals(
     if (error instanceof PackSettingsError) return undefined;
     throw error;
   }
-  const packKey = key ?? manifest.name;
+  const unprovided =
+    manifest === undefined
+      ? []
+      : unprovidedBindingRefusals(packKey, bindings, manifest.entrypoints);
   return {
     key: packKey,
     refusals: [
-      ...packBindingRefusals(packKey, bindings, manifest.entrypoints).map(message => ({
-        message,
-        hint: UNPROVIDED_BINDING_HINT,
-      })),
-      ...selfStartRefusals(bindings, manifest.entrypoints).map(message => ({
+      ...unprovided.map(message => ({ message, hint: UNPROVIDED_BINDING_HINT })),
+      ...selfStartRefusals(bindings, bindableNames(manifest?.entrypoints, stages)).map(message => ({
         message,
         hint: SELF_START_HINT,
       })),
@@ -167,7 +184,7 @@ function selfStartRefusals(
 }
 
 /** The refusal of each workflow `bindings` name that `names`, what the pack lets them bind, lacks. */
-function packBindingRefusals(
+function unprovidedBindingRefusals(
   packKey: string,
   bindings: Readonly<Record<string, PackBinding>>,
   names: readonly string[]

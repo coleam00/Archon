@@ -35,7 +35,8 @@ A command that takes `<id|name>` accepts a project id or its exact, case-sensiti
 
 | Command | Description |
 |---------|-------------|
-| `/workflow list` (or `ls`) | Show available workflows |
+| `/workflow <subcommand>` | Run and drive workflows; the subcommands follow |
+| `/workflow list` or `/workflow ls` | Show available workflows |
 | `/workflow reload` | Reload workflow definitions |
 | `/workflow run <name> [message]` | Run a workflow directly |
 
@@ -55,6 +56,7 @@ Chat commands do not operate runs, worktrees or saved sessions. Check, cancel, r
 | Start a stopped run again from its record | [`archon workflow restart --run <run-id>`](/reference/cli/#workflow-restart) |
 | Discard a run | `archon workflow abandon --run <run-id>` |
 | End a running run's stalled turn | [`archon workflow end-turn --run <run-id>`](/reference/cli/#workflow-end-turn) |
+| Remove a container an ended run left behind (`container_leaked` in attention) | [`archon workflow release-container --run <run-id>`](/reference/cli/#workflow-release-container) |
 | Clear a workflow's saved sessions for this conversation | [`archon workflow reset-sessions --workflow <name> --scope <conversation-id>`](/reference/cli/#workflow-reset-sessions); `/help` and `/workflow reset-sessions` print it with this conversation's id |
 | Answer a gate or attention wait | `archon workflow attention <run-id>` for its ref, then `archon workflow answer --ref <ref> --choose <decision> [--text <text>]` |
 | List or clean up worktrees | `archon isolation list`, `archon isolation cleanup --days <n>`, `archon isolation cleanup --merged` |
@@ -70,7 +72,7 @@ The chat commands that used to do this (`/workflow status`, `get`, `cancel`, `re
 | Command | Description |
 |---------|-------------|
 | `/status` | Show conversation state |
-| `/reset` | Start fresh: clears the AI session, releases the execution binding (working-directory override + isolation env), and abandons this conversation's **resumable** run trees (`paused`/`failed`) so the next message does not continue one, attempting to remove the worktrees those runs created (their branches are kept). Owner warnings retain affected checkouts: inspect them (`lsof` when output is still held), resolve the warning, then run `archon workflow abandon --run <run-id>` on each cancelled run to retry removal. Runs that are actively executing (`pending`/`running`) are never touched -- they may belong to another process entirely. Each cleanup effect still runs if another fails; an incomplete reset tells you to retry and does not promise a fresh next message. The project attachment (`codebase_id`) is preserved; use `/detach-project "<current-project-name>"` to detach it after resolving blockers. Retention follows the checkout ID: a separate checkout can still release after its owner stops. A sub-run without an answering endpoint retains its checkout, even if this reset stops another run with matching host, PID, and user metadata: those fields cannot identify a process incarnation, and the enclosing execution may still be active. Inspect that execution before stopping or abandoning its whole scope; repeated child-only abandonment may still retain the checkout. |
+| `/reset` | Start fresh: clears the AI session, releases the execution binding (working-directory override + isolation env), and abandons this conversation's **resumable** run trees (`paused`/`failed`) so the next message does not continue one, attempting to remove the worktrees those runs created (their branches are kept). Owner warnings retain affected checkouts: inspect them (`lsof` when output is still held), resolve the warning, then run `archon workflow abandon --run <run-id>` on each cancelled run to retry removal. Runs that are actively executing (`pending`/`running`) are never touched -- they may belong to another process entirely. When a process that may still execute one of those resumable runs answers, or cannot be asked (a sub-run's process that may continue its paused parent, say), `/reset` refuses and changes nothing: no run, session or binding; the reply names each run and why. Each cleanup effect still runs if another fails; an incomplete reset tells you to retry and does not promise a fresh next message. The project attachment (`codebase_id`) is preserved; use `/detach-project "<current-project-name>"` to detach it after resolving blockers. Retention follows the checkout ID: a separate checkout can still release after its owner stops. A sub-run without an answering endpoint retains its checkout, even if this reset stops another run with matching host, PID, and user metadata: those fields cannot identify a process incarnation, and the enclosing execution may still be active. Inspect that execution before stopping or abandoning its whole scope; repeated child-only abandonment may still retain the checkout. |
 | `/help` | Show all commands |
 
 ---

@@ -77,6 +77,7 @@ const none: PluginDiscovery = {
   plugins: [],
   unavailable: [],
   byHost: new Map(),
+  remoteAliases: new Map(),
   hostConfig: new Map(),
   pluginTokenEnv: new Map(),
 };

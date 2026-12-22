@@ -308,6 +308,7 @@ export function runStart(
       providerOrigin: 'workflow',
       model: undefined,
       preset: undefined,
+      presetRef: undefined,
       tier: undefined,
       effort: undefined,
     },

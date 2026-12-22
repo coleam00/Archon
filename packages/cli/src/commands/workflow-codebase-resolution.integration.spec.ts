@@ -1,8 +1,7 @@
 // @archon-test-isolated
-import { afterEach, expect, test, spyOn } from 'bun:test';
-import { Database } from 'bun:sqlite';
+import { afterAll, afterEach, beforeAll, describe, expect, test, spyOn } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
@@ -13,6 +12,7 @@ import { captureCli, captureWorkflowCommand } from '../test-support/command';
 import { settle } from '../test-support/in-process-executor';
 import * as gitModule from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
 
 const roots: string[] = [];
 
@@ -96,42 +96,65 @@ function initRepo(repo: string, remote: string, file: string): void {
   git(repo, ['push', '-qu', 'origin', 'main']);
 }
 
-test('a run that reuses a worktree in a repository with no remote keeps the base it was cut from', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'archon-no-remote-reuse-'));
-  roots.push(root);
-  const repo = join(root, 'repo');
-  const home = join(root, 'home');
-  const out = join(root, 'base.out');
-  mkdirSync(join(repo, '.archon', 'workflows'), { recursive: true });
-  writeFileSync(
-    join(repo, '.archon', 'workflows', 'base.yaml'),
-    `name: base\ndescription: Report the base\nnodes:\n  - id: base\n    bash: echo "$BASE_BRANCH" > '${out}'\n`
-  );
-  git(repo, ['init', '-qb', 'trunk']);
-  git(repo, ['add', '.']);
-  git(repo, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'fixture']);
+// The creating run is shared so that each test makes one real run: three runs in one test sat
+// at the edge of the time limit on Windows.
+describe('a worktree cut in a repository with no remote', () => {
+  let root = '';
+  let home = '';
+  let repo = '';
+  let out = '';
+  let cutRun = '';
+  const env = { ARCHON_HOME: '', DATABASE_URL: '', WORKFLOW_ID: '', ARCHON_NODE_EXECUTION: '' };
+
   const latestRun = (): string => {
-    const db = new Database(join(home, 'archon.db'), { readonly: true });
-    try {
-      const row = db
+    const row = readArchonDb(home, db =>
+      db
         .query<{ id: string }, []>(
           'SELECT id FROM remote_agent_workflow_runs ORDER BY started_at DESC, rowid DESC LIMIT 1'
         )
-        .get();
-      if (!row) throw new Error('No run recorded');
-      return row.id;
-    } finally {
-      db.close();
-    }
+        .get()
+    );
+    if (!row) throw new Error('No run recorded');
+    return row.id;
   };
-  await addProject(home, repo, 'repo');
-  const env = { ARCHON_HOME: home, DATABASE_URL: '', WORKFLOW_ID: '', ARCHON_NODE_EXECUTION: '' };
-  // Create the worktree, reuse it by branch, then adopt the run that left it.
-  for (const attempt of ['creates', 'reuses', 'adopts']) {
-    const lane = attempt === 'adopts' ? ['--adopt', latestRun()] : ['--branch', 'repeat'];
-    await runToEnd(env, repo, 'repo', 'base', lane);
-    expect(readFileSync(out, 'utf8').trim(), attempt).toBe('trunk');
-  }
+
+  /** Runs `base` with `flags` and returns the base branch it reported. */
+  const reportedBase = async (flags: string[]): Promise<string> => {
+    rmSync(out, { force: true });
+    await runToEnd(env, repo, 'repo', 'base', flags);
+    return readFileSync(out, 'utf8').trim();
+  };
+
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), 'archon-no-remote-reuse-'));
+    repo = join(root, 'repo');
+    home = join(root, 'home');
+    out = join(root, 'base.out');
+    env.ARCHON_HOME = home;
+    mkdirSync(join(repo, '.archon', 'workflows'), { recursive: true });
+    writeFileSync(
+      join(repo, '.archon', 'workflows', 'base.yaml'),
+      `name: base\ndescription: Report the base\nnodes:\n  - id: base\n    bash: echo "$BASE_BRANCH" > '${out}'\n`
+    );
+    git(repo, ['init', '-qb', 'trunk']);
+    git(repo, ['add', '.']);
+    git(repo, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'fixture']);
+    await addProject(home, repo, 'repo');
+    expect(await reportedBase(['--branch', 'repeat']), 'creates').toBe('trunk');
+    cutRun = latestRun();
+  });
+
+  afterAll(async () => {
+    await removeTempTree(root);
+  });
+
+  test('a run that reuses the worktree by branch keeps the base it was cut from', async () => {
+    expect(await reportedBase(['--branch', 'repeat'])).toBe('trunk');
+  });
+
+  test('a run that adopts the run that cut the worktree keeps its base', async () => {
+    expect(await reportedBase(['--adopt', cutRun])).toBe('trunk');
+  });
 });
 
 test('legacy relative registration fails with recovery guidance', async () => {
@@ -158,33 +181,34 @@ test('legacy relative registration fails with recovery guidance', async () => {
     '--from',
     'main',
   ]);
-  const db = new Database(join(home, 'archon.db'));
   try {
-    const project = db
-      .query<{ id: string; name: string }, []>('SELECT id, name FROM remote_agent_codebases')
-      .get();
-    if (!project) throw new Error('Missing registration');
-    const env = db
-      .query<{ id: string; working_path: string; branch_name: string }, []>(
-        'SELECT id, working_path, branch_name FROM remote_agent_isolation_environments'
-      )
-      .get();
-    if (!env) throw new Error('Missing isolation environment');
+    const missingPath = join(root, 'missing-worktree');
+    const { project, env } = writeArchonDb(home, db => {
+      const project = db
+        .query<{ id: string; name: string }, []>('SELECT id, name FROM remote_agent_codebases')
+        .get();
+      if (!project) throw new Error('Missing registration');
+      const env = db
+        .query<{ id: string; working_path: string; branch_name: string }, []>(
+          'SELECT id, working_path, branch_name FROM remote_agent_isolation_environments'
+        )
+        .get();
+      if (!env) throw new Error('Missing isolation environment');
+      db.run("UPDATE remote_agent_isolation_environments SET created_at = '2000-01-01 00:00:00'");
+      db.run(
+        `INSERT INTO remote_agent_isolation_environments
+         (id, codebase_id, workflow_type, workflow_id, provider, working_path, branch_name,
+          created_by_platform, created_at)
+         VALUES (?, ?, 'task', 'missing', 'worktree', ?, 'missing', 'cli', '2000-01-01 00:00:00')`,
+        [crypto.randomUUID(), project.id, missingPath]
+      );
+      db.run("UPDATE remote_agent_codebases SET default_cwd = 'projects/some-repo'");
+      return { project, env };
+    });
     const recorded = () => gitCalls;
     expect(recorded().some(call => call.command === 'git' && call.args.at(-1) === 'remote')).toBe(
       true
     );
-    db.run("UPDATE remote_agent_isolation_environments SET created_at = '2000-01-01 00:00:00'");
-    const missingPath = join(root, 'missing-worktree');
-    const ghostId = crypto.randomUUID();
-    db.run(
-      `INSERT INTO remote_agent_isolation_environments
-       (id, codebase_id, workflow_type, workflow_id, provider, working_path, branch_name,
-        created_by_platform, created_at)
-       VALUES (?, ?, 'task', 'missing', 'worktree', ?, 'missing', 'cli', '2000-01-01 00:00:00')`,
-      [ghostId, project.id, missingPath]
-    );
-    db.run("UPDATE remote_agent_codebases SET default_cwd = 'projects/some-repo'");
     gitCalls = [];
     const start = ['workflow', 'run', '--workflow', 'probe', '--project', project.name];
     for (const args of [
@@ -208,19 +232,21 @@ test('legacy relative registration fails with recovery guidance', async () => {
     ).toEqual([]);
     expect(existsSync(env.working_path)).toBe(true);
     expect(git(repo, ['branch', '--list', env.branch_name])).toContain(env.branch_name);
-    expect(
-      db
-        .query<{ status: string }, []>('SELECT status FROM remote_agent_isolation_environments')
-        .all()
-        .every(row => row.status === 'active')
-    ).toBe(true);
-    expect(
-      db.query<{ default_cwd: string }, []>('SELECT default_cwd FROM remote_agent_codebases').get()
-        ?.default_cwd
-    ).toBe('projects/some-repo');
+    readArchonDb(home, db => {
+      expect(
+        db
+          .query<{ status: string }, []>('SELECT status FROM remote_agent_isolation_environments')
+          .all()
+          .every(row => row.status === 'active')
+      ).toBe(true);
+      expect(
+        db
+          .query<{ default_cwd: string }, []>('SELECT default_cwd FROM remote_agent_codebases')
+          .get()?.default_cwd
+      ).toBe('projects/some-repo');
+    });
   } finally {
     recording.mockRestore();
-    db.close();
   }
 });
 

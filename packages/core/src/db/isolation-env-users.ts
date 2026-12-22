@@ -21,6 +21,7 @@ import { checkoutHolderIds } from '@archon/workflows/checkout-rule';
 import { readableLaunch } from './unreadable-queue';
 import { readReusableCheckouts } from './reusable-checkouts';
 import {
+  OWED_START_BINDING_STATUSES,
   resourceStartRequestStatusSchema,
   startBindingPreparationStatusSchema,
 } from '@archon/workflows/schemas/resource-start';
@@ -116,6 +117,21 @@ function checkoutRunsCtes(): string {
        SELECT id FROM attached
        UNION ALL SELECT n.id FROM remote_agent_workflow_runs n
         WHERE ${indexedJson('n.metadata', 'checkout_handoff.runId')} ${inRunIds(attachedIdTexts())})`;
+}
+
+/**
+ * Whether a live conversation works in environment `envId`: the drain gave it the checkout of
+ * a start that named it (`prepareAdmittedResourceSubmission`). Such a checkout is the
+ * conversation's, not its run's, so neither a run's completion nor the on-remote sweep
+ * removes it; conversation cleanup and the merged and stale sweeps still do.
+ */
+export async function isConversationCheckout(envId: string): Promise<boolean> {
+  const result = await pool.query<{ one: number }>(
+    `SELECT 1 AS one FROM remote_agent_conversations
+      WHERE isolation_env_id = ${envIdParam()} AND deleted_at IS NULL LIMIT 1`,
+    [envId]
+  );
+  return result.rows.length > 0;
 }
 
 /**
@@ -257,21 +273,15 @@ export async function listCheckoutPaths(): Promise<StoredCheckoutPath[]> {
   return [...paths].map(([path, worktree]) => ({ path, worktree }));
 }
 
-const PREPARING_BINDING_STATUSES = startBindingPreparationStatusSchema.extract([
-  'pending',
-  'preparing',
-  'failed',
-]).options;
 const PREPARED_BINDING_STATUS = startBindingPreparationStatusSchema.enum.complete;
 const QUEUED_REQUEST_STATUS: z.infer<typeof resourceStartRequestStatusSchema> = 'queued';
 
 /**
  * SELECT of the oldest start handed the checkout of a run that owns environment `$1`,
- * while that start still waits: its binding is pending, preparing, or failed and
- * retried, or it is prepared and its start request is queued. The protection follows
- * that recorded state, never its age. A rejected or unmatched binding, and a skipped or
- * withdrawn request, stop counting; an admitted request's run counts through
- * liveRunOwnerSql instead.
+ * while that start still waits: its binding's start is still owed, or it is prepared and its
+ * start request is queued. The protection follows that recorded state, never its age. A
+ * rejected or unmatched binding, and a skipped or withdrawn request, stop counting; an
+ * admitted request's run counts through liveRunOwnerSql instead.
  */
 function waitingHandoffSql(params: unknown[]): string {
   const postgres = getDatabaseType() === 'postgresql';
@@ -281,14 +291,14 @@ function waitingHandoffSql(params: unknown[]): string {
     sqlInList(params, [PREPARED_BINDING_STATUS]),
     sqlInList(params, [QUEUED_REQUEST_STATUS]),
   ];
-  const preparing = sqlInList(params, PREPARING_BINDING_STATUSES);
+  const owed = sqlInList(params, OWED_START_BINDING_STATUSES);
   return `SELECT b.receipt_id, b.binding_id, ${fromRunId} AS from_run_id, q.id AS request_id
      FROM remote_agent_start_receipt_bindings b
      LEFT JOIN remote_agent_resource_start_requests q
        ON b.preparation_status = ${prepared} AND q.receipt_id = b.receipt_id
          AND q.binding_id = b.binding_id AND q.status = ${queued}
      WHERE ${fromRunId} ${inRunIds(attachedIdTexts())}
-       AND (b.preparation_status IN (${preparing}) OR q.id IS NOT NULL)
+       AND (b.preparation_status IN (${owed}) OR q.id IS NOT NULL)
      ORDER BY b.created_at, b.receipt_id, b.binding_id
      LIMIT 1`;
 }

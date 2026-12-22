@@ -63,6 +63,20 @@ test('a pending run says only what the item read knows', () => {
   expect(runStartWait(read({ runs: [pending()], holds }), 'r1')?.text).toBe(
     'Waits for the install hold (set by ops) and the hold on project acme/web (set by lead) to be withdrawn'
   );
+  const itemHold = {
+    id: 'h3',
+    target: {
+      scope: 'item' as const,
+      item: { id: 'item-1', projectKey: 'acme/web', key: 'WO-1', title: null },
+    },
+    setBy: 'owner',
+    setAt: '2026-12-07T00:00:00.000Z',
+    reason: null,
+    setId: null,
+  };
+  expect(runStartWait(read({ runs: [pending()], holds: [itemHold] }), 'r1')?.text).toBe(
+    'Waits for the hold on item WO-1 in project acme/web (set by owner) to be withdrawn'
+  );
   // A slot or a held checkout leaves nothing to read: the label alone says it waits.
   expect(runStartWait(read({ runs: [pending()] }), 'r1')).toBeNull();
   expect(runStartWait(read({ runs: [pending({ status: 'running' })] }), 'r1')).toBeNull();

@@ -20,18 +20,20 @@
  * ends meanwhile may see an old file beside a new one, never a moment with neither, and a
  * timer's job is gone before its file.
  */
+import { shellWord } from '@archon/workflows/shell-word';
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import { readSourceConfig } from '@archon/core/workflows/source-config-file';
 import { isTriggerFileName, readListedFile } from '@archon/core/workflows/trigger-files';
+import { rememberTriggerFileHosts } from '@archon/core/workflows/trigger-host';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   triggerProvenanceSchema,
   type TriggerProvenance,
 } from '@archon/workflows/schemas/trigger-provenance';
 import { addTriggerFile, writeTriggerFile } from '../triggers/add-trigger-file';
-import { type CliReaders, createCliCommandHost } from '../utils/command-host';
+import { type CliReaders, createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 import { checkReplacedFiles } from './pack-replaced-files';
 import {
   type InstalledJob,
@@ -40,7 +42,6 @@ import {
   listNativeSchedules,
   type NativeScheduleOptions,
   scheduleId,
-  shellQuote,
 } from '../triggers/native-schedule';
 import { timerConfigPath } from '../triggers/timer-job';
 import {
@@ -259,6 +260,13 @@ export function planApply(
 async function executeApply(plan: ApplyPlan, directory: string): Promise<void> {
   for (const item of [...plan.add, ...plan.replace, ...plan.takeOver, ...plan.rewrite])
     await addTriggerFile(item.path, directory);
+  // Between the writes and the removals, every host a file names now or named until this
+  // apply is remembered, so a start a run causes on it is refused once its file is gone. The
+  // store is opened only to create a missing trigger-host.json.
+  await rememberTriggerFileHosts({
+    listQueuedStartsOffHosts: async hosts =>
+      (await createCliStoreReader()).listQueuedStartsOffHosts(hosts),
+  });
   // Gone already means nothing is left to remove.
   for (const file of plan.remove) await rm(file.file, { force: true });
 }
@@ -295,6 +303,21 @@ export interface DroppedEvent {
   location: string;
 }
 
+/**
+ * A check a dry run leaves out, so its plan may show what the apply refuses: the run-as user
+ * of a timer it installs, which needs the user store, and the run-ended and asks-settled
+ * checks, which read the install database.
+ */
+export type PackApplyUnchecked = 'runAsUser' | 'runChecks';
+
+/** How the text plan says each check was left out. */
+const UNCHECKED_LINES: Record<PackApplyUnchecked, string> = {
+  runAsUser:
+    'run-as user not checked: a dry run opens no user store. The apply checks it before it changes any timer.',
+  runChecks:
+    'run-ended and asks-settled checks skipped: they read the install database, which a dry run does not open. The apply runs them before it writes anything.',
+};
+
 /** Everything one `pack bindings --apply` changes, planned before anything is written. */
 export interface PackApplyPlan {
   triggers: { directory: string; plan: ApplyPlan };
@@ -304,6 +327,8 @@ export interface PackApplyPlan {
   events: DroppedEvent[];
   /** `--schedule`: install the new timers, not only report them. */
   scheduleNew: boolean;
+  /** What this plan did not check; the apply checks each before it writes. */
+  unchecked: readonly PackApplyUnchecked[];
 }
 
 /** The flags `--apply` and `--dry-run` refuse together with others. */
@@ -473,12 +498,13 @@ async function droppedEvents(
  * before anything is written.
  * Every timer the apply installs is checked as its install would check it, so a timer is
  * never removed for a replacement that would be refused. Without `assertKnownRunAsUser`, as
- * in a dry run, which opens no user store, the run-as user is left unchecked.
+ * in a dry run, which opens no user store, the run-as user is left unchecked, and `unchecked`
+ * says so, beside the `runChecksSkipped` the caller reports.
  */
 async function planPackApply(
   generated: readonly Generated[],
   scope: ApplyScope,
-  options: { force: boolean; scheduleNew: boolean },
+  options: { force: boolean; scheduleNew: boolean; runChecksSkipped: boolean },
   directories: { triggers: string; out: string },
   schedules: NativeScheduleOptions,
   assertKnownRunAsUser: ((config: TriggerConfig) => Promise<void>) | undefined
@@ -525,6 +551,10 @@ async function planPackApply(
     timers,
     events: await droppedEvents(outBefore, generated, scope),
     scheduleNew: options.scheduleNew,
+    unchecked: [
+      ...(assertKnownRunAsUser === undefined && installs.length > 0 ? ['runAsUser' as const] : []),
+      ...(options.runChecksSkipped ? ['runChecks' as const] : []),
+    ],
   };
 }
 
@@ -561,12 +591,13 @@ export function fileText(document: unknown): string {
  * adds, replaces, takes over or rewrites, each renamed into place, since a timer may read
  * its file at any tick, then the triggers directory, the timers and the removals. The user store, which
  * checks a timer's run-as user, is opened only when a timer is installed, and never in a
- * dry run: opening it can create the install's database.
+ * dry run: opening it can create the install's database. `runChecksSkipped` says the caller
+ * left the run-ended and asks-settled checks out, which the plan reports.
  */
 export async function applyPack(
   generated: readonly Generated[],
   scope: ApplyScope,
-  options: { force: boolean; scheduleNew: boolean; dryRun: boolean },
+  options: { force: boolean; scheduleNew: boolean; dryRun: boolean; runChecksSkipped: boolean },
   directories: { triggers: string; out: string },
   schedules: NativeScheduleOptions
 ): Promise<PackApplyPlan> {
@@ -619,10 +650,10 @@ function fileLines(plan: ApplyPlan, where: string): string[] {
 }
 
 /**
- * The plan as lines: the triggers directory, `--out`, the timers and the event bindings. A
- * dry run says it left the run-as user of the timers it would install unchecked.
+ * The plan as lines: the triggers directory, `--out`, the timers, the event bindings and what
+ * the plan left unchecked.
  */
-export function planLines(plan: PackApplyPlan, dryRun: boolean): string[] {
+export function planLines(plan: PackApplyPlan): string[] {
   const { timers } = plan;
   const interval = (seconds: number | undefined) =>
     seconds === undefined ? 'unknown' : `${String(seconds)}s`;
@@ -639,34 +670,14 @@ export function planLines(plan: PackApplyPlan, dryRun: boolean): string[] {
     ...timers.schedule.map(({ configPath }) =>
       plan.scheduleNew
         ? `  schedule ${configPath}`
-        : `  new timer, not scheduled: archon trigger schedule install --config ${shellQuote(configPath)}`
+        : `  new timer, not scheduled: archon trigger schedule install --config ${shellWord(configPath)}`
     ),
     ...plan.events.map(
       event => `  event binding dropped: ${event.bindingId} (${event.file}) at ${event.location}`
     ),
-    ...(dryRun && timers.reschedule.length + (plan.scheduleNew ? timers.schedule.length : 0) > 0
-      ? [
-          '  run-as user not checked: a dry run opens no user store. The apply checks it before it changes any timer.',
-        ]
-      : []),
-    ...(dryRun && fileChangeCount(plan.triggers.plan) > 0
-      ? [
-          '  run-ended and asks-settled checks skipped: they read the install database, which a dry run does not open. The apply runs them before it writes anything.',
-        ]
-      : []),
+    ...plan.unchecked.map(item => `  ${UNCHECKED_LINES[item]}`),
     `${String(timers.unschedule.length)} to unschedule, ${String(timers.reschedule.length)} to reschedule, ${String(plan.scheduleNew ? timers.schedule.length : 0)} to schedule, ${String(plan.events.length)} event binding${plan.events.length === 1 ? '' : 's'} to delete from the plugin config.`,
   ];
-}
-
-/** How many files the pack writes to a directory, changed or not. */
-function fileChangeCount(plan: ApplyPlan): number {
-  return (
-    plan.add.length +
-    plan.replace.length +
-    plan.takeOver.length +
-    plan.rewrite.length +
-    plan.unchanged.length
-  );
 }
 
 /** One directory's changes in `--json`: the file names of each kind. */
@@ -697,5 +708,6 @@ export function appliedJson(plan: PackApplyPlan, dryRun: boolean) {
       notScheduled: plan.scheduleNew ? [] : configPaths(plan.timers.schedule),
     },
     events: { removed: plan.events },
+    unchecked: plan.unchecked,
   };
 }

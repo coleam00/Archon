@@ -7,6 +7,7 @@ export const triggerDeclarations = declareOperations({
     action: 'retry',
     // A refused start has no starter.
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         receipt: {
@@ -18,6 +19,11 @@ export const triggerDeclarations = declareOperations({
           kind: 'string',
           value: '<binding-id>',
           description: 'The refused binding to start again; required when several were refused',
+        },
+        grant: {
+          kind: 'boolean',
+          description:
+            'Allow the start one more time past the start limit that refused it; records you as the granter',
         },
         ref: {
           kind: 'string',
@@ -39,6 +45,7 @@ export const triggerDeclarations = declareOperations({
     resource: 'trigger',
     action: 'withdraw',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         request: {
@@ -60,6 +67,7 @@ export const triggerDeclarations = declareOperations({
     resource: 'trigger',
     action: 'recoverPreparation',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         receipt: {

@@ -31,6 +31,7 @@ import { runResumeOwner } from '../routes/workflow-run';
 import { commandHostOf } from '../utils/command-host';
 import { captureWorkflowCommand } from './command';
 import { queuedStarts } from './in-process-executor';
+import { OPERATOR_CALLER } from '../utils/cli-caller';
 
 const roots: string[] = [];
 /**
@@ -158,7 +159,7 @@ export const routes = {
     runOperation(
       route,
       operatorCliOperations,
-      operationOf(operatorCliOperations.declarations, 'workflow', 'cleanup', route.values) ??
+      operationOf(operatorCliOperations.declarations, ['workflow', 'cleanup'], route.values) ??
         'runDeleteOld'
     ),
   // `workflow answer` is the operator operation's, by ref.
@@ -185,6 +186,7 @@ function routeWorkflow(
     json: values.json as boolean | undefined,
     inheritedEnv: process.env,
     forgeTrustedEnv: process.env,
+    caller: OPERATOR_CALLER,
     commands: workflowCommands,
     host,
   };

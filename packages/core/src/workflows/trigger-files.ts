@@ -18,7 +18,8 @@ import {
   type RunFailedTrigger,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
-import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import type { BindingSource, TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import { shellWord } from '@archon/workflows/shell-word';
 
 /** `ARCHON_HOME/triggers`: where run-ended trigger files are read from. */
 export function getTriggersPath(): string {
@@ -239,12 +240,6 @@ export function bindingReport(file: OnBindingFile, reason: string): TriggerFileR
   return { ...bindingSource(file), reason };
 }
 
-/**
- * The file that made a start and the command that fixes it, which the writer that made the
- * start hands on, so a refusal of that start reports this file and never another.
- */
-export type BindingSource = Omit<TriggerFileReport, 'reason'>;
-
 /** A registered trigger file as the source of the starts it makes (`bindingFix`). */
 export function bindingSource(file: OnBindingFile): BindingSource {
   return { file: file.file, fix: bindingFix(file) };
@@ -262,7 +257,7 @@ export function firedSource(file: OnBindingFile): BindingSource {
     return bindingSource({ ...file, file: path });
   return {
     file: path,
-    fix: `fix ${path}, then fire it again: archon trigger fire --binding ${path}`,
+    fix: `fix ${path}, then fire it again: archon trigger fire --binding ${shellWord(path)}`,
   };
 }
 
@@ -389,10 +384,11 @@ export async function readAsksSettledBindings(
 }
 
 /**
- * The hosts this install serves: every distinct `binding.hostId` named by a trigger file
- * in `directory`, whatever its form (`on`, `schedule` or fire-only), in file-name order. A
- * host known only from queued work in a shared store is another machine's, so it is never
- * read from the store. A file that does not read is returned as a failure naming it, and
+ * The hosts the trigger files name now: every distinct `binding.hostId` named by a trigger
+ * file in `directory`, whatever its form (`on`, `schedule` or fire-only), in file-name order.
+ * Which hosts this install drains, these and the ones a removed file named, is
+ * `installHosts`'s decision. A host known only from queued work in a shared store is another
+ * machine's, so it is never read from the store. A file that does not read is returned as a failure naming it, and
  * the other files are still read: one broken file must not keep every other host waiting.
  */
 export async function readTriggerFileHosts(
@@ -409,13 +405,18 @@ export type StartFileEntry = { binding: OnBinding | undefined } | { unreadable: 
 export interface StartFiles {
   /**
    * The files by the `sourceInstanceId` and `binding.hostId` they name. A file whose JSON
-   * does not parse names nothing, so it is in no entry.
+   * does not parse names nothing, so it is in no entry (see `unnamed`).
    */
   byStart: Map<string, StartFileEntry[]>;
   /** The hosts the files whose schema reads name. */
   hosts: Set<string>;
   /** The files that did not read, each naming its file. */
   unread: TriggerFileError[];
+  /**
+   * The files that did not read and name no `sourceInstanceId` or no `binding.hostId`: they
+   * are in no `byStart` entry, so any start with no entry may be theirs.
+   */
+  unnamed: TriggerFileError[];
 }
 
 /** The `byStart` key of a start of `sourceInstanceId` on `hostId`. */
@@ -429,13 +430,17 @@ export function startFileKey(sourceInstanceId: string, hostId: string): string {
  * it registers waits on it.
  */
 export async function readStartFiles(directory: string): Promise<StartFiles> {
-  const read: StartFiles = { byStart: new Map(), hosts: new Set(), unread: [] };
+  const read: StartFiles = { byStart: new Map(), hosts: new Set(), unread: [], unnamed: [] };
   const add = (
     sourceInstanceId: string | undefined,
     hostId: string | undefined,
     entry: StartFileEntry
   ) => {
-    if (sourceInstanceId === undefined || hostId === undefined) return;
+    // Only a file that does not read can lack either id.
+    if (sourceInstanceId === undefined || hostId === undefined) {
+      if ('unreadable' in entry) read.unnamed.push(entry.unreadable);
+      return;
+    }
     const key = startFileKey(sourceInstanceId, hostId);
     read.byStart.set(key, [...(read.byStart.get(key) ?? []), entry]);
   };

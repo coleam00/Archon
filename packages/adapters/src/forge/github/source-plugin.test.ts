@@ -262,6 +262,7 @@ describe('GitHub source plugin', () => {
         bindingRevision: expect.any(String),
         status: 'rejected',
         reason: "Item: field 'check.result' is missing",
+        intent: expect.objectContaining({ bindingId: 'needs-result' }),
       },
     ]);
     // Redelivering the delivery maps the event for the binding again.
@@ -361,7 +362,11 @@ describe('GitHub source plugin', () => {
       }),
       binding({
         bindingId: 'requires-result',
-        inputMapping: { result: { source: 'field', field: 'check.result' } },
+        inputMapping: {
+          repository: { source: 'field', field: 'repository.path' },
+          lane: { source: 'literal', value: 'ci' },
+          result: { source: 'field', field: 'check.result' },
+        },
       }),
     ]);
     const github = await adapter(triggerConfig, recorded.intake);
@@ -385,6 +390,23 @@ describe('GitHub source plugin', () => {
           reason: "Input 'result': Required event field check.result is unavailable",
         },
       ],
+    });
+    const [unmatched, rejected] = recorded.calls[0]?.evaluatedBindings ?? [];
+    expect(unmatched?.intent).toBeUndefined();
+    // The binding as configured names the workflow and its checkout; no input it mapped is kept.
+    expect(rejected?.intent).toEqual({
+      bindingId: 'requires-result',
+      bindingRevision: rejected?.bindingRevision,
+      hostId: 'workstation-1',
+      runAsUserId: 'archon-operator',
+      resource: 'repo:owner/repo',
+      overlap: 'queue',
+      launch: {
+        cwd: '/srv/owner/repo',
+        workflowName: 'react-to-check',
+        inputs: { configured: true },
+        isolation: { kind: 'default' },
+      },
     });
   });
 
@@ -499,6 +521,31 @@ describe('GitHub source plugin', () => {
           reason: "Wake: field 'review.commit' is missing",
         },
       ],
+    });
+  });
+
+  test("a wake names its subject's repository, also when the selector names none", async () => {
+    const recorded = recorder();
+    const github = await adapter(
+      config([
+        binding({
+          bindingId: 'reviewed',
+          selector: { kind: 'review.changed', actions: ['submitted'] },
+          inputMapping: {},
+          wake: { workflow: 'host', wait: 'review', about: { field: 'review.commit' } },
+        }),
+      ]),
+      recorded.intake
+    );
+    const forked = reviewPayload(34, 'c0ffee').replace('"owner/repo"', '"fork/repo"');
+    await github.receiveWebhook(forked, sign(forked), 'delivery-fork', 'pull_request_review');
+    // Whether it meets a wait in the binding's project is the engine's to decide.
+    expect(recorded.calls[0]?.bindings[0]?.wake).toEqual({
+      workflowName: 'host',
+      wait: 'review',
+      about: 'c0ffee',
+      subject: { kind: 'pr', number: 34 },
+      repo: { host: 'github.com', path: 'fork/repo' },
     });
   });
 
@@ -1964,6 +2011,7 @@ describe('GitHub source plugin label bindings, observed through the engine', () 
                 ...found.receipt,
                 itemKey: null,
                 retries: null,
+                firedSource: null,
                 outcome: found.outcome,
                 reason: null,
                 bindings: [],

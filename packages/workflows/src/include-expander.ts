@@ -298,14 +298,13 @@ function missingTargetError(
         error.cause !== undefined
     );
   const missing = `include target '${name}' not found`;
-  return new IncludeExpansionError(
-    named?.error ??
-      (unreadable === undefined
+  const message =
+    named !== undefined
+      ? `include target '${name}' failed to load from ${named.filename}: ${named.error}`
+      : unreadable === undefined
         ? missing
-        : `${missing}; it may be declared in an unreadable source (${unreadable.filename}: ${unreadable.error})`),
-    unreadable?.errorType,
-    { cause: unreadable?.cause }
-  );
+        : `${missing}; it may be declared in an unreadable source (${unreadable.filename}: ${unreadable.error})`;
+  return new IncludeExpansionError(message, unreadable?.errorType, { cause: unreadable?.cause });
 }
 
 /**

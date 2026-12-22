@@ -11,6 +11,7 @@
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   describeHoldTarget,
+  holdScopeFlags,
   INSTALL_HOLD_ID,
   keepingHolds,
   type AllowTarget,
@@ -25,6 +26,7 @@ import {
 import type { HoldWithdrawal } from '@archon/workflows/resource-start-store';
 import { HoldRefusedError } from '@archon/workflows/store';
 import { getDatabase } from './connection';
+import { nameTransaction } from './adapters/transaction-notes';
 import { ensureItemInProject } from './items';
 import { partOfClosureCte } from './item-priorities';
 import { lockAdmission, type TransactionQuery } from './resource-slots';
@@ -260,6 +262,7 @@ export async function setHold(input: {
   reason: string | null;
 }): Promise<{ hold: Hold; alreadySet: boolean }> {
   return getDatabase().withTransaction(async query => {
+    nameTransaction(query, 'hold.set');
     await lockAdmission(query);
     const { target } = input;
     if (target.scope === 'install') {
@@ -279,7 +282,7 @@ export async function setHold(input: {
     if (before.allows.some(allow => sameScope(allow.target, scope)))
       throw new HoldRefusedError(
         'allowed',
-        `${describeHoldTarget(target)} is allowed through a broader hold; withdraw the allow first with holdWithdraw (on the CLI: \`archon hold withdraw ${holdFlag(target)}\`)`
+        `${describeHoldTarget(target)} is allowed through a broader hold; withdraw the allow first with holdWithdraw (on the CLI: \`archon hold withdraw ${holdScopeFlags(target)}\`)`
       );
     const id = crypto.randomUUID();
     await query(
@@ -293,14 +296,6 @@ export async function setHold(input: {
   });
 }
 
-/** The CLI flags that name `target`, for a message that says what to run. */
-function holdFlag(target: HoldTarget): string {
-  if (target.scope === 'install') return '';
-  return target.scope === 'project'
-    ? `--project ${target.projectKey}`
-    : `--project ${target.projectKey} --item ${target.key}`;
-}
-
 /** See `IResourceStartStore.allowHold`. */
 export async function allowHold(input: {
   target: AllowTarget;
@@ -308,6 +303,7 @@ export async function allowHold(input: {
   reason: string | null;
 }): Promise<{ allows: HoldAllow[]; alreadySet: boolean }> {
   return getDatabase().withTransaction(async query => {
+    nameTransaction(query, 'hold.allow');
     await lockAdmission(query);
     const { target } = input;
     const scope = await resolveTarget(query, target, true);
@@ -317,7 +313,7 @@ export async function allowHold(input: {
     if (holds.some(hold => sameScope(hold.target, scope)))
       throw new HoldRefusedError(
         'held',
-        `${describeHoldTarget(target)} is held itself; withdraw its hold instead with holdWithdraw (on the CLI: \`archon hold withdraw ${holdFlag(target)}\`)`
+        `${describeHoldTarget(target)} is held itself; withdraw its hold instead with holdWithdraw (on the CLI: \`archon hold withdraw ${holdScopeFlags(target)}\`)`
       );
     // What keeps the scope from above: its chain without itself, and without its own allows.
     const own = allows.filter(allow => sameScope(allow.target, scope));
@@ -371,6 +367,7 @@ export async function withdrawHold(
   expected?: { setId: string }
 ): Promise<HoldWithdrawal> {
   return getDatabase().withTransaction(async (query): Promise<HoldWithdrawal> => {
+    nameTransaction(query, 'hold.withdraw');
     await lockAdmission(query);
     const { holds, allows } = await readHolds(query);
     if (target.scope === 'install') {
@@ -412,10 +409,9 @@ export async function withdrawHold(
   });
 }
 
-/** A read of the holds outside admission: on SQLite it takes no writer lock. */
+/** A read of the holds outside admission, from one read-only snapshot that waits on no writer. */
 export function readHoldsNow<T>(read: (query: TransactionQuery) => Promise<T>): Promise<T> {
-  const db = getDatabase();
-  return db.withTransaction(read, db.dialect === 'sqlite' ? { readOnly: true } : undefined);
+  return getDatabase().withTransaction(read, { readOnly: true });
 }
 
 export function listHolds(): Promise<Holds> {

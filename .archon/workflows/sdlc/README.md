@@ -403,7 +403,7 @@ archon pack bindings sdlc \
 
 `--repo` is `<host>/<owner>/<name>` from `git remote get-url origin`. The command
 defaults the rest on this machine and prints each value it chose: `--host` is the
-server's `ARCHON_TRIGGER_HOST`, else the machine's host name; `--run-as` is the user
+install's trigger host (`archon trigger whoami` prints it as `triggerHost`); `--run-as` is the user
 `archon trigger whoami` reports; `--cwd` is the checkout you run it in, when one of its
 remotes is `--repo`; `--out` is `~/.archon/bindings/<owner>/<name>`, outside the
 checkout. Pass a flag to choose otherwise: `--host` to keep the host an earlier binding

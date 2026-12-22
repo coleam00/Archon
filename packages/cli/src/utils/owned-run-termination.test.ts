@@ -2,7 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 import { runSubprocess } from '@archon/workflows/subprocess';
 import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -51,15 +51,6 @@ afterEach(() => {
   }
 });
 
-function processExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
-  }
-}
-
 async function waitUntil(label: string, check: () => boolean): Promise<void> {
   const deadline = Date.now() + 3000;
   while (!check()) {
@@ -101,7 +92,7 @@ async function interruptWithNodeInFlight(
       failWorkflowRun: async (_runId, _error, reason) => {
         // Long enough for a tree ended before this write to have exited.
         await new Promise<void>(resolve => setTimeout(resolve, 300));
-        descendantAliveAtFail = processExists(descendant);
+        descendantAliveAtFail = !processHasExited(descendant);
         failedWith = reason;
         return { failed: ownsExecution };
       },
@@ -160,7 +151,7 @@ posixOnly('an interrupt fails the run first, then ends the in-flight node tree',
     expectedExecutionClaim: null,
   });
   expect(result.descendantAliveAtFail).toBe(true);
-  await waitUntil('the descendant to exit', () => !processExists(result.descendant));
+  await waitUntil('the descendant to exit', () => processHasExited(result.descendant));
 });
 
 posixOnly('a genuine interrupt also ends detached command groups', async () => {
@@ -173,7 +164,7 @@ posixOnly('a genuine interrupt also ends detached command groups', async () => {
   });
   // A group kill returns once SIGKILL is sent; give it time to land before asserting.
   await new Promise<void>(resolve => setTimeout(resolve, 300));
-  await waitUntil('the detached descendant to exit', () => !processExists(result.descendant));
+  await waitUntil('the detached descendant to exit', () => processHasExited(result.descendant));
 });
 
 for (const detached of [false, true]) {
@@ -182,7 +173,7 @@ for (const detached of [false, true]) {
     async () => {
       const result = await interruptWithNodeInFlight(detached, false);
       expect(result.descendantAliveAtFail).toBe(true);
-      expect(processExists(result.descendant)).toBe(true);
+      expect(processHasExited(result.descendant)).toBe(false);
     }
   );
 }
@@ -283,7 +274,7 @@ posixOnly(
         expect((await lease.commit())?.groups).toEqual([{ pgid: root, leaderReaped: false }]);
         await waitUntil(
           'the node group to exit',
-          () => !processExists(root) && !processExists(job)
+          () => processHasExited(root) && processHasExited(job)
         );
         await new Promise<void>(resolve => setTimeout(resolve, 100));
         expect(settled).toBe(false);

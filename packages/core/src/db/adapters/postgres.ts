@@ -5,8 +5,16 @@ import { createHash } from 'node:crypto';
 import { DatabaseSchemaNotCurrentError } from './read-only';
 import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
-import type { DbNotificationListener, IDatabase, QueryResult, SqlDialect } from './types';
+import type {
+  DbNotificationListener,
+  IDatabase,
+  QueryResult,
+  SqlDialect,
+  TransactionOptions,
+} from './types';
+import { transactionNotes } from './transaction-notes';
 import { WORKFLOW_EVENT_NOTIFY_CHANNEL } from './types';
+import { POSTGRES_ATTENTION_SEQUENCE_SQL } from './attention-sequence-sql';
 import { createLogger } from '@archon/paths';
 import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
 import { getSchemaSQL } from '../bundled-schema';
@@ -16,14 +24,14 @@ import { PENDING_ADOPTION_SQL } from '../credential-adoption';
 
 const SCHEMA_LOCK_SQL = 'SELECT pg_advisory_xact_lock(1796)';
 const SCHEMA_CURRENT_SAVEPOINT = 'schema_current';
-const NOTIFY_TRIGGER_SAVEPOINT = 'notify_trigger';
+const PUSH_TRIGGERS_SAVEPOINT = 'push_triggers';
 
 /**
  * Postgres-only: NOTIFY `archon_dashboard_event` on every workflow_events insert, so
  * the server's PgNotifyListener can wake the dashboard poller to stream events from
  * out-of-process (CLI) runs in real time. Idempotent (CREATE OR REPLACE + DROP IF
- * EXISTS) — applied on every convergence. Deliberately NOT in the shared bundled schema:
- * SQLite has no triggers/NOTIFY, and this syntax would break its schema init.
+ * EXISTS) — applied on every convergence. Not in the bundled schema, which SQLite does
+ * not run: SQLite has no NOTIFY, and its schema init runs no PL/pgSQL.
  */
 const WORKFLOW_EVENT_NOTIFY_SQL = `
 CREATE OR REPLACE FUNCTION archon_notify_workflow_event() RETURNS trigger AS $$
@@ -39,7 +47,7 @@ CREATE TRIGGER archon_workflow_event_notify
 `;
 
 /**
- * Fingerprint of everything a boot converges: the bundled schema, the notify trigger
+ * Fingerprint of everything a boot converges: the bundled schema, the push triggers
  * and the app version the vintage row records. A boot that finds this fingerprint
  * already recorded skips convergence entirely. Running the DDL on every boot is not
  * free: DROP/CREATE TRIGGER takes an exclusive lock on remote_agent_workflow_events,
@@ -51,6 +59,8 @@ function schemaFingerprint(schemaSql: string): string {
     .update(schemaSql)
     .update('\0')
     .update(WORKFLOW_EVENT_NOTIFY_SQL)
+    .update('\0')
+    .update(POSTGRES_ATTENTION_SEQUENCE_SQL)
     .update('\0')
     .update(APP_VERSION)
     .digest('hex');
@@ -82,6 +92,83 @@ SELECT
 /** SQLSTATEs Postgres asks the client to retry: deadlock victim, serialization failure. */
 const RETRYABLE_SQLSTATES = new Set(['40P01', '40001']);
 const RETRY_ATTEMPTS = 4;
+
+/**
+ * A transaction open this long, or held up this long by its own process, is logged
+ * (`transactionClock`).
+ */
+const SLOW_TRANSACTION_MS = 1000;
+
+/** How often an open transaction's clock checks that this process's event loop is running. */
+const LOOP_PROBE_MS = 100;
+
+/**
+ * Where an open transaction's time goes, measured two ways that the process holds it up:
+ * - `longestGapMs`: the longest time between one statement's result and the next statement
+ *   being sent, while the process did other work between them.
+ * - `eventLoopDelayMs`: the longest time the event loop ran late while the transaction was open,
+ *   from a timer the clock keeps until `times`. A blocked loop also delays reading a result that
+ *   is already waiting on the socket, which the server shows as `idle in transaction` and the
+ *   gap alone would book as server time.
+ * Server time, lock waits and the network are in neither. No SQL text or parameters are kept.
+ */
+function transactionClock() {
+  const began = performance.now();
+  let statements = 0;
+  let idleSince = began;
+  let longestGapMs = 0;
+  let lastTick = began;
+  let eventLoopDelayMs = 0;
+  const lateness = (): number => performance.now() - lastTick - LOOP_PROBE_MS;
+  const probe = setInterval(() => {
+    eventLoopDelayMs = Math.max(eventLoopDelayMs, lateness());
+    lastTick = performance.now();
+  }, LOOP_PROBE_MS);
+  probe.unref();
+  return {
+    sending(): void {
+      longestGapMs = Math.max(longestGapMs, performance.now() - idleSince);
+    },
+    received(): void {
+      statements += 1;
+      idleSince = performance.now();
+    },
+    /** Stops the clock; called once, when the transaction has ended. */
+    times(): {
+      statements: number;
+      totalMs: number;
+      longestGapMs: number;
+      eventLoopDelayMs: number;
+    } {
+      clearInterval(probe);
+      // A delay still running when the transaction ended has not reached the timer yet.
+      eventLoopDelayMs = Math.max(eventLoopDelayMs, lateness());
+      return {
+        statements,
+        totalMs: Math.round(performance.now() - began),
+        longestGapMs: Math.round(longestGapMs),
+        eventLoopDelayMs: Math.round(eventLoopDelayMs),
+      };
+    },
+  };
+}
+
+/**
+ * A transaction its own process held up for `SLOW_TRANSACTION_MS` or more, between two
+ * statements or by a late event loop, is a warning, with its name and the advisory locks it held
+ * (`transactionNotes`): those locks waited on this process. One that was only open that long,
+ * with its time in the server, lock waits or the network, is logged at debug.
+ */
+function logSlowTransaction(
+  times: ReturnType<ReturnType<typeof transactionClock>['times']>,
+  notes: ReturnType<typeof transactionNotes> | undefined
+): void {
+  if (times.totalMs < SLOW_TRANSACTION_MS) return;
+  const fields = { ...(notes ?? { advisoryLocks: [] }), ...times };
+  if (Math.max(times.longestGapMs, times.eventLoopDelayMs) >= SLOW_TRANSACTION_MS)
+    getLog().warn(fields, 'db.postgres_transaction_stalled');
+  else getLog().debug(fields, 'db.postgres_transaction_slow');
+}
 
 function isRetryable(error: unknown): error is { code: string } {
   const code = (error as { code?: unknown } | null)?.code;
@@ -243,7 +330,7 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
 
   private async recoverSavepoint(
     client: PoolClient,
-    savepoint: typeof SCHEMA_CURRENT_SAVEPOINT | typeof NOTIFY_TRIGGER_SAVEPOINT,
+    savepoint: typeof SCHEMA_CURRENT_SAVEPOINT | typeof PUSH_TRIGGERS_SAVEPOINT,
     originalError: unknown
   ): Promise<void> {
     try {
@@ -297,7 +384,7 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
          WHERE remote_agent_schema_version.app_version IS DISTINCT FROM EXCLUDED.app_version`,
       [preExisting ? null : APP_VERSION, APP_VERSION]
     );
-    if (await this.installNotifyTrigger(client)) {
+    if (await this.installPushTriggers(client)) {
       const completion = await client.query(
         'UPDATE remote_agent_schema_version SET schema_fingerprint = $1 WHERE id = 1',
         [fingerprint]
@@ -308,19 +395,24 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
     }
   }
 
-  /** Trigger permissions are optional: retain polling without publishing completion. */
-  private async installNotifyTrigger(client: PoolClient): Promise<boolean> {
-    await client.query(`SAVEPOINT ${NOTIFY_TRIGGER_SAVEPOINT}`);
+  /**
+   * The workflow-event NOTIFY and the attention sequence's triggers. Trigger permissions are
+   * optional: without them, the event tail and attention waiters fall back to their reads,
+   * and completion is not published.
+   */
+  private async installPushTriggers(client: PoolClient): Promise<boolean> {
+    await client.query(`SAVEPOINT ${PUSH_TRIGGERS_SAVEPOINT}`);
     try {
       await client.query(WORKFLOW_EVENT_NOTIFY_SQL);
-      await client.query(`RELEASE SAVEPOINT ${NOTIFY_TRIGGER_SAVEPOINT}`);
+      await client.query(POSTGRES_ATTENTION_SEQUENCE_SQL);
+      await client.query(`RELEASE SAVEPOINT ${PUSH_TRIGGERS_SAVEPOINT}`);
       return true;
     } catch (e) {
       if ((e as { code?: unknown } | null)?.code !== '42501') throw e;
-      await this.recoverSavepoint(client, NOTIFY_TRIGGER_SAVEPOINT, e);
+      await this.recoverSavepoint(client, PUSH_TRIGGERS_SAVEPOINT, e);
       getLog().warn(
         { err: e instanceof Error ? e : new Error(String(e)) },
-        'db.postgres_notify_trigger_install_failed'
+        'db.postgres_push_triggers_install_failed'
       );
       return false;
     }
@@ -340,24 +432,38 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
   }
 
   async withTransaction<T>(
-    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>
+    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>,
+    options: TransactionOptions = {}
   ): Promise<T> {
     await this.schemaInitPromise;
-    return retryConflicts(() => this.transactionOnce(fn), 'db.postgres_transaction_retry');
+    return retryConflicts(() => this.transactionOnce(fn, options), 'db.postgres_transaction_retry');
   }
 
   private async transactionOnce<T>(
-    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>
+    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>,
+    { readOnly = false }: TransactionOptions
   ): Promise<T> {
     const client = await this.pool.connect();
     // Remembered even when the callback catches or wraps it: the transaction is
     // aborted either way, and only the conflict itself tells the caller to rerun it.
     let conflict: unknown;
+    const clock = transactionClock();
+    // Every statement of the transaction, BEGIN to COMMIT or ROLLBACK, goes through here.
+    const send = async (sql: string, params?: unknown[]) => {
+      clock.sending();
+      const result = await client.query(sql, params);
+      clock.received();
+      return result;
+    };
+    let txQuery: (<U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) | undefined;
     try {
-      await client.query('BEGIN');
-      const txQuery = async <U>(sql: string, params?: unknown[]): Promise<QueryResult<U>> => {
+      // REPEATABLE READ pins one snapshot for the whole block, where READ COMMITTED takes one
+      // per statement; READ ONLY makes the server refuse a write. Reads take no lock a writer
+      // or an advisory-lock holder makes them wait on.
+      await send(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
+      txQuery = async <U>(sql: string, params?: unknown[]): Promise<QueryResult<U>> => {
         try {
-          const result = await client.query(sql, params);
+          const result = await send(sql, params);
           return {
             rows: result.rows as U[],
             rowCount: result.rowCount ?? 0,
@@ -369,11 +475,11 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
       };
       const result = await fn(txQuery);
       if (conflict) throw conflict;
-      await client.query('COMMIT');
+      await send('COMMIT');
       return result;
     } catch (e) {
       try {
-        await client.query('ROLLBACK');
+        await send('ROLLBACK');
       } catch (rollbackError) {
         const connectionReset =
           rollbackError instanceof Error &&
@@ -387,6 +493,7 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
       throw conflict ?? e;
     } finally {
       client.release();
+      logSlowTransaction(clock.times(), txQuery && transactionNotes(txQuery));
     }
   }
 
@@ -456,6 +563,10 @@ export const postgresDialect: SqlDialect = {
 
   now(): string {
     return 'NOW()';
+  },
+
+  timestamp(at: Date): string {
+    return at.toISOString();
   },
 
   jsonMerge(column: string, paramIndex: number): string {

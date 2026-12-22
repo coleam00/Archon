@@ -1,4 +1,3 @@
-import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { InvalidCodebaseDefaultCwdError } from '@archon/core/utils/codebase-path';
@@ -15,7 +14,6 @@ import type { OverlayMode } from '@archon/workflows/container-context';
 import { isContainerRun, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
-  destroyRunContainer as destroyContainer,
   folderCodebase,
   resolveContainerBackendConfig,
 } from '@archon/core/workflows/run-container';
@@ -72,7 +70,7 @@ export async function assertInheritedWorkflowExecutionCwd(
 export interface FolderExecution {
   workingCwd: string;
   execContext: ExecutionContext;
-  /** Held so the CLI tears the container down after a TERMINAL run. */
+  /** Handed to the engine, which tears the container down when the run ends. */
   container?: {
     backend: ContainerBackend;
     envId: string | undefined;
@@ -163,45 +161,4 @@ async function resumeFolderContainer(
     getLog().error({ err, envId: resumeEnvId }, 'workflow.container_resume_failed');
     throw new Error(classifyIsolationError(err));
   }
-}
-
-type RunStore = WorkflowHost['deps']['store'];
-
-export function warnPreservedContainer(envId: string, runId: string | undefined): void {
-  console.error(
-    '\nWARNING: the write-back did not complete — the container + overlay volume are ' +
-      'PRESERVED so your changes are not lost. ' +
-      `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId ?? '<run-id>')}\` retries the apply unless an ` +
-      "earlier apply's outcome was never recorded; then resume refuses and the run failure " +
-      'explains how to reconcile. Reclaim manually via ' +
-      '`docker ps -a --filter label=diy.archon.managed=true`.'
-  );
-  getLog().warn({ envId, runId }, 'workflow.container_preserved_unresolved_writeback');
-}
-
-/**
- * Destroy a settled run's container and record it (`destroyRunContainer` in core), telling
- * the operator. Returns the error of a GENUINE docker failure, already surfaced loudly, so
- * the caller can fail an otherwise-successful run instead of reporting success with a
- * leaked privileged container.
- */
-export async function destroyRunContainer(
-  store: RunStore,
-  backend: ContainerBackend,
-  envId: string,
-  runId: string | undefined
-): Promise<Error | undefined> {
-  const error = await destroyContainer(store, backend, envId, runId);
-  if (!error) {
-    console.log('Container and overlay volume removed.');
-    return undefined;
-  }
-  // Surface it LOUD (console.error, not a --quiet log) so the operator cleans up the
-  // privileged container manually.
-  console.error(
-    `\nWARNING: failed to remove the isolation container/volume: ${error.message}\n` +
-      'Remove it manually: docker ps -a --filter label=diy.archon.managed=true ' +
-      '(then `docker rm -f <name>` and `docker volume rm <name>-upper`).'
-  );
-  return error;
 }

@@ -1,4 +1,4 @@
-import { noDefaultProviderMessage } from '@archon/provider-contract';
+import { NoDefaultProviderError } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
 import type { ConversationCheckout, UpdateConversationInput } from '../schemas/conversation';
 /**
@@ -131,7 +131,7 @@ export async function getOrCreateConversation(
     assistantType = (await loadConfig()).assistant;
   }
 
-  if (assistantType === undefined) throw new Error(noDefaultProviderMessage(providerRegistry));
+  if (assistantType === undefined) throw new NoDefaultProviderError(providerRegistry);
 
   const created = await pool.query<Conversation>(
     'INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id, ai_assistant_type, codebase_id, cwd, user_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
@@ -211,21 +211,6 @@ export async function bindConversationCheckout(
   if (result.rowCount > 0) return true;
   getLog().info({ conversationId: id, project }, 'db.conversation_update_skipped');
   return false;
-}
-
-/**
- * The conversation as it is now, with the checkout it holds for `project`: none when it names
- * another project, so a start never takes a checkout bound for a project it was not made for.
- */
-export async function getConversationCheckoutFor(
-  id: string,
-  project: string
-): Promise<Conversation> {
-  const conversation = await getConversationById(id);
-  if (!conversation) throw new ConversationNotFoundError(id);
-  return conversation.codebase_id === project
-    ? conversation
-    : { ...conversation, cwd: null, isolation_env_id: null };
 }
 
 /** The SET clause for `updates` with `updated_at`, its values numbered from $1. */

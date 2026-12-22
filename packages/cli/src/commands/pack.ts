@@ -41,8 +41,8 @@ import {
   type OnBinding,
 } from '@archon/core/workflows/run-ended';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import { providerRegistry } from '@archon/providers';
 import {
+  asksSettledOptions,
   type KindedPackBinding,
   kindedPackBinding,
   type PackBinding,
@@ -72,7 +72,7 @@ import { loadWorkflows } from './workflow-list';
 import { loadedLine, otherCopyLine, refuseInstalledKeyForSourceFolder } from './pack-copies';
 import { assertWakeInputs } from './pack-binding-inputs';
 import { checkReplacedFiles } from './pack-replaced-files';
-import { assertRunChecks, readConfig } from './pack-run-checks';
+import { assertRunChecks, assertRunChecksSupported, readConfig } from './pack-run-checks';
 import { type Generated, nextSteps } from './pack-next-steps';
 import {
   appliedJson,
@@ -155,11 +155,9 @@ function onFiles(
     pack: provenance(pack, target, id),
   });
   if (kinded.kind === 'asks_settled') {
-    const { workflow, settled, option, checkout } = kinded.binding.asks_settled;
+    const { workflow, settled, checkout } = kinded.binding.asks_settled;
     const workflowName = workflowNameFor(pack, id, workflow);
-    const options =
-      option === undefined ? [undefined] : typeof option === 'string' ? [option] : option;
-    return options.map(value => {
+    return asksSettledOptions(kinded.binding.asks_settled).map(value => {
       const asksSettled = {
         workflowName,
         settled,
@@ -512,16 +510,17 @@ async function assertSiblingFiles(
 }
 
 /**
- * Every selected binding, generated and checked before the first file is written. Without
- * `checkRuns`, as in a dry run, the run-ended and asks-settled checks are left out: they read
- * the install's projects from its database, and opening it can create or migrate it.
+ * Every selected binding, generated and checked before the first file is written. A file
+ * store refuses run-ended and asks-settled files always. Without `checkRuns`, as in a dry
+ * run, their other checks are left out, and `runChecksSkipped` says so: they read the
+ * install's projects from its database, and opening it can create or migrate it.
  */
 async function generateChecked(
   pack: DeclaredPack,
   ids: readonly string[],
   target: Target,
   checkRuns: boolean
-): Promise<Generated[]> {
+): Promise<{ generated: Generated[]; runChecksSkipped: boolean }> {
   const generated: Generated[] = [];
   const checks: { id: string; check: OnBinding }[] = [];
   for (const id of ids) {
@@ -537,8 +536,9 @@ async function generateChecked(
       generated.push(item);
     }
   }
+  await assertRunChecksSupported(checks);
   if (checkRuns) await assertRunChecks(checks);
-  return generated;
+  return { generated, runChecksSkipped: !checkRuns && checks.length > 0 };
 }
 
 /** Write every file to `--out`, refusing any that exists unless `replace`. */
@@ -601,7 +601,12 @@ async function packBindings(
       ].join('\n')
     );
   const dryRun = options.dryRun === true;
-  const generated = await generateChecked(pack, selectIds(pack, options.only), target, !dryRun);
+  const { generated, runChecksSkipped } = await generateChecked(
+    pack,
+    selectIds(pack, options.only),
+    target,
+    !dryRun
+  );
   const limited = generated.filter(item => item.labellers !== undefined);
   if (target.labellers !== undefined && limited.length === 0)
     throw new Error(
@@ -612,7 +617,12 @@ async function packBindings(
     ? await applyPack(
         generated,
         { key: pack.key, repository: `${repo.host}/${repo.path}` },
-        { force: options.force === true, scheduleNew: options.schedule === true, dryRun },
+        {
+          force: options.force === true,
+          scheduleNew: options.schedule === true,
+          dryRun,
+          runChecksSkipped,
+        },
         { triggers: getTriggersPath(), out: target.outDir },
         schedules
       )
@@ -646,7 +656,7 @@ async function packBindings(
       ),
       ...defaultedLines(defaulted),
       writtenLine(generated.length, target, plan, dryRun),
-      ...(plan === undefined ? [] : planLines(plan, dryRun)),
+      ...(plan === undefined ? [] : planLines(plan)),
       ...labellerLines(target, limited),
       ...nextSteps(generated, target, plan !== undefined),
     ].join('\n')
@@ -702,7 +712,6 @@ async function packGraph(packKey: string, options: PackBindingsOptions): Promise
     packKey,
     {
       loadConfig,
-      providers: providerRegistry,
       triggersDirectory: getTriggersPath,
       projectKeyOf: launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb)),
       projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),

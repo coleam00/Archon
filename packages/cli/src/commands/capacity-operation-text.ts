@@ -36,8 +36,6 @@ export const CAPACITY_OPERATION_TEXT: {
       ];
       // A failed host is in `failures`, not `drainedHosts`: its retry advice below covers it.
       if (drainedHosts.length > 0) lines.push(`Drained host(s) ${drainedHosts.join(', ')}.`);
-      else if (failures.length === 0)
-        lines.push('No trigger file on this install names a host to drain.');
       if (slot !== null) {
         lines.push(slotLine(slot));
         if (undrainedHosts.length > 0)

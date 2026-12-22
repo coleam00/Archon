@@ -131,6 +131,9 @@ export {
   noDefaultProviderMessage,
   NO_DEFAULT_PROVIDER_MESSAGE,
   NoDefaultProviderError,
+  NO_DEFAULT_PROVIDER_REFUSALS,
+  type NoDefaultProviderRefusal,
+  PROVIDER_INSTALL_COMMAND,
   providerVersionMismatchMessage,
   CREDENTIAL_KINDS,
   STORED_CREDENTIAL_KINDS,
@@ -173,6 +176,8 @@ export {
 } from './mcp-config';
 
 export {
+  findListedModel,
+  offeredEffortLevels,
   listModelsRequestSchema,
   modelCatalogScopeSchema,
   providerDiagnosticsSchema,

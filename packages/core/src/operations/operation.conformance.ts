@@ -43,6 +43,7 @@ import {
 } from './operation';
 import { projectConformance } from './project-operations.conformance';
 import { operatorTokenConformance } from './operator-token-operations.conformance';
+import { oauthGrantConformance } from './oauth-grant-operations.conformance';
 import { permissionConformance } from './operator-permissions.conformance';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
 import { runOperationsConformance } from './run-operations.conformance';
@@ -52,6 +53,7 @@ import { runStartConformance } from './run-start.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
+import { whoamiConformance } from './whoami-operation.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -139,6 +141,8 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   holdConformance,
   credentialConformance,
   operatorTokenConformance,
+  oauthGrantConformance,
+  whoamiConformance,
   permissionConformance,
 ];
 
@@ -212,7 +216,13 @@ export function runOperatorConformance(
       call: (name, input) => live().call(name, input),
     };
 
+    let priorUserId: string | undefined;
     beforeAll(async () => {
+      // The unnamed operator is the install operator (`installOperatorName`); fixing it to the
+      // user `runAs` starts as keeps who starts and who answers the same on every machine. Set
+      // before any surface connects: a surface may name its operator once, on first call.
+      priorUserId = process.env.ARCHON_USER_ID;
+      process.env.ARCHON_USER_ID = CONFORMANCE_OPERATOR;
       // Resolved, as a start resolves its checkout, so a start in it is in the conformance project.
       const home = await realpath(await mkdtemp(join(tmpdir(), 'archon-operator-conformance-')));
       process.env.ARCHON_HOME = home;
@@ -265,16 +275,19 @@ export function runOperatorConformance(
       const { runRestartDeps } = await import('./run-restart-operation');
       const { runStartDeps } = await import('./run-start-operation');
       const operatorTokens = await import('../db/operator-tokens');
+      const oauthGrants = await import('../db/oauth-grants');
       const store = createWorkflowStore();
       const records = createWorkflowHostStore();
       const workflowHost = createSqlWorkflowHost();
       const codebaseId = (await createCodebase({ name: 'conformance', default_cwd: home })).id;
       // One second apart, so two backups into one directory never share a name.
       let tick = 0;
+      // A wake pass of this host continues an answered pause; the queue names wakers as it does.
+      const hostWaking = 'wakes';
       const deps: OperatorDeps = {
-        queue: operatorAttentionQueue(store, records.isolation),
+        queue: operatorAttentionQueue(store, records.isolation, hostWaking),
         operations: createSqlWorkflowOperations(store, records),
-        roleOf: async userId => (await records.users.getUserById(userId))?.role,
+        userOf: records.users.getUserById,
         projects: {
           codebases: records.codebases,
           renameProject: renameCodebase,
@@ -298,7 +311,7 @@ export function runOperatorConformance(
         ...runRestartDeps(
           { deps: { ...createWorkflowDeps(), store }, records },
           {
-            hostId: CONFORMANCE_HOST_ID,
+            hostId: async () => CONFORMANCE_HOST_ID,
             started: async written =>
               startReceiptBindings(
                 { ...workflowHost, hostId: CONFORMANCE_HOST_ID, startAdmitted: async () => null },
@@ -312,7 +325,7 @@ export function runOperatorConformance(
         ...runStartDeps(
           { deps: { ...createWorkflowDeps(), store }, records },
           {
-            hostId: CONFORMANCE_HOST_ID,
+            hostId: async () => CONFORMANCE_HOST_ID,
             started: async written =>
               startReceiptBindings(
                 { ...workflowHost, hostId: CONFORMANCE_HOST_ID, startAdmitted: async () => null },
@@ -338,6 +351,7 @@ export function runOperatorConformance(
         },
         // Nothing continues the signalled run here; the result says a wake pass will.
         continueSignaledWait: async (_ref, runId) => ({ runId, kind: 'scheduled' }),
+        hostWaking,
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
           await drainResourceStartHost({
@@ -363,8 +377,10 @@ export function runOperatorConformance(
           engineVersion: 'conformance',
           storeKind: async () => 'sqlite',
           now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
+          freeBytes: async () => Number.MAX_SAFE_INTEGER,
         },
         operatorTokens,
+        oauthGrants,
       };
       const connected = await connect({ home, deps, store, users: records.users });
       // Through JSON, so every surface is compared as it would be read on the wire.
@@ -403,6 +419,8 @@ export function runOperatorConformance(
       const { closeDatabase } = await import('../db/connection');
       await closeDatabase();
       if (open !== undefined) await removeTempTree(open.home);
+      if (priorUserId === undefined) delete process.env.ARCHON_USER_ID;
+      else process.env.ARCHON_USER_ID = priorUserId;
     });
 
     for (const fixtures of [...FIXTURES, ...ownFixtures]) fixtures(host);

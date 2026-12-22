@@ -198,23 +198,31 @@ test.each([
   }
 );
 
-test('a run that failed at launch offers Re-run and no Resume', () => {
-  const run = toRun({
-    id: 'never-launched',
-    workflow_name: 'implement',
-    codebase_id: 'project-1',
-    status: 'failed',
-    started_at: '2026-10-12T00:00:00.000Z',
-    metadata: { stop_reason: { reason: 'launch_failed' } },
-  });
-  const html = renderToStaticMarkup(
-    <MemoryRouter>
-      <RunActionBar run={run} />
-    </MemoryRouter>
-  );
-  expect(html).not.toContain('Resume');
-  expect(html).toContain('Re-run');
-});
+// The server derives `resume_refusal` from the run's record by the rule the resume route reads.
+test.each([
+  ['refuses a resume', 'source_unavailable', false],
+  ['refuses a resume', 'no_checkout', false],
+  ['allows a resume', null, true],
+] as const)(
+  'a failed run whose record %s (%s) offers Re-run, and Resume only when allowed',
+  (_, refusal, resume) => {
+    const run = toRun({
+      id: 'failed-run',
+      workflow_name: 'implement',
+      codebase_id: 'project-1',
+      status: 'failed',
+      started_at: '2026-10-12T00:00:00.000Z',
+      resume_refusal: refusal,
+    });
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <RunActionBar run={run} />
+      </MemoryRouter>
+    );
+    expect(html.includes('>Resume<')).toBe(resume);
+    expect(html).toContain('Re-run');
+  }
+);
 
 test('a run ended by its own cancel node, with no project to re-run in, says the workflow ended it', () => {
   const run = toRun({

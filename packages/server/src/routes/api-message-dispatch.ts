@@ -175,7 +175,7 @@ export async function persistUploadedFiles(
 }
 
 /** What a route hands the dispatch: the message context, less what the dispatch supplies itself. */
-export type DispatchContext = Omit<HandleMessageContext, 'isolationHints' | 'operatorDeps'>;
+export type DispatchContext = Omit<HandleMessageContext, 'operatorDeps'>;
 
 export function createOrchestratorDispatch(
   webAdapter: WebAdapter,
@@ -194,7 +194,6 @@ export function createOrchestratorDispatch(
       webAdapter.emitLockEvent(conversationId, true, turnId);
       try {
         await handleMessage(webAdapter, conversationId, message, {
-          isolationHints: { workflowType: 'thread', workflowId: conversationId },
           ...extraContext,
           operatorDeps,
           abortSignal: signal,

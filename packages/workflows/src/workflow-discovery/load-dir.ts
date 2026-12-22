@@ -1,4 +1,3 @@
-import { type ProviderRegistry } from '@archon/provider-contract';
 import { join, resolve } from 'path';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import type { WorkflowDefinition, WorkflowLoadError, WorkflowSource } from '../schemas';
@@ -26,7 +25,6 @@ import {
 
 /** What parsing a workflow file needs beyond its content. */
 export interface WorkflowParseContext {
-  providers: ProviderRegistry;
   /** Env names the exec env-read checker treats as supplied. */
   configuredEnvNames: ReadonlySet<string>;
   /**
@@ -231,7 +229,7 @@ async function loadDirEntry(
   if (!isYamlFile(entry)) return;
 
   const content = await context.files.readFile(entryPath);
-  const result = parseWorkflow(content, entry, context.providers, context.configuredEnvNames);
+  const result = parseWorkflow(content, entry, context.configuredEnvNames);
   if (!result.workflow) {
     into.errors.push(result.error);
     return;
@@ -343,13 +341,7 @@ async function loadPackWorkflowFile(
   } catch (error) {
     return fileSystemError(`${folderLabel}/${filename}`, 'File read', error);
   }
-  const parsed = parseWorkflow(
-    content,
-    filename,
-    pack.providers,
-    pack.configuredEnvNames,
-    packContext
-  );
+  const parsed = parseWorkflow(content, filename, pack.configuredEnvNames, packContext);
   if (!parsed.workflow) return { ...parsed.error, filename: errorFilename };
   return {
     folder,

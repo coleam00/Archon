@@ -51,6 +51,8 @@ export const runActionResultSchema = z.discriminatedUnion('kind', [
     kind: z.literal('cooperative'),
     cancelled: z.boolean(),
     cleanupWarnings: z.array(z.string()).optional(),
+    /** Optional so a host from before cooperative cancel cascaded still conforms. */
+    cascadeFailures: z.number().int().nonnegative().optional(),
   }),
   z.object({
     kind: z.literal('stopped'),
@@ -61,6 +63,16 @@ export const runActionResultSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 export type RunActionResult = z.infer<typeof runActionResultSchema>;
+
+/**
+ * What every surface says of the sub-runs a cancel cascade could not cancel
+ * (`cascadeFailures`), without its own prefix. Undefined when there are none.
+ */
+export function cascadeFailureWarning(cascadeFailures: number): string | undefined {
+  return cascadeFailures > 0
+    ? `${String(cascadeFailures)} sub-run(s) could not be cancelled and may still be running; check \`archon workflow status\`.`
+    : undefined;
+}
 export const chatRejectedSchema = z.object({
   status: z.literal('rejected'),
   reason: z.literal('not_allowed'),

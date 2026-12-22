@@ -20,57 +20,24 @@ import {
 } from '../schemas';
 import type { ResolvedAiProfile } from '../model-validation';
 import {
+  type NodeModelResolution,
   type WorkflowModelScope,
+  assistantModelDefaults,
   loopGroupBodyModelScope,
   resolveNodeModel,
   resolveNodeModelScope,
 } from '../node-model-resolution';
+import { type ProviderInvocation, providerInvocation } from './provider-invocation';
 import { spendCeilingCapabilityProblem } from '../run-budget';
 import type { SequentialSessionCursor } from './run-context';
 import { dispatches, type ReplayPlan } from './replay-plan';
-import { readComposedFanOutBody } from '../compiled-command';
 import {
   type ScopedCapability,
   scopedCapabilityMismatchMessage,
   unsupportedScopedCapabilities,
 } from './provider-resolution';
 
-/**
- * How a node can reach a provider. Agent and loop nodes invoke one; a loop_group scopes
- * the provider its body inherits. Every other kind is execution or coordination and
- * never calls a provider.
- */
-export type ProviderInvocation =
-  | { kind: 'invokes'; node: AgentNode | LoopNode }
-  | { kind: 'group'; node: LoopGroupNode }
-  /** A composed fan-out: each instance runs `body` in the fan-out's own scope. */
-  | { kind: 'composed'; body: readonly DagNode[] }
-  | { kind: 'none' };
-
-/**
- * The one classification both preflight walkers select nodes by: the capability walker
- * below and the credential walker in run-preflight.ts. The switch is exhaustive, so a new
- * node kind does not compile until it is classified here.
- */
-export function providerInvocation(node: DagNode | IncludeDirective): ProviderInvocation {
-  switch (node.kind) {
-    case 'agent':
-    case 'loop':
-      return { kind: 'invokes', node };
-    case 'loop_group':
-      return { kind: 'group', node };
-    case 'compose_fan_out': {
-      const body = readComposedFanOutBody(node);
-      return body ? { kind: 'composed', body } : { kind: 'none' };
-    }
-    case 'exec':
-    case 'halt':
-    case 'wait':
-    case 'workflow':
-    case 'include':
-      return { kind: 'none' };
-  }
-}
+export { providerInvocation, type ProviderInvocation };
 
 /** One node that can reach a provider, and what resolving its provider gave. */
 export interface ProviderInvokingNode {
@@ -140,6 +107,40 @@ export function walkProviderInvokingNodes(
       visit
     );
   }
+}
+
+/** What a run resolves its nodes with: its config, AI profile and workflow-level scope. */
+export interface RunNodeScope {
+  config: { assistants: Record<string, Record<string, unknown> | undefined> };
+  aiProfile: ResolvedAiProfile;
+  scope: WorkflowModelScope;
+}
+
+/**
+ * Each node of a run that calls a provider, with the provider and model it resolved to;
+ * a node that does not resolve throws, as the run refuses it. Every AI node counts, also
+ * one a `when:` may skip: that is only known once the run spends.
+ */
+export function walkRunProviderNodes(
+  providers: ProviderRegistry,
+  nodes: readonly (DagNode | IncludeDirective)[],
+  run: RunNodeScope,
+  visit: (node: DagNode, resolution: NodeModelResolution) => void
+): void {
+  const start = {
+    scope: run.scope,
+    assistantModels: assistantModelDefaults(run.config),
+    aiProfile: run.aiProfile,
+    providers,
+    persistSessions: false,
+  };
+  walkProviderInvokingNodes(nodes, start, ({ node, resolved }) => {
+    if (!resolved.ok) throw resolved.error;
+    const { provider } = resolved.resolution;
+    // A group calls no provider itself, and only a group resolves without one.
+    if (node.kind === 'loop_group' || provider === undefined) return;
+    visit(node, { ...resolved.resolution, provider });
+  });
 }
 
 function resolveInvoked(

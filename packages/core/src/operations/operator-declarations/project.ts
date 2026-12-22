@@ -2,12 +2,26 @@
 import { declareOperations } from '../operation-names';
 
 export const projectDeclarations = declareOperations({
+  projectList: {
+    resource: 'project',
+    action: 'list',
+    permission: 'anyone',
+    readOnly: true,
+    cli: { input: {} },
+    http: {
+      method: 'get',
+      summary:
+        'Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch. A row whose stored path is not absolute, or whose checkout no longer exists, is still listed and carries a problem: its kind (relative_path or missing_checkout) and a message naming its repair',
+      failure: 'Failed to read the projects',
+    },
+  },
   projectAdd: {
     resource: 'project',
     action: 'add',
     // A project has no starter: registering, renaming, moving, changing or removing one reaches
     // every run in it.
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         url: {
@@ -29,7 +43,7 @@ export const projectDeclarations = declareOperations({
           kind: 'string',
           value: '<name>',
           description:
-            "The branch its worktrees start from; omit to follow the remote's default branch",
+            "The branch its worktrees start from; it must exist on the selected remote, or as a local branch when the repository has no remote. Omit to follow the remote's default branch, or with no remote the checked-out branch",
         },
         name: {
           kind: 'string',
@@ -48,6 +62,7 @@ export const projectDeclarations = declareOperations({
     resource: 'project',
     action: 'rename',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         project: {
@@ -74,6 +89,7 @@ export const projectDeclarations = declareOperations({
     resource: 'project',
     action: 'move',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         project: {
@@ -101,6 +117,7 @@ export const projectDeclarations = declareOperations({
     resource: 'project',
     action: 'set',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         project: {
@@ -113,7 +130,7 @@ export const projectDeclarations = declareOperations({
           kind: 'string',
           value: '<name>',
           description:
-            "The branch its worktrees start from; the project's reachable remote must advertise it",
+            'The branch its worktrees start from; it must exist on the selected remote, or as a local branch when the repository has no remote',
         },
         clearBaseBranch: {
           kind: 'boolean',
@@ -131,6 +148,7 @@ export const projectDeclarations = declareOperations({
     resource: 'project',
     action: 'remove',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         project: {

@@ -96,7 +96,6 @@ function startControls({ store }: Harness, receiptId: string) {
       await store.claimStartBindingPreparation(identity);
       await store.failStartBindingPreparation({
         ...identity,
-        retryable: false,
         error: 'the next stage no longer starts',
       });
     },
@@ -187,6 +186,7 @@ export function describeSqlItemStopHandOffConformance(makeHarness: () => Promise
           kind: 'depends_on',
           via: 'cli',
           by: { declared: 'maintainer' },
+          byProof: 'declared',
           fromRun: null,
         });
         expect(await stoppedRefs(harness)).not.toContain(`stopped:${stop}`);

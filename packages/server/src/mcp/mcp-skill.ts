@@ -1,56 +1,60 @@
 /**
- * The `archon-attention` skill, served over MCP through the skills extension
- * (`io.modelcontextprotocol/skills`). `SKILL.md` is prose, imported as text so a compiled
- * binary embeds it; `references/operations.md` is generated from the operator table, so every
- * operation `operate` accepts is listed with its permission and input schema, and none drifts.
+ * The `archon-attention` skill over MCP, through the skills extension
+ * (`io.modelcontextprotocol/skills`). Its files are core's `attentionSkillFiles()`, the one
+ * source the CLI export and the archive also read.
+ *
+ * The map is served through a `SkillSource` rather than `SkillCatalog`: the catalog lists only
+ * `SKILL.md` in `resources/list`, and a client that shows the skill only as resources (Claude
+ * Code does) would not find the references. `listResources` lists every file.
  */
-import { memorySkillFiles, SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
-import {
-  operationToolDescription,
-  toolInputSchema,
-} from '@archon/core/orchestrator/operation-tools';
-import { operatorOperations } from '@archon/core/operations/operator-operations';
-import { OPERATE_NAMES } from './mcp-tools';
-import skill from './skill/SKILL.md' with { type: 'text' };
+import type { Resource } from '@modelcontextprotocol/server';
+import { type Skill, skillEntry, SkillsExtension } from '@modelcontextprotocol/server/ext/skills';
+import { ATTENTION_SKILL_NAME, attentionSkillFiles } from '@archon/core/operations/attention-skill';
 
-export const MCP_SKILL_NAME = 'archon-attention';
-
-/** Every operation `operate` accepts, its description and its input schema. */
-function operationsReference(): string {
-  const sections = OPERATE_NAMES.map(name => {
-    const operation = operatorOperations[name];
-    return [
-      `## ${name}`,
-      '',
-      operationToolDescription(operation),
-      '',
-      '```json',
-      JSON.stringify(toolInputSchema(operation), null, 2),
-      '```',
-    ].join('\n');
-  });
-  return [
-    '# Archon operations',
-    '',
-    'Each operation `operate` runs, by name, with what it does, who may use it and its input schema.',
-    '',
-    ...sections,
-  ].join('\n\n');
+/** The URI of a file of the skill, by its path under the skill's folder. */
+function skillFileUri(path: string): string {
+  return `skill://${ATTENTION_SKILL_NAME}/${path}`;
 }
 
-let catalog: Promise<SkillCatalog> | undefined;
+async function buildSkill(): Promise<SkillsExtension> {
+  const files = attentionSkillFiles();
+  // Validates the frontmatter and computes each file's digest and size.
+  const entry: Skill = await skillEntry(
+    ATTENTION_SKILL_NAME,
+    Object.fromEntries([...files].map(([path, { text }]) => [path, text]))
+  );
+  if (entry.uri !== skillFileUri('SKILL.md'))
+    throw new Error(`The skill entry is at ${entry.uri}, not ${skillFileUri('SKILL.md')}.`);
+  const byUri = new Map([...files].map(([path, file]) => [skillFileUri(path), { path, ...file }]));
+  const mimeType = 'text/markdown';
+  return new SkillsExtension({
+    strict: true,
+    source: {
+      list: async () => ({ skills: [entry] }),
+      get: async uri => (uri === entry.uri ? entry : undefined),
+      read: async uri => {
+        const file = byUri.get(uri);
+        return file === undefined ? undefined : { text: file.text, mimeType };
+      },
+      listResources: async (): Promise<Resource[]> =>
+        [...byUri].map(([uri, { path, text, description }]) => ({
+          uri,
+          name: path,
+          description,
+          mimeType,
+          size: Buffer.byteLength(text),
+        })),
+    },
+  });
+}
+
+let built: Promise<SkillsExtension> | undefined;
 
 /**
- * The skill catalog, built once. `strict`: a skill the extension would only warn about is an
- * error, so a broken bundled skill fails every MCP request rather than serving half a skill.
+ * The skill, built once. `strict`: a skill the extension would only warn about is an error,
+ * so a broken bundled skill fails every MCP request rather than serving half a skill.
  */
-export function mcpSkillCatalog(): Promise<SkillCatalog> {
-  catalog ??= SkillCatalog.load(
-    memorySkillFiles({
-      [`${MCP_SKILL_NAME}/SKILL.md`]: skill,
-      [`${MCP_SKILL_NAME}/references/operations.md`]: operationsReference(),
-    }),
-    { strict: true }
-  );
-  return catalog;
+export function mcpSkill(): Promise<SkillsExtension> {
+  built ??= buildSkill();
+  return built;
 }

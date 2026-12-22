@@ -13,6 +13,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'start',
     permission: 'identified',
+    readOnly: false,
     cli: {
       command: ['workflow', 'run'],
       input: {
@@ -122,6 +123,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'cancel',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'cancel'],
       input: {
@@ -157,6 +159,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'abandon',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'abandon'],
       input: {
@@ -195,6 +198,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'pause',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       takesAs: true,
       command: ['workflow', 'pause'],
@@ -231,6 +235,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'resume',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'resume'],
       input: {
@@ -268,6 +273,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'endTurn',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'end-turn'],
       input: {
@@ -301,6 +307,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'restart',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'restart'],
       input: {
@@ -331,6 +338,31 @@ export const runDeclarations = declareOperations({
       failure: 'Failed to restart the run',
     },
   },
+  runReleaseContainer: {
+    resource: 'run',
+    action: 'releaseContainer',
+    permission: 'runStarter',
+    readOnly: false,
+    cli: {
+      command: ['workflow', 'release-container'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          required: true,
+          description:
+            'The ended run whose managed container to remove again, by its full id, as attention lists it',
+        },
+      },
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        "Retry the removal of an ended run's managed container that its own teardown left behind",
+      failure: "Failed to release the run's container",
+    },
+  },
   // Run cleanup removes run records and files across the install, and a run cleanup has no
   // starter, so each needs an admin. The three modes share one command, as the isolation
   // cleanups do; each lists what it would remove unless `yes` is given.
@@ -338,6 +370,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'deleteOld',
     permission: 'admin',
+    readOnly: false,
     cli: {
       command: ['workflow', 'cleanup'],
       input: {
@@ -345,7 +378,7 @@ export const runDeclarations = declareOperations({
           kind: 'integer',
           value: '<n>',
           description:
-            'Delete ended runs started more than <n> days ago, with their files, and state revisions older than that (default: 7)',
+            'Delete runs that ended more than <n> days ago, with their files, and state revisions older than that (default: 7)',
         },
         yes: YES,
       },
@@ -362,6 +395,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'removeOrphanFiles',
     permission: 'admin',
+    readOnly: false,
     cli: {
       command: ['workflow', 'cleanup'],
       modeFlag: {
@@ -383,6 +417,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'retireFiles',
     permission: 'admin',
+    readOnly: false,
     cli: {
       command: ['workflow', 'cleanup'],
       modeFlag: {

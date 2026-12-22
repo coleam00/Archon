@@ -690,6 +690,8 @@ describe('what a pull request leaves to the push', () => {
   test('a job comes back for the paths it exists to check, and only that job', () => {
     expect(shouldRunPushOnlyJob('docker-build', ['README.md', 'Dockerfile'])).toBe(true);
     expect(shouldRunPushOnlyJob('serve-binary', ['scripts/build-binaries.sh'])).toBe(true);
+    expect(shouldRunPushOnlyJob('serve-binary', ['scripts/compile-archon.ts'])).toBe(true);
+    expect(shouldRunPushOnlyJob('serve-binary', ['scripts/smoke-release-binaries.ts'])).toBe(true);
     expect(shouldRunPushOnlyJob('serve-binary', ['Dockerfile'])).toBe(false);
     expect(shouldRunPushOnlyJob('docker-build', ['packages/core/src/index.ts'])).toBe(false);
     // No path list names platform-dependent code, so only a run of every job has the Windows

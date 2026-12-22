@@ -9,7 +9,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 import {
   isSubprocessTimeout,
   recordNodeProcessTrees,
@@ -27,15 +27,6 @@ async function waitUntil(label: string, check: () => boolean): Promise<void> {
   }
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 // The grandchild records its PID and then idles well past any test deadline, so it is gone
 // only if the node ended it. An ended process may linger briefly before it is reaped.
 const GRANDCHILD =
@@ -45,9 +36,9 @@ const WRAPPER = `await Bun.spawn([process.execPath, '-e', ${JSON.stringify(GRAND
 async function expectGrandchildEnded(started: string): Promise<void> {
   const pid = Number(readFileSync(started, 'utf8'));
   try {
-    await waitUntil('the grandchild to end', () => !alive(pid));
+    await waitUntil('the grandchild to end', () => processHasExited(pid));
   } finally {
-    if (alive(pid)) process.kill(pid, 'SIGKILL');
+    if (!processHasExited(pid)) process.kill(pid, 'SIGKILL');
   }
 }
 

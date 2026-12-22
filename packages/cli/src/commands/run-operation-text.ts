@@ -3,6 +3,7 @@
  * `workflow pause`, `workflow resume`, `workflow restart`, `workflow end-turn`) read as CLI text: each run they acted on, and a refusal that lists the runs
  * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
+import { cascadeFailureWarning } from '@archon/chat-contract';
 import type {
   RunAbandoned,
   RunAbandonRefusal,
@@ -39,12 +40,9 @@ function runTreeCancellationWarnings(
   cascadeFailures: number,
   blockedParentRunId: string | null
 ): string[] {
+  const cascade = cascadeFailureWarning(cascadeFailures);
   return [
-    ...(cascadeFailures > 0
-      ? [
-          `Warning: ${String(cascadeFailures)} sub-run(s) could not be cancelled and may still be running — check \`archon workflow status\`.`,
-        ]
-      : []),
+    ...(cascade ? [`Warning: ${cascade}`] : []),
     ...(blockedParentRunId
       ? [
           `Warning: parent run ${blockedParentRunId} was blocked on this sub-run and stays paused.`,
@@ -69,8 +67,9 @@ function cancelledLines(run: RunCancelled): string[] {
       return [
         `Cancelled workflow run: ${run.runId}`,
         ...head,
-        'Its executor stops at its next status check.',
+        "It and its unfinished sub-runs stop at their executors' next status check.",
         ...warnings,
+        ...runTreeCancellationWarnings(run.cascadeFailures ?? 0, null),
       ];
     case 'stopped':
       return [
@@ -250,5 +249,10 @@ export const RUN_OPERATION_TEXT: {
     text: async result =>
       result.runs.map(run => endTurnRequestedLines(run).join('\n')).join('\n\n'),
     refusal: refusal => refusalText(refusal, []),
+  },
+  runReleaseContainer: {
+    text: async result =>
+      `Removed the container of workflow run ${result.runId} (environment ${result.envId}).`,
+    refusal: refusal => `Error: ${refusal.message}`,
   },
 };

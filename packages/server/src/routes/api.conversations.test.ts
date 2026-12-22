@@ -1,6 +1,13 @@
 import { describe, test, expect, mock } from 'bun:test';
+import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager } from '@archon/core';
+import {
+  NO_DEFAULT_PROVIDER_MESSAGE,
+  NoDefaultProviderError,
+  noDefaultProviderMessage,
+  type ProviderRegistry,
+} from '@archon/provider-contract';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
 import { mockAllWorkflowModules } from '../test/workflow-mock-factories';
@@ -50,7 +57,7 @@ mock.module('@archon/core', () => ({
   },
   generateTitle: mockGenerateAndSetTitle,
   resolveTitleRequest: mockResolveTitleRequest,
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   createLogger: () => ({
     fatal: mock(() => undefined),
     error: mock(() => undefined),
@@ -81,7 +88,6 @@ const mockGetOrCreateConversation = mock(async () => ({
 }));
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mockFindConversationByPlatformId,
   softDeleteConversation: mockSoftDeleteConversation,
@@ -93,12 +99,14 @@ mock.module('@archon/core/db/conversations', () => ({
 mock.module('@archon/core/db/isolation-environments', () => ({ withCheckoutRemoval: mock() }));
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
   getWorkflowRunForAttention: mock(async () => null),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -251,6 +259,40 @@ describe('POST /api/conversations', () => {
       expect((await create(body)).status).toBe(400);
     }
   );
+
+  test('answers 400 with the missing-provider guidance when no default provider is configured', async () => {
+    mockGetOrCreateConversation.mockRejectedValueOnce(new NoDefaultProviderError());
+
+    const response = await create(JSON.stringify({}));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: NO_DEFAULT_PROVIDER_MESSAGE,
+      refusal: { code: 'no_default_provider' },
+    });
+  });
+
+  test('answers 400 with the install guidance when no provider is installed at all', async () => {
+    const none: ProviderRegistry = { get: () => undefined, list: () => [] };
+    mockGetOrCreateConversation.mockRejectedValueOnce(new NoDefaultProviderError(none));
+
+    const response = await create(JSON.stringify({}));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: noDefaultProviderMessage(none),
+      refusal: { code: 'no_provider_installed' },
+    });
+  });
+
+  test('an unrelated creation failure still answers a generic 500', async () => {
+    mockGetOrCreateConversation.mockRejectedValueOnce(new Error('database unavailable'));
+
+    const response = await create(JSON.stringify({}));
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Failed to create conversation' });
+  });
 
   describe('with a message (atomic create+send)', () => {
     const lock = {

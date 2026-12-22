@@ -4,7 +4,7 @@ import { itemHoldKey } from './item-hold';
 import { heldCheckouts, type ResourceSlotOccupancy } from './resource-start-store';
 import { type PreparedWorkflowLaunch } from './schemas/resource-start';
 import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
-import { decideStart, storedBlocker, type StartFacts } from './start-admission';
+import { decideStart, storedBlocker, type StartFacts, type StartHeldBy } from './start-admission';
 
 const NO_USAGE_LIMITS: UsageLimits = { limits: [], choices: NO_STORED_CREDENTIALS };
 
@@ -131,4 +131,41 @@ test("a claim's or resume's facts follow the same order, the run limit last", ()
   expect(held()).toBe('run-limit');
   facts.runLimit = undefined;
   expect(held()).toBeNull();
+});
+
+test('the run limit holds a priority start only for an older priority start, not an ordinary one', () => {
+  const slot: ResourceSlotOccupancy = {
+    capacity: 1,
+    reusableCheckouts: [],
+    holders: [],
+    waiters: [],
+    queue: [],
+    heldCheckouts: new Map(),
+    foreignHeldCheckouts: new Map(),
+    heldItems: new Map(),
+    priorityItems: new Set(['urgent', 'urgent-older']),
+    usageLimits: NO_USAGE_LIMITS,
+  };
+  const ahead = [{ id: 'ordinary-older', itemId: 'plain' }];
+  const facts = (itemId: string | null): StartFacts => ({
+    resource: { slot, launch: launch('start', { kind: 'in-place' }), hostId: 'host', itemId },
+    runLimit: { limit: 2, live: 1, ahead },
+  });
+  const heldByOrdinary: StartHeldBy = {
+    holds: 'run-limit',
+    runLimit: { limit: 2, live: 1 },
+    blocker: { kind: 'request', id: 'ordinary-older' },
+  };
+
+  // A priority start passes the older ordinary start; an ordinary one waits behind it.
+  expect(decideStart(facts('urgent'))).toBeNull();
+  expect(decideStart(facts('plain'))).toEqual(heldByOrdinary);
+  expect(decideStart(facts(null))).toEqual(heldByOrdinary);
+  // Within one priority, queue order holds: an older priority start goes first.
+  ahead.push({ id: 'urgent-older', itemId: 'urgent-older' });
+  expect(decideStart(facts('urgent'))).toEqual({
+    holds: 'run-limit',
+    runLimit: { limit: 2, live: 1 },
+    blocker: { kind: 'request', id: 'urgent-older' },
+  });
 });

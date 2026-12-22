@@ -7,7 +7,9 @@ import { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './fixtures
 
 /**
  * A resource's limit as the install config changes it: a slot read reports what admission
- * applies, a raise lets the next drain admit the queue, and a lower ends nothing.
+ * applies, a raise lets the next drain admit the queue, and a lower ends nothing. A request
+ * queued for the slot is listed by the host whose drain admits it, and a host's failed drain is
+ * recorded until one succeeds.
  */
 export function describeCapacityConformance(getHarness: () => WorkflowStoreHarness): void {
   describe('resource capacity', () => {
@@ -98,6 +100,45 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
           queued: [queuedOf(late)],
         },
       ]);
+    });
+
+    test('a queued request on a host outside the given set is listed with the run it waits behind', async () => {
+      const [holder, here, elsewhere] = [start(), start(), start('queue', 'other-host')];
+      expect(await store.admitResourceStart(holder)).toMatchObject({ status: 'admitted' });
+      expect(await store.admitResourceStart(here)).toMatchObject({ status: 'queued' });
+      expect(await store.admitResourceStart(elsewhere)).toMatchObject({ status: 'queued' });
+      const listed = await store.listQueuedStartsOffHosts(['host']);
+      expect(listed).toEqual([
+        expect.objectContaining({
+          requestId: elsewhere.launch.run.id,
+          resource: 'resource',
+          hostId: 'other-host',
+          itemId: null,
+          blockerRunId: holder.launch.run.id,
+        }),
+      ]);
+      expect(await store.listQueuedStartsOffHosts(['host', 'other-host'])).toEqual([]);
+    });
+
+    test("a host's failed drain is listed from its first failure until a drain of it succeeds", async () => {
+      // A success on a host that never failed records nothing.
+      await store.recordHostDrain({ hostId: 'host', failure: null });
+      expect(await store.listFailedHostDrains()).toEqual([]);
+
+      await store.recordHostDrain({ hostId: 'host', failure: { cause: 'first' } });
+      const [first] = await store.listFailedHostDrains();
+      expect(first).toEqual({ hostId: 'host', cause: 'first', failedAt: expect.any(String) });
+      await store.recordHostDrain({ hostId: 'other-host', failure: { cause: 'elsewhere' } });
+      await store.recordHostDrain({ hostId: 'host', failure: { cause: 'again' } });
+      const byHost = async () =>
+        [...(await store.listFailedHostDrains())].sort((a, b) => a.hostId.localeCompare(b.hostId));
+      expect(await byHost()).toEqual([
+        { hostId: 'host', cause: 'again', failedAt: first?.failedAt },
+        { hostId: 'other-host', cause: 'elsewhere', failedAt: expect.any(String) },
+      ]);
+
+      await store.recordHostDrain({ hostId: 'host', failure: null });
+      expect(await byHost()).toEqual([expect.objectContaining({ hostId: 'other-host' })]);
     });
   });
 }

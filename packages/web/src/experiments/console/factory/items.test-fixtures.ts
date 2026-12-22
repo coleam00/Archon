@@ -82,7 +82,7 @@ export const MOVING_ITEMS: ItemRead[] = [
 /** One open attention ask on `read`, as the attention list returns it. */
 export function askOn(read: ItemRead, ref = `ask:${read.item.key}`): ItemAsk {
   return {
-    kind: 'attention',
+    kind: 'ask',
     ref,
     project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
     item: { id: read.item.id, projectKey: read.item.projectKey, key: read.item.key },

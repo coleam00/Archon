@@ -826,6 +826,7 @@ describe('credential preflight lifecycle', () => {
       deps: { ...makeDeps(store), getAgentProvider },
       cwd: '/tmp/run-checkout',
       options: {
+        preCreatedRun: makeRun({ status: 'pending' }),
         execContext,
         container: { envId: 'env-x', writeBack: 'approve', backend: containerBackend() },
       },
@@ -862,6 +863,27 @@ describe('credential preflight lifecycle', () => {
           source: 'native',
           evidence: 'workspace routing discovery failed',
         },
+      },
+    ]);
+  });
+
+  it('a model listing that could not be read starts the run and records a warning event', async () => {
+    const store = makeStore();
+    const listRunModels = mock(async () => ({
+      state: 'failed' as const,
+      reason: 'discovery is down',
+    }));
+    const result = await startWorkflow({
+      deps: { ...makeDeps(store), listRunModels },
+      workflow: makeWorkflow({ model: 'sonnet', effort: 'high' }),
+    });
+    expect(result.success).toBe(true);
+    expect(listRunModels).toHaveBeenCalledWith('claude', []);
+    expect(recordedEvents(store, 'model_effort_check_inconclusive')).toEqual([
+      {
+        workflow_run_id: 'run-123',
+        event_type: 'model_effort_check_inconclusive',
+        data: { provider: 'claude', reason: 'discovery is down' },
       },
     ]);
   });
@@ -969,6 +991,7 @@ describe("the run's repository for its exec nodes", () => {
     const value = await delivered({
       store,
       options: {
+        preCreatedRun: makeRun({ status: 'pending' }),
         execContext: { kind: 'container', containerId: 'cid' },
         container: { envId: 'env-x', writeBack: 'approve', backend: containerBackend() },
       },

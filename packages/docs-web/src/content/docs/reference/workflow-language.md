@@ -144,7 +144,7 @@ A node without `depends_on` starts in the first layer. A node starts when every 
 | `systemPrompt` | string | unset | Set system instructions for this node (Claude/Codex/Pi). Replaces the default `claude_code` prompt on Claude. Per-node only |
 | `fallbackModel` | string | unset | Model to use if primary model fails. Claude only. Also settable at workflow level |
 | `betas` | string[] | unset | SDK beta feature flags (e.g., `'context-1m-2025-08-07'`). Claude only. Also settable at workflow level |
-| `sandbox` | object | unset | OS-level filesystem/network restrictions for the Claude subprocess. Claude only. Also settable at workflow level |
+| `sandbox` | object | unset | Claude's sandbox settings, forwarded to Claude Code; Claude's [sandbox documentation](https://code.claude.com/docs/en/sandboxing) says what it confines. Claude only. Also settable at workflow level |
 | `settingSources` | (`'project'`\|`'user'`)[] | inherited | Which filesystem setting sources a capable provider discovers (for Claude: CLAUDE.md, skills, commands, agents). Workflow `skills:` remains the exact active skill set. Overrides the assistant-level default; unset everywhere = `['project', 'user']`. `[]` loads none. Requires the provider's `settingSources` capability. Per-node only |
 
 ### Bash and script node timeouts
@@ -163,7 +163,9 @@ settles. While it lives, the group id cannot pass to another process, so Archon 
 the node's tree even after the node's own process exited, and it never signals a group id
 it no longer holds. For a detached POSIX node, a node's process still running one second
 after `SIGTERM` is killed with its whole tree, and the node fails with a cleanup error
-instead of taking `on_timeout: skip`.
+instead of taking `on_timeout: skip`. Once the node's own process has exited, any other
+process left in its group is killed with `SIGKILL` before the timeout is reported, and the
+node still times out.
 
 Foreground and serve timeouts do not confirm group disappearance or send a later group
 `SIGKILL`. A process that handles or ignores `SIGTERM` can outlive their reported timeout;
@@ -330,7 +332,7 @@ The ladder is the union of every provider's vocabulary. Codex accepts all eight 
 
 **systemPrompt** replaces Claude's `claude_code` preset. Codex includes the instructions in the user prompt.
 
-**sandbox** adds OS-level filesystem and network restrictions to the Claude subprocess, on top of worktree isolation:
+**sandbox** passes Claude's sandbox settings through to Claude Code; Archon only forwards them. Claude's [sandbox documentation](https://code.claude.com/docs/en/sandboxing) says which commands it confines and what runs outside it:
 
 ```yaml
 - id: untrusted-code-analysis
@@ -714,7 +716,7 @@ nodes:
 
 - The output is captured as a JSON string and available via `$classify.output` (full JSON) or `$classify.output.type` (field access)
 - Use `output_format` when downstream nodes need to branch on specific values via `when:`
-- **Validated + reask + fail-fast.** The parsed output is validated against your schema for *every* provider (a net for refusals / `max_tokens` truncation that bypass even SDK enforcement). On a miss, Pi re-asks up to 3× in a fresh session with the schema errors appended, and Codex asks the same thread to correct its answer up to 3× with only the errors, keeping the agent's work. Claude retries inside its SDK. `capabilities.structuredOutputCorrection` in the [provider capabilities](/reference/provider-capabilities/) says which providers Archon corrects. A node that declares `output_format` but still has no schema-valid output **fails**: it no longer completes-with-prose and silently feeds `''` downstream.
+- **Validated + reask + fail-fast.** The parsed output is validated against your schema for *every* provider (a net for refusals that bypass even SDK enforcement). A reply the provider stopped at its output-token limit is refused even when it parses and fits the schema, because a cut-off list can still be valid: it is not asked again, and the node fails as `schema_unmet` with the limit named (see [Structured output guarantees](/getting-started/ai-assistants/#structured-output-guarantees)). On any other miss, Pi re-asks up to 3× in a fresh session with the schema errors appended, and Codex asks the same thread to correct its answer up to 3× with only the errors, keeping the agent's work. Claude retries inside its SDK. `capabilities.structuredOutputCorrection` in the [provider capabilities](/reference/provider-capabilities/) says which providers Archon corrects. A node that declares `output_format` but still has no schema-valid output **fails**: it no longer completes-with-prose and silently feeds `''` downstream.
 - **Claude waits for background work.** A Claude node whose agent starts background work (an `Agent` helper, a background `Bash` command, a `Monitor`) gives its structured result after that work finishes. Claude Code asks for the result whenever a turn ends, including a turn that ends only to wait, so Archon holds the agent's turn end while a subtask is still running, then sends the agent back to read the results and answer. The hold never refuses a `StructuredOutput` call, so waiting uses none of Claude Code's structured-output retries. Claude Code puts the work's results into the conversation only after the agent's next tool call, so Archon asks the agent to read them with a tool call first. An agent that still gives its result as its first action after the hold answers without the results, then answers again when they arrive: Archon keeps the last answer, but the node pays for both. To rule this out, set `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"` under `env:` in a [run config](/reference/configuration/#run-scoped-configuration); helpers then run in the foreground and return their results as tool results, and the node gives up their parallelism.
 - **`metrics` is a reserved key.** A top-level `metrics` value must be an array of metric records in the engine's record shape, whatever your schema declares; a malformed record fails the node. `archon metrics` aggregates them across runs. See the [metrics guide](/guides/metrics/).
 - **Field access is strict at every depth.** Each segment in `$classify.output.details.type` must be an explicit `properties` entry. An undeclared segment, at any depth, fails workflow validation when the local schema is known, and fails the consumer at runtime otherwise. Properties in any `allOf`, `anyOf`, or `oneOf` branch count as declarations, including nested compositions. Declarations are a union across branches; a branch-only field may be absent in the selected payload. A composition-only schema is strict too: undeclared fields fail at load. Arrays, `additionalProperties`, and `$ref` do not authorize nested properties. Declared missing/null fields or parents resolve to `''`, after the entire path is checked. A schemaless `bash:`/`script:` producer must emit every nested key and every intermediate value must be an object. Child workflow results carry the selected producer's declared paths through completion and resume; a child result recorded before nested paths carries only its top-level fields, so a nested read from it fails as undeclared until the producer reruns. See [node output references](/reference/variables/#node-output-references).
@@ -764,7 +766,7 @@ nodes:
 - If both are set on Claude or Pi, `denied_tools` wins: a tool named in both lists is removed.
 - A Claude workflow node never has `ScheduleWakeup`, even when `allowed_tools` names it. The node's query ends with its turn, so a scheduled wake-up would never run.
 - When neither field is set, the node uses the provider's default tool set. On Pi, setting only `denied_tools` does not start from that default set, as explained below.
-- These node fields are supported on Claude and Pi. Codex nodes/steps emit a warning and continue (Codex does not support per-call tool restrictions).
+- These node fields are supported on Claude and Pi. A node naming either on a provider without the `toolRestrictions` capability — Codex, which does not support per-call tool restrictions — fails the run before any node starts, naming the field. Every node that calls a provider is covered: an agent node, a node reached through a composed `include:` with `fan_out:`, and a `loop:` node, which sends the node's restrictions to its provider on every iteration. A node kind that never calls a provider — a `loop_group:`, an `include:` — names no requirement, so the loader warns that the field is ignored and the run proceeds.
 
 On **Pi**, these lists filter only `read`, `bash`, `edit`, `write`, `grep`, `find`, and `ls` (case-insensitive). An empty allow list selects none of these tools; a deny list subtracts from the allow list, or from this full set when no allow list is given. Names outside this set produce a `pi.unknown_tools` warning and do not filter other tools. Explicit restrictions select from this set rather than Pi's configured `defaultTools`, so a deny-only node can gain built-ins its `defaultTools` leave out: with Pi's default four (`read`, `bash`, `edit`, `write`), `denied_tools: [bash]` gives the node `read`, `edit`, `write`, `grep`, `find`, and `ls`. List the tools you want in `allowed_tools` instead when the node must stay within its defaults.
 
@@ -798,7 +800,7 @@ Keys:
 - Agent IDs must be **kebab-case** (`^[a-z0-9]+(-[a-z0-9]+)*$`)
 - Each definition requires `description` and `prompt`; `model`, `tools`, `disallowedTools`, `skills`, and `maxTurns` are optional
 - Map is merged with any SDK-level agents and composes independently with native Claude `skills:` selection
-- Claude only. Codex and community providers that don't support inline agents emit a warning and ignore the field
+- Claude only. A node naming `agents:` on a provider without the `agents` capability — Codex, and community providers that don't support inline agents — fails the run before any node starts, naming the field. A `loop:` node cannot name `agents:` at all: the loop's own provider call never applies the field, so a loop naming it fails to load on every provider, and `archon validate` reports it. A composed `include:` with `fan_out:` is judged on its body nodes' own providers when the run starts, and an `include:` whose target does not exist fails to load.
 
 **When to use `agents:` vs `.claude/agents/*.md` files:**
 
@@ -925,7 +927,7 @@ An attention wait pauses until someone answers it, in the form it declares. For 
 
 - `options` is required for `select` and `multi_select` and a load error on the other forms. Option ids are unique and kebab-case; `label` is display text only.
 - An option may say what choosing it does in `does`, which every surface shows with the option. A `select` option may also carry `value`, any JSON value. The engine never interprets it, and no console, CLI text or chat surface renders it, but it is part of the wait: the JSON attention output (`--json`), the API and the run record return it with the options, so do not put secrets in it. When the answer chooses that option, the wait's output includes its `value` unchanged, so the next node reads what the choice means as `$ask.output.value` instead of looking the id up again. An option without `value` leaves the output as `{ decision, text }`. Read `value` whole, for example as a script binding; its fields are not declared in the wait's output contract, so `$ask.output.value.<field>` is a load error. `value` on a `multi_select` option is a load error.
-- `other: true` adds one option with the reserved id `other` after the declared options of a `select` wait, for "none of these; here is what to do instead". An answer that chooses it is refused on every surface unless it carries non-empty text. The next node reads `{ decision: "other", text }`: `decision` is the literal `other`, `text` is the instruction, and there is no `value`. The option appears in the persisted wait, the attention queue item (which also carries `other: true`), the CLI and the console like a declared one. A chat plugin's notice offers only the declared options as controls, because a control sends no text, and its `answerLines` say how to answer in your own words: `archon workflow answer --ref <run-id>:<occurrence> --choose other --text <text>`. A declared option with the id `other` on the same wait is a load error, or a node failure when the options are a reference; without `other: true`, `other` is an ordinary id and needs no text. `other: true` on another form is a load error. A recommendation cannot name the reserved option. An Archon binary from before `other` reads such a wait as a plain `select` and accepts `other` without text, so answer it with a binary that knows the field.
+- `other: true` adds one option with the reserved id `other` after the declared options of a `select` wait, for "none of these; here is what to do instead". An answer that chooses it is refused on every surface unless it carries non-empty text. The next node reads `{ decision: "other", text }`: `decision` is the literal `other`, `text` is the instruction, and there is no `value`. The option appears in the persisted wait, the attention queue item (which also carries `other: true`), the CLI and the console like a declared one. A chat plugin's notice offers only the declared options as controls, because a control sends no text, and its CLI answer commands (`cliAnswer`) say how to answer in your own words: `archon workflow answer --ref <run-id>:<occurrence> --choose other --text <text>`. A declared option with the id `other` on the same wait is a load error, or a node failure when the options are a reference; without `other: true`, `other` is an ordinary id and needs no text. `other: true` on another form is a load error. A recommendation cannot name the reserved option. An Archon binary from before `other` reads such a wait as a plain `select` and accepts `other` without text, so answer it with a binary that knows the field.
 - `recommendation` names the option the workflow recommends, `why`, and optionally a `confidence` of `low`, `medium` or `high`. It is valid on `select` and `approval` waits (where it names `approve` or `reject`). A recommendation of an option the wait does not offer is a load error. The console, the CLI and the conversation's pause notice show it ahead of the choices. The answer may choose any declared option; [`answer --recommended`](/reference/cli/#workflow-answer) chooses the recommended one.
 - `options` may instead be one whole reference to an upstream output, `options: "$plan.output.options"`, and so may `recommendation`, `recommendation: "$plan.output.recommendation"`. A reference is read when the wait pauses and must pass the same rules as its literal form, and the resolved recommendation must name a resolved option. If it does not, the wait node fails with an error naming the producer; it never pauses with a question nobody can answer. For plain-property declarations in the producer's `output_format`, the loader also checks that an options field is an array of `{ id, label?, does?, value? }`, where `value` may have any type. When the options declaration uses `allOf`, `anyOf`, or `oneOf` along its field path, in its items, or in an item property, its declared path is checked at load and its option shape is checked at runtime. Composition in unrelated fields does not bypass the plain-property check.
 - `form` is always a literal, because it fixes the node's output contract, so a strict `$ask.output.decision` reference is checked at load time.
@@ -1056,7 +1058,7 @@ Archon puts a failure it detects itself in a bucket by its kind:
 | A timeout: an AI node's `idle_timeout`, or a `bash:`/`script:` node's `timeout` | TRANSIENT | Yes. Each retry of a hung AI node can wait another full `idle_timeout` |
 | An AI provider stream that ends without any output | TRANSIENT | Yes |
 | A `bash:`/`script:` node that exits non-zero or cannot start | UNKNOWN | No (unless `on_error: all`). What the script printed does not matter |
-| An AI node's or `loop:` iteration's structured output that fails its `output_format` after reasks, or no schema-valid structured output at all | SCHEMA_UNMET | No (unless `on_error: schema_unmet` or `all`) |
+| An AI node's or `loop:` iteration's structured output that fails its `output_format` after reasks, no schema-valid structured output at all, or a reply the provider stopped at its output-token limit (never asked again) | SCHEMA_UNMET | No (unless `on_error: schema_unmet` or `all`) |
 | A `bash:`/`script:` node's stdout that fails its `output_format` | no bucket | Never |
 | A config error: a missing command file, a bad input reference, an `output_format` that cannot compile | FATAL | Never |
 | A cancelled node | FATAL | Never |
@@ -1445,6 +1447,33 @@ without stripping independently configured `INPUTS_*` settings. Generated
 bindings override same-key project settings; removing a generated key does not
 restore the shadowed project value.
 
+Exec nodes also receive `ARCHON_ENV_FILES`, a JSON object that maps each of the node's run
+values (every input and binding, the user message, `LOOP_PREV_OUTPUT` and the context) to a
+file holding that value whole, at `$NODE_SCRATCH_DIR/archon-env/<KEY>` for as long as the node
+invocation lasts. **Reading the file works at every size**, so it is the read to use for a
+value that can grow, such as a `history_of` input or a plan's result:
+
+```bash
+plan="$(cat "$(jq -r .INPUTS_PLAN <<<"$ARCHON_ENV_FILES")")"
+```
+
+```python
+import json, os
+plan = open(json.loads(os.environ['ARCHON_ENV_FILES'])['INPUTS_PLAN']).read()
+```
+
+A Bun script's [`input(name)`](/guides/script-nodes/) reads the file for you. The environment
+variable also carries the value while it fits: Linux refuses to start a process with an
+environment string (`KEY=value`) over 128 KiB (131,072 bytes, counting its terminating NUL), so
+a value over that size is left out of the environment and its key is set empty. The limit
+applies on every platform, so a workflow behaves on a developer's Mac as it does on a Linux
+server or in a container. Project env is not measured. A literal environment read of an
+oversized value in the node's own body
+(`$INPUTS_PLAN`, `${#INPUTS_PLAN}`, `os.environ['INPUTS_PLAN']`, `process.env.INPUTS_PLAN`)
+fails the node before it starts, with an error naming the value, its size and the limit, and
+giving the file read above. A read the engine cannot see (a computed name, a helper module)
+finds the key empty.
+
 Host exec nodes also receive `ARCHON_RUN_REPOSITORY`, the repository the run's forge calls
 act on as JSON: `{"repo":{"host":…,"path":…}}` when the run sets both of its pack's
 `forge.repository` inputs, else `{"remote":"<url>"}` for the project's registered repository
@@ -1728,8 +1757,8 @@ the run's own transcript (`~/.archon/workspaces/<project>/logs/<run-id>.jsonl`),
 `exec_output` row per subprocess:
 
 Use `archon workflow logs <run-id>` to print the current transcript or add `--follow` to
-stay attached while the run executes. The foreground run-start output and `archon workflow
-get <run-id>` both expose the resolved local path, so callers do not need to reconstruct the
+stay attached while the run executes; `archon workflow run` prints the same transcript while it
+follows the run. `archon workflow get <run-id>` exposes the resolved local path, so callers do not need to reconstruct the
 project storage layout.
 
 | Field | Meaning |
@@ -1941,9 +1970,12 @@ When a run starts, after any wait for its [resource](/guides/workflow-triggers/#
   the stage starts, so it is the latest one, unless a later run of the same workflow completed
   first.
 - The value is resolved once, written into the run's `$INPUTS`, and kept on resume.
-- A run with no item is refused before it does any work, unless every `result_of` input is
-  supplied. A `workflow:` child carries no item, so its parent passes the value through
-  `with:`.
+- A start with no item is refused unless every `result_of` input is supplied, or set in the
+  project's pack settings. A top-level start is refused before a run is created, with reason
+  `item_missing`, as for [asks](#asks-decisions-a-run-leaves-on-its-item). A `workflow:` child
+  carries no item, so its parent passes the value through `with:`; a child that lacks it is
+  cancelled as `precondition_failed` before any node runs, with the reason as its `error`, and
+  the parent's node fails as `Sub-run '<child>' was cancelled: <reason>`.
 - `result_of` with `default:` or `required: true` is contradictory, and the workflow is refused
   at load, naming the input and both keys. A dry run has no item and previews an unsupplied
   `result_of` input as `null`.
@@ -2100,8 +2132,8 @@ Each entry is one completed run:
   terminal record of a run outside the list, such as the reset run, does not.
 - In a pack's workflow, bare names in `history_of` and `reset_on` name the pack's own
   workflows, as they do in `result_of`.
-- As with `result_of`: a supplied value wins, the value is kept on resume, a run with no item
-  is refused unless the input is supplied, and a `workflow:` child gets it from its parent's
+- As with `result_of`: a supplied value wins, the value is kept on resume, a start with no
+  item is refused unless the input is supplied, and a `workflow:` child gets it from its parent's
   `with:`.
 - `history_of` with `default:`, `required: true` or `result_of`, `reset_on` without
   `history_of`, and `reset_on` naming the same workflow as `history_of` are contradictory,
@@ -2265,7 +2297,8 @@ run, it refuses the write (exit `5`) instead of writing to another project. Oper
 An AI node's agent can also write state itself, by running `archon state` from its shell.
 On Claude, Codex and Pi the agent's shell receives the same `WORKFLOW_ID` and
 `ARCHON_NODE_EXECUTION`, and `ARCHON_CLI_COMMAND` on the host (empty in a container run),
-so the write records the run and the AI node's path. On the host the shell's PATH also starts
+so the write records the run and the AI node's path. It also receives `ARTIFACTS_DIR`, the
+same directory `$ARTIFACTS_DIR` names in the node's prompt, where a provider can keep per-run files. On the host the shell's PATH also starts
 with the `archon` shim for that command; a Codex shell keeps Codex's own PATH, so invoke the
 argv there. The agent's provider process and shell get `ARCHON_HOME` empty, in container
 runs too, so a slip such as `rm -rf "$ARCHON_HOME"` after a skipped `export` cannot name the
@@ -2877,9 +2910,10 @@ property; remove it from output_format`), or when it is the returns node and the
 
 What the engine does with them:
 
-- **They belong to an item.** A top-level run of a workflow that declares asks, started with no
-  item, is refused before any node runs and cancelled as `precondition_failed`: start it with
-  `--item <key>`. The file store holds no items, so it refuses the run before it starts.
+- **They belong to an item.** A top-level start of a workflow that declares asks, with no item,
+  is refused before a run is created, with reason `item_missing`: its caller gets the refusal,
+  which says to start it on an item (`--item <key>` on the CLI, which exits 2), and
+  `archon trigger inspect <receipt-id>` shows it. The file store holds no items, so it refuses the run before it starts.
 - **They open with the completion.** When the run completes, its asks open on its item in the
   same write that completes the run. A run that fails or is cancelled opens none, even when its
   returns node ran. A value that is not a list of asks fails the run at its end, naming the
@@ -2962,8 +2996,8 @@ path.
 
 What the engine does with them:
 
-- **They belong to an item.** A top-level run of a workflow that declares waits, started with
-  no item, is refused before any node runs, as for asks. The file store holds no items.
+- **They belong to an item.** A top-level start of a workflow that declares waits, with no
+  item, is refused before a run is created, as for asks. The file store holds no items.
 - **They open with the completion.** The waits open on the run's item in the write that
   completes the run, and a later completed run of the same workflow on the same item closes the
   ones still open as `replaced`, even when it leaves none. While an end holds on the item, its
@@ -3364,7 +3398,7 @@ bindings:
     inputs:
       number: { input: number }       # one of the ended run's inputs; run-ended bindings only
       findings: { result: /findings } # a JSON Pointer into the ended run's result
-      decided: { item: answers }      # every answer and standing ruling on the item; not with linked
+      decided: { item: answers }      # every decision on the item and in its runs; not with linked
   order-after-split:
     workflow: order
     resource: order
@@ -3389,7 +3423,7 @@ bindings:
       checkout: asking-run            # optional: continue on the asking run's branch
     inputs:
       decisions: { answers: true }    # the settled answers; asks-settled bindings only
-      decided: { item: answers }      # every answer and standing ruling on the item, these included
+      decided: { item: answers }      # every decision on the item and in its runs, these included
       number: { input: number }       # one of the asking run's inputs
 ```
 
@@ -3422,15 +3456,15 @@ string `key`, as
 does; a named item that holds no such link is refused on the ended run's item. A
 `{ entry: <JSON Pointer> }` input reads from the started item's own entry of that list, so each
 start gets its own value, and is refused unless `linked.items` is set. A `{ item: key }` input,
-run-ended bindings only, passes the key of the item whose run ended. A `{ item: answers }` input passes every answer given on the item and every ruling recorded
-on it that stands, in time order, as `on.runEnded.inputs` does; a binding with `linked` cannot map it.
+run-ended bindings only, passes the key of the item whose run ended. A `{ item: answers }` input passes every decision on the item, in time order: the answers to
+waits in the item's runs and the runs below them, its asks' answers and its standing rulings, as `on.runEnded.inputs` does; a binding with `linked` cannot map it.
 
 An `asks_settled:` binding is an
 [asks-settled trigger file](/guides/workflow-triggers/#start-a-stage-again-when-its-asks-are-answered):
 it starts its workflow on an item when the asks a run of `asks_settled.workflow`, a workflow of
 this pack, left on that item are settled as `asks_settled.settled` says. `{ answers: true }`
-passes the settled answers, `{ item: answers }` every answer given on the item, this set's
-included, with its standing rulings ([an entry of each](/guides/workflow-triggers/#start-a-stage-again-when-its-asks-are-answered)), and `{ input: <name> }` and `{ result: <JSON Pointer> }` read the asking run's inputs
+passes the settled answers, `{ item: answers }` every decision on the item, this set's answers
+included ([an entry of each](/guides/workflow-triggers/#start-a-stage-again-when-its-asks-are-answered)), and `{ input: <name> }` and `{ result: <JSON Pointer> }` read the asking run's inputs
 and result, as `on.asksSettled.inputs` does. `asks_settled.checkout:
 asking-run` starts it in the checkout the asking run left, as
 [`on.asksSettled.checkout`](/guides/workflow-triggers/#work-in-the-checkout-the-asking-run-left)
@@ -3443,13 +3477,21 @@ or an input read from it, the started workflow does not declare an input mapped 
 files would both start when one option is chosen. With `checkout` on either form, `isolation`
 must be left out: the engine picks the start's checkout.
 
-In `{ item: answers }`, on any binding that maps it, an ask entry is the `{ answers: true }`
-entry plus `workflowName` and has no `kind`; a ruling entry is the ruling as
-`archon workflow runs --item <key> --json` lists it, with `kind: "ruling"`. A withdrawn ruling is
-left out, and an entry this binary cannot read refuses the start rather than being dropped:
+In `{ item: answers }`, on any binding that maps it, the list is the `answers` that
+`archon workflow runs --item <key> --json` lists, in the same order, less two kinds of entry
+that are not decisions: an `asks_settled` record and a withdrawn ruling. An answer to a wait in
+one of the item's runs, or in a run below one, is the read's entry with `kind: "attention"`; an
+older run may also hold a gate's decision, with `kind: "gate"`. A ruling entry is the ruling,
+with `kind: "ruling"`. An ask entry is the `{ answers: true }` entry plus `workflowName` and has
+no `kind`. A wait's answer is read from its run's events, so it leaves the list, as it leaves
+the item read, when that run is deleted. An entry this binary cannot read refuses the start
+rather than being dropped:
 
 ```json
 [
+  { "kind": "attention", "runId": "8d0e4b52-…", "node": "confirm-base", "occurrence": "confirm-base-1",
+    "at": "2026-12-11T08:58:00.000Z", "via": "cli", "answer": { "decision": "use-dev", "text": "" },
+    "by": { "declared": "maintainer" }, "byProof": "declared", "fromRun": null },
   { "question": "Keep the flag?", "closedAs": "answered", "answer": { "decision": "keep", "text": "" },
     "option": { "id": "keep", "does": "Keep it." }, "by": null, "via": "cli",
     "at": "2026-12-11T09:05:00.000Z", "workflowName": "plan" },
@@ -3478,7 +3520,7 @@ matches, and a wait that names a subject only for an event about it. Without `it
 wait whose `subject` is the event's matches, on whichever item it is. A check names no single
 subject and maps no `item:`; it meets only a wait whose `subject` is `null`.
 `{ input: <name> }` reads an input of the run that left the met wait, which `wake.workflow` must
-declare, and `{ item: answers }` the item's answers and standing rulings. There is no `{ result }` mapping: a wake
+declare, and `{ item: answers }` every decision on the item. There is no `{ result }` mapping: a wake
 start does not read the waiting run's returned value. `wake.checkout: waiting-run` starts the
 stage in the checkout that run recorded when it completed, and takes no `isolation`; a run
 records it only when its own pack declares such a binding on it for a wait it leaves. See
@@ -3995,6 +4037,9 @@ order, plus a tally that always agrees with the slots. Each slot is one of:
 | `cancelled_by_workflow` | the child's own workflow ended it: a `cancel:` node, or, on a run from before 0.20, a rejected approval gate |
 | `cancelled_out_of_band` | an operator, or a conversation reset, cancelled the child |
 | `cancelled_unattributed` | the child was cancelled before cancellation reasons were recorded, so who cancelled it cannot be told |
+
+A `failed` slot carries the child's failure as `error`, and a cancelled slot carries the
+reason its child recorded, such as the precondition that refused its start.
 
 Each slot is read from the child's durable run, so the same child gets the same outcome
 whatever `max_parallel` was and however many resumes it took. When a completed node has

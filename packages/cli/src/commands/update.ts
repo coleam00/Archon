@@ -23,7 +23,16 @@ import type { BackupHomeResult, BackupRefusal } from '@archon/core/operations/ho
 import type { OperationOutcome } from '@archon/core/operations/operation';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import type { Release } from '../utils/github-release';
-import { defaultWakeIntervalSeconds, wakeJobPassesOn, type WakeJob } from './wake-schedule';
+import {
+  WAKE_SCHEDULE_STATUS_ARGS,
+  wakeScheduleInstallArgs,
+} from '@archon/workflows/wake-schedule-commands';
+import {
+  describeWakeJobHealth,
+  wakeJobPassesOn,
+  wakeJobRepair,
+  type WakeJob,
+} from './wake-schedule';
 import { CheckoutMove } from './update-checkout';
 import { HOMEBREW_FORMULA, HomebrewMove, type HomebrewInstall } from './update-homebrew';
 import {
@@ -188,9 +197,6 @@ function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'che
   };
 }
 
-/** The command whose `passesHere` says whether the wake job's own watch passes on this archon. */
-const WAKE_STATUS = ['workflow', 'wake', 'schedule', 'status'];
-
 /**
  * One update: the sequence every install kind shares, with the kind's `Move` changing the
  * code. Each step records itself in the report, and a failed step throws `StepFailure`.
@@ -261,7 +267,9 @@ class Update {
     const kept = hold.before ? ` The hold set by ${hold.before.setBy} stays set.` : '';
     // Every command below runs where the update ran: the CLI reads its project's settings,
     // `DATABASE_URL` included, from there, so a `hold withdraw` pasted elsewhere could withdraw another hold.
-    const withdraw = this.move.command(['hold', 'withdraw'], this.cwd);
+    // It is printed only when this update set the hold, so it names that set and removes nothing else.
+    const setId = this.setId === undefined ? [] : ['--set-id', this.setId];
+    const withdraw = this.move.command(['hold', 'withdraw', '--install', ...setId], this.cwd);
     let next = kept;
     if (this.codeChanged()) next = this.afterChange(mine, kept, withdraw);
     else if (mine)
@@ -289,7 +297,7 @@ class Update {
     report.recovery = { retry, back: null };
     report.message = [
       `Already at ${report.targetRef}, but the install is held (set by ${held.setBy} at ${held.setAt}). An earlier update may have stopped before it finished; nothing was changed and the hold stays. To finish it, run:\n\n${showOperation(retry)}\n\n`,
-      `Once each passes${this.wake.installed ? ", and the wake job's status in it says the job's own watch passed a wake on this archon" : ''}, withdraw the hold if it was set for the update:\n\n${showOperation([move.command(['hold', 'withdraw'], cwd)])}`,
+      `Once each passes${this.wake.installed ? ", and the wake job's status in it says the job's own watch passed a wake on this archon" : ''}, withdraw the hold if it was set for the update:\n\n${showOperation([move.command(['hold', 'withdraw', '--install'], cwd)])}`,
     ].join('');
     return report;
   }
@@ -352,17 +360,21 @@ class Update {
         'the install uses PostgreSQL, which the update does not back up: take a backup with pg_dump or your provider, then run again with --database-backed-up'
       );
     this.wake = await deps.wakeJob();
-    if (this.wake.installed && !this.wake.registered)
-      this.steps.fail(
-        'preflight',
-        `the wake job is installed but the scheduler has not loaded it (${this.wake.path}), so nothing would run it on the new code: remove it, or load it with:\n\n${showOperation([move.command(['workflow', 'wake', 'schedule', 'install'], this.cwd)])}\n\nthen run the update again`
+    // A job the scheduler cannot run would never restart on the new code: refuse it here,
+    // with the repair `wake schedule status` gives, rather than hold and wait it out.
+    const unhealthy =
+      this.wake.installed &&
+      describeWakeJobHealth(
+        this.wake,
+        steps => `\n\n${showOperation(steps.map(args => move.command(args, this.cwd)))}\n\n`
       );
+    if (unhealthy) this.steps.fail('preflight', `${unhealthy}then run the update again`);
     // The job belongs to the home, so another copy of archon sharing it can own it; its
     // restart would not run the code this update installs.
     if (this.wake.installed && this.wake.installation !== deps.installation())
       this.steps.fail(
         'preflight',
-        `the wake job of this home runs ${this.wake.installation ?? `a command that does not resolve (${this.wake.path})`}, not the archon this update replaces (${deps.installation() ?? 'unknown'}), so its restart would not run the new code: install it from this archon with:\n\n${showOperation([move.command(['workflow', 'wake', 'schedule', 'remove'], this.cwd), move.command(['workflow', 'wake', 'schedule', 'install'], this.cwd)])}\n\nthen run the update again`
+        `the wake job of this home runs ${this.wake.installation ?? `a command that does not resolve (${this.wake.path})`}, not the archon this update replaces (${deps.installation() ?? 'unknown'}), so its restart would not run the new code: install it from this archon with:\n\n${showOperation(wakeJobRepair(this.wake).map(args => move.command(args, this.cwd)))}\n\nthen run the update again`
       );
     this.sources = await this.readSources();
     await move.ready();
@@ -567,7 +579,7 @@ class Update {
         .map(check => move.command(check.args, check.cwd)),
       ...(upgrade && !steps.passed('wake-definition') ? [move.command(upgrade, cwd)] : []),
       ...(this.wake.installed && !steps.passed('wake-restart')
-        ? [move.command(WAKE_STATUS, cwd)]
+        ? [move.command([...WAKE_SCHEDULE_STATUS_ARGS], cwd)]
         : []),
     ];
   }
@@ -575,13 +587,13 @@ class Update {
   /**
    * The new code's `wake schedule install`, when the installed definition has no launch key:
    * an earlier version installed it, its watch can never write the job's record, and only the
-   * new code knows how to add the key. Its own interval, so the schedule does not change.
+   * new code knows how to add the key. Its own interval, so the schedule does not change, or
+   * none when it is unreadable, so the new code's default applies.
    */
   private wakeDefinitionArgs(): string[] | undefined {
     const { wake } = this;
     if (!wake.installed || wake.key !== undefined) return undefined;
-    const interval = wake.intervalSeconds ?? defaultWakeIntervalSeconds();
-    return ['workflow', 'wake', 'schedule', 'install', '--interval', String(interval)];
+    return wakeScheduleInstallArgs(wake.intervalSeconds);
   }
 
   /**
@@ -632,7 +644,7 @@ class Update {
         this.steps.record(
           'wake-restart',
           'failed',
-          `${seen} within ${flags.restartSeconds}s; check:\n\n${showOperation([this.move.command(WAKE_STATUS, this.cwd)])}`
+          `${seen} within ${flags.restartSeconds}s; check:\n\n${showOperation([this.move.command([...WAKE_SCHEDULE_STATUS_ARGS], this.cwd)])}`
         );
         return;
       }

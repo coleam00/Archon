@@ -30,7 +30,11 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
-import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
+import {
+  toApiDashboardWorkflowRunSummary,
+  toApiWorkflowRun,
+  toApiWorkflowRunSummary,
+} from './api-serializers';
 import { readDashboardRunProgress } from './dashboard-run-progress';
 import {
   dashboardRunsQuerySchema,
@@ -171,7 +175,7 @@ export function registerDashboardRunsRoute(
         ...result,
         runs: await Promise.all(
           result.runs.map(async run => ({
-            ...toApiDashboardWorkflowRun(
+            ...toApiDashboardWorkflowRunSummary(
               run,
               await observeRunOwner(store, run),
               progress.get(run.id) ?? null
@@ -222,7 +226,7 @@ export function registerWorkflowRunReadRoutes(
       // Mutually exclusive with the other filters by contract; the inbox wins when combined.
       if (open === 'true') {
         const openRuns = await readOpenWorkRuns(store, { codebaseId, limit });
-        return c.json({ runs: openRuns.map(toApiWorkflowRun) });
+        return c.json({ runs: openRuns.map(toApiWorkflowRunSummary) });
       }
 
       const runs = await workflowDb.listWorkflowRuns({
@@ -232,7 +236,7 @@ export function registerWorkflowRunReadRoutes(
         codebaseId,
         userId,
       });
-      return c.json({ runs: runs.map(toApiWorkflowRun) });
+      return c.json({ runs: runs.map(toApiWorkflowRunSummary) });
     } catch (error) {
       getLog().error({ err: error }, 'list_workflow_runs_failed');
       return apiError(c, 500, 'Failed to list workflow runs');
@@ -325,7 +329,7 @@ export function registerWorkflowRunReadRoutes(
               ? null
               : {
                   questions: currentItem.questions.flatMap(question =>
-                    question.kind === 'attention' ? [{ message: question.message }] : []
+                    question.kind === 'ask' ? [{ message: question.message }] : []
                   ),
                   waits: currentItem.waits.map(wait => ({
                     event: wait.event,

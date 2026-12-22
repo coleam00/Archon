@@ -66,7 +66,7 @@ async function answerAll(fixture: Fixture): Promise<void> {
     await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json'])
   ) as { items: { kind: string; ref: string }[] };
   // The run's asks are the only attention items here.
-  for (const { ref } of items.filter(item => item.kind === 'attention'))
+  for (const { ref } of items.filter(item => item.kind === 'ask'))
     await fixture.cli(route.answer, ['workflow', 'answer', '--ref', ref, '--recommended']);
 }
 

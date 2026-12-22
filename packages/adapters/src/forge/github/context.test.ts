@@ -39,7 +39,9 @@ mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
 }));
 
-const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(async () => {});
+const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(
+  async () => 'answered'
+);
 
 const mockGetOrCreateConversation = mock(async () => ({
   id: 'conv-1',
@@ -87,6 +89,7 @@ mock.module('@archon/core', () => ({
 
 const mockCloneRepository = mock(async () => ({ ok: true, value: undefined }));
 mock.module('@archon/git', () => ({
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   isWorktreePath: mock(async () => false),
   cloneRepository: mockCloneRepository,
@@ -98,7 +101,6 @@ mock.module('@archon/git', () => ({
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   getOrCreateConversation: mockGetOrCreateConversation,
   updateConversation: mockUpdateConversation,
@@ -240,11 +242,6 @@ function createTestAdapter(): GitHubAdapter {
 
   // @ts-expect-error - mock private Octokit for API calls during webhook flow
   adapter.octokit = {
-    graphql: mock(() =>
-      Promise.resolve({
-        repository: { pullRequest: { closingIssuesReferences: { nodes: [] } } },
-      })
-    ),
     rest: {
       repos: {
         get: mock(() =>
@@ -256,22 +253,6 @@ function createTestAdapter(): GitHubAdapter {
       issues: {
         createComment: mock(() => Promise.resolve({ data: {} })),
         listComments: mock(() => Promise.resolve({ data: [] })),
-      },
-      pulls: {
-        get: mock(() =>
-          Promise.resolve({
-            data: {
-              head: {
-                ref: 'feature-branch',
-                sha: 'abc123def456',
-                repo: { full_name: 'testuser/testrepo' },
-              },
-              base: {
-                repo: { full_name: 'testuser/testrepo' },
-              },
-            },
-          })
-        ),
       },
     },
   };

@@ -138,6 +138,23 @@ for (const condition of ['incomplete search', 'search limit', 'truncated tree', 
   });
 }
 
+test('a refused request without a token names GITHUB_TOKEN', async () => {
+  for (const status of [403, 429]) {
+    await expect(
+      discoverPlugins({ token: '', fetch: async () => new Response('', { status }) })
+    ).rejects.toThrow(`HTTP ${status}. GITHUB_TOKEN is not set`);
+  }
+});
+
+test('a refused request with a token reports only the status', async () => {
+  const error = await discoverPlugins({
+    token: 'fixture-token',
+    fetch: async () => new Response('', { status: 403 }),
+  }).catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toMatch(/HTTP 403$/);
+});
+
 for (const [field, value] of [
   ['stargazers_count', undefined],
   ['stargazers_count', null],

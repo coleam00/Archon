@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { providerRegistry } from '@archon/providers';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { AgentNode, DagNode } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
@@ -43,7 +42,6 @@ nodes:
     );
 
     const result = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.errors).toHaveLength(1);
@@ -67,7 +65,6 @@ nodes:
     );
 
     const result = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.errors).toHaveLength(1);
@@ -92,7 +89,6 @@ nodes:
     );
 
     const result = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.errors).toHaveLength(1);
@@ -116,7 +112,6 @@ nodes:
     );
 
     const result = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.errors).toHaveLength(1);
@@ -139,7 +134,6 @@ nodes:
     );
 
     const result = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.errors).toHaveLength(1);
@@ -181,7 +175,6 @@ nodes:
     );
 
     const result = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.errors).toHaveLength(0);
@@ -214,7 +207,6 @@ nodes:
     );
 
     const result = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.errors).toHaveLength(0);
@@ -247,7 +239,6 @@ prompt: "do something"
     );
 
     const result = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.errors).toHaveLength(0);
@@ -275,7 +266,6 @@ nodes:
     );
 
     const result = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.errors).toHaveLength(1);
@@ -305,7 +295,6 @@ nodes:
     );
 
     const result = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
       loadDefaults: false,
     });
     expect(result.errors).toHaveLength(0);
@@ -343,7 +332,7 @@ nodes:
       - codebase-search
       - test-runner
 `;
-    const result = parseWorkflow(yaml, 'test.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'test.yaml');
     expect(result.error).toBeNull();
     expect(result.workflow).not.toBeNull();
     const wf = result.workflow!;
@@ -361,7 +350,7 @@ nodes:
     skills:
       - 123
 `;
-    const result = parseWorkflow(yaml, 'bad.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'bad.yaml');
     expect(result.error).not.toBeNull();
     expect(result.error!.error).toContain('skills');
   });
@@ -375,7 +364,7 @@ nodes:
     prompt: "Review"
     skills: []
 `;
-    const result = parseWorkflow(yaml, 'empty.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'empty.yaml');
     expect(result.error).toBeNull();
     expect((result.workflow?.nodes[0] as DagNode | undefined)?.skills).toEqual([]);
   });
@@ -390,7 +379,7 @@ nodes:
     skills:
       - should-be-ignored
 `;
-    const result = parseWorkflow(yaml, 'bash-skills.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'bash-skills.yaml');
     expect(result.error).toBeNull();
     expect(result.workflow).not.toBeNull();
     const wf = result.workflow!;
@@ -407,7 +396,7 @@ nodes:
   - id: basic
     prompt: "Do something"
 `;
-    const result = parseWorkflow(yaml, 'no-skills.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'no-skills.yaml');
     expect(result.error).toBeNull();
     const wf = result.workflow!;
     expect(wf.nodes).toBeDefined();
@@ -437,7 +426,7 @@ nodes:
         skills: [codebase-search]
         maxTurns: 5
 `;
-    const result = parseWorkflow(yaml, 'agents.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'agents.yaml');
     expect(result.error).toBeNull();
     expect(result.workflow).not.toBeNull();
     const wf = result.workflow!;
@@ -466,7 +455,7 @@ nodes:
       brief-gen:
         prompt: "You are concise."
 `;
-    const result = parseWorkflow(yaml, 'missing-desc.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'missing-desc.yaml');
     expect(result.error).not.toBeNull();
     expect(result.error!.error).toContain('agents');
   });
@@ -482,7 +471,7 @@ nodes:
       brief-gen:
         description: "A brief generator"
 `;
-    const result = parseWorkflow(yaml, 'missing-prompt.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'missing-prompt.yaml');
     expect(result.error).not.toBeNull();
     expect(result.error!.error).toContain('agents');
   });
@@ -496,7 +485,7 @@ nodes:
     prompt: "p"
     agents: {}
 `;
-    const result = parseWorkflow(yaml, 'empty-agents.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'empty-agents.yaml');
     expect(result.error).not.toBeNull();
     expect(result.error!.error).toContain('agents');
   });
@@ -513,7 +502,7 @@ nodes:
         description: "d"
         prompt: "p"
 `;
-    const result = parseWorkflow(yaml, 'bad-id.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'bad-id.yaml');
     expect(result.error).not.toBeNull();
     expect(result.error!.error).toContain('kebab-case');
   });
@@ -530,7 +519,7 @@ nodes:
         description: "d"
         prompt: "p"
 `;
-    const result = parseWorkflow(yaml, 'bash-agents.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'bash-agents.yaml');
     expect(result.error).toBeNull();
     const wf = result.workflow!;
     expect((wf.nodes[0] as DagNode).agents).toBeUndefined();
@@ -549,13 +538,13 @@ nodes:
         description: "d"
         prompt: "p"
 `;
-    const result = parseWorkflow(yaml, 'script-agents.yaml', providerRegistry);
+    const result = parseWorkflow(yaml, 'script-agents.yaml');
     expect(result.error).toBeNull();
     const wf = result.workflow!;
     expect((wf.nodes[0] as DagNode).agents).toBeUndefined();
   });
 
-  it('ignores agents on loop nodes (field stripped, no error)', () => {
+  it('refuses agents on loop nodes (no provider starts the roles a loop declares)', () => {
     const yaml = `
 name: loop-agents
 description: test
@@ -570,9 +559,10 @@ nodes:
         description: "d"
         prompt: "p"
 `;
-    const result = parseWorkflow(yaml, 'loop-agents.yaml', providerRegistry);
-    expect(result.error).toBeNull();
-    const wf = result.workflow!;
-    expect((wf.nodes[0] as DagNode).agents).toBeUndefined();
+    const result = parseWorkflow(yaml, 'loop-agents.yaml');
+    expect(result.error).not.toBeNull();
+    expect(result.error!.error).toContain(
+      "Node 'iterate': 'agents' is not supported on loop nodes"
+    );
   });
 });

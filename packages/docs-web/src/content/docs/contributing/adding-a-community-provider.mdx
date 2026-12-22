@@ -214,7 +214,9 @@ answers which models the connection for the Settings `scope` offers:
 The answer is one of `{ state: 'models', models: [{ id, label, reasoningLevels? }] }`,
 `{ state: 'not_connected' }`, `{ state: 'unsupported' }` for a runtime that cannot discover
 its models, or `{ state: 'failed', reason }`. `reasoningLevels` are the provider's own
-reasoning or effort values the model accepts, when it reports them. A lookup that fails is
+reasoning or effort values the model accepts, when it reports them; run start refuses an
+effort on the ladder that a model reporting levels does not list, so report them only when
+they are complete. A lookup that fails is
 `failed`, never an empty `models`, and its `reason` must not contain a credential. Throw
 only for an unexpected bug. A plugin process starts with the scope's env, as a turn's
 does, and reads it from its own process environment.

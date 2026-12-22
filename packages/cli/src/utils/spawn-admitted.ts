@@ -56,7 +56,7 @@ export async function spawnAdmitted(
     // run's owner and must not end with the run that started it.
     pid = await startTriggerExecutor(
       {
-        args: ['trigger', 'execute', requestId, '--host', hostId],
+        command: { kind: 'execute', requestId, hostId },
         cwd: request.launch.execution.cwd,
         env: { ...detachedChildEnv(true), ...identityHandoff },
         log: join(logDirectory, `trigger-run-${requestId}.log`),

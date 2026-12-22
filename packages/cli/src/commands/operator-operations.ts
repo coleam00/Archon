@@ -18,7 +18,9 @@ import {
 import { deleteProject } from '@archon/core/operations/project-delete';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
+import * as oauthGrants from '@archon/core/db/oauth-grants';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
+import { getUserById } from '@archon/core/db/users';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
   drainFailureReasons,
@@ -58,14 +60,15 @@ import {
   type RunStarted,
   type RunStartRefusal,
 } from '@archon/core/operations/run-start-operation';
-import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { cliActor } from '../utils/calling-node';
+import { cliActor, explainCallingRunUnknown } from '../utils/calling-node';
+import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
 import { readDataFile } from '../utils/data-file';
 import { startWrittenStarts } from '../utils/workflow-host';
@@ -84,6 +87,7 @@ import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { TRACKER_OPERATION_TEXT } from './tracker-operation-text';
 import { HOLD_OPERATION_TEXT } from './hold-operation-text';
+import { PROJECT_OPERATION_TEXT } from './project-operation-text';
 import { CREDENTIAL_OPERATION_TEXT } from './credential-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
@@ -95,13 +99,17 @@ import { NODE_SESSION_OPERATION_TEXT } from './node-session-operation-text';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { OPERATOR_TOKEN_OPERATION_TEXT } from './operator-token-operation-text';
+import { OAUTH_GRANT_OPERATION_TEXT } from './oauth-grant-operation-text';
 import { getArchonVersion } from './version';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
 export type OperationFlags = Record<string, unknown>;
 
 /** What an operation's text reads beside its result: the store, to say how to act next. */
-export type OperationTextStore = Pick<IWorkflowStore, 'getWorkflowRun'>;
+export type OperationTextStore = Pick<
+  IWorkflowStore,
+  'getWorkflowRun' | 'listQueuedStartsOffHosts'
+>;
 
 /** How one operation reads as CLI text, without `--json`. */
 export interface OperationText<Op extends AnyOperation> {
@@ -152,6 +160,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...CAPACITY_OPERATION_TEXT,
   ...TRACKER_OPERATION_TEXT,
   ...HOLD_OPERATION_TEXT,
+  ...PROJECT_OPERATION_TEXT,
   ...CREDENTIAL_OPERATION_TEXT,
   ...ISOLATION_OPERATION_TEXT,
   ...ITEM_CONFIG_OPERATION_TEXT,
@@ -162,6 +171,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...LANDING_OPERATION_TEXT,
   ...LINK_OPERATION_TEXT,
   ...OPERATOR_TOKEN_OPERATION_TEXT,
+  ...OAUTH_GRANT_OPERATION_TEXT,
 };
 
 const string = (value: unknown): string | undefined =>
@@ -337,7 +347,8 @@ async function execute<Op extends AnyOperation>(
   flags: OperationFlags,
   json: boolean | undefined,
   env: NodeJS.ProcessEnv,
-  cwd: string
+  cwd: string,
+  caller: CliCaller
 ): Promise<number> {
   let raw: unknown;
   try {
@@ -361,8 +372,12 @@ async function execute<Op extends AnyOperation>(
     else console.error(error.message);
     return 1;
   }
-  const actor = cliActor(string(flags.as), env);
-  const invoked = await invokeOperation(operation, deps, raw, actor, 'cli', host?.input);
+  const actor = cliActor(string(flags.as), caller, env);
+  const invoked = await invokeOperation(operation, deps, raw, actor, 'cli', host?.input).catch(
+    (error: unknown) => {
+      throw explainCallingRunUnknown(error);
+    }
+  );
   const outcome =
     invoked.ok && host?.settle !== undefined ? await host.settle(invoked.result, flags) : invoked;
   if (!outcome.ok) {
@@ -419,7 +434,8 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   env: NodeJS.ProcessEnv = process.env,
   texts: OperationTexts<T> = {},
   hosts: OperationHosts<T> = {},
-  cwd: string = process.cwd()
+  cwd: string = process.cwd(),
+  caller: CliCaller = OPERATOR_CALLER
 ): Promise<number> {
   const operation = table[name];
   return execute(
@@ -431,7 +447,8 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
     flags,
     json,
     env,
-    cwd
+    cwd,
+    caller
   );
 }
 
@@ -527,13 +544,13 @@ async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<Q
 }
 
 /**
- * The install the backup operations read, as the CLI sees it, and the role the table reads
- * for an admin-only operation: `archon update` takes its pre-upgrade backup through the same
- * deps. The CLI acts as the operator (`cliActor`), whom the table lets through without asking
- * `roleOf`.
+ * The install the backup operations read, as the CLI sees it, and the user row whose role the
+ * table reads for an admin-only operation: `archon update` takes its pre-upgrade backup through
+ * the same deps. The table asks `userOf` only of a user, which the CLI acts as only for a chat member's
+ * turn credential (`CliCaller`); the operator it lets through without asking.
  */
 export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps> {
-  return { install: homeBackupInstall(await getArchonVersion()), roleOf: async () => undefined };
+  return { install: homeBackupInstall(await getArchonVersion()), userOf: getUserById };
 }
 
 /**
@@ -577,25 +594,31 @@ async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['project
 /**
  * What the operator operations read from the CLI, over the CLI's workflow host: the deps an
  * operation command and `archon chat`'s operation tools run over. `cwd` is the directory the
- * CLI runs in; a resumed run continues in a detached owner process started there.
+ * CLI runs in; a resumed run continues in a detached owner process started there. A chat
+ * member exists only where distinct users do (only there is a turn credential minted).
  */
 export async function cliOperatorDeps(
   host: WorkflowHost,
   cwd: string,
-  forgeTrustedEnv: NodeJS.ProcessEnv
+  forgeTrustedEnv: NodeJS.ProcessEnv,
+  caller: CliCaller = OPERATOR_CALLER
 ): Promise<OperatorDeps> {
+  const distinctUsers = () => caller.kind === 'member';
+  // Resolved only when a start is written: most operations never read it, and choosing it
+  // can open the store.
+  const triggerHostId = async () => (await installTriggerHost(host.deps.store)).hostId;
+  // A CLI wakes no runs: a server, a wake pass or a resume continues an answered pause.
+  const hostWaking = 'wakes_none';
   return {
-    queue: operatorAttentionQueue(host.deps.store, host.records.isolation),
+    queue: operatorAttentionQueue(host.deps.store, host.records.isolation, hostWaking),
     operations: host.operations,
     projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
     endTurns: { store: host.deps.store },
-    // The CLI acts only as the operator, who reaches every conversation, so no conversation
-    // is ever looked up here.
     nodeSessions: {
       store: host.deps.store,
       getConversation: id => host.records.conversations.getConversationById(id),
-      distinctUsers: () => false,
+      distinctUsers,
     },
     // Loaded only when a resume continues a run, so other operations do not load the launch.
     continueRun: async (...args: Parameters<RunOperationDeps['continueRun']>) =>
@@ -604,6 +627,7 @@ export async function cliOperatorDeps(
     // needs no waker for it. Loaded only when a signal lands, like `continueRun`.
     continueSignaledWait: async (ref: string, runId: string) =>
       (await import('./workflow-continuations')).continueSignaledWait(host, ref, runId),
+    hostWaking,
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
     runCleanup: { store: host.deps.store },
@@ -618,22 +642,23 @@ export async function cliOperatorDeps(
     landings: { store: host.deps.store },
     links: { store: host.deps.store },
     operatorTokens,
+    oauthGrants,
     ...(await cliInstallDeps()),
     // A retry's starts are prepared here, before the operation reads them back.
     ...triggerRetryDeps(host, startedHere(host, 'trigger_retry')),
-    // A restart is recorded for the host this install's starts default to, and prepared here,
-    // its run detached, before the operation reads it back, as a retry's starts are.
+    // A restart is recorded on the install's trigger host, which every CLI drain covers, and
+    // prepared here, its run detached, before the operation reads it back, as a retry's
+    // starts are.
     ...runRestartDeps(host, {
-      hostId: defaultTriggerHost().hostId,
+      hostId: triggerHostId,
       started: startedHere(host, 'run_restart'),
     }),
     // A start is recorded and prepared here as a restart is, and runs as the CLI's user.
     ...runStartDeps(host, {
-      hostId: defaultTriggerHost().hostId,
+      hostId: triggerHostId,
       started: startedHere(host, 'run_start'),
       runAs: async () => (await cliRunAsUser(host.records.users)).runAsUserId,
-      // The CLI acts only as the operator, who reaches every conversation.
-      distinctUsers: () => false,
+      distinctUsers,
     }),
   };
 }
@@ -649,29 +674,39 @@ export async function cliOperatorOperation(
   name: OperatorOperationName,
   flags: OperationFlags,
   json: boolean | undefined,
-  context: { forgeTrustedEnv: NodeJS.ProcessEnv; cwd: string; subcommand: string | undefined }
+  context: {
+    forgeTrustedEnv: NodeJS.ProcessEnv;
+    cwd: string;
+    subcommand: string | undefined;
+    caller: CliCaller;
+  }
 ): Promise<number> {
   const [{ createCliWorkflowHost }, { isContinueSubcommand }] = await Promise.all([
     import('../utils/workflow-host'),
     import('../dispatch-guards'),
   ]);
-  const { forgeTrustedEnv, cwd, subcommand } = context;
+  const { forgeTrustedEnv, cwd, subcommand, caller } = context;
   const execution = isContinueSubcommand(subcommand)
     ? { forgeTrustedEnv }
     : name === 'runStart'
       ? { forgeTrustedEnv, preparesOnly: true as const }
       : undefined;
   const host = await createCliWorkflowHost(execution);
-  return operatorOperationCommand(host, name, flags, json, forgeTrustedEnv, cwd);
+  return operatorOperationCommand(host, name, flags, json, forgeTrustedEnv, cwd, caller);
 }
 
-/** The operator deps `archon chat`'s operation tools run over, on a workflow host of their own. */
+/**
+ * The workflow host `archon chat` follows its runs on, and the operator deps its starts and
+ * operation tools run over it. It prepares the starts a message writes, as `workflow run`'s
+ * host does, and hands each admitted run to a detached executor.
+ */
 export async function cliChatOperatorDeps(
   cwd: string,
   forgeTrustedEnv: NodeJS.ProcessEnv
-): Promise<OperatorDeps> {
+): Promise<{ host: WorkflowHost; operatorDeps: OperatorDeps }> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  return cliOperatorDeps(await createCliWorkflowHost(), cwd, forgeTrustedEnv);
+  const host = await createCliWorkflowHost({ forgeTrustedEnv, preparesOnly: true });
+  return { host, operatorDeps: await cliOperatorDeps(host, cwd, forgeTrustedEnv) };
 }
 
 /**
@@ -694,12 +729,14 @@ export async function invokeCliOperation<N extends OperatorOperationName>(
     input,
     actor,
     via
-  );
+  ).catch((error: unknown) => {
+    throw explainCallingRunUnknown(error);
+  });
 }
 
 /**
- * Operator operation `name` from the CLI, over the CLI's workflow host. `cwd` is the directory
- * the command runs in, the process's own unless `--cwd` names another.
+ * Operator operation `name` from the CLI, over the CLI's workflow host, as `caller`. `cwd` is
+ * the directory the command runs in, the process's own unless `--cwd` names another.
  */
 export async function operatorOperationCommand(
   host: WorkflowHost,
@@ -707,10 +744,12 @@ export async function operatorOperationCommand(
   flags: OperationFlags,
   json: boolean | undefined,
   forgeTrustedEnv: NodeJS.ProcessEnv,
-  cwd: string = process.cwd()
+  cwd: string = process.cwd(),
+  caller: CliCaller = OPERATOR_CALLER
 ): Promise<number> {
   // The store the command's text reads beside what the operations read.
-  const deps = { ...(await cliOperatorDeps(host, cwd, forgeTrustedEnv)), store: host.deps.store };
+  const operator = await cliOperatorDeps(host, cwd, forgeTrustedEnv, caller);
+  const deps = { ...operator, store: host.deps.store };
   return runOperationCommand(
     operatorOperations,
     deps,
@@ -720,7 +759,8 @@ export async function operatorOperationCommand(
     process.env,
     OPERATOR_TEXT,
     cliHosts(host, cwd),
-    cwd
+    cwd,
+    caller
   );
 }
 
@@ -739,6 +779,7 @@ export async function workflowTryCommand(
   const { forgeTrustedEnv, cwd, source } = context;
   // As `workflow run`: the start's preparation fetches with the forge credential.
   const host = await createCliWorkflowHost({ forgeTrustedEnv, preparesOnly: true });
+  // `workflow try` is not on the table, so a chat member never reaches it.
   const operator = await cliOperatorDeps(host, cwd, forgeTrustedEnv);
   const deps = {
     ...operator,

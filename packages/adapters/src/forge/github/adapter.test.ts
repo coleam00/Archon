@@ -97,7 +97,6 @@ const mockUpdateConversation = mock(async () => {});
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   getOrCreateConversation: mockGetOrCreateConversation,
   updateConversation: mockUpdateConversation,
@@ -161,6 +160,7 @@ const mockExecFileAsync = mock(async (_cmd: string, _args: string[]) => ({
 }));
 
 mock.module('@archon/git', () => ({
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   cloneRepository: mockCloneRepository,
   syncRepository: mockSyncRepository,
@@ -175,7 +175,7 @@ mock.module('@archon/git', () => ({
 }));
 
 import { GitHubAdapter } from './adapter';
-import type { GitHubApi, WebhookEvent } from './types';
+import type { WebhookEvent } from './types';
 // Namespace import so the dedup tests can spyOn(core, 'handleMessage') — the
 // orchestrator entry point the adapter calls after webhook setup succeeds.
 import * as core from '@archon/core';
@@ -209,7 +209,7 @@ let handleMessageSpy: ReturnType<typeof spyOn<typeof core, 'handleMessage'>>;
 let setupAppRepositorySpy: ReturnType<typeof spyOn<typeof clone, 'setupAppRepository'>>;
 
 beforeAll(() => {
-  handleMessageSpy = spyOn(core, 'handleMessage').mockImplementation(async () => {});
+  handleMessageSpy = spyOn(core, 'handleMessage').mockImplementation(async () => 'answered');
   setupAppRepositorySpy = spyOn(clone, 'setupAppRepository').mockResolvedValue(undefined);
 });
 
@@ -233,8 +233,8 @@ function unclonedPath(): string {
 
 /**
  * Every Octokit REST endpoint `handleWebhook()` can reach, stubbed to RESOLVE:
- * `repos.get` (step 7), `issues.createComment` (postComment), `pulls.get`
- * (step 10, PR payloads) and `issues.listComments` (step 12, thread context).
+ * `repos.get` (step 7), `issues.createComment` (postComment) and
+ * `issues.listComments` (step 12, thread context).
  *
  * Resolving is the point. A stub that only makes `repos.get` REJECT looks
  * complete but merely stops the flow at step 7's catch-and-return, leaving
@@ -250,34 +250,8 @@ type ListComments = (args: ListCommentsArgs) => Promise<{
   data: { body?: ListComment['body'] | null; user?: ListCommentUser | null }[];
 }>;
 type RepositoryData = Awaited<ReturnType<Octokit['rest']['repos']['get']>>['data'];
-type PullRequestData = Awaited<ReturnType<Octokit['rest']['pulls']['get']>>['data'];
-
-type LinkedIssuesQuery = GitHubApi['graphql'];
-
-/** The `owner/repo#number` a linked-issue query selects, read from its bindings. */
-function selectedPullRequest(query: string, parameters: Record<string, unknown>): string {
-  const repository = /repository\(owner: \$(\w+), name: \$(\w+)\)/.exec(query);
-  const pullRequest = /pullRequest\(number: \$(\w+)\)/.exec(query);
-  if (!repository || !pullRequest) throw new Error(`not a linked-issue query: ${query}`);
-  const [, owner = '', name = ''] = repository;
-  return `${String(parameters[owner])}/${String(parameters[name])}#${String(parameters[pullRequest[1] ?? ''])}`;
-}
-
-/**
- * The linked-issue lookup over a fake GitHub where `linked` maps `owner/repo#number`
- * to the issues that PR closes. Any other pull request does not exist.
- */
-function makeLinkedIssuesMock(linked: Record<string, number[]> = {}): Mock<LinkedIssuesQuery> {
-  return mock(async (query: string, parameters: Record<string, unknown>) => {
-    const numbers = linked[selectedPullRequest(query, parameters)];
-    if (numbers === undefined) return { repository: null };
-    const nodes = numbers.map(number => ({ number }));
-    return { repository: { pullRequest: { closingIssuesReferences: { nodes } } } };
-  });
-}
 
 interface OctokitStubs {
-  graphql: Mock<LinkedIssuesQuery>;
   reposGet: Mock<
     (
       args: NonNullable<Parameters<Octokit['rest']['repos']['get']>[0]>
@@ -285,16 +259,6 @@ interface OctokitStubs {
   >;
   listComments: Mock<ListComments>;
   createComment: Mock<CreateComment>;
-  pullsGet: Mock<
-    (args: NonNullable<Parameters<Octokit['rest']['pulls']['get']>[0]>) => Promise<{
-      data: {
-        head: Pick<PullRequestData['head'], 'ref' | 'sha'> & {
-          repo: Pick<NonNullable<PullRequestData['head']['repo']>, 'full_name'> | null;
-        };
-        base: { repo: Pick<PullRequestData['base']['repo'], 'full_name'> };
-      };
-    }>
-  >;
 }
 
 function makeCreateCommentMock(): Mock<CreateComment> {
@@ -316,28 +280,15 @@ function installOctokitStubs(
   overrides: Partial<Pick<OctokitStubs, 'createComment' | 'listComments'>> = {}
 ): OctokitStubs {
   const stubs: OctokitStubs = {
-    graphql: makeLinkedIssuesMock(),
     reposGet: mock(async () => ({ data: { default_branch: 'main' } })),
     listComments: overrides.listComments ?? makeListCommentsMock(),
     createComment: overrides.createComment ?? makeCreateCommentMock(),
-    pullsGet: mock(async () => ({
-      data: {
-        head: {
-          ref: 'feature-branch',
-          sha: 'abc123def456',
-          repo: { full_name: 'testuser/testrepo' },
-        },
-        base: { repo: { full_name: 'testuser/testrepo' } },
-      },
-    })),
   };
   // @ts-expect-error - replacing private Octokit client for testing
   adapter.octokit = {
-    graphql: stubs.graphql,
     rest: {
       repos: { get: stubs.reposGet },
       issues: { listComments: stubs.listComments, createComment: stubs.createComment },
-      pulls: { get: stubs.pullsGet },
     },
   };
   return stubs;
@@ -1157,7 +1108,7 @@ describe('GitHubAdapter', () => {
     });
   });
 
-  describe('PR comment isolation hints', () => {
+  describe('PR comment start', () => {
     // No GitHub call in the PR webhook path may use the server's ambient `gh`
     // login. A recording `gh` first on PATH catches a spawn; this file's
     // child_process and @archon/git mocks catch an exec.
@@ -1208,22 +1159,9 @@ describe('GitHubAdapter', () => {
       return JSON.stringify(event);
     }
 
-    async function expectForkVerdict(
-      headRepoFullName: string | undefined,
-      expected: boolean
-    ): Promise<void> {
+    test("a PR comment's runs start on the pull request's head", async () => {
       handleMessageSpy.mockClear();
-      const { pullsGet } = installOctokitStubs(adapter);
-      pullsGet.mockResolvedValueOnce({
-        data: {
-          head: {
-            ref: 'feature-branch',
-            sha: 'abc123def456',
-            repo: headRepoFullName === undefined ? null : { full_name: headRepoFullName },
-          },
-          base: { repo: { full_name: 'testuser/testrepo' } },
-        },
-      });
+      installOctokitStubs(adapter);
       rmSync(ghMarker, { force: true });
       mockExecFile.mockClear();
       mockExecFileAsync.mockClear();
@@ -1237,38 +1175,9 @@ describe('GitHubAdapter', () => {
         'testuser/testrepo#42',
         expect.anything(),
         expect.objectContaining({
-          isolationHints: expect.objectContaining({
-            isForkPR: expected,
-            prHead: { commit: 'abc123def456', ref: 'refs/pull/42/head' },
-          }),
+          pullRequest: { repo: { host: 'github.com', path: 'testuser/testrepo' }, number: 42 },
         })
       );
-    }
-
-    test('a PR comment finds its linked issues through the PAT client', async () => {
-      handleMessageSpy.mockClear();
-      const { graphql } = installOctokitStubs(adapter);
-      graphql.mockImplementation(makeLinkedIssuesMock({ 'testuser/testrepo#42': [12] }));
-
-      await adapter.handleWebhook(JSON.parse(createPullRequestCommentPayload()));
-
-      expect(handleMessageSpy).toHaveBeenCalledWith(
-        expect.anything(),
-        'testuser/testrepo#42',
-        expect.anything(),
-        expect.objectContaining({
-          isolationHints: expect.objectContaining({ linkedIssues: [12] }),
-        })
-      );
-    });
-
-    test.each([
-      ['a same-repository PR', 'testuser/testrepo', false],
-      ['a PR from another repository', 'contributor/testrepo', true],
-      ['a PR whose fork was deleted', undefined, true],
-      ['a PR whose head repository differs only in case', 'TestUser/TestRepo', true],
-    ] as const)('marks %s isForkPR=%p', async (_label, headRepo, expected) => {
-      await expectForkVerdict(headRepo, expected);
     });
   });
 
@@ -1300,14 +1209,12 @@ describe('GitHubAdapter', () => {
 
       type AppOctokit = {
         __installationId: number;
-        graphql: OctokitStubs['graphql'];
         rest: {
           issues: {
             createComment: Mock<CreateComment>;
             listComments: Mock<ListComments>;
           };
           repos: { get: OctokitStubs['reposGet'] };
-          pulls: { get: OctokitStubs['pullsGet'] };
         };
       };
 
@@ -1336,15 +1243,8 @@ describe('GitHubAdapter', () => {
           const reposGet: OctokitStubs['reposGet'] = mock(async () => ({
             data: { default_branch: 'main' },
           }));
-          const pullsGet: OctokitStubs['pullsGet'] = mock(async () => ({
-            data: {
-              head: { ref: 'feature', sha: 'abc123def', repo: { full_name: 'o/r' } },
-              base: { repo: { full_name: 'o/r' } },
-            },
-          }));
           oct = {
             __installationId: installationId,
-            graphql: makeLinkedIssuesMock(),
             rest: {
               issues: {
                 createComment: makeCreateCommentMock(),
@@ -1352,9 +1252,6 @@ describe('GitHubAdapter', () => {
               },
               repos: {
                 get: reposGet,
-              },
-              pulls: {
-                get: pullsGet,
               },
             },
           };
@@ -1458,6 +1355,7 @@ describe('GitHubAdapter', () => {
       // The turn replies while it handles the comment, as the orchestrator does.
       handleMessageSpy.mockImplementation(async (platform, conversationId) => {
         await platform.sendMessage(conversationId, 'reply');
+        return 'answered';
       });
       try {
         await comment('known');
@@ -1475,7 +1373,7 @@ describe('GitHubAdapter', () => {
         expect(createComment).toHaveBeenCalledTimes(3);
         expect(postedAsUser).toHaveBeenCalledTimes(1);
       } finally {
-        handleMessageSpy.mockImplementation(async () => {});
+        handleMessageSpy.mockImplementation(async () => 'answered');
         postedAsUser.mockRestore();
       }
     });
@@ -1507,47 +1405,6 @@ describe('GitHubAdapter', () => {
       expect(provider.invalidateRepo).toHaveBeenCalledTimes(1);
       expect(provider.invalidateRepo).toHaveBeenCalledWith('owner', 'repo');
       expect(provider.invalidate).not.toHaveBeenCalled();
-    });
-
-    test('a PR comment finds its linked issues through the installation client', async () => {
-      // No GITHUB_TOKEN and no `gh` login: the lookup must ride the App's client.
-      const { adapter, provider } = createAppModeAdapter();
-      // Only o/r's installation knows PR 42 links issue 12, so a lookup through
-      // another repository's client, or for another PR, finds nothing.
-      const octokit = await provider.getOctokit('o', 'r');
-      octokit.graphql.mockImplementation(makeLinkedIssuesMock({ 'o/r#42': [12] }));
-      handleMessageSpy.mockClear();
-
-      await adapter.handleWebhook({
-        action: 'created',
-        issue: {
-          number: 42,
-          title: 'Fix it',
-          body: 'Fixes #12',
-          user: { login: 'someone' },
-          labels: [],
-          state: 'open',
-          pull_request: { url: 'https://api.github.com/repos/o/r/pulls/42' },
-        },
-        comment: { body: '@archon review', user: { login: 'someone' } },
-        repository: {
-          owner: { login: 'o' },
-          name: 'r',
-          full_name: 'o/r',
-          html_url: 'https://github.com/o/r',
-          default_branch: 'main',
-        },
-        sender: { login: 'someone' },
-      });
-
-      expect(handleMessageSpy).toHaveBeenCalledWith(
-        expect.anything(),
-        'o/r#42',
-        expect.anything(),
-        expect.objectContaining({
-          isolationHints: expect.objectContaining({ linkedIssues: [12] }),
-        })
-      );
     });
 
     test('self-filter ignores comments authored by "<slug>[bot]"', async () => {

@@ -18,6 +18,7 @@ import {
 import { landingSourceText, resolveItemLanding } from '@archon/workflows/item-landing';
 import type { ResolvedItemLanding } from '@archon/workflows/schemas/item-landing';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+import { shellWord } from '@archon/workflows/shell-word';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { loadRepoConfig } from '../config/config-loader';
@@ -48,18 +49,13 @@ export function refuseInPlaceLanding(item: WorkflowItem, landing: ResolvedItemLa
   );
 }
 
-/** Quote a value for a shell unless it is plainly a single word, so the command runs as shown. */
-function shellArgument(value: string): string {
-  return /^[\w./:@%+=,-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-}
-
 /**
  * The command that creates `branch` on the remote of project `projectKey` and records it on
  * item `itemKey`. A branch such as `feat/$USER` is valid to git, so the values are
  * shell-quoted when they need it.
  */
 export function landingCreateCommand(projectKey: string, itemKey: string, branch: string): string {
-  return `archon landing record --project ${shellArgument(projectKey)} --item ${shellArgument(itemKey)} --branch ${shellArgument(branch)} --from <start-point>`;
+  return `archon landing record --project ${shellWord(projectKey)} --item ${shellWord(itemKey)} --branch ${shellWord(branch)} --from <start-point>`;
 }
 
 /**

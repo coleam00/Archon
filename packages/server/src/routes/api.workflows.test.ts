@@ -1,9 +1,11 @@
 import { afterAll, afterEach, beforeEach, describe, test, expect, mock, spyOn } from 'bun:test';
+import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { Codebase, ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
 import { execFileSync } from 'child_process';
 import { mkdtempSync, realpathSync } from 'fs';
+import * as fs from 'fs';
 import { mkdir, mkdtemp, readdir, writeFile, symlink as fsSymlink } from 'fs/promises';
 import { basename, dirname, join } from 'path';
 import * as os from 'os';
@@ -11,6 +13,7 @@ import { tmpdir } from 'os';
 import * as archonPaths from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { validationErrorHook } from './openapi-defaults';
+import { getLog } from './api-route-kit';
 import {
   makeTestComposedWorkflow,
   makeTestWorkflow,
@@ -82,7 +85,7 @@ mock.module('@archon/core', () => ({
   registerRepository: mock(async () => ({ success: true })),
   removeWorktree: mock(async () => ({ success: true })),
   ConversationNotFoundError: class extends Error {},
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   createLogger: () => ({
     fatal: mock(() => undefined),
     error: mock(() => undefined),
@@ -127,18 +130,19 @@ mock.module('@archon/workflows/command-validation', () => {
 
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
 }));
 mock.module('@archon/core/db/isolation-environments', () => ({ withCheckoutRemoval: mock() }));
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
   getWorkflowRunForAttention: mock(async () => null),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -439,6 +443,41 @@ async function refusal(response: Response): Promise<[number, string | undefined]
 }
 
 describe('cwd resolution', () => {
+  test('a stat failure other than ENOTDIR remains a server error', async () => {
+    await withProject({}, async (dir, app) => {
+      const denied = Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      const stat = spyOn(fs, 'statSync').mockImplementationOnce(() => {
+        throw denied;
+      });
+      const errorLog = spyOn(getLog(), 'error').mockImplementation(() => undefined);
+      try {
+        const response = await app.request(`/api/workflows?cwd=${encodeURIComponent(dir)}`);
+        expect(stat).toHaveBeenCalledWith(dir, { throwIfNoEntry: false });
+        expect(response.status).toBe(500);
+        expect(errorLog).toHaveBeenCalledTimes(1);
+      } finally {
+        errorLog.mockRestore();
+        stat.mockRestore();
+      }
+    });
+  });
+
+  test('a cwd beneath a regular file is refused without an error log', async () => {
+    await withProject({ 'README.md': '# not a directory\n' }, async (dir, app) => {
+      const cwd = encodeURIComponent(join(dir, 'README.md', 'sub'));
+      const errorLog = spyOn(getLog(), 'error').mockImplementation(() => undefined);
+      try {
+        expect(await refusal(await app.request(`/api/workflows?cwd=${cwd}`))).toEqual([
+          400,
+          'INVALID_CWD',
+        ]);
+        expect(errorLog).not.toHaveBeenCalled();
+      } finally {
+        errorLog.mockRestore();
+      }
+    });
+  });
+
   // These cases act on real files, so the list finds them through real discovery.
   beforeEach(() => mockDiscoverWorkflows.mockImplementation(realDiscoverWorkflows));
   afterEach(() => mockDiscoverWorkflows.mockImplementation(mockCatalog));
@@ -455,11 +494,12 @@ describe('cwd resolution', () => {
     try {
       await writeFile(join(outside, 'README.md'), '# not a directory\n');
       const app = makeApp();
-      // An existing unregistered directory, a regular file in it, a missing path and a
-      // relative spelling.
+      // An existing unregistered directory, a file, a path beneath that file, a missing
+      // path and a relative spelling.
       for (const cwd of [
         outside,
         join(outside, 'README.md'),
+        join(outside, 'README.md', 'sub'),
         join(outside, 'missing'),
         'tmp/project',
       ]) {

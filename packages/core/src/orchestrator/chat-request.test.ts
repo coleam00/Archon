@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /** Covers chat-request.ts, directly and through `handleMessage`; shared mocks live in `../test/orchestrator-agent-harness`. */
-import { unusedOperatorDeps } from '../test/operator-deps';
+import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { mkdir, mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -362,7 +362,7 @@ describe('chat turn credential delivery', () => {
         operatorDeps: unusedOperatorDeps,
         actor: operator,
       })
-    ).resolves.toBeUndefined();
+    ).resolves.toBe('failed');
     expect(mockSendQuery).not.toHaveBeenCalled();
   });
 
@@ -550,7 +550,14 @@ describe('chat turn credential delivery', () => {
         },
       }));
       await handleMessage(makePlatform(), 'conv-1', 'hello', {
-        operatorDeps: unusedOperatorDeps,
+        // One user: the sender's shell acts as the operator, so no turn credential is minted.
+        operatorDeps: operatorDepsWith({
+          nodeSessions: {
+            distinctUsers: () => false,
+            store: { deleteWorkflowNodeSessions: mock() },
+            getConversation: mock(),
+          },
+        }),
         actor,
       });
       const requestOptions = mockSendQuery.mock.calls[0]?.[3] as {

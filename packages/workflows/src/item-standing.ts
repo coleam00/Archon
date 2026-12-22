@@ -53,17 +53,17 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * - `waiting`: a run is paused, a question is open on the item, or it waits for an event
  *   outside Archon.
  * - `queued`: a start is admitted or waits for admission and has not begun.
- * - `done`: its change merged, whatever its last run did, or it has parts and every one of
- *   them is done.
- * - `stopped`, when it has parts not all done and a start was refused on it before launch
- *   (`refused_start` for any reason but `start_limit`): its work goes on in them, but
- *   nothing starts its own next stage.
- * - `resting`, when it has parts: its work goes on in them, so it never needs a decision of
- *   its own, whatever its last run did, and an end its outcome recorded does not finish them.
+ * When attention lists no stop for the item:
+ * - `done`: its change merged, or it has parts and every one of them is done.
+ * - `resting`, when it has parts: its work goes on in them, the stop list does not list a
+ *   quiet stop on it (`goesOnElsewhere`), and an end its outcome recorded does not finish them.
  * - `done`, when the end that holds on it (`readHoldingItemEnd`) is the engine's: a run's
  *   outcome its workflow declares finishes the item (`returns.ends`).
  * - `resting`, when an operator's end holds on it: the end is the decision a failed or
  *   stopped item waited for, and nothing more will happen on it.
+ *
+ * A stop attention lists places the item by the entries below, whatever merge, parts or end
+ * holds:
  * - `failed`: the queue holds a stop for a run of the item that failed.
  * - `waiting`, when the step the item is on failed with a scheduled resume still to come
  *   (`pendingScheduledResume`): a wake pass resumes it.
@@ -78,10 +78,11 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  *   stop back for a live step of an item it depends on.
  *
  * A `failed` or `stopped` item needs a decision: it stays so while the queue lists its stop.
- * A newer run, a merge or an end closes an ordinary stop, except that a run that failed with an
- * unknown outcome stays listed until it is resumed or abandoned. A loss of ownership is the
- * exception, as is a give-up: none of those close it, only resuming, abandoning, executing or
- * recovering its work. An item reads `done` only when the engine knows it is.
+ * A newer run, a merge or an end closes an ordinary stop in the queue. A run that failed with
+ * an unknown outcome stays listed until it is resumed or abandoned, and the item reads `failed`
+ * with it, merged or ended. A loss of ownership or a give-up closes only by resuming,
+ * abandoning, executing or recovering its work. An item reads `done` only when the engine
+ * knows it is.
  */
 export const ITEM_STANDING_STATES = [
   'running',
@@ -124,10 +125,14 @@ export function itemStanding(facts: {
   const status = (wanted: WorkflowRun['status']): boolean =>
     steps.some(run => run.status === wanted);
   const live = steps.filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status));
-  // A stop, a refused start and work nothing moves take no answer: they need a decision, so they
-  // do not make the item wait. Every other question, but for the two kinds below, is one the item waits on.
+  // A stop, a refused start, a start queued on a host nothing here drains and work nothing
+  // moves take no answer: they need a decision, so they do not make the item wait. Every other
+  // question, but for the two kinds below, is one the item waits on.
   const needsDecision = (question: StandingQuestion): boolean =>
-    question.kind === 'stopped' || question.kind === 'refused_start' || nothingMovesIt(question);
+    question.kind === 'stopped' ||
+    question.kind === 'refused_start' ||
+    question.kind === 'undrained_start' ||
+    nothingMovesIt(question);
   const stops = facts.questions.filter(needsDecision);
   // A stalled run is still running, and a failed run no stop shows did not move the item:
   // neither says anything about where the item stands.
@@ -137,13 +142,6 @@ export function itemStanding(facts: {
   );
   const at = live.at(-1) ?? steps.at(-1);
   const failedStop = stops.find(stop => stop.kind === 'stopped' && stop.failed !== undefined);
-  // A start refused before launch; one refused at its start limit is not: the limit is the
-  // item's own decision already made, so a split item stays at rest behind it.
-  const refusedBeforeLaunch = stops.some(
-    stop =>
-      stop.kind === 'refused_start' &&
-      !(stop.start !== undefined && 'reason' in stop.start && stop.start.reason === 'start_limit')
-  );
   // A loss that names a run anchors the item over one that names none (a lost preparation):
   // that run is what the operator recovers. The board's reason follows the same run.
   const losses = facts.questions.filter(nothingMovesIt);
@@ -155,7 +153,7 @@ export function itemStanding(facts: {
     // A queued start of a workflow that observes the item moves it nowhere, as its run would not.
     if (status('pending') || facts.queued.some(startMovesItem) || facts.held.length > 0)
       return 'queued';
-    const finished = finishedState(facts, refusedBeforeLaunch);
+    const finished = stops.length === 0 ? finishedState(facts) : undefined;
     if (finished !== undefined) return finished;
     if (failedStop !== undefined) return 'failed';
     // The step the item is on failed and a wake pass resumes it by itself.
@@ -183,11 +181,7 @@ export function itemStanding(facts: {
 type StandingQuestion = Pick<AttentionQueueItem, 'kind'> &
   Partial<Pick<StoppedQueueItem, 'failed' | 'stoppedIn'>> &
   Partial<Pick<Extract<AttentionQueueItem, { kind: 'owner_lost' }>, 'run'>> &
-  Partial<Pick<Extract<AttentionQueueItem, { kind: 'unreadable' }>, 'reason'>> & {
-    /** The start a question is about; for a `refused_start`, with why it was refused. */
-    start?: QuestionStart<AttentionQueueItem>;
-  };
-type QuestionStart<T> = T extends { start?: infer Start } ? Start : never;
+  Partial<Pick<Extract<AttentionQueueItem, { kind: 'unreadable' }>, 'reason'>>;
 
 /**
  * A question attention lists for work nothing moves until an operator resumes, abandons,
@@ -205,21 +199,20 @@ function nothingMovesIt(question: StandingQuestion): boolean {
 }
 
 /**
- * `done`, `resting` or (for parts and a start refused before launch) `stopped` when a merge,
- * the item's parts or an end that holds decide where an item nothing runs, waits or queues on
- * stands, in `itemStandingSchema`'s order; else undefined.
+ * `done` or `resting` when a merge, the item's parts or an end that holds decide where an item
+ * stands that nothing runs, waits or queues on and for which attention lists no stop, in
+ * `itemStandingSchema`'s order; else undefined.
  */
 function finishedState(
-  facts: Pick<Parameters<typeof itemStanding>[0], 'merged' | 'parts' | 'ended'>,
-  refusedBeforeLaunch: boolean
-): 'done' | 'resting' | 'stopped' | undefined {
+  facts: Pick<Parameters<typeof itemStanding>[0], 'merged' | 'parts' | 'ended'>
+): 'done' | 'resting' | undefined {
   const { parts } = facts;
   // An item with no parts is not done by them: `every` holds on an empty list.
   const partsDone = parts.length > 0 && parts.every(part => part.done);
   if (facts.merged || partsDone) return 'done';
-  // An item that goes on in its parts needs no decision of its own, except a start refused
-  // on it before launch: nothing else starts its next stage.
-  if (parts.length > 0) return refusedBeforeLaunch ? 'stopped' : 'resting';
+  // Its work goes on in its parts. The stop list has already hidden a quiet stop on an item
+  // with parts (`goesOnElsewhere`), so with none listed nothing waits on a decision here.
+  if (parts.length > 0) return 'resting';
   if (facts.ended === 'outcome') return 'done';
   if (facts.ended === 'operator') return 'resting';
   return undefined;

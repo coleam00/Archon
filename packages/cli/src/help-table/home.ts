@@ -21,6 +21,10 @@ export const homeHelp: HelpGroup = {
       'backupRestore',
       'Put a backup back, with the server and every waker stopped; what it replaces is kept under restores/'
     ),
+    operationEntry(
+      'backupCompact',
+      'Shrink the SQLite database file, with the server and every waker stopped'
+    ),
     {
       command: 'home',
       subcommand: 'backup-schedule',

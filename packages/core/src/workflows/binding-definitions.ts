@@ -17,7 +17,6 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
-import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
 import {
   bindingDefinitionsPlan,
   baseRefName,
@@ -78,12 +77,7 @@ async function captureSource(
       const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
       return {
         source,
-        discovered: await discoverWorkflowsWithConfig(
-          cwd,
-          host.deps.loadConfig,
-          host.deps.providers,
-          source.roots
-        ),
+        discovered: await discoverWorkflowsWithConfig(cwd, host.deps.loadConfig, source.roots),
       };
     } catch (error) {
       await disposeWorkflowSource({ captureRoot: source.anchor.root });
@@ -132,20 +126,28 @@ async function preparedLanding(
 }
 
 /**
- * The item a binding start is on: the one admission's `namedItem` writes the run onto,
- * the binding's key, else the receipt's, in the project of the launch cwd. `item` is null
- * while the item is not written yet. Null for a start on no item, or in a project not
- * registered yet.
+ * The key of the item a binding start is on: the binding's, else the receipt's. Undefined for
+ * a start on no item.
  */
-export async function bindingItem(
+export async function bindingItemKey(
   host: WorkflowHost,
   intent: ResourceStartBindingIntent,
   receiptId: string
+): Promise<string | undefined> {
+  return intent.itemKey ?? (await host.deps.store.getStartReceipt(receiptId))?.itemKey ?? undefined;
+}
+
+/**
+ * The item `itemKey` names: the one admission's `namedItem` writes the run onto, in
+ * `codebase`, the registered project of the launch cwd. `item` is null while the item is
+ * not written yet. Null in a project not registered yet.
+ */
+export async function bindingItem(
+  host: WorkflowHost,
+  codebase: Codebase | null,
+  itemKey: string
 ): Promise<StartItemPlace | null> {
-  const itemKey = intent.itemKey ?? (await host.deps.store.getStartReceipt(receiptId))?.itemKey;
-  if (!itemKey) return null;
   // No registered project means no item yet: admission registers it and writes the item new.
-  const { codebase } = await resolveCodebaseForPath(intent.launch.cwd, host.records.codebases);
   if (!codebase) return null;
   const projectKey = projectKeyForCodebase(codebase, codebase.default_cwd);
   const found = await host.deps.store.getItemRuns(projectKey, itemKey);

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test';
+import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import type * as Git from './index';
 import { clearLogger, output, branch, git, repo, worktree } from './test-fixtures/git-harness';
 
@@ -12,13 +13,13 @@ describe('git utilities', () => {
     execSpy.mockRestore();
   });
 
-  describe('hasUncommittedChangesStrict', () => {
+  describe('readRemovalWork', () => {
     test.each(['', '?? new-file\0', ' M tracked\0'])(
       'uses explicit removal status flags and record presence: %j',
       async stdout => {
         execSpy.mockResolvedValue({ stdout, stderr: '' });
-        expect(await git.hasUncommittedChangesStrict(worktree('/workspace/wt'))).toBe(
-          stdout.length > 0
+        expect(await git.readRemovalWork(worktree('/workspace/wt'))).toBe(
+          stdout.length > 0 ? 'status' : 'none'
         );
         expect(execSpy).toHaveBeenCalledWith(
           'git',
@@ -31,7 +32,7 @@ describe('git utilities', () => {
             '--untracked-files=all',
             '--ignore-submodules=none',
           ],
-          { timeout: 5 * 60 * 1000 }
+          { timeout: GIT_TREE_TIMEOUT_MS }
         );
       }
     );
@@ -39,9 +40,7 @@ describe('git utilities', () => {
     test('propagates status failures rather than reporting dirty state', async () => {
       const failure = new Error('status unavailable');
       execSpy.mockRejectedValue(failure);
-      await expect(git.hasUncommittedChangesStrict(worktree('/workspace/wt'))).rejects.toBe(
-        failure
-      );
+      await expect(git.readRemovalWork(worktree('/workspace/wt'))).rejects.toBe(failure);
     });
   });
 
@@ -53,12 +52,13 @@ describe('git utilities', () => {
     ] as const)('%s', async (_name, stdout, expected) => {
       execSpy.mockResolvedValue(output(stdout));
       expect(await git.hasUncommittedChanges(repo('/workspace/repo'))).toBe(expected);
-      expect(execSpy).toHaveBeenCalledWith('git', [
-        '-C',
-        '/workspace/repo',
-        'status',
-        '--porcelain',
-      ]);
+      expect(execSpy).toHaveBeenCalledWith(
+        'git',
+        ['-C', '/workspace/repo', 'status', '--porcelain'],
+        {
+          timeout: GIT_TREE_TIMEOUT_MS,
+        }
+      );
     });
 
     test('returns false for structured repository absence', async () => {

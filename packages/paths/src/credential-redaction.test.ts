@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import {
   redactCredentialText,
   redactCredentialValues,
+  redactKnownSecrets,
   redactLogLine,
   registerSecret,
 } from './credential-redaction';
@@ -13,6 +14,8 @@ const ENV_KEYS = [
   'GITEA_TOKEN',
   'SHORT_TOKEN',
   'DB_PASSWORD',
+  'SCHEME_TOKEN',
+  'INPUTS_KEY',
 ] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
 
@@ -65,6 +68,23 @@ describe('redactCredentialValues', () => {
 
   it('masks an unregistered GitHub App installation token by its prefix', () => {
     expect(redactCredentialValues(`x ghs_${'a'.repeat(36)} y`)).toBe('x [REDACTED] y');
+  });
+});
+
+describe('redactKnownSecrets', () => {
+  it('leaves a secret-named env value of this process as is', () => {
+    process.env.INPUTS_KEY = 'abc';
+    expect(redactKnownSecrets('{"head":"abc-feature"}')).toBe('{"head":"abc-feature"}');
+  });
+
+  it('masks passed and registered values, also JSON-escaped, and installation tokens', () => {
+    const passed = 'passed-"token"-value';
+    const registered = 'registered-for-parsed-reply';
+    registerSecret(registered);
+    const reply = JSON.stringify({ passed, registered, app: `ghs_${'b'.repeat(36)}` });
+    expect(redactKnownSecrets(reply, [passed])).toBe(
+      '{"passed":"[REDACTED]","registered":"[REDACTED]","app":"[REDACTED]"}'
+    );
   });
 });
 
@@ -140,5 +160,37 @@ describe('redactLogLine', () => {
   it('returns a line without secrets unchanged', () => {
     const line = '{"level":30,"msg":"plain"}\n';
     expect(redactLogLine(line)).toBe(line);
+  });
+
+  it('masks URL userinfo when it is the only secret on the line', () => {
+    const line = `${JSON.stringify({ msg: 'clone failed for https://tok123@github.com/o/r.git' })}\n`;
+    const masked = redactLogLine(line);
+    expect(JSON.parse(masked)).toEqual({ msg: 'clone failed for https://***@github.com/o/r.git' });
+    expect(masked.endsWith('\n')).toBe(true);
+  });
+
+  it('returns a line with a credential-free URL unchanged', () => {
+    const line = '{"level":30,"msg":"cloning https://github.com/o/r.git"}\n';
+    expect(redactLogLine(line)).toBe(line);
+  });
+
+  it('masks a URL query when `?` is the only remote-credential trigger', () => {
+    const line = `${JSON.stringify({ msg: 'clone failed for https://github.com/o/r?token=secret' })}\n`;
+    expect(JSON.parse(redactLogLine(line))).toEqual({
+      msg: 'clone failed for https://github.com/o/r?***',
+    });
+  });
+
+  it('masks a host path query when `#` is the only remote-credential trigger', () => {
+    const line = `${JSON.stringify({ msg: "push failed to 'git.example:a/b#secret'" })}\n`;
+    expect(JSON.parse(redactLogLine(line))).toEqual({
+      msg: "push failed to 'git.example:a/b#***'",
+    });
+  });
+
+  it('masks URL userinfo before replacing a secret equal to the scheme', () => {
+    process.env.SCHEME_TOKEN = 'git+https';
+    const line = `${JSON.stringify({ msg: 'git+https://tok123@h/x' })}\n`;
+    expect(JSON.parse(redactLogLine(line))).toEqual({ msg: '[REDACTED]://***@h/x' });
   });
 });

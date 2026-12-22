@@ -7,6 +7,7 @@ import { makeTestWorkflow } from './test-utils';
 import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
 import { nodeOutcomesListingSchema } from './schemas/node-outcomes';
 import { nodeArtifactsListingSchema } from './schemas/node-artifact';
+import { processHasExited } from '@archon/paths/test-utils';
 
 const { temporaryDirectory } = useDryRunFiles();
 const verdictSchema = {
@@ -85,16 +86,6 @@ describe('dry-run until_bash', () => {
       const ending =
         exit === 'success' ? 'exit 0' : exit === 'signal' ? 'kill -TERM $$' : 'while :; do :; done';
       let pid: number | undefined;
-      const alive = () => {
-        if (pid === undefined || pid <= 0) return false;
-        try {
-          process.kill(pid, 0);
-          return true;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
-          return false;
-        }
-      };
       try {
         const result = await dryRunWorkflow({
           cwd,
@@ -121,11 +112,11 @@ ${ending}`,
         pid = Number(readFileSync(join(cwd, 'child-pid'), 'utf8'));
         expect(pid).toBeGreaterThan(0);
         expect(result.outcome).toBe(exit === 'success' ? 'completed' : 'failed');
-        expect(alive()).toBe(false);
+        expect(processHasExited(pid)).toBe(true);
       } finally {
         if (pid === undefined && existsSync(join(cwd, 'child-pid')))
           pid = Number(readFileSync(join(cwd, 'child-pid'), 'utf8'));
-        if (alive()) process.kill(pid!, 'SIGKILL');
+        if (pid !== undefined && !processHasExited(pid)) process.kill(pid, 'SIGKILL');
       }
     }
   );

@@ -14,6 +14,10 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import {
+  cancelledByNodeLabel,
+  readCancelledByNode,
+} from '@archon/workflows/schemas/run-terminal-reason';
+import {
   TERMINAL_WORKFLOW_STATUSES,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
@@ -130,9 +134,14 @@ function settlesFollow(cwd: string): (run: WorkflowRun) => Promise<boolean> {
   };
 }
 
-/** The line and exit code of the run a follow ended on: its result, or the wait it is on. */
+/**
+ * The line and exit code of the run a follow ended on: its result, or the wait it is on. A run
+ * its own `cancel:` node ended stopped on purpose, so it exits 0 as the engine's result counts it.
+ */
 function endOf(run: WorkflowRun): { line: string | undefined; code: number } {
   if (run.status === 'completed') return { line: undefined, code: 0 };
+  const byNode = run.status === 'cancelled' ? readCancelledByNode(run.metadata) : undefined;
+  if (byNode !== undefined) return { line: cancelledByNodeLabel(byNode), code: 0 };
   if (TERMINAL_WORKFLOW_STATUSES.includes(run.status))
     return {
       line: `Workflow run ${run.id} ${run.status}. Inspect it: archon workflow get ${run.id}`,
@@ -185,14 +194,17 @@ async function followRun(
 }
 
 /**
- * Follow the run a start admitted, or will admit once queued, to its end: 0 when it completed,
- * 1 when it failed or was cancelled, 0 when it waits for an operator, which the last line says,
- * and 130 when Ctrl-C stopped the follow, which leaves the run running.
+ * Follow the run a start admitted, or will admit once queued, to its end: 0 when it completed or
+ * its own `cancel:` node ended it, 1 when it failed or was cancelled otherwise, 0 when it waits
+ * for an operator, which the last line says,
+ * and 130 when Ctrl-C stopped the follow, which leaves the run running. `onAdmitted` hears the
+ * run id once the start is admitted, before its transcript.
  */
 export async function followStartedRun(
   host: Follow,
   start: RunStarted,
-  cwd: string
+  cwd: string,
+  onAdmitted?: (runId: string) => Promise<void>
 ): Promise<number> {
   const controller = new AbortController();
   const stop = (): void => controller.abort();
@@ -203,6 +215,7 @@ export async function followStartedRun(
       console.error(`Error: ${admitted.ended}`);
       return 1;
     }
+    if (admitted !== undefined) await onAdmitted?.(admitted.runId);
     const code =
       admitted === undefined
         ? INTERRUPTED_EXIT

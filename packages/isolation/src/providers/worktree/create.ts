@@ -3,6 +3,7 @@
  * locked checkout of the request's branch, finish its setup, and unlock it.
  */
 
+import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
 import { randomUUID } from 'crypto';
 import { access, stat, writeFile } from 'fs/promises';
 import { join } from 'path';
@@ -48,7 +49,6 @@ import { worktreeBaseFor, worktreePathFor } from './location';
 import { releaseSetupLock, rollBackOnFailure } from './setup-lock';
 import {
   CREATION_MARKER,
-  GIT_OPERATION_TIMEOUT_MS,
   getForkReviewBranch,
   getLog,
   pathExists,
@@ -292,7 +292,7 @@ async function checkOutBranch(
   // here could cut the code from a newer commit than the definitions.
   const startCommit = request.workflowType === 'task' ? request.startCommit : undefined;
   const baseBranch = startCommit
-    ? await ensureStartCommit(repoPath, startCommit, remote, request)
+    ? await ensureStartCommit(repoPath, startCommit, remote, request, preferredBaseBranch?.source)
     : remote.kind === 'remote'
       ? await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name, request)
       : remote.baseBranch;
@@ -312,7 +312,7 @@ async function checkOutBranch(
   if (prHead) {
     await rollBackOnFailure(repoPath, worktreePath, setupLockReason, () =>
       execFileAsync('git', ['-C', worktreePath, 'checkout', '--quiet', '--detach'], {
-        timeout: GIT_OPERATION_TIMEOUT_MS,
+        timeout: GIT_TREE_TIMEOUT_MS,
       })
     );
   }
@@ -415,11 +415,36 @@ export async function resolveWorktreeBase(
   repoPath: RepoPath,
   worktreeConfig: WorktreeCreateConfig | null,
   inputs: WorktreeBaseInputs
-): Promise<{ remote: string; branch: string | undefined } | { remote: undefined; branch: string }> {
+): Promise<
+  | { remote: string; branch: string | undefined; source?: BaseBranchSource }
+  | { remote: undefined; branch: string; source?: BaseBranchSource }
+> {
   const remote = await resolveRemote(repoPath, worktreeConfig?.remote);
   const preferred = preferredBase(inputs, worktreeConfig);
-  if (remote.kind === 'remote') return { remote: remote.name, branch: preferred };
-  return { remote: undefined, branch: await resolveLocalBase(repoPath, preferred) };
+  if (remote.kind === 'remote')
+    return {
+      remote: remote.name,
+      branch: preferred?.branch,
+      ...(preferred === undefined ? {} : { source: preferred.source }),
+    };
+  return {
+    remote: undefined,
+    branch: await resolveLocalBase(repoPath, preferred),
+    ...(preferred === undefined ? {} : { source: preferred.source }),
+  };
+}
+
+/**
+ * `start` is a base the start itself carries (`landing` or `baseOverride`): core writes an
+ * operator's `--base`, an item's landing branch, a trigger file's base or a restart's recorded
+ * base there, and isolation cannot tell which.
+ */
+export type BaseBranchSource = 'start' | 'worktree_config' | 'project';
+
+/** A base branch a worktree is cut from, and the setting that named it. */
+interface PreferredBase {
+  branch: string;
+  source: BaseBranchSource;
 }
 
 /**
@@ -431,10 +456,33 @@ export async function resolveWorktreeBase(
 function preferredBase(
   inputs: WorktreeBaseInputs,
   worktreeConfig: WorktreeCreateConfig | null
-): string | undefined {
-  return (
-    inputs.landing?.branch ?? inputs.baseOverride ?? worktreeConfig?.baseBranch ?? inputs.baseBranch
-  );
+): PreferredBase | undefined {
+  const given = inputs.landing?.branch ?? inputs.baseOverride;
+  if (given) return { branch: given, source: 'start' };
+  if (worktreeConfig?.baseBranch)
+    return { branch: worktreeConfig.baseBranch, source: 'worktree_config' };
+  if (inputs.baseBranch) return { branch: inputs.baseBranch, source: 'project' };
+  return undefined;
+}
+
+/**
+ * How to fix a base branch that does not exist, worded for the setting that named it; isolation
+ * cannot import core's operator declarations, so the operation is named here. `project` names it.
+ */
+export function baseBranchFix(
+  source: BaseBranchSource,
+  project?: { id: string; name: string }
+): string {
+  switch (source) {
+    case 'start':
+      return "It is the base this start was given: the one its start named, its item's landing branch, its trigger file's base, or for a restart the base its run started from. Create the branch, or start again with a base that exists (on the CLI: `--base <branch>` on `archon workflow run`, or `archon landing record` for an item's landing branch).";
+    case 'worktree_config':
+      return 'It is worktree.baseBranch in .archon/config.yaml: create the branch, or change or remove that setting.';
+    case 'project':
+      return project === undefined
+        ? "It is the project's base branch: create it, or change it with projectSet (on the CLI: `archon project set --project <project> --base-branch <branch>`, or `--clear-base-branch` to follow the remote's default branch)."
+        : `It is the base branch of project "${project.name}": create it, or change it with projectSet (on the CLI: \`archon project set --project "${project.id}" --base-branch <branch>\`, or \`--clear-base-branch\` to follow the remote's default branch).`;
+  }
 }
 
 /** Where a new worktree comes from: a remote to fetch the base from, or a local base. */
@@ -502,16 +550,15 @@ async function resolveRemote(
  * one is set, else the checkout's current branch. Nothing is fetched or synced, and
  * a detached HEAD with no configured base is refused rather than guessed.
  */
-async function resolveLocalBase(repoPath: RepoPath, preferredBaseBranch?: string): Promise<string> {
-  if (preferredBaseBranch) {
-    if (!(await commitOf(repoPath, `refs/heads/${preferredBaseBranch}`))) {
+async function resolveLocalBase(repoPath: RepoPath, preferred?: PreferredBase): Promise<string> {
+  if (preferred) {
+    if (!(await commitOf(repoPath, `refs/heads/${preferred.branch}`))) {
       throw new IsolationFailure(
         'configured_branch_missing',
-        `Base branch '${preferredBaseBranch}' does not exist in ${repoPath}, which has no git remote. ` +
-          'Create the branch, or change `--base` or worktree.baseBranch in .archon/config.yaml.'
+        `Base branch '${preferred.branch}' does not exist in ${repoPath}, which has no git remote. ${baseBranchFix(preferred.source)}`
       );
     }
-    return preferredBaseBranch;
+    return preferred.branch;
   }
 
   let current: string;
@@ -562,13 +609,16 @@ async function ensureStartCommit(
   repoPath: RepoPath,
   startCommit: { commit: string; branch: BranchName },
   remote: WorktreeStart,
-  request: SyncRequest
+  request: SyncRequest,
+  /** The setting that named the base when the definitions were read with these inputs. */
+  source: BaseBranchSource | undefined
 ): Promise<string> {
   const present = async (): Promise<boolean> =>
     (await commitOf(repoPath, startCommit.commit)) !== undefined;
   if (await present()) return startCommit.branch;
   if (remote.kind === 'remote') {
-    await syncWorkspaceBeforeCreate(repoPath, startCommit.branch, remote.name, request);
+    const base = { branch: startCommit.branch, source };
+    await syncWorkspaceBeforeCreate(repoPath, base, remote.name, request);
     if (await present()) return startCommit.branch;
   }
   const fetched =
@@ -585,9 +635,10 @@ async function ensureStartCommit(
  * latest code on the base branch. The worktree is cut from `<remote>/<branch>`.
  *
  * Branch resolution:
- * - If configuredBaseBranch is provided: Uses that branch. Fails with actionable
- *   error if the branch doesn't exist - no silent fallback to default.
- * - If configuredBaseBranch is omitted: Auto-detects the default branch via git.
+ * - If `base` is provided: Uses that branch. Fails, with the fix for the setting that
+ *   named it when `base.source` is known, if the branch doesn't exist - no silent
+ *   fallback to default.
+ * - If `base` is omitted: Auto-detects the default branch via git.
  *
  * All sync failures are fatal — creating a worktree from an unknown
  * start-point risks branching from the wrong commit.
@@ -596,13 +647,13 @@ type SyncRequest = Pick<IsolationRequest, 'landing'>;
 
 async function syncWorkspaceBeforeCreate(
   repoPath: RepoPath,
-  configuredBaseBranch: string | undefined,
+  base: { branch: string; source: BaseBranchSource | undefined } | undefined,
   remote: string,
   { landing }: SyncRequest
 ): Promise<string> {
   try {
     getLog().debug(
-      { repoPath, branch: configuredBaseBranch ?? 'auto-detect', remote },
+      { repoPath, branch: base?.branch ?? 'auto-detect', remote },
       'workspace_sync_starting'
     );
     // Only hard-reset for Archon-managed clones when creating isolated worktrees. A
@@ -610,16 +661,22 @@ async function syncWorkspaceBeforeCreate(
     // never moved, since the cut reads the remote-tracking ref anyway. An item's landing
     // branch is only fetched too (see `WorktreeLanding`).
     const reset = isInsideArchonWorkspaces(repoPath) && landing === undefined;
-    const { branch } = await syncWorkspace(
-      repoPath,
-      configuredBaseBranch ? toBranchName(configuredBaseBranch) : undefined,
-      { mode: reset ? 'reset' : 'fetch-only', remote, env: landing?.remoteEnv }
-    );
+    const { branch } = await syncWorkspace(repoPath, base ? toBranchName(base.branch) : undefined, {
+      mode: reset ? 'reset' : 'fetch-only',
+      remote,
+      env: landing?.remoteEnv,
+    });
     getLog().debug({ repoPath, branch, remote }, 'workspace_synced');
     return branch;
   } catch (error) {
-    // The configured branch is proven absent; its message carries the config remedy.
-    if (error instanceof ConfiguredBaseBranchNotFoundError) throw error;
+    // The named branch is proven absent: the fix is the setting that named it.
+    if (error instanceof ConfiguredBaseBranchNotFoundError)
+      throw new ConfiguredBaseBranchNotFoundError(
+        error.branch,
+        error.remote,
+        base?.source === undefined ? undefined : baseBranchFix(base.source),
+        { cause: error }
+      );
     const err = error instanceof Error ? error : new Error(String(error));
     throw new Error(
       `Failed to fetch base branch from '${remote}': ${err.message}. Check your network connection and remote configuration.`,

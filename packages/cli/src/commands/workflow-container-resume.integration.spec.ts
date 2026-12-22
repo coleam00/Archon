@@ -16,6 +16,7 @@ import { ContainerBackend } from '@archon/isolation';
 import * as isolation from '@archon/isolation';
 import * as git from '@archon/git';
 import * as credentials from '@archon/workflows/run-preflight';
+import type { RunPreflightNotes } from '@archon/workflows/run-preflight';
 import * as subprocess from '@archon/workflows/subprocess';
 import { isWorkflowWaitContext, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
@@ -32,6 +33,8 @@ import { operatorOperationCommand } from './operator-operations';
 import { continueResumedRun } from './workflow-control';
 import * as launch from './workflow-run-launch';
 import { OwnedRunLease } from '../utils/owned-run-lease';
+
+const NO_NOTES: RunPreflightNotes = { credentials: [], modelListings: [] };
 
 const roots = trackTempRoots();
 skipFsyncInThisFile();
@@ -118,7 +121,7 @@ async function prepare(root: string, home: string) {
   // The node-start checkout probe runs `docker exec` through execFileAsync; answer it as a
   // missing container would instead of spawning a real docker for the made-up container id.
   watch(spyOn(git, 'execFileAsync')).mockRejectedValue(new Error('No such container'));
-  const auth = watch(spyOn(credentials, 'assertRunCredentials')).mockResolvedValue([]);
+  const auth = watch(spyOn(credentials, 'assertRunCredentials')).mockResolvedValue(NO_NOTES);
   // Set by a test whose resumed node builds a verification image. The container mounts
   // `$ARTIFACTS_DIR` at the same host path, so the node's `docker build --iidfile` record
   // lands where cleanup looks for it.
@@ -320,7 +323,8 @@ test('a stale candidate never restarts or tears down another execution', async (
   await fixture(async f => {
     const candidate = await f.paused();
     const admitted = await f.store.resumeWorkflowRun(candidate.id);
-    await f.command(candidate);
+    // A first attempt reports the lost claim, so the resume's launcher hears it.
+    await expect(f.command(candidate)).rejects.toThrow('already continuing in another process');
     expect(f.resume).not.toHaveBeenCalled();
     expect(f.destroy).not.toHaveBeenCalled();
     expect(f.suspend).not.toHaveBeenCalled();
@@ -331,14 +335,14 @@ test('a stale candidate never restarts or tears down another execution', async (
   });
 });
 
-test('a live-owner collision stops untouched and permits ordinary retry', async () => {
+test('a live-owner collision fails untouched and permits ordinary retry', async () => {
   await fixture(async f => {
     const candidate = await f.paused();
     const owner = await startRunLiveOwner(candidate.id);
     try {
       const result = await captureCommand({}, () => f.command(candidate));
-      expect(result.status).toBe(0);
-      expect(result.output).toContain('already continuing in another process');
+      expect(result.status).not.toBe(0);
+      expect(result.output).toContain(`Run ${candidate.id} was not continued`);
       const untouched = await f.store.getWorkflowRun(candidate.id);
       expect(untouched?.status).toBe('paused');
       expect(untouched?.metadata).toEqual(candidate.metadata);
@@ -371,7 +375,8 @@ test.each([undefined, 'approved', 'rejected'] as const)(
             }
       );
       expect(f.resume).toHaveBeenCalledTimes(1);
-      expect(f.auth).toHaveBeenLastCalledWith(f.host.deps, expect.anything(), {
+      // The engine passes its own run-scoped deps (`withContainerRelease`), not the host's.
+      expect(f.auth).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), {
         cwd: f.cwd,
         execContext: { kind: 'container', containerId: 'restarted' },
       });
@@ -414,13 +419,19 @@ test.each(['apply', 'discard'] as const)(
       expect(f.discard).not.toHaveBeenCalled();
       expect(f.destroy).not.toHaveBeenCalled();
 
+      // The e2e smoke's leak check reads Docker as soon as `workflow wait` sees the run
+      // ended, so the container must go before the completed status is written.
+      const statusAtDestroy: (string | undefined)[] = [];
+      f.destroy.mockImplementation(async () => {
+        statusAtDestroy.push((await host.deps.store.getWorkflowRun(run.id))?.status);
+      });
       await continueResumedRun(host, run.id);
       const done = await host.deps.store.getWorkflowRun(run.id);
       expect(done?.status).toBe('completed');
       expect(done?.metadata.writeback_outcome).toBe(decision === 'apply' ? 'applied' : 'discarded');
       expect(f.apply).toHaveBeenCalledTimes(decision === 'apply' ? 1 : 0);
       expect(f.discard).toHaveBeenCalledTimes(decision === 'discard' ? 1 : 0);
-      expect(f.destroy).toHaveBeenCalledTimes(1);
+      expect(statusAtDestroy).toEqual(['running']);
     });
   }
 );
@@ -507,7 +518,7 @@ test.each(['restart', 'credentials'] as const)(
         f.auth.mockImplementation(async (...args) => {
           if (typeof args[2] === 'object' && args[2]?.execContext?.kind === 'container')
             throw new Error('credentials refused');
-          return [];
+          return NO_NOTES;
         });
       }
       const error = await f.command(candidate).catch((e: unknown) => e);
@@ -531,7 +542,7 @@ test.each(['restart', 'credentials'] as const)(
       expect(f.apply).not.toHaveBeenCalled();
       expect(f.accepted).not.toHaveBeenCalled();
       expect(f.execute).not.toHaveBeenCalled();
-      f.auth.mockResolvedValue([]);
+      f.auth.mockResolvedValue(NO_NOTES);
       if (!failed) throw new Error('Missing failed run');
       await f.command(failed);
       expect(f.apply).toHaveBeenCalledTimes(1);
@@ -661,7 +672,7 @@ for (const [index, stage] of (
           f.auth.mockImplementation(async (...args) => {
             if (typeof args[2] === 'object' && args[2]?.execContext?.kind === 'container')
               await block();
-            return [];
+            return NO_NOTES;
           });
         } else watch(spyOn(launch, 'recordConversationLaunch')).mockImplementationOnce(block);
         const pending = f.command(candidate).catch(error => error);
@@ -690,7 +701,7 @@ for (const [index, stage] of (
         expect(f.accepted).not.toHaveBeenCalled();
         expect(f.execute).not.toHaveBeenCalled();
         expect(process.listeners(signal)).toEqual(baseline);
-        f.auth.mockResolvedValue([]);
+        f.auth.mockResolvedValue(NO_NOTES);
         if (!failed) throw new Error('Missing failed run');
         await f.command(failed);
         expect(f.apply).toHaveBeenCalledTimes(1);
@@ -860,6 +871,7 @@ test.each(['execContext', 'container', 'both'] as const)(
           finalize: async () => ({ requiresApproval: false }),
           applyChanges: f.apply,
           discardChanges: f.discard,
+          destroy: f.destroy,
         },
       };
       const callerApply = mock(async () => ({

@@ -44,6 +44,7 @@ export const detailFixture: Detail = {
     operator_pause: null,
     operator_actions: { pause: false },
     event_wait_ref: null,
+    resume_refusal: null,
     outcome: 'failed',
     completed_outcome: 'failed',
     user_message: '',

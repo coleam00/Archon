@@ -35,6 +35,7 @@ import {
 } from './workflow-source';
 import { WORKFLOW_SOURCE_METADATA_KEY } from './schemas/workflow-run';
 import { isAgentNode, type ResolvedWorkflow, type WorkflowPack } from './schemas';
+import { findWorkflowLoadError } from './schemas/workflow';
 import type { WorkflowDeps } from './deps';
 import * as bundleInventory from './defaults/bundle-inventory';
 
@@ -159,7 +160,7 @@ nodes:
 }
 
 const discover = (): ReturnType<typeof discoverWorkflowsWithConfig> =>
-  discoverWorkflowsWithConfig(project, loadConfig, providerRegistry);
+  discoverWorkflowsWithConfig(project, loadConfig);
 const names = (entries: readonly { workflow: { name: string } }[]): string[] =>
   entries.map(entry => entry.workflow.name);
 
@@ -222,7 +223,6 @@ describe('installed packs in the catalog', () => {
       const catalog = await discoverWorkflowsWithConfig(
         project,
         loadConfig,
-        providerRegistry,
         capturedSourceRoots(capture.anchor)
       );
       expect(names(catalog.workflows)).toContain('deploy');
@@ -452,7 +452,6 @@ nodes:
     const { workflows } = await discoverWorkflowsWithConfig(
       project,
       loadConfig,
-      providerRegistry,
       capturedSourceRoots(child.anchor)
     );
     expect(workflows.find(entry => entry.workflow.name === REVIEW)?.workflow.description).toBe(
@@ -521,6 +520,25 @@ describe('installed pack boundaries', () => {
     expect(names(workflows)).not.toContain('reach');
     expect(errors.some(error => error.filename.startsWith('other/borrower/go'))).toBe(true);
     expect(names(workflows)).toContain(REVIEW);
+  });
+
+  test('a broken support workflow is known by its qualified name outside its pack', async () => {
+    const kit = reviewKit();
+    kit.files['helper/helper.yaml'] =
+      'name: helper\ndescription: Support workflow\nnodes:\n  - id: summarize\n    command: summarize\n    depends_on: [nowhere]\n';
+    await install(kit);
+    await writeFile(
+      join(project, '.archon', 'workflows', 'helper.yaml'),
+      'name: helper\ndescription: d\nnodes:\n  - id: h\n    include: missing\n'
+    );
+    const { errors } = await discover();
+    expect(findWorkflowLoadError(errors, 'helper')?.error).toContain(
+      "include target 'missing' not found"
+    );
+    expect(findWorkflowLoadError(errors, HELPER)?.error).toContain('nowhere');
+    expect(findWorkflowLoadError(errors, REVIEW)?.error).toContain(
+      "include target 'helper' failed to load from acme/review-kit/helper/helper.yaml"
+    );
   });
 
   test('a workflow: child inside a pack may launch an entrypoint but not a support workflow', async () => {
@@ -687,7 +705,7 @@ describe('a pack folder given as the source', () => {
     return dir;
   }
   const discoverFrom = (source: string): ReturnType<typeof discoverWorkflowsWithConfig> =>
-    discoverWorkflowsWithConfig(source, loadConfig, providerRegistry);
+    discoverWorkflowsWithConfig(source, loadConfig);
 
   test('declares its published identity with an owner, keeping its key', async () => {
     const folder = await packFolder('local', { owner: 'acme' });
@@ -885,7 +903,6 @@ describe('a pack folder given as the source', () => {
     const captured = await discoverWorkflowsWithConfig(
       folder,
       loadConfig,
-      providerRegistry,
       capturedSourceRoots(capture.anchor)
     );
     expect(captured.workflows.some(entry => entry.workflow.pack?.key === 'twin-kit')).toBe(false);
@@ -920,7 +937,6 @@ describe('a pack folder given as the source', () => {
       const captured = await discoverWorkflowsWithConfig(
         folder,
         loadConfig,
-        providerRegistry,
         capturedSourceRoots(capture.anchor)
       );
       expect(ownWorkflow(captured)).toMatchObject({ key: name, source: 'project' });
@@ -949,12 +965,7 @@ describe('a pack folder given as the source', () => {
       captureRoot: join(home, 'runs', 'run-1'),
     });
     const captured = reads(
-      await discoverWorkflowsWithConfig(
-        folder,
-        loadConfig,
-        providerRegistry,
-        capturedSourceRoots(capture.anchor)
-      )
+      await discoverWorkflowsWithConfig(folder, loadConfig, capturedSourceRoots(capture.anchor))
     );
     expect(captured).toMatchObject({ pack: false, other: true });
     expect(captured.errors).toContainEqual(neither);

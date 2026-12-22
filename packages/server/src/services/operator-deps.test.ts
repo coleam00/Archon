@@ -53,6 +53,7 @@ async function runStartDeps() {
       drains += 1;
       return { hostIds: [], failures: [] };
     },
+    triggerHostId: 'install-host',
     wakes: false,
     appVersion: 'test',
   });
@@ -61,12 +62,11 @@ async function runStartDeps() {
 
 test("an operator start runs as the CLI's user for the install identity, recorded for this server's host", async () => {
   const { findOrCreateUserByPlatformIdentity } = await import('@archon/core/db/users');
-  const { defaultTriggerHost } = await import('@archon/core/workflows/trigger-host');
   process.env.ARCHON_USER_ID = 'install-operator';
   const { runStart, drains } = await runStartDeps();
   const cliUser = await findOrCreateUserByPlatformIdentity('cli', 'install-operator');
   expect(await runStart.runAs({ kind: 'operator' })).toBe(cliUser.id);
-  expect(runStart.hostId).toBe(defaultTriggerHost().hostId);
+  expect(await runStart.hostId()).toBe('install-host');
   await runStart.started([]);
   expect(drains()).toBe(1);
 });
@@ -80,3 +80,22 @@ test('with no identity in the environment it runs as the one `operator` identity
   const operator = await findOrCreateUserByPlatformIdentity('cli', 'operator');
   expect(await runStart.runAs({ kind: 'operator' })).toBe(operator.id);
 });
+
+test.each([true, false])(
+  'with wakes %p, an answered pause and a signalled wait both report that host fact',
+  async wakes => {
+    const { serverOperatorDeps } = await import('./operator-deps');
+    const deps = serverOperatorDeps({
+      platforms: {} as never,
+      webAdapter: {} as never,
+      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      triggerHostId: 'install-host',
+      wakes,
+      appVersion: 'test',
+    });
+    expect(deps.hostWaking).toBe(wakes ? 'wakes' : 'no_wake_server');
+    expect((await deps.continueSignaledWait('wait:run-1', 'run-1')).kind).toBe(
+      wakes ? 'scheduled' : 'not_scheduled'
+    );
+  }
+);

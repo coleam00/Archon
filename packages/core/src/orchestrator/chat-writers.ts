@@ -1,7 +1,7 @@
 /**
- * Every write the chat host makes outside the operator table and outside a run's start, one
- * named function each: the conversation, message and session records chat keeps. An operator operation goes through the
- * operator table (the operation tools); a run's start through the dispatch's run-start files.
+ * Every write the chat host makes outside the operator table, one named function each: the
+ * conversation, message and session records chat keeps. An operator operation, a run's start
+ * and its resume among them, goes through the operator table.
  *
  * This module is the one owner of that set. `scripts/check-operator-surface.ts` reads it: an
  * orchestrator module that reaches a function wrapped here other than through `chatWriters`
@@ -22,8 +22,6 @@ export const chatWriters = {
     conversationDb.updateConversation(...args),
   touchConversation: (...args: Parameters<typeof conversationDb.touchConversation>) =>
     conversationDb.touchConversation(...args),
-  bindConversationCheckout: (...args: Parameters<typeof conversationDb.bindConversationCheckout>) =>
-    conversationDb.bindConversationCheckout(...args),
   selectConversationProject: (
     ...args: Parameters<typeof conversationDb.selectConversationProject>
   ) => conversationDb.selectConversationProject(...args),

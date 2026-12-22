@@ -32,7 +32,7 @@ test.each(['github.com', 'ghes.example.test'])(
       const repo: RepoRef = {
         host: `${host}:443`,
         path: 'team/repo',
-        ...(claims.includes(`${host}:443`) ? {} : { hostClaim: true }),
+        ...(claims.includes(`${host}:443`) ? {} : { claimHost: host }),
       };
       expect(result.response).toMatchObject({
         ok: true,
@@ -45,6 +45,8 @@ test.each(['github.com', 'ghes.example.test'])(
       )
         throw new Error('Expected repository');
       expect(result.response.result.value.repo).toEqual(repo);
+      // The reference carries the claim alone: the marker an older binary derived is not written.
+      expect(result.response.result.value.repo.hostClaim).toBeUndefined();
       const qualified = await dispatchForge(
         {
           operationId: 'qualified-compat',
@@ -61,7 +63,7 @@ test.each(['github.com', 'ghes.example.test'])(
   }
 );
 
-test('qualified operations use the retained HTTPS claim and its credential configuration', async () => {
+test('qualified operations use the retained claim and its credential configuration', async () => {
   const discovery = await discoverPlugins({
     config: {
       plugins: [
@@ -81,7 +83,7 @@ test('qualified operations use the retained HTTPS claim and its credential confi
       JSON.stringify({
         host: 'forge.example:443',
         path: 'team/repo',
-        hostClaim: true,
+        claimHost: 'forge.example',
       })
     )
   );
@@ -99,6 +101,15 @@ test('qualified operations use the retained HTTPS claim and its credential confi
     { discovery, env: {} }
   );
   expect(missing.response).toMatchObject({ ok: false, error: { kind: 'no_credential' } });
+  // A reference written before `claimHost` existed marks the same claim, so it decodes at the
+  // boundary and reads through the bare host's plugin and credential.
+  const marked = repoRefSchema.parse({ ...repo, claimHost: undefined, hostClaim: true });
+  const legacy = await dispatchForge(
+    { operationId: 'marked', op: 'repo.labels.list', repo: marked },
+    { discovery, env: { BARE_TOKEN: 'fixture' } }
+  );
+  expect(legacy.response.ok).toBe(true);
+  expect(legacy.credentialSource).toBe('BARE_TOKEN');
 });
 
 test.each([

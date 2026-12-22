@@ -57,7 +57,7 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     () => codebases.findCodebaseByDefaultCwd('projects/repo'),
     () => codebases.listCodebases(),
     () => environments.findStaleEnvironments(7),
-    () => environments.findActiveByBranchName('path-contract'),
+    () => environments.findActiveByBranchName(project.id, 'path-contract'),
     () => environments.listAllActiveWithCodebase(),
   ]) {
     await expect(read()).rejects.toBeInstanceOf(codebases.InvalidCodebaseDefaultCwdError);
@@ -89,10 +89,18 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     probe: { path: 'probe.md', description: 'Probe' },
   });
   expect((await environments.findStaleEnvironments(7))[0]?.codebase_name).toBe(project.name);
-  expect((await environments.findActiveByBranchName('path-contract'))?.metadata).toEqual(
-    env.metadata
-  );
+  expect(
+    (await environments.findActiveByBranchName(project.id, 'path-contract'))?.metadata
+  ).toEqual(env.metadata);
   expect((await environments.listAllActiveWithCodebase())[0]?.codebase_default_cwd).toBe(
     absolutePath
   );
+  // One row per checkout: a second registration at the same default_cwd, under a free name,
+  // is refused under the store's lock (a racing registration then returns the first row).
+  await expect(
+    codebases.createCodebase({ name: 'second', default_cwd: absolutePath, kind: 'folder' })
+  ).rejects.toThrow(
+    `The checkout ${absolutePath} is already registered as project "${project.name}".`
+  );
+  expect((await codebases.listCodebases()).map(row => row.id)).toEqual([project.id]);
 }

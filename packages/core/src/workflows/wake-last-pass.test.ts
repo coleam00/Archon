@@ -155,6 +155,7 @@ describe('whether no waker can pass', () => {
       absent: false,
       record: 'watch',
       path: watch,
+      reason: 'recent',
     });
     await writeWakeLastPass(watch, pass('2026-12-02T11:59:49.999Z'));
     expect(await wakerAbsence(now, archonHome)).toEqual({
@@ -178,11 +179,20 @@ describe('whether no waker can pass', () => {
     const { archonHome, watch } = await home();
     const stale = '2026-12-02T11:00:00.000Z';
     await writeWakeLastPass(watch, pass(stale, process.pid));
-    expect(await wakerAbsence(now, archonHome)).toMatchObject({ absent: false });
+    expect(await wakerAbsence(now, archonHome)).toMatchObject({
+      absent: false,
+      reason: 'pid_live',
+    });
     await writeWakeLastPass(watch, pass(stale, GONE_PID, 'another-host'));
-    expect(await wakerAbsence(now, archonHome)).toMatchObject({ absent: false });
+    expect(await wakerAbsence(now, archonHome)).toMatchObject({
+      absent: false,
+      reason: 'other_host',
+    });
     await writeWakeLastPass(watch, pass(stale, GONE_PID, null));
-    expect(await wakerAbsence(now, archonHome)).toMatchObject({ absent: false });
+    expect(await wakerAbsence(now, archonHome)).toMatchObject({
+      absent: false,
+      reason: 'no_host',
+    });
     await writeFile(watch, '{ not json');
     expect(await wakerAbsence(now, archonHome)).toEqual({
       absent: false,

@@ -8,7 +8,7 @@ import { checkoutHolderIds, decideCheckout } from '../checkout-rule';
 import type { CheckoutClaimedRun, CheckoutUse, IWorkflowStore, StoredCheckoutPath } from '../store';
 import {
   CheckoutHeldError,
-  cancelledByNodeMetadata,
+  cancellationMetadata,
   FAN_OUT_CANCEL_REASONS,
   waitCompletionEvents,
   WorkflowRunPauseConflictError,
@@ -244,8 +244,11 @@ export class InMemoryStore {
     return Promise.resolve({ startReceipts: [] });
   };
 
-  failWorkflowRun = (id: string, error: string): Promise<{ failed: boolean }> => {
+  // Like the real store, a pending-only write leaves a run that already left pending alone.
+  failWorkflowRun: IWorkflowStore['failWorkflowRun'] = (id, error, options) => {
     const r = this.runs.get(id);
+    if (r && options?.pendingOnly && r.status !== 'pending')
+      return Promise.resolve({ failed: false });
     if (r) {
       r.status = 'failed';
       r.completed_at = new Date();
@@ -308,11 +311,11 @@ export class InMemoryStore {
       r.status !== 'cancelled' &&
       (!options?.pendingOnly || r.status === 'pending')
     ) {
-      const byNode = r.status !== 'failed' ? cancelledByNodeMetadata(event) : undefined;
-      r.metadata = { ...r.metadata, ...byNode };
+      const recorded = r.status !== 'failed' ? cancellationMetadata(event) : undefined;
+      r.metadata = { ...r.metadata, ...recorded };
       r.status = 'cancelled';
       r.completed_at = new Date();
-      const nodeEvent = byNode ? options?.nodeEvent : undefined;
+      const nodeEvent = recorded ? options?.nodeEvent : undefined;
       if (nodeEvent) this.events.push(nodeEvent);
       const { step_name, ...data } = event ?? {};
       this.events.push({ workflow_run_id: id, event_type: 'workflow_cancelled', step_name, data });

@@ -14,6 +14,7 @@ export const credentialDeclarations = declareOperations({
     action: 'use',
     // A default reaches every run in its scope, whoever starts it.
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         vendor: {
@@ -50,6 +51,7 @@ export const credentialDeclarations = declareOperations({
     resource: 'credential',
     action: 'list',
     permission: 'anyone',
+    readOnly: true,
     cli: {
       input: {},
       noProjectScope: CREDENTIAL_SCOPE,

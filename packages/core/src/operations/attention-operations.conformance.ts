@@ -142,7 +142,6 @@ export function attentionConformance(host: ConformanceHost): void {
       await host.store.failStartBindingPreparation({
         ...identity,
         error: 'launch_preparation_failed',
-        retryable: false,
         refusal: 'no_default_provider',
       });
       return `refused:${receiptId}:build`;
@@ -161,7 +160,7 @@ export function attentionConformance(host: ConformanceHost): void {
       expect(await call('attentionGet', { ref })).toEqual({
         ok: true,
         result: {
-          item: expect.objectContaining({ ref, kind: 'attention', message: ASK.question }),
+          item: expect.objectContaining({ ref, kind: 'ask', message: ASK.question }),
         },
       });
       expect(await call('attentionAnswer', { ref, choose: ['keep'] })).toEqual({
@@ -241,7 +240,7 @@ export function attentionConformance(host: ConformanceHost): void {
       const ref = await pauseAtWait(runId, 'first');
       expect(await call('attentionGet', { ref })).toEqual({
         ok: true,
-        result: { item: expect.objectContaining({ ref, kind: 'attention' }) },
+        result: { item: expect.objectContaining({ ref, kind: 'ask' }) },
       });
       expect(await call('attentionAnswer', { ref, recommended: true })).toEqual(
         refused('answer_invalid')
@@ -259,9 +258,9 @@ export function attentionConformance(host: ConformanceHost): void {
           ref,
           answered: 'run',
           action: 'answer',
-          item: expect.objectContaining({ ref, kind: 'attention' }),
+          item: expect.objectContaining({ ref, kind: 'ask' }),
           runId,
-          continues: true,
+          continuation: { kind: 'scheduled' },
         },
       });
       expect(await call('attentionGet', { ref })).toEqual(refused('item_closed'));
@@ -280,10 +279,12 @@ export function attentionConformance(host: ConformanceHost): void {
           ref,
           answered: 'run',
           action: 'answer',
-          item: expect.objectContaining({ ref, kind: 'attention' }),
+          item: expect.objectContaining({ ref, kind: 'ask' }),
           runId,
-          continues: false,
-          resumeCommand: `archon workflow resume --run ${runId}`,
+          continuation: {
+            kind: 'not_continuable',
+            resumeCommand: `archon workflow resume --run ${runId}`,
+          },
         },
       });
       // The wait records the answer in its form, for the next node to read.

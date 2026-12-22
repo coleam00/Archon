@@ -12,7 +12,6 @@
  * bootstrap is what they prove: a cold `trigger execute` child, and the wake watcher.
  */
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { generateKeyPairSync } from 'node:crypto';
 import {
   appendFileSync,
@@ -42,6 +41,8 @@ import { settle } from '../test-support/in-process-executor';
 import { loadWorkflowCommands } from '../routes/workflow';
 import { operatorCliOperations, runOperation } from '../routes/operator-operations';
 import type { CliRouteContext } from '../routes/context';
+import { OPERATOR_CALLER } from '../utils/cli-caller';
+import { archonDbPath, readArchonDb } from '../test-support/archon-db';
 
 // The loader refuses an empty GITHUB_APP_INSTALLATION_ID, and captureCommand can only set
 // keys, so an inherited value is removed for this whole (isolated) test process.
@@ -192,19 +193,14 @@ interface RunRow {
   metadata: string;
 }
 function row(f: Fixture): RunRow | null {
-  const database = join(f.home, 'archon.db');
-  if (!existsSync(database)) return null;
-  const db = new Database(database, { readonly: true });
-  try {
-    db.exec('PRAGMA busy_timeout = 5000');
-    return db
+  if (!existsSync(archonDbPath(f.home))) return null;
+  return readArchonDb(f.home, db =>
+    db
       .query<RunRow, []>(
         'SELECT id, status, metadata FROM remote_agent_workflow_runs ORDER BY started_at DESC LIMIT 1'
       )
-      .get();
-  } finally {
-    db.close();
-  }
+      .get()
+  );
 }
 
 function fixtureEnvironment(mode: CredentialMode): NodeJS.ProcessEnv {
@@ -350,6 +346,7 @@ function routeContext(f: Fixture, positionals: string[], values: Record<string, 
     json: values.json === true,
     inheritedEnv: process.env,
     forgeTrustedEnv: process.env,
+    caller: OPERATOR_CALLER,
   } satisfies CliRouteContext;
 }
 
@@ -598,12 +595,7 @@ async function pausedRun(f: Fixture): Promise<RunRow> {
       user.id
     );
     const source = await prepareWorkflowSource(host.deps, { sourceRoot: f.project });
-    const discovery = await discoverWorkflowsWithConfig(
-      f.project,
-      loadConfig,
-      host.deps.providers,
-      source.roots
-    );
+    const discovery = await discoverWorkflowsWithConfig(f.project, loadConfig, source.roots);
     const workflow = discovery.workflows.find(entry => entry.workflow.name === 'app')?.workflow;
     if (!workflow) throw new Error('Fixture discovery failed');
     const result = await new InProcessWorkflowEngine(host.deps).submit({
@@ -847,18 +839,15 @@ test('default worktree CLI execution delivers repository-scoped App credentials 
   expect(markers(f)).toBe('bash\nscript\nai\n');
   expect(readFileSync(join(f.root, 'scope'), 'utf8')).toBe('scoped\n');
   expect(row(f)?.status).toBe('completed');
-  const db = new Database(join(f.home, 'archon.db'), { readonly: true });
-  try {
-    const isolation = db
+  const isolation = readArchonDb(f.home, db =>
+    db
       .query<{ working_path: string }, []>(
         'SELECT working_path FROM remote_agent_isolation_environments'
       )
-      .get();
-    expect(isolation).not.toBeNull();
-    expect(isolation?.working_path).not.toBe(f.project);
-  } finally {
-    db.close();
-  }
+      .get()
+  );
+  expect(isolation).not.toBeNull();
+  expect(isolation?.working_path).not.toBe(f.project);
 });
 
 // An ambient GH_TOKEN next to App credentials is refused as a conflict before any mint.

@@ -9,6 +9,7 @@ import {
 } from '@archon/workflows/terminal-record';
 import { runThroughput, type RunThroughput } from '@archon/workflows/throughput';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
+import { readRunLimit } from '@archon/workflows/node-record-reader';
 import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
 import { buildNodeSummaries, listRunEvents } from './workflow-node-summaries';
 import { writeJsonLine } from '../utils/stdout';
@@ -104,7 +105,8 @@ export async function workflowGetCommand(
     );
   }
 
-  const detail = { transcriptPath, terminalRecord, leaveBehind, events, verbose, usage };
+  const limit = await readRunLimit(host.deps.store, run);
+  const detail = { transcriptPath, terminalRecord, leaveBehind, events, verbose, usage, limit };
   printRunDetail(run, { ...detail, requestedBy: origin, throughput: throughputReport });
   return 0;
 }

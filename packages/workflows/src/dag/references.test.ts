@@ -70,7 +70,7 @@ describe('output reference errors name the reference as written', () => {
         inputs: { x: { from: '$a.output' } },
       };
       const outputs = new Map([['a', makeOutput(state)]]);
-      expect(inputEnvVars(node, ctx(outputs), undefined).INPUTS_X).toBe('local');
+      expect(inputEnvVars(node, ctx(outputs), undefined).env.INPUTS_X).toBe('local');
     }
   );
 
