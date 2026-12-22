@@ -3472,7 +3472,7 @@ the run stays `cancelled`, but container resources may remain allocated. Every c
 surface reports a warning identifying the run and environment; inspect the managed
 containers before retrying cleanup. Each cancelled run in a successful `--json` response
 carries a `cleanupWarnings` array, empty when there are none, for container reclamation
-failures, image removal failures and the [run hold](#run-holds) the stop set for processes it
+failures, scratch and image removal failures and the [run hold](#run-holds) the stop set for processes it
 could not confirm gone. A held run keeps its scratch and owned checkouts for inspection, and
 its resource slots and checkout stay occupied, until you stop those processes and run
 `archon hold withdraw --run <run-id>`. A cleanup warning does not change `ok: true`.

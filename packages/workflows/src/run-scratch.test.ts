@@ -144,6 +144,31 @@ test('an ended run is released by the row as it reads after the end, its images 
   expect(scratchAtImageRelease).toEqual([true, false]);
 });
 
+test('an ended run whose holds cannot be read keeps its scratch and says so', async () => {
+  const { id, root, artifactsDir } = runStorage();
+  await mkdir(getRunScratchDir(artifactsDir), { recursive: true });
+  const run = makeRun({
+    id,
+    output_root: root,
+    working_path: null,
+    metadata: ownedBy(process.pid),
+  });
+
+  const lines = await releaseEndedRun(
+    {
+      store: {
+        ...NO_RUN_HOLDS,
+        getWorkflowRun: async () => run,
+        listHolds: () => Promise.reject(new Error('holds unreadable')),
+      },
+    },
+    id
+  );
+
+  expect(lines).toEqual([expect.stringMatching(/kept its scratch.*holds unreadable/)]);
+  expect(existsSync(getRunScratchDir(artifactsDir))).toBe(true);
+});
+
 test.each(['real', 'root-link', 'engine-link', 'scratch-link'] as const)(
   'deregisters only real in-tree scratch worktrees (%s)',
   async boundary => {
