@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
+import { drainFailedItems } from '@archon/workflows/drain-failed-items';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
 import {
   asksCheckoutMetadata,
@@ -332,6 +333,19 @@ for (const damage of ['malformed', 'retyped'] as const) {
       inputs: { issue: 'Fix the signup page' },
     });
     expect(setupped.started).toHaveLength(1);
+    // With only the damaged binding left, attention still lists the host, naming the row.
+    const failed = await setupped.store.listFailedHostDrains();
+    expect(await drainFailedItems(setupped.store, failed, [])).toEqual([
+      expect.objectContaining({
+        host: expect.objectContaining({
+          hostId: 'host',
+          cause: expect.stringContaining(
+            `Unreadable start binding 'stage-b' of receipt '${damaged}'`
+          ),
+        }),
+        starts: [{ kind: 'trigger', receiptId: damaged, bindingId: 'stage-b', workflow: null }],
+      }),
+    ]);
   });
 }
 

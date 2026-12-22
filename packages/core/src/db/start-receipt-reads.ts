@@ -304,6 +304,7 @@ function pendingBinding(row: Record<string, unknown>): PendingStartBindingInspec
     return {
       document: `remote_agent_start_receipt_bindings(${receiptId}, ${bindingId})`,
       receiptId,
+      bindingId,
       error: new Error(
         `Unreadable start binding '${bindingId}' of receipt '${receiptId}': ${cause instanceof Error ? cause.message : String(cause)}; repair or remove that row of remote_agent_start_receipt_bindings`,
         { cause }

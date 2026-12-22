@@ -556,11 +556,12 @@ export type QueuedResourceStartInspection =
   | ResourceStartRequestInspection
   | { id: string; resource?: string; receiptId?: string; error: unknown };
 
-/** A stored receipt, or one binding row of it, that does not read. `receiptId` is set when the
- * store can tell: the SQL store reads each row on its own; a damaged file-store document cannot. */
+/** A stored receipt, or one binding row of it, that does not read. `receiptId` and `bindingId` are
+ * set when the store can tell: the SQL store reads each row on its own; a file-store document cannot. */
 export interface DamagedStartReceipt {
   document: string;
   receiptId?: string;
+  bindingId?: string;
   error: Error;
 }
 

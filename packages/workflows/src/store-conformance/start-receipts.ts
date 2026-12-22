@@ -427,10 +427,9 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       const damaged = listed.filter((entry): entry is DamagedStartReceipt => 'document' in entry);
       expect(damaged).toHaveLength(1);
       expect(damaged[0]?.error).toBeInstanceOf(Error);
-      expect('bindingId' in (damaged[0] ?? {})).toBe(false);
       // The file store keeps a receipt as one document and cannot name it once it is damaged.
-      const receiptId = damaged[0]?.receiptId;
-      if (receiptId !== undefined) expect(receiptId).toBe(older.receipt.id);
+      if (damaged[0]?.receiptId !== undefined)
+        expect(damaged[0]).toMatchObject({ receiptId: older.receipt.id, bindingId: 'binding' });
       expect(listed.filter(entry => !('document' in entry))).toMatchObject([
         {
           receiptId: newer.receipt.id,
