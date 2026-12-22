@@ -317,6 +317,12 @@ function buildAuth(env: NodeJS.ProcessEnv) {
   // Dedicated small pool; Better Auth requires a real pg.Pool. Retained at module
   // scope so closeAuth() can end it on shutdown.
   authPool = new Pool({ connectionString, max: 5 });
+  // pg-pool emits `error` when PostgreSQL drops an idle connection, and without a listener that
+  // is an uncaught exception, which ends the server. The pool has already removed the dead
+  // connection, so the next request opens a new one.
+  authPool.on('error', err => {
+    log.error({ err }, 'web_auth.postgres_pool_connection_failed');
+  });
 
   const auth = betterAuth({
     database: authPool,
