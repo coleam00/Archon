@@ -49,6 +49,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { firstFailedNodeState, observeTerminalArtifacts } from '@archon/workflows/terminal-record';
 import type { NodeFailureKind } from '@archon/workflows/schemas/node-execution';
+import { failureEventData, failureStopReason } from '@archon/workflows/workflow-run-failure';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
 import { nameTransaction } from './adapters/transaction-notes';
@@ -498,7 +499,8 @@ export async function completeWorkflowRun(
  *
  * `exitReason` is the run's categorical cause, recorded on the terminal event and — with
  * `signal`, when a signal arriving at the owning process is what stopped the run — on the
- * run row as `metadata.stop_reason` for the operator surfaces to read (#3479).
+ * run row as `metadata.stop_reason` for the operator surfaces to read (#3479). A
+ * `preflightRefusal` is recorded beside it on both.
  */
 export async function failWorkflowRun(
   id: string,
@@ -506,14 +508,13 @@ export async function failWorkflowRun(
   options: NonNullable<Parameters<IWorkflowStore['failWorkflowRun']>[2]> = {}
 ): ReturnType<IWorkflowStore['failWorkflowRun']> {
   const {
-    exitReason,
-    signal,
     pendingLaunchToken,
     expectedExecutionClaim,
     pendingOnly,
     changeSize,
     startReceipts = [],
   } = options;
+  const stopReason = failureStopReason(options);
   const claimed = claimedFailureStatuses(options).map(status => `'${status}'`);
   const dialect = getDialect();
   // Both keys belong to ONE failure: the stop reason is written wholesale below, and a
@@ -558,14 +559,7 @@ export async function failWorkflowRun(
             error,
             ...(locked && runFailedMetadata(locked)),
             ...(changeSize !== undefined ? { [CHANGE_SIZE_METADATA_KEY]: changeSize } : {}),
-            ...(exitReason !== undefined
-              ? {
-                  [RUN_STOP_REASON_METADATA_KEY]: {
-                    reason: exitReason,
-                    ...(signal !== undefined ? { signal } : {}),
-                  },
-                }
-              : {}),
+            ...(stopReason !== undefined ? { [RUN_STOP_REASON_METADATA_KEY]: stopReason } : {}),
           }),
           ...(pendingLaunchToken !== undefined ? [pendingLaunchToken] : []),
           ...(typeof expectedExecutionClaim === 'string' ? [expectedExecutionClaim] : []),
@@ -577,7 +571,7 @@ export async function failWorkflowRun(
           {
             workflow_run_id: id,
             event_type: 'workflow_failed',
-            data: { error, ...(exitReason !== undefined ? { exit_reason: exitReason } : {}) },
+            data: failureEventData(error, options),
           },
           artifacts
         );

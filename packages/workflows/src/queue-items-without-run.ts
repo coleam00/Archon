@@ -17,7 +17,7 @@
  * launch is listed whatever its item's state.
  */
 import { readRunStopReason } from './schemas/run-metadata';
-import { LAUNCH_FAILED_REASON } from './schemas/run-terminal-reason';
+import { launchFailureReason } from './schemas/run-terminal-reason';
 import { createLogger } from '@archon/paths';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
@@ -318,8 +318,7 @@ async function runCodebase(
  * Why a failed run failed, as `workflow get` says it: the first failed node's error from the
  * terminal record. A run whose record is missing or unreadable falls back to the error the
  * run recorded (`metadata.error`), which `workflow get` shows too; null when it has neither.
- * A launch failure's error can carry setup output and local paths, and attention reaches
- * watchers, so it reads only as its fixed reason; `workflow get` keeps the full error. A run
+ * A launch failure reads as `launchFailureReason` says; `workflow get` keeps the full error. A run
  * that failed with stop reason `outcome_unknown` also names its live unknown outcomes
  * (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's stored
  * record cannot be read, that is the error, whatever failed first: the terminal record may
@@ -331,7 +330,8 @@ function failedStop(
   events: readonly WorkflowEventRow[],
   unknownOutcomes: readonly LiveUnknownOutcome[]
 ): NonNullable<StoppedQueueItem['failed']> {
-  if (isLaunchFailure(run)) return { error: LAUNCH_FAILED_REASON };
+  const launch = launchFailureReason(readRunStopReason(run.metadata), run.metadata.error);
+  if (launch !== undefined) return { error: launch };
   let record: TerminalRecord | null = null;
   try {
     record = getTerminalRecord('failed', events);

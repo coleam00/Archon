@@ -106,6 +106,9 @@
       "src/commands/workflow-run-output.test.ts"
     ],
     [
+      "src/commands/workflow-run-follow.test.ts"
+    ],
+    [
       "src/commands/workflow-transcript.test.ts"
     ],
     [
