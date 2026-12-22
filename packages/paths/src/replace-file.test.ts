@@ -102,6 +102,29 @@ describe('replaceFile', () => {
       expect(await readdir(dir)).toEqual([]);
     });
 
+    // Another handle holding the target refuses the rename on Windows; the replace waits it out.
+    test(`${form}: on Windows a rename refused by a held handle is retried`, async () => {
+      const dir = await scratch();
+      const target = join(dir, 'record.json');
+      await writeFile(target, 'old');
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+      if (!platform) throw new Error('process.platform has no descriptor');
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+      let calls = 0;
+      const spy = spyRename(() => {
+        if (++calls === 1) throw Object.assign(new Error('held'), { code: 'EPERM' });
+      });
+      try {
+        await replace(target, 'new');
+      } finally {
+        spy.mockRestore();
+        Object.defineProperty(process, 'platform', platform);
+      }
+      expect(calls).toBe(2);
+      expect(await readFile(target, 'utf8')).toBe('new');
+      expect(await readdir(dir)).toEqual(['record.json']);
+    });
+
     test.skipIf(process.platform === 'win32')(
       `${form}: the mode is set before the rename, whatever the umask`,
       async () => {

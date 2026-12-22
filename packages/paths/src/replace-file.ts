@@ -1,8 +1,17 @@
 /**
- * Replace a file whole: a reader of `path` sees the old file or the new one, never part of
- * one. The contents go to a sibling temp file of their own, which is renamed over `path`;
- * a failed write or rename removes it. For a file that must be created once and never
- * replaced, where the first writer wins, use `publishOnce`.
+ * Replace a file whole. The contents go to a sibling temp file of their own, which is renamed
+ * over `path`; a failed write or rename removes it. For a file that must be created once and
+ * never replaced, where the first writer wins, use `publishOnce`.
+ *
+ * What holds under concurrent readers and replaces:
+ * - Every platform: a reader of `path` sees the old file or a complete new one, never part of
+ *   one. Overlapping replaces of one path each write their own temp file, and the last rename
+ *   to succeed wins.
+ * - POSIX: the rename never fails because `path` is open or being replaced.
+ * - Windows: a rename refused because another handle holds `path` (EPERM, EBUSY or EACCES)
+ *   is retried for up to 2 s of elapsed time (`retryWindowsHandles`); after that the temp
+ *   file is removed and the original error thrown. The sync form blocks the thread while it
+ *   retries.
  *
  * Neither form creates the parent directory or wraps an error: each caller owns both.
  */
@@ -10,6 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { restrictToOwner } from './publish-once';
+import { retryWindowsHandles, retryWindowsHandlesSync } from './windows-handles';
 
 /**
  * How the replaced file may be accessed. `owner-only` is best effort, as `restrictToOwner`
@@ -30,7 +40,7 @@ export function replaceFile(
   try {
     writeFileSync(temp, contents, { flag: 'wx', mode: createMode(options) });
     applyPermissions(temp, options);
-    renameSync(temp, path);
+    retryWindowsHandlesSync('rename', path, () => renameSync(temp, path));
   } catch (error) {
     try {
       rmSync(temp, { force: true });
@@ -51,7 +61,7 @@ export async function replaceFileAsync(
   try {
     await writeFile(temp, contents, { flag: 'wx', mode: createMode(options) });
     applyPermissions(temp, options);
-    await rename(temp, path);
+    await retryWindowsHandles('rename', path, () => rename(temp, path));
   } catch (error) {
     try {
       await rm(temp, { force: true });
