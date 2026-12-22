@@ -289,7 +289,7 @@ The answers are files under `~/.archon/cache/forge/<plugin>/`, readable only by 
 
 When the plugin cannot write there, such as on a full disk or in a directory another user owns, the reads still work but cost quota again. An `archon workflow wake` you run yourself, or `archon serve`, then prints `Forge plugin github: GitHub read cache not updated, so reads cost quota: <reason>` on its stderr, once for each forge operation that met it, on every pass until it is fixed.
 
-The [installed wake job](/reference/cli/#workflow-wake) discards its output, so the line appears nowhere for it, and its last-pass record does not mention it either. To check a job, run `archon workflow wake` once by hand as the job's user, with the job's `ARCHON_HOME` and `ARCHON_WEBHOOK_SOURCES`. It is an ordinary pass: if it reads the forge and the cache cannot be written, it prints the line.
+The [installed wake job](/reference/cli/#workflow-wake) discards its output, so the line appears nowhere for it, and its last-pass record does not mention it either. To check a job, run `archon workflow wake` once by hand as the job's user, with the job's `ARCHON_HOME`. It is an ordinary pass: if it reads the forge and the cache cannot be written, it prints the line.
 
 Every other forge read is full, including those of `archon forge` and the merge queue, and so are the reads inside a write.
 

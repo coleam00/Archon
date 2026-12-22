@@ -9,13 +9,13 @@ import type { ObservedRepos } from './observed-repos';
 import { distinctWaits, type OpenWait } from './open-waits';
 import type { ObservingSource } from './source-plugins';
 
-/** `sources` are those that ring bells; with none, nothing here reads the store. */
+/** `sources` answers those that ring bells now; with none, nothing here reads the store. */
 export function createEventReads(input: {
-  sources: readonly ObservingSource[];
+  sources: () => readonly ObservingSource[];
   recentBells: () => Promise<readonly SourceBell[]>;
   openWaitIds: () => Promise<readonly string[]>;
 }) {
-  const { sources, recentBells, openWaitIds } = input;
+  const { recentBells, openWaitIds } = input;
   const doorbell = createDoorbell();
   // The open waits of a source's last read. A source has an entry from its first poll in this
   // process, which must come first: it records what each label and opened-issue read saw then.
@@ -24,8 +24,17 @@ export function createEventReads(input: {
   let listening: Promise<void> | undefined;
 
   return {
+    /**
+     * Drop the sources that no longer ring. One added again is polled before it is read for a
+     * bell, as a new one is.
+     */
+    forgetGone(): void {
+      const ids = new Set(input.sources().map(source => source.sourceInstanceId));
+      for (const id of [...covered.keys()]) if (!ids.has(id)) covered.delete(id);
+    },
     /** The sources that owe a read now. */
     async due(now: Date): Promise<ObservingSource[]> {
+      const sources = input.sources();
       if (sources.length === 0) return [];
       listening ??= recentBells()
         .then(bells => {

@@ -353,9 +353,14 @@ mock.module('./routes/webhooks', () => ({
   registerWebhookSourceRoutes: (): void => undefined,
 }));
 mock.module('@archon/core/workflows/source-plugins', () => ({
-  loadWebhookSourcePlugins: async (): Promise<undefined> => undefined,
-  loadWebhookSourceEntries: async (): Promise<undefined> => undefined,
-  createItemWaitObserver: (): undefined => undefined,
+  createWebhookSourceHost: () => ({
+    events: { refresh: async () => ({ sources: [], files: [], faults: [] }) },
+  }),
+  createItemWaitObserver: () => ({
+    observing: [],
+    pass: async () => [],
+    rung: async () => false,
+  }),
 }));
 const servedTriggerHosts: string[] = [];
 mock.module('./services/resource-start-hosting', () => ({

@@ -413,12 +413,12 @@ not. The command writes one file per binding and prints what registers each. Wit
 `--force`. A binding whose input names another binding's file needs that binding in
 `--only` too, or its file already in `--out`.
 
-With `--apply` (and no `--only`), one command also registers the pack's run-ended and
-asks-settled files, removes the files of bindings the pack dropped, and reschedules or
+With `--apply` (and no `--only`), one command also registers the pack's run-ended,
+asks-settled and fire-only files, removes the files of bindings the pack dropped, and reschedules or
 unschedules its installed timers; `--schedule` also installs the timers it added, and
 `--dry-run` prints the plan without changing anything. Run it again after every pack
-update. It cannot edit the GitHub source plugin's config, so it names a dropped event
-binding for you to delete. See
+update. It does not register event bindings: add each with `archon event add <file>`, and
+remove each dropped one it names with `archon event remove`. See
 [Apply a pack's bindings](https://archon.diy/reference/cli/#apply-a-packs-bindings).
 
 Registering a file starts runs, so ask first:

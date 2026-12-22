@@ -136,6 +136,7 @@ export function matchesAttentionLabels(
 const INSTALL_KINDS: ReadonlySet<AttentionQueueItem['kind']> = new Set([
   'no_waker',
   'unread_trigger_files',
+  'event_sources',
   'drain_failed',
   'unreadable_start',
 ]);

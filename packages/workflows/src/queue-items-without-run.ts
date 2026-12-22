@@ -24,6 +24,7 @@ import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   askItemRef,
   NO_WAKER_REF,
+  EVENT_SOURCES_REF,
   UNREAD_TRIGGER_FILES_REF,
   runFailedRef,
   preparingItemRef,
@@ -729,6 +730,29 @@ export function unreadTriggerFilesItems(
     {
       kind: 'unread_trigger_files',
       ref: UNREAD_TRIGGER_FILES_REF,
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      files: [...files],
+    },
+  ];
+}
+
+/**
+ * The install's event files that need its operator (`eventSourceReports` in core), as its one
+ * queue item, for `AttentionQueueSource.itemsWithoutRun`; none when there are none. Like the
+ * trigger files' item it records no time.
+ */
+export function eventSourcesItems(
+  files: readonly TriggerFileReport[]
+): Extract<AttentionQueueItem, { kind: 'event_sources' }>[] {
+  if (files.length === 0) return [];
+  return [
+    {
+      kind: 'event_sources',
+      ref: EVENT_SOURCES_REF,
       project: null,
       priority: false,
       revision: 1,

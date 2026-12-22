@@ -188,6 +188,8 @@ beforeEach(async () => {
   await writeFile(join(home, 'credential-key'), KEY_SECRET, { mode: 0o644 });
   await mkdir(join(home, 'bindings', 'acme'), { recursive: true });
   await writeFile(join(home, 'bindings', 'acme', 'widgets.json'), '{}\n');
+  await mkdir(join(home, 'events', 'sources'), { recursive: true });
+  await writeFile(join(home, 'events', 'sources', 'github.json'), '{"version":1}\n');
   // The home's store, created and migrated as any command creates it, with one project.
   codebaseId = (await createCodebase({ name: 'restore', default_cwd: home })).id;
   await closeDatabase();
@@ -211,6 +213,9 @@ describe('restore', () => {
     const { value: result, output } = await capturingOutput(() => restored(path));
     expect(await readFile(join(home, 'config.yaml'), 'utf8')).toBe('defaultAssistant: claude\n');
     expect(await readFile(join(home, 'bindings', 'acme', 'widgets.json'), 'utf8')).toBe('{}\n');
+    expect(await readFile(join(home, 'events', 'sources', 'github.json'), 'utf8')).toBe(
+      '{"version":1}\n'
+    );
     expect(await readFile(join(home, 'credential-key'), 'utf8')).toBe(KEY_SECRET);
     expect(await readFile(join(home, '.env'), 'utf8')).toBe(`ANTHROPIC_API_KEY=${ENV_SECRET}\n`);
     if (posix)

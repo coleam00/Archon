@@ -1,8 +1,14 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { bindingState, PackSetupPage, providerState, watcherLine } from './PackSetupPage';
-import type { PackGraph } from '../skills/items';
+import {
+  bindingState,
+  EventRows,
+  PackSetupPage,
+  providerState,
+  watcherLine,
+} from './PackSetupPage';
+import type { EventList, PackGraph } from '../skills/items';
 
 type Arrow = PackGraph['arrows'][number];
 const declared = (binding: string) => ({ binding, problems: [] });
@@ -111,6 +117,45 @@ test('the watcher line names a record the watcher could not write, with its path
   expect(line).toStartWith('The wake watcher last read');
   expect(line).toContain(path);
   expect(line).toContain('ENOENT');
+});
+
+test('event bindings show their labels, and one that does not load is never read as none registered', () => {
+  const binding = {
+    ...{ sourceInstanceId: 'github', bindingId: 'intake', file: '/e/intake.json' },
+    ...{ described: true, event: 'label.changed', repo: null, workflow: 'plan', cwd: '/srv/web' },
+    labels: [
+      { label: 'factory', labellers: ['octo'] },
+      { label: 'closed', labellers: [] },
+    ],
+    ...{ settings: {}, pack: null, observed: true, everySeconds: 60, delivered: false, keptBy: [] },
+    ...{ reason: null, lastRead: null, lastFailure: null, fault: null },
+  };
+  const project = { id: 'p', name: 'web' };
+  const html = (read: Partial<EventList>): string =>
+    renderToStaticMarkup(<EventRows projects={[]} faults={[]} oldSources={[]} {...read} />);
+
+  const listed = html({ projects: [{ project, events: [binding], fires: [] }] });
+  expect(listed).toContain('label factory, added by octo');
+  expect(listed).toContain('label closed, added by nobody');
+  expect(html({})).toContain('None is registered');
+
+  const fault = { file: binding.file, reason: 'selector: is wrong', fix: 'fix the file' };
+  const kept = 'it does not load, but the version loaded before still runs in archon serve';
+  const unloaded = { described: false, cwd: null, workflow: null, observed: null, delivered: null };
+  const broken = html({
+    projects: [
+      {
+        project: null,
+        events: [{ ...binding, ...unloaded, labels: [], reason: kept, fault }],
+        fires: [],
+      },
+    ],
+    faults: [fault, { file: '/e/github.json', reason: 'not JSON', fix: 'fix the source' }],
+  });
+  expect(broken).toContain(kept);
+  expect(broken).toContain('not JSON. Fix: fix the source');
+  expect(broken.split(fault.reason)).toHaveLength(2);
+  expect(broken).not.toContain('None is registered');
 });
 
 test('the header links back to the board of the project, not of the pack', () => {

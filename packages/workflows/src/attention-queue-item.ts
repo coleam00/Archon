@@ -594,6 +594,24 @@ const unreadTriggerFilesItemSchema = z
       'Trigger files with `on` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed.',
   });
 
+const eventSourcesItemSchema = z
+  .object({
+    kind: z.literal('event_sources'),
+    ...itemBase,
+    /**
+     * Each owned event source or binding file that does not load as it is, and each
+     * hand-written sources file the install still names, which Archon no longer reads: the
+     * file, why, and the command that fixes it. A file with an earlier good version keeps
+     * running that one in the watchers that had loaded it; every other source and binding runs.
+     */
+    files: z.array(triggerFileReportSchema).min(1),
+  })
+  .meta({
+    id: 'AttentionQueueEventSourcesItem',
+    description:
+      'Event source and binding files that do not load, or an old sources file the install still names. It closes once each file loads or is removed, or the old file is moved.',
+  });
+
 const containerLeakedItemSchema = z
   .object({
     kind: z.literal('container_leaked'),
@@ -642,6 +660,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   usageLimitedStartItemSchema,
   noWakerItemSchema,
   unreadTriggerFilesItemSchema,
+  eventSourcesItemSchema,
   containerLeakedItemSchema,
 ]);
 /** Named, so every API schema that holds an item refers to one component. */
@@ -671,6 +690,7 @@ export const attentionQueueItemVariants = {
   usage_limited_start: usageLimitedStartItemSchema,
   no_waker: noWakerItemSchema,
   unread_trigger_files: unreadTriggerFilesItemSchema,
+  event_sources: eventSourcesItemSchema,
   container_leaked: containerLeakedItemSchema,
 } satisfies {
   [Kind in AttentionQueueItem['kind']]: z.ZodType<Extract<AttentionQueueItem, { kind: Kind }>>;

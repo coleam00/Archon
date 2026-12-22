@@ -49,9 +49,17 @@ import { hostItemTrackerForge, ItemTracker } from '@archon/adapters/item-tracker
 import { WebPushDestination } from './services/web-push';
 import {
   createItemWaitObserver,
+  createWebhookSourceHost,
   type ItemWaitObserver,
-  loadWebhookSourcePlugins,
+  type WebhookSourcePluginHost,
 } from '@archon/core/workflows/source-plugins';
+import { createEventSet } from '@archon/core/workflows/event-set';
+import {
+  eventWatcherRecorder,
+  type EventWatcherRecorder,
+} from '@archon/core/workflows/event-watchers';
+import { oldSourcesNotices, oldSourcesPath } from '@archon/core/workflows/old-event-sources';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { sourceBells } from '@archon/core/db/source-bells';
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
@@ -308,13 +316,14 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       : undefined,
     onTick: () => {
       resourceStarts.requestDrain();
-      resourceStarts.observeWaits?.();
+      resourceStarts.observeWaits();
     },
   });
   if (!wakes) getLog().info('workflow_continuation_wake_disabled');
   getLog().info(resourceStarts.triggerHost, 'resource_start_host_enabled');
 
-  const shutdown = createShutdown({ web, dashboard, chat, tracker });
+  const { eventWatcher } = resourceStarts;
+  const shutdown = createShutdown({ web, dashboard, chat, tracker, eventWatcher });
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
   // Published only once shutdown is wired, so a clean stop always removes it.
@@ -549,29 +558,28 @@ function observeWhenRung(observer: ItemWaitObserver, observe: () => void): void 
 }
 
 async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
-  webhookSources: Awaited<ReturnType<typeof loadWebhookSourcePlugins>> | undefined;
+  webhookSources: WebhookSourcePluginHost;
   triggerHost: InstallTriggerHost;
   requestDrain: () => void;
   /** Drain this server's hosts and say how it went: what a capacity change waits on. */
   drain: () => Promise<QueuedStartDrain>;
-  observeWaits: (() => void) | undefined;
+  observeWaits: () => void;
+  eventWatcher: EventWatcherRecorder;
 }> {
   const workflowHost = createSqlWorkflowHost();
-  const webhookSourcesConfigPath = process.env.ARCHON_WEBHOOK_SOURCES;
-  const webhookSources = webhookSourcesConfigPath
-    ? await loadWebhookSourcePlugins(
-        webhookSourcesConfigPath,
-        {
-          acceptReceipt: input => workflowHost.deps.store.acceptStartReceipt(input),
-          isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
-          hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
-            workflowHost.deps.store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),
-          getReceipt: id => workflowHost.deps.store.getStartReceipt(id),
-          bells: sourceBells,
-        },
-        { bundled: bundledSourcePlugins }
-      )
-    : undefined;
+  const webhookSources = createWebhookSourceHost(
+    createEventSet({ host: 'server', bundled: bundledSourcePlugins }),
+    {
+      acceptReceipt: input => workflowHost.deps.store.acceptStartReceipt(input),
+      isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
+      hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
+        workflowHost.deps.store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),
+      getReceipt: id => workflowHost.deps.store.getStartReceipt(id),
+      bells: sourceBells,
+    }
+  );
+  // Loaded before the first delivery can arrive; a source that does not load stops nothing.
+  await webhookSources.events.refresh();
   // The install's trigger host, which `pack bindings` writes for by default and this
   // server's own starts record on, and the former ids it adopted, whose queued starts drain
   // here too.
@@ -582,29 +590,42 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
     platforms
   );
   const requestDrain = (): void => void host.requestDrain();
-  const observer =
-    webhookSources &&
-    createItemWaitObserver({
-      sources: webhookSources,
-      store: workflowHost.deps.store,
-      forge: hostSourceForgeReader(),
-    });
-  for (const source of observer?.observing ?? []) getLog().info(source, 'webhook_source_observing');
+  const eventWatcher = eventWatcherRecorder('server', warnOldSources());
+  const observer = createItemWaitObserver({
+    sources: webhookSources,
+    store: workflowHost.deps.store,
+    forge: hostSourceForgeReader(),
+    record: eventWatcher,
+  });
+  for (const { sourceInstanceId, everySeconds } of observer.observing)
+    getLog().info({ sourceInstanceId, everySeconds }, 'webhook_source_observing');
   // Runs on the continuation tick and when a bell rings; the observer keeps each source's interval itself.
-  const observeWaits = observer
-    ? (): void =>
-        void observer
-          .pass(new Date())
-          .then(reports => {
-            if (reports.some(report => report.receipts.length > 0)) requestDrain();
-          })
-          .catch((error: unknown) => {
-            getLog().error({ err: error }, 'source_observe_failed');
-          })
-    : undefined;
-  if (observer && observeWaits && observer.observing.some(source => source.bells))
-    observeWhenRung(observer, observeWaits);
-  return { webhookSources, triggerHost, requestDrain, drain: host.drain, observeWaits };
+  const observeWaits = (): void =>
+    void observer
+      .pass(new Date())
+      .then(reports => {
+        if (reports.some(report => report.receipts.length > 0)) requestDrain();
+      })
+      .catch((error: unknown) => {
+        getLog().error({ err: error }, 'source_observe_failed');
+      });
+  observeWhenRung(observer, observeWaits);
+  return {
+    webhookSources,
+    triggerHost,
+    requestDrain,
+    drain: host.drain,
+    observeWaits,
+    eventWatcher,
+  };
+}
+
+/** What this server says when its environment still names the old sources file, which it does not read. */
+function warnOldSources(): TriggerFileReport[] {
+  const path = oldSourcesPath();
+  const notices = oldSourcesNotices(path === undefined ? [] : [{ by: 'variable', path }]);
+  for (const notice of notices) getLog().warn(notice, 'old_event_sources_ignored');
+  return notices;
 }
 
 /**
@@ -653,6 +674,7 @@ interface ServerServices {
   dashboard: DashboardFeed;
   chat: ChatHosting;
   tracker: ItemTracker | undefined;
+  eventWatcher: EventWatcherRecorder;
 }
 
 /** Graceful shutdown: flush buffered messages, stop services, then close the pool and exit. */
@@ -686,7 +708,14 @@ function createShutdown(services: ServerServices): () => void {
   };
 }
 
-async function stopServices({ web, dashboard, chat, tracker }: ServerServices): Promise<void> {
+async function stopServices({
+  web,
+  dashboard,
+  chat,
+  tracker,
+  eventWatcher,
+}: ServerServices): Promise<void> {
+  await eventWatcher.stop();
   try {
     await tracker?.stop();
   } catch (error) {

@@ -389,6 +389,20 @@ export async function readOrderBindings(
   };
 }
 
+/**
+ * The files in `directory` nothing starts by itself: no `on`, no schedule. They are fired by an
+ * operator, a run or an order. A file that does not read is `trigger check`'s to report.
+ */
+export async function readFireOnlyBindings(
+  directory: string
+): Promise<{ file: string; config: TriggerConfig }[]> {
+  return ((await readTriggerFiles(directory)) ?? []).flatMap(entry =>
+    'unread' in entry || entry.config.on !== undefined || entry.config.schedule !== undefined
+      ? []
+      : [{ file: entry.file, config: entry.config }]
+  );
+}
+
 /** Every run-failed binding in `directory`, and the unread files that may be one. */
 export async function readRunFailedBindings(
   directory: string

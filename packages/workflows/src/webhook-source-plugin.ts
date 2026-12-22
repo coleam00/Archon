@@ -96,9 +96,10 @@ export interface ObservedItemWait {
    */
   remote: string | null;
   /**
-   * The wait's deadline has passed; the poll still reads it because its wake is in the source's
-   * `pastDeadlineWakes`. Not set when a delivery named the wait: its event is not late to read. A plugin reads it only for a binding whose event no webhook carries,
-   * such as settled checks; the others keep their cutoff at the deadline.
+   * The wait's deadline has passed; the poll still reads it because its binding's
+   * `wake.readPastDeadline` says so. Not set when a delivery named the wait: its event is not late
+   * to read. A plugin reads it only for a binding whose event no webhook carries, such as settled
+   * checks; the others keep their cutoff at the deadline.
    */
   pastDeadline?: true;
 }
@@ -130,75 +131,125 @@ export type PinnedReadOf = (input: {
   cwd: string;
 }) => Promise<PinnedRead>;
 
-export const observedLabelReadSchema = z
-  .object({
-    bindingId: z.string().min(1),
-    repo: z.object({ host: z.string().min(1), path: z.string().min(1) }).strict(),
-    label: z.string().min(1),
-    /**
-     * The logins the binding's selector admits as the label's adder, when it admits only
-     * some (none, when empty), for reports. The plugin's match decides; the engine never
-     * filters by it.
-     */
-    labellers: z.array(z.string().min(1)).optional(),
-  })
-  .strict();
+const readRepoSchema = z.object({ host: z.string().min(1), path: z.string().min(1) }).strict();
+
 /** One label a binding of a source starts on: the open issues and pull requests carrying it are listed. */
-export type ObservedLabelRead = z.infer<typeof observedLabelReadSchema>;
+export interface ObservedLabelRead {
+  bindingId: string;
+  repo: { host: string; path: string };
+  label: string;
+  /**
+   * The logins the binding admits as the label's adder, when it admits only some (none, when
+   * empty), for reports. The plugin's match decides; the engine never filters by it.
+   */
+  labellers?: readonly string[];
+}
 
-/**
- * The label reads a source's bindings name, fixed when the plugin loads, so a plugin cannot
- * widen what it reads from one pass to the next. A label binding the source cannot observe
- * is `unserved`, with why.
- */
-export const observedLabelsSchema = z
-  .object({
-    reads: z.array(observedLabelReadSchema),
-    unserved: z
-      .array(z.object({ bindingId: z.string().min(1), reason: z.string().min(1) }).strict())
-      .default([]),
-  })
-  .strict();
-export type ObservedLabels = z.input<typeof observedLabelsSchema>;
-
-/**
- * The wakes (a workflow and its wait) whose waits a source keeps reading after their
- * deadline, for as long as they stay open: no webhook delivers their event, so a late event
- * can only be read. Every other wait stops being read at its deadline.
- */
-export const pastDeadlineWakesSchema = z.array(
-  z.object({ workflow: z.string().min(1), wait: z.string().min(1) }).strict()
-);
-
-const unservedBindingSchema = z
-  .object({ bindingId: z.string().min(1), reason: z.string().min(1) })
-  .strict();
-/** A binding a source cannot observe, with why. */
-export type UnservedBinding = z.infer<typeof unservedBindingSchema>;
-
-const observedOpenedIssueReadSchema = z
-  .object({
-    bindingId: z.string().min(1),
-    repo: z.object({ host: z.string().min(1), path: z.string().min(1) }).strict(),
-  })
-  .strict();
 /** One binding a source starts on newly opened issues of one repository. */
-export type ObservedOpenedIssueRead = z.infer<typeof observedOpenedIssueReadSchema>;
+export interface ObservedOpenedIssueRead {
+  bindingId: string;
+  repo: { host: string; path: string };
+}
+
+/** A binding no observe read serves, with why. */
+export interface UnservedBinding {
+  bindingId: string;
+  reason: string;
+}
 
 /**
- * The opened-issue reads a source's bindings name, fixed when the plugin loads as label
- * reads are. An opened-issue binding the source cannot observe is `unserved`, with why.
+ * What a user chose about a binding, kept apart from the binding a pack generates so that a
+ * new version of the pack's part leaves it as it was. Strict: a misspelled `labellers` that
+ * was ignored would let anyone start work. A plugin applies each setting it is given, or
+ * refuses the binding.
  */
-export const observedOpenedIssuesSchema = z
+export const eventBindingSettingsSchema = z
   .object({
-    reads: z.array(observedOpenedIssueReadSchema),
-    unserved: z.array(unservedBindingSchema).default([]),
+    /** The label that starts the binding, in place of the one its selector names. */
+    label: z.string().min(1).optional(),
+    /** The logins that alone may start the binding by adding its label. */
+    labellers: z.array(z.string().min(1)).min(1).optional(),
   })
   .strict();
-export type ObservedOpenedIssues = z.input<typeof observedOpenedIssuesSchema>;
+export type EventBindingSettings = z.infer<typeof eventBindingSettingsSchema>;
 
-/** Bindings of a kind no observe read serves, such as a comment binding, with why. */
-export const unservedBindingsSchema = z.array(unservedBindingSchema);
+/**
+ * A binding as the host hands it to the plugin: the host reads only `bindingId` from it, and
+ * the rest is the plugin's to check.
+ */
+export interface ConfiguredBinding {
+  binding: Readonly<Record<string, unknown>> & { bindingId: string };
+  settings?: EventBindingSettings;
+}
+
+const bindingProblemSchema = z.object({ path: z.string(), message: z.string().min(1) }).strict();
+/** Why a plugin refuses a binding: the field, by its dotted path in the file, and what is wrong. */
+export type BindingProblem = z.infer<typeof bindingProblemSchema>;
+
+/** An observe read that serves a binding. */
+const bindingReadSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('label'),
+      repo: readRepoSchema,
+      label: z.string().min(1),
+      labellers: z.array(z.string().min(1)).optional(),
+    })
+    .strict(),
+  z.object({ kind: z.literal('opened-issues'), repo: readRepoSchema }).strict(),
+  /** What each open wait the binding wakes names. */
+  z.object({ kind: z.literal('wait') }).strict(),
+]);
+export type SourceBindingRead = z.infer<typeof bindingReadSchema>;
+
+/**
+ * What a plugin says of one of its bindings, fixed when it loads: refused, or what it starts
+ * and how its events arrive. The engine reads nothing else of a binding, so the label and
+ * opened-issue reads it makes, the waits it reports overdue and what `archon event list`
+ * shows all come from here.
+ */
+export const sourceBindingDescriptionSchema = z.union([
+  z
+    .object({ bindingId: z.string().min(1), refused: z.array(bindingProblemSchema).min(1) })
+    .strict(),
+  z
+    .object({
+      bindingId: z.string().min(1),
+      /** The kind of event that starts it, in the plugin's own word. */
+      event: z.string().min(1),
+      /** The repository its events come from, when it names one. */
+      repo: readRepoSchema.optional(),
+      workflow: z.string().min(1),
+      /** The checkout its runs launch in, which says which project it serves. */
+      cwd: z.string().min(1),
+      /** The observe reads that serve it on a source that observes; empty when none does. */
+      reads: z.array(bindingReadSchema),
+      /**
+       * Whether a verified delivery starts it by itself. Both can hold: a read serves a label's
+       * add while a delivery serves its removal.
+       */
+      delivered: z.boolean(),
+      /** Why no read serves it; set when `reads` is empty. */
+      unserved: z.string().min(1).optional(),
+      /**
+       * The wait it wakes. With `readPastDeadline`, its waits are still read after their
+       * deadline, for as long as they stay open: no webhook delivers their event, so a late
+       * event can only be read. Every other wait stops being read at its deadline.
+       */
+      wake: z
+        .object({
+          workflow: z.string().min(1),
+          wait: z.string().min(1),
+          readPastDeadline: z.literal(true).optional(),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict(),
+]);
+export type SourceBindingDescription = z.infer<typeof sourceBindingDescriptionSchema>;
+/** A binding the plugin accepted, as it describes it. */
+export type DescribedBinding = Exclude<SourceBindingDescription, { refused: unknown }>;
 
 /** See `WebhookSourcePlugin.bells`. */
 export const sourceBellsSchema = z
@@ -292,7 +343,9 @@ export const sourceObservationSchema = z
      * `openedIssues`: an engine that predates it refuses an observation that carries it.
      * The issues the reads found go in `acceptances`.
      */
-    openedIssueFailures: z.array(unservedBindingSchema).default([]),
+    openedIssueFailures: z
+      .array(z.object({ bindingId: z.string().min(1), reason: z.string().min(1) }).strict())
+      .default([]),
   })
   .strict();
 export type SourceObservation = z.infer<typeof sourceObservationSchema>;
@@ -306,21 +359,16 @@ export type SourceObservationInput = Omit<SourceObservation, 'openedIssueFailure
 
 export interface WebhookSourcePlugin {
   receive(request: WebhookSourceRequest): Promise<WebhookSourceResult>;
-  /** The label reads this source's bindings name, for `observe`; none when absent. */
-  readonly observedLabels?: ObservedLabels;
-  /** The opened-issue reads this source's bindings name, for `observe`; none when absent. */
-  readonly observedOpenedIssues?: ObservedOpenedIssues;
-  /** See `pastDeadlineWakesSchema`; none when absent. */
-  readonly pastDeadlineWakes?: z.input<typeof pastDeadlineWakesSchema>;
   /**
-   * The bindings of this source that no observe read serves, with why: on a source that
-   * receives no webhooks they never start, and on one that does they start from the delivery.
+   * What each binding the host handed over starts and how it is served, or why it is refused.
+   * A binding with no description still runs as the plugin runs it, and every report lists it
+   * as not described.
    */
-  readonly unservedBindings?: readonly UnservedBinding[];
+  readonly bindings?: readonly SourceBindingDescription[];
   /**
    * Present when this source takes deliveries and leaves some of its bindings to its observe
-   * reads: its deliveries then name `changes`, and the engine refuses to load it without
-   * `observe`. `remoteAliases` are the addresses the forge declares for its hosts, by which a
+   * reads: its deliveries then name `changes`, and on a source without `observe` the engine
+   * refuses the bindings a read serves. `remoteAliases` are the addresses the forge declares for its hosts, by which a
    * wait's project is matched with a change's repository.
    */
   readonly bells?: Readonly<z.infer<typeof sourceBellsSchema>>;
@@ -330,7 +378,7 @@ export interface WebhookSourcePlugin {
    * read when the source's interval has passed, and only those a delivery's `changes` name, or
    * a wait that just opened, in between. A wait that names no binding of this source gets no
    * entry; one this source binds but cannot read is `unserved`, with why. `labels` holds only
-   * reads this source declared. A read's `seenSince` is when the engine first saw it, or
+   * reads this source described. A read's `seenSince` is when the engine first saw it, or
    * `null` on that first sight: a label added before it is recorded as seen and starts
    * nothing, and on the first sight every label listed is.
    *
@@ -350,13 +398,26 @@ export interface WebhookSourcePlugin {
 
 export type WebhookSourcePluginFactory = (input: {
   sourceInstanceId: string;
+  /** The source's own configuration. It holds no bindings. */
   config: unknown;
+  /** The source's bindings; the plugin leaves out each one it describes as refused. */
+  bindings: readonly ConfiguredBinding[];
   /**
    * The host takes no deliveries and never calls `receive`, so the plugin must not require
    * its receiving secret.
    */
   observingOnly?: true;
 }) => WebhookSourcePlugin | Promise<WebhookSourcePlugin>;
+
+/**
+ * A plugin module's optional `splitConfig` export: the configuration a hand-written sources
+ * file held, bindings inside it, as the config and the bindings the host now passes apart.
+ * Only `archon event move` calls it. The split keeps every binding's id and what it matches.
+ */
+export type SplitSourceConfig = (config: unknown) => {
+  config: unknown;
+  bindings: ConfiguredBinding[];
+};
 
 /**
  * The store's answer to an observed acceptance (each binding a wake with `observedItemKey`)

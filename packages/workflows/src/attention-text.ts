@@ -502,6 +502,15 @@ function unreadTriggerFilesLines(
   ];
 }
 
+/** The install's event files that need its operator, and the read that lists every binding. */
+function eventSourcesLines(item: Extract<AttentionQueueItem, { kind: 'event_sources' }>): string[] {
+  return [
+    'Event sources or bindings need you; every other one runs, and one that loaded before keeps its last good version:',
+    ...unreadTriggerFileLines(item.files),
+    'see them all: archon event list, and archon trigger check',
+  ];
+}
+
 /** A stopped item's lines: a failed run's, or a stop's. */
 function stoppedItemLines(item: StoppedItem): string[] {
   return item.failed === undefined ? stoppedLines(item) : failedLines(item, item.failed);
@@ -723,6 +732,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return noWakerLines(item);
     case 'unread_trigger_files':
       return unreadTriggerFilesLines(item);
+    case 'event_sources':
+      return eventSourcesLines(item);
     case 'container_leaked':
       return containerLeakedLines(item);
     case 'ask':

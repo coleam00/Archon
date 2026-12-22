@@ -9,6 +9,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { createLogger } from '@archon/paths';
 import {
@@ -92,6 +93,7 @@ import { CREDENTIAL_OPERATION_TEXT } from './credential-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
 import { ITEM_OPERATION_TEXT } from './item-operation-text';
+import { EVENT_OPERATION_TEXT } from './event-operation-text';
 import { cliItemOrderDeps } from './item-order-deps';
 import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
@@ -155,6 +157,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_CLAIM_OPERATION_TEXT,
   ...EVENT_WAIT_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
+  ...EVENT_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
   ...RUN_CLEANUP_OPERATION_TEXT,
   ...NODE_SESSION_OPERATION_TEXT,
@@ -615,6 +618,7 @@ export async function cliOperatorDeps(
     operations: host.operations,
     projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    events: { bundled: bundledSourcePlugins, codebases: host.records.codebases },
     endTurns: { store: host.deps.store },
     nodeSessions: {
       store: host.deps.store,

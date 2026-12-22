@@ -1,0 +1,417 @@
+/**
+ * The one read of an install's events, behind `archon event list`, its API route and
+ * `archon trigger check`: every owned source and event binding by project, with the workflow
+ * it starts, how it is served, when it was last read and what is wrong with it; the fire-only
+ * trigger files with the command that starts each; and the watchers that run them. It loads
+ * each source's plugin to ask what its bindings are, and starts and records nothing.
+ */
+import { z } from 'zod';
+import { currentProcessOwner, isPidProvablyGone } from '@archon/paths/process-owner';
+import {
+  triggerFileReportSchema,
+  type TriggerFileReport,
+} from '@archon/workflows/schemas/run-metadata';
+import { triggerProvenanceSchema } from '@archon/workflows/schemas/trigger-provenance';
+import { shellWord } from '@archon/workflows/shell-word';
+import {
+  eventBindingSettingsSchema,
+  type DescribedBinding,
+} from '@archon/workflows/webhook-source-plugin';
+import {
+  registeredProjectForPath,
+  type resolveCodebaseForPath,
+} from '../services/codebase-checkout-resolver';
+import {
+  type EventBindingFile,
+  eventFileFaults,
+  eventFileIds,
+  type EventFiles,
+  readEventFiles,
+} from './event-files';
+import {
+  createEventSet,
+  type EventFileState,
+  type EventSetSnapshot,
+  type LoadedSource,
+} from './event-set';
+import {
+  eventFileDifferences,
+  eventWatcherName,
+  eventWatcherStanding,
+  latestBindingReads,
+  readEventWatchers,
+  type RecordedEventWatcher,
+} from './event-watchers';
+import type { BundledSourcePlugins } from './load-source-plugin';
+import { oldSourcesNotices, oldSourcesUses, type OldSourcesUse } from './old-event-sources';
+import { getTriggersPath, readFireOnlyBindings } from './trigger-files';
+import { readWakeLastPass, wakerPassPath } from './wake-last-pass';
+
+const repoSchema = z.object({ host: z.string(), path: z.string() });
+
+export const listedEventBindingSchema = z.object({
+  sourceInstanceId: z.string(),
+  bindingId: z.string(),
+  file: z.string(),
+  /** What its plugin says it is; all null when its files do not load or it is not described. */
+  described: z.boolean(),
+  event: z.string().nullable(),
+  repo: repoSchema.nullable(),
+  workflow: z.string().nullable(),
+  cwd: z.string().nullable(),
+  /**
+   * The labels a read starts it on, each with the logins that alone may add it: null for
+   * anyone, empty when its limits admit nobody. As the plugin applies the pack's part and the
+   * user's choice together. Empty for a binding no label read serves.
+   */
+  labels: z.array(z.object({ label: z.string(), labellers: z.array(z.string()).nullable() })),
+  /** The user's own choices, kept apart from the part a pack generates. */
+  settings: eventBindingSettingsSchema,
+  pack: triggerProvenanceSchema.nullable(),
+  /** Whether a watcher's reads start it, and how often its source is polled. */
+  observed: z.boolean().nullable(),
+  everySeconds: z.number().nullable(),
+  /** Whether a signed delivery to a server starts it by itself. */
+  delivered: z.boolean().nullable(),
+  /** The running watchers that still run the version they loaded, when its files do not load. */
+  keptBy: z.array(z.string()),
+  /** Why no read serves it, why nothing starts it, or that an earlier version still runs. */
+  reason: z.string().nullable(),
+  lastRead: z.string().nullable(),
+  lastFailure: z.object({ at: z.string(), error: z.string() }).nullable(),
+  fault: triggerFileReportSchema.nullable(),
+});
+export type ListedEventBinding = z.infer<typeof listedEventBindingSchema>;
+
+const fireBindingSchema = z.object({
+  bindingId: z.string(),
+  file: z.string(),
+  workflow: z.string(),
+  cwd: z.string(),
+  pack: triggerProvenanceSchema.nullable(),
+  /** The command that starts it. */
+  command: z.string(),
+});
+
+export const eventsReadSchema = z.object({
+  directory: z.string(),
+  sources: z.array(
+    z.object({
+      sourceInstanceId: z.string(),
+      file: z.string(),
+      module: z.string(),
+      everySeconds: z.number().nullable(),
+      loaded: z.boolean(),
+    })
+  ),
+  /**
+   * The bindings by the project their runs launch in. `project` is null for those whose
+   * checkout is not registered, and for those whose `cwd` is null: nothing says which project
+   * they serve, because they do not load or are not described.
+   */
+  projects: z.array(
+    z.object({
+      project: z.object({ id: z.string(), name: z.string() }).nullable(),
+      events: z.array(listedEventBindingSchema),
+      fires: z.array(fireBindingSchema),
+    })
+  ),
+  watchers: z.array(
+    z.object({
+      name: z.string(),
+      kind: z.string(),
+      standing: z.enum(['running', 'ended', 'unconfirmed']),
+      at: z.string(),
+      record: z.string(),
+      /** How the files it last read differ from the ones there now. */
+      differences: z.array(z.string()),
+    })
+  ),
+  /** The files that do not load as they are, each with its fix; the others are unaffected. */
+  faults: z.array(triggerFileReportSchema),
+  /** What still names the hand-written sources file, which nothing reads. */
+  oldSources: z.array(triggerFileReportSchema),
+  /** Running wakers that keep no event record: they run an older Archon. */
+  olderWakers: z.array(z.object({ pid: z.number(), at: z.string() })),
+  unknownKeys: z.array(z.object({ file: z.string(), keys: z.array(z.string()) })),
+});
+export type EventsRead = z.infer<typeof eventsReadSchema>;
+
+export interface EventsReadDeps {
+  /** What an `archon:` module names on this host. */
+  bundled: BundledSourcePlugins;
+  codebases: Parameters<typeof resolveCodebaseForPath>[1];
+}
+
+const distinct = (reports: readonly TriggerFileReport[]): TriggerFileReport[] => [
+  ...new Map(
+    reports.map(report => [JSON.stringify([report.file, report.reason]), report])
+  ).values(),
+];
+
+/**
+ * The faults watchers recorded that still hold: from a watcher that runs, or from the last
+ * one-shot wake, which has no other, of a file whose content is the one the watcher read. A
+ * binding's fault can lie in how it fits its source, so it holds only while its source's file
+ * is the one that was read as well.
+ */
+function recordedFaults(
+  watchers: readonly RecordedEventWatcher[],
+  files: EventFiles
+): TriggerFileReport[] {
+  const now = new Map(
+    [...files.sources, ...files.bindings].map(({ file, digest }) => [file, digest])
+  );
+  const sourcesNaming = (id: string | undefined): string[] =>
+    files.sources.flatMap(({ file, value }) =>
+      eventFileIds(value).sourceInstanceId === id ? [file] : []
+    );
+  const sourcesOf = new Map(
+    files.bindings.map(({ file, value }) => {
+      const named = sourcesNaming(eventFileIds(value).sourceInstanceId);
+      // A source file that does not read names no id, so it may be this binding's.
+      return [file, named.length > 0 ? named : sourcesNaming(undefined)];
+    })
+  );
+  return watchers.flatMap(({ watcher }) => {
+    if (eventWatcherStanding(watcher) !== 'running' && watcher.kind !== 'once') return [];
+    const read = new Map(watcher.files.map(({ file, seen }) => [file, seen]));
+    const unchanged = (file: string): boolean => read.get(file) === now.get(file);
+    return watcher.files.flatMap(({ file, fault }) => {
+      // A source file's own fault needs no other file. A binding left with no source has a
+      // fault of its own now (`eventFileFaults`).
+      const sources = sourcesOf.get(file) ?? [file];
+      return fault !== undefined &&
+        unchanged(file) &&
+        sources.length > 0 &&
+        sources.every(unchanged)
+        ? [fault]
+        : [];
+    });
+  });
+}
+
+/** What running watchers say still names the old sources file. */
+function recordedNotices(watchers: readonly RecordedEventWatcher[]): TriggerFileReport[] {
+  return watchers.flatMap(({ watcher }) =>
+    eventWatcherStanding(watcher) === 'running' ? watcher.notices : []
+  );
+}
+
+/**
+ * What an operator must see of the install's events, without loading a plugin: the files that
+ * do not read, what its watchers recorded, and an old sources file still named, by `env` too.
+ */
+export async function eventSourceReports(
+  env: NodeJS.ProcessEnv = process.env
+): Promise<TriggerFileReport[]> {
+  const [files, watchers, uses] = await Promise.all([
+    readEventFiles(),
+    readEventWatchers(),
+    oldSourcesUses(env),
+  ]);
+  return distinct([
+    ...eventFileFaults(files),
+    ...recordedFaults(watchers, files),
+    ...oldSourcesNotices(uses),
+    ...recordedNotices(watchers),
+  ]);
+}
+
+/**
+ * The live wakers of this host whose pass record has no event record beside it. Every waker
+ * writes both, so one that does not runs an Archon from before the owned files.
+ */
+async function olderWakers(
+  watchers: readonly RecordedEventWatcher[]
+): Promise<EventsRead['olderWakers']> {
+  const { host } = currentProcessOwner;
+  const recorded = new Set(
+    watchers.flatMap(({ watcher }) => (watcher.host === host ? [watcher.pid] : []))
+  );
+  const passes = [await readWakeLastPass(), await readWakeLastPass(wakerPassPath('watch'))];
+  return passes.flatMap(read =>
+    read.kind === 'read' &&
+    (read.pass.host ?? host) === host &&
+    !recorded.has(read.pass.pid) &&
+    !isPidProvablyGone(read.pass.pid)
+      ? [{ pid: read.pass.pid, at: read.pass.at }]
+      : []
+  );
+}
+
+/** The running watchers that run a version of the binding file: as they read it, or an earlier one. */
+function watchersRunning(file: string, watchers: readonly RecordedEventWatcher[]): string[] {
+  const runs: readonly string[] = ['loaded', 'last_good'] satisfies EventFileState[];
+  return watchers.flatMap(({ watcher }) =>
+    eventWatcherStanding(watcher) === 'running' &&
+    watcher.files.some(seen => seen.file === file && runs.includes(seen.state))
+      ? [eventWatcherName(watcher)]
+      : []
+  );
+}
+
+/** Why nothing, or no read, starts a binding; null when a read serves it. */
+function reasonOf(
+  fault: TriggerFileReport | undefined,
+  keptBy: readonly string[],
+  source: LoadedSource | undefined,
+  description: DescribedBinding | undefined
+): string | null {
+  if (source === undefined) {
+    const broken = fault === undefined ? 'its source does not load' : 'it does not load';
+    return keptBy.length === 0
+      ? `${broken}, so nothing starts it`
+      : `${broken}, but the version loaded before still runs in ${keptBy.join(' and ')}`;
+  }
+  if (description === undefined)
+    return 'not described: its plugin does not say what it is or how it is served';
+  if (description.reads.length === 0) return description.unserved ?? null;
+  return source.everySeconds === undefined && !description.delivered
+    ? `its source does not observe, so nothing starts it: archon event source set ${source.sourceInstanceId} --every 180`
+    : null;
+}
+
+/** What a binding's plugin says of it, on the source it runs in; nothing when it says nothing. */
+function describedPart(
+  source: LoadedSource | undefined,
+  description: DescribedBinding | undefined
+) {
+  if (description === undefined)
+    return {
+      ...{ described: false, event: null, repo: null, workflow: null, cwd: null, labels: [] },
+      ...{ observed: null, everySeconds: null, delivered: null },
+    };
+  const { event, repo = null, workflow, cwd, reads, delivered } = description;
+  const everySeconds = reads.length > 0 ? (source?.everySeconds ?? null) : null;
+  return {
+    ...{ described: true, event, repo, workflow, cwd, delivered },
+    labels: reads.flatMap(read =>
+      read.kind === 'label'
+        ? [{ label: read.label, labellers: read.labellers ? [...read.labellers] : null }]
+        : []
+    ),
+    ...{ observed: everySeconds !== null, everySeconds },
+  };
+}
+
+function listedBinding(
+  file: EventBindingFile,
+  set: EventSetSnapshot,
+  reads: ReturnType<typeof latestBindingReads>,
+  watchers: readonly RecordedEventWatcher[]
+): ListedEventBinding {
+  const source = set.sources.find(entry => entry.bindings.some(held => held.file === file.file));
+  const description = source?.bindings.find(held => held.file === file.file)?.description;
+  // As loading found it: a plugin may refuse a binding whose file reads.
+  const fault = set.files.find(seen => seen.file === file.file)?.fault;
+  const ids = eventFileIds(file.value);
+  const { sourceInstanceId = '(unreadable)', bindingId = '(unreadable)' } = ids;
+  const last = reads(sourceInstanceId, bindingId);
+  const keptBy = source === undefined ? watchersRunning(file.file, watchers) : [];
+  return {
+    sourceInstanceId,
+    bindingId,
+    file: file.file,
+    ...describedPart(source, description),
+    settings: file.entry?.settings ?? {},
+    pack: file.entry?.pack ?? null,
+    keptBy,
+    reason: reasonOf(fault, keptBy, source, description),
+    lastRead: last?.lastRead ?? null,
+    lastFailure: last?.lastFailure ?? null,
+    fault: fault ?? null,
+  };
+}
+
+/** `entries` by the project registered at each one's checkout, unregistered ones last. */
+async function byProject(
+  events: readonly ListedEventBinding[],
+  fires: EventsRead['projects'][number]['fires'],
+  codebases: EventsReadDeps['codebases']
+): Promise<EventsRead['projects']> {
+  const groups = new Map<string | null, EventsRead['projects'][number]>();
+  const resolved = new Map<string, Promise<{ id: string; name: string } | null>>();
+  const groupOf = async (cwd: string | null): Promise<EventsRead['projects'][number]> => {
+    let found = resolved.get(cwd ?? '');
+    if (found === undefined) {
+      found =
+        cwd === null
+          ? Promise.resolve(null)
+          : registeredProjectForPath(cwd, codebases).then(
+              project => (project === null ? null : { id: project.id, name: project.name }),
+              // A checkout that is gone belongs to no project; the other bindings still list.
+              () => null
+            );
+      resolved.set(cwd ?? '', found);
+    }
+    const project = await found;
+    const group = groups.get(project?.id ?? null) ?? { project, events: [], fires: [] };
+    groups.set(project?.id ?? null, group);
+    return group;
+  };
+  for (const event of events) (await groupOf(event.cwd)).events.push(event);
+  for (const fire of fires) (await groupOf(fire.cwd)).fires.push(fire);
+  return [...groups.values()].sort((a, b) =>
+    a.project === null || b.project === null
+      ? Number(a.project === null) - Number(b.project === null)
+      : a.project.name.localeCompare(b.project.name)
+  );
+}
+
+/** Every source, binding and watcher of the install. `uses` are more ways it names the old file. */
+export async function readEvents(
+  deps: EventsReadDeps,
+  uses: readonly OldSourcesUse[] = []
+): Promise<EventsRead> {
+  const set = await createEventSet({ host: 'read', bundled: deps.bundled }).refresh();
+  const files = await readEventFiles();
+  const watchers = await readEventWatchers();
+  const reads = latestBindingReads(watchers.map(({ watcher }) => watcher));
+  const fires = (await readFireOnlyBindings(getTriggersPath())).map(({ file, config }) => ({
+    bindingId: config.binding.bindingId,
+    file,
+    workflow: config.binding.launch.workflowName,
+    cwd: config.binding.launch.cwd,
+    pack: config.pack ?? null,
+    command: `archon trigger fire --binding ${shellWord(file)}`,
+  }));
+  return {
+    directory: files.directory,
+    sources: files.sources.flatMap(({ file, entry }) =>
+      entry === undefined
+        ? []
+        : [
+            {
+              sourceInstanceId: entry.sourceInstanceId,
+              file,
+              module: entry.module,
+              everySeconds: entry.observe?.everySeconds ?? null,
+              loaded: set.files.some(seen => seen.file === file && seen.state === 'loaded'),
+            },
+          ]
+    ),
+    projects: await byProject(
+      files.bindings.map(file => listedBinding(file, set, reads, watchers)),
+      fires,
+      deps.codebases
+    ),
+    watchers: watchers.map(({ path, watcher }) => ({
+      name: eventWatcherName(watcher),
+      kind: watcher.kind,
+      standing: eventWatcherStanding(watcher),
+      at: watcher.at,
+      record: path,
+      differences: eventFileDifferences(watcher, files),
+    })),
+    faults: distinct([...set.faults, ...recordedFaults(watchers, files)]),
+    oldSources: distinct([
+      ...oldSourcesNotices([...(await oldSourcesUses()), ...uses]),
+      ...recordedNotices(watchers),
+    ]),
+    olderWakers: await olderWakers(watchers),
+    unknownKeys: [...files.sources, ...files.bindings].flatMap(({ file, unknownKeys }) =>
+      unknownKeys.length > 0 ? [{ file, keys: unknownKeys }] : []
+    ),
+  };
+}

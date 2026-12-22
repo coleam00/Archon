@@ -3425,6 +3425,71 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/event/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List each project's event bindings with the workflow it starts, whether it is observed or delivered, when it was last read and what is wrong with it; its fire-only bindings with the command that starts each; and the watchers that run them */
+    get: {
+      parameters: {
+        query?: {
+          project?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['EventListResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or the input does not fit */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['EventListRefusalError'];
+          };
+        };
+        /** @description No project matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['EventListRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/run/cancel': {
     parameters: {
       query?: never;
@@ -8873,7 +8938,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The sources this install observes and the last pass its wake watcher recorded */
+    /** The last pass the installed wake watcher recorded */
     get: {
       parameters: {
         query?: never;
@@ -11857,6 +11922,7 @@ export interface components {
       | components['schemas']['AttentionQueueUsageLimitedStartItem']
       | components['schemas']['AttentionQueueNoWakerItem']
       | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
+      | components['schemas']['AttentionQueueEventSourcesItem']
       | components['schemas']['AttentionQueueContainerLeakedItem'];
     /** @description A question or approval a run holds, or an ask a completed run left, with its options and context. An answer closes it. */
     AttentionQueueAskItem: {
@@ -12795,6 +12861,38 @@ export interface components {
         fix: string;
       }[];
     };
+    /** @description Event source and binding files that do not load, or an old sources file the install still names. It closes once each file loads or is removed, or the old file is moved. */
+    AttentionQueueEventSourcesItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'event_sources';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      files: {
+        file: string;
+        reason: string;
+        fix: string;
+      }[];
+    };
     /** @description A managed container an ended run left because its removal failed. `runReleaseContainer` retries the removal; it closes once the container is removed. */
     AttentionQueueContainerLeakedItem: {
       /**
@@ -12930,6 +13028,7 @@ export interface components {
             | components['schemas']['AttentionQueueUsageLimitedStartItem']
             | components['schemas']['AttentionQueueNoWakerItem']
             | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
+            | components['schemas']['AttentionQueueEventSourcesItem']
             | components['schemas']['AttentionQueueContainerLeakedItem'];
         }
       | {
@@ -14202,6 +14301,128 @@ export interface components {
        */
       yes: true;
     };
+    EventListResult: {
+      directory: string;
+      sources: {
+        sourceInstanceId: string;
+        file: string;
+        module: string;
+        everySeconds: number | null;
+        loaded: boolean;
+      }[];
+      projects: {
+        project: {
+          id: string;
+          name: string;
+        } | null;
+        events: {
+          sourceInstanceId: string;
+          bindingId: string;
+          file: string;
+          described: boolean;
+          event: string | null;
+          repo: {
+            host: string;
+            path: string;
+          } | null;
+          workflow: string | null;
+          cwd: string | null;
+          labels: {
+            label: string;
+            labellers: string[] | null;
+          }[];
+          settings: {
+            label?: string;
+            labellers?: string[];
+          };
+          pack: {
+            key: string;
+            repository: string;
+            binding: string;
+            version?: string;
+          } | null;
+          observed: boolean | null;
+          everySeconds: number | null;
+          delivered: boolean | null;
+          keptBy: string[];
+          reason: string | null;
+          lastRead: string | null;
+          lastFailure: {
+            at: string;
+            error: string;
+          } | null;
+          fault: {
+            file: string;
+            reason: string;
+            fix: string;
+          } | null;
+        }[];
+        fires: {
+          bindingId: string;
+          file: string;
+          workflow: string;
+          cwd: string;
+          pack: {
+            key: string;
+            repository: string;
+            binding: string;
+            version?: string;
+          } | null;
+          command: string;
+        }[];
+      }[];
+      watchers: {
+        name: string;
+        kind: string;
+        /** @enum {string} */
+        standing: 'running' | 'ended' | 'unconfirmed';
+        at: string;
+        record: string;
+        differences: string[];
+      }[];
+      faults: {
+        file: string;
+        reason: string;
+        fix: string;
+      }[];
+      oldSources: {
+        file: string;
+        reason: string;
+        fix: string;
+      }[];
+      olderWakers: {
+        pid: number;
+        at: string;
+      }[];
+      unknownKeys: {
+        file: string;
+        keys: string[];
+      }[];
+    };
+    EventListRefusalError: {
+      error: string;
+      refusal: components['schemas']['EventListRefusal'];
+    };
+    EventListRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
     RunCancelResult: {
       runs: (
         | {
@@ -17087,6 +17308,7 @@ export interface components {
               | 'usage_limited_start'
               | 'no_waker'
               | 'unread_trigger_files'
+              | 'event_sources'
               | 'container_leaked';
             ref: string;
             text: string;
@@ -23317,23 +23539,6 @@ export interface components {
       }[];
     };
     Observing: {
-      sources: {
-        source: string;
-        everySeconds: number;
-        labels: {
-          bindingId: string;
-          repo: {
-            host: string;
-            path: string;
-          };
-          label: string;
-          labellers?: string[];
-        }[];
-        unserved: {
-          bindingId: string;
-          reason: string;
-        }[];
-      }[];
       lastPass: {
         at: string;
         pid: number;
