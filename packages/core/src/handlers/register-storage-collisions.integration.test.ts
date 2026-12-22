@@ -1066,12 +1066,12 @@ describe('project storage collisions', () => {
       };
       try {
         const result = cloneRepository(racingStore, url);
-        // The same remote is this caller's project; another remote's checkout refuses it.
+        // The same remote is this caller's project; another remote only took its name.
         if (claim === 'remote') {
           expect(await result).toMatchObject({ codebaseId: ownerId, alreadyExisted: true });
         } else {
           await expect(result).rejects.toThrow(
-            `The checkout ${target} is already registered as project`
+            `Project storage for "acme/api" is already owned by "acme/api" at ${target}`
           );
         }
         expect(await fsPromises.readdir(dirname(target))).not.toContainEqual(
