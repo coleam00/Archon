@@ -18,6 +18,7 @@ import { POSTGRES_ATTENTION_SEQUENCE_SQL } from './attention-sequence-sql';
 import { createLogger } from '@archon/paths';
 import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
 import { getSchemaSQL } from '../bundled-schema';
+import { POSTGRES_PRESENT_TABLES_SQL, postgresTables } from '../postgres-tables';
 import { APP_VERSION } from '../schema-version';
 import { sqlState } from '../sql-state';
 import { PENDING_ADOPTION_SQL } from '../credential-adoption';
@@ -68,14 +69,17 @@ function schemaFingerprint(schemaSql: string): string {
 
 /**
  * True only when this build's fingerprint is recorded, the recorded applied build is
- * this build, and no data repair in the bundled schema has work left: legacy provider
- * ids an older build wrote, per-user credentials not yet adopted as named ones, or an
- * event-sequence head behind the events. The
+ * this build, every table the bundled schema creates exists, and no data repair in the
+ * bundled schema has work left: legacy provider ids an older build wrote, per-user
+ * credentials not yet adopted as named ones, or an event-sequence head behind the events. The
  * app_version check catches an older released build that converged since and may have
  * replaced functions this build defines. It cannot catch a source checkout that
  * predates this fingerprint: every checkout stamps 'dev' and that one leaves the
  * fingerprint alone, so this build skips and the older function bodies stay until
  * this build's schema SQL changes or schema_fingerprint is cleared.
+ * The fingerprint records that convergence ran, not what is still there: without the table
+ * check, a table dropped by hand or lost in a partial restore would stay missing. Dropped
+ * indexes and triggers are not checked.
  * The SQLite adapter checks the same repairs before skipping its convergence.
  */
 const SCHEMA_CURRENT_SQL = `
@@ -87,6 +91,7 @@ SELECT
   AND EXISTS (SELECT 1 FROM remote_agent_workflow_event_sequence
               WHERE id = 1 AND value >= (SELECT COALESCE(MAX(event_order), 0)
                                          FROM remote_agent_workflow_events))
+  AND NOT EXISTS (SELECT unnest($4::text[]) EXCEPT ${POSTGRES_PRESENT_TABLES_SQL})
   AS current`;
 
 /** SQLSTATEs Postgres asks the client to retry: deadlock victim, serialization failure. */
@@ -352,12 +357,13 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
         fingerprint,
         APP_VERSION,
         Object.keys(LEGACY_VENDOR_ALIASES),
+        postgresTables(),
       ]);
       await client.query(`RELEASE SAVEPOINT ${SCHEMA_CURRENT_SAVEPOINT}`);
       return result.rows[0]?.current === true;
     } catch (error) {
       await this.recoverSavepoint(client, SCHEMA_CURRENT_SAVEPOINT, error);
-      // Fresh and older databases can lack the fingerprint's tables or column.
+      // Fresh and older databases can lack a table or column this query itself reads.
       const code = (error as { code?: unknown } | null)?.code;
       if (code === '42P01' || code === '42703') return false;
       throw error;

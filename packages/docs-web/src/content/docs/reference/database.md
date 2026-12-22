@@ -207,9 +207,9 @@ The app converges the schema automatically on startup (see the note above for re
 ```bash
 archon doctor
 # The Database check reports whether the database is reachable, its schema vintage,
-# and every table the engine expects that is missing. A missing table fails the check
-# and is named. Starting Archon again does not recreate it; restore the database from
-# a backup.
+# and every table the engine expects that is missing. Any command that opens the database
+# to write, this one included, first recreates a missing table, empty. A table named here
+# is one Archon did not create: report it as a bug.
 ```
 
 ## Schema Overview
@@ -499,14 +499,17 @@ the next open. Diagnostic creation and applied-build vintages keep their existin
 PostgreSQL takes the schema advisory lock before reading its completion fingerprint. It covers
 the bundled schema SQL, the notify trigger, and the Archon build. The database is current when that
 fingerprint is recorded, the recorded applied build is this build (an older released build
-that converged since stamps its own version), no legacy provider ids remain, and the
-event-sequence head is not behind. A current database releases the lock without DDL.
+that converged since stamps its own version), every table the bundled schema creates exists,
+no legacy provider ids remain, and the event-sequence head is not behind. So a table dropped
+by hand or lost in a partial restore is recreated, empty, on the next start; dropped indexes
+and triggers are not. A current database releases the lock without DDL.
 Waiting boots take no table locks before acquiring the advisory lock, then recheck the
 fingerprint, so only the first boot converges. When convergence is needed, the version table
 is locked exclusively before events DDL, preserving the version/events order of live readers.
 Core DDL, notify-trigger installation and
-fingerprint publication commit in one transaction. Missing tables or columns mean convergence
-is needed; other fingerprint-read errors abort initialization rather than trigger DDL.
+fingerprint publication commit in one transaction. A table or column missing from the
+fingerprint read itself also means convergence is needed; other fingerprint-read errors abort
+initialization rather than trigger DDL.
 A role that cannot install the trigger keeps polling and converges on every start; a
 savepoint rolls back trigger installation and leaves the completion fingerprint unpublished.
 Only trigger-install permission errors use this polling fallback. Version-row writes,

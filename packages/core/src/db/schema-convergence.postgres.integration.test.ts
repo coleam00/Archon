@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Pool } from 'pg';
 import { PostgresAdapter } from './adapters/postgres';
+import { DatabaseSchemaNotCurrentError } from './adapters/read-only';
 import { APP_VERSION } from './schema-version';
 import { endPgPool } from '../test/end-pg-pool';
 
@@ -82,6 +83,35 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     const before = await notifyTriggerOid();
     await boot();
     expect(await notifyTriggerOid()).toBe(before);
+  });
+
+  test('a boot recreates a dropped table, and the next one runs no DDL', async () => {
+    const tableExists = async (): Promise<boolean> =>
+      (
+        await scratch.query<{ present: boolean }>(
+          "SELECT to_regclass('remote_agent_web_push_subscriptions') IS NOT NULL AS present"
+        )
+      ).rows[0].present;
+    const before = await notifyTriggerOid();
+    // The currency query reads no row of this table, so its absence raises no 42P01 there.
+    await scratch.query('DROP TABLE remote_agent_web_push_subscriptions');
+    expect(await tableExists()).toBe(false);
+
+    // A read-only open cannot recreate it, so it refuses the store.
+    const reader = new PostgresAdapter(scratchUrl, { readOnly: true });
+    try {
+      await expect(reader.query('SELECT 1')).rejects.toBeInstanceOf(DatabaseSchemaNotCurrentError);
+    } finally {
+      await reader.close();
+    }
+
+    await boot();
+    expect(await tableExists()).toBe(true);
+    const converged = await notifyTriggerOid();
+    expect(converged).not.toBe(before);
+
+    await boot();
+    expect(await notifyTriggerOid()).toBe(converged);
   });
 
   test('waiting boots take no relation locks and converge only once', async () => {
