@@ -30,10 +30,12 @@ import { publicUrl } from '@archon/paths/public-url';
 import { isWebAuthEnabled, parseAllowedEmails, isEmailAllowed, getSignupMode } from './config';
 import {
   MCP_OAUTH_SCOPES,
+  MCP_OAUTH_TOKEN_AUTH_METHODS,
   MCP_OAUTH_TOKEN_PREFIX,
   resolveMcpOAuth,
   type McpOAuth,
   type McpOAuthOn,
+  type McpOAuthTokenAuthMethod,
 } from './mcp-oauth';
 import { mcpOAuthClientExpiry } from './mcp-oauth-client-expiry';
 import { CLIENT_ADDRESS_HEADER } from './client-address';
@@ -101,8 +103,9 @@ export function getMcpOAuth(): McpOAuth {
  *   refuses any address that is not public-routable, pins the connection to the vetted address
  *   and never follows a redirect; the plugin caps the document at 5 KB and the fetch at 5 s, and
  *   checks that the document names that client id.
- * - DCR: unauthenticated `/oauth2/register`, limited to 5 per minute per client address; such a
- *   client expires when unused, and never-used ones are capped (./mcp-oauth-client-expiry).
+ * - DCR: unauthenticated `/oauth2/register`, limited to 5 per minute per client address and to
+ *   the advertised auth methods (`archonMcpOAuthPlugin`); such a client expires when unused, and
+ *   never-used ones are capped (./mcp-oauth-client-expiry).
  *
  * A client id neither resolves is refused (`invalid_client`), never treated as anonymous.
  *
@@ -124,6 +127,8 @@ function mcpOAuthPlugins(
     loginPage: '/login',
     consentPage: '/oauth/consent',
     disableJwtPlugin: true,
+    // Client secrets are encrypted with BETTER_AUTH_SECRET, the provider's default here: with
+    // `disableJwtPlugin` it refuses to hash them.
     storeTokens: 'hashed',
     prefix: MCP_OAUTH_TOKEN_PREFIX,
     // A refresh token is issued only to a grant holding offline_access.
@@ -131,7 +136,9 @@ function mcpOAuthPlugins(
     grantTypes: ['authorization_code', 'refresh_token'],
     // Every refresh rotates, and an old refresh token fails at once.
     refreshTokenReuseInterval: 0,
-    advertisedMetadata: { token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'] },
+    advertisedMetadata: {
+      token_endpoint_auth_methods_supported: [...MCP_OAUTH_TOKEN_AUTH_METHODS],
+    },
     // No session-backed client CRUD: a client is created only by CIMD discovery (which stamps
     // `clientDiscoveryId`) or by unauthenticated DCR. The DCR expiry rule reads a client without
     // `clientDiscoveryId` as a DCR registration, so it depends on this.
@@ -167,6 +174,10 @@ function mcpOAuthPlugins(
  *   reachable over HTTP. The provider's own validator decides whether a token is active (hash
  *   lookup, expiry, revocation, disabled client, ended session, audience), so that rule keeps
  *   one owner.
+ * - A before-hook on `/oauth2/register` that holds DCR to `MCP_OAUTH_TOKEN_AUTH_METHODS`. The
+ *   provider's `advertisedMetadata` changes only the document: registration still defaults an
+ *   omitted method to `client_secret_basic` and accepts every method the provider implements,
+ *   and no option narrows either.
  * - An after-hook on `/oauth2/revoke` (RFC 7009), for two gaps in the provider:
  *   - When a client revokes its refresh token, the provider revokes only that token and the
  *     access tokens issued from it, while RFC 7009 §2.1 ends the grant. The hook ends it through
@@ -191,6 +202,26 @@ function archonMcpOAuthPlugin(providerOptions: ReturnType<typeof mcp>['options']
       ),
     },
     hooks: {
+      before: [
+        {
+          matcher: ctx => ctx.path === '/oauth2/register',
+          handler: createAuthMiddleware(async ctx => {
+            const requested: unknown = ctx.body?.token_endpoint_auth_method;
+            if (requested === undefined) {
+              const method: McpOAuthTokenAuthMethod = 'none';
+              // Better Auth merges this into the request body; the other fields stay as sent.
+              return { context: { body: { token_endpoint_auth_method: method } } };
+            }
+            if (!MCP_OAUTH_TOKEN_AUTH_METHODS.some(method => method === requested)) {
+              throw new APIError('BAD_REQUEST', {
+                error: 'invalid_client_metadata',
+                error_description: `token_endpoint_auth_method must be one of: ${MCP_OAUTH_TOKEN_AUTH_METHODS.join(', ')}`,
+              });
+            }
+            return undefined;
+          }),
+        },
+      ],
       after: [
         {
           matcher: ctx => ctx.path === '/oauth2/revoke',
