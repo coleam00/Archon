@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFileAsync } from '@archon/git';
+import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
 import { getArchonTempPath } from '@archon/paths';
 
 export async function withBranchLaunchSource<T>(
@@ -21,10 +22,9 @@ export async function withBranchLaunchSource<T>(
     const archive = join(root, 'source.tar');
     const snapshot = join(root, 'checkout');
     await mkdir(snapshot);
-    // An archive writes the whole tree, beyond the default bound for local reads.
     await execFileAsync('git', ['archive', '--format=tar', `--output=${archive}`, commit], {
       cwd: repo,
-      timeout: 5 * 60 * 1000,
+      timeout: GIT_TREE_TIMEOUT_MS,
     });
     await execFileAsync('tar', ['-xf', archive, '-C', snapshot]);
     return await prepare(snapshot);

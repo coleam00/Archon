@@ -5,6 +5,7 @@ import { GitFailure } from './errors';
 import { inspectRemoteDefaultBranch } from './remote-branches';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
+import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import type { RepoPath, BranchName, WorktreePath } from './types';
 import { toBranchName } from './types';
 
@@ -146,7 +147,7 @@ export async function readRemovalStatus(workingPath: RepoPath | WorktreePath): P
       '--untracked-files=all',
       '--ignore-submodules=none',
     ],
-    { timeout: 5 * 60 * 1000 }
+    { timeout: GIT_TREE_TIMEOUT_MS }
   );
   return stdout;
 }
@@ -171,7 +172,7 @@ export async function readIndexHiding(workingPath: RepoPath | WorktreePath): Pro
     'git',
     ['-C', workingPath, 'ls-files', '-v', '--stage', '-z'],
     // Enough for a large checkout's full index listing: tens of MB at worst.
-    { timeout: 5 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 }
+    { timeout: GIT_TREE_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 }
   );
   const hiding: IndexHiding = { submodule: false, flaggedFile: false };
   for (const record of stdout.split('\0')) {
@@ -211,9 +212,8 @@ export async function hasUncommittedChanges(
   workingPath: RepoPath | WorktreePath
 ): Promise<boolean> {
   try {
-    // A status walks the whole tree, so it gets the bound `readRemovalStatus` reads under.
     const { stdout } = await execFileAsync('git', ['-C', workingPath, 'status', '--porcelain'], {
-      timeout: 5 * 60 * 1000,
+      timeout: GIT_TREE_TIMEOUT_MS,
     });
     return stdout.trim().length > 0;
   } catch (error) {

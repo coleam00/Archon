@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test';
+import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import type * as Git from './index';
 import { clearLogger, output, branch, git, repo, worktree } from './test-fixtures/git-harness';
 
@@ -31,7 +32,7 @@ describe('git utilities', () => {
             '--untracked-files=all',
             '--ignore-submodules=none',
           ],
-          { timeout: 5 * 60 * 1000 }
+          { timeout: GIT_TREE_TIMEOUT_MS }
         );
       }
     );
@@ -55,7 +56,7 @@ describe('git utilities', () => {
         'git',
         ['-C', '/workspace/repo', 'status', '--porcelain'],
         {
-          timeout: 5 * 60 * 1000,
+          timeout: GIT_TREE_TIMEOUT_MS,
         }
       );
     });
