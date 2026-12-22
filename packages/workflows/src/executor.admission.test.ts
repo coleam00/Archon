@@ -979,14 +979,15 @@ describe('a start waiting for a full resource', () => {
   async function waitWith(
     store: Partial<IWorkflowStore>,
     onPoll: (poll: number) => void | Promise<void>,
-    platform = makePlatform()
+    platform = makePlatform(),
+    runFields: Partial<WorkflowRun> = {}
   ) {
     const sleeps: number[] = [];
     const sleep = spyOn(Bun, 'sleep').mockImplementation(async (ms: number | Date) => {
       sleeps.push(Number(ms));
       await onPoll(sleeps.length);
     });
-    const run = makeRun({ codebase_id: 'codebase-1' });
+    const run = makeRun({ codebase_id: 'codebase-1', ...runFields });
     const full = makeStore({ createWorkflowRun: mock(async () => run), ...store });
     try {
       const result = await startWorkflow({
@@ -1052,7 +1053,6 @@ describe('a start waiting for a full resource', () => {
       'bad capacity',
       'Resource admissions'
     );
-    const run = makeRun({ codebase_id: 'codebase-1' });
     const { result, store } = await waitWith(
       {
         admitPendingRun: mock(async () => ({
@@ -1063,7 +1063,7 @@ describe('a start waiting for a full resource', () => {
         pendingRunSlotFull: mock(async () => {
           throw invalid;
         }),
-        getWorkflowRun: mock(async () => ({ ...run, status: 'pending' as const })),
+        getWorkflowRunStatus: mock(async () => 'pending' as const),
         cancelWorkflowRun: mock(async () => ({ cancelled: true })),
       },
       () => undefined
@@ -1077,6 +1077,83 @@ describe('a start waiting for a full resource', () => {
       expect.objectContaining({ cancel_reason: 'precondition_failed' }),
       { pendingOnly: true }
     );
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('leaves the start unresolved, naming both failures, when admission and the status read fail', async () => {
+    const platform = makePlatform();
+    const { result, run, store } = await waitWith(
+      {
+        admitPendingRun: mock(async () => {
+          throw new Error('admission connection lost');
+        }),
+        getWorkflowRunStatus: mock(async () => {
+          throw new Error('status read connection lost');
+        }),
+      },
+      () => undefined,
+      platform
+    );
+    expect(result).toMatchObject({ success: false, workflowRunId: run.id });
+    const error = result?.success === false ? result.error : '';
+    for (const part of ['admission connection lost', 'status read connection lost', 'pool', run.id])
+      expect(error).toContain(part);
+    expect(sentMessages(platform)).toContainEqual(expect.stringContaining(run.id));
+    // Admission may have committed: nothing is written.
+    expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('ends quietly when admission fails after the run was cancelled', async () => {
+    const { result, store } = await waitWith(
+      {
+        admitPendingRun: mock(async () => {
+          throw new Error('admission connection lost');
+        }),
+        getWorkflowRunStatus: mock(async () => 'cancelled' as const),
+      },
+      () => undefined
+    );
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining('Run stopped while waiting'),
+    });
+    expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  const subRun = { parent_run_id: 'parent-run' };
+  it.each([
+    [
+      'the ancestry read',
+      { getRunAncestry: mock(async () => Promise.reject(new Error('ancestry read failed'))) },
+      'ancestry read failed',
+    ],
+    [
+      "an ancestor's request read",
+      {
+        getRunAncestry: mock(async () => [makeRun({ id: 'parent-run' })]),
+        getResourceStartRequest: mock(async () => Promise.reject(new Error('request read failed'))),
+      },
+      'request read failed',
+    ],
+  ])('refuses a sub-run start when %s fails', async (_, reads, reason) => {
+    const admitPendingRun = mock(async () => null);
+    const { result, run, store } = await waitWith(
+      { ...reads, admitPendingRun, cancelWorkflowRun: mock(async () => ({ cancelled: true })) },
+      () => undefined,
+      makePlatform(),
+      subRun
+    );
+    expect(admitPendingRun).not.toHaveBeenCalled();
+    expect(store.cancelWorkflowRun).toHaveBeenCalledWith(
+      run.id,
+      expect.objectContaining({ cancel_reason: 'precondition_failed' }),
+      { pendingOnly: true }
+    );
+    const error = result?.success === false ? result.error : '';
+    expect(error).toContain(run.id);
+    expect(error).toContain(reason);
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 });
