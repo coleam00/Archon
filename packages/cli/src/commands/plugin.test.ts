@@ -375,12 +375,15 @@ describe('archon plugin with an unreadable receipt', () => {
   }
 
   test.each([
-    ['v1.0.0', '0.11.0', 'update installs v1.0.0'],
-    ['v3.0.0', '0.11.0', 'update to v3.0.0 refused: owner/repo/plugins/forge-github requires'],
+    ['v2.0.0', 'v1.0.0', 'update installs v1.0.0'],
+    ['v2.0.0', 'v2.0.0', 'up to date'],
+    ['v2.0.0', 'v3.0.0', 'update to v3.0.0 refused: owner/repo/plugins/forge-github requires'],
+    // The installed version itself, once Archon moved outside its range.
+    ['v3.0.0', 'v3.0.0', 'update to v3.0.0 refused: owner/repo/plugins/forge-github requires'],
   ])(
-    'list --updates compares an executable plugin with the latest release (%s)',
-    async (latest, archonVersion, label) => {
-      const env = await environment({ archonVersion });
+    'list --updates compares an executable plugin with the latest release (%s installed, %s latest)',
+    async (installed, latest, label) => {
+      const env = await environment();
       const file = receiptPath(env.pluginsDir, ID);
       await mkdir(dirname(file), { recursive: true });
       await writeFile(
@@ -389,8 +392,8 @@ describe('archon plugin with an unreadable receipt', () => {
           schemaVersion: 1,
           id: ID,
           manifest: manifest(),
-          tag: 'v2.0.0',
-          commit: commits.get('v2.0.0'),
+          tag: installed,
+          commit: commits.get(installed),
           installedAt: new Date().toISOString(),
           files: [{ path: 'archon-forge-github', sha256: 'b'.repeat(64) }],
         })
