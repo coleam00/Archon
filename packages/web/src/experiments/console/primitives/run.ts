@@ -337,7 +337,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     ownerObservation: raw.owner_observation,
     attention: raw.attention ?? null,
     operatorPause: raw.operator_pause ?? null,
-    stopping: raw.status === 'running' && raw.metadata?.stop_requested !== undefined,
+    stopping: isStopping(raw),
     outcome: readOutcome(raw),
     terminalRecord: raw.terminal_record ?? null,
     currentItem: raw.current_item,
@@ -356,6 +356,11 @@ export function toRun(raw: RawWorkflowRun): Run {
     resumeRefusal: readResumeRefusal(raw),
     cancelledByNode: readCancelledByNode(raw.metadata),
   };
+}
+
+/** A run that ended may keep the request, so it counts only while the run is running. */
+function isStopping(raw: Pick<RawWorkflowRun, 'status' | 'metadata'>): boolean {
+  return raw.status === 'running' && raw.metadata?.stop_requested !== undefined;
 }
 
 /** What a pending run records it waits for; a cancelled or failed start may keep the record. */
