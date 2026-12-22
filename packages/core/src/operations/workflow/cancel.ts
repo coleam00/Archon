@@ -14,9 +14,9 @@ import { releaseRunResources, type OperationContext } from './context';
 import { probeRunExecutor } from './run-executor-probe';
 import {
   abandonOwnerFacts,
+  cancelRunAndCleanup,
   describeAbandonOwner,
   operatorStopRequest,
-  recordAbandoned,
   stopRunTree,
   type AbandonWorkflowResult,
   type OwnerlessRun,
@@ -174,7 +174,11 @@ export async function cancelWorkflow(
     }
   }
 
-  const { cancelled, ...recorded } = await recordAbandoned(ctx, run, tree);
+  const {
+    cancelled,
+    cancelledDescendants: _descendants,
+    ...recorded
+  } = await cancelRunAndCleanup(ctx, run, tree);
   if (!cancelled) {
     const latest = await ctx.store.getWorkflowRun(run.id);
     throw new Error(

@@ -716,18 +716,3 @@ function actorName(actor: RunActor): string | null {
   if (actor.kind === 'user') return actor.userId;
   return actor.kind === 'operator' ? (actor.declared ?? null) : null;
 }
-
-export async function recordAbandoned(
-  ctx: OperationContext,
-  run: WorkflowRun,
-  tree: StoppedRunTree
-): Promise<AbandonWorkflowResult> {
-  const result = await cancelRunAndCleanup(ctx, run, tree);
-  return {
-    run: result.run,
-    cancelled: result.cancelled,
-    cascadeFailures: result.cascadeFailures,
-    blockedParentRunId: result.blockedParentRunId,
-    ...(result.cleanupWarnings ? { cleanupWarnings: result.cleanupWarnings } : {}),
-  };
-}

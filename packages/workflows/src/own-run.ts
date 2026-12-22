@@ -63,10 +63,14 @@ async function endRequestedSubrun(
   const child = await store.getWorkflowRun(id);
   if (!child || isTerminalRunStatus(child.status)) return true;
   if (!asked && readRunStopRequest(child.metadata) === undefined) return false;
-  const pendingOnly = child.status === 'pending';
-  if (!pendingOnly && !noExecutorCanWrite(child)) return false;
-  await store.cancelWorkflowRun(id, { cancel_reason: 'operator' }, { pendingOnly });
-  return !pendingOnly;
+  const cancel = { cancel_reason: 'operator' } as const;
+  if (child.status === 'pending') {
+    await store.cancelWorkflowRun(id, cancel, { pendingOnly: true });
+    return false;
+  }
+  if (!noExecutorCanWrite(child)) return false;
+  await store.cancelWorkflowRun(id, cancel);
+  return true;
 }
 
 /**
