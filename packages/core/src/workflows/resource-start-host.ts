@@ -854,14 +854,13 @@ export async function startAdmittedResourceStart(
       if (container) await releaseRunContainer(host.deps, run.id, container, 'ending');
       if (error instanceof TerminalStatusWriteError || liveOwner.isStopRequested()) throw error;
       const message = error instanceof Error ? error.message : String(error);
+      const preflightRefusal = isRunPreflightRefusal(error);
+      const failure = { pendingOnly: true, exitReason: 'launch_failed', preflightRefusal } as const;
       const { failed } = await requireTerminalStatusWrite(
-        host.deps.store.failWorkflowRun(run.id, message, {
-          pendingOnly: true,
-          exitReason: 'launch_failed',
-        }),
+        host.deps.store.failWorkflowRun(run.id, message, failure),
         { workflowRunId: run.id, site: 'resource_start.launch_failed', failure: error }
       );
-      if (failed && isRunPreflightRefusal(error))
+      if (failed && preflightRefusal)
         return { success: false, workflowRunId: run.id, error: message };
       throw error;
     }
@@ -891,9 +890,8 @@ async function prepareAdmittedResourceSubmission(
   const runConfig = sealed
     ? { runConfig: { layer: unsealWorkflowRunConfig(sealed), source: sealed.source } }
     : {};
-  const deps = host.deps;
   const preparedAiConfiguration = await prepareRunAiConfiguration(
-    deps,
+    host.deps,
     frozen.workflow,
     launch.execution.cwd,
     {
@@ -905,12 +903,13 @@ async function prepareAdmittedResourceSubmission(
       ...runConfig,
     }
   );
-  await assertRunCredentials(deps, preparedAiConfiguration, { cwd: launch.execution.cwd });
-  const { lane, baseOverride } = await landingLane(host, codebase, run, launch.execution.isolation);
+  await assertRunCredentials(host.deps, preparedAiConfiguration, { cwd: launch.execution.cwd });
+  const base = await landingLane(host, codebase, run, launch.execution.isolation);
   const execution = await executionLane(host, {
     run,
-    lane,
-    startCommit: await definitionsStartCommit(run, codebase, baseOverride),
+    lane: base.lane,
+    landing: base.landing,
+    startCommit: await definitionsStartCommit(run, codebase, base.baseOverride),
     codebase,
     cwd: launch.execution.cwd,
     platformType: platform.getPlatformType(),
@@ -940,7 +939,7 @@ async function prepareAdmittedResourceSubmission(
       baseBranch,
       ...executionLaneOptions(execution, frozen.workflow),
       // A hand-off lane too: it keeps the handed-on checkout and proposes against the base.
-      ...(baseOverride ? { baseOverride } : {}),
+      ...(base.baseOverride ? { baseOverride: base.baseOverride } : {}),
       resolveChildIsolation: createCodebaseChildResolver(
         host.records.isolation,
         codebase,

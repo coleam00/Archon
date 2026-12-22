@@ -157,8 +157,9 @@ The adapter does not start, and the `/webhooks/gitea` and `/webhooks/gitlab` rou
 archon doctor
 # The Database check reports whether the database is reachable, its schema vintage,
 # and every table the engine expects that is missing. A missing table fails the check
-# and is named. Starting Archon again does not recreate it; restore the database from
-# a backup.
+# and is named. On PostgreSQL, starting Archon does not recreate it: restore the database
+# from a backup, or accept that its rows are gone and run `archon home recreate-tables`,
+# which recreates it empty.
 ```
 
 **For SQLite (default):**

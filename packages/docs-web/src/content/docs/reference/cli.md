@@ -330,6 +330,31 @@ Every refusal is decided before anything is written:
 | `disk_insufficient` | The home's volume has less free space (`freeBytes`) than the database and its write-ahead log take (`neededBytes`) |
 | `server_running`, `waker_may_run`, `install_held`, `runs_live`, `store_in_use`, `store_unreadable` | As for [`home restore`](#home-restore): something may still use the store, or it does not open |
 
+### `home recreate-tables`
+
+Recreate the engine tables a PostgreSQL database has lost, empty. Archon never does this on its
+own when it opens the database, because an empty table hides that its rows are gone: commands that
+need a lost table fail and name it, and so does `archon doctor`. To get the rows back, restore the
+database from a backup. Run this when you accept the loss.
+
+```bash
+archon home recreate-tables
+archon home recreate-tables --json
+```
+
+It creates only what is missing and changes nothing when every table exists. The tables' own indexes
+come back with them; foreign keys other tables had on them do not. Unlike an upgrade, it copies
+nothing into the new tables from older ones: a credential you removed stays removed, and an item
+whose run config was lost has none. New events and queued starts continue the earlier numbering.
+Two tables come back with bookkeeping only: the record of adopted per-user keys, which marks every
+stored key as adopted, and the event head. It takes the same locks as the
+first start after an upgrade, so running work may wait for it briefly. `--json` prints
+`{ ok: true, recreated, message }`: the tables' names, and a sentence that says their rows are gone.
+
+On an install that does not use PostgreSQL it exits 2 with the refusal `store_not_postgresql`: a
+SQLite database gets a missing table back, empty, whenever Archon opens it. Over HTTP it is
+`POST /api/database/recreate-tables`.
+
 ### `home backup-schedule`
 
 Install, inspect and remove the OS timer that backs up the install on an interval and keeps
@@ -806,7 +831,7 @@ archon workflow run --workflow archon-ship --project my-app \
 | Exit | When |
 |------|------|
 | `0` | The run completed, its own `cancel:` node ended it, or it waits for an operator. For a run its `cancel:` node ended, the last line is `Ended by the workflow at node '<id>': <reason>`; for a wait, it names the wait, as [`workflow wait`](#workflow-wait) does. |
-| `1` | The run failed, or was cancelled by anything but its own `cancel:` node. The last line names `archon workflow get <run-id>`. Also a usage error, or a waiting start that was withdrawn or refused, or stopped reading, before it ran. |
+| `1` | The run failed, or was cancelled by anything but its own `cancel:` node. The last line names `archon workflow get <run-id>`; when start refused the run in preflight, such as for a credential or an effort its model does not offer, the refusal's message comes before it. Also a usage error, or a waiting start that was withdrawn or refused, or stopped reading, before it ran. |
 | `2` | `runStart` refused the start: an unknown project or workflow, missing or undeclared inputs, a run `--adopt` or `--supersedes` cannot continue, no CLI user, a refusal from preparation or admission (`refused`), or a recorded start that does not read (`start_unreadable`). The refusal's message is the last line; under `--json` it is `{ "ok": false, "refusal": { "code", "message" } }`. The codes are those [`POST /api/run/start`](/reference/api/#runs) answers. |
 | `130` | Ctrl-C stopped following. |
 
@@ -1456,7 +1481,9 @@ causes, the selected `returns:` value or its explicit unavailability, and an art
 manifest. Historical runs without a record and active resumed runs report `null`.
 
 An event-query failure exits non-zero with `error: "workflow_events_unavailable"` in
-JSON; it does not masquerade as a missing historical record.
+JSON and the cause in `message`, for example the engine tables a PostgreSQL database has
+lost and [how to recreate them](#home-recreate-tables); it does not masquerade as a missing
+historical record.
 
 A completed run's record has `result_commit`: `{ "held": true, "commit": "<sha>" }` when
 the checkout was clean at that commit when the run's `returns:` node completed and when the
@@ -1920,8 +1947,10 @@ Every run line carries the run's `workflow` and `parentRunId`, so a consumer can
 top-level runs or one parent's children. A failed `terminal` line carries `cause` with the
 failed node and its recorded error class when available; `cause` is null for failures
 outside a node, including launch failures, and for runs without terminal records. A recorded
-`launch_failed` event carries `reason: ["launch failed before the first node"]` and the
-run ID, without error text. Read the full error with `archon workflow get <run-id>` or
+`launch_failed` event carries the run ID and a `reason`: up to two lines of the refusal's
+message when start refused the run in preflight, else
+`["launch failed before the first node"]`, without error text. Read the full error with
+`archon workflow get <run-id>` or
 `archon trigger inspect <receipt-or-request-id>`
 ([fields](/getting-started/operate/#the-full-protocol-for-programs)).
 Repeated run-projection failures send an identifier-free `degraded` line with
@@ -2221,9 +2250,66 @@ Called from inside a workflow node, a record or a withdrawal records the node's 
 `fromRun`, read from the node's environment. A script links its run's own item with
 [`linkItem`](/guides/script-nodes/) in `archon:script`.
 
+### `item list`
+
+List where a project's items stand now: which are in flight, which wait, and which need a
+decision. Every item of the project is read, whether or not it has a run, and placed by the
+same standing rule as every other item read (`standing`, as [`runs --item`](#workflow-runs)
+shows it). Without `--state` it lists the items that are not settled: every state but `done`
+and `resting`. So an item between runs, waiting on CI or on an ask, is listed, and a merged or
+ended item is not.
+
+```bash
+archon item list --project acme/widgets                  # running, waiting, queued, failed, stopped
+archon item list --project acme/widgets --state done
+archon item list --project acme/widgets --state failed --state stopped --json
+```
+
+| Flag | Effect |
+| --- | --- |
+| `--project <id\|name\|key>` | The project, by project id, project name or project key |
+| `--state <state>` | Keep the items standing in this state: `running`, `waiting`, `queued`, `failed`, `stopped`, `done` or `resting`; repeatable. Without it, every state but `done` and `resting` |
+| `--json` | Print the result, or `{ ok: false, refusal: { code, message } }` |
+
+Items come most recently active first. Each prints its state, key and title, the run it stands
+at, and one line for each thing it waits on; then comes a count of the project's items in each
+state:
+
+```text
+waiting  issue-42: Add dark mode
+  run 9f2f7d72-…  build  completed (built), ended 2026-12-01T11:00Z
+  waits on event 'checks' about 3c1e0ab, due 2026-12-01T12:00Z
+
+failed   issue-43
+  run 7036a44c-…  build  failed, ended 2026-12-01T10:30Z
+  attention stopped:7036a44c-…: build failed: tests failed
+```
+
+`--json` prints `{ states, items, totals }`: `states` the states read, and `totals` how many
+items of the project stand in each state, whatever `--state` keeps. An entry of `items` is short:
+
+| Field | What it holds |
+| --- | --- |
+| `item` | The item's `id`, `projectKey`, `key` and `title` |
+| `standing` | Its `state`, the `runId` it stands at, and the `pack` it counts for |
+| `run` | That run: its live step, else its last, with its `status`, `outcome` and times. Its stage is `pack.workflow`, or `workflow` for a run of no pack. Null when no step has a run |
+| `waitsOn` | What is open on it, each by `on`: `attention` (a question or a stop, with the `ref` that answers or reads it and its first line as `text`), `event` (such as checks finishing), `item` (an open dependency), `start` (a start that has not begun), `hold`, `time`, `signal`, `sub_runs` or `resume` (an operator's pause) |
+| `degraded` | Its runs that could not be read |
+
+To read one item's runs, answers and links, use [`workflow runs --item`](#workflow-runs).
+`item list` is an operator operation: the HTTP API ([`POST /api/item/list`](/reference/api/)),
+the chat agent and the MCP connector's `operate_read` reach the same `itemList` entry, with the same input, result and refusals.
+Anyone may read it. It refuses `unknown_project`, `project_ambiguous`, and `input_invalid` for a
+state that is not one above, and exits 2 on a refusal. Every call places every item of the
+project, so it costs more on a project with a long history. It needs the database store.
+
+`item list` reads where items stand now; [`workflow items`](#workflow-items) is the history
+read: the items with a run started in a window.
+
 ### `workflow items`
 
-Read the items of the current project that had a run in a window, a page at a time. Each
+Read the items of the current project that had a run in a window, a page at a time: the
+history read. To see which items are in flight now, use [`item list`](#item-list). Each
 item is read whole, as [`runs --item`](#workflow-runs) reads it: all of its runs in start
 order, not only those in the window, its open questions, its answers and rulings, its
 merge and its `degraded` parts. Only `runs --item` adds up what the item spent and says how

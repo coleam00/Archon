@@ -343,6 +343,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `itemMergeRecord` | `archon item merge-record` | `POST /api/item/merge-record` | Admin only |
 | `itemEnd` | `archon item end` | `POST /api/item/end` | Admin only |
 | `itemOrder` | `archon item order` | `POST /api/item/order` | Admin only |
+| `itemList` | `archon item list` | `POST /api/item/list` | Anyone who reaches the install |
 | `itemPriorityWithdraw` | `archon item priority-withdraw` | `POST /api/item/priority-withdraw` | Admin only |
 | `itemPrioritySet` | `archon item priority-set` | `POST /api/item/priority-set` | Admin only |
 | `itemTitleSet` | `archon item title-set` | `POST /api/item/title-set` | Admin only |
@@ -359,6 +360,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `backupList` | `archon home backups` | `GET /api/backup/list` | Admin only |
 | `backupRestore` | `archon home restore` | `POST /api/backup/restore` | Admin only |
 | `backupCompact` | `archon home compact` | `POST /api/backup/compact` | Admin only |
+| `databaseRecreateTables` | `archon home recreate-tables` | `POST /api/database/recreate-tables` | Admin only |
 | `holdSet` | `archon hold set` | `POST /api/hold/set` | Admin only |
 | `holdAllow` | `archon hold allow` | `POST /api/hold/allow` | Admin only |
 | `holdWithdraw` | `archon hold withdraw` | `POST /api/hold/withdraw` | Admin only |

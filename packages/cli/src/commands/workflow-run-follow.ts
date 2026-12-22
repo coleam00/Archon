@@ -16,9 +16,11 @@ import type { StartReceiptInspection } from '@archon/workflows/resource-start-st
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import {
   cancelledByNodeLabel,
+  preflightRefusalText,
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
 import {
+  readRunStopReason,
   TERMINAL_WORKFLOW_STATUSES,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
@@ -156,18 +158,22 @@ function settlesFollow(cwd: string): (run: WorkflowRun) => Promise<boolean> {
 }
 
 /**
- * The line and exit code of the run a follow ended on: its result, or the wait it is on. A run
- * its own `cancel:` node ended stopped on purpose, so it exits 0 as the engine's result counts it.
+ * What a follow prints of the run it ended on, and its exit code: its result, or the wait it is
+ * on. A run its own `cancel:` node ended stopped on purpose, so it exits 0 as the engine's result
+ * counts it. A run refused in preflight wrote no transcript, so its refusal comes first.
  */
 function endOf(run: WorkflowRun): { line: string | undefined; code: number } {
   if (run.status === 'completed') return { line: undefined, code: 0 };
   const byNode = run.status === 'cancelled' ? readCancelledByNode(run.metadata) : undefined;
   if (byNode !== undefined) return { line: cancelledByNodeLabel(byNode), code: 0 };
-  if (TERMINAL_WORKFLOW_STATUSES.includes(run.status))
-    return {
-      line: `Workflow run ${run.id} ${run.status}. Inspect it: archon workflow get ${run.id}`,
-      code: 1,
-    };
+  if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) {
+    const inspect = `Workflow run ${run.id} ${run.status}. Inspect it: archon workflow get ${run.id}`;
+    const refusal =
+      run.status === 'failed'
+        ? preflightRefusalText(readRunStopReason(run.metadata), run.metadata.error)
+        : undefined;
+    return { line: refusal === undefined ? inspect : `${refusal}\n${inspect}`, code: 1 };
+  }
   const attention = runAttention(run);
   return {
     line:

@@ -94,6 +94,15 @@ export const ITEM_STANDING_STATES = [
   'done',
   'resting',
 ] as const;
+/**
+ * The states of an item in flight or waiting on a decision: every state but `done` and
+ * `resting`, where nothing more happens without a new start, merge or decision. A state added
+ * later joins them.
+ */
+export const UNSETTLED_STANDING_STATES = ITEM_STANDING_STATES.filter(
+  (state): state is Exclude<(typeof ITEM_STANDING_STATES)[number], 'done' | 'resting'> =>
+    state !== 'done' && state !== 'resting'
+);
 export const itemStandingSchema = z.object({
   runId: z.string().nullable(),
   state: z.enum(ITEM_STANDING_STATES),

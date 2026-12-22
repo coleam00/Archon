@@ -288,9 +288,9 @@ The `serve-binary` CI job builds the release binaries (CLI, server and plugins) 
 and Windows with `scripts/build-binaries.sh`, then runs `scripts/smoke-release-binaries.ts`
 against them: the one list of release smokes, from `archon version` and the missing-provider
 refusal to `archon serve` against `/api/health` and the console and each provider plugin. The
-release workflow runs the same script on its Linux x64 release build. These compiled
-checks, and the server-free bundle assertion (including a restored-import
-negative proof), run in CI. Local `check:cli-import-boundary` still checks startup,
+release workflow runs the same script on every platform's release build, each on a runner of
+that platform. These compiled checks, and the server-free bundle assertion (including a
+restored-import negative proof), run in CI. Local `check:cli-import-boundary` still checks startup,
 policy and definition-free workflow command import boundaries. Do not compile these binaries locally on macOS.
 
 **Schema changes**: if you touched `migrations/000_combined.sql`, run

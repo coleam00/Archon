@@ -722,7 +722,7 @@ export async function invokeCliOperation<N extends OperatorOperationName>(
   actor: RunActor,
   via: RecordSurface,
   forgeTrustedEnv: NodeJS.ProcessEnv
-) {
+): Promise<Awaited<ReturnType<typeof invokeOperation<OperatorOperations[N]>>>> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const deps = await cliOperatorDeps(await createCliWorkflowHost(), process.cwd(), forgeTrustedEnv);
   return invokeOperation(

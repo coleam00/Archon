@@ -43,6 +43,36 @@ export const itemDeclarations = declareOperations({
       failure: 'Failed to order the item',
     },
   },
+  itemList: {
+    resource: 'item',
+    action: 'list',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      input: {
+        project: {
+          kind: 'string',
+          required: true,
+          value: '<id|name|key>',
+          description: 'The project, by project id, project name or project key',
+        },
+        state: {
+          kind: 'strings',
+          value: '<state>',
+          description:
+            'Keep the items standing in this state; repeatable. Without it, every state but done and resting',
+        },
+      },
+      noProjectScope: "a list of a project's items: it names its project with --project.",
+    },
+    http: {
+      // POST: a query value is one string, and `state` is a list.
+      method: 'post',
+      summary:
+        "List a project's items, run or not, by where they stand now, most recently active first; without state, every item not done or resting",
+      failure: 'Failed to list the items',
+    },
+  },
   itemConfigSet: {
     resource: 'item',
     action: 'configSet',
