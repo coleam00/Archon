@@ -508,10 +508,13 @@ describe('git utilities', () => {
       expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'upstream');
     });
 
-    // Any positive exit status takes the same retry path; each retry waits 250 ms more.
-    test.each([128])(
-      'bounds fetch retries for exit %s and preserves the final failure',
-      async code => {
+    // Exit 1 may be a half-written worktree entry or a held ref; 128 is an unreachable remote.
+    test.each([
+      { code: 1, attempts: 3 },
+      { code: 128, attempts: 1 },
+    ])(
+      'fetches $attempts time(s) on exit $code and preserves the final failure',
+      async ({ code, attempts }) => {
         const failures: Git.GitFailure[] = [];
         execSpy.mockImplementation(async (_cmd, args) => {
           if (args.includes('ls-remote')) return output('abc123\trefs/heads/main\n');
@@ -530,12 +533,11 @@ describe('git utilities', () => {
         const error = await git
           .syncWorkspace(repo('/workspace/repo'), branch('main'))
           .catch((error: unknown) => error);
-        expect(failures).toHaveLength(3);
+        expect(failures).toHaveLength(attempts);
         expect(error).toBeInstanceOf(Error);
         if (!(error instanceof Error)) throw error;
-        expect(error.cause).toBe(failures[2]);
-        expect(error.message).toContain('evidence 2');
-        expect(error.message).not.toContain('evidence 0');
+        expect(error.cause).toBe(failures.at(-1));
+        expect(error.message).toContain(`evidence ${attempts - 1}`);
         expect(error.message).toContain(`exit code ${code}`);
       }
     );

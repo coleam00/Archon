@@ -337,18 +337,21 @@ describe('WorktreeProvider against real git', () => {
 
   describe("a create that meets another start's half-written worktree entry", () => {
     /**
-     * Empty another worktree's `commondir` while each of the first `times` runs of
-     * `git worktree add` runs: the state git leaves between creating that file and
-     * writing it. Returns how often the add ran.
+     * Empty another worktree's `commondir` while each of the first `times` runs of a git
+     * command holding every word of `command` runs: the state `git worktree add` leaves between
+     * creating that file and writing it. Returns how often the command ran.
      */
-    const halfWriteDuringAdd = async (times: number): Promise<{ count: number }> => {
+    const halfWriteDuring = async (
+      times: number,
+      ...command: string[]
+    ): Promise<{ count: number }> => {
       await git(repoPath, 'worktree', 'add', '-q', '-b', 'other', join(root, 'other'));
       const commondir = join(repoPath, '.git', 'worktrees', 'other', 'commondir');
       const written = await readFile(commondir, 'utf8');
       const run = { count: 0 };
       const realExec = gitModule.execFileAsync;
       execSpy = spyOn(gitModule, 'execFileAsync').mockImplementation(async (cmd, args, options) => {
-        const matches = args.includes('worktree') && args.includes('add');
+        const matches = command.every(word => args.includes(word));
         if (!matches || ++run.count > times) return realExec(cmd, args, options);
         await writeFile(commondir, '');
         try {
@@ -366,7 +369,7 @@ describe('WorktreeProvider against real git', () => {
     });
 
     test('waits it out and gets its worktree', async () => {
-      const adds = await halfWriteDuringAdd(1);
+      const adds = await halfWriteDuring(1, 'worktree', 'add');
 
       const created = await provider.create(newTaskAttempt());
 
@@ -375,10 +378,39 @@ describe('WorktreeProvider against real git', () => {
       expect((await git(created.workingPath, 'branch', '--show-current')).trim()).toBe('new-task');
     });
 
+    test('waits it out while it brings a local branch level with the remote', async () => {
+      const remotePath = join(root, 'remote.git');
+      await git(root, 'init', '--bare', '-q', remotePath);
+      await git(repoPath, 'remote', 'add', 'origin', remotePath);
+      await git(repoPath, 'push', '-q', 'origin', 'main');
+      const ahead = await git(
+        repoPath,
+        'commit-tree',
+        '-p',
+        TASK_BRANCH,
+        '-m',
+        'ahead',
+        'main^{tree}'
+      );
+      await git(repoPath, 'push', '-q', 'origin', `${ahead.trim()}:refs/heads/${TASK_BRANCH}`);
+      // The fetch from `.` is the one that writes the local branch.
+      const fetches = await halfWriteDuring(1, 'fetch', '.');
+
+      await provider.create({
+        ...request,
+        workflowType: 'task',
+        baseBranch: toBranchName('main'),
+        taskBranch: { kind: 'new', branch: toBranchName(TASK_BRANCH) },
+      });
+
+      expect(fetches.count).toBe(2);
+      expect(await branchCommit(TASK_BRANCH)).toBe(ahead.trim());
+    });
+
     test('fails without its branch or a worktree when the entry stays unreadable', async () => {
       const attempt = newTaskAttempt();
       const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
-      const adds = await halfWriteDuringAdd(Infinity);
+      const adds = await halfWriteDuring(Infinity, 'worktree', 'add');
 
       await expect(provider.create(attempt)).rejects.toThrow('worktree add');
 
@@ -391,7 +423,7 @@ describe('WorktreeProvider against real git', () => {
     test('keeps a branch that existed before the start', async () => {
       const before = await branchCommit(TASK_BRANCH);
       expect(before).not.toBeNull();
-      await halfWriteDuringAdd(Infinity);
+      await halfWriteDuring(Infinity, 'worktree', 'add');
 
       // Once adopted by name, once met by a start that would have cut it.
       await expect(provider.create(request)).rejects.toThrow('worktree add');

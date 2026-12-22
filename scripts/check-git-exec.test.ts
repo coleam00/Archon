@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  checkFetches,
   checkRepository,
   checkSource,
   checkWorktreeCommands,
@@ -61,6 +62,25 @@ describe('git exec boundary', () => {
     expect(checkWorktreeCommands('packages/x/src/a.ts', text)).toEqual([]);
   });
 
+  test.each([
+    ["await execFileAsync('git', ['-C', repo, 'fetch', remote]);"],
+    ["const args = ['fetch', '--quiet'];"],
+    ["await this.gitOut('step', 'fetch', '--quiet', remote);"],
+  ])('refuses a fetch outside its owner: %s', text => {
+    const failures = checkFetches('packages/x/src/a.ts', text);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toStartWith('packages/x/src/a.ts:1 ');
+    expect(failures[0]).toContain('fetchWithRetry from @archon/git');
+  });
+
+  test.each([
+    ['await fetchWithRetry(repo, [remote]);'],
+    ["type Fetch = Client['fetch'];"],
+    ['await fetch(url);'],
+  ])('allows what does not spell a git fetch: %s', text => {
+    expect(checkFetches('packages/x/src/a.ts', text)).toEqual([]);
+  });
+
   test('test code is not engine code', () => {
     for (const file of [
       'packages/x/src/a.test.ts',
@@ -75,7 +95,7 @@ describe('git exec boundary', () => {
     expect(isTestSource('packages/x/src/latest.ts')).toBe(false);
   });
 
-  test('the repository starts git and runs worktree commands only where they are owned', () => {
+  test('the repository starts git and runs worktree commands and fetches only where they are owned', () => {
     expect(checkRepository()).toEqual([]);
   });
 });

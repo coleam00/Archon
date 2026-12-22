@@ -16,8 +16,10 @@ import ts from 'typescript';
  * It also refuses the `git worktree` and `git branch` commands that read every worktree's admin
  * entry anywhere but `runWorktreeCommand`, which owns the wait for an entry another start is
  * still writing. It looks at any array holding the arguments, not only at an `execFileAsync`
- * call, so one built in a variable or passed to a runner is seen too. `git fetch` reads the
- * entries as well and is not checked.
+ * call, so one built in a variable or passed to a runner is seen too.
+ *
+ * `git fetch` reads the entries as well, and `fetchWithRetry` owns its wait. The check refuses
+ * the literal `'fetch'` as an array element or a call argument anywhere else.
  */
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -43,6 +45,17 @@ export const ALLOWED: ReadonlyMap<string, string> = new Map([
 
 /** The one file that may spell a command that reads worktree entries. */
 export const WORKTREE_COMMAND_FILE = 'packages/git/src/worktree-command.ts';
+
+/** The one file that may spell a `git fetch`. */
+export const FETCH_FILE = 'packages/git/src/fetch.ts';
+
+/** Files that may fetch without the owner's wait, each with why. */
+export const FETCH_ALLOWED: ReadonlyMap<string, string> = new Map([
+  [
+    'packages/cli/src/commands/plugin-pack.ts',
+    'fetches into a bare repository it has just created, which has no linked worktrees',
+  ],
+]);
 
 /** `git worktree` subcommands that read every entry; `prune` succeeds on a half-written one. */
 const ENTRY_READERS = new Set(['add', 'list', 'lock', 'unlock', 'remove', 'move', 'repair']);
@@ -135,6 +148,32 @@ export function checkWorktreeCommands(file: string, text: string): string[] {
   return failures;
 }
 
+/** Whether a node hands on the word `fetch` as a command's argument: in an array or a call. */
+function spellsFetch(node: ts.Node): boolean {
+  if (!ts.isStringLiteralLike(node) || node.text !== 'fetch') return false;
+  return (
+    ts.isArrayLiteralExpression(node.parent) ||
+    (ts.isCallExpression(node.parent) && node.parent.arguments.includes(node))
+  );
+}
+
+/** The `line: message` of each `git fetch` in `text` that only `fetchWithRetry` may run. */
+export function checkFetches(file: string, text: string): string[] {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const failures: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (spellsFetch(node)) {
+      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      failures.push(
+        `${file}:${line} runs git fetch, which reads every worktree's entry; use fetchWithRetry from @archon/git, which waits out an entry another start is writing`
+      );
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return failures;
+}
+
 /** The `line: message` of each place `source` starts git itself. */
 export function checkSource(file: string, text: string): string[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
@@ -179,11 +218,17 @@ export function checkRepository(root = ROOT): string[] {
     if (file !== WORKTREE_COMMAND_FILE) failures.push(...checkWorktreeCommands(file, text));
     else if (checkWorktreeCommands(file, text).length === 0)
       failures.push(`${file} no longer spells a worktree command; update check-git-exec.ts`);
+    const fetches = checkFetches(file, text);
+    if (file !== FETCH_FILE && !FETCH_ALLOWED.has(file)) failures.push(...fetches);
+    else if (fetches.length === 0)
+      failures.push(`${file} no longer spells a git fetch; update check-git-exec.ts`);
   }
   if (!files.includes(WORKTREE_COMMAND_FILE))
     failures.push(`${WORKTREE_COMMAND_FILE} owns the worktree commands but does not exist`);
   for (const file of ALLOWED.keys())
     if (!files.includes(file)) failures.push(`${file} is allowed to start git but does not exist`);
+  for (const file of [FETCH_FILE, ...FETCH_ALLOWED.keys()])
+    if (!files.includes(file)) failures.push(`${file} may spell a git fetch but does not exist`);
   return failures;
 }
 

@@ -190,6 +190,7 @@ export const mockCountCommitsNotReachedBy = mock<typeof Git.countCommitsNotReach
 export const mockInspectRemoteBranch = mock<typeof Git.inspectRemoteBranch>();
 mock.module('@archon/git', () => ({
   fetchBranch: mock(async () => undefined),
+  fetchWithRetry: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   GitFailure,
   getGitCheckoutIdentity: async () => ({

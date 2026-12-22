@@ -739,7 +739,7 @@ describe('fork PRs', () => {
       const error = new git.GitFailure(
         'unclassified',
         `git fetch failed: ${text}`,
-        Object.assign(new Error(text), { code: 128, stderr: text })
+        Object.assign(new Error(text), { code: 1, stderr: text })
       );
       let fetches = 0;
       execSpy.mockImplementation(async (_cmd, args) => {
