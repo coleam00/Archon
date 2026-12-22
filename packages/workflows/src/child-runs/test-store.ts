@@ -104,7 +104,7 @@ export class InMemoryStore {
     const path = row.working_path ?? workingPath;
     let checkoutShared: boolean | undefined;
     if (use?.mutatesCheckout !== false && path !== undefined) {
-      const live = [...this.runs.values()].map(run => ({ ...run, admitted: false }));
+      const live = [...this.runs.values()].map(run => ({ ...run, admitted: false, held: false }));
       const decision = decideCheckout({
         id,
         path: onePath(path),

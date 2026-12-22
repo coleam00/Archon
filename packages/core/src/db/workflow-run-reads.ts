@@ -252,6 +252,30 @@ export function liveRunCondition(alias?: string): string {
 }
 
 /**
+ * A read of the runs that occupy the slots and checkouts they were admitted to: every live
+ * run, then every ended run a run hold keeps (`remote_agent_run_holds`), ordered by `orderBy`
+ * over the selected columns. `select(held, from)` writes one half's `SELECT ... FROM <from>`
+ * and its joins, reading the run as `alias` and selecting `held` (a SQL boolean) as its own
+ * column. A compound SELECT orders by result column names, so each column `orderBy` names is
+ * selected under that name (`w.id AS id`). The held half is read from the hold table, whose
+ * rows are few, so neither half reads the run history.
+ */
+export function occupyingRunsSql(
+  alias: string,
+  select: (held: 'TRUE' | 'FALSE', from: string) => string,
+  orderBy: string
+): string {
+  const runs = `remote_agent_workflow_runs ${alias}`;
+  // SQLite keeps a CROSS JOIN's order, so the held half reads each run by its key.
+  return `${select('FALSE', runs)}
+      WHERE ${liveRunCondition(alias)}
+     UNION ALL
+     ${select('TRUE', `remote_agent_run_holds rh CROSS JOIN ${runs}`)}
+      WHERE ${alias}.id = rh.run_id AND NOT ${liveRunCondition(alias)}
+      ORDER BY ${orderBy}`;
+}
+
+/**
  * Find every run spawned as a child of `parentRunId` (#2121 Phase 2), oldest
  * first. Callers filter further by `metadata.parent_node_id` (a parent may have
  * several `workflow:` nodes) or by status (the abandon cascade cancels

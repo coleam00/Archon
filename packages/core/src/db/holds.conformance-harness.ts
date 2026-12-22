@@ -8,7 +8,7 @@ import { pauseAtAttention } from '../test/pause-at-attention';
 import { expect, test } from 'bun:test';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { HoldRefusedError, StartHeldError, type IWorkflowStore } from '@archon/workflows/store';
-import type { HoldTarget } from '@archon/workflows/schemas/hold';
+import type { SetTarget } from '@archon/workflows/schemas/hold';
 import {
   CONFORMANCE_CONVERSATION_ID,
   resourceStartFixtures,
@@ -18,7 +18,7 @@ import type { IDatabase } from './adapters/types';
 
 type Harness = WorkflowStoreHarness & { db: IDatabase };
 const byCli = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
-const INSTALL: HoldTarget = { scope: 'install' };
+const INSTALL: SetTarget = { scope: 'install' };
 
 /** A registered project: its key, and launches of starts in it. */
 async function project(db: IDatabase, name: string) {
@@ -85,7 +85,7 @@ async function start(store: IWorkflowStore, site: Project, item: string, resourc
   return prepare(store, await fire(store, item, resource), site);
 }
 
-const holdOn = (store: IWorkflowStore, target: HoldTarget, setBy = 'operator') =>
+const holdOn = (store: IWorkflowStore, target: SetTarget, setBy = 'operator') =>
   store.setHold({ target, setBy, reason: null });
 
 export function describeHoldConformance(makeHarness: () => Promise<Harness>): void {

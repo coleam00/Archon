@@ -56,6 +56,7 @@ type Hold = ItemRead['holds'][number];
 function holdScope(hold: Hold): string {
   if (hold.target.scope === 'install') return 'the install hold';
   if (hold.target.scope === 'project') return `the hold on project ${hold.target.projectKey}`;
+  if (hold.target.scope === 'run') return `the hold on run ${shortRunId(hold.target.runId)}`;
   return `the hold on item ${hold.target.item.key} in project ${hold.target.item.projectKey}`;
 }
 

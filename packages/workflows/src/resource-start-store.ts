@@ -34,6 +34,7 @@ import type {
   Holds,
   HoldStart,
   HoldTarget,
+  SetTarget,
 } from './schemas/hold';
 import type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
 import type {
@@ -576,10 +577,18 @@ export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
    * for `withdrawHold`'s `expected`.
    */
   setHold(input: {
-    target: HoldTarget;
+    target: SetTarget;
     setBy: string;
     reason: string | null;
   }): Promise<{ hold: Hold; alreadySet: boolean }>;
+  /**
+   * The engine's hold on run `runId`, which ended or is ending without its host process trees
+   * confirmed gone: its resource slots and checkout stay occupied, whatever its status, until
+   * an operator withdraws it (`withdrawHold({ scope: 'run', runId })`). Set before the run's
+   * terminal write, so no admission sees the run ended and unheld. A hold already set on the
+   * run is kept as it was. Every store keeps run holds, the file store too.
+   */
+  setRunHold(runId: string, reason: string): Promise<Hold>;
   /**
    * Except the scope from every broader hold that keeps it now, one allow per hold. Refused
    * (`HoldRefusedError`) when the scope is held itself, or no broader hold keeps it.

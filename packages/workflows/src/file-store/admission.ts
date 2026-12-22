@@ -28,6 +28,7 @@ import {
   type QueuedResourceStartInspection,
   type OffHostQueuedStart,
   type UsageLimitedStart,
+  type HoldWithdrawal,
 } from '../resource-start-store';
 import { commit, readJson, readSnapshot, recoverBeforeRead } from './commit';
 import {
@@ -41,6 +42,14 @@ import {
   type AdmissionWrite,
 } from './admission-receipts';
 import { createHostDrainOperations } from './host-drains';
+import {
+  RUN_HOLDS_KIND,
+  newRunHold,
+  readRunHold,
+  readRunHolds,
+  runHoldOf,
+  runHoldPath,
+} from './run-holds';
 
 const log = createLogger('file-store.admission');
 
@@ -184,15 +193,36 @@ export function createFileAdmissionStore(
     };
   }
   return {
-    // The file store keeps no holds: none is ever set, and setting one is refused.
-    listHolds: async () => ({ holds: [], allows: [] }),
+    // The file store keeps only the engine's run holds (`run-holds.ts`): an operator's hold or
+    // allow is refused, and a run hold keeps no start by its chain.
+    listHolds: async () => {
+      await recoverBeforeRead(root);
+      const rows = await readRunHolds(root, await documentPaths(root, RUN_HOLDS_KIND));
+      return { holds: rows.map(runHoldOf), allows: [] };
+    },
     setHold: async () => {
       throw new FileStoreUnsupportedError('hold');
     },
+    setRunHold: (runId, reason) =>
+      commit(root, [], async () => {
+        const existing = await readRunHold(root, runId);
+        if (existing) return { result: runHoldOf(existing), changes: {} };
+        const row = newRunHold(runId, reason);
+        return { result: runHoldOf(row), changes: { documents: { [runHoldPath(runId)]: row } } };
+      }),
     allowHold: async () => {
       throw new FileStoreUnsupportedError('hold');
     },
-    withdrawHold: async () => ({ withdrawn: null }),
+    withdrawHold: (target, expected) =>
+      commit<HoldWithdrawal>(root, [], async () => {
+        const row = target.scope === 'run' ? await readRunHold(root, target.runId) : null;
+        if (!row || (expected && row.setId !== expected.setId))
+          return { result: { withdrawn: null }, changes: {} };
+        return {
+          result: { withdrawn: 'hold', hold: runHoldOf(row), allows: [] },
+          changes: { deleteDocuments: [runHoldPath(row.runId)] },
+        };
+      }),
     holdsKeeping: async () => [],
     listHeldStarts: async () => [],
     listHeldItemStarts: async () => [],

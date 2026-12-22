@@ -1277,6 +1277,18 @@ CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
 -- excepts_install_at.
 ALTER TABLE remote_agent_hold_allows ADD COLUMN IF NOT EXISTS excepts_install_set_id TEXT;
 
+-- The engine's hold on one run that ended without its host process trees confirmed gone: its
+-- commands may still write its checkout, so admission keeps the run's resource slots and
+-- checkout occupied until an operator withdraws the hold (`archon hold withdraw --run`). An
+-- older binary does not read these rows: it releases the run's slots as it ends.
+CREATE TABLE IF NOT EXISTS remote_agent_run_holds (
+  run_id UUID PRIMARY KEY REFERENCES remote_agent_workflow_runs(id) ON DELETE CASCADE,
+  set_id TEXT NOT NULL,
+  set_by TEXT NOT NULL,
+  set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  reason TEXT NOT NULL
+);
+
 -- One row per item tracker destination ('tracker:<project>'). The row exists once the
 -- destination's activation baseline is committed, so a later activation does not baseline
 -- again. The pass_owner_* columns name the process running the destination's pass, NULL

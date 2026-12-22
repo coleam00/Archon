@@ -1,6 +1,7 @@
 /**
  * The hold operations: set a hold on the install, a project or an item, allow a project or
- * item through every broader hold that keeps it, withdraw either, and list them. Each is the
+ * item through every broader hold that keeps it, withdraw either or the engine's hold on an
+ * ended run (`setRunHold`), and list them. Each is the
  * implementation of its declaration in `./operator-declarations`; the operator table
  * (`./operator-operations`) holds them, and every surface reaches them through it.
  *
@@ -19,6 +20,7 @@ import {
   type AllowTarget,
   type HeldStart,
   type HoldTarget,
+  type SetTarget,
 } from '@archon/workflows/schemas/hold';
 import { itemKeySchema } from '@archon/workflows/schemas/workflow-run';
 import { HoldRefusedError, type IWorkflowStore } from '@archon/workflows/store';
@@ -158,11 +160,20 @@ async function projectTarget(
 type HoldScopeInput = { project?: string; item?: string; install?: true };
 
 /** The whole install only when `install` says so; nothing is install-wide by a missing project. */
-async function holdTarget(deps: HoldDeps, input: HoldScopeInput): Promise<Resolved<HoldTarget>> {
+async function holdTarget(deps: HoldDeps, input: HoldScopeInput): Promise<Resolved<SetTarget>> {
   if (input.install === true) return { ok: true, target: { scope: 'install' } };
   // The input schema refuses neither; this keeps the type honest.
   if (input.project === undefined) throw new Error('A hold names project or install');
   return projectTarget(deps, input.project, input.item);
+}
+
+/** A withdrawal's scope: the engine's hold on an ended run, or a set's scope. */
+async function withdrawTarget(
+  deps: HoldDeps,
+  input: HoldScopeInput & { run?: string }
+): Promise<Resolved<HoldTarget>> {
+  if (input.run !== undefined) return { ok: true, target: { scope: 'run', runId: input.run } };
+  return holdTarget(deps, input);
 }
 
 /** A waiting start's key, to find it again after a write. */
@@ -321,13 +332,26 @@ export const withdrawHoldInputSchema = z
     project: projectField.optional(),
     item: holdItemField,
     install: installField,
+    run: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'The ended run whose hold to withdraw, once what its commands left running has stopped'
+      ),
     setId: z
       .string()
       .min(1)
       .optional()
       .describe("Withdraw only the scope's hold, and only while its setId is this one"),
   })
-  .refine(projectOrInstall, PROJECT_OR_INSTALL)
+  .refine(
+    input =>
+      input.run === undefined
+        ? projectOrInstall(input)
+        : input.project === undefined && input.install === undefined && input.item === undefined,
+    { message: 'Name project (and item), install for the whole install, or run, and only one' }
+  )
   .refine(itemHasProject, ITEM_NEEDS_PROJECT);
 
 /**
@@ -359,7 +383,7 @@ const holdWithdraw = operation(operatorDeclarations.holdWithdraw, {
     codes: ['unknown_project', 'project_ambiguous', 'nothing_to_withdraw'],
   },
   run: async (deps, input, actor, via) => {
-    const resolved = await holdTarget(deps, input);
+    const resolved = await withdrawTarget(deps, input);
     if (!resolved.ok) return resolved;
     const before = await deps.holds.store.listHeldStarts();
     const withdrawn = await deps.holds.store.withdrawHold(

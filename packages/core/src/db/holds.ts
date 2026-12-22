@@ -1,8 +1,10 @@
 /**
  * Holds (`archon hold set|allow|withdraw`) as stored: the install hold in its own one-row table
  * (`remote_agent_install_hold`, which older binaries read too), holds on a project or item in
- * `remote_agent_holds`, and allows in `remote_agent_hold_allows`, each naming the one hold it
- * excepts. The rule that decides a start is `keepingHolds`; this module reads its facts.
+ * `remote_agent_holds`, allows in `remote_agent_hold_allows`, each naming the one hold it
+ * excepts, and the engine's run holds in `remote_agent_run_holds`. The rule that decides a
+ * start is `keepingHolds`; this module reads its facts. A run hold's occupancy is read where
+ * a run's is (`liveRunHolderCondition`, `liveAdmissionRunsSql`).
  *
  * Every write takes `lockAdmission`, and every admission reads the holds under the same lock
  * (`readHoldCover`), so an admission and a hold write are ordered: none commits after a hold
@@ -22,6 +24,7 @@ import {
   type HoldScope,
   type HoldStart,
   type HoldTarget,
+  type SetTarget,
 } from '@archon/workflows/schemas/hold';
 import type { HoldWithdrawal } from '@archon/workflows/resource-start-store';
 import { HoldRefusedError } from '@archon/workflows/store';
@@ -44,7 +47,7 @@ interface ScopedRow {
   reason: string | null;
 }
 
-function scopeOf(row: ScopedRow): Exclude<HoldScope, { scope: 'install' }> {
+function scopeOf(row: ScopedRow): Extract<HoldScope, { scope: 'project' | 'item' }> {
   if (row.scope === 'project') return { scope: 'project', projectKey: row.project_key };
   return {
     scope: 'item',
@@ -83,6 +86,15 @@ export async function readHolds(query: TransactionQuery): Promise<Holds> {
        LEFT JOIN remote_agent_items i ON i.id = h.item_id
       ORDER BY h.set_at, h.id`
   );
+  const runHolds = await query<{
+    run_id: string;
+    set_id: string;
+    set_by: string;
+    set_at: string | Date;
+    reason: string;
+  }>(
+    'SELECT run_id, set_id, set_by, set_at, reason FROM remote_agent_run_holds ORDER BY set_at, run_id'
+  );
   const holds: Hold[] = [
     ...(install
       ? [
@@ -104,6 +116,14 @@ export async function readHolds(query: TransactionQuery): Promise<Holds> {
       setAt: toIsoTimestamp(row.set_at),
       reason: row.reason,
       setId: String(row.id),
+    })),
+    ...runHolds.rows.map(row => ({
+      id: row.set_id,
+      target: { scope: 'run' as const, runId: String(row.run_id) },
+      setBy: row.set_by,
+      setAt: toIsoTimestamp(row.set_at),
+      reason: row.reason,
+      setId: row.set_id,
     })),
   ];
   const byId = new Map(holds.map(hold => [hold.id, hold]));
@@ -257,7 +277,7 @@ function sameScope(
 
 /** See `IResourceStartStore.setHold`. */
 export async function setHold(input: {
-  target: HoldTarget;
+  target: SetTarget;
   setBy: string;
   reason: string | null;
 }): Promise<{ hold: Hold; alreadySet: boolean }> {
@@ -293,6 +313,24 @@ export async function setHold(input: {
     const hold = (await readHolds(query)).holds.find(entry => entry.id === id);
     if (!hold) throw new Error(`The hold on ${describeHoldTarget(target)} was not recorded.`);
     return { hold, alreadySet: false };
+  });
+}
+
+/** See `IResourceStartStore.setRunHold`. */
+export async function setRunHold(runId: string, reason: string): Promise<Hold> {
+  return getDatabase().withTransaction(async query => {
+    nameTransaction(query, 'hold.set_run');
+    await lockAdmission(query);
+    await query(
+      `INSERT INTO remote_agent_run_holds (run_id, set_id, set_by, reason)
+         VALUES ($1, $2, 'engine', $3) ON CONFLICT (run_id) DO NOTHING`,
+      [runId, crypto.randomUUID(), reason]
+    );
+    const hold = (await readHolds(query)).holds.find(
+      entry => entry.target.scope === 'run' && entry.target.runId === runId
+    );
+    if (!hold) throw new Error(`The hold on run ${runId} was not recorded.`);
+    return hold;
   });
 }
 
@@ -382,6 +420,17 @@ export async function withdrawHold(
         hold,
         allows: allows.filter(allow => allow.excepts.id === INSTALL_HOLD_ID),
       };
+    }
+    if (target.scope === 'run') {
+      const hold = holds.find(
+        entry => entry.target.scope === 'run' && entry.target.runId === target.runId
+      );
+      if (!hold || (expected && hold.setId !== expected.setId)) return { withdrawn: null };
+      await query('DELETE FROM remote_agent_run_holds WHERE run_id = $1 AND set_id = $2', [
+        target.runId,
+        hold.setId,
+      ]);
+      return { withdrawn: 'hold', hold, allows: [] };
     }
     const scope = await resolveTarget(query, target, false);
     if (scope === null) return { withdrawn: null };
