@@ -24,6 +24,7 @@ import {
   spyOnNodeExec,
   dagOptions,
   makeWorkflowRun,
+  valueAtEnvLimit,
   nodeExecCalls,
 } from '../../test-utils';
 import { executeDagWorkflow } from '../../../dag-executor';
@@ -137,6 +138,38 @@ describe('executeDagWorkflow -- bash nodes', () => {
     );
     expect(result).toBe('complete');
   }, 20_000);
+
+  it('reads an input at the env limit literally, and refuses a literal read one byte over', async () => {
+    const deps = createMockDeps();
+    const edge = valueAtEnvLimit('INPUTS_EDGE');
+    await executeDagWorkflow(
+      dagOptions({
+        deps,
+        cwd: testDir,
+        workflowRun: makeWorkflowRun('env-limit', {
+          metadata: { inputs: { edge, big: valueAtEnvLimit('INPUTS_BIG', 1) } },
+        }),
+        workflow: {
+          name: 'env-limit',
+          nodes: [
+            { id: 'edge', kind: 'exec', runtime: 'sh', script: 'echo ${#INPUTS_EDGE}' },
+            { id: 'big', kind: 'exec', runtime: 'sh', script: 'echo ${#INPUTS_BIG}' },
+          ],
+        },
+      })
+    );
+    const events = persistedEvents(deps.store);
+    const completed = events.find(
+      event => event.event_type === 'node_completed' && event.step_name === 'edge'
+    );
+    expect(completed?.data?.node_output).toBe(String(edge.length));
+    const failed = events.find(
+      event => event.event_type === 'node_failed' && event.step_name === 'big'
+    );
+    expect(String(failed?.data?.error)).toContain(
+      "Node 'big' (bash line 1) reads input 'big' (INPUTS_BIG) from the environment"
+    );
+  });
 
   it('bash node stdout is available for downstream $nodeId.output substitution', async () => {
     const mockDeps = createMockDeps();
