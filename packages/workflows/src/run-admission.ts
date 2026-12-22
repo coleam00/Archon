@@ -516,8 +516,8 @@ async function heldCheckoutTurn(
     refuseStart(deps, platform, conversationId, workflowRun, refusal, hold.heldBy, message);
   if (error.heldByCaller) return { done: await refuse(waitsForCallerRefusal(error.holderRunId)) };
   // A `workflow:` sub-run is not a hand start: its node fails with this refusal, which names the
-  // holder, because the holder may be what the sub-run's own run waits on (two read-only parents each starting a
-  // writing child, or a sibling paused at a wait).
+  // holder, because the holder may be what the sub-run's own run waits on (two read-only parents
+  // each starting a writing child, or a sibling paused at a wait).
   if (workflowRun.parent_run_id !== null) return { done: await refuse(hold.refusal, hold.message) };
   return { held: hold };
 }
