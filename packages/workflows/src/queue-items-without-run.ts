@@ -75,6 +75,7 @@ import {
 import type { StoredItemAsk } from './schemas/item-ask';
 import { waitSetDeadline, waitSets, type StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
+import { WAKE_SCHEDULE_INSTALL_COMMAND } from './wake-schedule-commands';
 import { stateProjectKeySchema } from './state-document-store';
 import { describeUnknownOutcomes, type LiveUnknownOutcome } from './store';
 import type { DagUsageEventRow, IWorkflowStore, WorkflowStoreKind } from './store';
@@ -691,8 +692,8 @@ export async function refusedStartItems(
   return items;
 }
 
-/** The command that installs the install's wake watcher job. */
-export const WAKE_SCHEDULE_INSTALL_COMMAND = 'archon workflow wake schedule install';
+// Owned by `./wake-schedule-commands`; named here beside the waker list it heads.
+export { WAKE_SCHEDULE_INSTALL_COMMAND };
 
 /**
  * The commands that start a waker on a store of `kind`: the wake watcher job, or a server's

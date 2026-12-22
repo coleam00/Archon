@@ -24,8 +24,11 @@ import type { OperationOutcome } from '@archon/core/operations/operation';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import type { Release } from '../utils/github-release';
 import {
+  WAKE_SCHEDULE_STATUS_ARGS,
+  wakeScheduleInstallArgs,
+} from '@archon/workflows/wake-schedule-commands';
+import {
   describeWakeJobHealth,
-  wakeJobInstallArgs,
   wakeJobPassesOn,
   wakeJobRepair,
   type WakeJob,
@@ -193,9 +196,6 @@ function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'che
     message: '',
   };
 }
-
-/** The command whose `passesHere` says whether the wake job's own watch passes on this archon. */
-const WAKE_STATUS = ['workflow', 'wake', 'schedule', 'status'];
 
 /**
  * One update: the sequence every install kind shares, with the kind's `Move` changing the
@@ -579,7 +579,7 @@ class Update {
         .map(check => move.command(check.args, check.cwd)),
       ...(upgrade && !steps.passed('wake-definition') ? [move.command(upgrade, cwd)] : []),
       ...(this.wake.installed && !steps.passed('wake-restart')
-        ? [move.command(WAKE_STATUS, cwd)]
+        ? [move.command([...WAKE_SCHEDULE_STATUS_ARGS], cwd)]
         : []),
     ];
   }
@@ -593,7 +593,7 @@ class Update {
   private wakeDefinitionArgs(): string[] | undefined {
     const { wake } = this;
     if (!wake.installed || wake.key !== undefined) return undefined;
-    return wakeJobInstallArgs(wake);
+    return wakeScheduleInstallArgs(wake.intervalSeconds);
   }
 
   /**
@@ -644,7 +644,7 @@ class Update {
         this.steps.record(
           'wake-restart',
           'failed',
-          `${seen} within ${flags.restartSeconds}s; check:\n\n${showOperation([this.move.command(WAKE_STATUS, this.cwd)])}`
+          `${seen} within ${flags.restartSeconds}s; check:\n\n${showOperation([this.move.command([...WAKE_SCHEDULE_STATUS_ARGS], this.cwd)])}`
         );
         return;
       }
