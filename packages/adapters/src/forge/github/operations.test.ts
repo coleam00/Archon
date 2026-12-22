@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { discoverPlugins } from '@archon/forge/discovery';
 import { dispatchForge, FORGE_PLUGIN_TIMEOUT_MS } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
-import { clearFreeLimitationProbeCache, readRequiredContexts } from './required-checks';
+import { readRequiredContexts } from './required-checks';
 import { rateLimitRetryAt, type Fetch } from './api';
 import { pull } from './lifecycle-fixture';
 
@@ -704,9 +704,6 @@ test.each([
 );
 
 describe('checks a pull request’s base requires', () => {
-  // The plan probe remembers its verdict per repository for the life of the process.
-  beforeEach(clearFreeLimitationProbeCache);
-
   const policy = (rules: unknown, branch: unknown) => async (input: string | URL | Request) => {
     const url = String(input);
     if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'release/1' } });
@@ -834,22 +831,19 @@ describe('checks a pull request’s base requires', () => {
     expect(response.result.value.required?.units).toEqual([]);
   });
 
-  const FREE_PRIVATE_REPO = { private: true, owner: { login: 'archon', type: 'User' } };
-  const FREE_USER = { login: 'Archon', plan: { name: 'free' } };
   const UPGRADE_MESSAGE =
     'Upgrade to GitHub Pro or make this repository public to enable this feature.';
   const refused = (message: string, headers?: Record<string, string>) =>
     Response.json({ message }, { status: 403, headers });
 
-  type FreePlanPolicyOptions = {
+  type RefusedRulesOptions = {
     branch?: unknown;
-    repository?: Response | Record<string, unknown>;
-    user?: Response | Record<string, unknown>;
     calls?: string[];
   };
 
-  const freePlanPolicy =
-    (rules: Response, options: FreePlanPolicyOptions = {}) =>
+  /** A rulesets read GitHub refuses, beside the classic branch read `options.branch` answers. */
+  const refusedRulesPolicy =
+    (rules: Response, options: RefusedRulesOptions = {}) =>
     async (input: string | URL | Request) => {
       const url = String(input);
       const answer = (value: Response | unknown) =>
@@ -860,14 +854,9 @@ describe('checks a pull request’s base requires', () => {
         options.calls?.push('rules');
         return rules;
       }
-      if (url.endsWith('/branches/release%2F1')) return answer(options.branch ?? {});
-      if (url.endsWith('/repos/archon/test')) {
-        options.calls?.push('repository');
-        return answer(options.repository ?? FREE_PRIVATE_REPO);
-      }
-      if (url.endsWith('/user')) {
-        options.calls?.push('user');
-        return answer(options.user ?? FREE_USER);
+      if (url.endsWith('/branches/release%2F1')) {
+        options.calls?.push('branch');
+        return answer(options.branch ?? {});
       }
       if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
       if (url.includes('/check-runs'))
@@ -878,11 +867,14 @@ describe('checks a pull request’s base requires', () => {
       throw new Error(`Unexpected URL: ${url}`);
     };
 
-  test('a GitHub Free personal private repository treats a rulesets 403 as no rulesets and keeps classic checks', async () => {
+  // `rules/branches` is a read-level endpoint: a token that can read the repository gets 200 on
+  // a Pro or Team repository, and only a private repository on GitHub Free answers 403 for lack
+  // of the feature. A token with no access answers 404, and a rate limit is not that 403.
+  test('a rulesets 403 with no rate-limit headers counts as no rulesets when the classic read succeeds', async () => {
     const calls: string[] = [];
     const response = await handleGithubOperation(checksRequest, {
       token: 'token',
-      fetch: freePlanPolicy(refused('the response message is not read'), {
+      fetch: refusedRulesPolicy(refused('the response message is not read'), {
         branch: {
           protection: {
             required_status_checks: {
@@ -906,13 +898,14 @@ describe('checks a pull request’s base requires', () => {
       ['commit_status', 'Lint', 'success'],
       ['check', 'e2e', 'expected'],
     ]);
-    expect(calls).toEqual(['rules', 'repository', 'user']);
+    // The rule reads the two policy endpoints and nothing else: no repository read, no `/user`.
+    expect([...calls].sort()).toEqual(['branch', 'rules']);
   });
 
-  test('a GitHub Free personal private repository with no classic checks has a known empty required set', async () => {
+  test('a rulesets 403 with no classic checks has a known empty required set', async () => {
     const response = await handleGithubOperation(checksRequest, {
       token: 'token',
-      fetch: freePlanPolicy(refused(UPGRADE_MESSAGE)),
+      fetch: refusedRulesPolicy(refused(UPGRADE_MESSAGE)),
     });
     if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
     expect(response.result.value.requiredUnknownReason).toBeNull();
@@ -926,53 +919,29 @@ describe('checks a pull request’s base requires', () => {
   });
 
   test.each([
-    [
-      'a public repository',
-      { repository: { private: false, owner: { login: 'archon', type: 'User' } } },
-    ],
-    [
-      'an organization repository',
-      { repository: { private: true, owner: { login: 'archon', type: 'Organization' } } },
-    ],
-    ['another signed-in user', { user: { login: 'someone-else', plan: { name: 'free' } } }],
-    ['a paid plan', { user: { login: 'archon', plan: { name: 'team' } } }],
-    ['a repository probe failure', { repository: json({ message: 'outage' }, 500) }],
-    ['a user probe failure', { user: json({ message: 'forbidden' }, 403) }],
-  ] as [string, FreePlanPolicyOptions][])(
-    'a rulesets 403 on %s stays unknown even with the upgrade message',
-    async (_name, options) => {
-      const response = await handleGithubOperation(checksRequest, {
-        token: 'token',
-        fetch: freePlanPolicy(refused(UPGRADE_MESSAGE), options),
-      });
-      if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
-      expect(response.result.value.required).toBeNull();
-      expect(response.result.value.requiredUnknownReason).toContain('HTTP 403');
-    }
-  );
-
-  test.each([
     ['exhausted quota', { 'x-ratelimit-remaining': '0' }],
     ['retry-after', { 'retry-after': '60' }],
   ] as [string, Record<string, string>][])(
-    'a rate-limited rulesets 403 (%s) stays unknown and is not probed for a plan',
+    'a rate-limited rulesets 403 (%s) stays unknown',
     async (_name, headers) => {
       const calls: string[] = [];
       const response = await handleGithubOperation(checksRequest, {
         token: 'token',
-        fetch: freePlanPolicy(refused(UPGRADE_MESSAGE, headers), { calls }),
+        fetch: refusedRulesPolicy(refused(UPGRADE_MESSAGE, headers), { calls }),
       });
       if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
       expect(response.result.value.required).toBeNull();
       expect(response.result.value.requiredUnknownReason).toContain('HTTP 403');
-      expect(calls).toEqual(['rules']);
+      expect([...calls].sort()).toEqual(['branch', 'rules']);
     }
   );
 
-  test('classic protection failure still leaves required unknown after a free-plan rulesets refusal', async () => {
+  // The classic read of the same observation is what proves the token can read the repository,
+  // so a rulesets 403 beside a failed classic read proves nothing.
+  test('a rulesets 403 whose classic branch read failed stays unknown', async () => {
     const response = await handleGithubOperation(checksRequest, {
       token: 'token',
-      fetch: freePlanPolicy(refused(UPGRADE_MESSAGE), {
+      fetch: refusedRulesPolicy(refused(UPGRADE_MESSAGE), {
         branch: json({ message: 'refused' }, 403),
       }),
     });
@@ -981,37 +950,9 @@ describe('checks a pull request’s base requires', () => {
     expect(response.result.value.requiredUnknownReason).toContain('HTTP 403');
   });
 
-  test('a rulesets 403 whose token reads the signed-in user without a plan stays unknown and names the scope', async () => {
-    const response = await handleGithubOperation(checksRequest, {
-      token: 'token',
-      fetch: freePlanPolicy(refused(UPGRADE_MESSAGE), { user: { login: 'Archon' } }),
-    });
-    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
-    expect(response.result.value.required).toBeNull();
-    expect(response.result.value.requiredUnknownReason).toContain('`user` scope');
-  });
-
-  test('a rulesets 403 whose token cannot read the signed-in user stays unknown and says so', async () => {
-    const response = await handleGithubOperation(checksRequest, {
-      token: 'token',
-      fetch: freePlanPolicy(refused(UPGRADE_MESSAGE), {
-        user: json({ message: 'Resource not accessible by integration' }, 403),
-      }),
-    });
-    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
-    expect(response.result.value.required).toBeNull();
-    expect(response.result.value.requiredUnknownReason).toContain('GitHub App installation token');
-  });
-
-  test('a repeated rulesets refusal on one repository probes the plan once', async () => {
-    const calls: string[] = [];
-    const fetch = freePlanPolicy(refused(UPGRADE_MESSAGE), { calls });
-    await handleGithubOperation(checksRequest, { token: 'token', fetch });
-    await handleGithubOperation(checksRequest, { token: 'token', fetch });
-    expect(calls).toEqual(['rules', 'repository', 'user', 'rules']);
-  });
-
-  test.each([403, 429, 503])(
+  // A bare 403 is the GitHub Free limitation above, not an unknown set, when the classic read
+  // of the same observation succeeds.
+  test.each([429, 503])(
     'a rules read that fails (%p) keeps the check facts and leaves the required set unknown',
     async status => {
       const response = await handleGithubOperation(checksRequest, {

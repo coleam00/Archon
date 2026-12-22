@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import {
   createItemWaitObserver,
   loadWebhookSourcePlugins,
@@ -11,7 +11,6 @@ import { type CheckObservation, summarizeChecks } from '@archon/forge/operations
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { Fetch } from './api';
 import { handleGithubOperation } from './operations';
-import { clearFreeLimitationProbeCache } from './required-checks';
 import createGitHubWebhookSource from './source-plugin';
 import { githubWebhookSourceConfigSchema } from './source-config';
 import type {
@@ -624,9 +623,6 @@ describe('GitHub source plugin starting on a pull request head', () => {
 });
 
 describe('GitHub source plugin observing open waits', () => {
-  // The plan probe remembers its verdict per repository for the life of the process.
-  beforeEach(clearFreeLimitationProbeCache);
-
   /** A webhook's start as the observation of the wait on `item` makes it. */
   const observedFor = (start: ResourceStartBindingIntent, item: string) => ({
     ...start,
@@ -1073,21 +1069,20 @@ describe('GitHub source plugin observing open waits', () => {
     ]);
   });
 
-  function freeRepoGitHub(options: { ownerType?: string; plan?: string } = {}): Fetch {
+  /** A rulesets read GitHub refuses with 403, beside the classic read `options.branch` answers. */
+  function refusedRulesGitHub(
+    options: { branch?: Response; headers?: Record<string, string> } = {}
+  ): Fetch {
     return async input => {
       const url = String(input);
       if (url.includes('/pulls/7'))
         return Response.json({ head: { sha: revision }, base: { ref: 'main' } });
       if (url.includes('/rules/branches/main'))
-        return Response.json({ message: 'the response message is not matched' }, { status: 403 });
-      if (url.endsWith('/repos/owner/repo'))
-        return Response.json({
-          private: true,
-          owner: { login: 'owner', type: options.ownerType ?? 'User' },
-        });
-      if (url.endsWith('/user'))
-        return Response.json({ login: 'owner', plan: { name: options.plan ?? 'free' } });
-      if (url.endsWith('/branches/main')) return Response.json({});
+        return Response.json(
+          { message: 'the response message is not matched' },
+          { status: 403, ...(options.headers ? { headers: options.headers } : {}) }
+        );
+      if (url.endsWith('/branches/main')) return options.branch ?? Response.json({});
       if (url.includes('/actions/runs'))
         return Response.json({ total_count: 0, workflow_runs: [] });
       if (url.includes('/check-runs'))
@@ -1099,12 +1094,12 @@ describe('GitHub source plugin observing open waits', () => {
     };
   }
 
-  test('a settled-check wait wakes through the GitHub adapter on a free personal private repository', async () => {
+  test('a settled-check wait wakes through the GitHub adapter when the rulesets 403 meets a classic read that succeeded', async () => {
     const { observe } = await observer([settledWake]);
     const observed = await observe({
       labels: [],
       waits: [wait],
-      forge: githubChecksForge(freeRepoGitHub()),
+      forge: githubChecksForge(refusedRulesGitHub()),
     });
     expect(observed.unserved).toEqual([]);
     expect(observed.failed).toEqual([]);
@@ -1112,20 +1107,36 @@ describe('GitHub source plugin observing open waits', () => {
     expect(observed.acceptances[0]?.bindings[0]?.eventInputs).toEqual({ result: 'green' });
   });
 
-  test('a settled-check wait stays unserved when the rulesets 403 is not proved to be a free personal repository', async () => {
+  // The classic read of the same observation is what proves the token can read the repository,
+  // so a rulesets 403 beside a failed classic read proves nothing.
+  test('a settled-check wait stays unserved when the classic branch read fails beside the rulesets 403', async () => {
     const { observe } = await observer([settledWake]);
     const observed = await observe({
       labels: [],
       waits: [wait],
-      forge: githubChecksForge(freeRepoGitHub({ ownerType: 'Organization' })),
+      forge: githubChecksForge(
+        refusedRulesGitHub({ branch: Response.json({ message: 'refused' }, { status: 403 }) })
+      ),
     });
     expect(observed.acceptances).toEqual([]);
     expect(observed.unserved).toEqual([
       {
         wait: { workflowName: 'host', event: 'checks', about: revision, itemKey: 'pr-7' },
-        reason: 'the checks cannot settle: GitHub API request failed with HTTP 403',
+        reason: expect.stringContaining('HTTP 403'),
       },
     ]);
+  });
+
+  // A rate limit is not the GitHub Free refusal, so the wait stays unserved.
+  test('a settled-check wait stays unserved when the rulesets 403 is rate-limited', async () => {
+    const { observe } = await observer([settledWake]);
+    const observed = await observe({
+      labels: [],
+      waits: [wait],
+      forge: githubChecksForge(refusedRulesGitHub({ headers: { 'retry-after': '60' } })),
+    });
+    expect(observed.acceptances).toEqual([]);
+    expect(observed.unserved).toHaveLength(1);
   });
 
   test('a settled-check wait needs a pull request', async () => {
@@ -1237,9 +1248,6 @@ describe('GitHub source plugin observing open waits', () => {
 });
 
 describe('GitHub source plugin observing a wait about a branch', () => {
-  // The plan probe remembers its verdict per repository for the life of the process.
-  beforeEach(clearFreeLimitationProbeCache);
-
   const remote = 'https://github.com/owner/repo.git';
   const head = 'a'.repeat(40);
   const wait: ObservedItemWait = {
@@ -1310,7 +1318,7 @@ describe('GitHub source plugin observing a wait about a branch', () => {
     return { plugin, observe: plugin.observe.bind(plugin) };
   }
 
-  test('a branch wait wakes through the GitHub adapter on a free personal private repository', async () => {
+  test('a branch wait wakes through the GitHub adapter when the rulesets 403 meets a classic read that succeeded', async () => {
     const { observe } = await observer([branchWake]);
     const fetchImpl: Fetch = async input => {
       const url = String(input);
@@ -1320,9 +1328,6 @@ describe('GitHub source plugin observing a wait about a branch', () => {
         });
       if (url.includes('/rules/branches/dev'))
         return Response.json({ message: 'the response message is not matched' }, { status: 403 });
-      if (url.endsWith('/repos/owner/repo'))
-        return Response.json({ private: true, owner: { login: 'owner', type: 'User' } });
-      if (url.endsWith('/user')) return Response.json({ login: 'owner', plan: { name: 'free' } });
       if (url.endsWith('/branches/dev')) return Response.json({});
       if (url.includes('/actions/runs'))
         return Response.json({ total_count: 0, workflow_runs: [] });
