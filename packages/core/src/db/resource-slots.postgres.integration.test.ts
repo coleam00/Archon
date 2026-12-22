@@ -564,6 +564,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     // BEGIN, the lock, SELECT 1 and COMMIT. No SQL text or parameters.
     expect(Object.keys(fields).sort()).toEqual([
       'advisoryLocks',
+      'eventLoopDelayMs',
       'longestGapMs',
       'name',
       'statements',
@@ -575,6 +576,30 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       statements: 4,
     });
     expect(fields.longestGapMs as number).toBeGreaterThanOrEqual(1100);
+  });
+
+  test('a transaction whose result waits on a blocked event loop is a warning naming the lock', async () => {
+    warnings.length = 0;
+    await db.withTransaction(async query => {
+      nameTransaction(query, 'test.starved');
+      await slots.lockAdmission(query);
+      // The loop blocks while the statement is in flight: its result waits on the socket, the
+      // server shows the transaction idle, and no time falls between two statements.
+      setTimeout(() => {
+        const until = performance.now() + 1100;
+        while (performance.now() < until);
+      }, 5);
+      await query('SELECT pg_sleep(0.02)');
+    });
+    const stalled = warnings.filter(([, event]) => event === 'db.postgres_transaction_stalled');
+    expect(stalled).toHaveLength(1);
+    const fields = stalled[0]?.[0] as Record<string, unknown>;
+    expect(fields).toMatchObject({
+      name: 'test.starved',
+      advisoryLocks: [`${slots.ADMISSION_LOCK_KEY}:exclusive`],
+    });
+    expect(fields.eventLoopDelayMs as number).toBeGreaterThanOrEqual(1000);
+    expect(fields.longestGapMs as number).toBeLessThan(1000);
   });
 
   test('a transaction that only waits on the server for a second is not a warning', async () => {

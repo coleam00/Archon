@@ -94,23 +94,37 @@ const RETRYABLE_SQLSTATES = new Set(['40P01', '40001']);
 const RETRY_ATTEMPTS = 4;
 
 /**
- * A transaction open this long, or kept waiting this long by its own process between two
- * statements, is logged (`transactionClock`).
+ * A transaction open this long, or held up this long by its own process, is logged
+ * (`transactionClock`).
  */
 const SLOW_TRANSACTION_MS = 1000;
 
+/** How often an open transaction's clock checks that this process's event loop is running. */
+const LOOP_PROBE_MS = 100;
+
 /**
- * Where an open transaction's time goes. A client-side gap is the time between one
- * statement's result arriving and the next statement being sent: the process was doing other
- * work, or its event loop was busy, while the transaction (and any lock it took) stayed open.
- * Server time, lock waits and the network are outside the gaps. No SQL text or parameters are
- * kept.
+ * Where an open transaction's time goes, measured two ways that the process holds it up:
+ * - `longestGapMs`: the longest time between one statement's result and the next statement
+ *   being sent, while the process did other work between them.
+ * - `eventLoopDelayMs`: the longest time the event loop ran late while the transaction was open,
+ *   from a timer the clock keeps until `times`. A blocked loop also delays reading a result that
+ *   is already waiting on the socket, which the server shows as `idle in transaction` and the
+ *   gap alone would book as server time.
+ * Server time, lock waits and the network are in neither. No SQL text or parameters are kept.
  */
 function transactionClock() {
   const began = performance.now();
   let statements = 0;
   let idleSince = began;
   let longestGapMs = 0;
+  let lastTick = began;
+  let eventLoopDelayMs = 0;
+  const lateness = (): number => performance.now() - lastTick - LOOP_PROBE_MS;
+  const probe = setInterval(() => {
+    eventLoopDelayMs = Math.max(eventLoopDelayMs, lateness());
+    lastTick = performance.now();
+  }, LOOP_PROBE_MS);
+  probe.unref();
   return {
     sending(): void {
       longestGapMs = Math.max(longestGapMs, performance.now() - idleSince);
@@ -119,21 +133,31 @@ function transactionClock() {
       statements += 1;
       idleSince = performance.now();
     },
-    times(): { statements: number; totalMs: number; longestGapMs: number } {
+    /** Stops the clock; called once, when the transaction has ended. */
+    times(): {
+      statements: number;
+      totalMs: number;
+      longestGapMs: number;
+      eventLoopDelayMs: number;
+    } {
+      clearInterval(probe);
+      // A delay still running when the transaction ended has not reached the timer yet.
+      eventLoopDelayMs = Math.max(eventLoopDelayMs, lateness());
       return {
         statements,
         totalMs: Math.round(performance.now() - began),
         longestGapMs: Math.round(longestGapMs),
+        eventLoopDelayMs: Math.round(eventLoopDelayMs),
       };
     },
   };
 }
 
 /**
- * A transaction its own process kept waiting between two statements for `SLOW_TRANSACTION_MS`
- * or more is a warning, with its name and the advisory locks it held (`transactionNotes`): those
- * locks waited on this process. One that was only open that long, with its time in the server,
- * lock waits or the network, is logged at debug.
+ * A transaction its own process held up for `SLOW_TRANSACTION_MS` or more, between two
+ * statements or by a late event loop, is a warning, with its name and the advisory locks it held
+ * (`transactionNotes`): those locks waited on this process. One that was only open that long,
+ * with its time in the server, lock waits or the network, is logged at debug.
  */
 function logSlowTransaction(
   times: ReturnType<ReturnType<typeof transactionClock>['times']>,
@@ -141,7 +165,7 @@ function logSlowTransaction(
 ): void {
   if (times.totalMs < SLOW_TRANSACTION_MS) return;
   const fields = { ...(notes ?? { advisoryLocks: [] }), ...times };
-  if (times.longestGapMs >= SLOW_TRANSACTION_MS)
+  if (Math.max(times.longestGapMs, times.eventLoopDelayMs) >= SLOW_TRANSACTION_MS)
     getLog().warn(fields, 'db.postgres_transaction_stalled');
   else getLog().debug(fields, 'db.postgres_transaction_slow');
 }
