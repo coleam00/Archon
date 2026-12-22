@@ -66,10 +66,10 @@ export async function addTriggerFile(store: RecordedHostsStore, file: string): P
 
 /**
  * Removes the one registered trigger file whose `binding.bindingId` is exactly `id`
- * (`changeTriggerFiles`), and returns its path. Files are read as every reader of the directory reads them
- * (`readTriggerJson`), and the id without the schema, so a file that no longer validates can
- * still be removed, and a neighbour that cannot be opened or is not JSON names no id and stops
- * nothing. No match, or more than one, refuses and removes nothing.
+ * (`changeTriggerFiles`), and returns its path. Files are read as every reader of the
+ * directory reads them (`readTriggerJson`), and the id without the schema, so a file that no
+ * longer validates can still be removed, and a neighbour that cannot be opened or is not JSON
+ * names no id and stops nothing. No match, or more than one, refuses and removes nothing.
  *
  * The removal is a single unlink: a completing run reads the whole file or does not find it,
  * and a file listed but gone by its read counts as never listed (`readListedFile`). An
