@@ -1,6 +1,7 @@
 /**
  * What a followed `archon workflow run` prints of a run that failed before its first node, and of
- * one paused on a wait, and when it starts a wake pass for a paused one.
+ * one paused on a wait, what it says when Ctrl-C stops it, and when it starts a wake pass for a
+ * paused run.
  */
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
@@ -234,9 +235,83 @@ test('says a paused run stays paused when Ctrl-C stops the follow, and how to en
   process.emit('SIGINT');
   const { code, lines } = await interrupted;
   expect(lines.at(-1)).toBe(
-    'Stopped following; run run-1 stays paused. Abandon it with: archon workflow abandon --run run-1'
+    'Stopped following; run run-1 stays paused. Abandon it, or learn what ends it instead, with: archon workflow abandon --run run-1'
   );
   expect(code).toBe(130);
+});
+
+test('says a paused run asked to stop is stopping when Ctrl-C stops the follow', async () => {
+  const run = pausedRun('quota');
+  const stop_requested = { at: new Date().toISOString(), by: null };
+  const stopping: WorkflowRun = { ...run, metadata: { ...run.metadata, stop_requested } };
+  const interrupted = follow([run, run, stopping], failedWith({ provider: 'claude' }));
+  while (stderr.mock.calls.length === 0) await Bun.sleep(5);
+  process.emit('SIGINT');
+  const { code, lines } = await interrupted;
+  expect(lines.at(-1)).toBe(
+    'Stopped following; run run-1 is stopping. Inspect it: archon workflow get run-1'
+  );
+  expect(code).toBe(130);
+});
+
+type Standing = Pick<RunStarted, 'status' | 'runId'>;
+type Disposition = { status: 'queued'; requestId: string } | null;
+
+/**
+ * Follow a start no host admits, until Ctrl-C right after the first read of `stopAfter`. The
+ * store has only the two reads, so a follow that wrote anything would throw.
+ */
+async function interruptWaitingStart(
+  standing: Standing,
+  disposition: Disposition,
+  stopAfter: 'getStartReceipt' | 'getResourceStartRequest'
+) {
+  const read = (name: typeof stopAfter, value: unknown) => async () => {
+    if (name === stopAfter) process.emit('SIGINT');
+    return value;
+  };
+  const host = {
+    deps: {
+      store: {
+        getStartReceipt: read('getStartReceipt', {
+          damagedBindings: [],
+          bindings: [{ status: 'pending', disposition }],
+        }),
+        getResourceStartRequest: read('getResourceStartRequest', { status: 'queued' }),
+      },
+    },
+  } as unknown as WorkflowHost;
+  const start: RunStarted = {
+    receiptId: 'receipt-1',
+    workflowName: 'slotted',
+    ...standing,
+    start: { receiptId: 'receipt-1', outcome: 'matched', bindings: [] },
+  };
+  const code = await onPollClock(() => followStartedRun(host, start, home));
+  return { code, lines: stderr.mock.calls.map((call: unknown[]) => String(call[0])) };
+}
+
+test.each<[string, Standing]>([
+  ['queued from the start', { status: 'queued', runId: 'request-1' }],
+  ['queued while it was followed', { status: 'pending', runId: null }],
+])('says a start %s is still queued when Ctrl-C stops the follow', async (_when, standing) => {
+  const queued = { status: 'queued', requestId: 'request-1' } as const;
+  expect(await interruptWaitingStart(standing, queued, 'getResourceStartRequest')).toEqual({
+    code: 130,
+    lines: [
+      'Stopped following; start request-1 is still queued. Withdraw it with: archon trigger withdraw --request request-1',
+    ],
+  });
+});
+
+test('says a start no drain prepared keeps waiting when Ctrl-C stops the follow', async () => {
+  const pending = { status: 'pending', runId: null } as const;
+  expect(await interruptWaitingStart(pending, null, 'getStartReceipt')).toEqual({
+    code: 130,
+    lines: [
+      'Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect receipt-1',
+    ],
+  });
 });
 
 const POLL_MS = 500;

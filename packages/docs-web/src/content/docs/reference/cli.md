@@ -840,7 +840,17 @@ archon workflow run --workflow archon-ship --project my-app \
 | `2` | `runStart` refused the start: an unknown project or workflow, missing or undeclared inputs, a run `--adopt` or `--supersedes` cannot continue, no CLI user, a refusal from preparation or admission (`refused`), or a recorded start that does not read (`start_unreadable`). The refusal's message is the last line; under `--json` it is `{ "ok": false, "refusal": { "code", "message" } }`. The codes are those [`POST /api/run/start`](/reference/api/#runs) answers. |
 | `130` | Ctrl-C stopped following. |
 
-Ctrl-C stops following and leaves the run running, or paused when it is at a wait. The command says which, and prints how to end the run: `archon workflow cancel --run <run-id>` for a running one, `archon workflow abandon --run <run-id>` for a paused one, or, for a start no drain has prepared yet, `archon trigger inspect <receipt-id>`. A shell timeout likewise kills only the follower, so read [`workflow get <run-id>`](#workflow-get) for the run's real status.
+Ctrl-C only stops following: it cancels and withdraws nothing. The command says what it leaves behind and prints the command for it:
+
+| Left behind | Command |
+|-------------|---------|
+| A running run | `archon workflow cancel --run <run-id>` |
+| A paused run | `archon workflow abandon --run <run-id>`. When a server or foreground process still executes the run, abandon refuses and names what ends it. |
+| A run already [asked to stop](#workflow-cancel) | `archon workflow get <run-id>` |
+| A start still queued | `archon trigger withdraw --request <request-id>` |
+| A start no drain has prepared yet | `archon trigger inspect <receipt-id>` |
+
+A shell timeout likewise kills only the follower, so read [`workflow get <run-id>`](#workflow-get) for the run's real status.
 
 When the completed run's end caused a start that was refused at its [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item) or before launch, the command also prints that refusal, under `Its next stage was refused:`, as the run's record: a limit with how many of its starts were used and `archon trigger inspect <receipt-id>`, and for a start refused before launch the refused workflow, its binding, the reason, its fix, and what its refusal recorded moves it on, [`archon trigger retry --receipt <receipt-id> --binding <binding-id>`](#trigger) once that is fixed or, when retry does not apply, the route that works, with `archon trigger inspect <receipt-id>`; the item is then [`stopped`](/guides/workflow-triggers/#when-nothing-follows-a-run). The exit status stays `0`: the run itself completed. A start that a later drain by another process refuses is recorded on the run too; [`workflow get <run-id>`](#workflow-get) and the item show it.
 
