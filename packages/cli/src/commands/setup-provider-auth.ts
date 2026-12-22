@@ -283,7 +283,7 @@ export async function collectPiConfig(): Promise<{
  */
 async function readSavedPiModel(): Promise<string | undefined> {
   try {
-    const model = (await loadGlobalConfig(true, { readOnly: true })).assistants?.pi?.model;
+    const model = (await loadGlobalConfig(true)).assistants?.pi?.model;
     return typeof model === 'string' ? model.trim() : undefined;
   } catch (error) {
     // The loader's errors name the file and the bad setting.

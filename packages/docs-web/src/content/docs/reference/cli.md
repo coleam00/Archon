@@ -330,6 +330,31 @@ Every refusal is decided before anything is written:
 | `disk_insufficient` | The home's volume has less free space (`freeBytes`) than the database and its write-ahead log take (`neededBytes`) |
 | `server_running`, `waker_may_run`, `install_held`, `runs_live`, `store_in_use`, `store_unreadable` | As for [`home restore`](#home-restore): something may still use the store, or it does not open |
 
+### `home recreate-tables`
+
+Recreate the engine tables a PostgreSQL database has lost, empty. Archon never does this on its
+own when it opens the database, because an empty table hides that its rows are gone: commands that
+need a lost table fail and name it, and so does `archon doctor`. To get the rows back, restore the
+database from a backup. Run this when you accept the loss.
+
+```bash
+archon home recreate-tables
+archon home recreate-tables --json
+```
+
+It creates only what is missing and changes nothing when every table exists. The tables' own indexes
+come back with them; foreign keys other tables had on them do not. Unlike an upgrade, it copies
+nothing into the new tables from older ones: a credential you removed stays removed, and an item
+whose run config was lost has none. New events and queued starts continue the earlier numbering.
+Two tables come back with bookkeeping only: the record of adopted per-user keys, which marks every
+stored key as adopted, and the event head. It takes the same locks as the
+first start after an upgrade, so running work may wait for it briefly. `--json` prints
+`{ ok: true, recreated, message }`: the tables' names, and a sentence that says their rows are gone.
+
+On an install that does not use PostgreSQL it exits 2 with the refusal `store_not_postgresql`: a
+SQLite database gets a missing table back, empty, whenever Archon opens it. Over HTTP it is
+`POST /api/database/recreate-tables`.
+
 ### `home backup-schedule`
 
 Install, inspect and remove the OS timer that backs up the install on an interval and keeps
@@ -806,7 +831,7 @@ archon workflow run --workflow archon-ship --project my-app \
 | Exit | When |
 |------|------|
 | `0` | The run completed, its own `cancel:` node ended it, or it waits for an operator. For a run its `cancel:` node ended, the last line is `Ended by the workflow at node '<id>': <reason>`; for a wait, it names the wait, as [`workflow wait`](#workflow-wait) does. |
-| `1` | The run failed, or was cancelled by anything but its own `cancel:` node. The last line names `archon workflow get <run-id>`. Also a usage error, or a waiting start that was withdrawn or refused, or stopped reading, before it ran. |
+| `1` | The run failed, or was cancelled by anything but its own `cancel:` node. The last line names `archon workflow get <run-id>`; when start refused the run in preflight, such as for a credential or an effort its model does not offer, the refusal's message comes before it. Also a usage error, or a waiting start that was withdrawn or refused, or stopped reading, before it ran. |
 | `2` | `runStart` refused the start: an unknown project or workflow, missing or undeclared inputs, a run `--adopt` or `--supersedes` cannot continue, no CLI user, a refusal from preparation or admission (`refused`), or a recorded start that does not read (`start_unreadable`). The refusal's message is the last line; under `--json` it is `{ "ok": false, "refusal": { "code", "message" } }`. The codes are those [`POST /api/run/start`](/reference/api/#runs) answers. |
 | `130` | Ctrl-C stopped following. |
 
@@ -1456,7 +1481,9 @@ causes, the selected `returns:` value or its explicit unavailability, and an art
 manifest. Historical runs without a record and active resumed runs report `null`.
 
 An event-query failure exits non-zero with `error: "workflow_events_unavailable"` in
-JSON; it does not masquerade as a missing historical record.
+JSON and the cause in `message`, for example the engine tables a PostgreSQL database has
+lost and [how to recreate them](#home-recreate-tables); it does not masquerade as a missing
+historical record.
 
 A completed run's record has `result_commit`: `{ "held": true, "commit": "<sha>" }` when
 the checkout was clean at that commit when the run's `returns:` node completed and when the
@@ -1920,8 +1947,10 @@ Every run line carries the run's `workflow` and `parentRunId`, so a consumer can
 top-level runs or one parent's children. A failed `terminal` line carries `cause` with the
 failed node and its recorded error class when available; `cause` is null for failures
 outside a node, including launch failures, and for runs without terminal records. A recorded
-`launch_failed` event carries `reason: ["launch failed before the first node"]` and the
-run ID, without error text. Read the full error with `archon workflow get <run-id>` or
+`launch_failed` event carries the run ID and a `reason`: up to two lines of the refusal's
+message when start refused the run in preflight, else
+`["launch failed before the first node"]`, without error text. Read the full error with
+`archon workflow get <run-id>` or
 `archon trigger inspect <receipt-or-request-id>`
 ([fields](/getting-started/operate/#the-full-protocol-for-programs)).
 Repeated run-projection failures send an identifier-free `degraded` line with
@@ -3845,7 +3874,7 @@ A binding in a pack's `.pack/pack.yaml` that names a workflow its `archon-plugin
 
 The same check refuses a run-ended binding that starts, on the same item, the workflow whose end fires it, once per outcome, with the refusal `pack bindings` gives, such as `Binding 'land-after-land-moved' (outcome 'moved'): binding starts 'land', the workflow whose end fires it: each run that completes with 'moved' starts another on the same item`. It applies to every pack, with or without a manifest; in a pack without one, a binding's names resolve against the pack's stages that loaded, and a stage that fails to load is reported as its load error. A `linked` binding starts the stage on other items, so it is not refused.
 
-The command reads the project's config (and, with `--workflow-source`, the source's) once and does not create a missing `~/.archon/config.yaml`. A `config.yaml` that cannot be parsed or validated fails it with the error a run would give, and it exits 1.
+The command reads the project's config (and, with `--workflow-source`, the source's) once. A `config.yaml` that cannot be parsed or validated fails it with the error a run would give, and it exits 1.
 
 Exit code: 0 = all valid, 1 = errors found.
 
@@ -3862,7 +3891,7 @@ Checks: file exists, non-empty, valid name.
 
 Without a name, it also validates the scripts in `.archon/scripts/` and warns when a script's `bun` or `uv` runtime is not found on the PATH a run gets (the project's `env:` over Archon's environment), as `validate workflows` and `doctor` check it.
 
-Like `validate workflows`, it does not create a missing `~/.archon/config.yaml`, and a `config.yaml` that cannot be parsed or validated fails it with the error a run would give.
+As with `validate workflows`, a `config.yaml` that cannot be parsed or validated fails it with the error a run would give.
 
 Exit code: 0 = all valid, 1 = errors found.
 
@@ -5215,7 +5244,7 @@ The apply then brings the installed timers and the plugin config's event binding
 
 Every timer the apply would install, rescheduled or new under `--schedule`, is first checked as its install checks it: its run-as user is one this install knows, and this host's scheduler can express it, such as an interval in whole minutes for Task Scheduler. A refusal names it before anything is written, so a working timer is never removed for a replacement that would fail. A dry run opens no user store, so it leaves the run-as user unchecked and says so, in the plan and as `runAsUser` in `unchecked`.
 
-`--dry-run` prints the whole plan, schedules included, and writes, installs and removes nothing; it reads `~/.archon/config.yaml` without creating it, needs `--run-as`, because choosing your user can create it, and opens no database. So it skips the run-ended and asks-settled checks against the install's projects, which the apply runs before it writes anything, and says so in the plan and as `runChecks` in `unchecked`. A file-store install (`store: files`) refuses run-ended and asks-settled bindings, and a dry run refuses them with the apply's message: that decision reads only `config.yaml`. It is refused without `--apply`, and so is `--schedule`. With `--json`, the output adds `applied`: `{ dryRun, directory, added, replaced, takenOver, rewritten, removed, unchanged }`, each a list of file names in the triggers directory, with `out: { directory, added, replaced, takenOver, rewritten, removed, unchanged }`, `timers: { unscheduled, rescheduled, scheduled, notScheduled }` (config paths) `events: { removed: [{ bindingId, file, location }] }` and `unchecked`, the checks the plan left out (`runAsUser`, `runChecks`), empty for an apply; under `--dry-run`, `written` is empty. An apply covers one `--out`: applying the same pack and repository to a second `--out` unschedules the timers of the first.
+`--dry-run` prints the whole plan, schedules included, and writes, installs and removes nothing; it needs `--run-as`, because choosing your user can create it, and opens no database. So it skips the run-ended and asks-settled checks against the install's projects, which the apply runs before it writes anything, and says so in the plan and as `runChecks` in `unchecked`. A file-store install (`store: files`) refuses run-ended and asks-settled bindings, and a dry run refuses them with the apply's message: that decision reads only `config.yaml`. It is refused without `--apply`, and so is `--schedule`. With `--json`, the output adds `applied`: `{ dryRun, directory, added, replaced, takenOver, rewritten, removed, unchanged }`, each a list of file names in the triggers directory, with `out: { directory, added, replaced, takenOver, rewritten, removed, unchanged }`, `timers: { unscheduled, rescheduled, scheduled, notScheduled }` (config paths) `events: { removed: [{ bindingId, file, location }] }` and `unchecked`, the checks the plan left out (`runAsUser`, `runChecks`), empty for an apply; under `--dry-run`, `written` is empty. An apply covers one `--out`: applying the same pack and repository to a second `--out` unschedules the timers of the first.
 
 An event file the pack wrote before event files carried `pack` holds the plugin binding alone. When that binding equals the one the pack writes at its path, the apply rewrites it (see **rewrite** above). When it differs, the apply refuses and names the differing fields, such as `resource` or `launch.inputs.stage`, so you can tell a hand edit from drift: bring them back to the pack's values, or pass `--force` to replace the file. Trigger files written before `pack` existed have none and count as hand-written: `--apply --force` takes them over. An old file of a binding the pack dropped is not recognised; delete it by hand, with `trigger remove <binding-id>` in the triggers directory.
 

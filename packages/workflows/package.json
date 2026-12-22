@@ -37,6 +37,7 @@
     "./provider-usage-limits": "./src/provider-usage-limits.ts",
     "./credential-switch": "./src/credential-switch.ts",
     "./store": "./src/store.ts",
+    "./workflow-run-failure": "./src/workflow-run-failure.ts",
     "./store-reader": "./src/store-reader.ts",
     "./attention-queue": "./src/attention-queue.ts",
     "./stalled-streams": "./src/stalled-streams.ts",

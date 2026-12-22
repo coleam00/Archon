@@ -3,6 +3,7 @@
  * Use these instead of inline fixture objects — schema changes update one file.
  */
 import { workflowDefinitionSchema } from './schemas/workflow';
+import type { DagNode } from './schemas/dag-node';
 import type {
   DeclaredWorkflowConfig,
   ResolvedWorkflow,
@@ -44,6 +45,21 @@ export function makeTestWorkflowList(names: string[]): WorkflowDefinition[] {
 
 export function makeTestResolvedWorkflow(overrides: TestWorkflowOverrides): ResolvedWorkflow {
   return resolveWorkflow(makeTestWorkflow(overrides));
+}
+
+/**
+ * One node as execution reads it, from its authored fields. It is resolved inside a loop
+ * body, which is checked for includes but not planned, so it may depend on a node that is
+ * not given.
+ */
+export function makeTestResolvedNode(authored: unknown): DagNode {
+  const loop_group = { max_iterations: 1, until_bash: 'true', nodes: [authored] };
+  const [group] = makeTestResolvedWorkflow({
+    name: 'fixture',
+    nodes: [{ id: 'group', loop_group }],
+  }).nodes;
+  if (group?.kind !== 'loop_group') throw new Error('Expected the enclosing group');
+  return group.loop_group.nodes[0];
 }
 
 /**

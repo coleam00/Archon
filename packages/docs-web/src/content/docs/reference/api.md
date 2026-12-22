@@ -1178,6 +1178,14 @@ Compact answers 409 for the restore codes it shares (`server_running` through `s
 
 ---
 
+## Database
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/database/recreate-tables` | Recreate the engine tables the PostgreSQL database has lost, empty. 200 with `{ recreated, message }`, the result [`archon home recreate-tables --json`](/reference/cli/#home-recreate-tables) prints; the lost rows come back only from a backup. Only the operator or an admin may call it (403 `not_permitted`). 409 `store_not_postgresql` when the install does not use PostgreSQL |
+
+---
+
 ## System
 
 | Method | Path | Description |

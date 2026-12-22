@@ -114,6 +114,7 @@ const REFUSAL_STATUS = {
   worktree_cleanup_failed: 500,
   workspace_retained: 500,
   store_not_copyable: 409,
+  store_not_postgresql: 409,
   store_absent: 409,
   copy_failed: 500,
   destination_inside_home: 400,

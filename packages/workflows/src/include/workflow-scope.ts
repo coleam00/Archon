@@ -1,5 +1,11 @@
 import { createLogger } from '@archon/paths';
-import type { DagNode, IncludeDirective, ResolvedWorkflow, WorkflowDefinition } from '../schemas';
+import type {
+  AuthoredDagNode,
+  AuthoredNode,
+  IncludeDirective,
+  ResolvedWorkflow,
+  WorkflowDefinition,
+} from '../schemas';
 import { isIncludeDirective, isLoopGroupNode, isPersistableNode } from '../schemas';
 import {
   WORKFLOW_SCOPED_FIELDS,
@@ -54,7 +60,7 @@ function getLog(): ReturnType<typeof createLogger> {
  * per-user model preferences at discovery time, which is worse. Move the `model:` onto the
  * node if you need it there. Zero nodes across the 58 workflows in this repo hit it.
  */
-function workflowModelTravelsTo(scope: Record<string, unknown>, node: DagNode): boolean {
+function workflowModelTravelsTo(scope: Record<string, unknown>, node: AuthoredDagNode): boolean {
   const nodeProvider = (node as unknown as Record<string, unknown>).provider;
   return nodeProvider === undefined || nodeProvider === scope.provider;
 }
@@ -71,7 +77,7 @@ function workflowModelTravelsTo(scope: Record<string, unknown>, node: DagNode): 
  */
 function pushWorkflowScopeOntoNodes(
   scope: Record<string, unknown>,
-  nodes: (DagNode | IncludeDirective)[],
+  nodes: readonly AuthoredNode[],
   insideLoopGroup = false
 ): void {
   for (const node of nodes) {
@@ -87,7 +93,7 @@ function pushWorkflowScopeOntoNodes(
 
 function pushWorkflowScopeOntoNode(
   scope: Record<string, unknown>,
-  node: DagNode,
+  node: AuthoredDagNode,
   insideLoopGroup: boolean
 ): void {
   // Workflow-level AI config means something only on a node that reaches a provider;
@@ -111,7 +117,7 @@ function pushWorkflowScopeOntoNode(
 function workflowFieldTravelsTo(
   scope: Record<string, unknown>,
   nodeKey: WorkflowScopedField,
-  node: DagNode,
+  node: AuthoredDagNode,
   insideLoopGroup: boolean
 ): boolean {
   if (nodeKey === 'model') return workflowModelTravelsTo(scope, node);
@@ -141,7 +147,7 @@ function workflowFieldTravelsTo(
  */
 export function collapseWorkflowScope(
   raw: Omit<WorkflowDefinition, 'nodes'> & {
-    readonly nodes: readonly (DagNode | IncludeDirective)[];
+    readonly nodes: readonly AuthoredNode[];
   }
 ): WorkflowDefinition {
   const collapsed: WorkflowDefinition = {

@@ -76,6 +76,10 @@ See [Database and file storage](/reference/database/) for file layout, recovery 
 Create `~/.archon/config.yaml` for user-wide preferences:
 
 ```yaml
+# The @mention the GitHub bot answers to (global config only). GITHUB_BOT_MENTION,
+# then BOT_DISPLAY_NAME, override it.
+botName: Archon # the default
+
 # Default AI assistant
 defaultAssistant: claude # must match a registered provider (e.g. claude, codex)
 
@@ -219,7 +223,7 @@ Each config file is read through one schema, whichever part of Archon reads it f
 Invalid env config in '/path/to/repo/.archon/config.yaml': env.PORT: an env value must be a string; quote it in the YAML, for example "3000"
 ```
 
-So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: `~/.archon/config.yaml` is created from the template, and a missing repository config uses defaults. A block written with nothing under it (`streaming:` or `concurrency:` alone) sets nothing, like an absent key; a setting written with no value (`maxConversations:` alone) is a wrong value.
+So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: at either level it loads as defaults, and reading config never creates one. `~/.archon/config.yaml` appears when you write it, or when Archon saves a setting to it, as `archon ai`, `archon setup` and the console do. A block written with nothing under it (`streaming:` or `concurrency:` alone) sets nothing, like an absent key; a setting written with no value (`maxConversations:` alone) is a wrong value.
 
 Two kinds of key load with a warning instead, because an older and a newer Archon may read the same file:
 
@@ -568,7 +572,7 @@ The base layer is read from git objects at the base commit, so archive attribute
 
 The run records where its definitions came from in `metadata.workflow_source.definitions`: the remote, branch and commit, and every file taken from the checkout. `archon workflow get` and `archon workflow status` print the commit and those files, so a forgotten local edit shows, and the commit the run's code started at when that differs, as it does for a run that continues another run's checkout or reuses a `--branch` worktree.
 
-A run no longer updates your checkout. Creating a worktree fetches the base branch and never moves a locally registered checkout; earlier versions fast-forwarded a clean checkout on the base branch as a side effect. An Archon-managed clone is still reset to the remote.
+A run no longer updates your checkout. Creating a worktree fetches the base branch and never moves a locally registered checkout; earlier versions fast-forwarded a clean checkout on the base branch as a side effect. An Archon-managed clone is still reset to the remote, except when the base is an item's [landing branch](/reference/cli/#landing): that branch is only fetched, and the clone's own checkout stays on its branch.
 
 The run records the resolved AI configuration (assistant, provider defaults, tiers, aliases, and model bindings) at launch. Resume, a continuation after an answer, child runs, and adoption reuse that record, so later edits to `.archon/config.yaml`, in your checkout or in the run's worktree, do not change a run already started. A resumed run whose definitions came from the base branch reads the rest of its project config from its capture. An adopted run whose prior run has no record reads the adopted worktree or branch instead.
 
@@ -700,7 +704,7 @@ worktree:
 2. If omitted: Auto-detects — `origin` if it exists, otherwise the sole remote if only one is configured. Merged cleanup is the exception: it judges merges only against `origin` and keeps, with a reason, the worktrees of a repository that has no `origin`.
 3. If multiple remotes exist and none is named `origin`: Worktree creation **fails with an actionable error** listing the available remotes and suggesting the config fix. Registration still succeeds but records no repository URL, unless one of the remotes already belongs to a registered project, which refuses it as a second clone. A project registered this way owns none of its remotes, so a later clone of one of them registers as a separate project; set `worktree.remote` before registering to avoid that.
 
-**Base branch behavior:** For a repository with a remote, base synchronization fetches the base branch without moving a locally registered checkout and resets an Archon-managed clone to the fetched remote code. When a run's captured start commit is already present in the repository, worktree creation skips this synchronization. Resolution order:
+**Base branch behavior:** For a repository with a remote, base synchronization fetches the base branch without moving a locally registered checkout and resets an Archon-managed clone to the fetched remote code. When the base is an item's [landing branch](/reference/cli/#landing), it is only fetched: the managed clone's checkout stays on its branch. When a run's captured start commit is already present in the repository, worktree creation skips this synchronization. Resolution order:
 1. If `worktree.baseBranch` is set: Uses the configured branch. **Fails with an error** if the branch doesn't exist on the resolved remote (no silent fallback).
 2. If omitted: Uses the project's stored explicit branch, if present; otherwise resolves the default from the remote's live HEAD advertisement. Renames are followed even when local remote HEAD is stale. A reachable remote with a known symbolic HEAD is required; no branch name is guessed.
 3. If a workflow references `$BASE_BRANCH` while its base is unresolved, the node fails. See [`$BASE_BRANCH` fail-fast](/reference/variables/#base_branch-fail-fast) for causes and recovery.

@@ -2,7 +2,7 @@
  * What a run's row and its events say about an attention item that closed and a run that
  * ended, for the attention stream (`attention-watch.ts`).
  */
-import { LAUNCH_FAILED_REASON } from './schemas/run-terminal-reason';
+import { launchFailureReason } from './schemas/run-terminal-reason';
 import { askIdOfRef } from './attention-item-refs';
 import { createLogger } from '@archon/paths';
 import { recordSurfaceSchema } from './schemas/record-surface';
@@ -20,7 +20,13 @@ import {
 } from './schemas/workflow-run';
 import type { IWorkflowStore, WorkflowEventPage } from './store';
 import type { StoredItemAsk } from './schemas/item-ask';
-import { failedOutcomeReason, firstFailedNodeState, getTerminalRecord } from './terminal-record';
+import {
+  boundedReason,
+  failedOutcomeReason,
+  firstFailedNodeState,
+  getTerminalRecord,
+} from './terminal-record';
+import { eventStopReason } from './workflow-run-failure';
 import type { NodeFailureKind } from './schemas/node-execution';
 
 function getLog(): ReturnType<typeof createLogger> {
@@ -92,6 +98,11 @@ export function terminalFacts(
 } {
   try {
     const record = getTerminalRecord(status, [event]);
+    // From the event, as the record is: a resume clears the row's stop reason.
+    const launch =
+      status === 'failed'
+        ? launchFailureReason(eventStopReason(event.data), event.data.error)
+        : undefined;
     return {
       // From the record on this event, not the run row: a replayed earlier terminal event
       // of a run that later resumed and completed must not show the later outcome.
@@ -105,9 +116,9 @@ export function terminalFacts(
       firstFailedNode: record?.first_failed_node ?? null,
       firstFailedKind: (record && firstFailedNodeState(record)?.failure_kind) ?? null,
       reason:
-        status === 'failed' && event.data.exit_reason === 'launch_failed'
-          ? [LAUNCH_FAILED_REASON]
-          : failedOutcomeReason(record),
+        launch === undefined
+          ? failedOutcomeReason(record)
+          : boundedReason(launch.split('\n').map(line => line.trim())),
     };
   } catch (error) {
     // A malformed record must not stall the stream on one row; the line still reports

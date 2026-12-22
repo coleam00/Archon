@@ -208,8 +208,9 @@ The app converges the schema automatically on startup (see the note above for re
 archon doctor
 # The Database check reports whether the database is reachable, its schema vintage,
 # and every table the engine expects that is missing. A missing table fails the check
-# and is named. Starting Archon again does not recreate it; restore the database from
-# a backup.
+# and is named. On PostgreSQL, starting Archon does not recreate it: restore the database
+# from a backup, or accept that its rows are gone and run `archon home recreate-tables`,
+# which recreates it empty.
 ```
 
 ## Schema Overview
@@ -261,7 +262,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Records step transitions, artifacts, and errors per workflow run
   - Every provider event a workflow node streams, as `provider_event` rows: the engine envelope (`attemptId`, `seq`, `observedAt`, `event`) in `data`, the node in `step_name`. The same envelope is a `provider_event` line in the run's JSONL log. `GET /api/workflows/runs/{runId}/provider-events` serves them; the run-detail route leaves them out. [Run retention](/reference/configuration/#run-file-retention) deletes the streamed text and heartbeats among them except each attempt's first event (`seq` 0), so a cursor `after` an attempt keeps its place
   - Enables workflow run detail views and debugging
-  - On PostgreSQL, `event_order` follows commit order: a row committed later always has a higher value. A deferred constraint trigger (`archon_workflow_event_order`) assigns it at commit while holding an advisory lock, so committing event writers draw values one at a time. Both SQL dialects retain the committed head in `remote_agent_workflow_event_sequence`, so event or run deletion never moves it backwards. PostgreSQL draws from its non-reusing sequence; SQLite increments the high-water row under its single writer
+  - On PostgreSQL, `event_order` follows commit order: a row committed later always has a higher value. A deferred constraint trigger (`archon_workflow_event_order`) assigns it at commit while holding an advisory lock, so committing event writers draw values one at a time. Both SQL dialects retain the committed head in `remote_agent_workflow_event_sequence`, so event or run deletion never moves it backwards. PostgreSQL draws from its non-reusing sequence, which each convergence moves past the head and the archive if it is behind, as it is after the events table was lost and recreated; SQLite increments the high-water row under its single writer
   - Within one process, a run's standalone event writes (those not part of a larger transaction) go to the database one at a time, in the order they are issued, so they commit and read back in that order. Writes for the same run from two processes (for example the CLI and the server) are not ordered against each other
   - The dashboard event poller follows the store's commit-ordered event feed (`event_order`) across all runs and is the console dashboard stream's only source: it maps each dashboard-relevant row to one frame, whichever process wrote it. The server's own workflow events wake it at once. Delivery is best effort, not an event history: a reconnecting client gets frames sent while it was away only within the stream's short replay buffer, and should refetch state after a longer gap. On PostgreSQL an `AFTER INSERT` trigger (`archon_workflow_event_notify`) calls `pg_notify('archon_dashboard_event', …)` so runs started out of process (every `archon workflow run`, which executes in a detached process) stream live to the console; on SQLite the poller picks them up within its interval. The trigger is Postgres-only and best-effort (a role without `CREATE TRIGGER` degrades to poll-only, not a boot failure).
   - A `BEFORE DELETE` trigger copies each deleted row into `remote_agent_workflow_event_archive`, which has the same columns and no run foreign keys, so cursors saved before a deletion can still read the payload. Run retention is the exception: it deletes the streamed provider events (reply and reasoning text, heartbeats) of the runs it covers, and their archive copies with them, so the space becomes reusable (see [Store event feed](#store-event-feed) for which runs). Schema apply adds any column the events table gains to the archive as well
@@ -501,16 +502,32 @@ inserts do not. Failed tolerated migrations leave no completion stamp and are re
 the next open. Diagnostic creation and applied-build vintages keep their existing meanings.
 
 PostgreSQL takes the schema advisory lock before reading its completion fingerprint. It covers
-the bundled schema SQL, the notify trigger, and the Archon build. The database is current when that
-fingerprint is recorded, the recorded applied build is this build (an older released build
-that converged since stamps its own version), no legacy provider ids remain, and the
-event-sequence head is not behind. A current database releases the lock without DDL.
+the bundled schema SQL, the notify trigger, and the Archon build. An open finds the database in
+one of three states:
+
+- **Current.** That fingerprint is recorded, every engine table exists, the recorded applied build
+  is this build (an older released build that converged since stamps its own version), no legacy
+  provider ids remain, and the event-sequence head is not behind. The open releases the lock
+  without DDL.
+- **Tables lost.** That fingerprint is recorded but an engine table is missing, for example one
+  dropped by hand or absent after a partial restore. Its rows are gone, so the open does not
+  recreate it. It logs `db.postgres_tables_lost`, `archon doctor` fails and names the table, and
+  every query that needs the table fails with the same text. Restore the database from a
+  backup, or run [`archon home recreate-tables`](/reference/cli/#home-recreate-tables).
+- **Behind.** Anything else. The open converges.
+
+Archon cannot always tell a lost table from one an upgrade adds. The first start of a different
+build recreates a lost table, empty and without saying so. So does a start after
+`remote_agent_schema_version`, which holds the fingerprint, is itself lost, and every start of a
+role that cannot install the triggers (below). Run `archon doctor` before an upgrade.
+
 Waiting boots take no table locks before acquiring the advisory lock, then recheck the
 fingerprint, so only the first boot converges. When convergence is needed, the version table
 is locked exclusively before events DDL, preserving the version/events order of live readers.
 Core DDL, notify-trigger installation and
-fingerprint publication commit in one transaction. Missing tables or columns mean convergence
-is needed; other fingerprint-read errors abort initialization rather than trigger DDL.
+fingerprint publication commit in one transaction. A database without the version table or its
+fingerprint column is behind; other fingerprint-read errors abort initialization rather than
+trigger DDL.
 A role that cannot install the trigger keeps polling and converges on every start; a
 savepoint rolls back trigger installation and leaves the completion fingerprint unpublished.
 Only trigger-install permission errors use this polling fallback. Version-row writes,

@@ -3,7 +3,7 @@ import {
   initialRunMetadata,
   mutableRunMetadata,
 } from '../schemas/run-metadata';
-import { prepareWorkflowRunFailure } from '../workflow-run-failure';
+import { failureEventData, prepareWorkflowRunFailure } from '../workflow-run-failure';
 import { isAutomaticClaim, liveUnknownOutcomes } from '../unknown-outcome';
 import { FileStoreUnsupportedError } from './errors';
 import { mergeRunMetadata } from './merge-run-metadata';
@@ -497,7 +497,7 @@ export function createTransactionView(
       terminal(run, {
         workflow_run_id: id,
         event_type: TERMINAL_RUN_EVENT_TYPE.failed,
-        data: { error, ...(options?.exitReason ? { exit_reason: options.exitReason } : {}) },
+        data: failureEventData(error, options),
       });
       return { failed: true };
     },
