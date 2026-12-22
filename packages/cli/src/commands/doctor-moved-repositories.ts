@@ -6,7 +6,10 @@ import {
 } from '@archon/adapters/project-forge-access';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { planProjectFollow } from '@archon/core/services/project-follow';
-import { readRemoteIdentities } from '@archon/core/services/registration-remote';
+import {
+  readRemoteIdentities,
+  type RemoteIdentities,
+} from '@archon/core/services/registration-remote';
 import type { Codebase } from '@archon/core';
 import { remoteWithoutCredentials } from '@archon/forge';
 import { repoCredentialSource } from '@archon/forge/dispatch';
@@ -63,7 +66,14 @@ async function loadMovedRepositoriesDeps(): Promise<MovedRepositoriesDeps> {
 type Whereabouts =
   | { kind: 'same' }
   | { kind: 'moved'; host: string; from: string; to: string }
-  | { kind: 'unknown'; reason: string; maybeMoved?: true };
+  | { kind: 'unknown'; reason: string };
+
+interface Located {
+  project: Codebase;
+  at: Whereabouts;
+}
+
+const MAYBE_MOVED = `. A renamed or transferred repository can look like this: ${DOCS}`;
 
 /**
  * Report each project whose recorded remote its forge now answers under another repository,
@@ -73,22 +83,11 @@ type Whereabouts =
 export async function checkMovedRepositories(
   loadDeps: () => Promise<MovedRepositoriesDeps> = loadMovedRepositoriesDeps
 ): Promise<CheckResult[]> {
-  const skip = (message: string): CheckResult => ({ label: LABEL, status: 'skip', message });
   let deps: MovedRepositoriesDeps;
-  let access: ProjectForgeAccess;
-  let userId: string | undefined;
-  let discovery: PluginDiscovery;
-  let asked: (Codebase & { repository_url: string })[];
+  let located: Located[];
   try {
     deps = await loadDeps();
-    asked = deps.projects.flatMap(project =>
-      project.kind !== 'folder' && project.repository_url
-        ? [{ ...project, repository_url: project.repository_url }]
-        : []
-    );
-    if (asked.length === 0) return [skip('no project has a recorded remote')];
-    ({ access, userId } = await deps.forge());
-    discovery = await access.discover();
+    located = await locateRepositories(deps);
   } catch (err) {
     doctorLog().debug({ err }, 'doctor.moved_repositories_unavailable');
     return [
@@ -97,60 +96,71 @@ export async function checkMovedRepositories(
       ),
     ];
   }
+  if (located.length === 0) return [skip('no project has a recorded remote')];
 
-  const signal = deps.signal ?? AbortSignal.timeout(CHECK_TIMEOUT_MS);
-  const answers = await mapWithLimit(asked, READS_AT_ONCE, project =>
-    beforeAbort(
-      signal,
-      whereabouts(project, project.repository_url, access, userId, discovery, signal)
-    )
+  const results = await movedResults(deps, located);
+  const unknown = located.flatMap(({ project, at }) =>
+    at.kind === 'unknown' ? [`"${project.name}": ${at.reason}`] : []
   );
-  let same = 0;
-  const unknown: string[] = [];
-  const moved: { project: Codebase; to: Extract<Whereabouts, { kind: 'moved' }> }[] = [];
-  for (const [index, answer] of answers.entries()) {
-    const project = asked[index];
-    if (answer.status === 'rejected') {
-      doctorLog().debug(
-        { err: answer.reason, project: project.id },
-        'doctor.repository_read_failed'
-      );
-      unknown.push(
-        `"${project.name}": ${signal.aborted ? 'the check ran out of time' : 'its repository could not be read'}`
-      );
-    } else if (answer.value.kind === 'moved') moved.push({ project, to: answer.value });
-    else if (answer.value.kind === 'same') same++;
-    else
-      unknown.push(
-        `"${project.name}": ${answer.value.reason}${answer.value.maybeMoved ? `. A renamed or transferred repository can look like this: ${DOCS}` : ''}`
-      );
-  }
-
-  const results: CheckResult[] = [];
-  if (moved.length > 0) {
-    const { projects, renames } = deps;
-    const known = await readRemoteIdentities(projects);
-    for (const { project, to } of moved)
-      results.push({
-        label: LABEL,
-        status: 'warn',
-        message:
-          `project "${project.name}" (${project.id}) records ${to.host}/${to.from}, which is now ${to.host}/${to.to}. ` +
-          (renames
-            ? await followStep(project, to, projects, known)
-            : 'This install keeps its records in files, and that store cannot rename a project.'),
-      });
-  }
   if (unknown.length > 0)
     results.push(
       skip(`could not check whether these repositories moved:\n  ${unknown.join('\n  ')}`)
     );
+  const same = located.filter(({ at }) => at.kind === 'same').length;
   if (same > 0)
     results.push({
       label: LABEL,
       status: 'pass',
       message: `${String(same)} recorded remote(s) lead to the same repository`,
     });
+  return results;
+}
+
+const skip = (message: string): CheckResult => ({ label: LABEL, status: 'skip', message });
+
+/** Ask each project's forge where its recorded remote leads; one failure keeps the others' answers. */
+async function locateRepositories(deps: MovedRepositoriesDeps): Promise<Located[]> {
+  const asked = deps.projects.flatMap(project =>
+    project.kind !== 'folder' && project.repository_url
+      ? [{ project, remote: project.repository_url }]
+      : []
+  );
+  if (asked.length === 0) return [];
+  const { access, userId } = await deps.forge();
+  const discovery = await access.discover();
+  const signal = deps.signal ?? AbortSignal.timeout(CHECK_TIMEOUT_MS);
+  const answers = await mapWithLimit(asked, READS_AT_ONCE, ({ project, remote }) =>
+    beforeAbort(signal, whereabouts(project, remote, access, userId, discovery, signal))
+  );
+  return answers.map((answer, index) => {
+    const { project } = asked[index];
+    if (answer.status === 'fulfilled') return { project, at: answer.value };
+    doctorLog().debug({ err: answer.reason, project: project.id }, 'doctor.repository_read_failed');
+    const reason = signal.aborted
+      ? 'the check ran out of time'
+      : 'its repository could not be read';
+    return { project, at: { kind: 'unknown', reason } };
+  });
+}
+
+async function movedResults(
+  { projects, renames }: MovedRepositoriesDeps,
+  located: readonly Located[]
+): Promise<CheckResult[]> {
+  const results: CheckResult[] = [];
+  let known: RemoteIdentities | undefined;
+  for (const { project, at } of located) {
+    if (at.kind !== 'moved') continue;
+    known ??= await readRemoteIdentities(projects);
+    const step = renames
+      ? await followStep(project, at, projects, known)
+      : 'This install keeps its records in files, and that store cannot rename a project.';
+    results.push({
+      label: LABEL,
+      status: 'warn',
+      message: `project "${project.name}" (${project.id}) records ${at.host}/${at.from}, which is now ${at.host}/${at.to}. ${step}`,
+    });
+  }
   return results;
 }
 
@@ -180,9 +190,8 @@ async function whereabouts(
   const options = { discovery, signal, timeoutMs: READ_TIMEOUT_MS };
   const failed = (error: ForgeError): Whereabouts => ({
     kind: 'unknown',
-    reason: publicError(error).message,
-    // The credential may see the old repository only, or the forge may keep no redirect.
-    ...(error.kind === 'not_found' ? { maybeMoved: true } : {}),
+    // Not found also means the credential cannot see where the repository went.
+    reason: publicError(error).message + (error.kind === 'not_found' ? MAYBE_MOVED : ''),
   });
   const { response: resolved } = await access.dispatch(
     { operationId: randomUUID(), op: 'resolve', remote: remoteWithoutCredentials(remote) },
@@ -202,8 +211,7 @@ async function whereabouts(
       doctorLog().debug({ err, project: project.id }, 'doctor.repository_credential_failed');
       return {
         kind: 'unknown',
-        reason: 'Archon could not resolve the forge credential for this project',
-        maybeMoved: true,
+        reason: `Archon could not resolve the forge credential for this project${MAYBE_MOVED}`,
       };
     }
   }
@@ -225,7 +233,7 @@ async function followStep(
   project: Codebase,
   { from, to }: { from: string; to: string },
   projects: readonly Codebase[],
-  known: Awaited<ReturnType<typeof readRemoteIdentities>>
+  known: RemoteIdentities
 ): Promise<string> {
   // A name of the operator's own stays; one that is the old repository follows it.
   const name = project.name.toLowerCase() === from.toLowerCase() ? to : project.name;

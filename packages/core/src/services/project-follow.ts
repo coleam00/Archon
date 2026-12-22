@@ -72,7 +72,6 @@ export async function planProjectFollow(
   { name, repository }: { name: string; repository: string },
   known?: RemoteIdentities
 ): Promise<ProjectFollow> {
-  const refused = (reason: string): ProjectFollow => ({ kind: 'refused', reason });
   if (project.kind === 'folder')
     return refused(`"${project.name}" is a folder project, which follows no repository.`);
   const recorded = project.repository_url;
@@ -92,7 +91,19 @@ export async function planProjectFollow(
   const others = registered.filter(other => other.id !== project.id);
   const owner = await findRemoteOwner(others, requested, cwd, known);
   if (owner) return { kind: 'blocked', by: owner, holds: 'remote' };
+  return planInCheckout(project, recorded, requested, repository);
+}
 
+const refused = (reason: string): ProjectFollow => ({ kind: 'refused', reason });
+
+/** The part of {@link planProjectFollow} that the project's own checkout decides. */
+async function planInCheckout(
+  project: Codebase,
+  recorded: string,
+  requested: string,
+  repository: string
+): Promise<ProjectFollow> {
+  const { default_cwd: cwd } = project;
   // A repeated command finds the remote it already recorded, and has only clean-up left.
   const followed = (await remoteIdentity(recorded, cwd)) === (await remoteIdentity(requested, cwd));
   const repositoryUrl = followed ? recorded : requested;
@@ -103,17 +114,10 @@ export async function planProjectFollow(
   if (state === 'empty')
     return { kind: 'ready', recorded, repositoryUrl, edits: [], release: false };
 
-  const refusal = async (url: string): Promise<string | undefined> => {
-    try {
-      await assertSavedCheckoutRemote(cwd, url, managedSource);
-      return undefined;
-    } catch (error) {
-      if (error instanceof ProjectRegistrationError) return error.message;
-      throw error;
-    }
-  };
-  const notRecorded = await refusal(recorded);
-  const notRequested = followed ? notRecorded : await refusal(repositoryUrl);
+  const notRecorded = await ownershipRefusal(cwd, recorded, managedSource);
+  const notRequested = followed
+    ? notRecorded
+    : await ownershipRefusal(cwd, repositoryUrl, managedSource);
   if (notRecorded !== undefined && notRequested !== undefined) return refused(notRecorded);
   const previous = await previousRemote(cwd);
   const held = previous === 'held';
@@ -122,17 +126,32 @@ export async function planProjectFollow(
   const { edits, astray } = await remoteEdits(cwd, recorded, repositoryUrl, repository);
   if (astray !== undefined)
     return refused(
-      `${astray} in ${cwd} would not lead to ${repository} with its repository path replaced. Point that git remote at the new repository yourself, then run the command again.`
+      `${astray} in ${cwd} would not lead to ${repository} with its repository path replaced. Write that URL out in full, without a git insteadOf shorthand and still naming the old repository, then run the command again.`
     );
   if (notRequested !== undefined && !edits.some(({ key }) => key.endsWith('.url')))
     return refused(
-      `The git remote of ${cwd} that points at ${maskRemoteCredentials(recorded)} is not in that checkout's own git config. Point it at the new repository yourself, then run the command again.`
+      `The git remote of ${cwd} that points at ${maskRemoteCredentials(recorded)} is not in that checkout's own git config. Add a git remote for the new repository there, then run the command again.`
     );
   if (edits.length > 0 && previous === 'operator')
     return refused(
       `${cwd} has a git remote named ${PREVIOUS_REMOTE}, a name Archon needs while it changes the others. Rename that remote, then run the command again.`
     );
   return { kind: 'ready', recorded, repositoryUrl, edits, release: held || edits.length > 0 };
+}
+
+/** Why the checkout does not belong to the repository at `url`, or undefined when it does. */
+async function ownershipRefusal(
+  cwd: string,
+  url: string,
+  managedSource: string | null
+): Promise<string | undefined> {
+  try {
+    await assertSavedCheckoutRemote(cwd, url, managedSource);
+    return undefined;
+  } catch (error) {
+    if (error instanceof ProjectRegistrationError) return error.message;
+    throw error;
+  }
 }
 
 /**

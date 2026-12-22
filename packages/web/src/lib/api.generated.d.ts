@@ -2612,7 +2612,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectListResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2672,7 +2672,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectAddResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2736,7 +2736,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Rename a registered project */
+    /** Rename a registered project; with repository, also follow a repository its forge renamed or transferred, which rewrites the git remotes of its checkout */
     post: {
       parameters: {
         query?: never;
@@ -2759,7 +2759,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRenameResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2786,7 +2786,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name or holds the new path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /** @description The project is kept: another project has the new name or holds the new repository or path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2862,7 +2862,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectMoveResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2889,7 +2889,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name or holds the new path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /** @description The project is kept: another project has the new name or holds the new repository or path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2967,7 +2967,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectSetResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3061,7 +3061,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRemoveResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3088,7 +3088,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name or holds the new path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /** @description The project is kept: another project has the new name or holds the new repository or path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -13576,6 +13576,16 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'remote_held';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'follow_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'storage_would_move';
           message: string;
         }
@@ -13632,10 +13642,13 @@ export interface components {
         id: string;
         name: string;
       };
+      repository?: string;
+      remotes?: string[];
     };
     ProjectRenameInput: {
       project: string;
       name: string;
+      repository?: string;
     };
     ProjectMoveResult: {
       project: {
