@@ -192,10 +192,13 @@ export async function discoverPlugins({
         continue;
       }
       const sourceUrl = `https://github.com/${repo}/tree/${commit}${directory ? `/${directory.split('/').map(encodeURIComponent).join('/')}` : ''}`;
+      // The folder matches exactly: one that differs only in case is another plugin's.
+      const prefix = directory ? `${directory}/` : '';
       const readme = tree.tree.find(
         entry =>
           entry.type === 'blob' &&
-          entry.path.toLowerCase() === `${directory ? `${directory}/` : ''}README.md`.toLowerCase()
+          entry.path.startsWith(prefix) &&
+          entry.path.slice(prefix.length).toLowerCase() === 'readme.md'
       );
       plugins.push({
         id,

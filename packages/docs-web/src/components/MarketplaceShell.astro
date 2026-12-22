@@ -54,11 +54,13 @@ const REPO = 'https://github.com/coleam00/Archon';
 <script>
   // Copy an install command. The button says so for a moment; nothing else changes.
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
+    const label = button.textContent;
+    let restore: ReturnType<typeof setTimeout> | undefined;
     button.addEventListener('click', async () => {
       await navigator.clipboard.writeText(button.dataset.copy ?? '');
-      const label = button.textContent;
       button.textContent = 'Copied';
-      setTimeout(() => (button.textContent = label), 1500);
+      clearTimeout(restore);
+      restore = setTimeout(() => (button.textContent = label), 1500);
     });
   }
 </script>

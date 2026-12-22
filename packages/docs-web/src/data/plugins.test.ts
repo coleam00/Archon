@@ -287,6 +287,23 @@ test('official plugins are marked, and listed from a repository without the topi
   );
 });
 
+test('a README is the one in the plugin folder, not in a folder that differs by case', async () => {
+  const { options } = fixture();
+  const file = (path: string) => ({ path, type: 'blob', mode: '100644', sha: 'root' });
+  const plugins = await discoverPlugins({
+    ...options,
+    fetch: async (url, init) =>
+      url.includes('/git/trees/')
+        ? Response.json({
+            truncated: false,
+            tree: [file('Tool/README.md'), file('tool/archon-plugin.json'), file('tool/readme.md')],
+          })
+        : options.fetch(url, init),
+  });
+  expect(plugins.length).toBeGreaterThan(0);
+  for (const plugin of plugins) expect(plugin.readmeUrl).toEndWith('/tool/readme.md');
+});
+
 test('an official id matches its folder by exact case', async () => {
   const { options } = fixture();
   const plugins = await discoverPlugins({
