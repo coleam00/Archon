@@ -1467,7 +1467,8 @@ variable also carries the value while it fits: Linux refuses to start a process 
 environment string (`KEY=value`) over 128 KiB (131,072 bytes, counting its terminating NUL), so
 a value over that size is left out of the environment and its key is set empty. The limit
 applies on every platform, so a workflow behaves on a developer's Mac as it does on a Linux
-server or in a container. Project env is not measured. A literal environment read of an oversized value in the node's own body
+server or in a container. Project env is not measured. A literal environment read of an
+oversized value in the node's own body
 (`$INPUTS_PLAN`, `${#INPUTS_PLAN}`, `os.environ['INPUTS_PLAN']`, `process.env.INPUTS_PLAN`)
 fails the node before it starts, with an error naming the value, its size and the limit, and
 giving the file read above. A read the engine cannot see (a computed name, a helper module)
