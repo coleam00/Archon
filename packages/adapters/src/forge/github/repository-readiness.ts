@@ -1,12 +1,11 @@
-import { readdir, rm } from 'fs/promises';
 import { resolve } from 'path';
-import type { IGitHubAppAuthProvider } from '@archon/core';
-import { repositoryCredentials, setupAppRepository } from '@archon/core/handlers/clone';
+import type { Codebase, IGitHubAppAuthProvider } from '@archon/core';
+import * as codebaseDb from '@archon/core/db/codebases';
+import { setupAppRepository } from '@archon/core/handlers/forge-auth';
+import { cloneMissingCheckout, RepositoryCloneError } from '@archon/core/handlers/managed-checkout';
 import { findGitHubPatKey, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
-import { ensureProjectStorage, type ProjectStorageIdentity } from '@archon/paths';
 import {
   addSafeDirectory,
-  cloneRepository,
   syncRepository,
   toBranchName,
   toRepoPath,
@@ -35,7 +34,7 @@ export function ensureRepoReady(
   owner: string,
   repo: string,
   defaultBranch: string,
-  codebase: ProjectStorageIdentity,
+  codebase: Codebase,
   shouldSync: boolean
 ): Promise<void> {
   const key = resolve(codebase.default_cwd);
@@ -55,7 +54,7 @@ async function prepareRepository(
   owner: string,
   repo: string,
   defaultBranch: string,
-  project: ProjectStorageIdentity,
+  project: Codebase,
   shouldSync: boolean
 ): Promise<void> {
   const repoPath = project.default_cwd;
@@ -66,7 +65,6 @@ async function prepareRepository(
     return;
   }
   await cloneIntoProject(webUrl, auth, owner, repo, project);
-  await ensureRepositorySetup(auth, repoPath);
 }
 
 async function syncCheckout(repoPath: string, defaultBranch: string): Promise<void> {
@@ -93,42 +91,23 @@ async function cloneIntoProject(
   auth: ReadinessAuth,
   owner: string,
   repo: string,
-  project: ProjectStorageIdentity
+  project: Codebase
 ): Promise<void> {
   const repoPath = project.default_cwd;
   getLog().info({ owner, repo, repoPath }, 'github.repo_cloning');
 
-  // Create project structure (source/, worktrees/, artifacts/, logs/) before
-  // cloning so worktree paths resolve correctly on first webhook clone.
-  await ensureProjectStorage(project);
-
-  // `/clone` decides credentials through the same function, from the URL being cloned.
-  const repoUrl = `${webUrl}/${owner}/${repo}.git`;
-  const credentials = await repositoryCredentials(
-    repoUrl,
-    auth.kind === 'app' ? { githubAppAuth: auth.provider } : {}
-  );
-
-  // Readiness is serialized through cleanup, so an empty target cannot be
-  // populated by a sibling webhook while this attempt owns it.
-  let cloneOwnsTarget = true;
   try {
-    cloneOwnsTarget = (await readdir(repoPath)).length === 0;
+    await cloneMissingCheckout(
+      codebaseDb,
+      project,
+      `${webUrl}/${owner}/${repo}.git`,
+      auth.kind === 'app' ? { githubAppAuth: auth.provider } : {}
+    );
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if (!(error instanceof RepositoryCloneError)) throw error;
+    getLog().error({ error: error.gitError, owner, repo, repoPath }, 'github.repo_clone_failed');
+    throw cloneFailure(auth, owner, repo, error.gitError);
   }
-
-  await addSafeDirectory(toRepoPath(repoPath));
-  const cloneResult = await cloneRepository(
-    repoUrl,
-    toRepoPath(repoPath),
-    credentials ? { credentials } : undefined
-  );
-  if (cloneResult.ok) return;
-
-  getLog().error({ error: cloneResult.error, owner, repo, repoPath }, 'github.repo_clone_failed');
-  if (cloneOwnsTarget) await rm(repoPath, { recursive: true, force: true });
-  throw cloneFailure(auth, owner, repo, cloneResult.error);
 }
 
 function cloneFailure(auth: ReadinessAuth, owner: string, repo: string, error: GitError): Error {

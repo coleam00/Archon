@@ -11,6 +11,7 @@ import {
   removeSafeDirectory,
   toRepoPath,
   type CloneCredentials,
+  type GitError,
 } from '@archon/git';
 import {
   createLogger,
@@ -26,6 +27,13 @@ import {
 } from '../services/registration-remote';
 import type { Codebase } from '../schemas/codebase';
 import type { IWorkflowHostStore } from '../workflows/host-store';
+import { missingCheckoutMessage } from '../utils/codebase-path';
+import {
+  type AppCloneAuth,
+  appRepository,
+  repositoryCredentials,
+  setupAppRepository,
+} from './forge-auth';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -41,6 +49,16 @@ export function refuseOccupiedSource(error: unknown): never {
       'Preserve the workspace state, artifacts and logs.',
     { cause: error }
   );
+}
+
+/** Git refused or failed the clone; `gitError` is its typed reason. */
+export class RepositoryCloneError extends ProjectRegistrationError {
+  constructor(
+    detail: string,
+    readonly gitError: GitError
+  ) {
+    super(`Failed to clone repository: ${detail}`);
+  }
 }
 
 async function cloneCheckout(
@@ -72,7 +90,7 @@ async function cloneCheckout(
         detail = 'Git clone failed.';
         break;
     }
-    throw new ProjectRegistrationError(`Failed to clone repository: ${detail}`);
+    throw new RepositoryCloneError(detail, cloneResult.error);
   }
 }
 
@@ -146,11 +164,35 @@ export function managedCheckoutPath(project: Codebase): string | null {
 }
 
 /**
+ * Clone `url` into the missing managed checkout of a registered project and return its current
+ * row. A missing checkout Archon does not manage is refused: it may be on an unmounted volume.
+ */
+export async function cloneMissingCheckout(
+  codebases: IWorkflowHostStore['codebases'],
+  project: Codebase,
+  url: string,
+  options: AppCloneAuth
+): Promise<Codebase> {
+  const managedPath = managedCheckoutPath(project);
+  if (!managedPath)
+    throw new ProjectRegistrationError(missingCheckoutMessage(project.name, project.default_cwd));
+  await assertSavedCheckoutRemote(managedPath, project.repository_url ?? url, managedPath);
+  const appSource = appRepository(url, options);
+  return restoreManagedCheckout(codebases, project, managedPath, {
+    url,
+    credentials: await repositoryCredentials(url, options),
+    prepare: async path => {
+      if (appSource) await setupAppRepository(path);
+    },
+  });
+}
+
+/**
  * Clone a registered project again into its missing or empty managed checkout at `targetPath`,
  * and return its current row once a complete checkout is there: this caller's, or the one
  * another caller placed first.
  */
-export async function restoreManagedCheckout(
+async function restoreManagedCheckout(
   codebases: IWorkflowHostStore['codebases'],
   existing: Codebase,
   targetPath: string,

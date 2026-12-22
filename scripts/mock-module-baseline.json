@@ -21,10 +21,6 @@
       "@archon/core/db/codebases",
       "@archon/paths"
     ],
-    "packages/adapters/src/forge/github/repository-readiness.test.ts": [
-      "@archon/git",
-      "@archon/paths"
-    ],
     "packages/chat-slack/src/test/preload.ts": ["@slack/bolt"],
     "packages/cli/src/adapters/cli-adapter.test.ts": ["@archon/paths"],
     "packages/cli/src/commands/ai.test.ts": [
@@ -1239,7 +1235,6 @@
       "classifyWorkflowForTelemetry",
       "createLogger",
       "createProjectSourceSymlink",
-      "storageKeyToRecord",
       "ensureArchonWorkspacesPath",
       "ensureFolderProjectStructure",
       "ensureProjectStorage",
@@ -1315,6 +1310,7 @@
       "setLogSink",
       "shutdownTelemetry",
       "slugifyFolderName",
+      "storageKeyToRecord",
       "takeCachedUpdateNotice",
       "toSafeNameSegment",
       "validateAppDefaultsPaths"
