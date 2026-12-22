@@ -1,5 +1,6 @@
 import { mock } from 'bun:test';
 import { join } from 'node:path';
+import { reenterCliThrough } from '../../test-support/reenter-cli';
 
 // The Claude provider process runs a stand-in for Claude Code whose agent shell
 // commits state, or the stand-in ARCHON_TEST_AGENT_SHELL names among the provider's
@@ -18,14 +19,6 @@ mock.module('@archon/paths', () => ({
     id === 'claude' ? agentShell : getSourceProviderEntry(id),
 }));
 
-const cliCommand = await import('@archon/paths/cli-command');
-mock.module('@archon/paths/cli-command', () => ({
-  ...cliCommand,
-  archonCliInvocation: (): [string, ...string[]] => [
-    process.execPath,
-    '--no-env-file',
-    import.meta.path,
-  ],
-}));
+await reenterCliThrough(import.meta.path);
 
 await import('../../cli');
