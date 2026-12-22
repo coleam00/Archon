@@ -41,6 +41,7 @@ import {
   type WebhookSourceRequest,
 } from '@archon/workflows/webhook-source-plugin';
 import { declaredWakes, freshOverdue, isTemporaryForgeFailure, nextBackoff } from './observe-read';
+import { checkoutHasRemote } from '../services/registration-remote';
 import {
   ObservationMetNoWaitError,
   sourceObservationSchema,
@@ -416,6 +417,9 @@ function causeChain(error: unknown): string {
   return messages.join(': ');
 }
 
+/** The project checkout of each open wait's run, by run id; absent when it has no project. */
+type Checkouts = ReadonlyMap<string, string>;
+
 /** The store reads an observation pass makes. */
 export type ItemWaitObserverStore = Pick<
   IWorkflowStore,
@@ -522,24 +526,34 @@ export function createItemWaitObserver(input: {
   ): Promise<{
     active: ObservedItemWait[];
     overdue: Array<{ wait: ObservedItemWait; deadlineAt: string }>;
+    checkouts: Checkouts;
   }> => {
-    const remotes = new Map<string, Promise<string | null>>();
-    const remoteOf = async (runId: string): Promise<string | null> => {
+    const codebases = new Map<string, Promise<{ remote: string | null; cwd: string } | null>>();
+    const codebaseOf = async (
+      runId: string
+    ): Promise<{ remote: string | null; cwd: string } | null> => {
       const run = await store.getWorkflowRun(runId);
       if (run?.codebase_id == null) return null;
       const { codebase_id: codebaseId } = run;
-      const remote =
-        remotes.get(codebaseId) ??
-        store.getCodebase(codebaseId).then(codebase => codebase?.repository_url ?? null);
-      remotes.set(codebaseId, remote);
-      return remote;
+      const codebase =
+        codebases.get(codebaseId) ??
+        store
+          .getCodebase(codebaseId)
+          .then(found =>
+            found === null ? null : { remote: found.repository_url ?? null, cwd: found.default_cwd }
+          );
+      codebases.set(codebaseId, codebase);
+      return codebase;
     };
     const active = new Map<string, ObservedItemWait>();
     const overdue: Array<{ wait: ObservedItemWait; deadlineAt: string }> = [];
+    const checkouts = new Map<string, string>();
     const nowTime = now.getTime();
     for (const wait of await store.listOpenItemWaits()) {
       const item = await store.getItem(wait.itemId);
       if (item === null) continue;
+      const codebase = await codebaseOf(wait.runId);
+      if (codebase !== null) checkouts.set(wait.runId, codebase.cwd);
       const observed = {
         workflowName: wait.workflowName,
         event: wait.event,
@@ -547,7 +561,7 @@ export function createItemWaitObserver(input: {
         subject: wait.subject,
         itemKey: item.key,
         runId: wait.runId,
-        remote: await remoteOf(wait.runId),
+        remote: codebase?.remote ?? null,
       };
       // Partition by deadline: deadlineAt <= now means overdue
       const deadlineTime = new Date(wait.deadlineAt).getTime();
@@ -557,7 +571,7 @@ export function createItemWaitObserver(input: {
         active.set(JSON.stringify(observed), observed);
       }
     }
-    return { active: [...active.values()], overdue };
+    return { active: [...active.values()], overdue, checkouts };
   };
 
   const warnUnserved = (sourceInstanceId: string, bindings: readonly UnservedBinding[]): void => {
@@ -571,28 +585,59 @@ export function createItemWaitObserver(input: {
 
   const observeSource = async (
     source: ObservingSource,
-    waits: readonly ObservedItemWait[]
+    waits: readonly ObservedItemWait[],
+    checkouts: Checkouts
   ): Promise<{ report: ObservedSourceReport; temporary: boolean }> => {
     // The forge is asked only about what an open wait names: the item's invariant, held
     // here at the boundary rather than trusted to each plugin. A pull request is named when a
-    // wait in that repository names it as its subject, or, for a wait that names none, when
-    // its number ends the key of the wait's item. How the number is read from the key is the
-    // binding's own mapping, which only the plugin knows; any prefix-and-number mapping
-    // leaves the number at the end, so this holds for each. A commit is named by a wait about
-    // that value, and a branch's head only by a wait about that branch.
-    const abouts = new Set(
-      waits.map(wait => JSON.stringify([wait.remote, waitAboutColumns(wait.about)]))
-    );
-    const namesAbout = (remote: string, about: ItemWaitAbout): boolean =>
-      abouts.has(JSON.stringify([remote, waitAboutColumns(about)]));
-    const namesPullRequest = (remote: string, number: number): boolean =>
-      waits.some(
-        wait =>
-          wait.remote === remote &&
-          (wait.subject === null
-            ? wait.itemKey.endsWith(String(number))
-            : wait.subject.kind === 'pr' && wait.subject.number === number)
-      );
+    // wait names it as its subject, or, for a wait that names none, when its number ends the
+    // key of the wait's item. How the number is read from the key is the binding's own
+    // mapping, which only the plugin knows; any prefix-and-number mapping leaves the number at
+    // the end, so this holds for each. A commit is named by a wait about that value, and a
+    // branch's head only by a wait about that branch. The wait names it in the repository the
+    // read asks: the wait's registered remote, or one its project checkout has a remote at
+    // (`checkoutHasRemote`, the rule start admission's `foreignRepo` holds), so a fork clone
+    // whose bindings pin its upstream is read there.
+    const owns = new Map<string, Promise<boolean>>();
+    const checkoutOwns = (cwd: string, remote: string): Promise<boolean> => {
+      const key = JSON.stringify([cwd, remote]);
+      const known = owns.get(key) ?? checkoutHasRemote(cwd, remote);
+      owns.set(key, known);
+      return known;
+    };
+    const requireNamed = async (
+      remote: string,
+      names: (wait: ObservedItemWait) => boolean,
+      subject: string
+    ): Promise<void> => {
+      const naming = waits.filter(names);
+      // The registered remote needs no Git: a plain clone reads only there.
+      if (naming.some(wait => wait.remote === remote)) return;
+      const unreadable: string[] = [];
+      const cwds = new Set(naming.map(wait => checkouts.get(wait.runId)));
+      for (const cwd of cwds) {
+        if (cwd === undefined) continue;
+        try {
+          if (await checkoutOwns(cwd, remote)) return;
+        } catch (error) {
+          unreadable.push(`the remotes of '${cwd}' cannot be read: ${(error as Error).message}`);
+        }
+      }
+      // A checkout that cannot be read is not a silent "no": say why it was not asked.
+      if (unreadable.length > 0)
+        throw new Error(`${unnamed(subject, remote).message}; ${unreadable.join('; ')}`);
+      throw unnamed(subject, remote);
+    };
+    const aboutIs =
+      (about: ItemWaitAbout) =>
+      (wait: ObservedItemWait): boolean =>
+        JSON.stringify(waitAboutColumns(wait.about)) === JSON.stringify(waitAboutColumns(about));
+    const onPullRequest =
+      (number: number) =>
+      (wait: ObservedItemWait): boolean =>
+        wait.subject === null
+          ? wait.itemKey.endsWith(String(number))
+          : wait.subject.kind === 'pr' && wait.subject.number === number;
     // A label list must be one a declared read names, and a label-added read must be of an
     // issue or pull request such a list returned in this pass, as the kind it was listed as.
     const labelReads = new Set(
@@ -625,29 +670,37 @@ export function createItemWaitObserver(input: {
     const guarded: SourceForgeReader = {
       commitChecks: async request => {
         const key = JSON.stringify(['commit', request.remote, request.revision]);
-        if (!namesAbout(request.remote, request.revision))
-          throw unnamed(`names commit '${request.revision}'`, request.remote);
+        await requireNamed(
+          request.remote,
+          aboutIs(request.revision),
+          `names commit '${request.revision}'`
+        );
         return call(key, () => forge.commitChecks(request));
       },
       branchChecks: async request => {
-        if (!namesAbout(request.remote, { branch: request.branch }))
-          throw unnamed(`is about branch '${request.branch}'`, request.remote);
+        await requireNamed(
+          request.remote,
+          aboutIs({ branch: request.branch }),
+          `is about branch '${request.branch}'`
+        );
         return call(JSON.stringify(['branch', request.remote, request.branch]), () =>
           forge.branchChecks(request)
         );
       },
       prReviews: async request => {
         const key = JSON.stringify(['pr', request.remote, String(request.number)]);
-        if (!namesPullRequest(request.remote, request.number))
-          throw unnamed(`is on pull request ${String(request.number)}`, request.remote);
+        await requireNamed(
+          request.remote,
+          onPullRequest(request.number),
+          `is on pull request ${String(request.number)}`
+        );
         return call(key, () => forge.prReviews(request));
       },
       prChecks: async request => {
         const { remote, number, revision } = request;
         const key = JSON.stringify(['pr-checks', remote, String(number), revision]);
-        if (!namesPullRequest(remote, number))
-          throw unnamed(`is on pull request ${String(number)}`, remote);
-        if (!namesAbout(remote, revision)) throw unnamed(`names commit '${revision}'`, remote);
+        await requireNamed(remote, onPullRequest(number), `is on pull request ${String(number)}`);
+        await requireNamed(remote, aboutIs(revision), `names commit '${revision}'`);
         return call(key, () => forge.prChecks(request));
       },
       issuesWithLabel: async request => {
@@ -771,6 +824,7 @@ export function createItemWaitObserver(input: {
     source: ObservingSource,
     waits: readonly ObservedItemWait[],
     overdue: readonly { wait: ObservedItemWait; deadlineAt: string }[],
+    checkouts: Checkouts,
     now: Date
   ): Promise<ObservedSourceReport | undefined> => {
     // A wait of a wake the source declares in `pastDeadlineWakes` is still read after its
@@ -809,7 +863,7 @@ export function createItemWaitObserver(input: {
       if (fresh.length > 0) report.unserved = fresh;
       return report;
     }
-    const observed = await observeSource(source, read);
+    const observed = await observeSource(source, read, checkouts);
     settleBackoff(source, now, observed.temporary);
     const report = observed.report;
     if (fresh.length > 0) report.unserved = [...report.unserved, ...fresh];
@@ -824,10 +878,10 @@ export function createItemWaitObserver(input: {
       if (due.length === 0) return [];
       running = true;
       try {
-        const { active: waits, overdue } = await openWaits(now);
+        const { active: waits, overdue, checkouts } = await openWaits(now);
         const reports: ObservedSourceReport[] = [];
         for (const source of due) {
-          const report = await readSource(source, waits, overdue, now);
+          const report = await readSource(source, waits, overdue, checkouts, now);
           if (report !== undefined) reports.push(report);
         }
         return reports;

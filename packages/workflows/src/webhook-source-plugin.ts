@@ -54,7 +54,11 @@ export interface ObservedItemWait {
   itemKey: string;
   /** The run that left the wait. */
   runId: string;
-  /** The repository URL of the project of the run that left the wait, when it has one. */
+  /**
+   * The repository URL of the project of the run that left the wait, when it has one. A
+   * plugin may instead read a repository its binding pins; the engine admits that read when
+   * the project's checkout has a remote there, as a fork clone has at its upstream.
+   */
   remote: string | null;
   /**
    * The wait's deadline has passed; it is still read because its wake is in the source's
@@ -141,7 +145,8 @@ export const unservedBindingsSchema = z.array(unservedBindingSchema);
  * with the checks its base requires) a wait names as its subject, or whose number ends the
  * key of an item a wait is on; the open items of a repository with a label a declared read
  * names; and when a label was added to an issue or pull request that list returned in the
- * same call, as the kind it was listed as.
+ * same call, as the kind it was listed as. A wait names a commit, branch or pull request in
+ * its `remote`, and in each repository its project's checkout has a remote at.
  */
 export interface SourceForgeReader {
   commitChecks(input: { remote: string; revision: string }): Promise<CommitChecksObservation>;

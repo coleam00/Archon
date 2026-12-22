@@ -1048,6 +1048,45 @@ describe('GitHub source plugin observing open waits', () => {
     );
   });
 
+  test('a binding whose selector pins a repository reads there, not at the wait’s registered remote', async () => {
+    // A fork clone: the project is registered from the fork, its bindings pin upstream.
+    const forkWait = { ...wait, remote: 'https://github.com/fork/repo' };
+    const upstream = { host: 'github.com', path: 'owner/repo' };
+    const pinned = (wake: ReturnType<typeof binding>) =>
+      binding({
+        ...wake,
+        selector: { ...(wake.selector as Record<string, unknown>), repository: upstream },
+      });
+    const { observe } = await observer([pinned(settledWake), pinned(reviewWake)]);
+    const { forge, reads } = reader(
+      [unit('77', 'completed')],
+      [review('300', 'APPROVED', revision)]
+    );
+    const observed = await observe({
+      labels: [],
+      waits: [forkWait, { ...forkWait, event: 'review' }],
+      forge,
+    });
+    const read = 'https://github.com/owner/repo';
+    expect(reads).toEqual([
+      { remote: read, number: 7, revision, checks: true },
+      { remote: read, number: 7 },
+    ]);
+    expect(observed.unserved).toEqual([]);
+    expect(observed.acceptances.map(a => a.bindings[0]?.bindingId)).toEqual([
+      'checks-settled',
+      'reviewed',
+    ]);
+
+    // Without a pinned repository the wait's registered remote is read, as before.
+    const plain = await observer([settledWake]);
+    const unpinned = reader([unit('77', 'completed')]);
+    await plain.observe({ labels: [], waits: [forkWait], forge: unpinned.forge });
+    expect(unpinned.reads).toEqual([
+      { remote: forkWait.remote, number: 7, revision, checks: true },
+    ]);
+  });
+
   test('a required check of the base that has not reported keeps the checks unsettled', async () => {
     const { observe } = await observer([settledWake]);
     const expected = {

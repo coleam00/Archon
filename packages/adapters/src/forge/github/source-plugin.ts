@@ -391,7 +391,12 @@ function planTargets(
       continue;
     }
     for (const binding of bindings) {
-      const target = targetOf(binding, { ...wait, remote });
+      // A binding whose selector pins a repository reads there, where its events come from (a
+      // fork clone's bindings pin the upstream). The URL is spelled as admission's `foreignRepo`
+      // spells it, so the engine's guard admits it by the same `checkoutHasRemote` rule.
+      const pinned = binding.selector.repository;
+      const read = pinned === undefined ? remote : `https://${pinned.host}/${pinned.path}`;
+      const target = targetOf(binding, { ...wait, remote: read });
       if ('reason' in target) {
         unserved.push({ wait: ref, reason: target.reason });
         continue;

@@ -469,6 +469,102 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
     }
   });
 
+  test("a fork clone's wait is observed at the upstream its bindings pin, and woken from there", async () => {
+    const harness = await makeHarness();
+    const root = await mkdtemp(join(tmpdir(), 'archon-observed-fork-'));
+    try {
+      // The project is registered from the fork; its checkout also has the upstream remote.
+      const checkout = join(root, 'checkout');
+      const fork = 'https://github.com/fork/widgets';
+      const upstream = 'https://github.com/acme/widgets';
+      execFileSync('git', ['init', '-q', checkout]);
+      execFileSync('git', ['-C', checkout, 'remote', 'add', 'origin', fork]);
+      execFileSync('git', ['-C', checkout, 'remote', 'add', 'upstream', upstream]);
+      await harness.db.query(
+        'UPDATE remote_agent_codebases SET repository_url = $1, default_cwd = $2 WHERE id = $3',
+        [fork, checkout, CONFORMANCE_CODEBASE_ID]
+      );
+      const waiting = await completeWithWaits(harness, [checks(HEAD)]);
+      const project = await projectKey(harness);
+      // A source that, like the GitHub plugin with a selector pinning upstream, reads the
+      // pull request's checks there and wakes the wait with an event of upstream.
+      const modulePath = join(root, 'source.ts');
+      const configPath = join(root, 'sources.json');
+      await writeFile(
+        modulePath,
+        `export default ({ config }) => ({
+  receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
+  observe: async ({ waits, forge }) => {
+    for (const wait of waits) await forge.prChecks({ remote: config.read, number: 7, revision: wait.about });
+    const { acceptance } = config;
+    return { acceptances: [{ ...acceptance, receipt: { ...acceptance.receipt, id: crypto.randomUUID() } }], unserved: [], failed: [] };
+  },
+});\n`
+      );
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          version: 1,
+          sources: [
+            {
+              sourceInstanceId: 'github',
+              module: modulePath,
+              config: {
+                read: upstream,
+                acceptance: wakeReceipt(HEAD, {
+                  deliveryId: 'observe:checks-settled:acme/widgets:7:next-stage:pr-7',
+                  observedItem: 'pr-7',
+                  repo: { host: 'github.com', path: 'acme/widgets' },
+                  cwd: checkout,
+                }),
+              },
+              observe: { everySeconds: 15 },
+            },
+          ],
+        })
+      );
+      const sources = await loadWebhookSourcePlugins(configPath, {
+        acceptReceipt: input => acceptStartReceiptFor(input, project),
+        isKnownUser: async () => true,
+        hasDeliveryReceipt: (source, delivery) =>
+          harness.store.hasStartReceiptForDelivery(source, delivery),
+        getReceipt: id => harness.store.getStartReceipt(id),
+      });
+      const reads: string[] = [];
+      const unread = async (): Promise<never> => {
+        throw new Error("Only the pull request's checks are read");
+      };
+      const observer = createItemWaitObserver({
+        sources,
+        store: harness.store,
+        forge: {
+          commitChecks: unread,
+          branchChecks: unread,
+          prReviews: unread,
+          prChecks: async request => {
+            reads.push(`${request.remote}#${String(request.number)}@${request.revision}`);
+            return {} as never;
+          },
+          issuesWithLabel: unread,
+          labelAdded: unread,
+          issuesOpened: unread,
+        },
+      });
+
+      const [report] = (await observer?.pass(new Date())) ?? [];
+      expect(report?.error).toBeUndefined();
+      expect(reads).toEqual([`${upstream}#7@${HEAD}`]);
+      expect(await readReceipt(harness, report?.receipts[0] ?? '')).toMatchObject({
+        outcome: 'matched',
+        bindings: [{ status: 'pending', itemKey: 'pr-7', waited: { runId: waiting } }],
+      });
+      expect(await harness.store.listOpenItemWaits()).toEqual([]);
+    } finally {
+      await removeTempTree(root);
+      await harness.close();
+    }
+  });
+
   test("a wake starts the waiting run's stage again with its inputs, the item's answers and its checkout", async () => {
     const harness = await makeHarness();
     const worktree = await mkdtemp(join(tmpdir(), 'archon-waiting-worktree-'));
