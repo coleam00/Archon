@@ -6,7 +6,7 @@ import type { OperationText } from './operator-operations';
 
 /** How a binding's events arrive, in words. */
 function servedText({ described, observed, everySeconds, delivered, reason }: ListedEventBinding) {
-  if (!described) return 'not described';
+  if (!described) return reason ?? 'not described';
   const ways = [
     ...(observed ? [`observed every ${String(everySeconds)}s`] : []),
     ...(delivered ? ['delivered'] : []),
@@ -14,8 +14,15 @@ function servedText({ described, observed, everySeconds, delivered, reason }: Li
   return `${ways.join(' and ') || 'nothing starts it'}${reason === null ? '' : ` (${reason})`}`;
 }
 
+/** Who may start a binding by adding its label. */
+const labellersText = (labellers: string[] | null): string =>
+  labellers === null
+    ? 'anyone'
+    : labellers.join(', ') || 'nobody: its limits have no login in common';
+
 function bindingLines(binding: ListedEventBinding): string[] {
-  const { bindingId, workflow, event, repo, settings, lastRead, lastFailure, fault } = binding;
+  const { bindingId, workflow, event, repo, labels, settings, lastRead, lastFailure, fault } =
+    binding;
   const chosen = [
     ...(settings.label === undefined ? [] : [`label ${settings.label}`]),
     ...(settings.labellers === undefined ? [] : [`labellers ${settings.labellers.join(', ')}`]),
@@ -23,6 +30,9 @@ function bindingLines(binding: ListedEventBinding): string[] {
   const on = [event, repo && `on ${repo.host}/${repo.path}`].filter(Boolean).join(' ');
   return [
     `  ${bindingId} (${binding.sourceInstanceId})${workflow === null ? '' : ` starts ${workflow}`}${on === '' ? '' : `: ${on}`}`,
+    ...labels.map(
+      ({ label, labellers }) => `    label ${label}, added by ${labellersText(labellers)}`
+    ),
     `    ${servedText(binding)}`,
     ...(binding.described && !binding.observed
       ? []
@@ -34,10 +44,15 @@ function bindingLines(binding: ListedEventBinding): string[] {
   ];
 }
 
+/** Lines under their heading, or nothing. */
+const headed = (heading: string, lines: readonly string[]): string[] =>
+  lines.length === 0 ? [] : [heading, ...lines];
+
 const reportLines = (heading: string, reports: readonly TriggerFileReport[]): string[] =>
-  reports.length === 0
-    ? []
-    : [heading, ...reports.flatMap(({ reason, fix }) => [`  ${reason}`, `    fix: ${fix}`])];
+  headed(
+    heading,
+    reports.flatMap(({ reason, fix }) => [`  ${reason}`, `    fix: ${fix}`])
+  );
 
 export function eventsText(read: EventsRead): string {
   const { sources, projects, watchers, faults, oldSources, olderWakers } = read;
@@ -54,12 +69,17 @@ export function eventsText(read: EventsRead): string {
           ),
         ]),
     ...projects.flatMap(({ project, events, fires }) => [
-      `${project === null ? 'No registered project' : project.name}:`,
-      ...events.flatMap(bindingLines),
-      ...fires.flatMap(({ bindingId, workflow, command }) => [
-        `  ${bindingId} starts ${workflow} when fired:`,
-        `    ${command}`,
+      ...headed(`${project?.name ?? 'No registered project'}:`, [
+        ...events.filter(({ cwd }) => cwd !== null).flatMap(bindingLines),
+        ...fires.flatMap(({ bindingId, workflow, command }) => [
+          `  ${bindingId} starts ${workflow} when fired:`,
+          `    ${command}`,
+        ]),
       ]),
+      ...headed(
+        'Project not known, because these do not load or are not described:',
+        events.filter(({ cwd }) => cwd === null).flatMap(bindingLines)
+      ),
     ]),
     ...(watchers.length === 0
       ? ['No watcher has recorded a pass: archon workflow wake schedule install, or archon serve']

@@ -7,7 +7,12 @@
  * the machine's operator's, by `archon event` or in the file itself.
  */
 import { z } from 'zod';
-import { eventsReadSchema, readEvents, type EventsReadDeps } from '../workflows/events-read';
+import {
+  type EventsRead,
+  eventsReadSchema,
+  readEvents,
+  type EventsReadDeps,
+} from '../workflows/events-read';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import {
@@ -38,7 +43,15 @@ export interface EventDeps {
   runTargets: Pick<RunTargetDeps['runTargets'], 'codebases'>;
 }
 
-/** Anyone may read what the install watches; with `project`, only that project's bindings. */
+/** One project's bindings, and those that may be its: nothing says which project they serve. */
+const ofProject = (projects: EventsRead['projects'], id: string): EventsRead['projects'] =>
+  projects.flatMap(entry => {
+    if (entry.project !== null) return entry.project.id === id ? [entry] : [];
+    const unplaced = entry.events.filter(({ cwd }) => cwd === null);
+    return unplaced.length === 0 ? [] : [{ project: null, events: unplaced, fires: [] }];
+  });
+
+/** Anyone may read what the install watches; with `project`, what is or may be that project's. */
 const eventList = operationOver<EventDeps>()(operatorDeclarations.eventList, {
   input: z.strictObject({ project: z.string().min(1).optional() }),
   result: eventsReadSchema,
@@ -53,12 +66,7 @@ const eventList = operationOver<EventDeps>()(operatorDeclarations.eventList, {
       result:
         resolved === undefined
           ? read
-          : {
-              ...read,
-              projects: read.projects.filter(
-                entry => entry.project?.id === resolved.project.codebaseId
-              ),
-            },
+          : { ...read, projects: ofProject(read.projects, resolved.project.codebaseId) },
     };
   },
 });

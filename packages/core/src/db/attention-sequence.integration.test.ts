@@ -312,6 +312,27 @@ test("a broken event file wakes a blocked feed on the observer's pass, with no w
   });
 });
 
+test('attention names the move command while the environment names the old sources file', async () => {
+  process.env.ARCHON_WEBHOOK_SOURCES = '/srv/old-sources.json';
+  try {
+    const feed = await operatorFeed(createWorkflowStore())({ all: true });
+    const file = { file: '/srv/old-sources.json', fix: 'archon event move' };
+    expect(feed).toMatchObject({
+      ok: true,
+      result: {
+        items: expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'event_sources',
+            files: expect.arrayContaining([expect.objectContaining(file)]),
+          }),
+        ]),
+      },
+    });
+  } finally {
+    process.env.ARCHON_WEBHOOK_SOURCES = '';
+  }
+});
+
 test("an owner gone wakes a blocked feed on the observer's pass, with no write", async () => {
   const store = createWorkflowStore();
   const run = await seedRun(store, 'issue-5');

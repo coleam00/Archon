@@ -28,7 +28,12 @@ import {
   type EventFiles,
   readEventFiles,
 } from './event-files';
-import { createEventSet, type EventSetSnapshot, type LoadedSource } from './event-set';
+import {
+  createEventSet,
+  type EventFileState,
+  type EventSetSnapshot,
+  type LoadedSource,
+} from './event-set';
 import {
   eventFileDifferences,
   eventWatcherName,
@@ -48,21 +53,29 @@ export const listedEventBindingSchema = z.object({
   sourceInstanceId: z.string(),
   bindingId: z.string(),
   file: z.string(),
-  /** What its plugin says it starts; all null for a binding the plugin does not describe. */
+  /** What its plugin says it is; all null when its files do not load or it is not described. */
   described: z.boolean(),
   event: z.string().nullable(),
   repo: repoSchema.nullable(),
   workflow: z.string().nullable(),
   cwd: z.string().nullable(),
+  /**
+   * The labels a read starts it on, each with the logins that alone may add it: null for
+   * anyone, empty when its limits admit nobody. As the plugin applies the pack's part and the
+   * user's choice together. Empty for a binding no label read serves.
+   */
+  labels: z.array(z.object({ label: z.string(), labellers: z.array(z.string()).nullable() })),
   /** The user's own choices, kept apart from the part a pack generates. */
   settings: eventBindingSettingsSchema,
   pack: triggerProvenanceSchema.nullable(),
   /** Whether a watcher's reads start it, and how often its source is polled. */
-  observed: z.boolean(),
+  observed: z.boolean().nullable(),
   everySeconds: z.number().nullable(),
   /** Whether a signed delivery to a server starts it by itself. */
-  delivered: z.boolean(),
-  /** Why no read serves it, or why nothing starts it. */
+  delivered: z.boolean().nullable(),
+  /** The running watchers that still run the version they loaded, when its files do not load. */
+  keptBy: z.array(z.string()),
+  /** Why no read serves it, why nothing starts it, or that an earlier version still runs. */
   reason: z.string().nullable(),
   lastRead: z.string().nullable(),
   lastFailure: z.object({ at: z.string(), error: z.string() }).nullable(),
@@ -93,7 +106,8 @@ export const eventsReadSchema = z.object({
   ),
   /**
    * The bindings by the project their runs launch in. `project` is null for those whose
-   * checkout is not registered, or whose plugin does not say what they start.
+   * checkout is not registered, and for those whose `cwd` is null: nothing says which project
+   * they serve, because they do not load or are not described.
    */
   projects: z.array(
     z.object({
@@ -204,17 +218,32 @@ async function olderWakers(
   );
 }
 
+/** The running watchers that run a version of the binding file: as they read it, or an earlier one. */
+function watchersRunning(file: string, watchers: readonly RecordedEventWatcher[]): string[] {
+  const runs: readonly string[] = ['loaded', 'last_good'] satisfies EventFileState[];
+  return watchers.flatMap(({ watcher }) =>
+    eventWatcherStanding(watcher) === 'running' &&
+    watcher.files.some(seen => seen.file === file && runs.includes(seen.state))
+      ? [eventWatcherName(watcher)]
+      : []
+  );
+}
+
 /** Why nothing, or no read, starts a binding; null when a read serves it. */
 function reasonOf(
   fault: TriggerFileReport | undefined,
+  keptBy: readonly string[],
   source: LoadedSource | undefined,
   description: DescribedBinding | undefined
 ): string | null {
-  if (source === undefined)
-    return fault === undefined
-      ? 'its source did not load, so nothing starts it'
-      : 'it does not load, so nothing starts it';
-  if (description === undefined) return 'its plugin does not say what it is or how it is served';
+  if (source === undefined) {
+    const broken = fault === undefined ? 'its source does not load' : 'it does not load';
+    return keptBy.length === 0
+      ? `${broken}, so nothing starts it`
+      : `${broken}, but the version loaded before still runs in ${keptBy.join(' and ')}`;
+  }
+  if (description === undefined)
+    return 'not described: its plugin does not say what it is or how it is served';
   if (description.reads.length === 0) return description.unserved ?? null;
   return source.everySeconds === undefined && !description.delivered
     ? `its source does not observe, so nothing starts it: archon event source set ${source.sourceInstanceId} --every 180`
@@ -224,7 +253,8 @@ function reasonOf(
 function listedBinding(
   file: EventBindingFile,
   set: EventSetSnapshot,
-  reads: ReturnType<typeof latestBindingReads>
+  reads: ReturnType<typeof latestBindingReads>,
+  watchers: readonly RecordedEventWatcher[]
 ): ListedEventBinding {
   const source = set.sources.find(entry => entry.bindings.some(held => held.file === file.file));
   const description = source?.bindings.find(held => held.file === file.file)?.description;
@@ -233,7 +263,11 @@ function listedBinding(
   const ids = eventFileIds(file.value);
   const { sourceInstanceId = '(unreadable)', bindingId = '(unreadable)' } = ids;
   const last = reads(sourceInstanceId, bindingId);
-  const observed = source?.everySeconds !== undefined && (description?.reads.length ?? 0) > 0;
+  const keptBy = source === undefined ? watchersRunning(file.file, watchers) : [];
+  const observed =
+    description === undefined
+      ? null
+      : source?.everySeconds !== undefined && description.reads.length > 0;
   return {
     sourceInstanceId,
     bindingId,
@@ -243,12 +277,18 @@ function listedBinding(
     repo: description?.repo ?? null,
     workflow: description?.workflow ?? null,
     cwd: description?.cwd ?? null,
+    labels: (description?.reads ?? []).flatMap(read =>
+      read.kind === 'label'
+        ? [{ label: read.label, labellers: read.labellers ? [...read.labellers] : null }]
+        : []
+    ),
     settings: file.entry?.settings ?? {},
     pack: file.entry?.pack ?? null,
     observed,
     everySeconds: observed ? (source?.everySeconds ?? null) : null,
-    delivered: description?.delivered ?? false,
-    reason: reasonOf(fault, source, description),
+    delivered: description?.delivered ?? null,
+    keptBy,
+    reason: reasonOf(fault, keptBy, source, description),
     lastRead: last?.lastRead ?? null,
     lastFailure: last?.lastFailure ?? null,
     fault: fault ?? null,
@@ -323,7 +363,7 @@ export async function readEvents(
           ]
     ),
     projects: await byProject(
-      files.bindings.map(file => listedBinding(file, set, reads)),
+      files.bindings.map(file => listedBinding(file, set, reads, watchers)),
       fires,
       deps.codebases
     ),

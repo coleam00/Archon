@@ -137,6 +137,15 @@ describe('event move', () => {
     });
   });
 
+  test('carries ids that differ only in case to a file each', async () => {
+    const [intake = {}] = projectBindings('web');
+    const ids = ['web', 'Web', 'WEB'];
+    await writeOldFile([github(ids.map(bindingId => ({ ...intake, bindingId })))]);
+    await moveEventSources({ from: oldFile, dryRun: false });
+    const { bindings } = await readEventFiles();
+    expect(bindings.map(({ entry }) => entry?.binding.bindingId).sort()).toEqual(ids.sort());
+  });
+
   test('a label already seen starts nothing after the move, and one added later starts once', async () => {
     const host = createSqlWorkflowHost();
     const { store } = host.deps;

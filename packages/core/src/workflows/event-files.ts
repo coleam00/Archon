@@ -251,7 +251,10 @@ export function eventFileFaults({ sources, bindings, unlisted }: EventFiles): Tr
   ];
 }
 
-/** Where a new source or binding file goes: named by its id, and its source's when that name is taken. */
+/**
+ * Where a new source or binding file goes: named by its id, with its source's when that name is
+ * taken, then with a number. Names that differ only in case are one file on macOS and Windows.
+ */
 export function newEventFilePath(
   files: EventFiles,
   kind: EventFileKind,
@@ -259,15 +262,14 @@ export function newEventFilePath(
 ): string {
   const { sourceInstanceId, bindingId = sourceInstanceId } = ids;
   const directory = join(files.directory, KINDS[kind].directory);
-  const taken = new Set([...files.sources, ...files.bindings].map(({ file }) => file));
-  const named = [bindingId, `${sourceInstanceId}.${bindingId}`].map(name =>
-    join(directory, `${encodeURIComponent(name)}.json`)
+  const taken = new Set(
+    [...files.sources, ...files.bindings].map(({ file }) => file.toLowerCase())
   );
-  const free = named.find(path => !taken.has(path));
-  if (free === undefined)
-    throw new Error(
-      `${named.join(' and ')} are both taken by files with other ids; rename one of them.`
-    );
+  const path = (name: string): string => join(directory, `${encodeURIComponent(name)}.json`);
+  const withSource = `${sourceInstanceId}.${bindingId}`;
+  let free = path(bindingId);
+  for (let count = 1; taken.has(free.toLowerCase()); count += 1)
+    free = path(count === 1 ? withSource : `${withSource}.${String(count)}`);
   return free;
 }
 

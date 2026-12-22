@@ -3,9 +3,11 @@
  * runs them from `runOperatorConformance` and must return the same list for the same files.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeEventFiles } from '../workflows/event-files.test-fixture';
+import { readEventFiles } from '../workflows/event-files';
+import { eventWatcherRecorder } from '../workflows/event-watchers';
 import type { EventsRead } from '../workflows/events-read';
 import type { ConformanceHost } from './operation.conformance';
 
@@ -18,7 +20,10 @@ const PLUGIN = `export default ({ bindings }) => ({
     : bindingId === 'broken' ? [{ bindingId, refused: [{ path: 'binding.cwd', message: 'is missing' }] }]
     : [{
         bindingId, event: 'parcel', workflow: 'unpack', cwd, delivered: false,
-        repo: { host: 'forge.test', path: 'acme/parcels' }, reads: [{ kind: 'wait' }],
+        repo: { host: 'forge.test', path: 'acme/parcels' }, reads: [
+          { kind: 'label', repo: { host: 'forge.test', path: 'acme/parcels' }, label: 'open' },
+          { kind: 'label', repo: { host: 'forge.test', path: 'acme/parcels' }, label: 'closed', labellers: [] },
+        ],
       }]
   ),
 });\n`;
@@ -91,6 +96,10 @@ export function eventConformance(host: ConformanceHost): void {
           file: files.parcels,
           event: 'parcel',
           workflow: 'unpack',
+          labels: [
+            { label: 'open', labellers: null },
+            { label: 'closed', labellers: [] },
+          ],
           settings: { label: 'urgent' },
           observed: true,
           everySeconds: 60,
@@ -107,21 +116,65 @@ export function eventConformance(host: ConformanceHost): void {
       expect(listed.get('quiet')).toMatchObject({
         described: false,
         workflow: null,
-        reason: 'its plugin does not say what it is or how it is served',
+        reason: 'not described: its plugin does not say what it is or how it is served',
       });
       expect(listed.get('broken')).toMatchObject({
         reason: 'it does not load, so nothing starts it',
+        observed: null,
+        delivered: null,
+        keptBy: [],
         fault: { file: files.broken },
       });
       expect(read.faults.map(({ file }) => file)).toEqual([files.broken ?? '']);
       expect(read.faults[0]?.reason).toContain('binding.cwd: is missing');
     });
 
-    test('lists one project, and refuses a project it does not know', async () => {
+    test('says which running watcher still runs a binding or source that no longer loads', async () => {
+      const listedWhile = async (file: string) => {
+        const owned = await readEventFiles(events());
+        await eventWatcherRecorder('watch', [], join(host.home, 'event-watchers')).pass(
+          {
+            sources: [],
+            faults: [],
+            files: [...owned.sources, ...owned.bindings].map(entry => ({
+              file: entry.file,
+              seen: entry.digest,
+              state: entry.file === file ? 'last_good' : 'loaded',
+            })),
+          },
+          []
+        );
+        const listed = await host.call('eventList', {});
+        if (!listed.ok) throw new Error(JSON.stringify(listed.refusal));
+        return (listed.result as EventsRead).projects.flatMap(project => project.events);
+      };
+      const { sources, bindings } = await readEventFiles(events());
+      const source = sources[0]?.file ?? '';
+      const text = await readFile(source, 'utf8');
+      const broken =
+        bindings.find(({ entry }) => entry?.binding.bindingId === 'broken')?.file ?? '';
+      try {
+        const kept = expect.stringContaining('but the version loaded before still runs in a wake');
+        const one = (await listedWhile(broken)).find(({ bindingId }) => bindingId === 'broken');
+        expect(one).toMatchObject({ described: false, keptBy: [expect.any(String)], reason: kept });
+        await writeFile(source, '{');
+        const all = await listedWhile(source);
+        expect(all.map(({ reason }) => reason)).toEqual([kept, kept, kept]);
+      } finally {
+        await writeFile(source, text);
+        await rm(join(host.home, 'event-watchers'), { recursive: true, force: true });
+      }
+    });
+
+    test('lists one project with what may be its, and refuses a project it does not know', async () => {
       const one = await host.call('eventList', { project: host.codebaseId });
       if (!one.ok) throw new Error(JSON.stringify(one.refusal));
       const { projects } = one.result as EventsRead;
-      expect(projects.map(({ project }) => project?.id)).toEqual([host.codebaseId]);
+      expect(projects.map(({ project }) => project?.id)).toEqual([host.codebaseId, undefined]);
+      expect(projects[1]?.events.map(({ bindingId }) => bindingId).sort()).toEqual([
+        'broken',
+        'quiet',
+      ]);
       expect(await host.call('eventList', { project: 'no-such-project' })).toMatchObject({
         ok: false,
         refusal: { code: 'unknown_project' },

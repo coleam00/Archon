@@ -168,7 +168,7 @@ type EventBinding = EventList['projects'][number]['events'][number];
 
 /** How an event binding's events arrive, in words: by a watcher's reads, a delivery, or neither. */
 export function servedText(binding: EventBinding): string {
-  if (!binding.described) return 'not described by its plugin';
+  if (!binding.described) return binding.reason ?? 'not described';
   const ways = [
     ...(binding.observed ? [`observed every ${String(binding.everySeconds)} s`] : []),
     ...(binding.delivered ? ['delivered by webhook'] : []),
@@ -176,8 +176,17 @@ export function servedText(binding: EventBinding): string {
   return `${ways.join(' and ') || 'nothing starts it'}${binding.reason === null ? '' : ` (${binding.reason})`}`;
 }
 
+/** The label that starts a binding, and who may add it. */
+export function labelText({ label, labellers }: EventBinding['labels'][number]): string {
+  const by =
+    labellers === null
+      ? 'anyone'
+      : labellers.join(', ') || 'nobody: its limits have no login in common';
+  return `label ${label}, added by ${by}`;
+}
+
 function EventRow({ binding }: { binding: EventBinding }): ReactElement {
-  const { bindingId, workflow, event, lastRead, lastFailure, fault } = binding;
+  const { bindingId, workflow, event, labels, lastRead, lastFailure, fault } = binding;
   return (
     <li data-event={bindingId}>
       <span className="font-mono text-text-primary">{bindingId}</span>
@@ -186,6 +195,11 @@ function EventRow({ binding }: { binding: EventBinding }): ReactElement {
       {binding.observed
         ? `, ${lastRead === null ? 'not read yet' : `last read ${relativeTime(lastRead, Date.now())}`}`
         : ''}
+      {labels.map(entry => (
+        <p key={entry.label} data-label={entry.label}>
+          {labelText(entry)}
+        </p>
+      ))}
       {fault === null ? null : (
         <p data-fault className="text-error">
           {fault.reason}. Fix: {fault.fix}
@@ -200,24 +214,63 @@ function EventRow({ binding }: { binding: EventBinding }): ReactElement {
   );
 }
 
-/** The bindings of one project, as the event list reads them, with each fire-only command. */
-export function EventRows({ projects }: Pick<EventList, 'projects'>): ReactElement {
-  const events = projects.flatMap(project => project.events);
+function EventBindings({ events }: { events: EventBinding[] }): ReactElement {
+  return (
+    <ul className="mt-1 flex flex-col gap-1">
+      {events.map(binding => (
+        <EventRow key={binding.file} binding={binding} />
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * One project's event list: its bindings, those that may be its because nothing says which
+ * project they serve, what else is wrong with the install's event files, and each fire-only
+ * command. "None is registered" shows only when nothing at all hides one.
+ */
+export function EventRows({
+  projects,
+  faults,
+  oldSources,
+}: Pick<EventList, 'projects' | 'faults' | 'oldSources'>): ReactElement {
+  const events = projects.flatMap(({ project, events }) => (project === null ? [] : events));
+  const unplaced = projects.flatMap(({ project, events }) => (project === null ? events : []));
   const fires = projects.flatMap(project => project.fires);
+  const shown = new Set([...events, ...unplaced].map(({ fault }) => fault?.reason));
+  const reports = [...faults, ...oldSources].filter(({ reason }) => !shown.has(reason));
   return (
     <>
       <h3 className="font-semibold">Event bindings of this project</h3>
-      {events.length === 0 ? (
+      {events.length > 0 ? (
+        <EventBindings events={events} />
+      ) : unplaced.length + reports.length > 0 ? (
+        <p className="mt-1 text-text-tertiary">None that loads names this project.</p>
+      ) : (
         <p className="mt-1 text-text-tertiary">
           None is registered. Add one with{' '}
           <span className="font-mono">archon event add &lt;file&gt;</span>.
         </p>
-      ) : (
-        <ul className="mt-1 flex flex-col gap-1">
-          {events.map(binding => (
-            <EventRow key={binding.file} binding={binding} />
-          ))}
-        </ul>
+      )}
+      {unplaced.length === 0 ? null : (
+        <>
+          <h3 className="mt-3 font-semibold text-warning">
+            Project not known: these do not load or are not described
+          </h3>
+          <EventBindings events={unplaced} />
+        </>
+      )}
+      {reports.length === 0 ? null : (
+        <>
+          <h3 className="mt-3 font-semibold text-warning">Event files that need you</h3>
+          <ul className="mt-1 flex flex-col gap-1 text-error">
+            {reports.map(({ reason, fix }) => (
+              <li key={reason} data-event-report>
+                {reason}. Fix: {fix}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       {fires.length === 0 ? null : (
         <>
@@ -248,7 +301,7 @@ function EventsCheck({ projectId }: { projectId: string }): ReactElement {
   return (
     <div data-observing className="mt-4 text-console-12 text-text-secondary">
       {error === undefined ? null : <p className="text-error">{error.message}</p>}
-      {events === undefined ? null : <EventRows projects={events.projects} />}
+      {events === undefined ? null : <EventRows {...events} />}
       {observing === undefined ? null : (
         <p data-watcher className={`mt-2 ${failing ? 'text-error' : ''}`}>
           {watcherLine(observing)}

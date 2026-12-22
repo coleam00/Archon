@@ -23,7 +23,7 @@ import {
   readEventFiles,
   removeEventFile,
 } from '@archon/core/workflows/event-files';
-import { createEventSet } from '@archon/core/workflows/event-set';
+import { createEventSet, refusalText } from '@archon/core/workflows/event-set';
 import { loadSourcePlugin } from '@archon/core/workflows/load-source-plugin';
 import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { writeStdout } from '../utils/stdout';
@@ -139,15 +139,7 @@ async function assertLoads(
   }).catch((error: unknown) =>
     failed(`event source '${source.sourceInstanceId}': ${problemsText(error)}`)
   );
-  if (refused.length > 0)
-    failed(
-      refused
-        .map(
-          ({ bindingId, problems }) =>
-            `event binding '${bindingId}': ${problems.map(({ path, message }) => `${path}: ${message}`).join('; ')}`
-        )
-        .join('. ')
-    );
+  if (refused.length > 0) failed(refused.map(refusalText).join('. '));
 }
 
 /** The document as its schema reads it, refusing one that does not. */

@@ -6,6 +6,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { EventsRead } from '@archon/core/workflows/events-read';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { captureCli } from '../test-support/command';
 
@@ -135,7 +136,7 @@ describe('archon event', () => {
       [['set', 'other', '--label', 'x'], "No event binding 'other'"],
       [['source', 'set', 'github', '--every', '5'], 'observe.everySeconds'],
       // Its deliveries only ring for a read, so it must observe as well.
-      [['source', 'set', 'github', '--no-observe'], 'it must observe as well'],
+      [['source', 'set', 'github', '--no-observe'], 'its source must observe as well'],
       [['source', 'remove', 'github'], 'still has 1 binding(s): intake'],
       [['remove', 'other'], "No event binding 'other'"],
       [['nonsense'], 'Usage: archon event list'],
@@ -162,6 +163,21 @@ describe('archon event', () => {
     expect(await readdir(join(home, 'events', 'bindings'))).toEqual(['intake.json']);
   });
 
+  test('ids that differ only in case each get a file of their own', async () => {
+    await addSource();
+    for (const [bindingId, resource] of [
+      ['intake', 'a'],
+      ['Intake', 'b'],
+      ['INTAKE', 'c'],
+    ] as const)
+      expect(
+        await did('add', await write('one.json', generated({}, { bindingId, resource })))
+      ).toMatchObject({ replaced: false });
+    const { projects } = (await did('list')) as unknown as EventsRead;
+    const ids = projects.flatMap(({ events }) => events.map(({ bindingId }) => bindingId));
+    expect(ids.sort()).toEqual(['INTAKE', 'Intake', 'intake']);
+  });
+
   test('list prints each binding with what starts it, what was set and its file', async () => {
     await addSource({ observe: { everySeconds: 60 } });
     await did('add', await write('intake.json', generated()), '--labellers', 'Wirasm');
@@ -169,6 +185,7 @@ describe('archon event', () => {
     expect(stdout).toContain('github: archon:github, polled every 60s');
     expect(stdout).toContain('intake (github) starts w: label.changed on github.com/acme/web');
     expect(stdout).toContain('observed every 60s');
+    expect(stdout).toContain('label factory, added by Wirasm');
     expect(stdout).toContain('set: labellers Wirasm');
     expect(stdout).toContain(join(home, 'events', 'bindings', 'intake.json'));
   });

@@ -14308,6 +14308,10 @@ export interface components {
           } | null;
           workflow: string | null;
           cwd: string | null;
+          labels: {
+            label: string;
+            labellers: string[] | null;
+          }[];
           settings: {
             label?: string;
             labellers?: string[];
@@ -14318,9 +14322,10 @@ export interface components {
             binding: string;
             version?: string;
           } | null;
-          observed: boolean;
+          observed: boolean | null;
           everySeconds: number | null;
-          delivered: boolean;
+          delivered: boolean | null;
+          keptBy: string[];
           reason: string | null;
           lastRead: string | null;
           lastFailure: {

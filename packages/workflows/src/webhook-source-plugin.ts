@@ -367,8 +367,8 @@ export interface WebhookSourcePlugin {
   readonly bindings?: readonly SourceBindingDescription[];
   /**
    * Present when this source takes deliveries and leaves some of its bindings to its observe
-   * reads: its deliveries then name `changes`, and the engine refuses to load it without
-   * `observe`. `remoteAliases` are the addresses the forge declares for its hosts, by which a
+   * reads: its deliveries then name `changes`, and on a source without `observe` the engine
+   * refuses the bindings a read serves. `remoteAliases` are the addresses the forge declares for its hosts, by which a
    * wait's project is matched with a change's repository.
    */
   readonly bells?: Readonly<z.infer<typeof sourceBellsSchema>>;

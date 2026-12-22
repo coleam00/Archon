@@ -9,7 +9,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unrecorded, writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
-import { createEventSet } from '@archon/core/workflows/event-set';
+import { createEventSet, type EventSetSnapshot } from '@archon/core/workflows/event-set';
 import {
   createItemWaitObserver,
   createWebhookSourceHost,
@@ -273,12 +273,14 @@ describe('event files changed while an observer runs', () => {
   test('a delivery rung before a change is still read, and its start is made once', async () => {
     const watch = await watching([onLabel('intake', 'factory')]);
     await watch.pass(0);
-    watch.label(3, 'factory');
     const change = { kind: 'label' as const, repo, label: 'factory' };
     watch.bells.push({ sourceInstanceId: 'github', change, ringId: 'ring-1' });
     await watch.pass(10);
     await watch.add([onLabel('hotfix', 'urgent')]);
-    for (const second of [11, 12, 13, 14, 15, 16, 17]) await watch.pass(second);
+    // The change polls at once, before the label shows: only the read still owed finds it.
+    await watch.pass(11);
+    watch.label(3, 'factory');
+    for (const second of [12, 13, 14, 15, 16, 17]) await watch.pass(second);
     expect(watch.starts()).toEqual(['intake issue-3']);
   });
 
@@ -290,6 +292,59 @@ describe('event files changed while an observer runs', () => {
     await watch.add([onLabel('hotfix', 'urgent')]);
     await watch.pass(5);
     expect(watch.reads).toEqual(['list factory']);
+  });
+});
+
+describe('a source that takes deliveries and does not observe', () => {
+  const closed = binding('closed', {
+    selector: { kind: 'pr.lifecycle', actions: ['closed'], repository: repo },
+  });
+  const install = async (observe?: { everySeconds: number }) => {
+    const directory = join(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-reload-'))), 'events');
+    const add = (bindings: ConfiguredBinding[]) =>
+      writeEventFiles(
+        [
+          {
+            ...{ sourceInstanceId: 'github', module: 'archon:github', bindings },
+            config: { version: 1, host: 'github.com', webhookSecretEnv: 'UNSET' },
+            ...(observe && { observe }),
+          },
+        ],
+        directory
+      );
+    const load = () => createEventSet({ host: 'read', bundled: bundledSourcePlugins, directory });
+    return { directory, add, load };
+  };
+  const running = ({ sources }: EventSetSnapshot) =>
+    sources.flatMap(({ descriptions }) => descriptions.map(({ bindingId }) => bindingId));
+
+  test('refuses only the binding a read must start, and keeps its delivered ones', async () => {
+    const { add, load } = await install();
+    await add([closed]);
+    const set = load();
+    expect(running(await set.refresh())).toEqual(['closed']);
+    const { intake } = await add([onLabel('intake', 'factory')]);
+    for (const next of [await set.refresh(), await load().refresh()]) {
+      expect(running(next)).toEqual(['closed']);
+      expect(next.faults).toMatchObject([
+        { file: intake, reason: expect.stringContaining('event source set github --every 180') },
+      ]);
+    }
+  });
+
+  test('is itself at fault when it stops observing under a binding that runs', async () => {
+    const { directory, add, load } = await install({ everySeconds: 180 });
+    await add([closed, onLabel('intake', 'factory')]);
+    const set = load();
+    await set.refresh();
+    const file = join(directory, 'sources', 'github.json');
+    const { observe: _observe, ...rest } = JSON.parse(await readFile(file, 'utf8'));
+    await writeFile(file, JSON.stringify(rest));
+    const next = await set.refresh();
+    expect(running(next)).toEqual(['closed', 'intake']);
+    expect(next.faults).toMatchObject([
+      { file, reason: expect.stringContaining("'intake': binding: ") },
+    ]);
   });
 });
 

@@ -5,7 +5,8 @@
  *
  * A file that stops loading keeps its last good version running, held in memory by file. At a
  * fresh start there is none, so that file is left out and the others still run. A file that is
- * gone is a removal, not a fault.
+ * gone is a removal, not a fault. When a source and a binding do not fit each other, the fault
+ * is the one's whose change brought it.
  */
 import { createHash } from 'node:crypto';
 import { createLogger } from '@archon/paths';
@@ -27,6 +28,7 @@ import {
   type BundledSourcePlugins,
   type LoadedPlugin,
   loadSourcePlugin,
+  type RefusedBinding,
 } from './load-source-plugin';
 
 const log = createLogger('webhook-sources');
@@ -109,6 +111,13 @@ const versionOf = ({ entry, bindings }: ChosenSource): string =>
     )
     .digest('hex');
 
+const bindingProblemsText = (problems: RefusedBinding['problems']): string =>
+  problems.map(({ path, message }) => `${path}: ${message}`).join('; ');
+
+/** A refused binding, by name and why. */
+export const refusalText = ({ bindingId, problems }: RefusedBinding): string =>
+  `event binding '${bindingId}': ${bindingProblemsText(problems)}`;
+
 /** The chosen version of each file, one per id: a new one before another file's last good one. */
 function chooseVersions<Entry>(
   files: readonly { file: string; entry?: Entry }[],
@@ -179,14 +188,24 @@ export function createEventSet(options: {
   ): Promise<{ loaded?: LoadedSource; refusals: [Chosen<unknown>, string][] }> => {
     try {
       const loaded = await load(source);
+      // Its bindings ran while it observed, so its own change is what they cannot run with.
+      const dropped = loaded.refused.filter(({ needsObserve }) => needsObserve);
+      if (
+        dropped.length > 0 &&
+        source.from === 'new' &&
+        goodSources.get(source.file)?.observe !== undefined
+      )
+        return {
+          loaded,
+          refusals: [[source, `observe: is missing. ${dropped.map(refusalText).join('; ')}`]],
+        };
       return {
         loaded,
-        refusals: loaded.refused.flatMap(({ bindingId, problems }) => {
-          const reason = problems.map(({ path, message }) => `${path}: ${message}`).join('; ');
-          return source.bindings
+        refusals: loaded.refused.flatMap(({ bindingId, problems }) =>
+          source.bindings
             .filter(({ entry }) => entry.binding.bindingId === bindingId)
-            .map((binding): [Chosen<unknown>, string] => [binding, reason]);
-        }),
+            .map((binding): [Chosen<unknown>, string] => [binding, bindingProblemsText(problems)])
+        ),
       };
     } catch (error) {
       return { refusals: [[source, problemsText(error)]] };

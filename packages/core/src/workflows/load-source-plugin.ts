@@ -50,6 +50,14 @@ export async function importSourceModule(
   }
 }
 
+/** A binding that cannot run, and why. */
+export interface RefusedBinding {
+  bindingId: string;
+  problems: readonly BindingProblem[];
+  /** Set when all it lacks is a source that observes. */
+  needsObserve?: true;
+}
+
 /**
  * A source's plugin as it runs, with what it says of its bindings turned into the reads the
  * engine makes. All of it is fixed when the plugin loads, so a plugin cannot widen what it
@@ -59,7 +67,7 @@ export interface LoadedPlugin {
   plugin: WebhookSourcePlugin;
   /** What the plugin says of each binding it accepted; one it left out is not described. */
   descriptions: readonly DescribedBinding[];
-  refused: readonly { bindingId: string; problems: readonly BindingProblem[] }[];
+  refused: readonly RefusedBinding[];
   labels: readonly ObservedLabelRead[];
   openedIssues: readonly ObservedOpenedIssueRead[];
   /** Every binding no observe read serves, with why. */
@@ -79,8 +87,9 @@ function isWebhookSourcePlugin(value: unknown): value is WebhookSourcePlugin {
 
 /**
  * One configured source's plugin: its module imported and its factory run with `bindings`.
- * It throws, naming the field, when the source itself cannot load; a binding the plugin
- * refuses is in `refused` instead.
+ * It throws, naming the field, when the source itself cannot load; a binding that cannot run
+ * is in `refused` instead, whether the plugin refuses it or only a read would start it and the
+ * source does not observe.
  */
 export async function loadSourcePlugin(
   source: EventSourceEntry,
@@ -110,11 +119,25 @@ export async function loadSourcePlugin(
     throw new Error(`module: ${source.module} returned no receiver`);
   if (source.observe !== undefined && typeof plugin.observe !== 'function')
     throw new Error('observe: its plugin cannot observe');
-  if (source.observe === undefined && plugin.bells !== undefined)
-    throw new Error(
-      `observe: its deliveries only say what to read, so it must observe as well: archon event source set ${source.sourceInstanceId} --every 180`
-    );
-  return loadedPlugin(plugin);
+  const loaded = loadedPlugin(plugin);
+  if (source.observe !== undefined || loaded.bells === undefined) return loaded;
+  const fix = `must observe as well: archon event source set ${source.sourceInstanceId} --every 180`;
+  const read = loaded.descriptions.filter(({ reads }) => reads.length > 0);
+  if (read.length === 0)
+    throw new Error(`observe: its deliveries only say what to read, so it ${fix}`);
+  return {
+    ...loaded,
+    refused: [
+      ...loaded.refused,
+      ...read.map(({ bindingId }) => ({
+        bindingId,
+        problems: [
+          { path: 'binding', message: `a delivery only says what to read, so its source ${fix}` },
+        ],
+        needsObserve: true as const,
+      })),
+    ],
+  };
 }
 
 function loadedPlugin(plugin: WebhookSourcePlugin): LoadedPlugin {
