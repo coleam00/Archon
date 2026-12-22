@@ -287,8 +287,8 @@ describe('reading items over a window', () => {
       ['b', { runId: 'b1', state: 'failed', pack: null }],
       ['c', { runId: 'c2', state: 'queued', pack: null }],
     ]);
-    // An item the engine recorded a stop for is stopped, not done. Done is a recorded merge,
-    // whatever the last run did.
+    // An item the engine recorded a stop for is stopped, not done. A recorded merge with no
+    // stop listed is done, whatever the last run did.
     const ended = (): ItemWindowSource =>
       source({
         statuses: { b1: 'failed' },
@@ -368,8 +368,10 @@ describe('reading items over a window', () => {
         items,
         // Each item's one run ended with an outcome, nothing followed, and the engine
         // recorded the stop. Attention does not list that quiet stop on an item with parts
-        // (`goesOnElsewhere`).
-        stoppedOn: items.filter(item => !hasParts(item.id)).map(item => item.id),
+        // (`goesOnElsewhere`), nor on a merged one (`isItemDone`).
+        stoppedOn: items
+          .filter(item => !hasParts(item.id) && !merged.includes(item.key))
+          .map(item => item.id),
         runsByItem: new Map(
           items.map(item => [
             item.id,
