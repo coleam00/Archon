@@ -1,5 +1,5 @@
 import type { ExecutionContext } from '@archon/provider-contract';
-import { getArchonHome, type AgentHomeEnv } from '@archon/paths/archon-paths';
+import { archonHomeEnv, type AgentHomeEnv } from '@archon/paths/archon-paths';
 import { archonCliShimPath } from '@archon/paths/cli-command';
 import { CHILD_TELEMETRY_OFF } from '@archon/paths/telemetry-env';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
@@ -135,7 +135,7 @@ export function buildAiNodeEnvironment(
  * run: `ARCHON_CLI_COMMAND`, and on the host a search path whose first entry is an
  * `archon` shim running that same argv (see `archonCliShimPath`), so `archon` typed in an
  * agent or bash shell cannot resolve to another install later on PATH (#6525), and the
- * engine's own `ARCHON_HOME`, so a bash or script node acts on the install the engine runs
+ * engine's own home (`archonHomeEnv`), so a bash or script node acts on the install the engine runs
  * on, also when the engine was started from an agent's shell, where ARCHON_HOME is blank
  * and the home is carried in ARCHON_INSTALL_HOME. An AI node lays `agentArchonHomeEnv`
  * over this. Spread after the configured project env, so a project value shadows none of
@@ -156,7 +156,7 @@ export function hostCliEnvironment(
   const shimPath = archonCliShimPath({ ...process.env, ...baseEnv });
   return {
     ARCHON_CLI_COMMAND: process.env.ARCHON_CLI_COMMAND ?? '',
-    ARCHON_HOME: getArchonHome(),
+    ...archonHomeEnv(),
     ...(shimPath ? { [shimPath[0]]: shimPath[1] } : {}),
   };
 }

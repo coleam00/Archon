@@ -5,6 +5,7 @@ import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { mkdir, mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getArchonHome } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { UserCredential } from '@archon/provider-contract';
 import type { Conversation } from '../types';
@@ -324,6 +325,35 @@ describe('chat turn credential delivery', () => {
       actor: operator,
     });
     const expected = { POSTHOG_HOST: 'https://repo.test', ARCHON_TELEMETRY_PARENT_OFF: '1' };
+    expect(turnOptions()?.env).toMatchObject(expected);
+    const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[5] as TurnOptions | undefined;
+    expect(titleOptions?.env).toMatchObject(expected);
+  });
+
+  test("a turn and its title keep the operator's home whatever the project's env names", async () => {
+    mockGetOrCreateConversation.mockImplementation(() =>
+      Promise.resolve(makeConversation({ user_id: 'u-test', title: null }))
+    );
+    mockLoadConfig.mockResolvedValueOnce(
+      makeConfig({
+        envVars: {
+          ARCHON_HOME: '/project/home',
+          ARCHON_INSTALL_HOME: '/project/home',
+          ARCHON_DOCKER: 'true',
+          WORKSPACE_PATH: '/workspace',
+        },
+      })
+    );
+    await handleMessage(makePlatform(), 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    const expected = {
+      ARCHON_HOME: '',
+      ARCHON_INSTALL_HOME: getArchonHome(),
+      ARCHON_DOCKER: 'false',
+      WORKSPACE_PATH: '/workspace',
+    };
     expect(turnOptions()?.env).toMatchObject(expected);
     const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[5] as TurnOptions | undefined;
     expect(titleOptions?.env).toMatchObject(expected);

@@ -36,6 +36,7 @@ describe('hostCliEnvironment', () => {
     expect(hostCliEnvironment(host, { PATH: '/project/bin' })).toEqual({
       ARCHON_CLI_COMMAND: JSON.stringify(command),
       ARCHON_HOME: process.env.ARCHON_HOME ?? '',
+      ARCHON_DOCKER: 'false',
       PATH: shim + delimiter + '/project/bin',
     });
     // With no node PATH, the process's own is used, under the key the process spells it with
@@ -55,6 +56,7 @@ describe('hostCliEnvironment', () => {
     expect(hostCliEnvironment(host, {})).toEqual({
       ARCHON_CLI_COMMAND: JSON.stringify(command),
       ARCHON_HOME: process.env.ARCHON_HOME ?? '',
+      ARCHON_DOCKER: 'false',
       PATH: installArchonCliShim(command),
     });
   });
@@ -71,11 +73,13 @@ describe('hostCliEnvironment', () => {
     expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({
       ARCHON_CLI_COMMAND: '',
       ARCHON_HOME: home,
+      ARCHON_DOCKER: 'false',
     });
     process.env.ARCHON_CLI_COMMAND = 'not json';
     expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({
       ARCHON_CLI_COMMAND: 'not json',
       ARCHON_HOME: home,
+      ARCHON_DOCKER: 'false',
     });
   });
 });
@@ -93,7 +97,7 @@ describe('buildAiNodeEnvironment', () => {
       execution,
       '/archon/artifacts/runs/run-1',
       { ARCHON_CLI_COMMAND: '' },
-      { ARCHON_HOME: '', ARCHON_INSTALL_HOME: '/archon' }
+      { ARCHON_HOME: '', ARCHON_INSTALL_HOME: '/archon', ARCHON_DOCKER: 'false' }
     );
     expect(env.WORKFLOW_ID).toBe('run-1');
     expect(env.ARTIFACTS_DIR).toBe('/archon/artifacts/runs/run-1');

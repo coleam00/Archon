@@ -126,6 +126,23 @@ test('standalone setup reads the project PostHog host, with telemetry off for th
   expect(await readFile(join(root, 'environment'), 'utf8')).toBe('https://repo.test|1');
 });
 
+test("standalone and run setup keep the operator's home whatever the project's env names", async () => {
+  const project = {
+    ARCHON_HOME: '/project/home',
+    ARCHON_DOCKER: 'true',
+    WORKSPACE_PATH: '/workspace',
+  };
+  const probe = 'printf "%s|%s|%s" "$ARCHON_HOME" "$ARCHON_DOCKER" "$WORKSPACE_PATH" > environment';
+  const expected = `${process.env.ARCHON_HOME}|false|/workspace`;
+  Object.assign(fileEnv, project);
+  await executeStandaloneWorktreeSetup(input([probe]));
+  expect(await readFile(join(root, 'environment'), 'utf8')).toBe(expected);
+  await createRunWorktreeSetupExecutor(deps, run, { envVars: project })(
+    input([`rm environment; ${probe}`])
+  );
+  expect(await readFile(join(root, 'environment'), 'utf8')).toBe(expected);
+});
+
 test('setup stdin is empty rather than waiting for its timeout', async () => {
   await createRunWorktreeSetupExecutor(
     deps,
