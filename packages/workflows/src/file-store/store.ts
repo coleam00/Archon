@@ -70,6 +70,7 @@ const log = createLogger('file-store');
 export interface FileWorkflowStoreOptions {
   root: string;
   getCodebase?: IWorkflowStore['getCodebase'];
+  getProjectByKey?: IWorkflowStore['getProjectByKey'];
   getCodebaseEnvVars?: IWorkflowStore['getCodebaseEnvVars'];
   /** Called under the commit lock; must not enter store recovery or call this store. */
   listReusableCheckouts?: () => Promise<readonly ReusableCheckout[]>;
@@ -244,6 +245,7 @@ export async function createFileWorkflowStore(
   const store: IWorkflowStore = {
     ...createFileEventFeed(root),
     getCodebase,
+    getProjectByKey: options.getProjectByKey ?? (async () => null),
     getCodebaseEnvVars,
     listCheckoutPaths: () =>
       listCheckoutPaths(

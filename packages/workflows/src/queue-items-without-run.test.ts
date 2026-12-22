@@ -48,6 +48,7 @@ describe('an ask as a queue item', () => {
         getItemPriority: async () => null,
         getWorkflowRun: async () => null,
         getCodebase: async () => null,
+        getProjectByKey: async () => null,
       },
       stored
     );
@@ -159,6 +160,7 @@ describe('an unreadable queued start', () => {
       listUnreadableQueuedStarts: async () => [start('q-1', 'h1'), start('q-2', 'h2')],
       getItem: async () => null,
       getItemPriority: async () => null,
+      getProjectByKey: async () => null,
     };
     const cause =
       "Queued request 'q-1' is invalid; withdraw it: archon trigger withdraw --request q-1";

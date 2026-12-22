@@ -1,7 +1,11 @@
 import { expect, test } from 'bun:test';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 
-const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
+const store = {
+  getWorkflowRun: async () => null,
+  listQueuedStartsOffHosts: async () => [],
+  getProjectByKey: async () => ({ id: 'cb-1', name: 'acme/renamed' }),
+};
 const act = { via: 'cli' as const, by: null, byProof: null, fromRun: null };
 const ruling = {
   kind: 'ruling' as const,
@@ -42,4 +46,22 @@ test('a withdrawal says a waiting start runs with the withdrawn ruling, never wi
       store
     )
   ).toContain('No start waiting on the item was caused while it stood.');
+});
+
+test('a ruling names the project by its current name, and its command by id', async () => {
+  const start = {
+    phase: 'unprepared' as const,
+    receiptId: 'receipt-1',
+    bindingId: 'build',
+    workflow: 'build',
+    receivedAt: '2026-12-15T10:30:00.000Z',
+  };
+  const result = { ruling, item, unreached: [start] };
+  const text = await RULING_OPERATION_TEXT.rulingRecord.text(result, store);
+  expect(text).toContain('recorded on item issue-1 of project acme/renamed.');
+  expect(text).toContain('`archon hold set --project cb-1 --item issue-1`');
+  const unregistered = { ...store, getProjectByKey: async () => null };
+  const removed = await RULING_OPERATION_TEXT.rulingRecord.text(result, unregistered);
+  expect(removed).toContain('of project acme/widgets.');
+  expect(removed).toContain('--project acme/widgets --item issue-1');
 });

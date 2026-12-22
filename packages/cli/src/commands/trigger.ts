@@ -28,6 +28,7 @@ import {
   type StartBindingInspection,
 } from '@archon/workflows/resource-start-store';
 import { describeHolds } from '@archon/workflows/schemas/hold';
+import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import {
   mappedItemKey,
   RUN_SOURCE_ACTOR,
@@ -256,15 +257,17 @@ async function inheritedItemKey(
   const item = itemId === null ? null : await host.deps.store.getItem(itemId);
   if (!item) return undefined;
   const project = await registeredProjectKeyForPath(cwd, host.records.codebases);
+  if (project === item.projectKey) return item.key;
+  const named = async (key: string) =>
+    projectLabel(key, await host.deps.store.getProjectByKey(key));
+  const on = `This run is on item '${item.key}' in project '${await named(item.projectKey)}'`;
   if (project === null)
     throw new Error(
-      `This run is on item '${item.key}' in project '${item.projectKey}', but the fired start's checkout (${cwd}) is not a registered project, so it cannot be that item's project. The start cannot inherit the item: pass --item <key> to name its item there, or --no-item to start it on no item.`
+      `${on}, but the fired start's checkout (${cwd}) is not a registered project, so it cannot be that item's project. The start cannot inherit the item: pass --item <key> to name its item there, or --no-item to start it on no item.`
     );
-  if (project !== item.projectKey)
-    throw new Error(
-      `This run is on item '${item.key}' in project '${item.projectKey}', but the fired start runs in project '${project}'. An item belongs to one project, so the start cannot inherit it: pass --item <key> to name its item there, or --no-item to start it on no item.`
-    );
-  return item.key;
+  throw new Error(
+    `${on}, but the fired start runs in project '${await named(project)}'. An item belongs to one project, so the start cannot inherit it: pass --item <key> to name its item there, or --no-item to start it on no item.`
+  );
 }
 
 /**

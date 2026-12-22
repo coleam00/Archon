@@ -2691,6 +2691,10 @@ declare module 'archon:script' {
       readonly key: string;
       readonly title?: string | null;
     };
+    readonly project: {
+      readonly id: string;
+      readonly name: string;
+    } | null;
     readonly standing: {
       readonly runId: string | null;
       readonly state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
@@ -2921,6 +2925,10 @@ declare module 'archon:script' {
       } | {
         readonly scope: 'project';
         readonly projectKey: string;
+        readonly project: {
+          readonly id: string;
+          readonly name: string;
+        } | null;
       } | {
         readonly scope: 'item';
         readonly item: {
@@ -2929,6 +2937,10 @@ declare module 'archon:script' {
           readonly key: string;
           readonly title?: string | null;
         };
+        readonly project: {
+          readonly id: string;
+          readonly name: string;
+        } | null;
       };
       readonly setBy: string;
       readonly setAt: string;
@@ -4072,6 +4084,10 @@ declare module 'archon:script' {
         readonly key: string;
         readonly title?: string | null;
       };
+      readonly project: {
+        readonly id: string;
+        readonly name: string;
+      } | null;
       readonly standing: {
         readonly runId: string | null;
         readonly state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
@@ -4270,6 +4286,10 @@ declare module 'archon:script' {
         } | {
           readonly scope: 'project';
           readonly projectKey: string;
+          readonly project: {
+            readonly id: string;
+            readonly name: string;
+          } | null;
         } | {
           readonly scope: 'item';
           readonly item: {
@@ -4278,6 +4298,10 @@ declare module 'archon:script' {
             readonly key: string;
             readonly title?: string | null;
           };
+          readonly project: {
+            readonly id: string;
+            readonly name: string;
+          } | null;
         };
         readonly setBy: string;
         readonly setAt: string;

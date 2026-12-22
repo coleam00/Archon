@@ -44,6 +44,7 @@ import {
   findRemoteOwner,
   assertProjectRegistrationAvailable,
 } from '../services/registration-remote';
+import { projectsByKey } from '../db/codebase-project-key';
 import { assertAbsoluteDefaultCwd, defaultCwdKey, isSameDefaultCwd } from '../db/codebase-path';
 import type { IWorkflowHostStore, WorkflowHost } from './host-store';
 import { assertFileStoreConfiguration } from '../config/store-selection';
@@ -368,6 +369,8 @@ export async function createFileWorkflowHost(
     await createFileWorkflowStore({
       root,
       getCodebase: id => records.codebases.getCodebase(id),
+      getProjectByKey: async key =>
+        projectsByKey(await records.codebases.listCodebases()).get(key) ?? null,
       resourceCapacity: async resource => (await loadResourceCapacities()).get(resource),
       listReusableCheckouts: async () =>
         reusableCheckouts((await environments()).filter(row => row.status === 'active')),

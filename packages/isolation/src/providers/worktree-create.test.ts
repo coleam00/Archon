@@ -1120,6 +1120,7 @@ describe('submodules', () => {
 
     await provider.create({
       codebaseId: issueRequest.codebaseId,
+      project: issueRequest.project,
       canonicalRepoPath: issueRequest.canonicalRepoPath,
       workflowType: 'task',
       identifier: 'on-an-item',

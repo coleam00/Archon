@@ -9,6 +9,7 @@
  * that keeps it, and a start a hold turned back is pending again before the withdrawal commits.
  */
 import {
+  describeHoldScope,
   describeHoldTarget,
   holdScopeFlags,
   INSTALL_HOLD_ID,
@@ -24,7 +25,7 @@ import {
 } from '@archon/workflows/schemas/hold';
 import type { HoldWithdrawal } from '@archon/workflows/resource-start-store';
 import { HoldRefusedError } from '@archon/workflows/store';
-import { codebaseProjectKey } from './codebase-project-key';
+import { codebaseProjectKey, readProjectsByKey } from './codebase-project-key';
 import { getDatabase } from './connection';
 import { nameTransaction } from './adapters/transaction-notes';
 import { ensureItemInProject } from './items';
@@ -44,8 +45,12 @@ interface ScopedRow {
   reason: string | null;
 }
 
-function scopeOf(row: ScopedRow): Exclude<HoldScope, { scope: 'install' }> {
-  if (row.scope === 'project') return { scope: 'project', projectKey: row.project_key };
+function scopeOf(
+  row: ScopedRow,
+  projects: Awaited<ReturnType<typeof readProjectsByKey>>
+): Exclude<HoldScope, { scope: 'install' }> {
+  const project = projects.get(row.project_key) ?? null;
+  if (row.scope === 'project') return { scope: 'project', projectKey: row.project_key, project };
   return {
     scope: 'item',
     item: {
@@ -54,6 +59,7 @@ function scopeOf(row: ScopedRow): Exclude<HoldScope, { scope: 'install' }> {
       key: String(row.item_key),
       title: row.item_title,
     },
+    project,
   };
 }
 
@@ -83,6 +89,21 @@ export async function readHolds(query: TransactionQuery): Promise<Holds> {
        LEFT JOIN remote_agent_items i ON i.id = h.item_id
       ORDER BY h.set_at, h.id`
   );
+  const allowed = await query<ScopedRow & { excepts_hold_id: string | null }>(
+    `SELECT ${scopedColumns('a')}, a.excepts_hold_id FROM remote_agent_hold_allows a
+       LEFT JOIN remote_agent_items i ON i.id = a.item_id
+      WHERE a.excepts_hold_id IS NOT NULL
+         OR (a.excepts_install_set_id IS NOT NULL
+             AND a.excepts_install_set_id = (SELECT set_id FROM remote_agent_install_hold WHERE id = $1))
+         OR (a.excepts_install_set_id IS NULL
+             AND a.excepts_install_at = (
+               SELECT set_at FROM remote_agent_install_hold WHERE id = $1 AND set_id IS NULL))
+      ORDER BY a.set_at, a.id`,
+    [INSTALL_HOLD_ID]
+  );
+  // Each scope says which registered project has its key now; read once, and only when one is named.
+  const projects: Awaited<ReturnType<typeof readProjectsByKey>> =
+    scoped.rows.length + allowed.rows.length === 0 ? new Map() : await readProjectsByKey(query);
   const holds: Hold[] = [
     ...(install
       ? [
@@ -99,7 +120,7 @@ export async function readHolds(query: TransactionQuery): Promise<Holds> {
     // A scoped hold's id is new on each set, so it is its set id.
     ...scoped.rows.map(row => ({
       id: String(row.id),
-      target: scopeOf(row),
+      target: scopeOf(row, projects),
       setBy: row.set_by,
       setAt: toIsoTimestamp(row.set_at),
       reason: row.reason,
@@ -107,18 +128,6 @@ export async function readHolds(query: TransactionQuery): Promise<Holds> {
     })),
   ];
   const byId = new Map(holds.map(hold => [hold.id, hold]));
-  const allowed = await query<ScopedRow & { excepts_hold_id: string | null }>(
-    `SELECT ${scopedColumns('a')}, a.excepts_hold_id FROM remote_agent_hold_allows a
-       LEFT JOIN remote_agent_items i ON i.id = a.item_id
-      WHERE a.excepts_hold_id IS NOT NULL
-         OR (a.excepts_install_set_id IS NOT NULL
-             AND a.excepts_install_set_id = (SELECT set_id FROM remote_agent_install_hold WHERE id = $1))
-         OR (a.excepts_install_set_id IS NULL
-             AND a.excepts_install_at = (
-               SELECT set_at FROM remote_agent_install_hold WHERE id = $1 AND set_id IS NULL))
-      ORDER BY a.set_at, a.id`,
-    [INSTALL_HOLD_ID]
-  );
   const allows: HoldAllow[] = allowed.rows.flatMap(row => {
     const excepts = byId.get(
       row.excepts_hold_id === null ? INSTALL_HOLD_ID : String(row.excepts_hold_id)
@@ -126,7 +135,7 @@ export async function readHolds(query: TransactionQuery): Promise<Holds> {
     return excepts
       ? [
           {
-            target: scopeOf(row),
+            target: scopeOf(row, projects),
             setBy: row.set_by,
             setAt: toIsoTimestamp(row.set_at),
             reason: row.reason,
@@ -265,14 +274,15 @@ export async function setHold(input: {
       return { hold, alreadySet: inserted.rowCount !== 1 };
     }
     const scope = await resolveTarget(query, target, true);
-    if (scope === null) throw new Error(`The ${describeHoldTarget(target)} was not written.`);
+    if (scope === null) throw new Error('The scope to hold or allow was not written.');
     const before = await readHolds(query);
     const existing = before.holds.find(hold => sameScope(hold.target, scope));
     if (existing) return { hold: existing, alreadySet: true };
-    if (before.allows.some(allow => sameScope(allow.target, scope)))
+    const allow = before.allows.find(entry => sameScope(entry.target, scope));
+    if (allow)
       throw new HoldRefusedError(
         'allowed',
-        `${describeHoldTarget(target)} is allowed through a broader hold; withdraw the allow first with holdWithdraw (on the CLI: \`archon hold withdraw ${holdScopeFlags(target)}\`)`
+        `${describeHoldScope(allow.target)} is allowed through a broader hold; withdraw the allow first with holdWithdraw (on the CLI: \`archon hold withdraw ${holdScopeFlags(allow.target)}\`)`
       );
     const id = crypto.randomUUID();
     await query(
@@ -281,7 +291,7 @@ export async function setHold(input: {
       [id, target.scope, scope.projectKey, scope.itemId, input.setBy, input.reason]
     );
     const hold = (await readHolds(query)).holds.find(entry => entry.id === id);
-    if (!hold) throw new Error(`The hold on ${describeHoldTarget(target)} was not recorded.`);
+    if (!hold) throw new Error('The hold was not recorded.');
     return { hold, alreadySet: false };
   });
 }
@@ -297,13 +307,14 @@ export async function allowHold(input: {
     await lockAdmission(query);
     const { target } = input;
     const scope = await resolveTarget(query, target, true);
-    if (scope === null) throw new Error(`The ${describeHoldTarget(target)} was not written.`);
+    if (scope === null) throw new Error('The scope to hold or allow was not written.');
     const cover = await readHoldCover(query);
     const { holds, allows } = cover.holds;
-    if (holds.some(hold => sameScope(hold.target, scope)))
+    const held = holds.find(hold => sameScope(hold.target, scope));
+    if (held)
       throw new HoldRefusedError(
         'held',
-        `${describeHoldTarget(target)} is held itself; withdraw its hold instead with holdWithdraw (on the CLI: \`archon hold withdraw ${holdScopeFlags(target)}\`)`
+        `${describeHoldScope(held.target)} is held itself; withdraw its hold instead with holdWithdraw (on the CLI: \`archon hold withdraw ${holdScopeFlags(held.target)}\`)`
       );
     // What keeps the scope from above: its chain without itself, and without its own allows.
     const own = allows.filter(allow => sameScope(allow.target, scope));
@@ -316,7 +327,7 @@ export async function allowHold(input: {
     if (keeping.length === 0)
       throw new HoldRefusedError(
         'not_held',
-        `No broader hold keeps ${describeHoldTarget(target)}, so there is nothing to allow it through.`
+        `No broader hold keeps ${describeHoldTarget(target, (await readProjectsByKey(query)).get(scope.projectKey) ?? null)}, so there is nothing to allow it through.`
       );
     const fresh = keeping.filter(hold => !own.some(allow => allow.excepts.id === hold.id));
     for (const hold of fresh) {

@@ -36,7 +36,8 @@ import {
   type RunAttentionReadStore,
 } from './run-attention-resolution';
 import { givenUpAttention } from './given-up-attention';
-import { projectRefForRun, type ProjectRef } from './project-ref';
+import { projectRef, projectRefForRun, type ProjectRef } from './project-ref';
+import { stateProjectKeySchema } from './state-document-store';
 import type { IWorkflowStore } from './store';
 import type { PreparingStart } from './resource-start-store';
 import type { AttentionScope } from './attention-scope';
@@ -203,6 +204,18 @@ export async function queueItemOf(
 ): Promise<Pick<AttentionQueueItemSources, 'item' | 'priority'>> {
   const item = itemId === null ? null : await store.getItem(itemId);
   return withPriority(store, item);
+}
+
+/**
+ * The project of an item no run names one for: the registered project that has the item's key
+ * now, else the key alone. Null without an item, or for a key that is no project key.
+ */
+export async function itemProject(
+  store: Pick<IWorkflowStore, 'getProjectByKey'>,
+  item: WorkflowItem | null
+): Promise<ProjectRef | null> {
+  if (item === null || !stateProjectKeySchema.safeParse(item.projectKey).success) return null;
+  return projectRef(item.projectKey, await store.getProjectByKey(item.projectKey));
 }
 
 /** `item` and whether it has priority; false without an item. */

@@ -23,7 +23,11 @@ import { captureCli } from '../test-support/command';
 import { projectCommand, projectConfigCommand } from './project';
 import { PROJECT_OPERATION_TEXT } from './project-operation-text';
 
-const NO_STORE = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
+const NO_STORE = {
+  getWorkflowRun: async () => null,
+  listQueuedStartsOffHosts: async () => [],
+  getProjectByKey: async () => null,
+};
 
 function codebase(overrides: Partial<Codebase> & Pick<Codebase, 'id' | 'name' | 'kind'>): Codebase {
   return {

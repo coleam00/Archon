@@ -6,9 +6,10 @@ import {
   type WorkflowItem,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
+import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import { RUN_DISPATCH_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
-import { codebaseProjectKey } from './codebase-project-key';
+import { codebaseProjectKey, readProjectsByKey } from './codebase-project-key';
 import type { TransactionQuery } from './resource-slots';
 import {
   normalizeWorkflowRun,
@@ -84,10 +85,13 @@ export async function continuedItem(
   const item = continued.rows[0];
   if (!item) return null;
   const project = await codebaseProjectKey(query, codebaseId);
-  if (project !== item.project_key)
+  if (project !== item.project_key) {
+    const projects = await readProjectsByKey(query);
+    const named = (key: string) => `project '${projectLabel(key, projects.get(key) ?? null)}'`;
     throw new ContinuedItemProjectError(
-      `Run ${continuedRunId} is on item '${item.key}' in project '${item.project_key}', but its continuation runs in ${project ? `project '${project}'` : 'no registered project'}. An item belongs to one project, so the continuation has to name its own item.`
+      `Run ${continuedRunId} is on item '${item.key}' in ${named(item.project_key)}, but its continuation runs in ${project ? named(project) : 'no registered project'}. An item belongs to one project, so the continuation has to name its own item.`
     );
+  }
   return item.id;
 }
 

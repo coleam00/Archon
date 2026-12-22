@@ -511,7 +511,10 @@ test('outside a run, --project and --install address scopes without the cwd', as
   expect(await call('list', { install: true })).toBe(0);
   expect(output.at(-1)).toEqual({ scope: { kind: 'install' }, documents: [] });
   // A one-segment key is the install scope's storage key, never a project.
-  expect(await call('get', { project: '_install' })).toBe(1);
+  for (const project of ['_install', 'nosuch', 'My typo']) {
+    expect(await call('get', { project })).toBe(1);
+    expect(JSON.stringify(output.at(-1))).toContain(`No project matches '${project}'.`);
+  }
   expect(await call('get', { project: 'x', install: true })).toBe(1);
 });
 

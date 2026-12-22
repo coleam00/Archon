@@ -40,7 +40,7 @@ export interface LaunchBaseRequest extends LandingCheck {
 
 type LaunchBaseStore = Pick<
   IWorkflowStore,
-  'getItemRuns' | 'getItem' | 'getItemLanding' | 'listItemLinks'
+  'getItemRuns' | 'getItem' | 'getItemLanding' | 'listItemLinks' | 'getProjectByKey'
 >;
 
 /**

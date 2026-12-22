@@ -15,6 +15,7 @@ export function itemOn(
 ): ItemRead {
   return {
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: `Title of ${key}` },
+    project: null,
     standing: {
       runId: `run-${key}`,
       state,

@@ -54,9 +54,11 @@ type Hold = ItemRead['holds'][number];
 
 /** How the console names a hold's scope. */
 function holdScope(hold: Hold): string {
-  if (hold.target.scope === 'install') return 'the install hold';
-  if (hold.target.scope === 'project') return `the hold on project ${hold.target.projectKey}`;
-  return `the hold on item ${hold.target.item.key} in project ${hold.target.item.projectKey}`;
+  const { target } = hold;
+  if (target.scope === 'install') return 'the install hold';
+  if (target.scope === 'project')
+    return `the hold on project ${target.project?.name ?? target.projectKey}`;
+  return `the hold on item ${target.item.key} in project ${target.project?.name ?? target.item.projectKey}`;
 }
 
 const heldBy = (holds: ItemRead['holds']): StartWait => ({

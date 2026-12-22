@@ -64,6 +64,7 @@ test('checking a landing branch asks the server for branches only', async () => 
         fromRun: null,
       }),
       listItemLinks: async () => [],
+      getProjectByKey: async () => null,
     },
     { kind: 'repo', name: 'app', default_cwd: repo },
     item,

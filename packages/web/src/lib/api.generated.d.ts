@@ -14713,6 +14713,10 @@ export interface components {
                   /** @enum {string} */
                   scope: 'project';
                   projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 }
               | {
                   /** @enum {string} */
@@ -14723,6 +14727,10 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 };
             setBy: string;
             /** Format: date-time */
@@ -14882,6 +14890,10 @@ export interface components {
                           /** @enum {string} */
                           scope: 'project';
                           projectKey: string;
+                          project: {
+                            id: string;
+                            name: string;
+                          } | null;
                         }
                       | {
                           /** @enum {string} */
@@ -14892,6 +14904,10 @@ export interface components {
                             key: string;
                             title?: string | null;
                           };
+                          project: {
+                            id: string;
+                            name: string;
+                          } | null;
                         };
                     setBy: string;
                     /** Format: date-time */
@@ -16664,6 +16680,10 @@ export interface components {
                   /** @enum {string} */
                   scope: 'project';
                   projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 }
               | {
                   /** @enum {string} */
@@ -16674,6 +16694,10 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 };
             /** @enum {string} */
             on: 'hold';
@@ -17947,6 +17971,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -17957,6 +17985,10 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
             };
         setBy: string;
         /** Format: date-time */
@@ -18033,6 +18065,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -18043,6 +18079,10 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
             };
         setBy: string;
         /** Format: date-time */
@@ -18059,6 +18099,10 @@ export interface components {
                 /** @enum {string} */
                 scope: 'project';
                 projectKey: string;
+                project: {
+                  id: string;
+                  name: string;
+                } | null;
               }
             | {
                 /** @enum {string} */
@@ -18069,6 +18113,10 @@ export interface components {
                   key: string;
                   title?: string | null;
                 };
+                project: {
+                  id: string;
+                  name: string;
+                } | null;
               };
           setBy: string;
           /** Format: date-time */
@@ -18093,6 +18141,10 @@ export interface components {
                     /** @enum {string} */
                     scope: 'project';
                     projectKey: string;
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   }
                 | {
                     /** @enum {string} */
@@ -18103,6 +18155,10 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   };
               setBy: string;
               /** Format: date-time */
@@ -18132,6 +18188,10 @@ export interface components {
                     /** @enum {string} */
                     scope: 'project';
                     projectKey: string;
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   }
                 | {
                     /** @enum {string} */
@@ -18142,6 +18202,10 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   };
               setBy: string;
               /** Format: date-time */
@@ -18185,6 +18249,10 @@ export interface components {
                   /** @enum {string} */
                   scope: 'project';
                   projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 }
               | {
                   /** @enum {string} */
@@ -18195,6 +18263,10 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 };
             setBy: string;
             /** Format: date-time */
@@ -18209,6 +18281,10 @@ export interface components {
                   /** @enum {string} */
                   scope: 'project';
                   projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 }
               | {
                   /** @enum {string} */
@@ -18219,6 +18295,10 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 };
             setBy: string;
             /** Format: date-time */
@@ -18235,6 +18315,10 @@ export interface components {
                     /** @enum {string} */
                     scope: 'project';
                     projectKey: string;
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   }
                 | {
                     /** @enum {string} */
@@ -18245,6 +18329,10 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   };
               setBy: string;
               /** Format: date-time */
@@ -18268,6 +18356,10 @@ export interface components {
                         /** @enum {string} */
                         scope: 'project';
                         projectKey: string;
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       }
                     | {
                         /** @enum {string} */
@@ -18278,6 +18370,10 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       };
                   setBy: string;
                   /** Format: date-time */
@@ -18307,6 +18403,10 @@ export interface components {
                         /** @enum {string} */
                         scope: 'project';
                         projectKey: string;
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       }
                     | {
                         /** @enum {string} */
@@ -18317,6 +18417,10 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       };
                   setBy: string;
                   /** Format: date-time */
@@ -18348,6 +18452,10 @@ export interface components {
                   /** @enum {string} */
                   scope: 'project';
                   projectKey: string;
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 }
               | {
                   /** @enum {string} */
@@ -18358,6 +18466,10 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                  project: {
+                    id: string;
+                    name: string;
+                  } | null;
                 };
             setBy: string;
             /** Format: date-time */
@@ -18374,6 +18486,10 @@ export interface components {
                     /** @enum {string} */
                     scope: 'project';
                     projectKey: string;
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   }
                 | {
                     /** @enum {string} */
@@ -18384,6 +18500,10 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                    project: {
+                      id: string;
+                      name: string;
+                    } | null;
                   };
               setBy: string;
               /** Format: date-time */
@@ -18407,6 +18527,10 @@ export interface components {
                         /** @enum {string} */
                         scope: 'project';
                         projectKey: string;
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       }
                     | {
                         /** @enum {string} */
@@ -18417,6 +18541,10 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       };
                   setBy: string;
                   /** Format: date-time */
@@ -18446,6 +18574,10 @@ export interface components {
                         /** @enum {string} */
                         scope: 'project';
                         projectKey: string;
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       }
                     | {
                         /** @enum {string} */
@@ -18456,6 +18588,10 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                        project: {
+                          id: string;
+                          name: string;
+                        } | null;
                       };
                   setBy: string;
                   /** Format: date-time */
@@ -18502,6 +18638,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -18512,6 +18652,10 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
             };
         setBy: string;
         /** Format: date-time */
@@ -18525,6 +18669,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -18535,6 +18683,10 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
             };
         setBy: string;
         /** Format: date-time */
@@ -18551,6 +18703,10 @@ export interface components {
                 /** @enum {string} */
                 scope: 'project';
                 projectKey: string;
+                project: {
+                  id: string;
+                  name: string;
+                } | null;
               }
             | {
                 /** @enum {string} */
@@ -18561,6 +18717,10 @@ export interface components {
                   key: string;
                   title?: string | null;
                 };
+                project: {
+                  id: string;
+                  name: string;
+                } | null;
               };
           setBy: string;
           /** Format: date-time */
@@ -18772,6 +18932,10 @@ export interface components {
         key: string;
         title?: string | null;
       };
+      project: {
+        id: string;
+        name: string;
+      } | null;
       standing: {
         runId: string | null;
         /** @enum {string} */
@@ -19123,6 +19287,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -19133,6 +19301,10 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
             };
         setBy: string;
         /** Format: date-time */
@@ -19775,6 +19947,10 @@ export interface components {
         key: string;
         title?: string | null;
       };
+      project: {
+        id: string;
+        name: string;
+      } | null;
       standing: {
         runId: string | null;
         /** @enum {string} */
@@ -20028,6 +20204,10 @@ export interface components {
               /** @enum {string} */
               scope: 'project';
               projectKey: string;
+              project: {
+                id: string;
+                name: string;
+              } | null;
             }
           | {
               /** @enum {string} */
@@ -20038,6 +20218,10 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+              project: {
+                id: string;
+                name: string;
+              } | null;
             };
         setBy: string;
         /** Format: date-time */

@@ -8,7 +8,10 @@ import { canonicalPath } from '@archon/paths/canonical-path';
 import type { CliCommandHost } from '../utils/command-host';
 import { projectRefOf } from '@archon/core/operations/attention-queue';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
-import { ambiguousProjectNameMessage } from '@archon/core/services/project-reference';
+import {
+  ambiguousProjectNameMessage,
+  unknownProjectMessage,
+} from '@archon/core/services/project-reference';
 import {
   stateDocumentNameSchema,
   stateNamePrefixSchema,
@@ -187,8 +190,12 @@ async function resolveNamedProjectKey(host: StateHost, spec: string): Promise<st
       return lookup.project.key;
     case 'ambiguous':
       throw new StateProjectResolutionError(ambiguousProjectNameMessage(spec, lookup.candidates));
-    case 'not_found':
-      return stateProjectKeySchema.parse(spec);
+    case 'not_found': {
+      // Documents of a removed or never registered project stay reachable by its key.
+      const key = stateProjectKeySchema.safeParse(spec);
+      if (key.success) return key.data;
+      throw new StateProjectResolutionError(unknownProjectMessage(spec, { byKey: true }));
+    }
   }
 }
 

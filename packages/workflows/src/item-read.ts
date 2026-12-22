@@ -23,7 +23,6 @@ import {
   type AttentionDegraded,
   type IdentifiedAttentionDegraded,
 } from './schemas/attention-degraded';
-import { itemActFields } from './schemas/item-act';
 import {
   heldStartsOn,
   heldStartUnplacedSchema,
@@ -33,7 +32,7 @@ import {
   unplacedHeldStarts,
 } from './schemas/item-held-start';
 import { operatorPause, operatorPauseSchema } from './schemas/operator-pause';
-import { itemLinkDegradedSchema, itemLinkKindSchema, type ItemLink } from './schemas/item-link';
+import { itemLinkDegradedSchema, itemReadLinkSchema, itemReadLink } from './schemas/item-link';
 import { itemRulingDegradedSchema } from './schemas/item-ruling';
 import {
   itemMergeDegradedSchema,
@@ -61,6 +60,7 @@ import { workflowItemSchema, type WorkflowItem, type WorkflowRun } from './schem
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { awaitingExecutionSchema } from './schemas/start-executor';
 import { holdSchema } from './schemas/hold';
+import { registeredProjectSchema } from './schemas/registered-project';
 import {
   PR_HEAD_METADATA_KEY,
   prHeadRunMetadataSchema,
@@ -232,18 +232,9 @@ export const itemOpenWaitSchema = z.object({
   overdue: z.boolean(),
 });
 
-export const itemReadLinkSchema = z.object({
-  id: z.string(),
-  kind: itemLinkKindSchema,
-  direction: z.enum(['outgoing', 'incoming']),
-  other: workflowItemSchema,
-  ...itemActFields,
-  ended: z.object(itemActFields).nullable(),
-});
-export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
-
 /**
- * An item and what is recorded about it. `runs` are the item's own readable runs; a `workflow:`
+ * An item and what is recorded about it. `project` is the registered project that has the
+ * item's `projectKey` now, null when none does. `runs` are the item's own readable runs; a `workflow:`
  * child is left to `workflow get` on its parent. `questions` and `answers` come from the whole run
  * tree, because a question is often asked inside a child; each names the run that holds it.
  * `queued` are the item's starts still waiting, which have no run yet; `archon trigger withdraw
@@ -281,6 +272,7 @@ export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
  */
 export const windowItemSchema = z.object({
   item: workflowItemSchema,
+  project: registeredProjectSchema.nullable(),
   standing: itemStandingSchema,
   runs: z.array(windowItemRunSchema),
   queued: z.array(itemQueuedStartSchema),
@@ -337,6 +329,7 @@ export interface ItemReadSource extends AttentionQueueSource {
     Pick<
       IWorkflowStore,
       | 'getItemRuns'
+      | 'getProjectByKey'
       | 'getWorkflowRunsByIds'
       | 'listEventsForRuns'
       | 'listUsageHistories'
@@ -435,13 +428,6 @@ function stopRecordOf(run: WorkflowRun): Pick<WindowItemRun, 'stopRecord' | 'han
     ...(limit || refused ? { stopRecord: { limit, refused } } : {}),
     ...(handOffIncomplete ? { handOffIncomplete } : {}),
   };
-}
-
-function readLink(itemId: string, link: ItemLink): ItemReadLink {
-  const { from, to, ...rest } = link;
-  // A link joins two different items, so exactly one side is this item.
-  const outgoing = from.id === itemId;
-  return { ...rest, direction: outgoing ? 'outgoing' : 'incoming', other: outgoing ? to : from };
 }
 
 /**
@@ -595,7 +581,7 @@ async function readItemFacts(
   const unreadableRulings = rulingReads.filter(read => 'type' in read);
   const rulings = rulingReads.flatMap(read => ('type' in read ? [] : [read]));
   const unreadableLinks = linkReads.filter(read => 'type' in read);
-  const links = linkReads.flatMap(read => ('type' in read ? [] : [readLink(itemId, read)]));
+  const links = linkReads.flatMap(read => ('type' in read ? [] : [itemReadLink(itemId, read)]));
   const unreadableMerge: ItemMergeDegraded[] = merge !== null && 'type' in merge ? [merge] : [];
   const landing = await readLanding(source, item);
   const runConfig = await source.store.getItemRunConfig(itemId);
@@ -774,6 +760,7 @@ export async function placeItem(
       });
     return {
       ...facts,
+      project: await source.store.getProjectByKey(found.item.projectKey),
       standing,
       runs: await Promise.all(
         own.values.map(async run =>

@@ -57,8 +57,7 @@ export async function workflowItemsCommand(
   );
   if (page.items.length === 0) console.log('  none');
   const served = await drainedHosts(host.deps.store);
-  for (const read of page.items)
-    console.log(`\n${itemReadLines(read, served, project.name).join('\n')}`);
+  for (const read of page.items) console.log(`\n${itemReadLines(read, served).join('\n')}`);
   if (page.next !== null) console.log(`\nMore: archon workflow items --after ${page.next}`);
   console.log('');
   return 0;

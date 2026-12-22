@@ -9,16 +9,31 @@
  * excepts. A hold never stops or pauses work already running.
  */
 import { z } from 'zod';
+import {
+  projectLabel,
+  projectSelector,
+  registeredProjectSchema,
+  type RegisteredProject,
+} from './registered-project';
 import { workflowItemSchema } from './workflow-run';
 
 /** The id the install hold reads with: one install hold, told apart over time by `setAt`. */
 export const INSTALL_HOLD_ID = 'install';
 
+/** The registered project that has the scope's project key now; null when none does. */
+const project = registeredProjectSchema.nullable();
+const projectScopeSchema = z.object({
+  scope: z.literal('project'),
+  projectKey: z.string(),
+  project,
+});
+const itemScopeSchema = z.object({ scope: z.literal('item'), item: workflowItemSchema, project });
+
 /** What a hold or an allow covers. An item scope covers the items `part_of` it too. */
 export const holdScopeSchema = z.discriminatedUnion('scope', [
   z.object({ scope: z.literal('install') }),
-  z.object({ scope: z.literal('project'), projectKey: z.string() }),
-  z.object({ scope: z.literal('item'), item: workflowItemSchema }),
+  projectScopeSchema,
+  itemScopeSchema,
 ]);
 export type HoldScope = z.infer<typeof holdScopeSchema>;
 
@@ -44,10 +59,7 @@ export type Hold = z.infer<typeof holdSchema>;
 
 /** An exception for a project or item (and the items part_of it) to one broader hold; it ends when that hold is withdrawn. */
 export const holdAllowSchema = z.object({
-  target: z.discriminatedUnion('scope', [
-    z.object({ scope: z.literal('project'), projectKey: z.string() }),
-    z.object({ scope: z.literal('item'), item: workflowItemSchema }),
-  ]),
+  target: z.discriminatedUnion('scope', [projectScopeSchema, itemScopeSchema]),
   setBy: z.string(),
   setAt: z.string().datetime(),
   reason: z.string().nullable(),
@@ -110,33 +122,31 @@ export function keepingHolds(state: Holds, chain: HoldChain): Hold[] {
   return state.holds.filter(hold => onChain(hold.target, chain) && !excepted.has(hold.id));
 }
 
-/** How a hold or an allow names its scope: `the install`, `project <key>`, `item <key> in project <key>`. */
-export function describeHoldScope(target: HoldScope | HoldAllow['target']): string {
+/** How a hold or an allow names its scope: `the install`, `project <name>`, `item <key> in project <name>`. */
+export function describeHoldScope(target: HoldScope): string {
+  if (target.scope === 'install') return describeHoldTarget(target, null);
   return target.scope === 'item'
-    ? describeHoldTarget({
-        scope: 'item',
-        projectKey: target.item.projectKey,
-        key: target.item.key,
-      })
-    : describeHoldTarget(target);
+    ? describeHoldTarget({ ...target.item, scope: 'item' }, target.project)
+    : describeHoldTarget(target, target.project);
 }
 
-/** How an operator's target reads: `the install`, `project <key>`, `item <key> in project <key>`. */
-export function describeHoldTarget(target: HoldTarget): string {
+/** How an operator's target reads, as `describeHoldScope` words it. */
+export function describeHoldTarget(target: HoldTarget, project: RegisteredProject | null): string {
   if (target.scope === 'install') return 'the install';
-  if (target.scope === 'project') return `project ${target.projectKey}`;
-  return `item ${target.key} in project ${target.projectKey}`;
+  const named = `project ${projectLabel(target.projectKey, project)}`;
+  return target.scope === 'project' ? named : `item ${target.key} in ${named}`;
 }
 
 /**
- * The CLI flags that name a hold's scope or an operator's target again, for a command an
- * operator runs next: `--install`, `--project <key>`, or `--project <key> --item <key>`.
+ * The CLI flags that name a hold's scope again, for a command an operator runs next:
+ * `--install`, `--project <id>`, or `--project <id> --item <key>` (`projectSelector`).
  */
-export function holdScopeFlags(target: HoldScope | HoldTarget): string {
+export function holdScopeFlags(target: HoldScope): string {
   if (target.scope === 'install') return '--install';
-  if (target.scope === 'project') return `--project ${target.projectKey}`;
-  const item = 'item' in target ? target.item : target;
-  return `--project ${item.projectKey} --item ${item.key}`;
+  if (target.scope === 'project')
+    return `--project ${projectSelector(target.projectKey, target.project)}`;
+  const { item, project } = target;
+  return `--project ${projectSelector(item.projectKey, project)} --item ${item.key}`;
 }
 
 /** `the hold on project sasha (set by x at t: reason)`. */

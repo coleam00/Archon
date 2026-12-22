@@ -89,6 +89,7 @@ export type TransactionView = Omit<
   | 'readCheckoutRefusal'
   | 'listCheckoutPaths'
   | 'getItemRuns'
+  | 'getProjectByKey'
   | 'getItem'
   | 'listItemRulings'
   | 'recordItemRuling'

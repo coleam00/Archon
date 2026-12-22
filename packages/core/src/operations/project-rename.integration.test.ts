@@ -19,6 +19,9 @@ import {
 } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
+import { itemProject } from '@archon/workflows/attention-queue';
+import { readItem } from '@archon/workflows/item-read';
+import { describeHold, holdScopeFlags } from '@archon/workflows/schemas/hold';
 import { resolveProjectPaths } from '@archon/workflows/run-paths';
 import { selectCredential } from '../credentials/selection';
 import * as codebases from '../db/codebases';
@@ -30,7 +33,7 @@ import { createRegisteredWorktree } from '../workflows/registered-worktree';
 import { createSqlWorkflowHost } from '../workflows/sql-host';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import type { Codebase } from '../schemas/codebase';
-import { projectRefOf } from './attention-queue';
+import { attentionQueueSource, projectRefOf } from './attention-queue';
 
 const OLD = 'Widinglabs/sasha-demo';
 const NEW = 'sasharec/sasha';
@@ -156,7 +159,7 @@ test('a renamed project keeps its items, runs, holds, state, credentials, files 
     await getDatabase().withTransaction(query => continuedItem(query, before.id, run.id))
   ).toBe(item.id);
   await expect(store.claimPendingWorkflowRun(next.id, before.default_cwd)).rejects.toThrow(
-    /held by the hold on project/
+    `held by the hold on project ${NEW}`
   );
   expect((await store.getStateDocument({ kind: 'project', key: OLD }, 'notes'))?.value).toEqual({
     a: 1,
@@ -261,6 +264,38 @@ test('text that names one project and keys another is ambiguous, never guessed',
       kind: 'found',
       project: { codebaseId: id, key },
     });
+});
+
+test('after another project takes the freed name, text names the right project and its commands resolve', async () => {
+  const [first, second] = [await registered(OLD, 'demo'), await registered('acme/api', 'api')];
+  const host = createSqlWorkflowHost();
+  const { store } = host.deps;
+  const item = { projectKey: OLD, key: 'pr-1' };
+  await store.setHold({ target: { scope: 'item', ...item }, setBy: 'op', reason: null });
+  await codebases.renameCodebase(first.id, NEW);
+  await codebases.renameCodebase(second.id, OLD);
+  // An old row with a relative path has no key; it must not break reading the others.
+  await getDatabase().query(
+    "INSERT INTO remote_agent_codebases (id, name, default_cwd, created_at) VALUES ('broken', 'broken', 'code/broken', '2020-01-01')"
+  );
+
+  const [hold] = (await store.listHolds()).holds;
+  if (!hold) throw new Error('The hold is gone');
+  expect(hold.target).toMatchObject({ item, project: { id: first.id, name: NEW } });
+  expect(describeHold(hold)).toStartWith(`the hold on item pr-1 in project ${NEW} `);
+  expect(holdScopeFlags(hold.target)).toBe(`--project ${first.id} --item pr-1`);
+
+  const read = await readItem(attentionQueueSource(store, host.records.isolation), OLD, 'pr-1');
+  expect(read).toMatchObject({ item, project: { id: first.id, name: NEW } });
+  if (!read) throw new Error('The item is gone');
+  expect(await itemProject(store, read.item)).toEqual({
+    key: OLD,
+    codebaseId: first.id,
+    name: NEW,
+  });
+  // A key no registered project has shows as itself.
+  expect(await store.getProjectByKey('acme/gone')).toBeNull();
+  expect(await store.getProjectByKey('acme/api')).toEqual({ id: second.id, name: OLD });
 });
 
 test('projects of a shipped database keep their storage through the upgrade and a rename', async () => {
