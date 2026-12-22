@@ -13,10 +13,10 @@ export const GIT_TIMEOUT_MS = 60_000;
 
 /**
  * The bound on git work that walks or writes the whole tree (status, ls-files, archive) or
- * runs checkout hooks (worktree add and remove). It grows with the checkout's size, and a
- * post-checkout hook may lint or install: five minutes is generous for that while still
- * catching a genuine hang. The same bound isolation gives its worktree operations (#1029,
- * #1119).
+ * runs checkout hooks: worktree create, checkout, remove and branch-delete, in isolation and
+ * in exec-code fixtures. It grows with the checkout's size, and a post-checkout hook may lint
+ * or install: five minutes is generous for that while still catching a genuine hang, such as
+ * a credential prompt with no terminal (#1029, #1119).
  */
 export const GIT_TREE_TIMEOUT_MS = 5 * 60_000;
 

@@ -3,6 +3,7 @@
  * locked checkout of the request's branch, finish its setup, and unlock it.
  */
 
+import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
 import { randomUUID } from 'crypto';
 import { access, stat, writeFile } from 'fs/promises';
 import { join } from 'path';
@@ -48,7 +49,6 @@ import { worktreeBaseFor, worktreePathFor } from './location';
 import { releaseSetupLock, rollBackOnFailure } from './setup-lock';
 import {
   CREATION_MARKER,
-  GIT_OPERATION_TIMEOUT_MS,
   getForkReviewBranch,
   getLog,
   pathExists,
@@ -312,7 +312,7 @@ async function checkOutBranch(
   if (prHead) {
     await rollBackOnFailure(repoPath, worktreePath, setupLockReason, () =>
       execFileAsync('git', ['-C', worktreePath, 'checkout', '--quiet', '--detach'], {
-        timeout: GIT_OPERATION_TIMEOUT_MS,
+        timeout: GIT_TREE_TIMEOUT_MS,
       })
     );
   }

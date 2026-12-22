@@ -3,6 +3,7 @@
  * request needs into a new locked worktree, and deleting branches on destroy.
  */
 
+import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
 import { createHash } from 'crypto';
 
 import {
@@ -21,7 +22,7 @@ import { sameDirectory } from '@archon/paths/canonical-path';
 import { ExistingBranchDivergedError, IsolationFailure, recordCleanupFailure } from '../../errors';
 import type { DestroyResult, IsolationRequest, PRIsolationRequest, PrHeadFetch } from '../../types';
 import { WorktreeAddError, addLockedWorktree, rollBackOnFailure } from './setup-lock';
-import { GIT_OPERATION_TIMEOUT_MS, getForkReviewBranch, getLog } from './shared';
+import { getForkReviewBranch, getLog } from './shared';
 import type { WorktreeRemote } from './shared';
 
 /**
@@ -110,7 +111,7 @@ async function localBranchExists(repoPath: string, branchName: string): Promise<
     const { stdout } = await execFileAsync(
       'git',
       ['-C', repoPath, 'rev-parse', '--verify', '--quiet', `refs/heads/${branchName}`],
-      { timeout: GIT_OPERATION_TIMEOUT_MS }
+      { timeout: GIT_TREE_TIMEOUT_MS }
     );
     return stdout.trim().length > 0;
   } catch (error) {
@@ -128,7 +129,7 @@ async function remoteBranchExists(
   const read = await inspectRemoteBranch(
     { kind: 'local', repoPath: toRepoPath(repoPath), remote, env },
     branchName,
-    { timeoutMs: GIT_OPERATION_TIMEOUT_MS }
+    { timeoutMs: GIT_TREE_TIMEOUT_MS }
   );
   if (read.status === 'available') return read.exists;
   throw new Error(
@@ -214,7 +215,7 @@ async function createFromSameRepoPR(
     await execFileAsync(
       'git',
       ['-C', worktreePath, 'branch', '--set-upstream-to', `${remote}/${prBranch}`],
-      { timeout: GIT_OPERATION_TIMEOUT_MS }
+      { timeout: GIT_TREE_TIMEOUT_MS }
     );
   } catch (trackingError) {
     getLog().warn({ err: trackingError, worktreePath, prBranch }, 'upstream_tracking_failed');
@@ -283,11 +284,11 @@ async function createFromForkPR(
   await rollBackOnFailure(toRepoPath(repoPath), worktreePath, setupLockReason, async () => {
     if (await localBranchExists(repoPath, reviewBranch)) {
       await execFileAsync('git', ['-C', repoPath, 'branch', '-D', reviewBranch], {
-        timeout: GIT_OPERATION_TIMEOUT_MS,
+        timeout: GIT_TREE_TIMEOUT_MS,
       });
     }
     await execFileAsync('git', ['-C', worktreePath, 'checkout', '-b', reviewBranch, head.commit], {
-      timeout: GIT_OPERATION_TIMEOUT_MS,
+      timeout: GIT_TREE_TIMEOUT_MS,
     });
   });
 }
@@ -475,7 +476,7 @@ async function cutBranch(
     setupLockReason,
     () =>
       execFileAsync('git', ['-C', worktreePath, 'rev-parse', '--verify', 'HEAD^{commit}'], {
-        timeout: GIT_OPERATION_TIMEOUT_MS,
+        timeout: GIT_TREE_TIMEOUT_MS,
       })
   );
   return { cutFromCommit: cutFrom.trim(), branchCreated: true };
@@ -502,7 +503,7 @@ async function catchUpWithRemote(
   const { stdout: counts } = await execFileAsync(
     'git',
     ['-C', repoPath, 'rev-list', '--left-right', '--count', `${localRefName}...${remoteRefName}`],
-    { timeout: GIT_OPERATION_TIMEOUT_MS }
+    { timeout: GIT_TREE_TIMEOUT_MS }
   );
   const [localOnly, remoteOnly] = counts.trim().split(/\s+/).map(Number);
   if (localOnly > 0 && remoteOnly > 0) {
@@ -532,7 +533,7 @@ export async function deleteBranchTracked(
 ): Promise<boolean> {
   try {
     await execFileAsync('git', ['-C', repoPath, 'branch', '-D', branchName], {
-      timeout: GIT_OPERATION_TIMEOUT_MS,
+      timeout: GIT_TREE_TIMEOUT_MS,
     });
     getLog().debug({ repoPath, branchName }, 'branch_deleted');
     return true;
