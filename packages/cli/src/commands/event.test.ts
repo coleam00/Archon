@@ -188,5 +188,10 @@ describe('archon event', () => {
     expect(stdout).toContain('label factory, added by Wirasm');
     expect(stdout).toContain('set: labellers Wirasm');
     expect(stdout).toContain(join(home, 'events', 'bindings', 'intake.json'));
+
+    await writeFile(join(home, 'events', 'sources', 'github.json'), '{');
+    const broken = (await event('list')).stdout;
+    expect(broken).not.toContain('No event source is configured');
+    expect(broken).toContain('its source does not load, so nothing starts it');
   });
 });

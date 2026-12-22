@@ -57,17 +57,18 @@ const reportLines = (heading: string, reports: readonly TriggerFileReport[]): st
 export function eventsText(read: EventsRead): string {
   const { sources, projects, watchers, faults, oldSources, olderWakers } = read;
   return [
-    ...(sources.length === 0
+    // A source file that does not read is among the faults, and is not a missing one.
+    ...(sources.length + faults.length === 0
       ? [
           `No event source is configured in ${read.directory}. Add one: archon event source add <file>`,
         ]
-      : [
+      : headed(
           'Sources:',
-          ...sources.map(
+          sources.map(
             ({ sourceInstanceId, module, everySeconds, loaded, file }) =>
               `  ${sourceInstanceId}: ${module}, ${everySeconds === null ? 'does not observe' : `polled every ${String(everySeconds)}s`}${loaded ? '' : ', does not load as it is'} (${file})`
-          ),
-        ]),
+          )
+        )),
     ...projects.flatMap(({ project, events, fires }) => [
       ...headed(`${project?.name ?? 'No registered project'}:`, [
         ...events.filter(({ cwd }) => cwd !== null).flatMap(bindingLines),

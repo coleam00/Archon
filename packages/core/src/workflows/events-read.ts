@@ -250,6 +250,29 @@ function reasonOf(
     : null;
 }
 
+/** What a binding's plugin says of it, on the source it runs in; nothing when it says nothing. */
+function describedPart(
+  source: LoadedSource | undefined,
+  description: DescribedBinding | undefined
+) {
+  if (description === undefined)
+    return {
+      ...{ described: false, event: null, repo: null, workflow: null, cwd: null, labels: [] },
+      ...{ observed: null, everySeconds: null, delivered: null },
+    };
+  const { event, repo = null, workflow, cwd, reads, delivered } = description;
+  const everySeconds = reads.length > 0 ? (source?.everySeconds ?? null) : null;
+  return {
+    ...{ described: true, event, repo, workflow, cwd, delivered },
+    labels: reads.flatMap(read =>
+      read.kind === 'label'
+        ? [{ label: read.label, labellers: read.labellers ? [...read.labellers] : null }]
+        : []
+    ),
+    ...{ observed: everySeconds !== null, everySeconds },
+  };
+}
+
 function listedBinding(
   file: EventBindingFile,
   set: EventSetSnapshot,
@@ -264,29 +287,13 @@ function listedBinding(
   const { sourceInstanceId = '(unreadable)', bindingId = '(unreadable)' } = ids;
   const last = reads(sourceInstanceId, bindingId);
   const keptBy = source === undefined ? watchersRunning(file.file, watchers) : [];
-  const observed =
-    description === undefined
-      ? null
-      : source?.everySeconds !== undefined && description.reads.length > 0;
   return {
     sourceInstanceId,
     bindingId,
     file: file.file,
-    described: description !== undefined,
-    event: description?.event ?? null,
-    repo: description?.repo ?? null,
-    workflow: description?.workflow ?? null,
-    cwd: description?.cwd ?? null,
-    labels: (description?.reads ?? []).flatMap(read =>
-      read.kind === 'label'
-        ? [{ label: read.label, labellers: read.labellers ? [...read.labellers] : null }]
-        : []
-    ),
+    ...describedPart(source, description),
     settings: file.entry?.settings ?? {},
     pack: file.entry?.pack ?? null,
-    observed,
-    everySeconds: observed ? (source?.everySeconds ?? null) : null,
-    delivered: description?.delivered ?? null,
     keptBy,
     reason: reasonOf(fault, keptBy, source, description),
     lastRead: last?.lastRead ?? null,
