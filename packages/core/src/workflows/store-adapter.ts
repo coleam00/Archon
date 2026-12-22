@@ -490,6 +490,7 @@ export function createWorkflowStore(): IWorkflowStore {
     replaceStartBindingIntent: resourceStarts.replaceStartBindingIntent,
     returnQueuedStartToPreparation: resourceStarts.returnQueuedStartToPreparation,
     cancelResumableRunsForConversation: workflowDb.cancelResumableRunsForConversation,
+    listResumableRunsForConversation: workflowDb.listResumableRunsForConversation,
     deleteWorkflowNodeSessions: workflowNodeSessionDb.deleteWorkflowNodeSessions,
     listWorkflowRuns: workflowDb.listDashboardRuns,
     findOpenWorkRuns: workflowDb.findOpenWorkRuns,

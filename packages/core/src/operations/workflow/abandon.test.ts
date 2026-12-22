@@ -37,6 +37,7 @@ import {
   mockListWorkflowRuns,
   mockCancelWorkflowRun,
   mockCancelResumableRunsForConversation,
+  mockListResumableRunsForConversation,
   mockFindChildRuns,
   mockGetRunAncestry,
   mockReclaimContainerEnv,
@@ -982,6 +983,167 @@ describe('abandon owned worktrees', () => {
         }
       }
     );
+  });
+
+  // `/reset` judges each run's executor the way single abandon does, and refuses the whole
+  // reset while one answers or cannot be asked: nothing is cancelled or released.
+  describe('/reset of a paused parent its finished sub-run may continue', () => {
+    const resetOperations = (probe: WorkflowOperationsDeps['probeRunOwner']) =>
+      createWorkflowOperations({
+        getUserRole: async () => undefined,
+        store,
+        hostStore: { isolation: isolationStore },
+        requestDetachedRunStop: mockRequestDetachedRunStop,
+        isRunOwnedByThisProcess,
+        probeRunOwner: probe,
+        reclaimContainerEnv: mockReclaimContainerEnv,
+        reclaimRunWorktree: reclaim,
+        releaseRunResources: mockReleaseRunResources,
+      });
+    function pausedParentAndChild(): { parent: WorkflowRun; child: WorkflowRun } {
+      const parent = owned(`reset-parent-${randomUUID()}`, { status: 'paused' });
+      const child = owned(`reset-child-${randomUUID()}`, {
+        parent_run_id: parent.id,
+        status: 'completed',
+      });
+      mockFindChildRuns.mockImplementation(async id => (id === parent.id ? [child] : []));
+      mockListResumableRunsForConversation.mockResolvedValue([parent]);
+      return { parent, child };
+    }
+    const refusedReset = async (reset: Promise<unknown>) => {
+      const error = await reset.then(
+        () => {
+          throw new Error('expected reset to be refused');
+        },
+        (rejection: unknown) => rejection
+      );
+      expect(error).toBeInstanceOf(AbandonRefusedError);
+      expect(mockCancelResumableRunsForConversation).not.toHaveBeenCalled();
+      expect(reclaim).not.toHaveBeenCalled();
+      expect(mockReleaseRunResources).not.toHaveBeenCalled();
+      return error as InstanceType<typeof AbandonRefusedError>;
+    };
+    beforeEach(() => {
+      mockCancelResumableRunsForConversation.mockReset();
+      mockCancelResumableRunsForConversation.mockResolvedValue([]);
+      mockListResumableRunsForConversation.mockReset();
+      mockListResumableRunsForConversation.mockResolvedValue([]);
+      mockReleaseRunResources.mockClear();
+    });
+
+    test('refuses while that process answers, naming the parent and the endpoint', async () => {
+      const { parent, child } = pausedParentAndChild();
+      const live = await startRunLiveOwner(child.id);
+      try {
+        const error = await refusedReset(
+          resetOperations(probeRunOwner).abandonResumableRunsForConversation('conv-1', operator)
+        );
+
+        expect(error.reason).toBe('not_stopped');
+        expect(error.message).toStartWith('Reset refused; no run was changed');
+        expect(error.message).toContain(`Run ${parent.id} is still executed`);
+        expect(error.message).toContain(`at run ${child.id}`);
+      } finally {
+        await live.close();
+      }
+    });
+
+    // Root bypasses the socket permission check.
+    test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'refuses when that process cannot be asked',
+      async () => {
+        const { parent, child } = pausedParentAndChild();
+        const live = await startRunLiveOwner(child.id);
+        chmodSync(runLiveOwnerPath(child.id), 0o000);
+        try {
+          const error = await refusedReset(
+            resetOperations(probeRunOwnerEndpoint).abandonResumableRunsForConversation(
+              'conv-1',
+              operator
+            )
+          );
+
+          expect(error.reason).toBe('not_stopped');
+          expect(error.message).toContain(
+            `Run ${parent.id} is executed by the process listening at run ${child.id}, which could not be asked`
+          );
+        } finally {
+          await live.close();
+        }
+      }
+    );
+
+    // The probe runs outside the store's lock: a snapshot that is not the probed set refuses.
+    test.each([
+      ['a run joined', (run: WorkflowRun) => [run, owned('joined', { status: 'failed' })]],
+      ['a run changed status', (run: WorkflowRun) => [{ ...run, status: 'failed' as const }]],
+    ])('refuses when %s between the probe and the lock', async (_case, lockedFrom) => {
+      const run = owned(`reset-${randomUUID()}`);
+      mockListResumableRunsForConversation.mockResolvedValue([run]);
+      mockCancelResumableRunsForConversation.mockImplementationOnce(
+        async (_id, assertMayCancel) => {
+          assertMayCancel?.(lockedFrom(run));
+          return lockedFrom(run);
+        }
+      );
+
+      const error = await resetOperations(probeRunOwner)
+        .abandonResumableRunsForConversation('conv-1', operator)
+        .catch((rejection: unknown) => rejection);
+
+      expect(error).toBeInstanceOf(AbandonRefusedError);
+      expect((error as InstanceType<typeof AbandonRefusedError>).reason).toBe('not_running');
+      expect(reclaim).not.toHaveBeenCalled();
+      expect(mockReleaseRunResources).not.toHaveBeenCalled();
+    });
+
+    test('a file-store parent stays paused with its checkout while that process answers', async () => {
+      const root = scratchRoot();
+      const fileStore = await createFileWorkflowStore({ root });
+      const parent = await fileStore.createWorkflowRun({
+        workflow_name: 'parent',
+        user_message: '',
+        origin: { conversationId: 'conv-1' },
+        metadata: owned().metadata,
+      });
+      const child = await fileStore.createWorkflowRun({
+        workflow_name: 'child',
+        user_message: '',
+        parent_run_id: parent.id,
+        metadata: owned().metadata,
+      });
+      await commit(root, [parent.id, child.id], async runs => {
+        const paused = runs.get(parent.id);
+        const completed = runs.get(child.id);
+        if (!paused || !completed) throw new Error('Missing run');
+        paused.status = 'paused';
+        completed.status = 'completed';
+        return { result: undefined, changes: { runs: [{ run: paused }, { run: completed }] } };
+      });
+      const live = await startRunLiveOwner(child.id);
+      try {
+        const error = await createWorkflowOperations({
+          getUserRole: async () => undefined,
+          store: fileStore,
+          hostStore: { isolation: isolationStore },
+          requestDetachedRunStop: mockRequestDetachedRunStop,
+          isRunOwnedByThisProcess,
+          probeRunOwner,
+          reclaimContainerEnv: mockReclaimContainerEnv,
+          reclaimRunWorktree: reclaim,
+          releaseRunResources: mockReleaseRunResources,
+        })
+          .abandonResumableRunsForConversation('conv-1', operator)
+          .catch((rejection: unknown) => rejection);
+
+        expect(error).toBeInstanceOf(AbandonRefusedError);
+        expect((await fileStore.getWorkflowRun(parent.id))?.status).toBe('paused');
+        expect(reclaim).not.toHaveBeenCalled();
+        expect(mockReleaseRunResources).not.toHaveBeenCalled();
+      } finally {
+        await live.close();
+      }
+    });
   });
 
   test('cancels before release, releases children before root, and reports each removal', async () => {
