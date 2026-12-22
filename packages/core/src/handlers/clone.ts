@@ -47,24 +47,20 @@ import {
   repositoryRegistrationPath,
 } from '../services/codebase-checkout-resolver';
 import { assertAbsoluteDefaultCwd, missingCheckoutMessage } from '../utils/codebase-path';
-import {
-  allocateProjectName,
-  type ProjectIdentity,
-} from '../services/project-registration-identity';
+import { allocateProjectName, type NewProject } from '../services/project-registration-identity';
 import {
   expandTilde,
   getCommandFolderSearchPaths,
-  ensureProjectStructure,
-  ensureFolderProjectStructure,
-  getFolderProjectRoot,
+  ensureProjectStorage,
+  getManagedSourcePath,
   getProjectSourcePath,
+  getProjectStoragePaths,
   createProjectSourceSymlink,
   parseOwnerRepo,
-  resolveRepoProjectIdentity,
-  slugifyFolderName,
+  resolveProjectStorageKey,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { parseGitRemote } from '@archon/paths/git-remote';
 import { findCommandFiles } from '../utils/commands';
@@ -174,7 +170,7 @@ export function rejectExistingChoice(existing: Codebase, options: RegistrationOp
 
 async function claimProjectName(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>,
-  project: ProjectIdentity
+  project: NewProject
 ): Promise<string> {
   return allocateProjectName(project, await codebases.listCodebaseClaims());
 }
@@ -382,8 +378,7 @@ async function reuseRegisteredCheckout(
   appSource: ReturnType<typeof appRepository>
 ): Promise<RegisterResult> {
   rejectExistingChoice(existing, options);
-  const identity = resolveRepoProjectIdentity(existing.name, existing.default_cwd);
-  const managedSource = identity && getProjectSourcePath(identity.owner, identity.repo);
+  const managedSource = getManagedSourcePath(existing);
   const isManaged =
     managedSource !== null && resolve(existing.default_cwd) === resolve(managedSource);
   const checkoutPath = isManaged ? resolve(existing.default_cwd) : existing.default_cwd;
@@ -395,14 +390,14 @@ async function reuseRegisteredCheckout(
     missing = true;
   }
   if (missing) {
-    if (!identity || !isManaged)
+    if (!isManaged)
       throw new ProjectRegistrationError(
         missingCheckoutMessage(existing.name, existing.default_cwd)
       );
     const remoteUrl = existing.repository_url ?? workingUrl;
     await assertSavedCheckoutRemote(existing.default_cwd, remoteUrl, managedSource);
     const credentials = await repositoryCredentials(workingUrl, options);
-    await ensureProjectStructure(identity.owner, identity.repo).catch(refuseOccupiedSource);
+    await ensureProjectStorage(existing).catch(refuseOccupiedSource);
     await addSafeDirectory(toRepoPath(checkoutPath));
     await cloneCheckout(workingUrl, checkoutPath, credentials);
   } else if (existing.repository_url) {
@@ -715,14 +710,16 @@ function registrationName(localPath: string, remoteUrl: string | null): string {
 
 /** Create the project structure and its source symlink to the real checkout. */
 async function createRegisteredProjectStorage(name: string, localPath: string): Promise<void> {
-  const identity = resolveRepoProjectIdentity(name, localPath);
-  if (!identity)
+  const key = resolveProjectStorageKey(
+    { name, default_cwd: localPath, storage_key: null },
+    localPath
+  );
+  if (key.kind !== 'repo')
     throw new ProjectRegistrationError(`Cannot derive project storage for ${localPath}`);
-  const { owner: projOwner, repo: projRepo } = identity;
-  await ensureProjectStructure(projOwner, projRepo).catch(refuseOccupiedSource);
-  await createProjectSourceSymlink(projOwner, projRepo, localPath).catch(refuseOccupiedSource);
+  const { owner, repo } = key;
+  await createProjectSourceSymlink(owner, repo, localPath).catch(refuseOccupiedSource);
   getLog().info(
-    { owner: projOwner, repo: projRepo, path: getProjectSourcePath(projOwner, projRepo) },
+    { owner, repo, path: getProjectSourcePath(owner, repo) },
     'project_structure_created'
   );
 }
@@ -798,14 +795,12 @@ export async function registerFolder(
   }));
   if (!created) return existingFolder(codebase, resolvedPath, choice);
 
-  const slug = slugifyFolderName(codebase.name);
   getLog().info(
     {
       name: codebase.name,
       path: resolvedPath,
       id: codebase.id,
-      slug,
-      storage: getFolderProjectRoot(slug),
+      storage: getProjectStoragePaths(resolveProjectStorageKey(codebase, resolvedPath)).root,
     },
     'project.register_folder_completed'
   );
@@ -828,10 +823,10 @@ async function createFolderRow(
   name: string | undefined,
   findRegistered: () => Promise<Codebase | null>
 ): Promise<{ codebase: Codebase; created: boolean }> {
+  const folder = { kind: 'folder' as const, default_cwd: resolvedPath };
   const projectName = await claimProjectName(codebases, {
-    kind: 'folder',
+    ...folder,
     name: name?.trim() || basename(resolvedPath),
-    default_cwd: resolvedPath,
   });
   // As in createRepositoryRow: a registration of this folder that committed before the claims
   // were read made this caller claim a free `-2` name, whose storage would belong to nothing.
@@ -840,12 +835,8 @@ async function createFolderRow(
 
   // Create the _folder/<slug>/{artifacts,logs} storage structure (no source/,
   // no worktrees/ — folder projects are never git-isolated).
-  await ensureFolderProjectStructure(slugifyFolderName(projectName));
-  const codebase = await codebases.createCodebase({
-    name: projectName,
-    default_cwd: resolvedPath,
-    kind: 'folder',
-  });
+  await ensureProjectStorage({ ...folder, name: projectName, storage_key: null });
+  const codebase = await codebases.createCodebase({ ...folder, name: projectName });
   return { codebase, created: true };
 }
 

@@ -358,6 +358,7 @@ describe('workflowStatusCommand', () => {
             id: 'cb-project-a',
             name: 'owner/project-a',
             default_cwd: canonical,
+            storage_key: null,
           }
         : null
     );
@@ -391,6 +392,7 @@ describe('workflowStatusCommand', () => {
         id: 'cb-project-a',
         name: 'owner/project-a',
         default_cwd: '/workspace/project-a',
+        storage_key: null,
         kind: 'repo',
       });
     mockListDashboardRuns.mockResolvedValueOnce(statusRuns([]));
@@ -459,6 +461,7 @@ describe('workflowStatusCommand', () => {
       id: 'cb-project-a',
       name: 'owner/project-a',
       default_cwd: '/workspace/project-a',
+      storage_key: null,
     });
     mockListDashboardRuns.mockResolvedValueOnce(
       statusRuns([
@@ -1035,6 +1038,36 @@ describe('workflowGetCommand', () => {
     expect(text).not.toContain('Usage:');
   });
 
+  it('shows a paused run asked to stop as stopping, without its question', async () => {
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackStoreRoot);
+    const run = await store.createWorkflowRun({ workflow_name: 'gated', user_message: '' });
+    await store.claimPendingWorkflowRun(run.id, '/tmp/usage-fixture');
+    await store.pauseWorkflowRunForWait(
+      run.id,
+      {
+        owner: 'node',
+        nodeId: 'gate',
+        kind: 'attention',
+        form: 'approval',
+        pauseId: 'gate-1',
+        waitingSince: '2026-12-07T03:00:00.000Z',
+        message: 'Ship it?',
+      },
+      { kind: 'started', stepName: 'gate' }
+    );
+    await store.requestRunStop(run.id, { at: '2026-12-07T04:00:00.000Z', by: null });
+    const host = createTestWorkflowHost();
+    host.deps.store = store;
+    consoleSpy.mockClear();
+    expect(await workflowGetCommand(host, run.id)).toBe(0);
+    const text = consoleSpy.mock.calls
+      .map(([chunk]: readonly unknown[]) => String(chunk))
+      .join('\n');
+    expect(text).toContain('paused, stopping since 2026-12-07T04:00:00.000Z');
+    expect(text).not.toMatch(/Ship it\?|Wait:|Occurrence:|workflow answer/);
+  });
+
   it('reports creation age and JSON creation time after an actual store resume', async () => {
     const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
     const store = await createScratchWorkflowStore(trackStoreRoot);
@@ -1388,6 +1421,49 @@ describe('workflowGetCommand', () => {
 
     const payload = JSON.parse(firstJsonPayload(stdoutSpy)) as { parseWarnings?: string[] };
     expect(payload.parseWarnings).toEqual(["Node 'plan': unknown key 'interactive'"]);
+  });
+
+  it('shows the notices a run recorded, in text and as valid JSON in both modes', async () => {
+    const workflowEventsDb = await import('@archon/core/db/workflow-events');
+    const text =
+      "This run's worktree is still locked. Unlock it: `git -C '/a b' worktree unlock .`";
+    const labels = { kind: 'worktree_creation_warning' };
+    const at = new Date().toISOString();
+    const get = async (json: boolean, verbose: boolean): Promise<void> => {
+      await queueRun({
+        id: 'run-notice',
+        workflow_name: 'build',
+        working_path: '/repo',
+        status: 'completed',
+        started_at: new Date(),
+        metadata: {},
+      });
+      (workflowEventsDb.listWorkflowEvents as ReturnType<typeof mock>).mockResolvedValueOnce([
+        {
+          id: 'e1',
+          workflow_run_id: 'run-notice',
+          event_type: 'workflow_notice',
+          step_name: null,
+          step_index: null,
+          data: { text, node: null, labels },
+          created_at: at,
+        },
+      ]);
+      expect(await workflowGetCommand(createTestWorkflowHost(), 'run-notice', json, verbose)).toBe(
+        0
+      );
+    };
+
+    await get(false, false);
+    expect(consoleSpy.mock.calls.flat().join('\n')).toContain(
+      `  Notice: ${text}  kind=worktree_creation_warning (`
+    );
+    for (const verbose of [false, true]) {
+      stdoutSpy.mockClear();
+      await get(true, verbose);
+      const payload = JSON.parse(firstJsonPayload(stdoutSpy)) as { notices?: unknown };
+      expect(payload.notices).toEqual([{ at, node: null, text, labels }]);
+    }
   });
 
   it('renders persisted skip causes in workflow get', async () => {
@@ -1771,6 +1847,7 @@ describe('workflowGetCommand', () => {
         kind: 'repo',
         name: 'new/widget',
         default_cwd: '/repos/widget',
+        storage_key: null,
       });
 
       await workflowGetCommand(createTestWorkflowHost(), runId, true);

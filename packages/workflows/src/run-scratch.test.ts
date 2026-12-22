@@ -18,6 +18,8 @@ import {
   releaseRunScratch,
   removeRunScratch,
 } from './run-scratch';
+import type { Hold } from './schemas/hold';
+import { NO_RUN_HOLDS } from './test-utils';
 
 const trackTempRoot = trackTempRoots();
 
@@ -31,13 +33,36 @@ function runStorage(): { id: string; root: string; artifactsDir: string } {
   return { id, root, artifactsDir: getRunArtifactsDirForRoot(root, id) };
 }
 
+test('keeps the scratch of a run a run hold names', async () => {
+  const { id, root, artifactsDir } = runStorage();
+  const scratch = getRunScratchDir(artifactsDir);
+  await mkdir(scratch, { recursive: true });
+  const run = { id, output_root: root, working_path: null, metadata: ownedBy(process.pid) };
+  const hold: Hold = {
+    id: 'hold',
+    target: { scope: 'run', runId: id },
+    setBy: 'engine',
+    setAt: new Date().toISOString(),
+    reason: null,
+    setId: 'hold',
+  };
+
+  await releaseRunScratch(
+    { ...NO_RUN_HOLDS, listHolds: async () => ({ holds: [hold], allows: [] }) },
+    run
+  );
+  expect(existsSync(scratch)).toBe(true);
+  await releaseRunScratch(NO_RUN_HOLDS, run);
+  expect(existsSync(scratch)).toBe(false);
+});
+
 test('retains untagged evidence when releasing scratch', async () => {
   const { id, root, artifactsDir } = runStorage();
   const checkout = join(getRunScratchDir(artifactsDir), 'bisect', 'node_modules', 'pkg');
   await mkdir(checkout, { recursive: true });
   await writeFile(join(artifactsDir, 'report.md'), 'evidence');
 
-  await releaseRunScratch({
+  await releaseRunScratch(NO_RUN_HOLDS, {
     id,
     output_root: root,
     working_path: null,
@@ -56,7 +81,7 @@ test("a container run's scratch is left for its container teardown", async () =>
   const cache = join(artifactsDir, 'cache');
   await tagged(cache);
 
-  await releaseRunScratch({
+  await releaseRunScratch(NO_RUN_HOLDS, {
     id,
     output_root: root,
     working_path: null,
@@ -74,7 +99,7 @@ test('scratch is kept while a process on this host may still execute the run', a
   const cache = join(artifactsDir, 'cache');
   await tagged(cache);
 
-  await releaseRunScratch({
+  await releaseRunScratch(NO_RUN_HOLDS, {
     id,
     output_root: root,
     working_path: null,
@@ -138,7 +163,7 @@ test.each(['real', 'root-link', 'engine-link', 'scratch-link'] as const)(
     // Uncommitted work never keeps a scratch worktree registered.
     await writeFile(join(inScratch, 'dirty.txt'), 'tried a mutation');
 
-    await releaseRunScratch({
+    await releaseRunScratch(NO_RUN_HOLDS, {
       id,
       output_root: root,
       working_path: repo,
@@ -196,7 +221,7 @@ test.each(['inside', 'worktree', 'ancestor', 'scratch', 'engine'] as const)(
               : join(artifactsDir, '.archon');
     await tagged(cache);
     await writeFile(join(artifactsDir, 'report.md'), 'evidence');
-    await releaseRunScratch({
+    await releaseRunScratch(NO_RUN_HOLDS, {
       id,
       output_root: root,
       working_path: repo,
@@ -342,7 +367,7 @@ test.each(['root', 'engine', 'scratch'] as const)(
           : getRunScratchDir(artifactsDir);
     await mkdir(join(linkPath, '..'), { recursive: true });
     await symlink(outside, linkPath, 'junction');
-    await releaseRunScratch({
+    await releaseRunScratch(NO_RUN_HOLDS, {
       id,
       output_root: root,
       working_path: outside,

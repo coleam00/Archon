@@ -15,7 +15,7 @@ export function describeItemChangeConformance(
     try {
       const { store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const fromRun = { runId: 'run-1', nodePath: 'build' };

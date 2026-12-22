@@ -9,7 +9,7 @@ import { compileDiscoveryPlugin } from '@archon/forge/test-fixtures';
 import { removeTempTree, skipCompiledBinaryTests, trackTempRoots } from '@archon/paths/test-utils';
 import { receiptPath } from '@archon/plugin-manifest/store';
 import { claudeDescriptor } from '@archon/providers';
-import { pluginCommand } from './plugin';
+import { installedEvent, pluginCommand } from './plugin';
 import { stagingName, type PluginCommandEnvironment } from './plugin-common';
 import { parsePluginRef } from './plugin-source';
 
@@ -345,6 +345,92 @@ describe.skipIf(skipCompiled)('archon plugin', () => {
   });
 });
 
+describe('archon plugin list --updates', () => {
+  /** A hand-written receipt, so no executable has to be installed. */
+  async function receiptFor(
+    env: PluginCommandEnvironment,
+    id: string,
+    { tag = 'v2.0.0', ...fields }: { tag?: string } & Record<string, unknown> = {}
+  ): Promise<void> {
+    const file = receiptPath(env.pluginsDir, id);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(
+      file,
+      JSON.stringify({
+        schemaVersion: 1,
+        id,
+        manifest: manifest(),
+        tag,
+        commit: commits.get(tag),
+        installedAt: new Date().toISOString(),
+        files: [{ path: 'archon-forge-github', sha256: 'b'.repeat(64) }],
+        ...fields,
+      })
+    );
+  }
+
+  async function updates(env: PluginCommandEnvironment): Promise<string> {
+    const log = spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      expect(await pluginCommand('list', [], env, { updates: true })).toBe(0);
+      return log.mock.calls.join('\n');
+    } finally {
+      log.mockRestore();
+    }
+  }
+
+  test.each([
+    ['v2.0.0', 'v1.0.0', 'update installs v1.0.0'],
+    ['v2.0.0', 'v2.0.0', 'up to date'],
+    ['v2.0.0', 'v3.0.0', 'update to v3.0.0 refused: owner/repo/plugins/forge-github requires'],
+    // The installed version itself, once Archon moved outside its range.
+    ['v3.0.0', 'v3.0.0', 'update to v3.0.0 refused: owner/repo/plugins/forge-github requires'],
+    // The latest release is now another kind: the installer's own refusal.
+    ['v2.0.0', 'pack-0.1.0', 'is now a workflow-pack plugin, not forge'],
+  ])(
+    'compares an executable plugin with the latest release (%s installed, %s latest)',
+    async (tag, latest, label) => {
+      const env = await environment();
+      await receiptFor(env, ID, { tag });
+      latestTag = latest;
+      try {
+        expect(await updates(env)).toContain(label);
+      } finally {
+        latestTag = 'v1.0.0';
+      }
+    }
+  );
+
+  const GITHUB_FORGE = 'coleam00/Archon/plugins/forge-github';
+  // Stands in for Slack: first-party, and nothing an install runs from source.
+  const OTHER_FIRST_PARTY = 'coleam00/Archon/plugins/forge-other';
+
+  test.each([
+    ['quick-installer', 'updates with Archon', 'updates with Archon'],
+    ['homebrew', 'updates with Archon', 'updates with Archon'],
+    // Only release binaries move first-party plugins, so elsewhere the lookup must happen.
+    ['source', 'not used: this Archon runs it from source', 'update unknown'],
+    ['docker', 'not used: this Archon runs it from source', 'update unknown'],
+  ] as const)(
+    'on a %s install, first-party plugins say who updates them',
+    async (installKind, forge, other) => {
+      const env = await environment({
+        installKind,
+        // Nothing listens here, so a row that asks GitHub says `unknown`.
+        githubUrl: 'http://127.0.0.1:1',
+        rawUrl: 'http://127.0.0.1:1',
+      });
+      await receiptFor(env, GITHUB_FORGE);
+      await receiptFor(env, OTHER_FIRST_PARTY, {
+        manifest: manifest({ name: 'forge-other', executable: 'archon-forge-other' }),
+      });
+      const rows = (await updates(env)).split('\n');
+      expect(rows.find(row => row.startsWith(GITHUB_FORGE))).toContain(forge);
+      expect(rows.find(row => row.startsWith(OTHER_FIRST_PARTY))).toContain(other);
+    }
+  );
+});
+
 describe('archon plugin with an unreadable receipt', () => {
   const BROKEN = 'acme/broken';
   const OTHER = 'acme/other';
@@ -373,42 +459,6 @@ describe('archon plugin with an unreadable receipt', () => {
     );
     await writeFile(join(env.pluginsDir, 'archon-forge-other'), 'other');
   }
-
-  test.each([
-    ['v2.0.0', 'v1.0.0', 'update installs v1.0.0'],
-    ['v2.0.0', 'v2.0.0', 'up to date'],
-    ['v2.0.0', 'v3.0.0', 'update to v3.0.0 refused: owner/repo/plugins/forge-github requires'],
-    // The installed version itself, once Archon moved outside its range.
-    ['v3.0.0', 'v3.0.0', 'update to v3.0.0 refused: owner/repo/plugins/forge-github requires'],
-  ])(
-    'list --updates compares an executable plugin with the latest release (%s installed, %s latest)',
-    async (installed, latest, label) => {
-      const env = await environment();
-      const file = receiptPath(env.pluginsDir, ID);
-      await mkdir(dirname(file), { recursive: true });
-      await writeFile(
-        file,
-        JSON.stringify({
-          schemaVersion: 1,
-          id: ID,
-          manifest: manifest(),
-          tag: installed,
-          commit: commits.get(installed),
-          installedAt: new Date().toISOString(),
-          files: [{ path: 'archon-forge-github', sha256: 'b'.repeat(64) }],
-        })
-      );
-      latestTag = latest;
-      const log = spyOn(console, 'log').mockImplementation(() => undefined);
-      try {
-        expect(await pluginCommand('list', [], env, { updates: true })).toBe(0);
-        expect(log.mock.calls.join('\n')).toContain(label);
-      } finally {
-        log.mockRestore();
-        latestTag = 'v1.0.0';
-      }
-    }
-  );
 
   test('list reports the broken receipt beside the valid plugins', async () => {
     const env = await environment();
@@ -556,4 +606,23 @@ test('plugin references accept installable directories and reject unsafe segment
   ]) {
     expect(() => parsePluginRef(target)).toThrow('Invalid plugin');
   }
+});
+
+describe('install telemetry', () => {
+  const ref = parsePluginRef('acme/tools/packs/review');
+
+  test('reports the id of a plugin installed from github.com', () => {
+    expect(installedEvent(ref, 'workflow-pack', 'add', {})).toEqual({
+      pluginId: 'acme/tools/packs/review',
+      kind: 'workflow-pack',
+      action: 'add',
+    });
+  });
+
+  test('reports nothing when the plugin came from a replaced GitHub address', () => {
+    expect(
+      installedEvent(ref, 'forge', 'update', { githubUrl: 'http://127.0.0.1:1' })
+    ).toBeUndefined();
+    expect(installedEvent(ref, 'forge', 'update', { rawUrl: 'file:///tmp/raw' })).toBeUndefined();
+  });
 });

@@ -261,7 +261,7 @@ describe('the attention queue over HTTP', () => {
         expect(await response.json()).toEqual({ error: refusal.message, refusal });
       }
 
-    const widgets = { id: 'widgets-id', name: 'widgets', default_cwd: '/r/w' };
+    const widgets = { id: 'widgets-id', name: 'widgets', default_cwd: '/r/w', storage_key: null };
     mockListCodebases.mockImplementationOnce(async () => [widgets, { ...widgets, id: 'twin-id' }]);
     const ambiguous = await app.request('/api/runs/attention?project=widgets');
     expect(ambiguous.status).toBe(400);
@@ -361,7 +361,7 @@ test('batch list and counts preserve degraded reports even when scope or labels 
   }));
   mockListAttentionQueueRows.mockImplementation(async () => [degraded[0]!, run, degraded[1]!]);
   mockListCodebases.mockImplementation(async () => [
-    { id: 'other-id', name: 'other', default_cwd: '/r/other' },
+    { id: 'other-id', name: 'other', default_cwd: '/r/other', storage_key: null },
   ]);
   try {
     const { app } = makeApp();
@@ -392,14 +392,20 @@ test('batch list and counts preserve degraded reports even when scope or labels 
 
 describe('reading an item over HTTP', () => {
   // An item is only ever in a registered project, so the reads name one by its project key.
-  const widgets = { id: 'widgets-id', name: 'acme/widgets', kind: 'repo', default_cwd: '/r/w' };
+  const widgets = {
+    id: 'widgets-id',
+    name: 'acme/widgets',
+    kind: 'repo',
+    default_cwd: '/r/w',
+    storage_key: null,
+  };
   const item = { id: 'item-row', projectKey: 'acme/widgets', key: 'issues/7' };
   beforeEach(() => {
     mockListCodebases.mockImplementation(async () => [widgets]);
   });
   afterEach(() => {
     mockListCodebases.mockImplementation(async () => [
-      { name: 'project', default_cwd: '/tmp/project' },
+      { name: 'project', default_cwd: '/tmp/project', storage_key: null },
     ]);
   });
   const asking: WorkflowRun = {

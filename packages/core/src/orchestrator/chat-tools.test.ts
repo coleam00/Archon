@@ -9,6 +9,7 @@ function makeCodebase(name: string): Codebase {
     name,
     repository_url: null,
     default_cwd: `/repos/${name}`,
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',

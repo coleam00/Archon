@@ -7,7 +7,7 @@
  */
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { summarizeChecks } from '@archon/forge/operations';
@@ -17,11 +17,13 @@ import { makeSqlConformanceHarness } from '@archon/core/db/workflow-store.confor
 import { completeWithWaits, projectKey, readReceipt } from '@archon/core/db/item-waits.conformance';
 import { acceptStartReceipt } from '@archon/core/db/start-receipt-writes';
 import {
-  createItemWaitObserver,
-  loadWebhookSourcePlugins,
-} from '@archon/core/workflows/source-plugins';
+  loadTestSourceHost,
+  unrecorded,
+  writeEventFiles,
+} from '@archon/core/workflows/event-files.test-fixture';
+import { createItemWaitObserver } from '@archon/core/workflows/source-plugins';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
-import type { SourceForgeReader } from '@archon/workflows/webhook-source-plugin';
+import type { ConfiguredBinding, SourceForgeReader } from '@archon/workflows/webhook-source-plugin';
 
 const trackTempRoot = trackTempRoots();
 
@@ -101,24 +103,22 @@ function devGreen(bindingId: string, cwd: string, path?: string) {
   };
 }
 
-/** A sources file with one GitHub source that observes for `bindings`. */
-async function sourcesFile(root: string, bindings: unknown[]): Promise<string> {
-  const configPath = join(root, 'sources.json');
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      version: 1,
-      sources: [
-        {
-          sourceInstanceId: 'github',
-          module: join(import.meta.dir, 'source-plugin.ts'),
-          observe: { everySeconds: 15 },
-          config: { version: 1, host: 'github.com', bindings },
-        },
-      ],
-    })
+/** Owned files for one GitHub source that observes for `bindings`. */
+async function eventFiles(root: string, bindings: ConfiguredBinding['binding'][]): Promise<string> {
+  const directory = join(root, 'events');
+  await writeEventFiles(
+    [
+      {
+        sourceInstanceId: 'github',
+        module: join(import.meta.dir, 'source-plugin.ts'),
+        observe: { everySeconds: 15 },
+        config: { version: 1, host: 'github.com' },
+        bindings: bindings.map(binding => ({ binding })),
+      },
+    ],
+    directory
   );
-  return configPath;
+  return directory;
 }
 
 test('a green head wakes the waiting run once, and wakes a later run waiting on the same item again', async () => {
@@ -140,16 +140,18 @@ test('a green head wakes the waiting run once, and wakes a later run waiting on 
     execFileSync('git', ['-C', checkout, 'remote', 'add', 'origin', REMOTE]);
     const first = await completeWithWaits(harness, [DEV_GREEN], { workflow: 'land' });
     const project = await projectKey(harness);
-    const configPath = await sourcesFile(root, [devGreen('dev-green', checkout)]);
-    const sources = await loadWebhookSourcePlugins(configPath, {
+    const directory = await eventFiles(root, [devGreen('dev-green', checkout)]);
+    const sources = await loadTestSourceHost(directory, {
       acceptReceipt: input => acceptStartReceipt(input, async () => project),
       isKnownUser: async () => true,
       hasDeliveryReceipt: (source, delivery) =>
         harness.store.hasStartReceiptForDelivery(source, delivery),
       getReceipt: id => harness.store.getStartReceipt(id),
+      bells: { ring: async () => undefined, recent: async () => [] },
     });
     const reads: string[] = [];
     const observer = createItemWaitObserver({
+      record: unrecorded,
       sources,
       store: harness.store,
       forge: greenDev(reads),
@@ -157,7 +159,7 @@ test('a green head wakes the waiting run once, and wakes a later run waiting on 
     const at = (seconds: number) => new Date(Date.parse('2026-01-01T00:00:00Z') + seconds * 1000);
 
     // The head was green before the wait opened; the first pass wakes it.
-    const [woken] = (await observer?.pass(at(0))) ?? [];
+    const [woken] = (await observer.pass(at(0))) ?? [];
     expect(reads).toEqual([`${REMOTE}#dev`]);
     expect(woken?.receipts).toHaveLength(1);
     expect(await readReceipt(harness, woken?.receipts[0] ?? '')).toMatchObject({
@@ -172,12 +174,12 @@ test('a green head wakes the waiting run once, and wakes a later run waiting on 
     });
     expect(await harness.store.listOpenItemWaits()).toEqual([]);
     // Met, the wait is no longer read: the same green head wakes nothing more.
-    expect(await observer?.pass(at(15))).toEqual([]);
+    expect(await observer.pass(at(15))).toEqual([]);
 
     // A later run of `land` on the item waits on `dev` again while the head is unchanged: the
     // same green state is its own delivery for that run, and wakes it.
     const second = await completeWithWaits(harness, [DEV_GREEN], { workflow: 'land' });
-    const [again] = (await observer?.pass(at(30))) ?? [];
+    const [again] = (await observer.pass(at(30))) ?? [];
     expect(again?.receipts).toHaveLength(1);
     expect(await readReceipt(harness, again?.receipts[0] ?? '')).toMatchObject({
       outcome: 'matched',
@@ -197,7 +199,7 @@ const GADGETS_CODEBASE_ID = '00000000-0000-4000-8000-000000008243';
  */
 async function observeTwoProjects(
   remotes: { widgets: Record<string, string> | null; gadgets: Record<string, string> },
-  bindings: (cwd: { widgets: string; gadgets: string }) => unknown[]
+  bindings: (cwd: { widgets: string; gadgets: string }) => ConfiguredBinding['binding'][]
 ) {
   const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-two-projects-')));
   const cwd = { widgets: join(root, 'widgets'), gadgets: join(root, 'gadgets') };
@@ -240,20 +242,22 @@ async function observeTwoProjects(
       if (!item) throw new Error('The run left no wait');
       projects.set(project, item.projectKey);
     }
-    const sources = await loadWebhookSourcePlugins(await sourcesFile(root, bindings(cwd)), {
+    const sources = await loadTestSourceHost(await eventFiles(root, bindings(cwd)), {
       acceptReceipt: input => acceptStartReceipt(input, async at => projects.get(at) ?? null),
       isKnownUser: async () => true,
       hasDeliveryReceipt: (source, delivery) =>
         harness.store.hasStartReceiptForDelivery(source, delivery),
       getReceipt: id => harness.store.getStartReceipt(id),
+      bells: { ring: async () => undefined, recent: async () => [] },
     });
     const reads: string[] = [];
     const observer = createItemWaitObserver({
+      record: unrecorded,
       sources,
       store: harness.store,
       forge: greenDev(reads),
     });
-    const [report] = (await observer?.pass(new Date())) ?? [];
+    const [report] = (await observer.pass(new Date())) ?? [];
     return { cwd, report, reads, open: await harness.store.listOpenItemWaits() };
   } finally {
     await harness.close();

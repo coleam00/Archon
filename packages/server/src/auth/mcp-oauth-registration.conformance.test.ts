@@ -333,6 +333,39 @@ describe('dynamic client registration', () => {
     expect(res.status).toBe(400);
   });
 
+  test.each(['http://127.0.0.1:5000/cb', 'http://localhost:5000/cb', 'http://[::1]:5000/cb'])(
+    'a client that names no application type can register %s and start a login',
+    async redirectUri => {
+      const res = await register({ ...DCR_BODY, redirect_uris: [redirectUri] });
+      expect(res.status).toBe(201);
+      const client = (await res.json()) as Record<string, unknown>;
+      expect(client.application_type).toBe('native');
+      const { location } = await authorize(String(client.client_id), redirectUri);
+      expect(location?.pathname).toBe('/login');
+    }
+  );
+
+  test('a client that names no application type and has only https redirects registers as web', async () => {
+    const res = await register();
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ application_type: 'web' });
+  });
+
+  test.each([
+    [
+      'a loopback redirect of a client that says it is web',
+      { application_type: 'web', redirect_uris: ['http://127.0.0.1:5000/cb'] },
+    ],
+    [
+      'a remote plain-http redirect beside a loopback one',
+      { redirect_uris: ['http://127.0.0.1:5000/cb', 'http://dcr.example/cb'] },
+    ],
+  ])('%s is refused', async (_, fields) => {
+    const res = await register({ ...DCR_BODY, ...fields });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: 'invalid_redirect_uri' });
+  });
+
   test('a registration that names no auth method gets an advertised one, without a secret', async () => {
     const { token_endpoint_auth_method: _, ...unnamed } = DCR_BODY;
     const res = await register(unnamed);

@@ -2,7 +2,11 @@ import { expect, test } from 'bun:test';
 import type { AttentionStart } from '@archon/core/operations/attention-operations';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 
-const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
+const store = {
+  getWorkflowRun: async () => null,
+  listQueuedStartsOffHosts: async () => [],
+  getProjectByKey: async () => null,
+};
 
 type Binding = AttentionStart['bindings'][number];
 function binding(bindingId: string, fields: Partial<Binding> & Pick<Binding, 'status'>): Binding {

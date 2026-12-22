@@ -7,6 +7,7 @@ import {
   isInsideArchonWorkspaces,
   projectKeyForStorageRoot,
   resolveRunStorageRoot,
+  type ProjectStorageIdentity,
 } from '@archon/paths/archon-paths';
 import { stateProjectKeySchema } from './state-document-store';
 import type { WorkflowRun } from './schemas/workflow-run';
@@ -48,7 +49,7 @@ export function projectRef(key: string, codebase: { id: string; name: string } |
 /** The project a run belongs to, from its trusted storage root (`resolveRunStorageRoot`). */
 export function projectRefForRun(
   run: Pick<WorkflowRun, 'output_root'>,
-  codebase: { id: string; kind?: string | null; name: string; default_cwd: string } | null
+  codebase: (ProjectStorageIdentity & { id: string }) | null
 ): ProjectRef | null {
   const root = resolveRunStorageRoot(run, codebase);
   const key = root === null ? null : projectKeyOf(root);

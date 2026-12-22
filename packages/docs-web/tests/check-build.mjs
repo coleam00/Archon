@@ -117,7 +117,6 @@ assert.deepEqual(
     official: false,
     archived: true,
     archon: null,
-    stars: 3,
     pushedAt: '2024-02-01T00:00:00Z',
   }
 );

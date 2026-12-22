@@ -8,6 +8,10 @@ import { isPluginId } from './index';
 
 export const PLUGIN_CATALOG_URL = 'https://archon.diy/plugins/catalog.json';
 
+/** Said wherever a plugin that is not official is offered. */
+export const UNVETTED_PLUGIN_NOTICE =
+  'Community plugins are not reviewed by the Archon team. A plugin runs code as your user. Read its source before you install it.';
+
 const catalogPluginSchema = z.object({
   /** `owner/repo[/path]`, as `archon plugin add` takes it. */
   id: z.string().refine(isPluginId, 'must be a plugin id'),
@@ -19,10 +23,11 @@ const catalogPluginSchema = z.object({
   official: z.boolean(),
   /** Its repository is archived on GitHub. */
   archived: z.boolean(),
-  /** The Archon versions its manifest accepts; null when it declares none. */
+  /**
+   * The Archon versions its manifest accepts on the default branch; null when it declares
+   * none. `add` installs an executable plugin's latest release, whose range can differ.
+   */
   archon: z.string().nullable(),
-  /** GitHub stars of its repository, shared by every plugin in it. */
-  stars: z.number().int().nonnegative(),
   /** Last push to its repository. */
   pushedAt: z.iso.datetime(),
 });

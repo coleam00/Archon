@@ -9,6 +9,7 @@ what you launched.
 archon workflow list                 # human-readable compact descriptions and errors
 archon workflow list --json          # compact descriptions + descriptionTruncated state
 archon workflow list <name> --full   # exact description for one candidate
+archon plugin search <words> --json  # find a published workflow pack or other plugin
 archon plugin add owner/repo     # install a workflow pack published on GitHub
 ```
 

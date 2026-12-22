@@ -218,6 +218,7 @@ export function createMockStore(): MockWorkflowStore {
       getWorkflowRun: mock<IWorkflowStore['getWorkflowRun']>(async _id => null),
       getWorkflowRunsByIds: mock<IWorkflowStore['getWorkflowRunsByIds']>(async _ids => []),
       findChildRuns: mock<IWorkflowStore['findChildRuns']>(async _parentRunId => []),
+      listHolds: mock<IWorkflowStore['listHolds']>(async () => ({ holds: [], allows: [] })),
       getRunAncestry: mock<IWorkflowStore['getRunAncestry']>(async _runId => []),
       resumeWorkflowRun: mock<IWorkflowStore['resumeWorkflowRun']>(async _id => mockWorkflowRun()),
       recoverCancelledFanOutRun: mock<IWorkflowStore['recoverCancelledFanOutRun']>(async _id =>
@@ -504,16 +505,15 @@ export function stubMissingContainer(): ReturnType<typeof spyOn<typeof git, 'exe
 }
 
 /**
- * Spy on `execFileAsync` as the transport of a host bash or script node. On Windows such a
- * node runs through the owned process group instead, so its deadline can end the whole tree;
- * that path is routed into the same spy until the test ends.
+ * Spy on `execFileAsync` as the transport of a host bash or script node. Such a node runs
+ * through its own owned process group, which its run ends at its end; that path is routed
+ * into the same spy until the test ends.
  */
 export function spyOnNodeExec(): ReturnType<typeof spyOn<typeof git, 'execFileAsync'>> {
   const execSpy = spyOn(git, 'execFileAsync');
-  if (process.platform === 'win32')
-    ownedGroupSpy = spyOn(subprocess, 'execOwnedProcessGroup').mockImplementation(
-      (cmd, args, options) => git.execFileAsync(cmd, args, options)
-    );
+  ownedGroupSpy = spyOn(subprocess, 'execOwnedProcessGroup').mockImplementation(
+    (cmd, args, options) => git.execFileAsync(cmd, args, options)
+  );
   return execSpy;
 }
 let ownedGroupSpy: { mockRestore(): void } | undefined;

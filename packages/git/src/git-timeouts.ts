@@ -5,7 +5,7 @@
 
 /**
  * The bound on a git call that names none. It suits a local ref, config or object read
- * (rev-parse, remote, merge-base, log, worktree list): one still running after a minute is
+ * (rev-parse, remote, merge-base, log): one still running after a minute is
  * stuck, not slow. A call that walks or writes the whole tree, or runs checkout hooks, names
  * {@link GIT_TREE_TIMEOUT_MS} instead.
  */

@@ -173,7 +173,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       const { store } = harness;
       const { admitted, start } = starts(harness);
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const dependsOnLanding = (fromKey: string) =>

@@ -141,7 +141,11 @@ test('an operation whose every input is optional runs with no input', async () =
   const home = track(await mkdtemp(join(tmpdir(), 'archon-capacity-cli-')));
   const table = { capacityList: operatorOperations.capacityList };
   const deps: OperationCommandDeps<typeof table> = {
-    store: { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] },
+    store: {
+      getWorkflowRun: async () => null,
+      listQueuedStartsOffHosts: async () => [],
+      getProjectByKey: async () => null,
+    },
     drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
     capacity: { store: { listResourceSlots: async () => [] } },
   };
@@ -241,12 +245,12 @@ test('the flag an operation is selected by runs it', async () => {
 });
 
 test('a mode flag selects its operation, which runs on no input when all of it is optional', async () => {
-  expect(await tally('--every')).toEqual({
+  expect(await tally('--tally-all')).toEqual({
     status: 0,
     printed: { ok: true, includeHidden: false },
   });
   // A camelCase input key is its flag in kebab case.
-  expect(await tally('--every', '--include-hidden')).toEqual({
+  expect(await tally('--tally-all', '--include-hidden')).toEqual({
     status: 0,
     printed: { ok: true, includeHidden: true },
   });
@@ -255,7 +259,7 @@ test('a mode flag selects its operation, which runs on no input when all of it i
 });
 
 test('a mode flag wins over --data-file, which alone selects the other operation', async () => {
-  expect(await tally('--every', '--data-file', '<file>', '{"includeHidden":true}')).toEqual({
+  expect(await tally('--tally-all', '--data-file', '<file>', '{"includeHidden":true}')).toEqual({
     status: 0,
     printed: { ok: true, includeHidden: true },
   });
@@ -282,7 +286,7 @@ test('a --data-file key in its flag spelling is refused naming the input key it 
 });
 
 test("a flag only the command's other operation reads is refused with the usage", async () => {
-  const mixed = await tally('--every', '--at-most', '3');
+  const mixed = await tally('--tally-all', '--at-most', '3');
   expect(mixed.status).toBe(1);
   expect(String(mixed.printed.error)).toContain('--at-most does not apply');
   const stray = await tally('--at-most', '3', '--include-hidden');

@@ -11,6 +11,7 @@ import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metada
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { AttentionRefusal } from './attention-operations';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import { startRunLiveOwner } from '../services/run-live-owner';
 import { RunActionForbiddenError } from './run-authorization';
 import { StalePauseAnswerError } from './workflow-operations';
 
@@ -374,6 +375,37 @@ export function attentionConformance(host: ConformanceHost): void {
           );
         }
       );
+    });
+
+    test('a question whose run was cancelled takes no answer, and the refusal names what works', async () => {
+      const runId = await runningRun('ship');
+      const ref = await pauseAtAttentionWait(runId, 'first');
+      const request = { at: '2026-12-07T04:00:00.000Z', by: null };
+      const answer = async (command: string, kind: 'stopping' | 'owner_lost') =>
+        expect(await call('attentionAnswer', { ref, choose: ['apply'] })).toEqual(
+          refused('takes_no_answer', {
+            message: expect.stringContaining(command),
+            item: expect.objectContaining({ kind, ref: runId, stopRequested: request }),
+          })
+        );
+      const owner = await startRunLiveOwner(runId);
+      try {
+        // The cancel lands between the read by ref and the write.
+        await withWaitMovedDuringAnswer(
+          async () => {
+            await host.store.requestRunStop(runId, request);
+          },
+          () => answer(`archon workflow wait ${runId}`, 'stopping')
+        );
+        await answer(`archon workflow wait ${runId}`, 'stopping');
+      } finally {
+        await owner.close();
+      }
+      await answer(`archon workflow abandon --run ${runId}`, 'owner_lost');
+      expect(await host.store.getWorkflowRun(runId)).toMatchObject({
+        status: 'paused',
+        metadata: { stop_requested: request },
+      });
     });
 
     test('every ref on a run an older version paused at a removed gate reads its item, with the reason, and changes nothing', async () => {

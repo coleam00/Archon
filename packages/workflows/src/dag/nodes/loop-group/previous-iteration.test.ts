@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { RunEnding } from '../../run-ending';
 import { createProviderLimitDeadlineResolver } from '../../../executor-shared';
 import { expect, mock, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -308,6 +309,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
         workflowPack: undefined,
         providerLimitDeadline: createProviderLimitDeadlineResolver(),
         toolAttention: createRunToolCallAttention({ store, runId: 'run' }),
+        ending: new RunEnding(options.deps, 'run'),
         workflowName: 'scope',
         workflowSourceRoots: liveSourceRoots(root),
         execContext: { kind: 'host' },

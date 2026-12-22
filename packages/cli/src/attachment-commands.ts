@@ -30,7 +30,7 @@ export const attachmentCommands = {
       scopedFlags: [
         {
           spec: '--kind <kind>',
-          description: 'Only workflow-pack, provider, forge or chat plugins',
+          description: 'Only plugins of this kind, such as provider',
         },
       ],
     },

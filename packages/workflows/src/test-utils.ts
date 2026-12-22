@@ -340,3 +340,9 @@ export {
   printedAnswers,
   type PausedRunFixture,
 } from './pause-answer-fixtures';
+
+/** The holds an install with no run hold reports, for a fake of a store that releases a run's files. */
+export const NO_RUN_HOLDS: Pick<IWorkflowStore, 'listHolds' | 'getRunAncestry'> = {
+  listHolds: async () => ({ holds: [], allows: [] }),
+  getRunAncestry: async () => [],
+};

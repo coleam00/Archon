@@ -79,10 +79,7 @@ export async function createWorktreeEnvironment(
   setupExecutor: WorktreeSetupExecutor | undefined
 ): Promise<WorktreeCreationEnvironment> {
   if (!(await projectDirectoryExists(request.canonicalRepoPath))) {
-    throw new MissingProjectDirectoryError(
-      request.canonicalRepoPath,
-      request.codebaseName ?? request.codebaseId
-    );
+    throw new MissingProjectDirectoryError(request.canonicalRepoPath, request.project.name);
   }
 
   const repoConfig = await loadRepoConfig(
@@ -199,7 +196,7 @@ async function createWorktree(
 
   // In both layouts the base already carries repo context — creating it
   // recursively is enough.
-  await mkdirAsync(worktreeBaseFor(repoPath, request.codebaseName, worktreeConfig), {
+  await mkdirAsync(worktreeBaseFor(repoPath, request.project, worktreeConfig), {
     recursive: true,
   });
 

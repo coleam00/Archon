@@ -5,11 +5,12 @@
 import { describeIssues } from '@archon/plugin-manifest';
 import {
   PLUGIN_CATALOG_URL,
+  UNVETTED_PLUGIN_NOTICE,
   pluginCatalogSchema,
   type CatalogPlugin,
   type PluginCatalog,
 } from '@archon/plugin-manifest/catalog';
-import type { PluginEnvironment } from './plugin-common';
+import { acceptsArchon, type PluginEnvironment } from './plugin-common';
 import { writeJsonLine } from '../utils/stdout';
 
 const FETCH_TIMEOUT_MS = 15_000;
@@ -48,6 +49,15 @@ function matches(plugin: CatalogPlugin, words: readonly string[]): boolean {
   return words.every(word => text.includes(word));
 }
 
+/**
+ * A publisher writes the description and nobody reviews it. A line break in it could print
+ * what reads as another result, marked official, and an escape code could rewrite the
+ * terminal, so every run of such characters becomes one space.
+ */
+function oneLine(text: string): string {
+  return text.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
+}
+
 /** Official plugins first, then the most recently updated. */
 function byRelevance(a: CatalogPlugin, b: CatalogPlugin): number {
   return Number(b.official) - Number(a.official) || b.pushedAt.localeCompare(a.pushedAt);
@@ -69,7 +79,7 @@ export async function searchPlugins(
     .sort(byRelevance)
     .map(plugin => ({
       ...plugin,
-      compatible: plugin.archon === null || Bun.semver.satisfies(env.archonVersion, plugin.archon),
+      compatible: acceptsArchon(plugin.archon, env.archonVersion),
       installCommand: `archon plugin add ${plugin.id}`,
     }));
   if (json) {
@@ -86,12 +96,12 @@ export async function searchPlugins(
       ...(plugin.archived ? ['archived'] : []),
       ...(plugin.compatible ? [] : [`needs Archon ${plugin.archon}`]),
     ];
-    console.log(`${plugin.id}  ${plugin.kind}  ${notes.join(', ')}\n  ${plugin.description}`);
+    console.log(
+      `${plugin.id}  ${plugin.kind}  ${notes.join(', ')}\n  ${oneLine(plugin.description)}`
+    );
   }
   console.log('\nInstall one with: archon plugin add <id>');
   if (found.some(plugin => !plugin.official)) {
-    console.log(
-      'Unvetted plugins are not reviewed by the Archon team and run code as your user. Read the source first.'
-    );
+    console.log(UNVETTED_PLUGIN_NOTICE);
   }
 }

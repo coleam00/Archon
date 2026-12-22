@@ -243,6 +243,7 @@ mock.module('@archon/paths', () => ({
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mockRemoveWorktree,
@@ -280,8 +281,9 @@ const realItems = await import('@archon/core/db/items');
 mock.module('@archon/core/db/items', () => ({ ...realItems, listItemPacks: mockListItemPacks }));
 
 /** Rows as the list returns them when no project has an item on a pack stage. */
-const listed = <T extends object>(rows: T[]): (T & { item_packs: string[] })[] =>
-  rows.map(row => ({ ...row, item_packs: [] }));
+/** The API rows of stored ones: the storage identity stays out of them. */
+const listed = <T extends { storage_key: string | null }>(rows: T[]) =>
+  rows.map(({ storage_key: _storageKey, ...row }) => ({ ...row, item_packs: [] }));
 
 mock.module('@archon/core/db/codebases', () => ({
   listCodebaseClaims: mockListCodebaseClaims,
@@ -309,6 +311,7 @@ mock.module('@archon/core/db/isolation-env-users', () => ({
 
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
   listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
@@ -359,6 +362,7 @@ const MOCK_CODEBASE = {
   name: 'my-project',
   repository_url: 'https://github.com/user/repo',
   default_cwd: '/home/user/projects/my-project',
+  storage_key: null,
   ai_assistant_type: 'claude',
   kind: 'repo',
   commands: {},
@@ -419,6 +423,7 @@ describe('GET /api/codebases', () => {
       name,
       repository_url: null,
       default_cwd: `/projects/${id}`,
+      storage_key: null,
     });
     const staged = row('staged', 'acme/staged');
     mockListCodebaseClaims.mockResolvedValueOnce([staged, row('plain', 'acme/plain')]);
@@ -535,6 +540,7 @@ describe('GET /api/codebases', () => {
       ...row,
       name: `broken-${row.id}`,
       default_cwd: 'relative/checkout',
+      storage_key: null,
     }));
     const healthy = { ...MOCK_CODEBASE, id: 'healthy', name: 'healthy' };
     const rows = [...invalid, healthy].sort((a, b) => a.name.localeCompare(b.name));
@@ -575,6 +581,7 @@ describe('GET /api/codebases', () => {
       name: `broken-${id}`,
       repository_url: '../unreadable.git',
       default_cwd: `/projects/${id}`,
+      storage_key: null,
     }));
     const urlLess = ['folder-one', 'folder-two'].map(id => ({
       ...MOCK_CODEBASE,

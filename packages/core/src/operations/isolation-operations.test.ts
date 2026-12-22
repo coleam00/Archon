@@ -597,6 +597,7 @@ describe('completeBranch', () => {
       name: codebase_name,
       kind: 'repo',
       default_cwd: codebase_default_cwd,
+      storage_key: null,
       repository_url: codebase_repository_url,
       default_branch: 'main',
       ai_assistant_type: null,

@@ -37,7 +37,8 @@ const commandArgOptions = {
   throughput: { type: 'boolean' },
   events: { type: 'boolean' },
   watch: { type: 'boolean' },
-  // `workflow wake --sources <file>`: the sources file for this process; the wake job passes it.
+  // `workflow wake --sources <file>`: read by nothing. An earlier version's wake job passes it,
+  // and the watch it starts says to move the file.
   sources: { type: 'string' },
   interval: { type: 'string' },
   // `home backup-schedule install --keep <n>`: how many of its backups the schedule keeps.
@@ -163,6 +164,14 @@ const commandArgOptions = {
   // plan only; with `--schedule` it also installs the timers the pack added.
   apply: { type: 'boolean' },
   schedule: { type: 'boolean' },
+  // `archon event set --no-label|--no-labellers`, `event source set --every <seconds>|--no-observe`,
+  // and `event move --from <file>`. They also read `--source`, `--label`, `--labellers` and
+  // `--config`, declared above.
+  'no-label': { type: 'boolean' },
+  'no-labellers': { type: 'boolean' },
+  every: { type: 'string' },
+  'no-observe': { type: 'boolean' },
+  from: { type: 'string' },
   // Private handoff: the run a resume's detached owner continues (`cliContinueRun`).
   'internal-resume-run': { type: 'string' },
 } as const satisfies CliArgOptions;
