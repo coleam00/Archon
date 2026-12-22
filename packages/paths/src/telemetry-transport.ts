@@ -93,11 +93,13 @@ async function initClient(): Promise<{ client: PostHog; abortController: AbortCo
   if (isTelemetryDisabled()) return null;
   const apiKey = getApiKey();
   if (apiKey === null) return null;
+  // Read with the key: the environment can change while the SDK loads.
+  const host = getHost();
   try {
     const posthogModule = await import('posthog-node');
     const abortController = new AbortController();
     const client = new posthogModule.PostHog(apiKey, {
-      host: getHost(),
+      host,
       flushAt: 20,
       flushInterval: 10000,
       disableGeoip: true,
