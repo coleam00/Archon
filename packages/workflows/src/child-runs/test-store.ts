@@ -8,12 +8,15 @@ import { checkoutHolderIds, decideCheckout } from '../checkout-rule';
 import type { CheckoutClaimedRun, CheckoutUse, IWorkflowStore, StoredCheckoutPath } from '../store';
 import {
   CheckoutHeldError,
-  cancelledByNodeMetadata,
+  cancellationMetadata,
   FAN_OUT_CANCEL_REASONS,
+  runStopRequestWrite,
   waitCompletionEvents,
   WorkflowRunPauseConflictError,
 } from '../store';
+import { STOP_REQUEST_METADATA_KEY } from '../schemas/run-stop-request';
 import type { WorkflowRun, WorkflowWaitContext } from '../schemas/workflow-run';
+import { prepareWorkflowRunFailure } from '../workflow-run-failure';
 
 // ---------------------------------------------------------------------------
 // Stateful in-memory store — implements just enough of IWorkflowStore to drive
@@ -104,7 +107,7 @@ export class InMemoryStore {
     const path = row.working_path ?? workingPath;
     let checkoutShared: boolean | undefined;
     if (use?.mutatesCheckout !== false && path !== undefined) {
-      const live = [...this.runs.values()].map(run => ({ ...run, admitted: false }));
+      const live = [...this.runs.values()].map(run => ({ ...run, admitted: false, held: false }));
       const decision = decideCheckout({
         id,
         path: onePath(path),
@@ -150,6 +153,7 @@ export class InMemoryStore {
       [...this.runs.values()].filter(r => r.parent_run_id === parentRunId).map(r => this.clone(r))
     );
 
+  listHolds: IWorkflowStore['listHolds'] = async () => ({ holds: [], allows: [] });
   getRunAncestry = (runId: string): Promise<WorkflowRun[]> => {
     const out: WorkflowRun[] = [];
     const seen = new Set([runId]);
@@ -179,7 +183,11 @@ export class InMemoryStore {
     }
     r.status = 'running';
     r.completed_at = null;
-    const { [CANCELLED_REASON_METADATA_KEY]: _cancelledReason, ...metadata } = r.metadata;
+    const {
+      [CANCELLED_REASON_METADATA_KEY]: _cancelledReason,
+      [STOP_REQUEST_METADATA_KEY]: _stopRequest,
+      ...metadata
+    } = r.metadata;
     r.metadata = metadata;
     return Promise.resolve(this.clone(r));
   };
@@ -231,7 +239,7 @@ export class InMemoryStore {
   ) => {
     const r = this.runs.get(id);
     // Mirror the real store's CAS guard (`WHERE status = 'running'`): a run cancelled
-    // mid-flight (e.g. a fan-out sibling cooperatively cancelled) must NOT be flipped
+    // mid-flight (e.g. a fan-out sibling cancelled) must NOT be flipped
     // back to completed when its own execution finishes.
     if (r && r.status === 'running') {
       r.status = 'completed';
@@ -244,14 +252,14 @@ export class InMemoryStore {
     return Promise.resolve({ startReceipts: [] });
   };
 
-  failWorkflowRun = (id: string, error: string): Promise<{ failed: boolean }> => {
-    const r = this.runs.get(id);
-    if (r) {
-      r.status = 'failed';
-      r.completed_at = new Date();
-      r.metadata = { ...r.metadata, error };
-    }
-    return Promise.resolve({ failed: r !== undefined });
+  // The real stores' failure decision, applied to the map. Like the file store, a store
+  // without items refuses start receipts. Async so a refusal the decision throws rejects.
+  failWorkflowRun: IWorkflowStore['failWorkflowRun'] = async (id, error, options) => {
+    if ((options?.startReceipts?.length ?? 0) > 0) throw new Error('InMemoryStore has no items');
+    const failed = prepareWorkflowRunFailure(id, this.runs.get(id), error, options);
+    if (!failed) return { failed: false };
+    this.runs.set(id, { ...failed, completed_at: new Date() });
+    return { failed: true };
   };
 
   pauseWorkflowRunForWait: IWorkflowStore['pauseWorkflowRunForWait'] = (id, waitContext, pause) => {
@@ -299,6 +307,13 @@ export class InMemoryStore {
   claimWriteback = (): Promise<{ claimed: boolean }> => Promise.resolve({ claimed: true });
   releaseWritebackClaim = (): Promise<void> => Promise.resolve();
 
+  requestRunStop: IWorkflowStore['requestRunStop'] = async (id, requested) => {
+    const r = this.runs.get(id);
+    const write = r && runStopRequestWrite(r, requested);
+    if (r && write?.metadata) r.metadata = { ...r.metadata, ...write.metadata };
+    return write?.request;
+  };
+
   // Both cancels write their terminal event in the same step, as the SQL transitions do.
   cancelWorkflowRun: IWorkflowStore['cancelWorkflowRun'] = (id, event, options) => {
     const r = this.runs.get(id);
@@ -308,11 +323,11 @@ export class InMemoryStore {
       r.status !== 'cancelled' &&
       (!options?.pendingOnly || r.status === 'pending')
     ) {
-      const byNode = r.status !== 'failed' ? cancelledByNodeMetadata(event) : undefined;
-      r.metadata = { ...r.metadata, ...byNode };
+      const recorded = r.status !== 'failed' ? cancellationMetadata(event) : undefined;
+      r.metadata = { ...r.metadata, ...recorded };
       r.status = 'cancelled';
       r.completed_at = new Date();
-      const nodeEvent = byNode ? options?.nodeEvent : undefined;
+      const nodeEvent = recorded ? options?.nodeEvent : undefined;
       if (nodeEvent) this.events.push(nodeEvent);
       const { step_name, ...data } = event ?? {};
       this.events.push({ workflow_run_id: id, event_type: 'workflow_cancelled', step_name, data });

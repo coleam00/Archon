@@ -80,7 +80,7 @@ function collectCheckoutProducers(
   into = new Set<string>()
 ): Set<string> {
   for (const node of nodes) {
-    if (isLoopGroupNode(node)) collectCheckoutProducers(node.loop_group.nodes as DagNode[], into);
+    if (isLoopGroupNode(node)) collectCheckoutProducers(node.loop_group.nodes, into);
     const nodeWith = checkoutConsumerBindings(node);
     for (const value of Object.values(nodeWith ?? {})) {
       const producer =

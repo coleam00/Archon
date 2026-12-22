@@ -80,8 +80,8 @@ The isolation PR lookup conformance test requires `jq` on PATH to execute the pr
 
 Optional `bun run validate` runs `cli-import-boundary`, `package-edges`,
 `generated-files`, `type-check`, `lint`, `ratchet`,
-`format`, `installer` (POSIX only), `package-tests`, `cli-tests`, `core-tests`, and
-`script-tests`.
+`format`, `installer` (POSIX only), `auth-service-tests`, `package-tests`, `cli-tests`,
+`core-tests`, and `script-tests`.
 The generated group checks the Pi vendor map, the capability matrix,
 provider and chat contract schemas, API types, and the SDLC pack's generated
 workflow output types. Tests default to 20 seconds on every
@@ -188,8 +188,11 @@ A change touching only prose or files no check reads skips the test, service and
 count as prose unless `BUILD_INPUTS` or `isPackPrompt` names them (pack `commands/` and
 `.shared/` documents). `BUILD_INPUTS` is the authoritative list of other exceptions, including
 Markdown read by tests, bundled skills, generated docs, and the docs manifest. A conformance test
-requires every tracked Markdown path with a directory named in a test file to run the suite,
-even when the mention is only in a comment. Bare filenames such as `README.md` are excluded.
+requires every tracked Markdown page a test file names to run the suite, even when the mention is
+only in a comment. The test may name the page by its repository path, relative to the test file, or
+by its path below `packages/`, below its own package, or below `packages/docs-web/src/content/docs/`.
+Bare filenames such as `README.md`, and paths split at any other folder
+(`join(root, 'docs', 'page.md')`), are not detected.
 `INERT_PATHS`
 lists the non-prose files no check reads. On a pull request, `workspaceTestInputs` in the same
 file decides whether the `cli` and `packages` legs of the `test` job run: a change limited to
@@ -266,7 +269,7 @@ with `bun run test --scheduled`. A marked file you name, `bun run test <path>`, 
 
 **Important:** Use `bun run test` (not `bun test` from the repo root) to avoid mock pollution across packages.
 
-**macOS:** tests that compile a fresh binary with `bun build --compile` skip on macOS and print a line saying so. Running them locally has preceded a stuck `syspolicyd` that stalls every new process on the machine until a reboot. CI runs them on Linux and Windows. Do not compile binaries locally on macOS. A new test that compiles a binary gates itself on `skipCompiledBinaryTests()` from `@archon/paths/test-utils`. One exception: the file-store lock tests compile their probe only under GitHub Actions, on every OS, and skip it everywhere else whatever `ARCHON_TEST_COMPILED_BINARIES` says. The `file-store-primitives-macos` job runs POSIX plugin cleanup, provider and chat inspection diagnostics, process-provider and Codex cleanup, the file-store group, and database-free CLI lifecycle on a disposable Mac so these behaviors and the compiled probe are also proved on macOS.
+**macOS:** tests that compile a fresh binary with `bun build --compile` skip on macOS and print a line saying so. Running them locally has preceded a stuck `syspolicyd` that stalls every new process on the machine until a reboot. CI runs them on Linux and Windows. Do not compile binaries locally on macOS. A new test that compiles a binary gates itself on `skipCompiledBinaryTests()` from `@archon/paths/test-utils`. The root test runner (`scripts/repo-tests.ts`) uses the same gate: elsewhere pack tests run a CLI compiled once per run by `scripts/compile-archon.ts`, the release recipe, and on macOS they run the source CLI. One exception: the file-store lock tests compile their probe only under GitHub Actions, on every OS, and skip it everywhere else whatever `ARCHON_TEST_COMPILED_BINARIES` says. The `file-store-primitives-macos` job runs POSIX plugin cleanup, provider and chat inspection diagnostics, process-provider and Codex cleanup, the file-store group, and database-free CLI lifecycle on a disposable Mac so these behaviors and the compiled probe are also proved on macOS.
 
 #### What `bun run validate` deliberately leaves out
 
@@ -288,9 +291,9 @@ The `serve-binary` CI job builds the release binaries (CLI, server and plugins) 
 and Windows with `scripts/build-binaries.sh`, then runs `scripts/smoke-release-binaries.ts`
 against them: the one list of release smokes, from `archon version` and the missing-provider
 refusal to `archon serve` against `/api/health` and the console and each provider plugin. The
-release workflow runs the same script on its Linux x64 release build. These compiled
-checks, and the server-free bundle assertion (including a restored-import
-negative proof), run in CI. Local `check:cli-import-boundary` still checks startup,
+release workflow runs the same script on every platform's release build, each on a runner of
+that platform. These compiled checks, and the server-free bundle assertion (including a
+restored-import negative proof), run in CI. Local `check:cli-import-boundary` still checks startup,
 policy and definition-free workflow command import boundaries. Do not compile these binaries locally on macOS.
 
 **Schema changes**: if you touched `migrations/000_combined.sql`, run

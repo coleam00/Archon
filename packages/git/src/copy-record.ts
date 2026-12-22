@@ -23,6 +23,7 @@ import { isMissingPathError } from '@archon/paths/missing-path';
 
 import { readIndexHiding, readRemovalStatus, type RemovalWork } from './branch';
 import { execFileAsync } from './exec';
+import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import type { RepoPath, WorktreePath } from './types';
 import { getGitCheckoutIdentity } from './worktree';
 
@@ -60,16 +61,20 @@ export async function recordUntrackedCopies(
     const path = relative(worktreePath, join(worktreePath, destination)).split(sep).join('/');
     return `:(literal)${path || '.'}`;
   });
-  const { stdout } = await execFileAsync('git', [
-    '-C',
-    worktreePath,
-    'status',
-    '--porcelain=v1',
-    '-z',
-    '--untracked-files=all',
-    '--',
-    ...pathspecs,
-  ]);
+  const { stdout } = await execFileAsync(
+    'git',
+    [
+      '-C',
+      worktreePath,
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files=all',
+      '--',
+      ...pathspecs,
+    ],
+    { timeout: GIT_TREE_TIMEOUT_MS }
+  );
   const files: CopiedFile[] = [];
   for (const entry of statusEntries(stdout)) {
     if (!entry.startsWith('?? ')) continue;

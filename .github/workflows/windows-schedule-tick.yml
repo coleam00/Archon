@@ -27,6 +27,7 @@ on:
       - scripts/windows-schedule-tick.ts
       # The files a tick runs through, from the launcher to the detached run owner, with
       # their tests. One pattern per line: GitHub does not document brace expansion here.
+      - packages/cli/src/entry.ts
       - packages/cli/src/cli.ts
       - packages/cli/src/triggers/**
       # Exact names: a `trigger*` glob also matches unrelated integration specs.

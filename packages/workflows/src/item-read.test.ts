@@ -242,6 +242,7 @@ const source: ItemReadSource = {
     getWorkflowRunForAttention: async id => runs.get(id) ?? null,
     getWorkflowRunsByIds: async ids => ids.flatMap(id => runs.get(id) ?? []),
     getCodebase: async () => null,
+    getProjectByKey: async () => null,
     getItem: async id => (id === item.id ? item : null),
     listItemAsks: async () => [],
     listOpenItemWaits: async () => [],
@@ -279,6 +280,7 @@ const source: ItemReadSource = {
             outcome: 'matched',
             reason: null,
             bindings: [],
+            damagedBindings: [],
           }
         : null,
   },
@@ -653,10 +655,10 @@ describe('reading an item', () => {
     });
     const unmerged = (holding: ItemEnd | null): ItemReadSource => ({
       ...source,
-      // The stop rule lists the failed run, which fails the item.
+      // The stop rule lists the failed run, which fails the item, until an end holds.
       itemsWithoutRun: async () => {
         const stop = await stoppedQueueItem(source.store, failed);
-        return stop === null ? [] : [stop];
+        return stop === null || holding !== null ? [] : [stop];
       },
       store: {
         ...source.store,
@@ -816,6 +818,7 @@ describe('reading an item', () => {
     };
     expect(await readItem(empty, item.projectKey, item.key)).toEqual({
       item,
+      project: null,
       spend: { ...aggregateUsageReports([]).totals, coverage: aggregateUsageReports([]).coverage },
       standing: { runId: null, state: 'done', pack: null },
       runs: [],

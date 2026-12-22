@@ -399,6 +399,7 @@ describe('GitHub credentials', () => {
       name: 'demo',
       repository_url: repositoryUrl,
       default_cwd: '/tmp',
+      storage_key: null,
       kind: 'repo' as const,
     }));
 
@@ -521,6 +522,7 @@ describe('GitHub credentials', () => {
       name: 'services',
       repository_url: null,
       default_cwd: '/tmp/services',
+      storage_key: null,
       kind: 'folder' as const,
     }));
     const folderRun = async (deps: Partial<WorkflowDeps> = {}) => {
@@ -867,6 +869,27 @@ describe('credential preflight lifecycle', () => {
     ]);
   });
 
+  it('a model listing that could not be read starts the run and records a warning event', async () => {
+    const store = makeStore();
+    const listRunModels = mock(async () => ({
+      state: 'failed' as const,
+      reason: 'discovery is down',
+    }));
+    const result = await startWorkflow({
+      deps: { ...makeDeps(store), listRunModels },
+      workflow: makeWorkflow({ model: 'sonnet', effort: 'high' }),
+    });
+    expect(result.success).toBe(true);
+    expect(listRunModels).toHaveBeenCalledWith('claude', []);
+    expect(recordedEvents(store, 'model_effort_check_inconclusive')).toEqual([
+      {
+        workflow_run_id: 'run-123',
+        event_type: 'model_effort_check_inconclusive',
+        data: { provider: 'claude', reason: 'discovery is down' },
+      },
+    ]);
+  });
+
   it('a delivery refusal after a successful check blocks rather than using ambient credentials', async () => {
     const deliver = mock<Deliver>(async () => {
       throw new StoredCredentialDeliveryError('anthropic', {
@@ -933,6 +956,7 @@ describe("the run's repository for its exec nodes", () => {
         name: 'project',
         repository_url: 'https://github.com/o/r.git',
         default_cwd: '/tmp',
+        storage_key: null,
         kind: 'repo' as const,
       })),
     });

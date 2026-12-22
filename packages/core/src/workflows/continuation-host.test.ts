@@ -353,6 +353,17 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
     expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
   });
 
+  test('a run whose resume found its stored source gone is reported failed and not deferred', async () => {
+    mockListDueWorkflowContinuations.mockResolvedValue([run('gone', 'paused', { wait: timeWait })]);
+    const outcomes = await wakeDueWorkflowContinuations(store, now, async () => ({
+      kind: 'refused',
+      refusal: { kind: 'source_unavailable', message: 'its stored workflow source is gone' },
+    }));
+    expect(outcomes).toMatchObject([{ runId: 'gone', kind: 'failed' }]);
+    expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
+    expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
+  });
+
   test('a run whose fail write fails is deferred, so the next wake tries again', async () => {
     mockListDueWorkflowContinuations.mockResolvedValue([
       run('crashed', 'paused', { wait: timeWait }),

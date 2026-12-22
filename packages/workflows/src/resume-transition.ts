@@ -12,6 +12,7 @@ import { EXECUTION_OWNER_METADATA_KEY } from './schemas/run-metadata';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from './schemas/continuation-give-up';
 import { RUN_FAILED_METADATA_KEY } from './schemas/item-role';
 import { OPERATOR_PAUSE_METADATA_KEY } from './schemas/operator-pause';
+import { STOP_REQUEST_METADATA_KEY } from './schemas/run-stop-request';
 import {
   EXECUTION_CLAIM_METADATA_KEY,
   currentExecutionOwner,
@@ -37,6 +38,7 @@ export function resumeTransition(run: Pick<WorkflowRun, 'id' | 'status' | 'metad
     [CAPACITY_WAIT_METADATA_KEY]: null,
     [SOURCE_RELEASE_METADATA_KEY]: null,
     [OPERATOR_PAUSE_METADATA_KEY]: null,
+    [STOP_REQUEST_METADATA_KEY]: null,
     [EXECUTION_CLAIM_METADATA_KEY]: crypto.randomUUID(),
     [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
   };

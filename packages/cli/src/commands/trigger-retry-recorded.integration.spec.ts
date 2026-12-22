@@ -226,6 +226,61 @@ describe('a fire refused before launch, retried', () => {
   });
 });
 
+describe('a fire that names no item, refused before launch', () => {
+  test('shows once in attention for its binding, and its retry takes its place', async () => {
+    const fixture = await makeFixture(track, 'fire-no-item');
+    // ask-plan declares returns.asks, so it runs on an item; the fire names none.
+    const config = fixture.fireConfig('plan-tick', 'ask-plan', 'ask-plan');
+    const fire = () =>
+      fixture.attempt(route.trigger, [
+        ...['trigger', 'fire', '--binding', config, '--input', 'issue=i1'],
+      ]);
+    const refusedStarts = async () =>
+      (
+        JSON.parse(
+          await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json'])
+        ) as { items: { kind: string; ref: string; item?: unknown; start?: unknown }[] }
+      ).items.filter(item => item.kind === 'refused_start');
+    const receipts = () =>
+      fixture.rows<{ id: string; refusal: string | null }>(
+        `SELECT r.id, b.refusal FROM remote_agent_start_receipts r
+           JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id ORDER BY r.rowid`
+      );
+
+    // Two ticks of the binding, each refused: one entry, the newer, on no item.
+    await fire();
+    await fire();
+    const [, second] = receipts();
+    expect(second?.refusal).toContain('item_missing');
+    const listed = await refusedStarts();
+    expect(listed).toEqual([
+      expect.objectContaining({
+        ref: `refused:${second?.id ?? ''}:plan-tick`,
+        start: expect.objectContaining({
+          bindingId: 'plan-tick',
+          workflow: 'ask-plan',
+          itemKey: null,
+          reason: 'item_missing',
+        }),
+      }),
+    ]);
+    expect(listed[0]).not.toHaveProperty('item');
+    expect(await fixture.cli(route.attention, ['workflow', 'attention'])).toContain(
+      `archon trigger inspect ${second?.id ?? ''}`
+    );
+
+    // Nothing changed, so the retry is refused again, and is the one entry now.
+    const again = await fixture.attempt(route.retry, [
+      ...['trigger', 'retry', '--receipt', second?.id ?? '', '--binding', 'plan-tick'],
+    ]);
+    expect(again.exitCode, again.stderr).toBe(2);
+    const retry = receipts()[2];
+    expect((await refusedStarts()).map(item => item.ref)).toEqual([
+      `refused:${retry?.id ?? ''}:plan-tick`,
+    ]);
+  });
+});
+
 describe("a start a run's failure caused, refused before launch, retried", () => {
   test('starts once its cause is fixed, with the inputs its binding mapped', async () => {
     const { fixture, cli, attempt } = await noProviderFixture(track, 'failed-retry');

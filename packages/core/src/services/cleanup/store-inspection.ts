@@ -24,6 +24,7 @@ export type InspectionStore = Pick<
   | 'countRunEventsPastRetention'
   | 'deleteRunEventsPastRetention'
   | 'getCodebase'
+  | 'getProjectByKey'
   | 'getWorkflowRun'
 >;
 
@@ -59,11 +60,13 @@ export async function openStoreForInspection(): Promise<StoreInspection | { abse
     { listRunFilesRetention, countRunEventsPastRetention },
     { getWorkflowRun },
     { getCodebase },
+    { getProjectByKey },
     { measureDatabaseStorage },
   ] = await Promise.all([
     import('../../db/workflow-run-writes'),
     import('../../db/workflow-run-reads'),
     import('../../db/codebases'),
+    import('../../db/codebase-project-key'),
     import('../../db/database-storage'),
   ]);
   return {
@@ -74,6 +77,7 @@ export async function openStoreForInspection(): Promise<StoreInspection | { abse
       countRunEventsPastRetention,
       deleteRunEventsPastRetention: refuseEventDelete,
       getCodebase,
+      getProjectByKey,
       getWorkflowRun,
     },
     measure: measureDatabaseStorage,
@@ -83,6 +87,7 @@ export async function openStoreForInspection(): Promise<StoreInspection | { abse
 async function inspectFileStore(): Promise<StoreInspection | { absent: string }> {
   const root = getFileStoreRoot();
   const { readFileHostCodebases } = await import('../../workflows/file-host');
+  const { projectsByKey } = await import('../../db/codebase-project-key');
   const getCodebase: IWorkflowStore['getCodebase'] = async id => {
     const row = (await readFileHostCodebases(root)).find(codebase => codebase.id === id);
     return row ? codebaseRowSchema.parse(row) : null;
@@ -97,6 +102,8 @@ async function inspectFileStore(): Promise<StoreInspection | { absent: string }>
       countRunEventsPastRetention: fileStoreEventRetention,
       deleteRunEventsPastRetention: refuseEventDelete,
       getCodebase,
+      getProjectByKey: async key =>
+        projectsByKey(await readFileHostCodebases(root)).get(key) ?? null,
       getWorkflowRun: async id => snapshot.runs.get(id) ?? null,
     },
     measure: async () => {

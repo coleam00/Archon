@@ -1,7 +1,8 @@
 /**
  * What a host's drain does with its queued starts, decided in one place. The drain admits
  * from it, a new start of the host is ordered behind it, and the run-limit report reads its
- * reasons from it, so what is reported waiting is what the next drain holds.
+ * reasons from it, so what is reported waiting is what the next drain would hold as of the
+ * report's snapshot.
  */
 import { checkoutKeys, holdCheckout, type CheckoutHolders } from './checkout-keys';
 import { itemHoldKey } from './item-hold';

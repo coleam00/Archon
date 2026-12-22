@@ -347,6 +347,9 @@ console.log(JSON.stringify({ operationId: input.operationId, ok: true, result: {
       `forge:\n  plugins:\n    - plugin: marker\n      command: ${JSON.stringify(process.execPath)}\n      args: [${JSON.stringify(plugin)}]\n  hosts:\n    forge.example: marker\n`
     );
     const savedCliCommand = process.env.ARCHON_CLI_COMMAND;
+    const savedHome = process.env.ARCHON_HOME;
+    // The operator's home: the check takes none from the project's env.
+    process.env.ARCHON_HOME = home;
     process.env.ARCHON_CLI_COMMAND = JSON.stringify([process.execPath, CLI_ENTRY]);
     const start = (userToken: string | undefined) =>
       assertRunForgeAccess(
@@ -369,7 +372,6 @@ console.log(JSON.stringify({ operationId: input.operationId, ok: true, result: {
             envVars: {
               HOME: root,
               USERPROFILE: root,
-              ARCHON_HOME: home,
               ARCHON_TELEMETRY_DISABLED: '1',
               WORKFLOW_ID: '',
             },
@@ -391,6 +393,8 @@ console.log(JSON.stringify({ operationId: input.operationId, ok: true, result: {
     } finally {
       if (savedCliCommand === undefined) delete process.env.ARCHON_CLI_COMMAND;
       else process.env.ARCHON_CLI_COMMAND = savedCliCommand;
+      if (savedHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = savedHome;
       await removeTempTree(root);
     }
   });
@@ -1082,7 +1086,11 @@ describe('isolation list and cleanup as operator operations', () => {
     expect(run.stdout.trim()).toBe(
       await ISOLATION_OPERATION_TEXT.isolationCleanupMerged.text(
         { projects: [], totals: { cleaned: 0, skipped: 0, failed: 0, notChecked: 0 } },
-        { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] }
+        {
+          getWorkflowRun: async () => null,
+          listQueuedStartsOffHosts: async () => [],
+          getProjectByKey: async () => null,
+        }
       )
     );
     // A timer installed now carries the same argv.
@@ -1224,14 +1232,16 @@ describe('workflow read argument refusals', () => {
   });
 });
 
-describe('workflow status project scope', () => {
+describe('workflow status and runs project scope', () => {
   it('uses the run-owned project after its conversation moves and returns every project with --all', async () => {
     const scratch = mkdtempSync(join(tmpdir(), 'archon-cli-status-scope-'));
     const archonHome = join(scratch, 'home');
     const projectA = join(scratch, 'project-a');
     const projectB = join(scratch, 'project-b');
     const unregisteredProject = join(scratch, 'unregistered-project');
+    const plainDirectory = join(scratch, 'plain-directory');
     mkdirSync(archonHome, { recursive: true });
+    mkdirSync(plainDirectory);
     mkdirSync(projectA);
     mkdirSync(projectB);
     mkdirSync(unregisteredProject);
@@ -1362,6 +1372,26 @@ describe('workflow status project scope', () => {
       expect(new Set(fallbackJson.runs.map(run => run.workflow_name))).toEqual(
         new Set(['project-a-work', 'project-b-work'])
       );
+
+      // Neither a git checkout nor a registered folder: only `--all` has a scope to read.
+      for (const subcommand of ['status', 'runs']) {
+        const read = ['workflow', subcommand, '--cwd', plainDirectory];
+        const text = await captureCli([...read, '--all'], env);
+        expect({ status: text.status, stderr: text.stderr }).toEqual({ status: 0, stderr: '' });
+        expect(text.stdout).toContain('project-a-work');
+        expect(text.stdout).toContain('project-b-work');
+
+        const json = await captureCli([...read, '--all', '--json'], env);
+        expect({ status: json.status, stderr: json.stderr }).toEqual({ status: 0, stderr: '' });
+        const { runs } = JSON.parse(json.stdout) as { runs: Array<{ workflow_name: string }> };
+        expect(new Set(runs.map(run => run.workflow_name))).toEqual(
+          new Set(['project-a-work', 'project-b-work'])
+        );
+
+        const refused = await captureCli(read, env);
+        expect(refused.status).toBe(1);
+        expect(refused.stderr).toContain('Not in a git repository');
+      }
     } finally {
       await removeTempTree(scratch);
     }

@@ -18,8 +18,7 @@ export const numericFanOutParallelismSchema = z
  * count. Paused children keep their slots until they finish (#4044), so use `all` to
  * expose every independent attention question together. For shared-checkout writes,
  * `max_parallel: 1` keeps children serial. The window caps concurrency, not child count
- * or total spend. Abandon expands at most 500 parents (`MAX_CASCADE_RUNS`), then checks
- * unvisited descendants in one aggregate lookup and warns about unvisited subtrees.
+ * or total spend.
  * The workflow `budget:` does not cover fan-out yet (rejected at load; #2815).
  * `join` reduces child outcomes into the node's `$<id>.output` aggregate:
  *   - `all_done` (DEFAULT): the node succeeds once every child is terminal; failed and

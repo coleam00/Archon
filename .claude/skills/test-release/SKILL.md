@@ -294,7 +294,7 @@ cd "$TESTREPO"
 
 **Pass criteria:**
 
-- One line naming the path and its source, such as `Claude binary: <path> (via autodetect, spawns OK)`
+- One line naming the path, its source and the Claude Code version, such as `Claude binary: <path> (via autodetect): Claude Code 2.1.354`
 - No `Module not found` stack trace that names the CI filesystem
 
 The resolver's failure path (nothing configured and no native install) cannot be shown on a

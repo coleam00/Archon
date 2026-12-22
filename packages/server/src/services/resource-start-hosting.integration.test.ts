@@ -13,6 +13,9 @@ import { invokeOperation } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { deadlineWaitCursor } from '@archon/workflows/store';
 import { usageLimitedStartItems } from '@archon/workflows/queue-items-without-run';
+import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { runFailedRef } from '@archon/workflows/attention-item-refs';
+import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import type { WorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 import {
   getWorkflowRun,
@@ -261,6 +264,7 @@ async function fixture(
       isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
       hasDeliveryReceipt: hasStartReceiptForDelivery,
       getReceipt: getStartReceipt,
+      bells: { ring: async () => undefined, recent: async () => [] },
     }),
     autoDrain ? (): void => void host.requestDrain() : undefined
   );
@@ -831,6 +835,7 @@ describe('server resource-start host', () => {
     expect(result.error).toContain('Credential preflight failed');
     expect(result.error).not.toContain('planted-secret');
     expect((await getWorkflowRun(admitted[0]))?.status).toBe('failed');
+    await expectRefusalShown(admitted[0], result.error);
     expect(engine.submitted).toHaveLength(0);
     expect(
       (await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd: project })).stdout
@@ -845,6 +850,48 @@ describe('server resource-start host', () => {
       },
     });
     expect(admitted).toHaveLength(2);
+  });
+
+  test('an effort the model does not offer fails the start, and attention says the refusal', async () => {
+    const { deliver, engine } = await fixture(false);
+    await writeFile(
+      join(root, 'project', '.archon', 'workflows', 'hosted.yaml'),
+      'name: hosted\ndescription: AI start\nnodes:\n  - id: one\n    provider: claude\n    model: opus\n    effort: max\n    prompt: do work\n'
+    );
+    await saveCredential({
+      vendor: 'anthropic',
+      name: 'work',
+      kind: 'api_key',
+      apiKey: 'planted-secret',
+    });
+    await setDefault({ vendor: 'anthropic', projectKey: null, name: 'work', setBy: USER_ID });
+    expect((await deliver('effort', 'queue')).status).toBe(200);
+    const requestId = await admitWithoutStarting();
+    const sqlHost = createSqlWorkflowHost();
+    const result = await startAdmittedResourceStart({
+      requestId,
+      hostId: HOST_ID,
+      host: {
+        ...sqlHost,
+        engine,
+        deps: {
+          ...sqlHost.deps,
+          listRunModels: async () => ({
+            state: 'models',
+            models: [{ id: 'opus', label: 'Opus', reasoningLevels: ['low', 'high'] }],
+          }),
+        },
+      },
+      createDelivery: async (run, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run,
+      }),
+    });
+    if (result.success) throw new Error('Expected effort refusal');
+    expect(result.error).toContain("effort 'max'");
+    expect(engine.submitted).toHaveLength(0);
+    await expectRefusalShown(requestId, result.error);
   });
 
   test('switching the default reaches a run paused on the old credential and a start it holds, on the running server', async () => {
@@ -1082,9 +1129,12 @@ describe('server resource-start host', () => {
       status: 'failed',
       metadata: {
         error: diagnostic,
-        stop_reason: { reason: 'launch_failed' },
         resource_start: before?.metadata.resource_start,
       },
+    });
+    // Exactly: no preflight refused it, so attention keeps its error masked.
+    expect((await getWorkflowRun(requestId))?.metadata.stop_reason).toEqual({
+      reason: 'launch_failed',
     });
     expect(await getStartReceipt(await receiptIdOf('first'))).toEqual(receipt);
     const events = await listWorkflowEvents(requestId);
@@ -1494,6 +1544,19 @@ describe('where a drained start streams', () => {
     expect(engine.submitted).toEqual([]);
   });
 });
+
+/** Run `runId` recorded that preflight refused it, and its attention item says `message`. */
+async function expectRefusalShown(runId: string, message: string): Promise<void> {
+  expect((await getWorkflowRun(runId))?.metadata.stop_reason).toEqual({
+    reason: 'launch_failed',
+    preflight_refusal: true,
+  });
+  const { deps, records } = createSqlWorkflowHost();
+  const items = await listAttentionQueue(attentionQueueSource(deps.store, records.isolation));
+  expect(items).toContainEqual(
+    expect.objectContaining({ ref: runFailedRef(runId), failed: { error: message } })
+  );
+}
 
 async function admitWithoutStarting(): Promise<string> {
   const admitted: string[] = [];

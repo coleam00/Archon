@@ -59,6 +59,7 @@ describe('resolveProjectPaths', () => {
         name: 'My Platform',
         repository_url: null,
         default_cwd: '/tmp/platform',
+        storage_key: null,
         kind: 'folder' as const,
       })),
     });
@@ -91,6 +92,7 @@ describe('resolveProjectPaths', () => {
           name: 'acme/widget',
           repository_url: 'https://github.com/acme/widget',
           default_cwd: '/repos/widget',
+          storage_key: null,
           kind: 'repo' as const,
         };
       }),
@@ -132,6 +134,7 @@ describe('resolveProjectPaths', () => {
         name: 'acme/widget',
         repository_url: 'https://github.com/acme/widget',
         default_cwd: '/repos/widget',
+        storage_key: null,
         kind: 'repo' as const,
       })),
     });
@@ -154,6 +157,7 @@ describe('resolveProjectPaths', () => {
         name: 'workspace',
         repository_url: null,
         default_cwd: '/home/username/workspace',
+        storage_key: null,
         kind: 'repo' as const,
       })),
     });
@@ -317,6 +321,7 @@ describe('resolveProjectPaths', () => {
       name: 'acme/renamed-since',
       repository_url: null,
       default_cwd: '/repos/widget',
+      storage_key: null,
       kind: 'repo' as const,
     }));
     const deps = makeDeps(makeStore({ getCodebase }));
@@ -346,6 +351,7 @@ describe('resolveProjectPaths', () => {
         name: 'acme/widget',
         repository_url: null,
         default_cwd: '/repos/widget',
+        storage_key: null,
         kind: 'repo' as const,
       })),
     });
@@ -367,6 +373,7 @@ describe('resolveProjectPaths', () => {
         name: 'acme/widget',
         repository_url: null,
         default_cwd: '/repos/widget',
+        storage_key: null,
         kind: 'repo' as const,
       })),
     });
@@ -392,6 +399,7 @@ describe('resolveProjectPaths', () => {
           name: 'acme/widget',
           repository_url: 'https://github.com/acme/widget',
           default_cwd: '/repos/widget',
+          storage_key: null,
           kind: 'repo' as const,
         })),
       });
@@ -409,6 +417,7 @@ describe('resolveProjectPaths', () => {
           name: 'My Platform',
           repository_url: null,
           default_cwd: '/tmp/platform',
+          storage_key: null,
           kind: 'folder' as const,
         })),
       });
@@ -426,6 +435,7 @@ describe('resolveProjectPaths', () => {
           name: 'orphan',
           repository_url: null,
           default_cwd: '/tmp/.',
+          storage_key: null,
           kind: 'repo' as const,
         })),
       });

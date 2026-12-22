@@ -13,6 +13,7 @@ import { basename, dirname, join } from 'node:path';
 import { githubWebhookSourceConfigSchema } from '@archon/adapters/forge/github/source-config';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
+import { readOrderBindings } from '@archon/core/workflows/trigger-files';
 import { readAsksSettledBindings, readOnBindings } from '@archon/core/workflows/run-ended';
 
 /** The run-ended bindings that read in `directory`. */
@@ -25,7 +26,7 @@ import { shellWord } from '@archon/workflows/shell-word';
 import { cliArgOptions } from '../args';
 import { runPack } from '../routes/commands';
 import { packCommand, type PackBindingsOptions } from './pack';
-import { fileText } from './pack-apply';
+import { appliedJson, fileText } from './pack-apply';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
 import {
@@ -258,6 +259,29 @@ afterEach(async () => {
   if (originalTriggerHost === undefined) delete process.env.ARCHON_TRIGGER_HOST;
   else process.env.ARCHON_TRIGGER_HOST = originalTriggerHost;
 });
+
+/** What `pack bindings --apply` printed with --json. */
+async function appliedOf(run: () => Promise<void>) {
+  let json = '';
+  const write = spyOn(process.stdout, 'write').mockImplementation(((
+    chunk: string | Uint8Array,
+    ...rest: unknown[]
+  ) => {
+    json += typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);
+    (rest.find(arg => typeof arg === 'function') as (() => void) | undefined)?.();
+    return true;
+  }) as typeof process.stdout.write);
+  try {
+    await run();
+  } finally {
+    write.mockRestore();
+  }
+  return (
+    JSON.parse(json.slice(json.lastIndexOf('\n{\n') + 1)) as {
+      applied: ReturnType<typeof appliedJson>;
+    }
+  ).applied;
+}
 
 describe('archon pack bindings', () => {
   it('writes a timer binding the timer loader accepts, with sibling references resolved', async () => {
@@ -775,21 +799,29 @@ describe('archon pack bindings: run-ended', () => {
     expect(existsSync(out)).toBe(false);
   });
 
-  it('refuses run-ended bindings on the file store, writing nothing', async () => {
+  it('refuses run-ended bindings on the file store, writing nothing, also in a dry run', async () => {
     await writePack(RUN_ENDED_DECLARATION);
     await mkdir(join(root, 'home'), { recursive: true });
     await writeFile(join(root, 'home', 'config.yaml'), 'store: files\n');
     const databaseUrl = process.env.DATABASE_URL;
     process.env.DATABASE_URL = '';
-    try {
-      await expect(packCommand('bindings', ['fixture'], options())).rejects.toBeInstanceOf(
-        FileStoreUnsupportedError
+    const refusal = async (extra: Partial<PackBindingsOptions>) => {
+      const error = await packCommand('bindings', ['fixture'], options(extra)).catch(
+        (caught: unknown) => caught
       );
+      expect(error).toBeInstanceOf(FileStoreUnsupportedError);
+      return (error as Error).message;
+    };
+    try {
+      await refusal({});
+      // The preview refuses as the apply does, with the same message.
+      expect(await refusal({ apply: true, dryRun: true })).toBe(await refusal({ apply: true }));
     } finally {
       if (databaseUrl === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = databaseUrl;
     }
     expect(existsSync(out)).toBe(false);
+    expect(await readdir(join(root, 'home'))).toEqual(['config.yaml']);
   });
 });
 
@@ -835,6 +867,62 @@ describe('archon pack bindings --apply', () => {
     );
   });
 
+  it('registers a fire-only binding only while it takes orders', async () => {
+    const order = `    item: { field: ref }
+    order:
+      kind: issue
+      item: { field: subject.number, prefix: ticket- }
+      inputs: { link: { event: subject.url } }
+`;
+    const pack = (extra: string) => `bindings:
+  drain:
+    workflow: fixture-sweep
+    resource: drain
+    overlap: queue
+  intake:
+    workflow: fixture-sweep
+    resource: intake
+    overlap: queue
+${extra}`;
+    const apply = async (extra: string) => {
+      await writePack(pack(extra));
+      await packCommand('bindings', ['fixture'], options({ apply: true }));
+      return existsSync(triggers()) ? registered() : [];
+    };
+    // An install from before the pack declared `order`: neither file is registered.
+    expect(await apply('')).toEqual([]);
+    const [file, ...others] = await apply(order);
+    expect(others).toEqual([]);
+    const { bindings } = await readOrderBindings(triggers());
+    expect(bindings).toMatchObject([
+      {
+        file: join(triggers(), file ?? ''),
+        config: {
+          order: { kind: 'issue', accepts: [] },
+          pack: { repository: 'git.example.com/acme/widgets', binding: 'intake' },
+        },
+      },
+    ]);
+    expect(logSpy.mock.calls.flat().join('\n')).toContain('archon item order --url <url>');
+    expect(await apply('')).toEqual([]);
+  });
+
+  it('records the host of a file it removes when no earlier command had', async () => {
+    const triggerHost = join(root, 'home', 'trigger-host.json');
+    await writePack(RUN_ENDED_DECLARATION);
+    await packCommand('bindings', ['fixture'], options({ apply: true, host: 'elsewhere' }));
+    expect(await registered()).toHaveLength(2);
+    // As an Archon from before the hosts were kept left it.
+    await writeFile(triggerHost, JSON.stringify({ hostId: 'machine', adoptedHostIds: [] }));
+
+    await writePack('bindings: {}\n');
+    await packCommand('bindings', ['fixture'], options({ apply: true, host: 'elsewhere' }));
+    expect(await registered()).toEqual([]);
+    expect(JSON.parse(await readFile(triggerHost, 'utf8'))).toMatchObject({
+      fileHostIds: ['elsewhere'],
+    });
+  });
+
   it('leaves another repository of the same pack alone', async () => {
     await writePack(RUN_ENDED_DECLARATION);
     await packCommand(
@@ -877,6 +965,14 @@ describe('archon pack bindings --apply', () => {
     expect(logSpy.mock.calls.flat().join('\n')).toContain(
       'run-ended and asks-settled checks skipped'
     );
+  });
+
+  it('names the checks a dry run skipped in --json, and none for an apply', async () => {
+    await writePack(RUN_ENDED_DECLARATION);
+    const run = (extra: Partial<PackBindingsOptions>) => () =>
+      packCommand('bindings', ['fixture'], options({ apply: true, json: true, ...extra }));
+    expect((await appliedOf(run({ dryRun: true }))).unchecked).toEqual(['runChecks']);
+    expect((await appliedOf(run({}))).unchecked).toEqual([]);
   });
 
   it.each([
@@ -974,33 +1070,6 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
       options({ repo: 'github.com/acme/widgets', runAs: user?.id ?? '', apply: true, ...extra }),
       schedules
     );
-  }
-
-  /** What `apply` printed with --json. */
-  async function appliedOf(run: () => Promise<void>) {
-    let json = '';
-    const write = spyOn(process.stdout, 'write').mockImplementation(((
-      chunk: string | Uint8Array,
-      ...rest: unknown[]
-    ) => {
-      json += typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);
-      (rest.find(arg => typeof arg === 'function') as (() => void) | undefined)?.();
-      return true;
-    }) as typeof process.stdout.write);
-    try {
-      await run();
-    } finally {
-      write.mockRestore();
-    }
-    return (
-      JSON.parse(json.slice(json.lastIndexOf('\n{\n') + 1)) as {
-        applied: {
-          out: Record<string, string[]>;
-          timers: Record<string, string[]>;
-          events: { removed: { bindingId: string; file: string; location: string }[] };
-        };
-      }
-    ).applied;
   }
 
   /**
@@ -1156,6 +1225,10 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(planned).toContain(
       `event binding dropped: ${openedId} (${opened}) at ${sources} sources[0] ('github') config.bindings[1]`
     );
+    expect(planned).toContain('run-as user not checked');
+    expect(
+      (await appliedOf(() => apply(schedules, { dryRun: true, json: true }))).unchecked
+    ).toEqual(['runAsUser']);
 
     // The job is taken off the scheduler while its file is still there.
     const nightlyLabel = (await jobFiring(schedules, nightly))?.label ?? '';

@@ -153,7 +153,7 @@ With no token or key set, Claude falls back to a `claude /login` session, and a 
 | `DATABASE_URL` | unset (SQLite) | PostgreSQL connection string. |
 | `POSTGRES_PORT` | `5432` | Host port for the PostgreSQL container, bound to `127.0.0.1`. |
 | `LOG_LEVEL` | `info` | `fatal`, `error`, `warn`, `info`, `debug` or `trace`. |
-| `ARCHON_TRIGGER_HOST` | the host in `ARCHON_HOME/trigger-host.json` | Overrides [the install's trigger host](/guides/workflow-triggers/#the-installs-trigger-host), the host the server starts bindings for and records its own starts on. The file is written once, from the trigger files' host or the container's host name at that moment; a container whose `ARCHON_HOME` is not on a volume writes it again under a new host name when it is recreated, which strands starts written for the old one, so set a fixed name when you use trigger bindings. |
+| `ARCHON_TRIGGER_HOST` | the host in `ARCHON_HOME/trigger-host.json` | Overrides [the install's trigger host](/guides/workflow-triggers/#the-installs-trigger-host), the host the server starts bindings for and records its own starts on. The file's host is chosen once, from the trigger files' host or the container's host name at that moment; a container whose `ARCHON_HOME` is not on a volume writes it again under a new host name when it is recreated, which strands starts written for the old one, so set a fixed name when you use trigger bindings. |
 
 For the PostgreSQL container, use the service name as the host:
 
@@ -251,7 +251,7 @@ To turn it off, leave `CADDY_BASIC_AUTH` empty or unset.
    docker compose --profile with-db --profile cloud --profile auth up -d
    ```
 
-Your domain now redirects to `/login`. Visit `/logout` to end the session.
+Your domain now redirects to `/login`. Visit `/logout` to end the session. A session also ends `COOKIE_MAX_AGE` seconds after sign-in, and every session ends when `AUTH_USERNAME` or `AUTH_PASSWORD_HASH` changes.
 
 ## Data and home volumes
 

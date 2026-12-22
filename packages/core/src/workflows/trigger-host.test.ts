@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { installHosts, installTriggerHost, type RecordedHostsStore } from './trigger-host';
+import {
+  installHosts,
+  installTriggerHost,
+  rememberTriggerFileHosts,
+  type RecordedHostsStore,
+} from './trigger-host';
 
 const track = trackTempRoots();
 const previousHome = process.env.ARCHON_HOME;
@@ -66,6 +71,7 @@ describe('installTriggerHost', () => {
     ).toEqual({
       hostId: 'pinned',
       adoptedHostIds: [],
+      fileHostIds: [],
       from: 'ARCHON_TRIGGER_HOST',
     });
     expect(existsSync(path())).toBe(false);
@@ -78,6 +84,7 @@ describe('installTriggerHost', () => {
     expect(host).toEqual({
       hostId: 'files-host',
       adoptedHostIds: ['Machine.local'],
+      fileHostIds: ['files-host'],
       from: 'trigger-host.json',
     });
     // It is kept when the host name changes.
@@ -85,6 +92,7 @@ describe('installTriggerHost', () => {
     expect(JSON.parse(readFileSync(path(), 'utf8'))).toEqual({
       hostId: 'files-host',
       adoptedHostIds: ['Machine.local'],
+      fileHostIds: ['files-host'],
     });
     expect((await installHosts(none)).hostIds).toEqual(['files-host', 'Machine.local']);
   });
@@ -98,6 +106,7 @@ describe('installTriggerHost', () => {
     expect(await installTriggerHost(store, {}, () => 'agents-mac-mini')).toEqual({
       hostId: 'agents-mac-mini',
       adoptedHostIds: ['Agents-Mac-Mini.local'],
+      fileHostIds: ['agents-mac-mini'],
       from: 'trigger-host.json',
     });
   });
@@ -108,6 +117,7 @@ describe('installTriggerHost', () => {
     expect(await installTriggerHost(none, {}, () => ' machine ')).toEqual({
       hostId: 'machine',
       adoptedHostIds: [],
+      fileHostIds: ['one', 'two'],
       from: 'trigger-host.json',
     });
   });
@@ -125,5 +135,62 @@ describe('installTriggerHost', () => {
     writeFileSync(path(), '{"hostId": ""}');
     await expect(installTriggerHost(none, {}, () => 'machine')).rejects.toThrow(path());
     expect(readFileSync(path(), 'utf8')).toBe('{"hostId": ""}');
+  });
+});
+
+describe('the hosts trigger files have named', () => {
+  const written = () => JSON.parse(readFileSync(path(), 'utf8')) as Record<string, unknown>;
+
+  test('a host stays drained after its last file is removed, until the operator releases it', async () => {
+    triggerFile('a', 'here');
+    triggerFile('b', 'elsewhere');
+    expect((await installHosts(none)).hostIds).toContain('elsewhere');
+    rmSync(join(home, 'triggers', 'b.json'));
+    expect((await installHosts(none)).hostIds).toContain('elsewhere');
+    // The operator releases it by deleting it from the file; no file names it any more.
+    writeFileSync(path(), JSON.stringify({ ...written(), fileHostIds: ['here'] }));
+    expect((await installHosts(none)).hostIds).not.toContain('elsewhere');
+  });
+
+  test('a new host is added once, and an unchanged list is not rewritten', async () => {
+    triggerFile('a', 'here');
+    await rememberTriggerFileHosts(none, {}, () => 'machine');
+    triggerFile('b', 'elsewhere');
+    await rememberTriggerFileHosts(none, {}, () => 'machine');
+    expect(written().fileHostIds).toEqual(['here', 'elsewhere']);
+    const before = readFileSync(path(), 'utf8');
+    writeFileSync(path(), before.trimEnd());
+    await rememberTriggerFileHosts(none, {}, () => 'machine');
+    expect(readFileSync(path(), 'utf8')).toBe(before.trimEnd());
+  });
+
+  test('a file an older engine wrote gains the list and keeps a newer engine key', async () => {
+    triggerFile('a', 'elsewhere');
+    mkdirSync(home, { recursive: true });
+    writeFileSync(path(), JSON.stringify({ hostId: 'machine', adoptedHostIds: [], later: 1 }));
+    expect((await installHosts(none)).hostIds).toEqual(['machine', 'elsewhere']);
+    expect(written()).toEqual({
+      hostId: 'machine',
+      adoptedHostIds: [],
+      later: 1,
+      fileHostIds: ['elsewhere'],
+    });
+  });
+
+  test('under ARCHON_TRIGGER_HOST the file is created to keep the hosts, and the pin still wins', async () => {
+    const previous = process.env.ARCHON_TRIGGER_HOST;
+    process.env.ARCHON_TRIGGER_HOST = 'pinned';
+    try {
+      triggerFile('a', 'elsewhere');
+      expect((await installHosts(none)).hostIds).toEqual(['pinned', 'elsewhere']);
+      expect(written()).toEqual({
+        hostId: 'pinned',
+        adoptedHostIds: [],
+        fileHostIds: ['elsewhere'],
+      });
+    } finally {
+      if (previous === undefined) delete process.env.ARCHON_TRIGGER_HOST;
+      else process.env.ARCHON_TRIGGER_HOST = previous;
+    }
   });
 });

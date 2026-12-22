@@ -403,8 +403,11 @@ test('a refused start names its item, its reason and what moves it on', () => {
     'this clears when a step starts on item issue-1: archon workflow run --workflow build --project <project> --item issue-1'
   );
   expect(provider).toContain('or when binding build fires again and starts it');
-  // A start refused while mapping recorded none to start again, and the text says so.
-  expect(provider).toContain('archon trigger retry does not apply: it was refused while');
+  // A start refused after it was recorded, whose start is not kept, has none to start again,
+  // and the text says so without claiming it was refused while its inputs were mapped.
+  expect(provider).toContain(
+    'archon trigger retry does not apply: it was refused after its start was recorded, but that start is not kept'
+  );
   expect(provider).not.toContain('archon trigger retry --receipt r-1');
   // A start that recorded one is offered the retry, whatever its source.
   expect(lines('no_default_provider', undefined, true)).toContain(
@@ -480,6 +483,29 @@ test('a lost preparation names its start and the recovery that returns it to pen
     'archon trigger recover-preparation --receipt r-1 --binding build --owner o-1 --yes'
   );
   expect(block).toContain('archon trigger drain --host h1');
+});
+
+test('a lost preparation whose binding does not read says so before its recovery', () => {
+  const block = attentionItemLines(
+    {
+      ...base,
+      kind: 'preparation_lost',
+      ref: 'preparing:r-1:build',
+      start: {
+        receiptId: 'r-1',
+        bindingId: 'build',
+        hostId: 'h1',
+        workflow: null,
+        itemKey: null,
+        ownerId: 'o-1',
+        unread: 'row r-1 build is no JSON',
+      },
+    },
+    'brief'
+  ).join('\n');
+  expect(block).toContain(
+    'its binding does not read, so repair it first: row r-1 build is no JSON'
+  );
 });
 
 test('an unreadable queued start names what it holds and the withdrawal that frees it', () => {
@@ -607,7 +633,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(cancelled).toContain('build was cancelled; no step followed it');
   expect(cancelled).toContain(`archon item end --project acme/web --item ${release}`);
 
-  // A failed run: its error, and the restart from its record that closes it.
+  // A failed run: its error, the restart from its record that closes it, and the item's end.
   const failed = attentionItemLines(
     {
       ...stopped,
@@ -621,6 +647,9 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(failed).toContain('archon workflow restart --run run-9');
   expect(failed).toContain(
     'archon workflow run --workflow check --project <project> --supersedes run-9 --input'
+  );
+  expect(failed).toContain(
+    "or end the item, which closes this: archon item end --project acme/web --item 'release 1' --reason <why> --as <name>"
   );
   // One that failed with an unknown outcome names the nodes and is resumed or abandoned: a
   // restart would not close it, and with no item there is no item to read.

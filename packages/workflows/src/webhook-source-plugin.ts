@@ -37,9 +37,45 @@ export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema.refine
   }
 );
 
+const changedRepoSchema = z.object({ host: z.string().min(1), path: z.string().min(1) }).strict();
+
+/**
+ * What a verified delivery says may have changed, by the observe reads that would show it:
+ * those of the open waits about a commit or a branch, or on a pull request; and the declared
+ * reads of a label, or of newly opened issues, in the repository. It decides nothing: the
+ * read does.
+ */
+export const sourceChangeSchema = z.discriminatedUnion('kind', [
+  z
+    .object({ kind: z.literal('commit'), repo: changedRepoSchema, revision: z.string().min(1) })
+    .strict(),
+  z
+    .object({ kind: z.literal('branch'), repo: changedRepoSchema, branch: z.string().min(1) })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('pr'),
+      repo: changedRepoSchema,
+      number: z.number().int().positive(),
+    })
+    .strict(),
+  z
+    .object({ kind: z.literal('label'), repo: changedRepoSchema, label: z.string().min(1) })
+    .strict(),
+  z.object({ kind: z.literal('opened-issues'), repo: changedRepoSchema }).strict(),
+]);
+export type SourceChange = z.infer<typeof sourceChangeSchema>;
+
 export const webhookSourceResultSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('rejected'), reason: z.literal('unauthenticated') }).strict(),
-  z.object({ status: z.literal('received'), acceptance: sourcePluginAcceptanceSchema }).strict(),
+  z
+    .object({
+      status: z.literal('received'),
+      acceptance: sourcePluginAcceptanceSchema,
+      /** Each rings the source's bell, so its observer makes the reads it names now. */
+      changes: z.array(sourceChangeSchema).optional(),
+    })
+    .strict(),
 ]);
 export type WebhookSourceResult = z.infer<typeof webhookSourceResultSchema>;
 
@@ -54,15 +90,45 @@ export interface ObservedItemWait {
   itemKey: string;
   /** The run that left the wait. */
   runId: string;
-  /** The repository URL of the project of the run that left the wait, when it has one. */
+  /**
+   * The repository URL of the project of the run that left the wait, when it has one. For a
+   * binding that pins a repository, `pinnedRead` says where the wait is read instead.
+   */
   remote: string | null;
   /**
-   * The wait's deadline has passed; it is still read because its wake is in the source's
-   * `pastDeadlineWakes`. A plugin reads it only for a binding whose event no webhook carries,
+   * The wait's deadline has passed; the poll still reads it because its wake is in the source's
+   * `pastDeadlineWakes`. Not set when a delivery named the wait: its event is not late to read. A plugin reads it only for a binding whose event no webhook carries,
    * such as settled checks; the others keep their cutoff at the deadline.
    */
   pastDeadline?: true;
 }
+
+/**
+ * Where a wait is read for a binding that pins a repository:
+ * - `read`: at `remote`. The wait's project owns the repository: its registered URL, or a
+ *   remote of its checkout, points there, as a fork clone's `upstream` does.
+ * - `other-project`: nowhere. The binding is for another project and cannot wake this wait.
+ * - `unserved`: nowhere, because no remote of the binding's own launch checkout points at the
+ *   repository it pins, or that checkout's remotes cannot be read.
+ * - `failed`: unknown, because the remotes of the wait's project checkout cannot be read.
+ */
+export type PinnedRead =
+  | { kind: 'read'; remote: string }
+  | { kind: 'other-project' }
+  | { kind: 'unserved' | 'failed'; reason: string };
+
+/**
+ * Asks the engine for a `PinnedRead`; `cwd` is the binding's `launch.cwd`, and
+ * `remoteAliases` the addresses the forge's plugin declares for its hosts, as a wake carries
+ * them. The engine admits a forge read outside the wait's `remote` only where this answered
+ * `read` in the same pass.
+ */
+export type PinnedReadOf = (input: {
+  wait: ObservedItemWait;
+  repo: { host: string; path: string };
+  remoteAliases?: Readonly<Record<string, string>>;
+  cwd: string;
+}) => Promise<PinnedRead>;
 
 export const observedLabelReadSchema = z
   .object({
@@ -134,6 +200,11 @@ export type ObservedOpenedIssues = z.input<typeof observedOpenedIssuesSchema>;
 /** Bindings of a kind no observe read serves, such as a comment binding, with why. */
 export const unservedBindingsSchema = z.array(unservedBindingSchema);
 
+/** See `WebhookSourcePlugin.bells`. */
+export const sourceBellsSchema = z
+  .object({ remoteAliases: z.record(z.string(), z.string()) })
+  .strict();
+
 /**
  * The forge reads a source may make while it observes. Each refuses what nothing passed to
  * the same call names: a commit a wait is about; the head of a branch a wait is about; a
@@ -141,7 +212,8 @@ export const unservedBindingsSchema = z.array(unservedBindingSchema);
  * with the checks its base requires) a wait names as its subject, or whose number ends the
  * key of an item a wait is on; the open items of a repository with a label a declared read
  * names; and when a label was added to an issue or pull request that list returned in the
- * same call, as the kind it was listed as.
+ * same call, as the kind it was listed as. A wait names a commit, branch or pull request at
+ * its `remote`, and where `pinnedRead` answered `read` for it.
  */
 export interface SourceForgeReader {
   commitChecks(input: { remote: string; revision: string }): Promise<CommitChecksObservation>;
@@ -241,18 +313,26 @@ export interface WebhookSourcePlugin {
   /** See `pastDeadlineWakesSchema`; none when absent. */
   readonly pastDeadlineWakes?: z.input<typeof pastDeadlineWakesSchema>;
   /**
-   * The bindings of this source that no observe read serves, with why, so an install with
-   * no webhooks is told instead of the binding never starting.
+   * The bindings of this source that no observe read serves, with why: on a source that
+   * receives no webhooks they never start, and on one that does they start from the delivery.
    */
   readonly unservedBindings?: readonly UnservedBinding[];
   /**
-   * The events a webhook would have delivered, for an install that receives none: for the
-   * state the open waits name, and for the open issues carrying a label in `labels`. A wait
-   * that names no binding of this source gets no entry; one this source binds but cannot
-   * read is `unserved`, with why. `labels` holds only reads this source declared. A read's
-   * `seenSince` is when the engine first saw it, or `null` on that first sight: a label
-   * added before it is recorded as seen and starts nothing, and on the first sight every
-   * label listed is.
+   * Present when this source takes deliveries and leaves some of its bindings to its observe
+   * reads: its deliveries then name `changes`, and the engine refuses to load it without
+   * `observe`. `remoteAliases` are the addresses the forge declares for its hosts, by which a
+   * wait's project is matched with a change's repository.
+   */
+  readonly bells?: Readonly<z.infer<typeof sourceBellsSchema>>;
+  /**
+   * The events the reads it is handed show: for the state the open waits name, and for the
+   * open issues carrying a label in `labels`. The engine hands on every open wait and declared
+   * read when the source's interval has passed, and only those a delivery's `changes` name, or
+   * a wait that just opened, in between. A wait that names no binding of this source gets no
+   * entry; one this source binds but cannot read is `unserved`, with why. `labels` holds only
+   * reads this source declared. A read's `seenSince` is when the engine first saw it, or
+   * `null` on that first sight: a label added before it is recorded as seen and starts
+   * nothing, and on the first sight every label listed is.
    *
    * `openedIssues` holds the declared opened-issue reads past their first sight, each with
    * the `since` to list from; every issue listed is new and starts its binding. It is absent
@@ -264,10 +344,25 @@ export interface WebhookSourcePlugin {
     labels: readonly (ObservedLabelRead & { seenSince: string | null })[];
     openedIssues?: readonly (ObservedOpenedIssueRead & { since: string })[];
     forge: SourceForgeReader;
+    pinnedRead: PinnedReadOf;
   }): Promise<SourceObservationInput>;
 }
 
 export type WebhookSourcePluginFactory = (input: {
   sourceInstanceId: string;
   config: unknown;
+  /**
+   * The host takes no deliveries and never calls `receive`, so the plugin must not require
+   * its receiving secret.
+   */
+  observingOnly?: true;
 }) => WebhookSourcePlugin | Promise<WebhookSourcePlugin>;
+
+/**
+ * The store's answer to an observed acceptance (each binding a wake with `observedItemKey`)
+ * that met no wait: it records nothing, so the source's next pass reads the same state again
+ * instead of replaying it, and a binding fixed since (one that dropped `item`) can use it.
+ * On a source that rings, the engine then records it as `unmatched` when another event of the
+ * same read has just met that wait, so it does not wake the wait again.
+ */
+export class ObservationMetNoWaitError extends Error {}

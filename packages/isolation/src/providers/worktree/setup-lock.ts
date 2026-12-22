@@ -3,6 +3,8 @@
  * unfinished, and how an attempt that fails removes only the checkout it holds.
  */
 
+import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
+import { runWorktreeCommand } from '@archon/git/worktree-command';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { canonicalPath } from '@archon/paths/canonical-path';
@@ -22,7 +24,6 @@ import {
 import type { RepoPath } from '@archon/git';
 import { IsolationFailure, recordCleanupFailure } from '../../errors';
 import {
-  GIT_OPERATION_TIMEOUT_MS,
   RELEASE_LOCK_REASON,
   SAFE_DIRECTORY_MARKER,
   SETUP_LOCK_PREFIX,
@@ -31,7 +32,10 @@ import {
   setupAttemptOf,
 } from './shared';
 
-/** `git worktree add` itself failed, as opposed to the checks and cleanup around it. */
+/**
+ * `git worktree add`, or the `git branch` that makes its new branch, itself failed, as
+ * opposed to the checks and cleanup around it.
+ */
 export class WorktreeAddError extends Error {
   constructor(cause: Error) {
     super(cause.message, { cause });
@@ -48,12 +52,14 @@ export class WorktreeAddError extends Error {
  * race git documents `--lock` as closing, and the one #3448 is about. Every
  * `git worktree add` this provider issues goes through here so no creation
  * path can reopen it.
+ *
+ * `checkout` is the existing branch or the commit the worktree checks out.
  */
 export async function addLockedWorktree(
   repoPath: string,
   worktreePath: string,
   setupLockReason: string,
-  args: string[]
+  checkout: string
 ): Promise<void> {
   if (await readWorktreeRegistration(toRepoPath(repoPath), worktreePath)) {
     throw new IsolationFailure(
@@ -73,19 +79,23 @@ export async function addLockedWorktree(
     worktreePath,
     setupLockReason,
     async () => {
-      try {
-        await execFileAsync(
-          'git',
-          ['-C', repoPath, 'worktree', 'add', '--lock', '--reason', setupLockReason, ...args],
-          { timeout: GIT_OPERATION_TIMEOUT_MS }
-        );
-      } catch (error) {
-        throw new WorktreeAddError(error instanceof Error ? error : new Error(String(error)));
-      }
+      await runWorktreeCommand(repoPath, {
+        run: 'add',
+        path: worktreePath,
+        checkout,
+        lockReason: setupLockReason,
+      }).catch((error: unknown) => {
+        throw asAddError(error);
+      });
       if (addedSafeDirectory) await markSafeDirectoryGrant(worktreePath);
     },
     { allowMissingIndex: !hookExists }
   );
+}
+
+export function asAddError(error: unknown): WorktreeAddError {
+  if (error instanceof WorktreeAddError) return error;
+  return new WorktreeAddError(error instanceof Error ? error : new Error(String(error)));
 }
 
 /**
@@ -100,7 +110,7 @@ export async function markSafeDirectoryGrant(worktreePath: string): Promise<void
 export async function postCheckoutHookExists(repoPath: string): Promise<boolean> {
   try {
     await execFileAsync('git', ['-C', repoPath, 'hook', 'list', '-z', 'post-checkout'], {
-      timeout: GIT_OPERATION_TIMEOUT_MS,
+      timeout: GIT_TREE_TIMEOUT_MS,
     });
     // Successful selection means at least one hook. Unexpected output still fails safe.
     return true;
@@ -119,7 +129,7 @@ export async function postCheckoutHookExists(repoPath: string): Promise<boolean>
     const { stdout } = await execFileAsync(
       'git',
       ['-C', repoPath, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/post-checkout'],
-      { timeout: GIT_OPERATION_TIMEOUT_MS }
+      { timeout: GIT_TREE_TIMEOUT_MS }
     );
     return await pathExists(stdout.trim());
   } catch (error) {
@@ -316,8 +326,19 @@ async function removeIncompleteWorktree(
     }
     return await removeLockedCheckout(repoPath, worktreePath, setupLockReason, allowMissingIndex);
   } catch (error) {
-    // Ownership could not be read, so nothing here proves whose checkout remains.
-    return { owner: 'unproven', reason: error instanceof Error ? error.message : String(error) };
+    return lockUnreadable(error);
+  }
+}
+
+/** Ownership could not be read, so nothing proves whose checkout remains. */
+function lockUnreadable(error: unknown): KeptCheckout {
+  return { owner: 'unproven', reason: error instanceof Error ? error.message : String(error) };
+}
+
+/** Stops a removal before git runs, when the checks right before it say to keep the path. */
+class KeepCheckout extends Error {
+  constructor(readonly kept: KeptCheckout) {
+    super('the checkout is kept');
   }
 }
 
@@ -336,19 +357,24 @@ async function removeMissingCheckout(
     );
   }
   return ownRemains(async () => {
-    await forceRemoveWorktree(repoPath, worktreePath);
+    // No checks to repeat: the directory is gone, and no other start can hold this lock.
+    await runWorktreeCommand(repoPath, { run: 'remove', path: worktreePath, force: 'locked' });
     return (await readWorktreeRegistration(repoPath, worktreePath)) === null
       ? null
       : 'Git left the missing checkout registered';
   });
 }
 
-/** Run a removal step on a checkout this attempt's lock has proven its own. */
+/**
+ * Run a removal step on a checkout this attempt's lock proves its own. A step that finds
+ * the proof gone throws `KeepCheckout`, which says whose the path is.
+ */
 async function ownRemains(step: () => Promise<string | null>): Promise<KeptCheckout | null> {
   let reason: string | null;
   try {
     reason = await step();
   } catch (error) {
+    if (error instanceof KeepCheckout) return error.kept;
     reason = error instanceof Error ? error.message : String(error);
   }
   return reason === null ? null : { owner: 'this_attempt', reason };
@@ -360,27 +386,16 @@ async function removeLockedCheckout(
   setupLockReason: string,
   allowMissingIndex: boolean
 ): Promise<KeptCheckout | null> {
-  const lock = await readWorktreeLock(toWorktreePath(worktreePath));
-  if (lock?.reason !== setupLockReason) {
-    return lock === null
-      ? { owner: 'unproven', reason: 'the setup lock this start took is gone' }
-      : lockedByAnother(lock.reason, `the checkout is locked by something else: ${lock.reason}`);
-  }
-  let changes: string | null;
-  try {
-    changes = await findUnsafeContent(worktreePath, allowMissingIndex);
-  } catch (error) {
-    changes = error instanceof Error ? error.message : String(error);
-  }
-  // Read again before deciding either way: the content check takes time, and remains
-  // are this attempt's own only while its lock is still the one on the path.
-  const currentLock = await readWorktreeLock(toWorktreePath(worktreePath));
-  if (currentLock?.reason !== setupLockReason) {
-    return lockedByAnother(currentLock?.reason, 'the setup lock changed during cleanup');
-  }
-  if (changes) return { owner: 'this_attempt', reason: changes };
   return ownRemains(async () => {
-    await forceRemoveWorktree(repoPath, worktreePath);
+    await runWorktreeCommand(repoPath, {
+      run: 'remove',
+      path: worktreePath,
+      force: async () => {
+        const kept = await reasonToKeep(worktreePath, setupLockReason, allowMissingIndex);
+        if (kept) throw new KeepCheckout(kept);
+        return 'locked';
+      },
+    });
     if (await pathExists(worktreePath)) {
       return 'Git removed the worktree registration but a path remains on disk';
     }
@@ -388,6 +403,37 @@ async function removeLockedCheckout(
       ? null
       : 'Git left the checkout registered';
   });
+}
+
+/** Why a present checkout must not be removed and whose it is, or null when it may go. */
+async function reasonToKeep(
+  worktreePath: string,
+  setupLockReason: string,
+  allowMissingIndex: boolean
+): Promise<KeptCheckout | null> {
+  try {
+    const lock = await readWorktreeLock(toWorktreePath(worktreePath));
+    if (lock?.reason !== setupLockReason) {
+      return lock === null
+        ? { owner: 'unproven', reason: 'the setup lock this start took is gone' }
+        : lockedByAnother(lock.reason, `the checkout is locked by something else: ${lock.reason}`);
+    }
+    let changes: string | null;
+    try {
+      changes = await findUnsafeContent(worktreePath, allowMissingIndex);
+    } catch (error) {
+      changes = error instanceof Error ? error.message : String(error);
+    }
+    // Read again before deciding either way: the content check takes time, and remains
+    // are this attempt's own only while its lock is still the one on the path.
+    const currentLock = await readWorktreeLock(toWorktreePath(worktreePath));
+    if (currentLock?.reason !== setupLockReason) {
+      return lockedByAnother(currentLock?.reason, 'the setup lock changed during cleanup');
+    }
+    return changes ? { owner: 'this_attempt', reason: changes } : null;
+  } catch (error) {
+    return lockUnreadable(error);
+  }
 }
 
 /** Enough for a checkout's full `status` output: tens of MB at worst. */
@@ -417,7 +463,7 @@ export async function findUnsafeContent(
       '--ignored',
       '--ignore-submodules=none',
     ],
-    { timeout: GIT_OPERATION_TIMEOUT_MS, maxBuffer: SCAN_MAX_BUFFER }
+    { timeout: GIT_TREE_TIMEOUT_MS, maxBuffer: SCAN_MAX_BUFFER }
   );
   if (stdout.split('\0').some(isUnsafeStatusEntry)) return CHANGES_REASON;
   // Parent status omits ignored/uninitialized submodule contents and index-hidden edits.
@@ -443,12 +489,4 @@ async function hasCheckoutIndex(worktreePath: string): Promise<boolean> {
  */
 export function isUnsafeStatusEntry(entry: string): boolean {
   return entry.length > 0 && !entry.startsWith(' D ');
-}
-
-async function forceRemoveWorktree(repoPath: RepoPath, worktreePath: string): Promise<void> {
-  await execFileAsync(
-    'git',
-    ['-C', repoPath, 'worktree', 'remove', '--force', '--force', worktreePath],
-    { timeout: GIT_OPERATION_TIMEOUT_MS }
-  );
 }

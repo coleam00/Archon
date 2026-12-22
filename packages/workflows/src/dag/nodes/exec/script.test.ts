@@ -23,6 +23,7 @@ import {
   nodeDockerCalls,
   dagOptions,
   makeWorkflowRun,
+  valueAtEnvLimit,
   nodeExecCalls,
 } from '../../test-utils';
 import { executeDagWorkflow } from '../../../dag-executor';
@@ -387,6 +388,86 @@ describe('executeDagWorkflow -- script nodes', () => {
       event => event.event_type === 'node_completed' && event.step_name === 'run-greet'
     );
     expect(completed?.data?.node_output).toBe('named script output');
+  });
+
+  it('a named script reads an input at the env limit literally; one byte over, through input() only', async () => {
+    const mockDeps = createMockDeps();
+    const scriptsDir = join(testDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(
+      join(scriptsDir, 'measure.ts'),
+      "import { input } from 'archon:script';\nconsole.log(input('big').length);"
+    );
+    await writeFile(join(scriptsDir, 'edge.ts'), 'console.log(process.env.INPUTS_EDGE?.length);');
+    const literal = join(scriptsDir, 'literal.ts');
+    await writeFile(literal, 'console.log(process.env.INPUTS_BIG?.length);');
+    const edge = valueAtEnvLimit('INPUTS_EDGE');
+    const big = valueAtEnvLimit('INPUTS_BIG', 1);
+    await executeDagWorkflow(
+      dagOptions({
+        deps: mockDeps,
+        cwd: testDir,
+        workflow: {
+          name: 'large-input',
+          nodes: [
+            { id: 'measure', kind: 'exec', script: 'measure', runtime: 'bun' },
+            { id: 'edge', kind: 'exec', script: 'edge', runtime: 'bun' },
+            { id: 'literal', kind: 'exec', script: 'literal', runtime: 'bun' },
+          ],
+        },
+        workflowRun: makeWorkflowRun('large-input', {
+          metadata: { inputs: { edge, big } },
+        }),
+      })
+    );
+    const events = persistedEvents(mockDeps.store);
+    const output = (step: string) =>
+      events.find(event => event.event_type === 'node_completed' && event.step_name === step)?.data
+        ?.node_output;
+    expect(output('measure')).toBe(String(big.length));
+    expect(output('edge')).toBe(String(edge.length));
+    const failed = events.find(
+      event => event.event_type === 'node_failed' && event.step_name === 'literal'
+    );
+    // Script discovery names a script by its forward-slash path on every platform.
+    const label = literal.replaceAll('\\', '/');
+    expect(String(failed?.data?.error)).toContain(
+      `Node 'literal' (${label} line 1) reads input 'big' (INPUTS_BIG) from the environment`
+    );
+  });
+
+  it("relays an input named key as is in a script's stderr and masks a credential beside it", async () => {
+    const platform = createMockPlatform();
+    const token = 'synthetic-github-token-8199';
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(),
+        platform,
+        cwd: testDir,
+        workflow: {
+          name: 'input-named-key',
+          nodes: [
+            {
+              id: 'push',
+              kind: 'exec',
+              runtime: 'bun',
+              script:
+                'console.error(`Pushed ${process.env.INPUTS_KEY}-fix with ${process.env.GH_TOKEN}`);',
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun('input-named-key-run', {
+          metadata: { inputs: { key: 'PROJ-12' } },
+        }),
+        config: { ...minimalConfig, envVars: { GH_TOKEN: token } },
+      })
+    );
+    const relayed = deliveredMessages(platform).filter(message =>
+      message.startsWith("Script node 'push' stderr:")
+    );
+    expect(relayed).toHaveLength(1);
+    expect(relayed[0]).toContain('Pushed PROJ-12-fix with [REDACTED]');
+    expect(relayed[0]).not.toContain(token);
   });
 
   const recordedContainer = { isolation: 'container', isolation_env_id: 'env' };

@@ -11,9 +11,6 @@ import { ParentStatusReadError } from '../../../parent-status-read';
 import { readNodeRecordEvent } from '../../../node-record-reader';
 import { dagNodeSchema, isWorkflowWaitContext } from '../../../schemas';
 import { createMockDeps, dagOptions, mockSendQueryDag } from '../../test-utils';
-import { skipFsyncInThisFile } from '../../../file-store/test-utils';
-
-skipFsyncInThisFile();
 
 async function answerAndResume(
   store: Awaited<ReturnType<typeof createFileWorkflowStore>>,

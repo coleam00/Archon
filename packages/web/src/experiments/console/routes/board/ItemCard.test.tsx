@@ -58,6 +58,7 @@ const run = (id: string, startedAt: string): ItemRead['runs'][number] => ({
 function item(key: string, runs: ItemRead['runs']): ItemRead {
   return {
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: `Title of ${key}` },
+    project: null,
     standing: {
       runId: runs[0]?.id ?? null,
       state: 'waiting',

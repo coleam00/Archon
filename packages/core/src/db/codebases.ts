@@ -19,6 +19,7 @@ import {
 import {
   createLogger,
   captureCodebaseRegistered,
+  storageKeyToRecord,
   getProjectSourcePath,
   isPathInside,
   parseOwnerRepo,
@@ -62,9 +63,9 @@ function getLog(): ReturnType<typeof createLogger> {
 
 export async function createCodebase(
   data: CreateCodebaseInput,
-  readIdentity?: RemoteIdentityReader
+  options: { place?: () => Promise<void>; readIdentity?: RemoteIdentityReader } = {}
 ): Promise<Codebase> {
-  return insertCodebase(data, false, readIdentity);
+  return insertCodebase(data, false, options);
 }
 
 /** Forge registrations own managed source paths, so allocation must move that path with the name. */
@@ -75,7 +76,7 @@ export async function createManagedCodebase(data: CreateCodebaseInput): Promise<
 async function insertCodebase(
   data: CreateCodebaseInput,
   managed: boolean,
-  readIdentity?: RemoteIdentityReader
+  { place, readIdentity }: { place?: () => Promise<void>; readIdentity?: RemoteIdentityReader } = {}
 ): Promise<Codebase> {
   assertAbsoluteDefaultCwd(data.default_cwd, data.name);
   // Reading every registered project's remote identity runs git for seconds. Inside the
@@ -91,6 +92,7 @@ async function insertCodebase(
           undefined,
           readIdentity
         );
+  let placed = false;
   const result = await getDatabase().withTransaction(async query => {
     // Share the rename lock: a concurrent rename must not take the new registration's name.
     if (getDatabaseType() === 'postgresql') {
@@ -126,8 +128,14 @@ async function insertCodebase(
       knownIdentities,
       readIdentity
     );
+    // PostgreSQL reruns this callback after a deadlock or serialization failure
+    // (`retryConflicts`); the checkout must move only once.
+    if (place && !placed) {
+      await place();
+      placed = true;
+    }
     return query<Codebase>(
-      'INSERT INTO remote_agent_codebases (name, repository_url, default_cwd, default_branch, ai_assistant_type, kind) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
+      'INSERT INTO remote_agent_codebases (name, repository_url, default_cwd, default_branch, ai_assistant_type, kind, storage_key) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *',
       [
         project.name,
         project.repository_url ?? null,
@@ -135,6 +143,7 @@ async function insertCodebase(
         project.default_branch ?? null,
         project.ai_assistant_type ?? null,
         project.kind,
+        storageKeyToRecord({ ...project, storage_key: null }),
       ]
     );
   });
@@ -306,9 +315,10 @@ export async function updateCodebase(
 /**
  * Move a project to another checkout path, keeping its ID, kind and history: the one write of
  * `default_cwd` for an operator's move (`projectMove`). It reads the raw row, so it also re-roots
- * a row an older version stored with a relative path. Refused, with nothing written, when the
- * replacement would move the project's Archon storage or worktrees. Where the path lands and who
- * holds it is the caller's decision (`decideLocalProject`).
+ * a row an older version stored with a relative path. The project keeps its storage identity, and
+ * a row that has none records it here. Refused, with nothing written, when the replacement would
+ * still move its worktrees. Where the path lands and who holds it is the caller's decision
+ * (`decideLocalProject`).
  */
 export async function moveCodebase(id: string, defaultCwd: string): Promise<void> {
   const result = await pool.query<Codebase>('SELECT * FROM remote_agent_codebases WHERE id = $1', [
@@ -317,16 +327,14 @@ export async function moveCodebase(id: string, defaultCwd: string): Promise<void
   const current = result.rows[0];
   if (!current) throw new CodebaseNotFoundError(id);
   assertAbsoluteDefaultCwd(defaultCwd, current.name);
-  const moved = await projectLocationMove(current, { ...current, default_cwd: defaultCwd });
-  if (moved)
-    throw new CodebaseStorageIdentityChangeError(
-      current.name,
-      `moving "${current.name}" to ${defaultCwd}`,
-      moved
-    );
+  // A path such as `.` names no storage to record, so its move compares unequal and is refused.
+  const storageKey = storageKeyToRecord(current);
+  const moved = await projectLocationMove({ ...current, storage_key: storageKey }, defaultCwd);
+  if (moved) throw new CodebaseStorageIdentityChangeError(current.name, defaultCwd, moved);
+  // COALESCE: a concurrent rename may have recorded the same identity since the read.
   const updated = await pool.query(
-    `UPDATE remote_agent_codebases SET default_cwd = $1, updated_at = ${getDialect().now()} WHERE id = $2`,
-    [defaultCwd, id]
+    `UPDATE remote_agent_codebases SET default_cwd = $1, storage_key = COALESCE(storage_key, $2), updated_at = ${getDialect().now()} WHERE id = $3`,
+    [defaultCwd, storageKey, id]
   );
   if ((updated.rowCount ?? 0) === 0) throw new CodebaseNotFoundError(id);
   getLog().info({ codebaseId: id, from: current.default_cwd, to: defaultCwd }, 'db.codebase_moved');
@@ -339,18 +347,18 @@ export class CodebaseNameTakenError extends Error {
   }
 }
 
-/** A rename or move refused because it would move the project's managed locations. */
+/** A move refused because it would move the project's managed locations. */
 export class CodebaseStorageIdentityChangeError extends Error {
   constructor(
     public codebaseName: string,
-    /** The change refused, as a phrase: `renaming "a" to "b"`, `moving "a" to /p`. */
-    change: string,
+    defaultCwd: string,
     location: { from: string; to: string }
   ) {
     super(
-      `${change[0].toUpperCase()}${change.slice(1)} would move its Archon storage ` +
-        `(worktrees, state, logs, artifacts) from ${location.from} to ${location.to}. ` +
-        'Nothing was changed; keep a name and path that keep the same storage location.'
+      `Moving "${codebaseName}" to ${defaultCwd} would move its worktrees or Archon storage ` +
+        `from ${location.from} to ${location.to}. Nothing was changed. A repo-local ` +
+        '`worktree.path` in .archon/config.yaml keeps worktrees inside the checkout; ' +
+        "use the same worktree location in both checkouts, such as Archon's default."
     );
     this.name = 'CodebaseStorageIdentityChangeError';
   }
@@ -360,10 +368,9 @@ export class CodebaseStorageIdentityChangeError extends Error {
 const CODEBASE_IDENTITY_LOCK = JSON.stringify(['codebase-rename']);
 
 /**
- * Change a codebase's display name.
- *
- * Refuse changes to managed locations rather than splitting existing state
- * and future runs across different roots.
+ * Change a project's name. The name is a label: storage, worktrees and the project key follow
+ * the recorded storage identity, so nothing moves. A row an older version wrote has none, so
+ * the one UPDATE records where it resolves today together with the new name.
  *
  * Names are not UNIQUE in the schema, and `resolveProjectReference` refuses a
  * name two projects share rather than guess, so a name another project already
@@ -375,40 +382,32 @@ const CODEBASE_IDENTITY_LOCK = JSON.stringify(['codebase-rename']);
  * and the UPDATE. SQLite holds its write lock from BEGIN.
  */
 export async function renameCodebase(id: string, name: string): Promise<Codebase> {
-  const current = await getCodebase(id);
-  if (!current) throw new CodebaseNotFoundError(id);
-  if (current.name === name) return current;
-
-  const moved = await projectLocationMove(current, { ...current, name });
-  if (moved)
-    throw new CodebaseStorageIdentityChangeError(
-      current.name,
-      `renaming "${current.name}" to "${name}"`,
-      moved
-    );
-
-  await getDatabase().withTransaction(async query => {
+  const previous = await getDatabase().withTransaction(async query => {
     if (getDatabaseType() === 'postgresql') {
       await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
         CODEBASE_IDENTITY_LOCK,
       ]);
     }
-    const others = await query<Pick<Codebase, 'name'>>(
-      'SELECT name FROM remote_agent_codebases WHERE id <> $1',
-      [id]
-    );
+    const { rows } = await query<Codebase>('SELECT * FROM remote_agent_codebases');
+    const row = rows.find(codebase => codebase.id === id);
+    if (!row) throw new CodebaseNotFoundError(id);
+    const current = validateCodebase(row);
+    if (current.name === name) return current.name;
     const requested = name.toLowerCase();
-    if (others.rows.some(other => other.name.toLowerCase() === requested)) {
+    if (rows.some(other => other.id !== id && other.name.toLowerCase() === requested)) {
       throw new CodebaseNameTakenError(name);
     }
+    // COALESCE: a concurrent move may have recorded the same identity since the read.
     await query(
-      `UPDATE remote_agent_codebases SET name = $1, updated_at = ${getDialect().now()} WHERE id = $2`,
-      [name, id]
+      `UPDATE remote_agent_codebases SET name = $1, storage_key = COALESCE(storage_key, $2), updated_at = ${getDialect().now()} WHERE id = $3`,
+      [name, storageKeyToRecord(current), id]
     );
+    return current.name;
   });
   const renamed = await getCodebase(id);
   if (!renamed) throw new CodebaseNotFoundError(id);
-  getLog().info({ codebaseId: id, from: current.name, to: name }, 'db.codebase_renamed');
+  if (previous !== name)
+    getLog().info({ codebaseId: id, from: previous, to: name }, 'db.codebase_renamed');
   return renamed;
 }
 

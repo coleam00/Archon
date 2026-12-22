@@ -5,7 +5,16 @@
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
-import { type AttentionQueueSource } from '@archon/workflows/attention-queue';
+import {
+  type AttentionQueueSource,
+  type RefusedStartQueueItem,
+  type StoppedQueueItem,
+} from '@archon/workflows/attention-queue';
+import { stopCause } from '@archon/workflows/attention-text';
+import {
+  isAttentionDegraded,
+  type AttentionRead,
+} from '@archon/workflows/schemas/attention-degraded';
 import type { OwnerObserver } from '@archon/workflows/owner-observation';
 import { projectRef, type ProjectRef } from '@archon/workflows/project-ref';
 // Type-only: answer-continuation imports this file at runtime.
@@ -113,12 +122,17 @@ export function attentionQueueSource<Store extends QueueStore>(
       // `drainFailedItems` lists only the hosts no such item carries.
       const failedDrains = await store.listFailedHostDrains();
       const unreadable = await unreadableStartItems(store, failedDrains);
+      // A refused start shows on its item's stop while one is listed.
+      const { stops, refused } = foldRefusedStartsOntoStops(
+        await stoppedItems(store, scope),
+        await refusedStartItems(store)
+      );
       return [
         ...(await openAskItems(store)),
         ...(await overdueWaitItems(store)),
-        ...(await stoppedItems(store, scope)),
+        ...stops,
         ...(await runFailedItems(store, scope)),
-        ...(await refusedStartItems(store)),
+        ...refused,
         ...(await preparationLostItems(store, reads?.preparing)),
         ...unreadable,
         ...(await undrainedStartItems(store, await drainedHosts(store))),
@@ -162,6 +176,52 @@ export function attentionQueueSource<Store extends QueueStore>(
       ),
   };
 }
+
+/**
+ * The listed stops and refused starts with each refused start moved onto its item's listed
+ * stop (`refusedStarts`), whatever its reason or cause: the item is one decision, and the stop
+ * already offers the step and the end that close it. Both lists are final, every hold applied,
+ * so a folded refusal is shown once and one on an item with no listed stop stays its own entry.
+ * A refusal the stop already records (its `limit` or `refused`, a binding that cannot start
+ * among them) is not repeated on it. When an item lists two stops (a failed run with an
+ * unknown outcome stays listed after a later step), its refusals go on the newer. Joins on ids.
+ */
+function foldRefusedStartsOntoStops(
+  stops: readonly AttentionRead<StoppedQueueItem>[],
+  refused: readonly RefusedStartQueueItem[]
+): { stops: AttentionRead<StoppedQueueItem>[]; refused: RefusedStartQueueItem[] } {
+  const folded = [...stops];
+  // Stops are listed by start, so the last on an item is its newest.
+  const stopAt = new Map<string, number>();
+  folded.forEach((stop, index) => {
+    if (!isAttentionDegraded(stop) && stop.item !== undefined) stopAt.set(stop.item.id, index);
+  });
+  const kept: RefusedStartQueueItem[] = [];
+  for (const entry of refused) {
+    const at = entry.item === undefined ? undefined : stopAt.get(entry.item.id);
+    const stop = at === undefined ? undefined : folded[at];
+    if (at === undefined || stop === undefined || isAttentionDegraded(stop)) {
+      kept.push(entry);
+      continue;
+    }
+    const { start } = entry;
+    const same = (recorded: { receiptId?: string; bindingId: string }) =>
+      recorded.receiptId === start.receiptId && recorded.bindingId === start.bindingId;
+    if ((stop.limit !== undefined && same(stop.limit)) || stop.refused?.some(same) === true)
+      continue;
+    const withStart = {
+      ...stop,
+      refusedStarts: [...(stop.refusedStarts ?? []), start],
+      // A stop dates from its latest refusal, as a refusal it records does.
+      pausedAt: laterTime(stop.pausedAt, entry.pausedAt),
+    };
+    folded[at] = { ...withStart, cause: stopCause(withStart) };
+  }
+  return { stops: folded, refused: kept };
+}
+
+const laterTime = (a: string | null, b: string | null): string | null =>
+  a === null || (b !== null && Date.parse(b) > Date.parse(a)) ? b : a;
 
 /**
  * What this process observes about each unfinished run's owner, for the queue's `owner_lost`
@@ -290,34 +350,32 @@ export function projectRefForCodebase(codebase: Codebase): RegisteredProjectRef 
   };
 }
 
-/** What a project spec names: a project, several codebases sharing the name, or nothing. */
+/** What a project spec names: a project, several codebases it could mean, or nothing. */
 export type ProjectSpecLookup =
   | { kind: 'found'; project: RegisteredProjectRef }
   | { kind: 'ambiguous'; candidates: readonly Codebase[] }
   | { kind: 'not_found' };
 
 /**
- * What `--project <id|name|key>` names: a registered codebase by id, then by name, then by its
- * own project key (which differs from its name for a folder or `_local` project, and is what
- * Archon prints back as `--project`). A name or key two codebases share is ambiguous rather
- * than guessed. A key no codebase has is not found, even where it is an unregistered
- * directory's project: a mistyped key would otherwise read as a project with nothing in it.
- * Such a directory's runs are reached without a project, or from the directory itself
- * ({@link attentionProjectForCwd}).
+ * What `--project <id|name|key>` names: a registered codebase by id, then by name or by its
+ * own project key (which differs from its name for a folder, `_local` or renamed project, and
+ * is what Archon prints back as `--project`). Text that several codebases answer to, as a name
+ * or as a key, is ambiguous rather than guessed. A key no codebase has is not found, even
+ * where it is an unregistered directory's project: a mistyped key would otherwise read as a
+ * project with nothing in it. Such a directory's runs are reached without a project, or from
+ * the directory itself ({@link attentionProjectForCwd}).
  */
 export async function projectRefOf(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
   spec: string
 ): Promise<ProjectSpecLookup> {
   const registered = await codebases.listCodebases();
-  const reference = resolveProjectReference(registered, spec);
-  if (reference.kind === 'found')
-    return { kind: 'found', project: projectRefForCodebase(reference.project) };
-  if (reference.kind === 'ambiguous') return reference;
-  const byKey = registered.filter(codebase => projectRefForCodebase(codebase).key === spec);
-  if (byKey.length > 1) return { kind: 'ambiguous', candidates: byKey };
-  const [keyed] = byKey;
-  return keyed ? { kind: 'found', project: projectRefForCodebase(keyed) } : { kind: 'not_found' };
+  const reference = resolveProjectReference(registered, spec, codebase =>
+    projectKeyForCodebase(codebase, codebase.default_cwd)
+  );
+  return reference.kind === 'found'
+    ? { kind: 'found', project: projectRefForCodebase(reference.project) }
+    : reference;
 }
 
 /**

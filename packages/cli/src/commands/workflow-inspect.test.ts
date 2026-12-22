@@ -25,6 +25,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
+import { EngineTablesLostError } from '@archon/core/db/postgres-tables';
 import type { WorkflowEventRow } from '@archon/core/schemas/workflow-event';
 import { workflowGetCommand, workflowStatusCommand } from './workflow-query';
 import { buildNodeSummaries, formatFanOutOutcome } from './workflow-node-summaries';
@@ -357,6 +358,7 @@ describe('workflowStatusCommand', () => {
             id: 'cb-project-a',
             name: 'owner/project-a',
             default_cwd: canonical,
+            storage_key: null,
           }
         : null
     );
@@ -390,6 +392,7 @@ describe('workflowStatusCommand', () => {
         id: 'cb-project-a',
         name: 'owner/project-a',
         default_cwd: '/workspace/project-a',
+        storage_key: null,
         kind: 'repo',
       });
     mockListDashboardRuns.mockResolvedValueOnce(statusRuns([]));
@@ -458,6 +461,7 @@ describe('workflowStatusCommand', () => {
       id: 'cb-project-a',
       name: 'owner/project-a',
       default_cwd: '/workspace/project-a',
+      storage_key: null,
     });
     mockListDashboardRuns.mockResolvedValueOnce(
       statusRuns([
@@ -1770,6 +1774,7 @@ describe('workflowGetCommand', () => {
         kind: 'repo',
         name: 'new/widget',
         default_cwd: '/repos/widget',
+        storage_key: null,
       });
 
       await workflowGetCommand(createTestWorkflowHost(), runId, true);
@@ -2415,7 +2420,8 @@ describe('workflowGetCommand', () => {
     expect(parsed.transcript_path).toBeNull();
   });
 
-  it('fails explicitly when a raw verbose JSON event query fails', async () => {
+  it('a failed event query in JSON carries its cause, such as a lost table and its repair', async () => {
+    const lost = new EngineTablesLostError(['remote_agent_workflow_events']).message;
     const eventsDb = await import('@archon/core/db/workflow-events');
     await queueRun({
       id: 'run-v',
@@ -2426,23 +2432,17 @@ describe('workflowGetCommand', () => {
       metadata: {},
     });
     (eventsDb.listWorkflowEvents as ReturnType<typeof mock>).mockRejectedValueOnce(
-      new Error('events unavailable')
+      new Error(`Failed to list workflow events: ${lost}`)
     );
 
-    const code = await workflowGetCommand(
-      createTestWorkflowHost(),
-      'run-v',
-      true,
-      true,
-      undefined,
-      true
-    );
+    const code = await workflowGetCommand(createTestWorkflowHost(), 'run-v', true);
 
     expect(code).toBe(1);
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
       ok: false,
       runId: 'run-v',
       error: 'workflow_events_unavailable',
+      message: `Failed to list workflow events: ${lost}`,
     });
   });
 });

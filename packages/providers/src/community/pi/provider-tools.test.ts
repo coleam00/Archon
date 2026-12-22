@@ -2,6 +2,7 @@ import {
   mockCreateAgentSession,
   mockCreateBashTool,
   mockCreatePowerShellTool,
+  mockCreateReadTool,
   mockSettingsManagerInMemory,
   consume,
   resetScript,
@@ -136,7 +137,15 @@ describe('PiProvider tools', () => {
     const tools = callArgs.customTools as Array<{ __piTool: string }>;
     expect(Array.isArray(tools)).toBe(true);
     expect(callArgs.noTools).toBe('builtin');
-    expect(tools.map(t => t.__piTool).sort()).toEqual(['bash', 'edit', 'read', 'write']);
+    // powershell is not in Pi's default four, so it is registered inactive: a later activation
+    // still gets the env.
+    expect(tools.map(t => t.__piTool).sort()).toEqual([
+      'bash',
+      'edit',
+      'powershell',
+      'read',
+      'write',
+    ]);
 
     const bashCall = mockCreateBashTool.mock.calls.find(call => call[1] !== undefined);
     expect(bashCall).toBeDefined();
@@ -216,6 +225,165 @@ describe('PiProvider tools', () => {
     expect(hook({ command: 'echo', cwd: '/tmp', env: pi }).env).toEqual(merged);
   });
 
+  // The deadline is the only thing supplied, so it must not cost the node Pi's own set: the two
+  // shells are registered over Pi's definitions and left inactive, and Pi still builds the rest —
+  // its `read` with `images.autoResize`, and any tool an extension adds.
+  test('assistants.pi.shellTimeoutMs registers the two shells without replacing Pi’s set', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreateBashTool.mockClear();
+    mockCreatePowerShellTool.mockClear();
+
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        assistantConfig: { shellTimeoutMs: 1_800_000 },
+      })
+    );
+
+    const bash = mockCreateBashTool.mock.calls[0] as [string, { operations?: unknown }];
+    expect(bash[1].operations).toBeDefined();
+
+    const [callArgs] = mockCreateAgentSession.mock.calls[0] as [Record<string, unknown>];
+    const tools = callArgs.customTools as { name: string; defaultActive?: boolean }[];
+    expect(tools.map(tool => [tool.name, tool.defaultActive])).toEqual([
+      ['bash', false],
+      ['powershell', false],
+    ]);
+    // Pi's built-ins are not suppressed, so Pi activates its own set from `defaultTools`.
+    expect('noTools' in callArgs).toBe(false);
+  });
+
+  // Pi builds its own `read` with this setting; a `read` Archon builds has to carry it, or a node
+  // that restricts tools would re-enable image resizing the operator turned off.
+  test('a rebuilt read tool carries Pi’s images.autoResize setting', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreateReadTool.mockClear();
+    mockSettingsManagerInMemory.mockImplementationOnce(() => ({
+      getDefaultTools: () => undefined,
+      getShellPath: () => undefined,
+      getShellCommandPrefix: () => undefined,
+      getImageAutoResize: () => false,
+    }));
+
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        nodeConfig: { allowed_tools: ['read'] },
+      })
+    );
+
+    const read = mockCreateReadTool.mock.calls[0] as [string, { autoResizeImages?: boolean }];
+    expect(read[1].autoResizeImages).toBe(false);
+  });
+
+  test('a node that restricts tools still replaces Pi’s set', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        assistantConfig: { shellTimeoutMs: 1_800_000 },
+        nodeConfig: { allowed_tools: ['read'] },
+      })
+    );
+
+    const [callArgs] = mockCreateAgentSession.mock.calls[0] as [Record<string, unknown>];
+    expect(callArgs.noTools).toBe('builtin');
+    // Only `read` starts active; the shells are registered inactive over Pi's stock ones, so one
+    // an extension or `setActiveTools` activates later still carries the deadline.
+    const tools = callArgs.customTools as { name: string; defaultActive?: boolean }[];
+    expect(tools.map(tool => [tool.name, tool.defaultActive])).toEqual([
+      ['read', undefined],
+      ['bash', false],
+      ['powershell', false],
+    ]);
+  });
+
+  test('no shellTimeoutMs leaves the bash tool untouched', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreateBashTool.mockClear();
+
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, { model: 'google/gemini-2.5-pro' })
+    );
+
+    // Nothing for Archon to supply: the session starts without customTools and Pi builds its own.
+    expect(mockCreateBashTool).not.toHaveBeenCalled();
+  });
+
+  test('a Pi shellPath setting reaches the bash tool Archon builds', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreateBashTool.mockClear();
+    mockSettingsManagerInMemory.mockImplementationOnce(() => ({
+      getDefaultTools: () => undefined,
+      getShellPath: () => '/bin/zsh',
+      getShellCommandPrefix: () => undefined,
+      getImageAutoResize: () => true,
+    }));
+
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        nodeConfig: { allowed_tools: ['bash'] },
+      })
+    );
+
+    // Pi applies its own `shellPath` setting only inside the operations it builds, so a tool
+    // Archon supplies operations to has to carry the path itself.
+    const bash = mockCreateBashTool.mock.calls[0] as [string, { operations?: unknown }];
+    expect(bash[1].operations).toBeDefined();
+  });
+
+  test('a Pi shellCommandPrefix setting reaches the bash tool Archon builds', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreateBashTool.mockClear();
+    mockSettingsManagerInMemory.mockImplementationOnce(() => ({
+      getDefaultTools: () => undefined,
+      getShellPath: () => undefined,
+      getShellCommandPrefix: () => 'export PRELOADED=1',
+      getImageAutoResize: () => true,
+    }));
+
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        nodeConfig: { allowed_tools: ['bash'] },
+      })
+    );
+
+    const bash = mockCreateBashTool.mock.calls[0] as [string, { commandPrefix?: string }];
+    expect(bash[1].commandPrefix).toBe('export PRELOADED=1');
+  });
+
+  test('a shell deadline reaches the PowerShell tool too', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreatePowerShellTool.mockClear();
+    mockSettingsManagerInMemory.mockImplementationOnce(() => ({
+      // `powershell` reaches Pi through the user's defaultTools setting, not `allowed_tools`.
+      getDefaultTools: () => ['read', 'powershell'],
+      getShellPath: () => undefined,
+      getShellCommandPrefix: () => undefined,
+      getImageAutoResize: () => true,
+    }));
+
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        assistantConfig: { shellTimeoutMs: 1_800_000 },
+      })
+    );
+
+    const shell = mockCreatePowerShellTool.mock.calls[0] as [string, { operations?: unknown }];
+    expect(shell[1].operations).toBeDefined();
+  });
+
   test('empty requestOptions.env does NOT construct a spawnHook', async () => {
     process.env.GEMINI_API_KEY = 'sk-test';
     resetScript(scriptedAgentEnd());
@@ -238,6 +406,9 @@ describe('PiProvider tools', () => {
     resetScript(scriptedAgentEnd());
     mockSettingsManagerInMemory.mockImplementationOnce(() => ({
       getDefaultTools: () => ['read', 'grep', 'ls', 'powershell'],
+      getShellPath: () => undefined,
+      getShellCommandPrefix: () => undefined,
+      getImageAutoResize: () => true,
     }));
 
     await consume(
@@ -263,6 +434,9 @@ describe('PiProvider tools', () => {
     resetScript(scriptedAgentEnd());
     mockSettingsManagerInMemory.mockImplementationOnce(() => ({
       getDefaultTools: () => ['read', 'bash', 'powershell'],
+      getShellPath: () => undefined,
+      getShellCommandPrefix: () => undefined,
+      getImageAutoResize: () => true,
     }));
 
     await consume(
@@ -279,6 +453,87 @@ describe('PiProvider tools', () => {
       | { spawnHook?: unknown }
       | undefined;
     expect(typeof powershellOptions?.spawnHook).toBe('function');
+  });
+
+  // The inactive shells Archon adds only stand in for Pi's own on a later activation. A tool the
+  // node declares under a shell's name replaces Pi's anyway, so it wins without a clash; a shell
+  // the node selected is a real built-in and still clashes.
+  const declaredBash = {
+    name: 'bash',
+    description: 'A declared tool',
+    inputSchema: { jsonSchema: { type: 'object' } },
+    handler: async () => 'ran',
+  };
+
+  test('a declared tool named like an inactive shell replaces it instead of clashing', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreateAgentSession.mockClear();
+
+    const { failure } = await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        env: { DATABASE_URL: 'postgres://managed' },
+        nodeConfig: { allowed_tools: ['read'] },
+        nativeTools: [declaredBash],
+      })
+    );
+
+    expect(failure).toBeUndefined();
+    const [callArgs] = mockCreateAgentSession.mock.calls[0] as [Record<string, unknown>];
+    const tools = callArgs.customTools as { name: string; defaultActive?: boolean }[];
+    expect(tools.map(tool => [tool.name, tool.defaultActive])).toEqual([
+      ['read', undefined],
+      ['powershell', false],
+      ['bash', undefined],
+    ]);
+  });
+
+  // Without a deadline Archon leaves Pi's set alone; with only a deadline it adds two inactive
+  // shells over it. Either way Pi activates its own defaults, so a declaration that shadows one of
+  // them is refused the same: an install-wide deadline must not change which tools a node may
+  // declare.
+  test.each([
+    ['bash', 'no deadline', undefined],
+    ['bash', 'a deadline', 1_800_000],
+    ['read', 'no deadline', undefined],
+    ['read', 'a deadline', 1_800_000],
+  ] as const)(
+    'a declared tool named %s is refused alongside Pi’s own set with %s',
+    async (name, _label, shellTimeoutMs) => {
+      process.env.GEMINI_API_KEY = 'sk-test';
+      resetScript(scriptedAgentEnd());
+      mockCreateAgentSession.mockClear();
+
+      const { failure } = await consume(
+        new PiProvider().sendQuery('hi', '/tmp', undefined, {
+          model: 'google/gemini-2.5-pro',
+          ...(shellTimeoutMs === undefined ? {} : { assistantConfig: { shellTimeoutMs } }),
+          nativeTools: [{ ...declaredBash, name }],
+        })
+      );
+
+      expect(failure?.class).toBe('misconfigured');
+      expect(mockCreateAgentSession).not.toHaveBeenCalled();
+    }
+  );
+
+  test('a declared tool named like a selected shell is still refused', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreateAgentSession.mockClear();
+
+    const { failure } = await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        env: { DATABASE_URL: 'postgres://managed' },
+        nodeConfig: { allowed_tools: ['bash'] },
+        nativeTools: [declaredBash],
+      })
+    );
+
+    expect(failure?.class).toBe('misconfigured');
+    expect(mockCreateAgentSession).not.toHaveBeenCalled();
   });
 
   test.each(['read', 'structured_output'])(

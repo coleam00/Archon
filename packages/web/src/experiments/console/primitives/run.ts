@@ -89,6 +89,8 @@ export interface Run {
   attention: components['schemas']['WorkflowRun']['attention'];
   /** An operator's pause, requested or in effect; null or absent otherwise. */
   operatorPause?: components['schemas']['WorkflowRun']['operator_pause'];
+  /** An operator cancelled the running run and its executor has not recorded it cancelled yet. */
+  stopping?: boolean;
   outcome: RunOutcome;
   terminalRecord: components['schemas']['WorkflowRunDetail']['run']['terminal_record'];
   startedAt: WorkflowRun['started_at'];
@@ -103,7 +105,10 @@ export interface Run {
   /** workflow_runs.working_path — used to join against worktrees. */
   workingPath: WorkflowRun['working_path'];
   userMessage: NonNullable<WorkflowRun['user_message']>;
-  /** The inputs the run was invoked with, by name; a re-run restores these. */
+  /**
+   * The inputs the run was invoked with, by name; a re-run restores these. A list row carries
+   * none, so a re-run reads the run detail first.
+   */
   suppliedInputs?: Readonly<WorkflowRun['supplied_inputs']>;
   activeNodes: NonNullable<components['schemas']['DashboardWorkflowRun']['active_nodes']>;
   /** The active nodes waiting for a provider slot, and whose (`provider_slot_wait`). */
@@ -117,6 +122,11 @@ export interface Run {
    * run interrupted by a signal is still `failed`, and still resumable.
    */
   stopReason?: WorkflowRunStopReason | null;
+  /**
+   * Why the run's record alone refuses a resume, as the server derives it
+   * (`resume_refusal`); null when the record allows one.
+   */
+  resumeRefusal: WorkflowRun['resume_refusal'];
   /** The run's own `cancel:` node that ended it, and why (#6669); null for any other ending. */
   cancelledByNode?: {
     nodeId: CancelledByNodeMetadata['node_id'];
@@ -195,6 +205,7 @@ type RawWorkflowRun = Pick<
       | 'parent_run_id'
       | 'last_activity_at'
       | 'adopted_from_run_id'
+      | 'resume_refusal'
     >
   > &
   Partial<
@@ -301,6 +312,11 @@ function readQueuedNodes(raw: RawWorkflowRun): Run['queuedNodes'] {
   return raw.queued_nodes ?? [];
 }
 
+/** Why the run's record refuses a resume; a server that predates the field refuses none. */
+function readResumeRefusal(raw: RawWorkflowRun): Run['resumeRefusal'] {
+  return raw.resume_refusal ?? null;
+}
+
 export function toRun(raw: RawWorkflowRun): Run {
   const activeNodes = Array.isArray(raw.active_nodes)
     ? raw.active_nodes.filter(nodeId => typeof nodeId === 'string' && nodeId.length > 0)
@@ -321,6 +337,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     ownerObservation: raw.owner_observation,
     attention: raw.attention ?? null,
     operatorPause: raw.operator_pause ?? null,
+    stopping: isStopping(raw),
     outcome: readOutcome(raw),
     terminalRecord: raw.terminal_record ?? null,
     currentItem: raw.current_item,
@@ -336,8 +353,14 @@ export function toRun(raw: RawWorkflowRun): Run {
     toolCallAttention: raw.status === 'running' ? (raw.metadata?.tool_call_attention ?? []) : [],
     wait: readCurrentWait(raw),
     stopReason: raw.metadata?.stop_reason ?? null,
+    resumeRefusal: readResumeRefusal(raw),
     cancelledByNode: readCancelledByNode(raw.metadata),
   };
+}
+
+/** A run that ended may keep the request, so it counts only while the run is running. */
+function isStopping(raw: Pick<RawWorkflowRun, 'status' | 'metadata'>): boolean {
+  return raw.status === 'running' && raw.metadata?.stop_requested !== undefined;
 }
 
 /** What a pending run records it waits for; a cancelled or failed start may keep the record. */
@@ -421,6 +444,14 @@ function stuckWords(item: StuckItem): Pick<StuckRun, 'label' | 'reason' | 'comma
       label,
       reason: 'Admitted but not started, and no process runs it.',
       command: `archon trigger execute ${item.start.requestId} --host ${item.start.hostId}`,
+      resumable: false,
+    };
+  // The process that would have recorded the cancel is gone; only abandon ends the run.
+  if (item.stopRequested !== undefined)
+    return {
+      label,
+      reason: 'Cancelled, but the process that would stop it is gone.',
+      command: null,
       resumable: false,
     };
   // A run that never began has nothing to resume.

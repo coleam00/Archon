@@ -89,6 +89,7 @@ mock.module('@archon/core/workflows/resource-start-host', () => ({
 const getStartReceipt = mock(async (id: string) => ({
   // The second binding was recorded as unmatched: no host, nothing started.
   bindings: id === 'woken' ? [{ hostId: 'build-host' }, { hostId: null }] : [],
+  damagedBindings: id === 'damaged' ? [{ bindingId: 'b', error: 'binding b does not read' }] : [],
 }));
 const host = {
   deps: { store: { getWorkflowRun: getRun, getStartReceipt } },
@@ -1228,6 +1229,7 @@ function observation(receipts: string[]) {
   const pass = mock(async () => [
     {
       source: 'github',
+      cause: 'interval' as const,
       waits: 2,
       labels: 1,
       openedIssues: 0,
@@ -1239,9 +1241,11 @@ function observation(receipts: string[]) {
       unservedBindings,
     },
   ]);
+  const rung = mock(async () => false);
   return {
     dispatch,
     pass,
+    rung,
     unserved,
     unservedBindings,
     value: {
@@ -1258,6 +1262,7 @@ function observation(receipts: string[]) {
           },
         ],
         pass,
+        rung,
       },
       dispatch,
     },
@@ -1291,6 +1296,7 @@ test('watch says what it observes, and starts what an observed wait admitted on 
     ok: true,
     action: 'observe',
     source: 'github',
+    cause: 'interval' as const,
     waits: 2,
     labels: 1,
     openedIssues: 0,
@@ -1304,6 +1310,19 @@ test('watch says what it observes, and starts what an observed wait admitted on 
   expect(observed.dispatch).toHaveBeenCalledWith('request-1', 'build-host');
 });
 
+test('a wake reports an observed start whose binding does not read, and still drains the others', async () => {
+  const observed = observation(['woken', 'damaged']);
+  expect(
+    await workflowContinuationCommand(host, [], { json: true }, async () => observed.value)
+  ).toBe(1);
+  expect(output.find(line => (line as { action?: string }).action === 'observe')).toMatchObject({
+    ok: false,
+    started: 1,
+    error: 'binding b does not read',
+  });
+  expect(observedDrains()).toEqual(['build-host']);
+});
+
 test('a host whose drain failed is drained again on the next pass, with no new observation', async () => {
   const observed = observation(['woken']);
   // The wait closed when its receipt was recorded, so the next pass observes nothing; the
@@ -1312,6 +1331,7 @@ test('a host whose drain failed is drained again on the next pass, with no new o
     .mockImplementationOnce(async () => [
       {
         source: 'github',
+        cause: 'interval' as const,
         waits: 1,
         labels: 0,
         openedIssues: 0,
@@ -1354,6 +1374,7 @@ test('a host whose start is still queued is drained again while its label is obs
   const observed = observation([]);
   const report = {
     source: 'github',
+    cause: 'interval' as const,
     waits: 0,
     labels: 1,
     openedIssues: 0,
@@ -1430,6 +1451,28 @@ test('watch keeps observing at its interval while a resumed run is still running
       })
     );
   });
+});
+
+test('a watch observes at once when a delivery rang, without waiting for its next pass', async () => {
+  const observed = observation([]);
+  observed.rung.mockImplementationOnce(async () => false).mockImplementation(async () => true);
+  let passes = 0;
+  observed.pass.mockImplementation(async () => {
+    passes += 1;
+    if (passes === 2) process.emit('SIGTERM');
+    return [];
+  });
+  await withoutSleeps(async () => {
+    await workflowContinuationCommand(
+      host,
+      [],
+      { json: true, watch: true },
+      async () => observed.value
+    );
+  });
+  // Asked after one second and after two; the interval between passes is five.
+  expect(observed.rung).toHaveBeenCalledTimes(2);
+  expect(passes).toBe(2);
 });
 
 test('an engine update stops observation too, while a resumed run is still running', async () => {

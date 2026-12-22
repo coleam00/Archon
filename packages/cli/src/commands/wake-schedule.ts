@@ -19,7 +19,12 @@ import {
   type WakeLastPass,
 } from '@archon/core/workflows/wake-last-pass';
 import { getArchonHome } from '@archon/paths';
-import { WAKE_SCHEDULE_INSTALL_COMMAND } from '@archon/workflows/queue-items-without-run';
+import {
+  archonCommand,
+  WAKE_SCHEDULE_INSTALL_COMMAND,
+  WAKE_SCHEDULE_REMOVE_ARGS,
+  wakeScheduleInstallArgs,
+} from '@archon/workflows/wake-schedule-commands';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import {
   cliProgramArguments,
@@ -37,11 +42,12 @@ import {
   replaceNativeSchedule,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
+  type NativeScheduleStatus,
   type NativeScheduleTarget,
   type ScheduledExecutable,
 } from '../triggers/native-schedule';
 
-// Owned by the engine, whose `no_waker` attention item names it too.
+// Owned by the engine (`wake-schedule-commands`), whose `no_waker` attention item names it too.
 export { WAKE_SCHEDULE_INSTALL_COMMAND };
 
 /** Task Scheduler repeats a task in whole minutes only, from one minute. */
@@ -105,8 +111,8 @@ export function workflowWakeScheduleConfig(
     output: 'discard',
     // Its watch writes the job's record only when started by this definition (`wake-job.ts`).
     keyed: true,
-    removeCommand: 'archon workflow wake schedule remove',
-    installCommand: `${WAKE_SCHEDULE_INSTALL_COMMAND} --interval ${String(intervalSeconds)}`,
+    removeCommand: archonCommand(WAKE_SCHEDULE_REMOVE_ARGS),
+    installCommand: archonCommand(wakeScheduleInstallArgs(intervalSeconds)),
   };
 }
 
@@ -303,44 +309,30 @@ export function wakeJobPassesOn(
   return job.lastWakePass;
 }
 
-type InstalledWakeJob = Extract<WakeJob, { installed: true }>;
-
-/**
- * The CLI arguments that install the wake job again with `job`'s own interval, and no flag
- * when that interval is unreadable, so the installing code's default applies.
- */
-export function wakeJobInstallArgs(job: { intervalSeconds: number | null }): string[] {
-  return [
-    'workflow',
-    'wake',
-    'schedule',
-    'install',
-    ...(job.intervalSeconds === null ? [] : ['--interval', String(job.intervalSeconds)]),
-  ];
-}
-
 /**
  * The CLI arguments that repair or move the installed `job`: remove, then install with the
- * job's own interval. Install refuses a definition that differs from the installed one, which
- * an older job's executable can, so the repair is always remove, then install.
+ * job's own interval, or no flag when that is unreadable. Install refuses a definition that
+ * differs from the installed one, which an older job's executable can, so the repair is always
+ * remove, then install.
  */
 export function wakeJobRepair(job: { intervalSeconds: number | null }): string[][] {
-  return [['workflow', 'wake', 'schedule', 'remove'], wakeJobInstallArgs(job)];
+  return [[...WAKE_SCHEDULE_REMOVE_ARGS], wakeScheduleInstallArgs(job.intervalSeconds)];
 }
 
 /** `steps` shown inline, as `archon <args>, then archon <args>`. */
 export function showArchonCommands(steps: string[][]): string {
-  return steps.map(args => `archon ${args.join(' ')}`).join(', then ');
+  return steps.map(archonCommand).join(', then ');
 }
 
 /**
  * Why the scheduler cannot run the installed wake job (its recorded executable is gone, or the
  * scheduler has not loaded it), with its repair rendered by `show`, which also renders the
  * space or break that follows the colon; undefined when it can.
- * `wake schedule status` and `archon update` show the same repair, each as its own commands.
+ * `wake schedule status`, `trigger check` and `archon update` show the same repair, each as its
+ * own commands.
  */
 export function describeWakeJobHealth(
-  job: InstalledWakeJob,
+  job: ScheduledExecutable & Pick<NativeScheduleStatus, 'path' | 'registered' | 'intervalSeconds'>,
   show: (steps: string[][]) => string
 ): string | undefined {
   return describeScheduleHealth(

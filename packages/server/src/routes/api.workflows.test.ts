@@ -135,6 +135,8 @@ mock.module('@archon/core/db/conversations', () => ({
 mock.module('@archon/core/db/isolation-environments', () => ({ withCheckoutRemoval: mock() }));
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
@@ -157,6 +159,7 @@ function codebaseAt(dir: string): Codebase {
     name: dir,
     repository_url: null,
     default_cwd: realpathSync(dir),
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: null,
     kind: 'repo',

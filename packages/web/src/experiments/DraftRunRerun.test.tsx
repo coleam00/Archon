@@ -35,6 +35,8 @@ let started: Record<string, unknown>[] = [];
 /** Resolves when the runs feed may answer; a test that holds it sees the feed loading. */
 let feedAnswers: Promise<void> = Promise.resolve();
 let feedFails = false;
+let detailRequests: string[] = [];
+let detailFails = false;
 /** How the workflows list answers when no test `offer`ed it; null leaves it loading. */
 let workflowsAnswer: (() => Response) | null = null;
 
@@ -42,6 +44,8 @@ beforeEach(() => {
   started = [];
   feedAnswers = Promise.resolve();
   feedFails = false;
+  detailRequests = [];
+  detailFails = false;
   workflowsAnswer = null;
   // The project is warm, as it is when the run detail page sent the operator here; the
   // runs feed is not, so it loads after the page mounts.
@@ -65,6 +69,27 @@ beforeEach(() => {
       }
       if (url.startsWith('/api/runs/attention'))
         return Response.json({ runs: [], items: [], answerRefusals: [] });
+      if (url === '/api/workflows/runs/run-1') {
+        detailRequests.push(url);
+        return detailFails
+          ? Response.json({ error: 'detail unavailable' }, { status: 500 })
+          : Response.json({
+              run: {
+                id: 'run-1',
+                workflow_name: 'build',
+                codebase_id: 'p1',
+                status: 'completed',
+                started_at: '2026-11-24T10:00:00Z',
+                completed_at: '2026-11-24T10:05:00Z',
+                user_message: '',
+                metadata: {},
+                supplied_inputs: { issue: '42' },
+                nodes: [],
+                known_paths: [],
+              },
+              events: [],
+            });
+      }
       // A test that does not `offer` workflows sees their list still loading.
       if (url.startsWith('/api/workflows?'))
         return workflowsAnswer === null ? new Promise<Response>(() => {}) : workflowsAnswer();
@@ -169,6 +194,30 @@ async function start(): Promise<Record<string, unknown> | undefined> {
   return started[0];
 }
 
+async function settle(): Promise<void> {
+  await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+}
+
+/** A list row: a list response never carries a run's supplied inputs. */
+function warmSummaryList(): void {
+  set(K.runs('p1'), {
+    runs: [
+      toRun({
+        id: 'run-1',
+        workflow_name: 'build',
+        codebase_id: 'p1',
+        status: 'completed',
+        started_at: '2026-11-24T10:00:00Z',
+        completed_at: '2026-11-24T10:05:00Z',
+        user_message: '',
+        metadata: {},
+      }),
+    ],
+    counts: { all: 1, running: 0, paused: 0, failed: 0, cancelled: 0, completed: 1, pending: 0 },
+    total: 1,
+  });
+}
+
 // `a-other` sorts first, so the card's default pick competes with the re-run's workflow.
 test('an inputs-only run re-runs with its supplied input filled and its defaulted one left empty', async () => {
   offer(
@@ -237,6 +286,46 @@ test('the card does not start a re-run until it knows the workflow declares its 
     textarea?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   });
   expect(started).toEqual([]);
+});
+
+test('re-running a summary list row reads the detail first and restores its supplied inputs', async () => {
+  offer({ name: 'build', inputs: { issue: {} } });
+  warmSummaryList();
+  await follow('/console/p/p1');
+  await click(
+    [...container.querySelectorAll('button')].find(button =>
+      button.textContent?.startsWith('Completed')
+    )
+  );
+
+  const rerunButton = container.querySelector<HTMLButtonElement>('button[aria-label="Rerun"]');
+  expect(rerunButton).not.toBeNull();
+  await click(rerunButton);
+  await settle();
+
+  expect(detailRequests).toEqual(['/api/workflows/runs/run-1']);
+  expect(field('issue')?.value).toBe('42');
+  const body = await start();
+  expect(body?.inputs).toEqual({ issue: '42' });
+});
+
+test('a failed detail read for a summary re-run stays on the list and shows the error', async () => {
+  offer({ name: 'build', inputs: { issue: {} } });
+  warmSummaryList();
+  detailFails = true;
+  await follow('/console/p/p1');
+  await click(
+    [...container.querySelectorAll('button')].find(button =>
+      button.textContent?.startsWith('Completed')
+    )
+  );
+
+  await click(container.querySelector<HTMLButtonElement>('button[aria-label="Rerun"]'));
+  await settle();
+
+  expect(detailRequests).toEqual(['/api/workflows/runs/run-1']);
+  expect(field('issue')).toBeNull();
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('detail unavailable');
 });
 
 test('a re-run without a message replaces the message already in the card', async () => {

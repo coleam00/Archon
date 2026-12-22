@@ -44,6 +44,7 @@ const testFeedCursor = (position: number): WorkflowEventCursor =>
 const { createWorkflowOperations } = await import('@archon/core/operations/workflow-operations');
 const operationWorkflowDb = await import('@archon/core/db/workflows');
 const operationIsolationDb = await import('@archon/core/db/isolation-environments');
+const operationHoldsDb = await import('@archon/core/db/holds');
 const hostCodebases = await import('@archon/core/db/codebases');
 const hostUsers = await import('@archon/core/db/users');
 const hostConversations = await import('@archon/core/db/conversations');
@@ -70,11 +71,18 @@ mock.module('@archon/core/workflows/sql-host', () => ({
         getRunAncestry: (...args) => operationWorkflowDb.getRunAncestry(...args),
         cancelWorkflowRun: (...args) => operationWorkflowDb.cancelWorkflowRun(...args),
         requestOperatorPause: (...args) => operationWorkflowDb.requestOperatorPause(...args),
+        requestRunStop: (...args) => operationWorkflowDb.requestRunStop(...args),
+        listHolds: async () => ({ holds: [], allows: [] }),
+        setRunHold: (...args) => operationHoldsDb.setRunHold(...args),
         answerAttentionWait: (...args) => operationWorkflowDb.answerAttentionWait(...args),
         cancelResumableRunsForConversation: (...args) =>
           operationWorkflowDb.cancelResumableRunsForConversation(...args),
+        listResumableRunsForConversation: (...args) =>
+          operationWorkflowDb.listResumableRunsForConversation(...args),
         findWorkflowRunsByIdPrefix: operationWorkflowDb.findWorkflowRunsByIdPrefix,
         listWorkflowRuns: (...args) => operationWorkflowDb.listDashboardRuns(...args),
+        failWorkflowRun: (...args) => operationWorkflowDb.failWorkflowRun(...args),
+        updateWorkflowRun: (...args) => operationWorkflowDb.updateWorkflowRun(...args),
       },
       hostStore: {
         isolation: {

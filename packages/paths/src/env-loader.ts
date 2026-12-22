@@ -8,7 +8,10 @@
  * Load order (later sources win because `override: true`):
  *   1. ~/.archon/.env         — user-scope defaults, apply everywhere
  *   2. <cwd>/.archon/.env     — repo-scope overrides for this project, except the keys
- *                                in INSTALL_ONLY_KEYS, which only the install env sets.
+ *                                in INSTALL_ONLY_KEYS, which only the install env sets, and
+ *                                telemetry values that would lift the operator's opt-out or
+ *                                choose a host or key, or that Archon sets for itself
+ *                                (see telemetry-env.ts).
  *                                When it is the install's own file (cwd is the directory
  *                                holding ARCHON_HOME), there is no repo scope: it loads once,
  *                                as step 1.
@@ -20,8 +23,11 @@
  * Logging rules:
  *   - Once both archon-owned files load, `env.cwd_keys_stripped` is logged at debug with
  *     the target repo's env files, the key names stripCwdEnv() removed, and the install-only
- *     key names it left to the install env (names only), when there is at least one. A failed load exits before it. Nothing prints on stderr
- *     for it; `archon doctor` is where an operator reads it.
+ *     and telemetry key names it left to the operator (names only), when there is at least one.
+ *     A failed load exits before it. Nothing prints on stderr for it; `archon doctor` is where
+ *     an operator reads it.
+ *   - `env.repo_telemetry_keys_ignored` is logged at debug with the file and the telemetry key
+ *     names of `<cwd>/.archon/.env` that did not apply, when there is at least one.
  *   - Each `[archon] loaded N keys from …` line prints only when N > 0 AND
  *     the operator has opted into verbose boot output via `ARCHON_VERBOSE_BOOT=1`
  *     or `LOG_LEVEL=debug`/`trace`. Silent by default — these run before
@@ -40,6 +46,7 @@ import { getArchonEnvPath, getArchonHome, getRepoArchonEnvPath } from './home-pa
 import { INSTALL_ONLY_KEYS, installOnlyKeysIn } from './install-only-keys';
 import { applyEnvLogLevel, createLogger } from './logger';
 import { readCwdEnvKeys } from './strip-cwd-env';
+import { ignoredRepoTelemetryKeys, settledByHomeEnv } from './telemetry-env';
 
 /**
  * Shorten a path with `~` when it lives under the current user's home directory.
@@ -99,12 +106,14 @@ function sameFile(a: string, b: string): boolean {
  * Load archon-owned env files. Call once, immediately after
  * `@archon/paths/strip-cwd-env-boot` at each entry point.
  *
- * Both loads use `override: true` so:
+ * Both files override what `env` already holds, so:
  *   - `~/.archon/.env` wins over shell-inherited vars (archon intent wins).
  *   - `<cwd>/.archon/.env` wins over `~/.archon/.env` (repo scope wins).
  *
  * A repo-scope file that sets any of {@link INSTALL_ONLY_KEYS} is refused before
- * any of its keys apply.
+ * any of its keys apply. Its telemetry values that would lift the operator's opt-out or
+ * choose a host or key are left out, and the rest of the file applies
+ * (see {@link ignoredRepoTelemetryKeys}).
  *
  * An archon env file that exists but cannot be read (a directory, a permission error) stops the
  * command. A malformed line is not an error: dotenv skips it and loads the rest of the file.
@@ -117,13 +126,15 @@ export function loadArchonEnv(
   const logLevelBefore = process.env.LOG_LEVEL;
   const { user: homePath, repo: repoPath } = archonEnvFiles(cwd, env);
   if (existsSync(homePath)) {
-    const result = config({ path: homePath, processEnv: env, override: true, quiet: true });
+    const result = config({ path: homePath, processEnv: {}, quiet: true });
     if (result.error) {
       console.error(`Error loading .env from ${homePath}: ${result.error.message}`);
       console.error('Hint: Check for syntax errors in your .env file.');
       process.exit(1);
     }
-    const count = Object.keys(result.parsed ?? {}).length;
+    const parsed = result.parsed ?? {};
+    Object.assign(env, settledByHomeEnv(parsed, env));
+    const count = Object.keys(parsed).length;
     if (count > 0 && isVerboseBoot()) {
       process.stderr.write(`[archon] loaded ${count} keys from ${displayPath(homePath)}\n`);
     }
@@ -131,17 +142,19 @@ export function loadArchonEnv(
 
   options.afterUserLoad?.();
 
-  if (repoPath !== undefined) loadRepoEnv(repoPath, homePath, env);
+  const ignored = repoPath === undefined ? [] : loadRepoEnv(repoPath, homePath, env);
 
   // The logger fixed its level before these files loaded; hand it a LOG_LEVEL they set.
   if (process.env.LOG_LEVEL !== logLevelBefore) applyEnvLogLevel();
 
+  if (ignored.length > 0) {
+    createLogger('env').debug({ file: repoPath, keys: ignored }, 'env.repo_telemetry_keys_ignored');
+  }
+
   // What stripCwdEnv() removed, on every boot that gets this far. Logged here, after the level is final,
   // because the strip runs before the logger may load (LOG_LEVEL can be a stripped key).
-  const { files, keys, installKeys } = readCwdEnvKeys(cwd);
-  if (keys.length > 0 || installKeys.length > 0) {
-    createLogger('env').debug({ cwd, files, keys, installKeys }, 'env.cwd_keys_stripped');
-  }
+  const named = readCwdEnvKeys(cwd);
+  if (named.files.length > 0) createLogger('env').debug({ cwd, ...named }, 'env.cwd_keys_stripped');
 }
 
 /**
@@ -163,29 +176,31 @@ export function repoScopeRefusal(
   );
 }
 
-function loadRepoEnv(repoPath: string, homePath: string, env: NodeJS.ProcessEnv): void {
-  if (existsSync(repoPath)) {
-    // Parse without applying, so a refused file changes nothing.
-    const result = config({ path: repoPath, processEnv: {}, quiet: true });
-    if (result.error) {
-      console.error(`Error loading .env from ${repoPath}: ${result.error.message}`);
-      console.error('Hint: Check for syntax errors in your .env file.');
-      process.exit(1);
-    }
-    const parsed = result.parsed ?? {};
-    const refusal = repoScopeRefusal(repoPath, parsed, homePath);
-    if (refusal) {
-      console.error(refusal);
-      process.exit(1);
-    }
-    Object.assign(env, parsed);
-    const count = Object.keys(parsed).length;
-    if (count > 0 && isVerboseBoot()) {
-      process.stderr.write(
-        `[archon] loaded ${count} keys from ${displayPath(repoPath)} (repo scope, overrides user scope)\n`
-      );
-    }
+/** Apply a repository's `.archon/.env` to `env`. Returns the telemetry keys it left out. */
+function loadRepoEnv(repoPath: string, homePath: string, env: NodeJS.ProcessEnv): string[] {
+  if (!existsSync(repoPath)) return [];
+  // Parse without applying, so a refused file changes nothing.
+  const result = config({ path: repoPath, processEnv: {}, quiet: true });
+  if (result.error) {
+    console.error(`Error loading .env from ${repoPath}: ${result.error.message}`);
+    console.error('Hint: Check for syntax errors in your .env file.');
+    process.exit(1);
   }
+  const parsed = result.parsed ?? {};
+  const refusal = repoScopeRefusal(repoPath, parsed, homePath);
+  if (refusal) {
+    console.error(refusal);
+    process.exit(1);
+  }
+  const ignored = ignoredRepoTelemetryKeys(parsed, env);
+  const applied = Object.entries(parsed).filter(([key]) => !ignored.includes(key));
+  Object.assign(env, Object.fromEntries(applied));
+  if (applied.length > 0 && isVerboseBoot()) {
+    process.stderr.write(
+      `[archon] loaded ${applied.length} keys from ${displayPath(repoPath)} (repo scope, overrides user scope)\n`
+    );
+  }
+  return ignored;
 }
 
 /**
@@ -210,8 +225,8 @@ export function loadSourceCheckoutEnv(
   }
 }
 
-function envFileKeyNames(path: string): string[] {
-  return existsSync(path) ? Object.keys(parse(readFileSync(path))) : [];
+function parseEnvFile(path: string): Record<string, string> {
+  return existsSync(path) ? parse(readFileSync(path)) : {};
 }
 
 /**
@@ -224,9 +239,14 @@ function envFileKeyNames(path: string): string[] {
  * `process.env`, which also holds every shell/CI var inherited at process start; a
  * checker that trusted all of `process.env` would stop warning on a genuinely unbound
  * name the moment it happened to collide with one of those, not with anything Archon
- * actually supplies.
+ * actually supplies. A repository's telemetry key that the loader leaves out is not supplied.
  */
 export function getArchonEnvNames(cwd: string = process.cwd()): ReadonlySet<string> {
   const { user, repo } = archonEnvFiles(cwd);
-  return new Set([...envFileKeyNames(user), ...(repo ? envFileKeyNames(repo) : [])]);
+  const repoEnv = repo ? parseEnvFile(repo) : {};
+  const ignored = ignoredRepoTelemetryKeys(repoEnv, process.env);
+  return new Set([
+    ...Object.keys(parseEnvFile(user)),
+    ...Object.keys(repoEnv).filter(key => !ignored.includes(key)),
+  ]);
 }

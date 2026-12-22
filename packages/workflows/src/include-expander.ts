@@ -38,6 +38,7 @@
  * the composed fan-out suspension proof (`suspension.ts`).
  */
 import type {
+  AuthoredNode,
   WorkflowDefinition,
   WorkflowLoadError,
   DagNode,
@@ -45,12 +46,14 @@ import type {
   WorkflowRequirement,
   ResolvedWorkflow,
   ComposeFanOutNode,
-  LoopGroupNode,
+  AuthoredLoopGroupNode,
 } from './schemas';
 import { validateTypedOutputOrder } from './loader/typed-output-order';
 import { findWorkflowLoadError } from './schemas/workflow';
 import { isIncludeDirective, isLoopGroupNode, isComposeFanOutNode } from './schemas';
 import { validateDagStructure } from './loader/dag-structure';
+import { sessionInputNames } from './workflow-inputs';
+import { validateSessionArguments } from './include/inputs-macro';
 import { validateRunBudgetShape, validateWorkflowResultContract } from './loader/contracts';
 import { resolveWorkflow } from './graph-plan';
 import {
@@ -298,14 +301,13 @@ function missingTargetError(
         error.cause !== undefined
     );
   const missing = `include target '${name}' not found`;
-  return new IncludeExpansionError(
-    named?.error ??
-      (unreadable === undefined
+  const message =
+    named !== undefined
+      ? `include target '${name}' failed to load from ${named.filename}: ${named.error}`
+      : unreadable === undefined
         ? missing
-        : `${missing}; it may be declared in an unreadable source (${unreadable.filename}: ${unreadable.error})`),
-    unreadable?.errorType,
-    { cause: unreadable?.cause }
-  );
+        : `${missing}; it may be declared in an unreadable source (${unreadable.filename}: ${unreadable.error})`;
+  return new IncludeExpansionError(message, unreadable?.errorType, { cause: unreadable?.cause });
 }
 
 /**
@@ -315,7 +317,7 @@ function missingTargetError(
  */
 function expandNodeList(
   expansion: IncludeExpansion,
-  nodes: (DagNode | IncludeDirective)[],
+  nodes: readonly AuthoredNode[],
   workflowName: string,
   stack: string[],
   declarationScope = ''
@@ -327,7 +329,9 @@ function expandNodeList(
     includeAliases: new Map(),
   };
 
-  const includerPack = expansion.rawByName.get(workflowName)?.pack;
+  const includer = expansion.rawByName.get(workflowName);
+  const includerPack = includer?.pack;
+  const sessionInputs = sessionInputNames(includer?.inputs);
   for (const node of nodes) {
     if (isComposeFanOutNode(node)) {
       expandComposeFanOut(expansion, list, node, [...stack, workflowName], includerPack);
@@ -338,7 +342,8 @@ function expandNodeList(
         node,
         [...stack, workflowName],
         declarationScope,
-        includerPack
+        includerPack,
+        sessionInputs
       );
     } else if (isLoopGroupNode(node)) {
       expandLoopGroupBody(expansion, list, node, workflowName, stack, declarationScope);
@@ -440,9 +445,11 @@ function expandIncludeDirective(
   node: IncludeDirective,
   stack: string[],
   declarationScope: string,
-  includerPack: PackIdentity
+  includerPack: PackIdentity,
+  sessionInputs: ReadonlySet<string>
 ): void {
   const child = expandTarget(expansion, node, stack);
+  validateSessionArguments(node, child, sessionInputs);
   warnDroppedWorkflowLevelFields(node, child);
   list.includedRequirements.push(...(child.requires ?? []));
   const inlined = instantiateResolvedInclude(node, child, {
@@ -459,7 +466,7 @@ function expandIncludeDirective(
 function expandLoopGroupBody(
   expansion: IncludeExpansion,
   list: NodeListExpansion,
-  node: LoopGroupNode,
+  node: AuthoredLoopGroupNode,
   workflowName: string,
   stack: string[],
   declarationScope: string

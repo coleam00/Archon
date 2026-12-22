@@ -19,8 +19,7 @@ import {
 } from '@archon/core/platforms/registry';
 import { afterAll, afterEach, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { IGitHubAppAuthProvider, GitHubAuth, TokenProject } from '@archon/core';
-import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
-import { GIT_CREDENTIAL_ENV_KEY } from '@archon/workflows/run-git-credential-binding';
+import { GIT_CREDENTIAL_ENV_KEY, GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
@@ -96,7 +95,7 @@ mock.module('./chat-host/runtime', () => ({
 }));
 
 mock.module('@archon/paths/strip-cwd-env-boot', () => ({
-  cwdEnvStrip: { cwd: '', files: [], keys: [], installKeys: [] },
+  cwdEnvStrip: { cwd: '', files: [], keys: [], installKeys: [], telemetryKeys: [] },
 }));
 // Only the loads are stubbed, so the boot reads no env file (the checkout's root `.env` holds
 // a developer's real credentials); the rest reads paths and files and stays real.
@@ -461,6 +460,7 @@ mock.module('@archon/core/workflows/store-adapter', () => ({
             kind: 'repo',
             name: 'acme/factory',
             default_cwd: '/nonexistent/acme/factory',
+            storage_key: null,
             repository_url: 'https://github.com/acme/factory',
           }
         : null,
@@ -1385,7 +1385,7 @@ describe('server trigger host', () => {
       ]);
       expect(servedTriggerHosts).toEqual([served]);
       expect(infoSpy).toHaveBeenCalledWith(
-        { hostId: served, adoptedHostIds: [], from },
+        { hostId: served, adoptedHostIds: [], fileHostIds: [], from },
         'resource_start_host_enabled'
       );
     } finally {

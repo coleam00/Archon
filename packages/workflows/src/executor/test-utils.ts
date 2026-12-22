@@ -106,6 +106,7 @@ export const mockChooseRemote = mock(
 );
 mock.module('@archon/git', () => ({
   removeSafeDirectory: mock(async () => undefined),
+  fetchBranch: mock(async () => undefined),
   getDefaultBranch: mockGetDefaultBranch,
   chooseRemote: mockChooseRemote,
   toRepoPath: mock((p: string) => p),
@@ -186,6 +187,7 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       releasePausedRunSlot: mock(async () => ({ released: false })),
       findWorkflowRunsByIdPrefix: mock(async () => []),
       findChildRuns: mock(async () => []),
+      listHolds: mock(async () => ({ holds: [], allows: [] })),
       getRunAncestry: mock(async () => []),
       createWorkflowRun: mock(async () => makeRun()),
       listCheckoutPaths: mock(async () => []),
@@ -241,7 +243,8 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       ),
       claimWriteback: mock(async () => ({ claimed: true })),
       releaseWritebackClaim: mock(async () => undefined),
-      cancelWorkflowRun: mock(async () => ({ cancelled: false })),
+      // A refusal cancels a pending row, which a store with no other writer always wins.
+      cancelWorkflowRun: mock(async () => ({ cancelled: true })),
       cancelFanOutRun: mock(async () => ({ cancelled: false })),
       listWorkflowNodeSessions: mock(async () => []),
       listWorkflowRunNodeSessions: mock(async () => []),
@@ -358,6 +361,7 @@ export const repoCodebase = {
   name: 'acme/widget',
   repository_url: 'https://github.com/acme/widget',
   default_cwd: '/repos/widget',
+  storage_key: null,
   kind: 'repo' as const,
 };
 

@@ -3,12 +3,17 @@
  * PostgreSQL integration tests: admission counts a limited binding's starts per item,
  * refuses the one past the limit with a reason, lets a grant allow one more, and starts the
  * count again when the limit's reset workflow completes on the item. A start refused at its
- * limit, or by preparation before launch, stops its item on the run whose end caused it.
+ * limit, or by preparation before launch, stops its item on the run whose end caused it;
+ * when that run observes its item it has no stop, so the refusal is listed on its own on the
+ * item (`refusalStopRun`).
  */
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import {
+  CLAIMABLE_START_BINDING_STATUSES,
+  OWED_START_BINDING_STATUSES,
   RUN_ENDED_SOURCE_ACTOR,
+  startBindingPreparationStatusSchema,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
   type SourceReceiptInput,
@@ -17,10 +22,13 @@ import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schem
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { pool } from './connection';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { attentionQueueSource } from '../operations/attention-queue';
-import { ask, deleteByAge, type Harness } from './item-asks.conformance';
+import { ask, deleteByAge, itemDeps, type Harness } from './item-asks.conformance';
+import { createOnItem } from './item-stops.conformance';
 import { checks, HEAD } from './item-waits.conformance';
 import { dropRetriedRefusal } from './item-stops';
+import { runEndStageOwed } from './item-tracker';
 import { listStoredRefusedStarts } from './refused-starts';
 import {
   CONFORMANCE_CODEBASE_ID,
@@ -33,7 +41,7 @@ const LIMIT = { name: 'check', starts: 3, resetOn: 'plan' };
 type LimitFields = Pick<
   ResourceStartBindingIntent,
   'limit' | 'grants' | 'eventInputs' | 'checkoutFrom' | 'checkoutPr'
-> & { inputs?: Record<string, string> };
+> & { inputs?: Record<string, string>; cwd?: string };
 
 /**
  * Starts on items through the real receipt, preparation and admission path. Nothing here
@@ -82,7 +90,7 @@ export function starts(harness: Harness) {
           resource: 'resource',
           overlap: 'queue',
           launch: {
-            cwd: '/c',
+            cwd: fields.cwd ?? '/c',
             workflowName: 'w',
             inputs: fields.inputs ?? {},
             isolation: { kind: 'in-place' },
@@ -412,7 +420,6 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       const identity = await claimed('s', {}, { source: RUN_ENDED_SOURCE_ACTOR, id: ended });
       const failed = await store.failStartBindingPreparation({
         ...identity,
-        retryable: false,
         error: 'launch_preparation_failed',
         refusal: 'no_default_provider',
       });
@@ -442,6 +449,75 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
     }
   });
 
+  test("a start an observing run's end caused and that was refused is listed on its item until a step moves it on", async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const { claimed, start, admitted, finish } = starts(harness);
+      const limit = { name: 'check', starts: 1 };
+      const entriesOn = async (key: string) =>
+        splitAttentionRead(await listAttentionQueue(itemDeps(harness).queue)).values.filter(
+          entry => entry.item?.key === key
+        );
+      // A run of `watch`, which observes the item, ends on it and causes a start there.
+      const observerOn = async (key: string) => {
+        const observer = await createOnItem(harness, 'watch', key, true);
+        await finish(observer);
+        return { observer, cause: { source: RUN_ENDED_SOURCE_ACTOR, id: observer } };
+      };
+      const refusals = {
+        // The item's one start is used by a step, so the observer's start is refused at it.
+        'obs-limit': async (key: string) => {
+          await admitted(key, { limit });
+          const { observer, cause } = await observerOn(key);
+          const refused = await start(key, { limit }, cause);
+          expect(refused.result?.status).toBe('refused');
+          return { observer, receiptId: refused.receiptId };
+        },
+        'obs-prep': async (key: string) => {
+          const { observer, cause } = await observerOn(key);
+          const identity = await claimed(key, {}, cause);
+          await store.failStartBindingPreparation({
+            ...identity,
+            error: 'launch_preparation_failed',
+            refusal: 'no_default_provider',
+          });
+          return { observer, receiptId: identity.receiptId };
+        },
+      };
+      for (const [key, refuse] of Object.entries(refusals)) {
+        const { observer, receiptId } = await refuse(key);
+        // An observing run is never listed as stopped, so its stop records nothing.
+        expect(
+          readItemStopped((await store.getWorkflowRun(observer))?.metadata ?? {})
+        ).toBeUndefined();
+        const entries = await entriesOn(key);
+        expect(entries).toContainEqual(
+          expect.objectContaining({
+            kind: 'refused_start',
+            start: expect.objectContaining({
+              receiptId,
+              causedBy: { runId: observer, workflow: 'watch' },
+            }),
+          })
+        );
+        expect(
+          entries.filter(entry => entry.kind === 'stopped' && entry.stoppedIn.runId === observer)
+        ).toEqual([]);
+
+        // A step that started on the item since, and ended, moves it on.
+        await finish(await createOnItem(harness, 'hand', key));
+        expect(
+          (await entriesOn(key)).filter(
+            entry => entry.kind === 'refused_start' && entry.start.receiptId === receiptId
+          )
+        ).toEqual([]);
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+
   test('every start one run end caused and that was refused stays on its stop', async () => {
     const harness = await makeHarness();
     try {
@@ -454,7 +530,6 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         const identity = await claimed('s', {}, source);
         await store.failStartBindingPreparation({
           ...identity,
-          retryable: false,
           error: 'launch_preparation_failed',
           refusal: 'no_default_provider',
         });
@@ -486,7 +561,6 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       await expect(
         store.failStartBindingPreparation({
           ...identity,
-          retryable: false,
           error: 'launch_preparation_failed',
           refusal: 'no_default_provider',
         })
@@ -635,6 +709,54 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       expect((await start('gr', once, null, { refused: next.receiptId })).result?.status).toBe(
         'refused'
       );
+    } finally {
+      await harness.close();
+    }
+  });
+  test('a run-ended stage is owed exactly while its binding is in a status the owner can still act on', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      for (const status of startBindingPreparationStatusSchema.options) {
+        const runId = randomUUID();
+        const identity = { receiptId: randomUUID(), bindingId: 'binding', ownerId: 'owner' };
+        await store.acceptStartReceipt({
+          receipt: {
+            id: identity.receiptId,
+            sourceInstanceId: 'source',
+            deliveryId: runId,
+            contentDigest: identity.receiptId,
+            receivedAt: new Date().toISOString(),
+            occurredAt: null,
+            sourceActor: { source: RUN_ENDED_SOURCE_ACTOR, id: runId },
+          },
+          outcome: 'matched',
+          bindings: [
+            {
+              bindingId: identity.bindingId,
+              bindingRevision: null,
+              hostId: 'host',
+              runAsUserId: 'operator',
+              resource: 'resource',
+              overlap: 'queue',
+              launch: { cwd: '/c', workflowName: 'w', inputs: {}, isolation: { kind: 'in-place' } },
+            },
+          ],
+        });
+        // Set as a row is found, `failed` included: an older binary wrote it.
+        await harness.db.query(
+          'UPDATE remote_agent_start_receipt_bindings SET preparation_status = $1 WHERE receipt_id = $2',
+          [status, identity.receiptId]
+        );
+        expect({ status, owed: await runEndStageOwed([runId]) }).toEqual({
+          status,
+          owed: OWED_START_BINDING_STATUSES.includes(status),
+        });
+        expect({ status, claimed: await store.claimStartBindingPreparation(identity) }).toEqual({
+          status,
+          claimed: CLAIMABLE_START_BINDING_STATUSES.includes(status),
+        });
+      }
     } finally {
       await harness.close();
     }

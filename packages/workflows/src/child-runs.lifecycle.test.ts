@@ -1529,9 +1529,9 @@ nodes:
     expect(parentRun?.status).toBe('paused');
 
     // Sabotage the auto-resume pass: the resumed parent carries a codebase_id, so
-    // executeWorkflow's early setup (before its failWorkflowRun catch-all) calls
-    // getCodebaseEnvVars — make it throw. The child's own resume drive below does
-    // not pass a codebaseId, so only the parent's pass hits the mine.
+    // executeWorkflow's setup after its claim calls getCodebaseEnvVars — make it throw.
+    // The child's own resume drive below does not pass a codebaseId, so only the
+    // parent's pass hits the mine.
     parentRun!.codebase_id = 'cb-1';
     store.getCodebaseEnvVars = () => Promise.reject(new Error('env lookup exploded'));
 
@@ -1557,7 +1557,8 @@ nodes:
     // which resumeWorkflow refuses and only a destructive abandon could clear.
     const finalParent = await store.getWorkflowRun(parentRun!.id);
     expect(finalParent?.status).toBe('failed');
-    expect(String(finalParent?.metadata.error)).toContain('Auto-resume after sub-run failed');
+    // The claimed start's failure wins; the auto-resume catch's later write is refused.
+    expect(finalParent?.metadata.error).toBe('env lookup exploded');
   });
 
   it('a child ended by its own cancel node records that node, and its parent still fails', async () => {

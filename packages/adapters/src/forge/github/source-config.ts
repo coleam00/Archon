@@ -23,13 +23,12 @@ import {
   itemMappingSchema,
   resourceStartBindingIntentSchema,
 } from '@archon/workflows/schemas/resource-start';
+import { eventDerivedIntentMask } from '@archon/workflows/schemas/event-derived-intent';
 
 export const githubSourceBindingSchema = resourceStartBindingIntentSchema
   .omit({
     bindingRevision: true,
-    eventInputs: true,
-    checkoutFrom: true,
-    checkoutPr: true,
+    ...eventDerivedIntentMask,
     itemKey: true,
     wake: true,
     // Only an asks-settled binding grants a limit one more start.
@@ -46,7 +45,8 @@ export const githubSourceBindingSchema = resourceStartBindingIntentSchema
      * when set. An event that names its subject (an issue or pull request) matches only a
      * wait on the item `item` maps it to, or, with no `item`, only a wait that names the same
      * subject, on whichever item it is: a commit does not name a pull request. A check event
-     * names no single subject, so it matches on `about` alone. `inputs` maps inputs from the
+     * names no single subject, so it matches only a wait that names none. Whatever the event, a
+     * remote of the launch checkout must point at its repository. `inputs` maps inputs from the
      * run that left the met wait (`{ input }`) and the item's answers (`{ item: answers }`),
      * and `checkout: waiting-run` starts the stage in the checkout that run recorded; the
      * engine reads both when it matches the wait.

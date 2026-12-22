@@ -8,18 +8,22 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import type * as CodebaseDb from '../db/codebases';
 
 const trackTempRoot = trackTempRoots();
-const createCodebase = mock<typeof CodebaseDb.createCodebase>(async input => ({
-  id: 'app-codebase',
-  name: input.name,
-  repository_url: input.repository_url ?? null,
-  default_cwd: input.default_cwd,
-  default_branch: input.default_branch ?? null,
-  ai_assistant_type: 'claude',
-  kind: 'repo',
-  commands: {},
-  created_at: new Date(),
-  updated_at: new Date(),
-}));
+const createCodebase = mock<typeof CodebaseDb.createCodebase>(async (input, options) => {
+  await options?.place?.();
+  return {
+    id: 'app-codebase',
+    name: input.name,
+    repository_url: input.repository_url ?? null,
+    default_cwd: input.default_cwd,
+    storage_key: null,
+    default_branch: input.default_branch ?? null,
+    ai_assistant_type: 'claude',
+    kind: 'repo',
+    commands: {},
+    created_at: new Date(),
+    updated_at: new Date(),
+  };
+});
 mock.module('../db/codebases', () => ({
   createCodebase,
   listCodebaseClaims: async () => [],
@@ -50,7 +54,7 @@ test('App URL registration composes installation credentials with real helper Gi
   });
   try {
     const result = await cloneRepository(remoteUrl, options);
-    expect(clone).toHaveBeenCalledWith(remoteUrl, git.toRepoPath(result.defaultCwd), {
+    expect(clone).toHaveBeenCalledWith(remoteUrl, expect.any(String), {
       credentials: { username: 'x-access-token', password: 'synthetic-installation-token' },
     });
     const config = async (key: string) =>

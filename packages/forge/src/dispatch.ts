@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { z } from 'zod';
 import {
   forgeAuditResponse,
@@ -15,28 +16,27 @@ import {
   type ForgeResponse,
   type PluginMetadata,
 } from './operations';
-import type { RepoRef } from './identity';
+import { type RepoRef } from './identity';
 import {
   discoverPlugins,
   PluginDiscoveryError,
+  repoClaim,
+  remoteDispatchHosts,
+  unboundClaim,
+  type DispatchHosts,
   type DiscoveredPlugin,
   type PluginDiscovery,
   type SourcePlugin,
 } from './discovery';
 import { ForgeConfigError, normalizeHost, type ForgePluginConfig } from './plugin-config';
-import { runPluginProcess, type PluginProcessResult } from './plugin-process';
+import { relayStderr, runPluginProcess, type PluginProcessResult } from './plugin-process';
 import { type LimitWaitEnd, retryRead, waitOutLimit } from './repeat';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 export type { LimitWaitEnd } from './repeat';
 import { selectCredential } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import { parseRemoteUrl } from './remote-url';
-import {
-  httpsDefaultPortRemoteHost,
-  matchesForgeOperationResponse,
-  mismatchedResultField,
-  storedBody,
-} from './response-match';
+import { matchesForgeOperationResponse, mismatchedResultField, storedBody } from './response-match';
 
 export type ForgeOperationAudit = z.infer<typeof forgeOperationAuditSchema>;
 export interface ForgeDispatchResult {
@@ -115,40 +115,34 @@ function remoteHost(remote: string | null): string | undefined {
   }
 }
 
-function selectHost(discovery: PluginDiscovery, request: ForgeRequest, host: string): string {
-  if (request.op !== 'resolve') return repoClaim(requestRepo(request), host);
-  return request.remote === null ? host : remotePluginHost(discovery, request.remote, host);
+/** The hosts one dispatch reads: the identity the plugin answers with, and the claim that selected it. */
+function dispatchHosts(
+  discovery: PluginDiscovery,
+  request: ForgeRequest,
+  host: string
+): DispatchHosts {
+  if (request.op !== 'resolve') {
+    return { repository: host, selected: repoClaim(requestRepo(request), host), aliased: false };
+  }
+  if (request.remote === null) return { repository: host, selected: host, aliased: false };
+  return remoteDispatchHosts(discovery, request.remote, host);
 }
 
-/** The claim whose plugin serves `repo`, whose own host is `host`. */
-function repoClaim(repo: RepoRef, host: string): string {
-  return repo.hostClaim ? host.slice(0, -4) : host;
-}
-
-/** The claim whose plugin serves `remote`, whose own host is `host`: what `resolve` selects. */
-function remotePluginHost(discovery: PluginDiscovery, remote: string, host: string): string {
-  if (!discovery.byHost.has(host)) return httpsDefaultPortRemoteHost(remote) ?? host;
-  return host;
-}
-
-function retainHostClaim(response: ForgeResponse, host: string, claim: string): ForgeResponse {
+/**
+ * A resolved repository keeps the identity the plugin answered with. An alias host is not a
+ * claim of its own, so its repository carries the canonical host's; an explicit-port authority
+ * whose plugin came from its bare host's claim keeps that claim. Only `claimHost` is written;
+ * a marker a plugin answers is not carried into the reference.
+ */
+function retainHostClaim(response: ForgeResponse, hosts: DispatchHosts): ForgeResponse {
   if (!response.ok || response.result.op !== 'resolve' || response.result.value.kind !== 'resolved')
     return response;
   const value = response.result.value;
-  return {
-    ...response,
-    result: {
-      op: 'resolve',
-      value: {
-        ...value,
-        repo: {
-          ...value.repo,
-          host: normalizeHost(value.repo.host) === host ? value.repo.host : host,
-          hostClaim: host === claim ? undefined : true,
-        },
-      },
-    },
-  };
+  const host =
+    normalizeHost(value.repo.host) === hosts.repository ? value.repo.host : hosts.repository;
+  const claimHost = hosts.selected === hosts.repository ? undefined : hosts.selected;
+  const repo = { host, path: value.repo.path, claimHost };
+  return { ...response, result: { op: 'resolve', value: { ...value, repo } } };
 }
 
 function discoveryFailure(error: unknown): ForgeError {
@@ -177,6 +171,9 @@ interface DispatchOptions {
   timeoutMs?: number;
   maxOutputBytes?: number;
   signal?: AbortSignal;
+  /** Where each plugin may keep answers to reads, to reuse one the forge confirms is current.
+   * Given only by a caller whose reads decide no write; absent, every read is full. */
+  readCacheDir?: string;
   /** How the host waits between repeats of a read; tests replace it so they do not sleep. */
   sleep?: (ms: number) => Promise<unknown>;
   /** The clock the rate-limit wait reads; tests replace it, as they do `sleep`. */
@@ -199,12 +196,6 @@ interface Dispatched {
   retries?: number;
   plugin: ForgeDispatchResult['plugin'];
   credentialSource?: string;
-}
-
-/** The hosts one dispatch reads: the repository's own, and the claim that selected its plugin. */
-interface DispatchHosts {
-  repository: string;
-  selected: string;
 }
 
 type OperationCredential = Awaited<ReturnType<typeof selectCredential>>;
@@ -244,7 +235,10 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
     return { response: errorResponse(request, discoveryFailure(error)), plugin: null };
   }
   const repository = host ?? '';
-  const hosts: DispatchHosts = { repository, selected: selectHost(discovery, request, repository) };
+  const hosts = dispatchHosts(discovery, request, repository);
+  const unbound =
+    request.op === 'resolve' ? undefined : unboundClaim(discovery, requestRepo(request));
+  if (unbound) return { response: errorResponse(request, unbound), plugin: null };
   const plugin = discovery.byHost.get(hosts.selected);
   if (!plugin) {
     return { response: unclaimedHost(request, discovery, hosts.selected, host), plugin: null };
@@ -467,6 +461,8 @@ export async function checkForgeAccess(
   } catch (error) {
     return { ok: false, error: discoveryFailure(error) };
   }
+  const unbound = request.repo === undefined ? undefined : unboundClaim(discovery, request.repo);
+  if (unbound) return { ok: false, error: unbound };
   const host = accessClaim(discovery, request, own);
   const plugin = discovery.byHost.get(host);
   if (!plugin) {
@@ -578,13 +574,15 @@ function accessHost(request: {
   return normalizeHost(request.repo?.host ?? request.host ?? '') || undefined;
 }
 
-/** The claim whose plugin a check selects: the rule `selectHost` applies to a dispatch. */
+/** The claim whose plugin a check selects: the rule `dispatchHosts` applies to a dispatch. */
 function accessClaim(
   discovery: PluginDiscovery,
   request: { remote?: string; repo?: RepoRef },
   own: string
 ): string {
-  if (request.remote !== undefined) return remotePluginHost(discovery, request.remote, own);
+  if (request.remote !== undefined) {
+    return remoteDispatchHosts(discovery, request.remote, own).selected;
+  }
   return request.repo ? repoClaim(request.repo, own) : own;
 }
 
@@ -624,6 +622,7 @@ export function repoCredentialSource(
   repo: RepoRef,
   discovery: PluginDiscovery
 ): RepoCredentialSource | undefined {
+  if (unboundClaim(discovery, repo)) return undefined;
   const repository = normalizeHost(repo.host);
   const claim = repoClaim(repo, repository);
   const plugin = discovery.byHost.get(claim);
@@ -699,6 +698,7 @@ async function runOperation(
     stdin: JSON.stringify(request),
     token,
     remote: request.op === 'resolve' ? request.remote : null,
+    readCacheDir: options.readCacheDir && join(options.readCacheDir, plugin.metadata.name),
     timeoutMs: options.timeoutMs,
     maxOutputBytes: options.maxOutputBytes,
     signal: options.signal,
@@ -707,6 +707,7 @@ async function runOperation(
   const lost = outcome.launched ? 'outcome_unknown' : 'refused';
   const failure = processFailure(outcome);
   if (failure) return errorResponse(request, failure, lost);
+  relayStderr(plugin.metadata.name, outcome.stderr);
   const response = pluginResponse(outcome.stdout);
   if (!response.ok) {
     return errorResponse(
@@ -721,7 +722,7 @@ async function runOperation(
   if (
     response.value.operationId !== request.operationId ||
     response.value.ok !== (outcome.exitCode === 0) ||
-    !matchesForgeOperationResponse(request, response.value, plugin.metadata, hosts.repository)
+    !matchesForgeOperationResponse(request, response.value, plugin.metadata, hosts)
   ) {
     const field = mismatchedResultField(request, response.value);
     return errorResponse(
@@ -733,7 +734,7 @@ async function runOperation(
       lost
     );
   }
-  return retainHostClaim(response.value, hosts.repository, hosts.selected);
+  return retainHostClaim(response.value, hosts);
 }
 
 function processFailure(outcome: PluginProcessResult): ForgeError | undefined {

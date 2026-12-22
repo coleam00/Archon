@@ -12,7 +12,6 @@
  * boundary so the child's conversation routing stays under test.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -27,6 +26,7 @@ import { route, runRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
+import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
 
 const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
 const cleanupPaths: string[] = [];
@@ -154,20 +154,6 @@ interface ThreadState {
 }
 
 /**
- * Open the fixture database for reading, willing to wait out a writer.
- *
- * The detached case reads while its child is still running, so a bare open raced the
- * child's own writes and failed with `SQLITE_BUSY` on a loaded CI runner. The timeout
- * is what makes these reads observations of a live database rather than a gamble on
- * landing between two transactions.
- */
-function openDatabase(fixture: Fixture): Database {
-  const database = new Database(join(fixture.archonHome, 'archon.db'), { readonly: true });
-  database.exec('PRAGMA busy_timeout = 15000');
-  return database;
-}
-
-/**
  * The run's thread in one read transaction: a detached child can commit between queries.
  *
  * Reads every public conversation row, not just the run's, because the defect is an EXTRA
@@ -175,8 +161,7 @@ function openDatabase(fixture: Fixture): Database {
  * second thread collected the resumed output.
  */
 function readThreadState(fixture: Fixture): ThreadState {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     return database.transaction(() => {
       const run = database
         .query<{ id: string; status: string; conversation_id: string }, [string]>(
@@ -205,38 +190,29 @@ function readThreadState(fixture: Fixture): ThreadState {
         ),
       };
     })();
-  } finally {
-    database.close();
-  }
+  });
 }
 
 function removeRecordedConversation(fixture: Fixture, conversationId: string): void {
-  const database = new Database(join(fixture.archonHome, 'archon.db'));
-  try {
+  writeArchonDb(fixture.archonHome, database => {
     database.exec('PRAGMA foreign_keys = OFF');
     database.query('DELETE FROM remote_agent_conversations WHERE id = ?').run(conversationId);
-  } finally {
-    database.close();
-  }
+  });
 }
 
 function countMessages(fixture: Fixture): number {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     return (
       database
         .query<{ total: number }, []>('SELECT COUNT(*) AS total FROM remote_agent_messages')
         .get()?.total ?? 0
     );
-  } finally {
-    database.close();
-  }
+  });
 }
 
 /** Parsed metadata of every message the run's conversation recorded with metadata. */
 function readMessageMetadata(fixture: Fixture, conversationId: string): Record<string, unknown>[] {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     return database
       .query<{ metadata: string | null }, [string]>(
         'SELECT metadata FROM remote_agent_messages WHERE conversation_id = ? AND metadata IS NOT NULL'
@@ -244,22 +220,17 @@ function readMessageMetadata(fixture: Fixture, conversationId: string): Record<s
       .all(conversationId)
       .map(row => JSON.parse(row.metadata ?? '{}') as Record<string, unknown>)
       .filter(metadata => Object.keys(metadata).length > 0);
-  } finally {
-    database.close();
-  }
+  });
 }
 
 function countConversations(fixture: Fixture): number {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     return (
       database
         .query<{ total: number }, []>('SELECT COUNT(*) AS total FROM remote_agent_conversations')
         .get()?.total ?? 0
     );
-  } finally {
-    database.close();
-  }
+  });
 }
 
 /** Seed a failed run, optionally attaching chat provenance for same-thread checks. */
@@ -270,9 +241,8 @@ async function seedFailedRun(fixture: Fixture, chatOrigin = true): Promise<Threa
   expect(first.output).toContain('boom');
   expect(first.status).not.toBe(0);
   if (chatOrigin) {
-    const database = new Database(join(fixture.archonHome, 'archon.db'));
-    try {
-      const run = readThreadState(fixture);
+    const run = readThreadState(fixture);
+    writeArchonDb(fixture.archonHome, database => {
       const conversationId = randomUUID();
       database
         .query(
@@ -287,9 +257,7 @@ async function seedFailedRun(fixture: Fixture, chatOrigin = true): Promise<Threa
           "INSERT INTO remote_agent_messages (conversation_id, role, content) VALUES (?, 'assistant', 'Dispatching workflow: resume-thread')"
         )
         .run(conversationId);
-    } finally {
-      database.close();
-    }
+    });
   }
   const before = readThreadState(fixture);
   expect(before.conversationIds).toEqual(chatOrigin ? [before.runConversationId] : []);
@@ -319,7 +287,7 @@ async function waitForDetachedDispatch(fixture: Fixture): Promise<ThreadState> {
       state = readThreadState(fixture);
       if (state.dispatchMessagesAnywhere >= 2) return state;
     } catch (error) {
-      // The child owns the database while it runs. `busy_timeout` waits out a held
+      // The child owns the database while it runs. `readArchonDb` waits out a held
       // lock, but this loop is already a retry, so a read that still gives up is a
       // reason to look again rather than to fail the test.
       lastError = error;
@@ -443,8 +411,7 @@ async function seedRun(fixture: Fixture, name: string, nodes: string[]): Promise
 }
 
 function readRun(fixture: Fixture, name: string): RunRow {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     const run = database
       .query<RunRow, [string]>(
         'SELECT id, status, conversation_id FROM remote_agent_workflow_runs WHERE workflow_name = ? ORDER BY started_at DESC LIMIT 1'
@@ -452,21 +419,16 @@ function readRun(fixture: Fixture, name: string): RunRow {
       .get(name);
     if (!run) throw new Error(`no run row was recorded for ${name}`);
     return run;
-  } finally {
-    database.close();
-  }
+  });
 }
 
 function listConversationIds(fixture: Fixture): string[] {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     return database
       .query<{ id: string }, []>('SELECT id FROM remote_agent_conversations')
       .all()
       .map(row => row.id);
-  } finally {
-    database.close();
-  }
+  });
 }
 
 /** The origin-free outcome: only the hidden anchor exists, and no history was written. */
@@ -482,24 +444,20 @@ function expectNoConversation(fixture: Fixture): void {
  * process on this host that no longer answers. Returns the execution claim it holds.
  */
 function markKilledWhileRunning(fixture: Fixture, runId: string): string {
-  const database = new Database(join(fixture.archonHome, 'archon.db'));
-  try {
-    const claim = randomUUID();
-    const owner = { host: hostname(), pid: 999_999, uid: process.getuid?.() };
+  const claim = randomUUID();
+  const owner = { host: hostname(), pid: 999_999, uid: process.getuid?.() };
+  writeArchonDb(fixture.archonHome, database =>
     database
       .query(
         "UPDATE remote_agent_workflow_runs SET status = 'running', completed_at = NULL, metadata = json_set(metadata, '$.execution_claim', ?, '$.execution_owner', json(?)) WHERE id = ?"
       )
-      .run(claim, JSON.stringify(owner), runId);
-    return claim;
-  } finally {
-    database.close();
-  }
+      .run(claim, JSON.stringify(owner), runId)
+  );
+  return claim;
 }
 
 function readRunClaim(fixture: Fixture, runId: string): { status: string; claim: string | null } {
-  const database = openDatabase(fixture);
-  try {
+  return readArchonDb(fixture.archonHome, database => {
     const row = database
       .query<{ status: string; claim: string | null }, [string]>(
         "SELECT status, json_extract(metadata, '$.execution_claim') AS claim FROM remote_agent_workflow_runs WHERE id = ?"
@@ -507,9 +465,7 @@ function readRunClaim(fixture: Fixture, runId: string): { status: string; claim:
       .get(runId);
     if (!row) throw new Error(`run ${runId} missing`);
     return row;
-  } finally {
-    database.close();
-  }
+  });
 }
 
 describe('a run its killed process left running', () => {
@@ -601,16 +557,13 @@ test('resume reuses a registered worktree and records its adoption', async () =>
   const before = readThreadState(fixture);
   expect(before.runStatus).toBe('failed');
   const readCheckout = () => {
-    const database = openDatabase(fixture);
-    try {
+    return readArchonDb(fixture.archonHome, database => {
       return database
         .query<{ working_path: string; metadata: string }, []>(
           'SELECT working_path, metadata FROM remote_agent_isolation_environments'
         )
         .all();
-    } finally {
-      database.close();
-    }
+    });
   };
   const [created] = readCheckout();
   expect(JSON.parse(created.metadata).adopted).toBe(false);

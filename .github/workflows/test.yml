@@ -333,7 +333,7 @@ jobs:
           docker compose version
 
       - name: Validate
-        run: bun run validate --only installer,script-tests
+        run: bun run validate --only installer,auth-service-tests,script-tests
 
   # The root scripts shard on Windows.
   test-scripts-windows:
@@ -712,6 +712,11 @@ jobs:
         env:
           ARCHON_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: bun test packages/core/src/db/resource-slots.postgres.integration.test.ts
+
+      - name: Run Postgres admission-lock hold test
+        env:
+          ARCHON_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: bun test packages/core/src/db/admission-lock.postgres.integration.test.ts
 
       - name: Run Postgres provider-attempt test
         env:

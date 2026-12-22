@@ -141,6 +141,34 @@ describe('a binding start fired from a scrubbed node', () => {
     expect(error).toBeInstanceOf(DefinitionSourceError);
     expect(reads()).toEqual(['token=']);
   }, 30_000);
+
+  test("a project's missing default branch names the command that changes it", async () => {
+    const { checkout } = privateProject();
+    scrubCaller();
+
+    const error = await captureBindingDefinitions(
+      host,
+      {
+        runAsUserId: 'connected',
+        launch: { cwd: checkout, workflowName: 'stage', isolation: { kind: 'default' } },
+      } as ResourceStartBindingIntent,
+      checkout,
+      {
+        id: 'cb-1',
+        kind: 'repo',
+        name: 'acme/widget',
+        default_cwd: checkout,
+        default_branch: 'missing',
+        repository_url: null,
+      } as Codebase,
+      null
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(DefinitionSourceError);
+    const message = (error as Error).message;
+    expect(message).toContain('origin/missing');
+    expect(message).toContain('archon project set --project "cb-1" --base-branch <branch>');
+  }, 30_000);
 });
 
 describe('a binding start whose workflow pins itself in place on the base', () => {
@@ -282,6 +310,7 @@ describe("a remote read as the run-as user in a process serving the engine's cre
       kind: 'repo' as const,
       name: 'project',
       default_cwd: checkout,
+      storage_key: null,
       repository_url: 'https://github.com/acme/project',
     };
     const fill = async (userId: string): Promise<string> =>

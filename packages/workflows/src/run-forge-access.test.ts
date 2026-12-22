@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import {
   assertRunForgeAccess,
   ForgeRequirementError,
@@ -16,12 +16,27 @@ import type { WorkflowPackMember } from './schemas/pack-settings';
 
 const trackTempRoot = trackTempRoots();
 
-function checkout(remotes: Record<string, string>): string {
-  const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-access-')));
-  Bun.spawnSync(['git', 'init', '-q', dir]);
-  for (const [name, url] of Object.entries(remotes)) {
-    Bun.spawnSync(['git', '-C', dir, 'remote', 'add', name, url]);
+// One real `git init` per file; each checkout copies it and writes its remotes as config
+// text. Git itself runs only where the engine reads the checkout, which is what these
+// tests prove, so a slow git under load costs the file that one bounded, checked call.
+// The template outlives each test, so it is removed after all of them, not tracked.
+let template: string;
+beforeAll(() => {
+  template = mkdtempSync(join(tmpdir(), 'forge-access-template-'));
+  const init = Bun.spawnSync(['git', 'init', '-q', template], { timeout: 10_000 });
+  if (init.exitCode !== 0) {
+    throw new Error(`git init failed (exit ${init.exitCode}): ${init.stderr.toString()}`);
   }
+});
+afterAll(() => removeTempTree(template));
+
+function checkout(remotes: Record<string, string>, extraConfig = ''): string {
+  const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-access-')));
+  cpSync(template, dir, { recursive: true });
+  const sections = Object.entries(remotes).map(
+    ([name, url]) => `[remote "${name}"]\n\turl = ${url}\n`
+  );
+  appendFileSync(join(dir, '.git', 'config'), sections.join('') + extraConfig);
   return dir;
 }
 
@@ -124,10 +139,13 @@ describe('assertRunForgeAccess', () => {
   });
 
   test('a remote configured through an included git config file is asked like any other', async () => {
-    const dir = checkout({});
-    const included = join(dir, 'remotes.cfg');
-    Bun.spawnSync(['git', 'config', '-f', included, 'remote.origin.url', 'git@github.com:o/r.git']);
-    Bun.spawnSync(['git', '-C', dir, 'config', 'include.path', included]);
+    // Git resolves a relative include path against the including file's directory, so the
+    // config text never holds a filesystem path (a Windows path's backslashes are escapes).
+    const dir = checkout({}, '[include]\n\tpath = remotes.cfg\n');
+    writeFileSync(
+      join(dir, '.git', 'remotes.cfg'),
+      '[remote "origin"]\n\turl = git@github.com:o/r.git\n'
+    );
     const check = mock<ForgeCheck>(async () => undefined);
     await assertFor(dir, check);
     expect(check.mock.calls.map(([request]) => request)).toEqual([
@@ -136,8 +154,7 @@ describe('assertRunForgeAccess', () => {
   });
 
   test('a remote is asked by the URL git fetches, after its insteadOf rewrite', async () => {
-    const dir = checkout({ origin: 'gh:o/r.git' });
-    Bun.spawnSync(['git', '-C', dir, 'config', 'url.git@github.com:.insteadOf', 'gh:']);
+    const dir = checkout({ origin: 'gh:o/r.git' }, '[url "git@github.com:"]\n\tinsteadOf = gh:\n');
     const check = mock<ForgeCheck>(async () => undefined);
     await assertFor(dir, check);
     expect(check.mock.calls.map(([request]) => request)).toEqual([
@@ -185,6 +202,29 @@ describe('assertRunForgeAccess', () => {
       check
     );
     expect(check.mock.calls[0]?.[1].env.GH_TOKEN).toBe('user-token');
+  });
+
+  // The real `forgeThroughCli`, which the merge read at a run's end and the pull request head
+  // read go through too, against a stand-in CLI that answers with the home it was given.
+  test("a project's env cannot move the home the engine's own forge calls run in", async () => {
+    const dir = checkout({ origin: 'git@github.com:o/r.git' });
+    const cli = join(dir, 'cli.ts');
+    writeFileSync(
+      cli,
+      `const { ARCHON_HOME, ARCHON_DOCKER, WORKSPACE_PATH } = process.env;
+const message = [ARCHON_HOME, ARCHON_DOCKER, WORKSPACE_PATH].join('|');
+console.log(JSON.stringify({ operationId: 'op', ok: false, error: { kind: 'not_found', message } }));`
+    );
+    process.env.ARCHON_CLI_COMMAND = JSON.stringify([process.execPath, cli]);
+    const envVars = {
+      ARCHON_HOME: '/project/home',
+      ARCHON_DOCKER: 'true',
+      WORKSPACE_PATH: '/workspace',
+    };
+    const failures = await refusal(
+      assertRunForgeAccess(noGithub, declaring, { config: { envVars } }, site(dir))
+    );
+    expect(failures?.[0]?.message).toBe(`${process.env.ARCHON_HOME}|false|/workspace`);
   });
 
   describe('a pack that names its repository by inputs', () => {
@@ -342,7 +382,7 @@ describe('runRepositorySource', () => {
 describe('forgeCheckFailure', () => {
   const checked = (
     stdout: string,
-    ended: { exitCode: number | null; signalCode: string | null },
+    ended: { exitCode: number | null; signalCode: Bun.Subprocess['signalCode'] },
     request: { remote: string; operations: string[] }
   ) => forgeCheckFailure(readForgeAnswer('check', stdout, ended), request);
   const answer = (value: object): string => JSON.stringify({ operationId: 'op', ...value });

@@ -335,7 +335,7 @@ Every start of the merge stage shares the resource `merge` with a capacity of 1 
 
 `merge-pick` schedules the backstop every 30 minutes, with `overlap: skip`. `build-after-merge-return`, `discoveries-after-merge` and `intake-after-merge` are the bindings on the stage's outcome described above.
 
-The check binding is an event binding for the GitHub source plugin, so it needs a server with a webhook subscribed to check runs and commit statuses, as intake's bindings do. Without it the stage still merges: a waiting item's wait goes overdue after an hour and the next backstop pass starts it.
+The check binding is an event binding for the GitHub source plugin, so its source needs [`observe`](/guides/workflow-triggers/#what-a-delivery-starts) and a GitHub credential to read with, as intake's bindings do. With a webhook subscribed to check runs and commit statuses the read follows a check within seconds, and the server does not start until the source declares `observe`; without a webhook it happens on the source's poll. Without the binding the stage still merges: a waiting item's wait goes overdue after an hour and the next backstop pass starts it.
 
 ## Discoveries
 

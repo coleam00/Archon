@@ -17,7 +17,11 @@ describe('missing include discovery errors', () => {
   });
 
   test.each([
-    ['Missing', "Node 'wrapped': invalid definition", 'validation_error'],
+    [
+      'Missing',
+      "Node 'wrapped': include target 'Missing' failed to load from invalid.yaml: invalid definition",
+      'validation_error',
+    ],
     [
       'missing',
       "Node 'wrapped': include target 'Missing' not found; it may be declared in an unreadable source (unreadable.yaml: source unavailable)",

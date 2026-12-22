@@ -10,6 +10,7 @@ import {
   getStoragePathsForRoot,
   resolveProjectStorageKey,
   sanitizeScopeSegment,
+  type ProjectStorageIdentity,
 } from './project-paths';
 
 /**
@@ -54,7 +55,7 @@ export function getScopeArtifactsPath(
  */
 export function resolveRunStorageRoot(
   run: { output_root?: string | null },
-  codebase: { kind?: string | null; name: string; default_cwd: string } | null | undefined
+  codebase: ProjectStorageIdentity | null | undefined
 ): string | null {
   if (run.output_root && isInsideArchonHome(run.output_root)) return run.output_root;
   if (!codebase?.name) return null;

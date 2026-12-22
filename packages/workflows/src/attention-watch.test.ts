@@ -36,9 +36,6 @@ import {
   workflowEventCursor,
   type IWorkflowStore,
 } from './store';
-import { skipFsyncInThisFile } from './file-store/test-utils';
-
-skipFsyncInThisFile();
 
 const roots = trackTempRoots();
 const host: AttentionWatchHost = { branchOf: async () => null };
@@ -368,7 +365,14 @@ describe('watchAttentionQueue', () => {
         };
         failing.getCodebase = async id => {
           if (boundary === 'codebase') fault();
-          return { id, name: 'alpha', repository_url: null, default_cwd: '/alpha', kind: 'repo' };
+          return {
+            id,
+            name: 'alpha',
+            repository_url: null,
+            default_cwd: '/alpha',
+            storage_key: null,
+            kind: 'repo',
+          };
         };
         const stream = await watch(
           failing,
@@ -899,6 +903,25 @@ describe('watchAttentionQueue', () => {
     });
     expect(JSON.stringify(stream.lines)).not.toContain('missing remote');
     expect(JSON.stringify(stream.lines)).not.toContain('sensitive-marker');
+    await store.resumeWorkflowRun(run.id);
+    const replay = await watch(store, { after: before });
+    expect(await replay.next(ofRun(run.id, 'terminal'))).toEqual(terminal);
+    await replay.close();
+  });
+
+  test('a start refused in preflight carries its own message, including replay after resume', async () => {
+    const store = await makeStore();
+    const run = await store.createWorkflowRun({ workflow_name: 'launch', user_message: '' });
+    const before = await store.getWorkflowEventHead();
+    const stream = await watch(store);
+    await store.failWorkflowRun(run.id, 'not logged in\n\n  log in first', {
+      pendingOnly: true,
+      exitReason: 'launch_failed',
+      preflightRefusal: true,
+    });
+    const terminal = await stream.next(ofRun(run.id, 'terminal'));
+    await stream.close();
+    expect(terminal).toMatchObject({ cause: null, reason: ['not logged in', 'log in first'] });
     await store.resumeWorkflowRun(run.id);
     const replay = await watch(store, { after: before });
     expect(await replay.next(ofRun(run.id, 'terminal'))).toEqual(terminal);
@@ -1554,65 +1577,6 @@ describe('watchAttentionQueue', () => {
       expect(await stream.next(ofRun(runId, 'owner_lost'))).toMatchObject({
         observedStatus: 'running',
       });
-    } finally {
-      await stream.close();
-    }
-  });
-
-  test('a paused parent is not reported while a resumed sub-run is the one to name', async () => {
-    const store = await makeStore();
-    const parent = await running(store);
-    const child = (
-      await store.createWorkflowRun({
-        workflow_name: 'alpha',
-        user_message: '',
-        parent_run_id: parent,
-      })
-    ).id;
-    await store.claimPendingWorkflowRun(child);
-    await store.failWorkflowRun(child, 'boom');
-    await store.pauseWorkflowRunForWait(
-      parent,
-      {
-        owner: 'node',
-        nodeId: 'work',
-        kind: 'children',
-        pauseId: randomUUID(),
-        waitingSince: new Date().toISOString(),
-        childRunIds: [child],
-        unspawnedItems: 0,
-      },
-      { kind: 'started', stepName: 'work' }
-    );
-    const died = Promise.withResolvers<void>();
-    let checks = 0;
-    const stream = await watch(
-      store,
-      { bookmarkIntervalMs: 0 },
-      {
-        ...host,
-        // The parent's watch, armed while the sub-run was failed, follows the resumed sub-run.
-        ownerLoss: async (runId, signal) => {
-          if (runId !== parent)
-            return new Promise(resolve => signal.addEventListener('abort', () => resolve(null)));
-          checks++;
-          await died.promise;
-          return { observedStatus: 'paused' };
-        },
-      }
-    );
-    try {
-      await stream.next(line => line.type === 'ready');
-      await store.resumeWorkflowRun(child);
-      died.resolve();
-      await emitWorkflowNotice(store, { runId: child, node: 'work', text: 'on', labels: {} });
-      await stream.next(line => line.type === 'notice');
-      expect(checks).toBe(1);
-      expect(stream.lines.some(ofRun(parent, 'owner_lost'))).toBe(false);
-      // Once the sub-run ends, the parent is the run to name again.
-      await store.completeWorkflowRun(child, { duration_ms: 1 });
-      await stream.next(ofRun(parent, 'owner_lost'));
-      expect(checks).toBe(2);
     } finally {
       await stream.close();
     }

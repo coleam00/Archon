@@ -12,8 +12,9 @@ export interface QueryResult<T> {
 
 export interface TransactionOptions {
   /**
-   * The block only reads. SQLite then opens a deferred transaction that reads one snapshot
-   * without taking the writer lock, and refuses any write in it. PostgreSQL ignores it.
+   * The block only reads: it sees one snapshot, waits on no writer or advisory-lock holder, and
+   * any write in it fails. SQLite opens a deferred transaction with `query_only`; PostgreSQL
+   * opens `REPEATABLE READ READ ONLY`.
    */
   readOnly?: boolean;
 }
@@ -101,6 +102,19 @@ export interface DbNotificationListener {
     onNotify: (payload: string) => void,
     onError: (err: Error) => void
   ): Promise<() => void>;
+}
+
+/**
+ * Optional capability for databases that do not recreate a lost engine table when they open.
+ * Only the Postgres adapter implements it; a SQLite open recreates a missing table itself.
+ * The operator operation `databaseRecreateTables` feature-detects it.
+ */
+export interface LostTableRepair {
+  /**
+   * Create every engine table the store lacks, empty, and return their names. With none
+   * missing it changes nothing and returns an empty list.
+   */
+  recreateMissingTables(): Promise<string[]>;
 }
 
 /**

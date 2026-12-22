@@ -1,6 +1,8 @@
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router';
 import { rerunPath } from '../lib/rerun';
+import { errorDetail } from '../lib/http';
+import { getRun } from '../skills/runs';
 import { OriginBadge } from './OriginBadge';
 import { RelativeRunTime } from './RelativeRunTime';
 import { runDetailPath, runPhaseStart, type Run } from '../primitives/run';
@@ -36,6 +38,8 @@ export function RecentRunRow({
   const navigate = useNavigate();
   const isDocker = useIsDocker();
   const ideEnv = useIdeEnv();
+  const [preparingRerun, setPreparingRerun] = useState(false);
+  const [rerunError, setRerunError] = useState<string | null>(null);
   const elapsed = formatElapsed(elapsedSince(runPhaseStart(run), run.finishedAt ?? undefined));
   const canOpenIde = !isDocker && run.workingPath !== null && run.workingPath !== '';
   const canRerun =
@@ -50,8 +54,20 @@ export function RecentRunRow({
   };
 
   const onRerun = (): void => {
-    if (!canRerun || run.projectId === null) return;
-    navigate(rerunPath({ ...run, projectId: run.projectId }));
+    const { projectId } = run;
+    if (!canRerun || projectId === null || preparingRerun) return;
+    setRerunError(null);
+    setPreparingRerun(true);
+    void getRun(run.id)
+      .then(detail => {
+        navigate(rerunPath({ ...detail.run, projectId }));
+      })
+      .catch((error: unknown) => {
+        setRerunError(errorDetail(error));
+      })
+      .finally(() => {
+        setPreparingRerun(false);
+      });
   };
 
   const renderStatus = (): ReactElement => (
@@ -179,6 +195,15 @@ export function RecentRunRow({
 
       {/* trailing: origin + hover actions + CLI */}
       <span className="ml-auto flex items-center justify-end gap-1.5">
+        {rerunError !== null ? (
+          <span
+            role="alert"
+            title={rerunError}
+            className="max-w-64 truncate font-mono text-console-11 text-error"
+          >
+            Re-run failed: {rerunError}
+          </span>
+        ) : null}
         {/* Origin + quick actions reveal on hover; the resting row matches the
             design (status · body · id · duration + end · cost · CLI). */}
         <span className="flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100">
@@ -190,9 +215,15 @@ export function RecentRunRow({
                 e.stopPropagation();
                 onRerun();
               }}
-              title={`Rerun ${run.workflow} with the same message`}
+              disabled={preparingRerun}
+              aria-busy={preparingRerun}
+              title={
+                preparingRerun
+                  ? `Preparing ${run.workflow} re-run`
+                  : `Rerun ${run.workflow} with its recorded message and inputs`
+              }
               aria-label="Rerun"
-              className="rounded p-1 text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary"
+              className="rounded p-1 text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
             >
               <span aria-hidden className="text-console-12 leading-none">
                 ↻

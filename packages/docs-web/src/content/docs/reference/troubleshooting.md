@@ -12,7 +12,7 @@ Common issues and their solutions when running Archon.
 
 For credential checks below, trace the value Archon actually uses rather than checking only one file:
 
-- **Source server:** Start with the environment inherited by the server. Boot strips every key named in the CWD's `.env`, `.env.local`, `.env.development` and `.env.production`, including shell values, except the install-only keys such as `ARCHON_HOME`, `PATH` and the GitHub App keys, which keep their inherited value. Archon's checkout-root `.env` then fills missing values without overriding those that remain. Next, `~/.archon/.env` overrides those values, and finally `<cwd>/.archon/.env` overrides user scope. Check all three files in that order; a key defined in either `.archon/.env` file wins over earlier sources, even if empty. CWD means the server's working directory, which may differ from the checkout.
+- **Source server:** Start with the environment inherited by the server. Boot strips every key named in the CWD's `.env`, `.env.local`, `.env.development` and `.env.production`, including shell values, except the install-only keys such as `ARCHON_HOME`, `PATH` and the GitHub App keys, which keep their inherited value, and the [telemetry variables](/reference/configuration/#telemetry), which have their own rule. Archon's checkout-root `.env` then fills missing values without overriding those that remain. Next, `~/.archon/.env` overrides those values, and finally `<cwd>/.archon/.env` overrides user scope. Check all three files in that order; a key defined in either `.archon/.env` file wins over earlier sources, even if empty. CWD means the server's working directory, which may differ from the checkout.
 - **CLI or compiled server:** Skip the checkout-root file. Check the inherited environment after CWD key stripping, then `~/.archon/.env` and `<cwd>/.archon/.env`. See [environment file locations and load order](/reference/configuration/#env-file-locations) for CLI workflow credential exceptions.
 - **Docker:** Check the Compose `.env` and the container environment, then the container's Archon env files in the same user/repo order. See [Docker configuration](/deployment/docker/#configure-env).
 
@@ -157,8 +157,9 @@ The adapter does not start, and the `/webhooks/gitea` and `/webhooks/gitlab` rou
 archon doctor
 # The Database check reports whether the database is reachable, its schema vintage,
 # and every table the engine expects that is missing. A missing table fails the check
-# and is named. Starting Archon again does not recreate it; restore the database from
-# a backup.
+# and is named. On PostgreSQL, starting Archon does not recreate it: restore the database
+# from a backup, or accept that its rows are gone and run `archon home recreate-tables`,
+# which recreates it empty.
 ```
 
 **For SQLite (default):**
@@ -456,9 +457,9 @@ If this checkout replaces a moved or retired checkout, move the project to it wi
 
 A legacy GitLab project whose registered name has more than two segments (for example `group/subgroup/api`) derives its storage root from the basename of its registered checkout path, rather than from its name. Its root is `$ARCHON_HOME/workspaces/_local/<checkout-basename>` (`ARCHON_HOME` defaults to `~/.archon`). This also applies when the saved checkout is an old worktree: a path ending in `worktrees/old-api` uses `_local/old-api`.
 
-Restoring the original checkout at its saved path preserves that storage root. Archon refuses automatic repair when it cannot preserve the root.
+Restoring the original checkout at its saved path preserves that storage root too. Archon refuses automatic repair when it cannot preserve the root.
 
-A move (`archon project move`, or `projectMove`) is refused with `storage_would_move` when the new checkout's basename would select another storage root, so a project cannot lose sight of its state that way. To move the checkout, keep its directory name; to change the name, remove the project and register it again, which starts it with new storage.
+A move (`archon project move`, or `projectMove`) and a rename (`archon project rename`) both keep that root: they record it with the project, which from then on no longer derives it from its path.
 
 ## Chat Says the Working Directory No Longer Exists
 

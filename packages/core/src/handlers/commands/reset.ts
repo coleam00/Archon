@@ -1,5 +1,6 @@
 import { RunActionForbiddenError, type RunActor } from '../../operations/run-authorization';
 import {
+  AbandonRefusedError,
   describeReleasedWorktrees,
   type AbandonConversationRunsResult,
   type WorkflowOperations,
@@ -15,7 +16,10 @@ import { getLog } from './log';
  * session alone does not deliver it: the execution binding (cwd +
  * isolation env) survives, and so does every resumable run, so the next
  * message can continue an old run on an old worktree instead of starting
- * over. This clears all three.
+ * over. This clears all three, or nothing when
+ * `abandonResumableRunsForConversation` refuses: a run's executor may still
+ * drive it, it has a pending or running sub-run, its sub-runs could not be
+ * read, or the runs changed during the check.
  *
  * `codebase_id` is deliberately PRESERVED. The resulting row —
  * {codebase_id: <kept>, cwd: null, isolation_env_id: null} — is byte-for-
@@ -33,6 +37,11 @@ export async function handleResetCommand(
   } catch (error) {
     const err = error as Error;
     if (error instanceof RunActionForbiddenError) return { success: false, message: error.message };
+    // Nothing changed, and the refusal says why.
+    if (error instanceof AbandonRefusedError) {
+      getLog().info({ conversationId: conversation.id, reason: error.reason }, 'cmd.reset_refused');
+      return { success: false, message: error.message };
+    }
     getLog().error({ err, conversationId: conversation.id }, 'cmd.reset_abandon_failed');
     return { success: false, message: `Could not reset conversation: ${err.message}` };
   }

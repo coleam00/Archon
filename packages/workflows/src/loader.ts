@@ -1,7 +1,7 @@
 /**
  * Workflow loader - parses and validates a workflow YAML file
  */
-import type { WorkflowDefinition, WorkflowLoadError, DagNode, IncludeDirective } from './schemas';
+import type { AuthoredNode, WorkflowDefinition, WorkflowLoadError } from './schemas';
 import type { WorkflowPack } from './schemas/pack-settings';
 import { sandboxSettingsSchema } from './schemas/dag-node';
 import { webSearchModeSchema } from './schemas/workflow';
@@ -44,6 +44,8 @@ import { validateDagStructure } from './loader/dag-structure';
 import { locateYamlError, parseYaml } from './loader/yaml';
 import { resolveNamedSchemas, type PackParseContext } from './pack-schemas';
 import { isValidWorkflowName, WORKFLOW_NAME_RULE } from './command-validation';
+import { sessionInputNames } from './workflow-inputs';
+import { sessionValueError } from './loader/session-inputs';
 
 export { parseYaml } from './loader/yaml';
 
@@ -107,10 +109,7 @@ function parseWorkflowHeader(
 }
 
 /** The first graph-level error in the parsed nodes: structure, output formats, prose completion. */
-function nodeGraphError(
-  dagNodes: readonly (DagNode | IncludeDirective)[],
-  filename: string
-): string | null {
+function nodeGraphError(dagNodes: readonly AuthoredNode[], filename: string): string | null {
   const structureError = validateDagStructure(dagNodes);
   if (structureError) {
     getLog().debug({ filename, structureError }, 'dag_structure_invalid');
@@ -201,12 +200,23 @@ function parseWorkflowDocument(
   if ('error' in parsedNodes) return reject(parsedNodes.error, parsedNodes.problems);
   const { nodes: dagNodes, warnings: parseWarnings } = parsedNodes;
 
-  const graphError = nodeGraphError(dagNodes, filename);
+  const inputs = parseInputs(raw.inputs, filename);
+  if ('error' in inputs) return reject(inputs.error);
+  const sessionInputs = sessionInputNames(inputs.value);
+  const graphError =
+    sessionValueError(dagNodes, sessionInputs) ?? nodeGraphError(dagNodes, filename);
   if (graphError !== null) return reject(graphError);
 
   collectConditionalJoinWarnings(dagNodes, parseWarnings);
 
-  const fields = parseWorkflowFields(raw, header.name, dagNodes, filename, parseWarnings);
+  const fields = parseWorkflowFields(
+    raw,
+    header.name,
+    dagNodes,
+    filename,
+    parseWarnings,
+    inputs.value
+  );
   if (typeof fields === 'string') return reject(fields);
 
   collectUnknownWorkflowKeys(raw, header.name, parseWarnings);
@@ -259,9 +269,10 @@ interface WorkflowFields {
 function parseWorkflowFields(
   raw: Record<string, unknown>,
   workflowName: string,
-  dagNodes: readonly (DagNode | IncludeDirective)[],
+  dagNodes: readonly AuthoredNode[],
   filename: string,
-  parseWarnings: string[]
+  parseWarnings: string[],
+  inputs: WorkflowDefinition['inputs']
 ): WorkflowFields | string {
   const provider =
     typeof raw.provider === 'string' && raw.provider.length > 0 ? raw.provider : undefined;
@@ -289,8 +300,6 @@ function parseWorkflowFields(
   if ('error' in resource) return resource.error;
   const tags = parseTags(raw.tags, filename);
   const requires = parseRequires(raw.requires, filename);
-  const inputs = parseInputs(raw.inputs, filename);
-  if ('error' in inputs) return inputs.error;
   const returns = parseReturns(raw.returns, dagNodes, filename);
   if ('error' in returns) return returns.error;
   const observes = parseObserves(raw.observes);
@@ -320,7 +329,7 @@ function parseWorkflowFields(
     budget: budget.value,
     tags,
     requires,
-    inputs: inputs.value,
+    inputs,
     returns: returns.value?.node,
     result: returns.value?.result,
     observes: observes.value,
@@ -332,7 +341,7 @@ function parseWorkflowFields(
 /** Unset optional fields are left out of the definition, except `provider` and `webSearchMode`. */
 function buildWorkflowDefinition(
   header: WorkflowHeader,
-  dagNodes: (DagNode | IncludeDirective)[],
+  dagNodes: AuthoredNode[],
   fields: WorkflowFields,
   pack: WorkflowPack | undefined
 ): WorkflowDefinition {
@@ -427,7 +436,7 @@ function yamlParseFailure(filename: string, content: string, err: Error): ParseR
  * the block and resolved in the block's pack at run time, so it would silently name the
  * wrong pack; refusing it keeps "text resolves in the pack of the file that wrote it".
  */
-function includePassingPackDir(nodes: WorkflowDefinition['nodes']): string | undefined {
+function includePassingPackDir(nodes: readonly AuthoredNode[]): string | undefined {
   for (const node of nodes) {
     if (isIncludeDirective(node)) {
       // Stringified so a reference nested in an array or object value is caught too.

@@ -23,6 +23,7 @@ const mockExecFileAsync = mock(
 
 mock.module('@archon/git', () => ({
   removeSafeDirectory: mock(async () => undefined),
+  fetchBranch: mock(async () => undefined),
   execFileAsync: mockExecFileAsync,
   mkdirAsync: mock(async () => undefined),
 }));
@@ -335,12 +336,10 @@ describe('script node deps field — command construction', () => {
     mockExecFileAsync.mockClear();
     mockSendQuery.mockClear();
     mockGetAgentProvider.mockClear();
-    // On Windows a script node runs through the owned process group so its deadline can end
-    // the whole tree; route that path into the same mock.
-    if (process.platform === 'win32')
-      ownedGroupSpy = spyOn(subprocess, 'execOwnedProcessGroup').mockImplementation(
-        (cmd, args, options) => mockExecFileAsync(cmd, args, options)
-      );
+    // A script node runs through its own owned process group; route that into the same mock.
+    ownedGroupSpy = spyOn(subprocess, 'execOwnedProcessGroup').mockImplementation(
+      (cmd, args, options) => mockExecFileAsync(cmd, args, options)
+    );
   });
 
   afterEach(async () => {

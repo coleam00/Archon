@@ -1,5 +1,6 @@
 import { dirname } from 'path';
 import type {
+  AuthoredNode,
   DeclaredWorkflowConfig,
   ParsedWorkflowLoadError,
   ResolvedWorkflow,
@@ -23,10 +24,13 @@ import { validateNamedScripts } from './named-scripts';
  * precedence already applied to `files`), then swaps each workflow for
  * its flattened, namespaced form. A workflow that fails to expand is dropped and
  * its errors returned to the catalog. Only `.workflow` changes — `source` is kept.
+ * `scopeErrors` are load errors only this scope's includes may name, such as an
+ * installed pack's under the names its files declare.
  */
 export async function expandScope(
   context: DiscoveryContext,
-  files: Map<string, ScopeFile>
+  files: Map<string, ScopeFile>,
+  scopeErrors: readonly WorkflowLoadError[] = []
 ): Promise<{ workflows: WorkflowWithSource[]; errors: WorkflowLoadError[] }> {
   const errors: ParsedWorkflowLoadError[] = [];
   const namedScripts = await validateNamedScripts(context, files, errors);
@@ -53,7 +57,7 @@ export async function expandScope(
   const { workflows: expandedByName, errors: expansionErrors } = expandWorkflowIncludes(
     rawByName,
     commandContents,
-    [...context.allErrors, ...errors],
+    [...scopeErrors, ...context.allErrors, ...errors],
     namedScripts
   );
   // Re-key expansion errors from workflow name to the includer's real filename.
@@ -134,7 +138,7 @@ function reportDuplicateNames(
 function attachGlobalMcpDirectories(files: ReadonlyMap<string, ScopeFile>): void {
   for (const { workflow, source, filePath } of files.values()) {
     if (source !== 'global' || filePath === undefined) continue;
-    const attachDirectory = (nodes: WorkflowDefinition['nodes']): void => {
+    const attachDirectory = (nodes: readonly AuthoredNode[]): void => {
       for (const node of nodes) {
         if ('mcp' in node && node.mcp !== undefined)
           attachHomeMcpDirectory(node, dirname(filePath));

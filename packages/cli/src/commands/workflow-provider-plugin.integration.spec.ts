@@ -6,7 +6,6 @@ import {
   fixtureGit as git,
 } from '../test-support/plugin-fixture';
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
@@ -24,6 +23,7 @@ import { pluginCommand } from './plugin';
 import type { PluginCommandEnvironment } from './plugin-common';
 import { replacePlugin } from './plugin-install';
 import { captureCli } from '../test-support/command';
+import { readArchonDb } from '../test-support/archon-db';
 
 const tempRoot = trackTempRoots();
 const ID = 'owner/repo';
@@ -274,61 +274,62 @@ integration(
     // reply is read from the run's node output below.
     const run = await spawnCli(env, start);
     expect(run.code, run.output).toBe(0);
-    const db = new Database(join(dirname(env.pluginsDir), 'archon.db'), { readonly: true });
-    // The run's detached executor may still hold its write lock after the follow exits; wait
-    // on it as Archon's own store does.
-    db.run('PRAGMA busy_timeout = 5000');
+    const home = dirname(env.pluginsDir);
     const count = (): number =>
-      db.query<{ n: number }, []>('SELECT count(*) as n FROM remote_agent_workflow_runs').get()
-        ?.n ?? 0;
-    try {
-      expect(count()).toBe(1);
-      expect(
-        db
-          .query<{ output: string }, []>(
-            "SELECT json_extract(data, '$.node_output') AS output FROM remote_agent_workflow_events WHERE event_type = 'node_completed' AND step_name = 'echo'"
-          )
-          .get()?.output
-      ).toContain('release-provider-echo');
-      for (const field of ['skills', 'plugins', 'mcp']) {
-        await writeFile(
-          join(workflowDir, 'echo.yaml'),
-          `name: echo\ndescription: Unsupported capability\nprovider: test-provider\nnodes:\n  - id: echo\n    prompt: never-spend\n    ${field}: ${field === 'mcp' ? 'undeclared' : '[undeclared]'}\n`
-        );
-        // The executor fails the run before the node spends; the follow prints why.
-        const rejected = await spawnCli(env, start);
-        expect(rejected.code, rejected.output).toBe(1);
-        expect(rejected.output).toContain(field);
-        expect(rejected.output).toContain('test-provider');
-        expect(rejected.output).toContain('cannot honour what the node names');
-      }
+      readArchonDb(
+        home,
+        db =>
+          db.query<{ n: number }, []>('SELECT count(*) as n FROM remote_agent_workflow_runs').get()
+            ?.n ?? 0
+      );
+    expect(count()).toBe(1);
+    expect(
+      readArchonDb(
+        home,
+        db =>
+          db
+            .query<{ output: string }, []>(
+              "SELECT json_extract(data, '$.node_output') AS output FROM remote_agent_workflow_events WHERE event_type = 'node_completed' AND step_name = 'echo'"
+            )
+            .get()?.output
+      )
+    ).toContain('release-provider-echo');
+    for (const field of ['skills', 'plugins', 'mcp']) {
       await writeFile(
         join(workflowDir, 'echo.yaml'),
-        'name: echo\ndescription: Provider plugin proof\nprovider: test-provider\nnodes:\n  - id: echo\n    prompt: release-provider-echo\n'
+        `name: echo\ndescription: Unsupported capability\nprovider: test-provider\nnodes:\n  - id: echo\n    prompt: never-spend\n    ${field}: ${field === 'mcp' ? 'undeclared' : '[undeclared]'}\n`
       );
-      expect(await pluginCommand('update', [`${ID}@v2`], env)).toBe(0);
-      expect((await readReceipts(env.pluginsDir))[0].tag).toBe('v2');
-      expect((await plugin(env, 'list', [])).out).toContain('owner/repo  provider  v2');
-      const beforeRemoval = count();
-      const beforeWorktrees = await git(env.projectDir, 'worktree', 'list', '--porcelain');
-      expect(await pluginCommand('remove', [ID], env)).toBe(0);
-      expect(await Bun.file(join(env.pluginsDir, executable)).exists()).toBe(false);
-      expect(await loadProviderPlugins(env.pluginsDir)).toEqual([]);
-      // A removed provider is a validate warning and a start refusal: no run is written.
-      for (const [args, refused] of [
-        [['validate', 'workflows', 'echo', '--cwd', env.projectDir], false],
-        [start, true],
-      ] as const) {
-        const removed = await spawnCli(env, args);
-        expect(removed.code === 0, removed.output).toBe(!refused);
-        expect(removed.output).toContain('test-provider');
-        expect(removed.output.toLowerCase()).toContain('unknown provider');
-      }
-      expect(count()).toBe(beforeRemoval);
-      expect(await git(env.projectDir, 'worktree', 'list', '--porcelain')).toBe(beforeWorktrees);
-    } finally {
-      db.close();
+      // The executor fails the run before the node spends; the follow prints why.
+      const rejected = await spawnCli(env, start);
+      expect(rejected.code, rejected.output).toBe(1);
+      expect(rejected.output).toContain(field);
+      expect(rejected.output).toContain('test-provider');
+      expect(rejected.output).toContain('cannot honour what the node names');
     }
+    await writeFile(
+      join(workflowDir, 'echo.yaml'),
+      'name: echo\ndescription: Provider plugin proof\nprovider: test-provider\nnodes:\n  - id: echo\n    prompt: release-provider-echo\n'
+    );
+    expect(await pluginCommand('update', [`${ID}@v2`], env)).toBe(0);
+    expect((await readReceipts(env.pluginsDir))[0].tag).toBe('v2');
+    expect((await plugin(env, 'list', [])).out).toContain('owner/repo  provider  v2');
+    const beforeRemoval = count();
+    const beforeWorktrees = await git(env.projectDir, 'worktree', 'list', '--porcelain');
+    expect(await pluginCommand('remove', [ID], env)).toBe(0);
+    expect(await Bun.file(join(env.pluginsDir, executable)).exists()).toBe(false);
+    expect(await loadProviderPlugins(env.pluginsDir)).toEqual([]);
+    // A removed provider is a validate warning and a start refusal: no run is written.
+    for (const [args, refused] of [
+      [['validate', 'workflows', 'echo', '--cwd', env.projectDir], false],
+      [start, true],
+    ] as const) {
+      const removed = await spawnCli(env, args);
+      expect(removed.code === 0, removed.output).toBe(!refused);
+      expect(removed.output).toContain('test-provider');
+      expect(removed.output.toLowerCase()).toContain('unknown provider');
+    }
+    expect(count()).toBe(beforeRemoval);
+    expect(await git(env.projectDir, 'worktree', 'list', '--porcelain')).toBe(beforeWorktrees);
   },
   120_000
 );
@@ -417,79 +418,30 @@ integration(
 );
 
 /**
- * Holds the staged executable the way Windows does after the install probe ran it: its
- * rename fails with EBUSY `times` times. Retry delays are skipped.
+ * Refuses to rename the staged executable into place. The code is not one Windows uses for a
+ * held file, so the failure is immediate on every platform.
  */
-/**
- * Skips only the retry wait that follows an injected lock. A real Windows lock on another
- * file, such as a scanner holding a backup the update just copied, keeps its full budget.
- */
-function skipInjectedWaits(): { injected: () => void; restore: () => void } {
-  const realSleep = Bun.sleep;
-  let skip = false;
-  const sleep = spyOn(Bun, 'sleep').mockImplementation(async ms => {
-    if (!skip) return realSleep(ms);
-    skip = false;
-  });
-  return {
-    injected: () => {
-      skip = true;
-    },
-    restore: () => sleep.mockRestore(),
-  };
-}
-
-function lockStagedBinary(times: number): () => void {
+function refuseStagedBinary(): () => void {
   const realRename = fs.rename;
-  let failures = 0;
-  const waits = skipInjectedWaits();
   const rename = spyOn(fs, 'rename').mockImplementation(async (source, target) => {
-    if (String(source).includes(`.${executable}.`) && failures < times) {
-      failures++;
-      waits.injected();
-      throw Object.assign(new Error(`EBUSY: resource busy or locked, rename '${String(source)}'`), {
-        code: 'EBUSY',
-      });
+    if (String(source).includes(`.${executable}.`)) {
+      throw Object.assign(new Error(`EIO: i/o error, rename '${String(source)}'`), { code: 'EIO' });
     }
     return realRename(source, target);
   });
-  return () => {
-    rename.mockRestore();
-    waits.restore();
-  };
+  return () => rename.mockRestore();
 }
 
 integration(
-  'install waits out a staged executable that is briefly locked',
-  async () => {
-    const env = await environment();
-    const release = lockStagedBinary(3);
-    try {
-      expect((await plugin(env, 'add', [`${ID}@v1`])).code).toBe(0);
-    } finally {
-      release();
-    }
-    expect(await readReceipts(env.pluginsDir)).toHaveLength(1);
-    expect(
-      Object.keys(await snapshot(env.pluginsDir)).filter(name => name.includes('partial'))
-    ).toEqual([]);
-    expect((await loadProviderPlugins(env.pluginsDir)).map(provider => provider.id)).toEqual([
-      'test-provider',
-    ]);
-  },
-  120_000
-);
-
-integration(
-  'an executable that stays locked fails by name and leaves the previous receipt',
+  'an executable that cannot be renamed into place fails by name and leaves the previous install',
   async () => {
     const fresh = await environment();
-    let release = lockStagedBinary(Number.POSITIVE_INFINITY);
+    let release = refuseStagedBinary();
     try {
       const failed = await plugin(fresh, 'add', [`${ID}@v1`]);
       expect(failed.code).toBe(1);
       expect(failed.err).toMatch(
-        /Could not rename .*\.archon-provider-test-provider.*partial.*still EBUSY/
+        /EIO: i\/o error, rename '.*\.archon-provider-test-provider.*partial(\.exe)?'/
       );
     } finally {
       release();
@@ -500,55 +452,12 @@ integration(
     const env = await environment();
     expect(await pluginCommand('add', [`${ID}@v1`], env)).toBe(0);
     const before = await snapshot(env.pluginsDir);
-    release = lockStagedBinary(Number.POSITIVE_INFINITY);
+    release = refuseStagedBinary();
     try {
       expect((await plugin(env, 'update', [`${ID}@v2`])).code).toBe(1);
     } finally {
       release();
     }
-    expect(await snapshot(env.pluginsDir)).toEqual(before);
-  },
-  120_000
-);
-
-integration(
-  'a failed update restores the previous receipt even when the receipt is briefly locked',
-  async () => {
-    const env = await environment();
-    expect(await pluginCommand('add', [`${ID}@v1`], env)).toBe(0);
-    const before = await snapshot(env.pluginsDir);
-    // The staged executable stays locked. Once its rename has failed, the receipt is held
-    // too, as a scanner holds a file just renamed into place, so restoring it fails.
-    const realRename = fs.rename;
-    let binaryFailed = false;
-    let receiptFailures = 0;
-    const waits = skipInjectedWaits();
-    const busy = (path: unknown): Error => {
-      waits.injected();
-      return Object.assign(new Error(`EBUSY: resource busy or locked, '${String(path)}'`), {
-        code: 'EBUSY',
-      });
-    };
-    const rename = spyOn(fs, 'rename').mockImplementation(async (source, target) => {
-      if (String(source).includes(`.${executable}.`)) {
-        binaryFailed = true;
-        throw busy(source);
-      }
-      if (binaryFailed && String(target).endsWith('receipt.json') && receiptFailures < 3) {
-        receiptFailures++;
-        throw busy(target);
-      }
-      return realRename(source, target);
-    });
-    try {
-      const failed = await plugin(env, 'update', [`${ID}@v2`]);
-      expect(failed.code).toBe(1);
-      expect(failed.err).toMatch(/Could not rename .*\.archon-provider-test-provider.*still EBUSY/);
-    } finally {
-      waits.restore();
-      rename.mockRestore();
-    }
-    expect(receiptFailures).toBe(3);
     expect(await snapshot(env.pluginsDir)).toEqual(before);
   },
   120_000

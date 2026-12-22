@@ -6,6 +6,8 @@ import { readdir } from 'fs/promises';
 import { join } from 'path';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
+import { fetchWithRetry } from './fetch';
+import { GIT_CLONE_TIMEOUT_MS } from './git-timeouts';
 import { waitOutGitLocks } from './lock-wait';
 import { getCurrentBranchStrict, getDefaultBranch } from './branch';
 import { isMaskedRemote, maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
@@ -27,31 +29,38 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
- * Fetch is repeatable, but Git has no distinct ref-contention exit status.
- * Bound recovery for exited subprocess failures without guessing their cause
- * from stderr. Known failures and spawn/termination errors propagate immediately.
+ * Fetch `branch` into its remote-tracking ref, and prove absence when the fetch fails: a
+ * probe that shows the remote does not have the branch throws the typed
+ * `ConfiguredBaseBranchNotFoundError`; any other failure propagates as it is.
  */
-export async function fetchWithRetry(
+export async function fetchBranch(
   repoPath: RepoPath,
-  fetchArgs: string[],
-  options: { timeout: number; env?: NodeJS.ProcessEnv }
+  remote: string,
+  branch: BranchName,
+  options: { timeout?: number; env?: NodeJS.ProcessEnv } = {}
 ): Promise<void> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await execFileAsync('git', ['-C', repoPath, 'fetch', ...fetchArgs], options);
-      return;
-    } catch (error) {
-      if (
-        !(error instanceof GitFailure) ||
-        error.kind !== 'unclassified' ||
-        typeof error.code !== 'number' ||
-        error.code <= 0
-      )
-        throw error;
-      if (attempt === 2) throw error;
-      getLog().warn({ err: error, repoPath, attempt: attempt + 1 }, 'git.fetch_retry');
-      await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
-    }
+  try {
+    // Name the destination: a bare branch updates `<remote>/<branch>` only when the remote's
+    // fetch refspec covers it, which a single-branch clone's does not for any other branch.
+    await fetchWithRetry(
+      repoPath,
+      [remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`],
+      options
+    );
+  } catch (error) {
+    const inspection = await inspectRemoteBranch(
+      { kind: 'local', repoPath, remote, env: options.env },
+      branch
+    ).catch((inspectionError: unknown) => {
+      getLog().warn(
+        { err: inspectionError, repoPath, remote },
+        'workspace.fetch_failure_inspection_failed'
+      );
+      return null;
+    });
+    if (inspection?.status === 'available' && !inspection.exists)
+      throw new ConfiguredBaseBranchNotFoundError(branch, remote, undefined, { cause: error });
+    throw error;
   }
 }
 
@@ -179,10 +188,10 @@ export async function syncWorkspace(
 
   await fetchWorkspaceBranch(workspacePath, branchToSync, remote, baseBranch, options?.env);
 
-  const previousHead = await readShortSha(workspacePath, 'HEAD');
-
+  let previousHead: string;
   if (mode !== 'reset') {
-    const state = await classifyWorkspaceState(workspacePath, branchToSync, remote);
+    const { state, head } = await classifyWorkspaceState(workspacePath, branchToSync, remote);
+    previousHead = head;
 
     if (mode === 'fetch-only' || state !== 'behind') {
       return unchangedSyncResult(branchToSync, mode, state, previousHead);
@@ -208,6 +217,7 @@ export async function syncWorkspace(
       });
     }
   } else {
+    previousHead = await readShortSha(workspacePath, 'HEAD');
     // Hard-reset local working tree to match the remote — only safe for Archon-managed
     // clones, never for a user's local working directory. Two runs starting on one
     // project reset the same clone at once; the second waits for the first's index lock.
@@ -250,31 +260,12 @@ async function fetchWorkspaceBranch(
   env: NodeJS.ProcessEnv | undefined
 ): Promise<void> {
   try {
-    // Name the destination: a bare branch updates `<remote>/<branch>` only when the remote's
-    // fetch refspec covers it, which a single-branch clone's does not for any other branch.
-    await fetchWithRetry(
-      workspacePath,
-      [remote, `+refs/heads/${branchToSync}:refs/remotes/${remote}/${branchToSync}`],
-      { timeout: 60000, env }
-    );
+    await fetchBranch(workspacePath, remote, branchToSync, { timeout: 60000, env });
   } catch (error) {
     const err = error as Error;
-    if (baseBranch) {
-      const inspection = await inspectRemoteBranch(
-        { kind: 'local', repoPath: workspacePath, remote, env },
-        baseBranch
-      ).catch((inspectionError: unknown) => {
-        getLog().warn(
-          { err: inspectionError, workspacePath, remote },
-          'workspace.fetch_failure_inspection_failed'
-        );
-        return null;
-      });
-      if (inspection?.status === 'available' && !inspection.exists) {
-        throw new ConfiguredBaseBranchNotFoundError(baseBranch, remote);
-      }
-    }
-
+    // Only a configured base is reported as a missing base branch; a default branch that
+    // cannot be fetched is an ordinary sync failure.
+    if (baseBranch && error instanceof ConfiguredBaseBranchNotFoundError) throw error;
     throw new Error(`Sync fetch from ${remote}/${branchToSync} failed: ${err.message}`, {
       cause: error,
     });
@@ -356,29 +347,34 @@ async function isAncestor(
   }
 }
 
+/**
+ * The checkout's state against the remote branch, with its HEAD as eight hex digits, read
+ * once. A dirty checkout's HEAD may be unborn, so it reads as '' there rather than failing.
+ */
 async function classifyWorkspaceState(
   workspacePath: RepoPath,
   branchToSync: BranchName,
   remote = 'origin'
-): Promise<WorkspaceSyncState> {
+): Promise<{ state: WorkspaceSyncState; head: string }> {
   if (await hasTrackedModifications(workspacePath)) {
-    return 'dirty';
+    return { state: 'dirty', head: await readShortSha(workspacePath, 'HEAD') };
   }
 
   const localSha = await readSha(workspacePath, 'HEAD');
   const remoteRef = `${remote}/${branchToSync}`;
   const remoteSha = await readSha(workspacePath, remoteRef);
+  const head = localSha.slice(0, 8);
 
   if (localSha === remoteSha) {
-    return 'in_sync';
+    return { state: 'in_sync', head };
   }
   if (await isAncestor(workspacePath, localSha, remoteSha)) {
-    return 'behind';
+    return { state: 'behind', head };
   }
   if (await isAncestor(workspacePath, remoteSha, localSha)) {
-    return 'ahead';
+    return { state: 'ahead', head };
   }
-  return 'diverged';
+  return { state: 'diverged', head };
 }
 
 /**
@@ -516,7 +512,7 @@ export async function cloneRepository(
     // GIT_TERMINAL_PROMPT=0 turns any missing-creds scenario into an
     // immediate, readable error instead of a hung stdin credential prompt.
     await execFileAsync('git', args, {
-      timeout: 120000,
+      timeout: GIT_CLONE_TIMEOUT_MS,
       env,
     });
     return { ok: true, value: undefined };

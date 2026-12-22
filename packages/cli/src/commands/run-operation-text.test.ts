@@ -36,3 +36,22 @@ test('a partial cancel prints the abandon command for each refused run whose nex
   expect(text).toContain(abandonLine('run-1'));
   expect(text).not.toContain('run-2');
 });
+
+test('a stopping cancel warns of the sub-runs it could not cancel, as a stop does', async () => {
+  const store = {} as Parameters<typeof RUN_OPERATION_TEXT.runCancel.text>[1];
+  const text = await RUN_OPERATION_TEXT.runCancel.text(
+    {
+      runs: [
+        {
+          runId: 'run-1',
+          workflowName: 'w',
+          stop: 'stopping',
+          cleanupWarnings: [],
+          cascadeFailures: 2,
+        },
+      ],
+    },
+    store
+  );
+  expect(text).toContain('2 sub-run(s) could not be cancelled and may still be running');
+});

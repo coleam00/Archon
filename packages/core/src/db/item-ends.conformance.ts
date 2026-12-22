@@ -32,7 +32,10 @@ import {
 } from './item-asks.conformance';
 import { starts } from './start-limits.conformance';
 
-const projectKey = projectKeyForCodebase({ name: 'conformance', default_cwd: '/conformance' }, '');
+const projectKey = projectKeyForCodebase(
+  { name: 'conformance', default_cwd: '/conformance', storage_key: null },
+  ''
+);
 const end = { projectKey, key: 'pr-7', reason: 'Done by hand in another repository.' };
 
 /** An operator's end of `pr-7`, written through the store as the `itemEnd` operation writes it. */

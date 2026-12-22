@@ -15,6 +15,7 @@ import {
 } from '../triggers/native-schedule';
 import { readWakeLastPass, wakeLastPassPath } from '@archon/core/workflows/wake-last-pass';
 import {
+  describeWakeJobHealth,
   describeWakeLastPass,
   showArchonCommands,
   WAKE_SCHEDULE_INSTALL_COMMAND,
@@ -28,10 +29,12 @@ async function observingHost(
   host: WorkflowHost,
   sources: readonly SourceEntry[]
 ): Promise<WebhookSourcePluginHost> {
-  const [{ loadWebhookSourceEntries }, { bundledSourcePlugins }] = await Promise.all([
-    import('@archon/core/workflows/source-plugins'),
-    import('@archon/adapters/sources/bundled'),
-  ]);
+  const [{ loadWebhookSourceEntries }, { sourceBells }, { bundledSourcePlugins }] =
+    await Promise.all([
+      import('@archon/core/workflows/source-plugins'),
+      import('@archon/core/db/source-bells'),
+      import('@archon/adapters/sources/bundled'),
+    ]);
   const { store } = host.deps;
   return loadWebhookSourceEntries(
     sources,
@@ -41,8 +44,10 @@ async function observingHost(
       hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
         store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),
       getReceipt: id => store.getStartReceipt(id),
+      bells: sourceBells,
     },
-    // Wake receives no webhooks: a source that does not observe is never loaded here.
+    // Wake receives no webhooks: a source that does not observe is never loaded here, and one
+    // that does needs no webhook secret.
     { observingOnly: true, bundled: bundledSourcePlugins }
   );
 }
@@ -140,7 +145,7 @@ async function registeredWatcher(
 }
 
 /**
- * The sources that observe (event bindings on an install with no webhooks) and whether this
+ * The sources that observe and whether this
  * host's scheduler runs the wake watcher that reads them; `undefined` when none observes.
  * A report, not a problem: a server started with ARCHON_WEBHOOK_SOURCES observes too, and
  * check cannot tell whether one runs for this install.
@@ -163,7 +168,17 @@ async function observingReport(
     const target = workflowWakeScheduleTarget();
     const job = await inspectNativeSchedule(target, schedules);
     const watcher = { installed: job !== undefined, registered: job?.registered ?? false };
-    if (watcher.registered) {
+    if (job?.registered) {
+      // A job stays loaded after its executable is gone, and its last recorded pass may have
+      // succeeded, so the executable is checked first.
+      const broken = describeWakeJobHealth(job, steps => ` ${showArchonCommands(steps)}`);
+      if (broken !== undefined)
+        return {
+          sources,
+          watcher,
+          unwatched: true,
+          fix: `${broken}. Until then these sources are observed only while a watcher that started earlier is still running, or while ${server}.`,
+        };
       const seen = await registeredWatcher(target, watcher);
       return {
         sources,
@@ -194,8 +209,8 @@ async function observingReport(
 }
 
 /**
- * What `workflow wake` observes for an install that receives no webhooks: the sources in
- * `ARCHON_WEBHOOK_SOURCES` that declare `observe`, or nothing when none does.
+ * What `workflow wake` observes: the sources in `ARCHON_WEBHOOK_SOURCES` that declare
+ * `observe`, or nothing when none does.
  */
 export async function wakeObservation(
   host: WorkflowHost,

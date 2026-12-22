@@ -3,6 +3,7 @@
  * `workflow pause`, `workflow resume`, `workflow restart`, `workflow end-turn`) read as CLI text: each run they acted on, and a refusal that lists the runs
  * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
+import { cascadeFailureWarning } from '@archon/chat-contract';
 import type {
   RunAbandoned,
   RunAbandonRefusal,
@@ -39,12 +40,9 @@ function runTreeCancellationWarnings(
   cascadeFailures: number,
   blockedParentRunId: string | null
 ): string[] {
+  const cascade = cascadeFailureWarning(cascadeFailures);
   return [
-    ...(cascadeFailures > 0
-      ? [
-          `Warning: ${String(cascadeFailures)} sub-run(s) could not be cancelled and may still be running — check \`archon workflow status\`.`,
-        ]
-      : []),
+    ...(cascade ? [`Warning: ${cascade}`] : []),
     ...(blockedParentRunId
       ? [
           `Warning: parent run ${blockedParentRunId} was blocked on this sub-run and stays paused.`,
@@ -65,12 +63,16 @@ function cancelledLines(run: RunCancelled): string[] {
         'It was cancelled before its workflow started; no process was stopped.',
         ...warnings,
       ];
-    case 'cooperative':
+    case 'stopping':
       return [
-        `Cancelled workflow run: ${run.runId}`,
+        `Stopping workflow run: ${run.runId}`,
         ...head,
-        'Its executor stops at its next status check.',
+        "It and its unfinished sub-runs stop at their executors' next status check; each executor " +
+          'then ends what its nodes left running and records its run cancelled, a parent after its ' +
+          'sub-runs. Until then the run keeps its status and its checkout. A run whose commands cannot be ' +
+          `confirmed stopped is held (archon hold list). Follow it with: archon workflow get ${run.runId}`,
         ...warnings,
+        ...runTreeCancellationWarnings(run.cascadeFailures ?? 0, null),
       ];
     case 'stopped':
       return [

@@ -6,7 +6,13 @@ import { PluginDiscoveryError, type PluginDiscovery } from '@archon/forge/discov
 import type { dispatchForge } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { changeMergeState, forgePluginsOnce, prRefFromAudits, viewWorkItem } from './forge-host';
+import {
+  changeMergeState,
+  forgePluginsOnce,
+  prRefFromAudits,
+  resolveSubjectUrl,
+  viewWorkItem,
+} from './forge-host';
 
 const URL10 = 'https://github.com/coleam00/archon-factory-console/pull/10';
 const PROJECT_REMOTE = 'https://github.com/coleam00/archon-factory-console.git';
@@ -77,6 +83,7 @@ const none: PluginDiscovery = {
   plugins: [],
   unavailable: [],
   byHost: new Map(),
+  remoteAliases: new Map(),
   hostConfig: new Map(),
   pluginTokenEnv: new Map(),
 };
@@ -319,6 +326,33 @@ describe('when the forge cannot say, or no audit row names the change', () => {
     expect(state).toMatchObject({ merged: true, number: 9 });
     expect(forge.asked[0]).toMatchObject({ op: 'resolve', remote: PROJECT_REMOTE });
     expect(forge.walked()).toEqual(['newest', 'middle']);
+  });
+});
+
+describe('what an ordered URL names', () => {
+  test('the subject comes from the forge, with the URL as it was given', async () => {
+    const { dispatch, asked } = answering(resolved);
+    expect(await resolveSubjectUrl(URL10, via(dispatch))).toEqual({
+      repo,
+      subject: { kind: 'pr', number: 10, url: URL10 },
+    });
+    expect(asked).toMatchObject([{ op: 'resolve', remote: URL10, web: true }]);
+  });
+
+  test('a URL no plugin reads, and a failed plugin search, are reasons', async () => {
+    const unresolved = {
+      operationId: 'op',
+      ok: true,
+      result: { op: 'resolve', value: { kind: 'unresolved' } },
+    };
+    const { dispatch } = answering(unresolved as unknown as Dispatched['response']);
+    expect(await resolveSubjectUrl('https://x.test/1', via(dispatch))).toEqual({
+      reason: 'no forge plugin reads this URL as an issue or pull request',
+    });
+    const broken = async (): Promise<never> => {
+      throw new Error('no plugins');
+    };
+    expect(await resolveSubjectUrl(URL10, via(dispatch, broken))).toEqual({ reason: 'no plugins' });
   });
 });
 

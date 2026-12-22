@@ -24,6 +24,7 @@ import { setPlatformPolicies } from '../platforms/registry';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { FileStoreUnsupportedError, commit } from '@archon/workflows/file-store';
 import { deadlineWaitCursor } from '@archon/workflows/store';
+import { drainFailedItems } from '@archon/workflows/drain-failed-items';
 const roots = trackTempRoots();
 // Restore the keys in place: assigning a new object to process.env drops
 // Bun's case-insensitive Windows env, so later files read PATH as undefined.
@@ -944,8 +945,25 @@ for (const [damage, owner] of [
       expect(failure.cause).toBeInstanceOf(Error);
     }
 
-    if (damage === 'healthy' || owner !== 'host') return;
+    if (damage === 'healthy') return;
+    // The independent work has started: the damaged document is all that waits on the host.
+    const listed = async () => drainFailedItems(store, await store.listFailedHostDrains(), []);
+    expect(await listed()).toMatchObject([
+      {
+        kind: 'drain_failed',
+        host: { hostId: 'host', cause: expect.stringContaining(document) },
+        starts: [{ kind: 'damaged_receipt', document }],
+        drainWith: 'archon trigger drain --host host',
+      },
+    ]);
     if (damage === 'unreadable') await rm(path, { recursive: true });
+    if (owner === 'other') {
+      // Removing the document lets the next drain pass, which closes the item.
+      await rm(path, { force: true });
+      await drainResourceStartHost({ ...host, hostId: 'host', startAdmitted: async () => null });
+      expect(await listed()).toEqual([]);
+      return;
+    }
     await writeFile(path, bytes);
     expect(await store.listPendingStartBindings({ hostId: 'host' })).toMatchObject([
       { receiptId, bindingId: 'binding', status: 'pending', ownerId: null },

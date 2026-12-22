@@ -287,6 +287,10 @@ function addCodebaseColumns(db: Database): void {
   if (!codebaseColNames.has('kind')) {
     db.run("ALTER TABLE remote_agent_codebases ADD COLUMN kind TEXT NOT NULL DEFAULT 'repo'");
   }
+  // No backfill: NULL means the storage identity is derived from the name and path.
+  if (!codebaseColNames.has('storage_key')) {
+    db.run('ALTER TABLE remote_agent_codebases ADD COLUMN storage_key TEXT');
+  }
 }
 
 function addConversationColumns(db: Database): void {

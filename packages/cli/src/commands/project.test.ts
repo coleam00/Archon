@@ -23,12 +23,17 @@ import { captureCli } from '../test-support/command';
 import { projectCommand, projectConfigCommand } from './project';
 import { PROJECT_OPERATION_TEXT } from './project-operation-text';
 
-const NO_STORE = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
+const NO_STORE = {
+  getWorkflowRun: async () => null,
+  listQueuedStartsOffHosts: async () => [],
+  getProjectByKey: async () => null,
+};
 
 function codebase(overrides: Partial<Codebase> & Pick<Codebase, 'id' | 'name' | 'kind'>): Codebase {
   return {
     repository_url: null,
     default_cwd: `/repos/${overrides.id}`,
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: null,
     commands: {},
@@ -150,7 +155,15 @@ describe('projectConfigCommand', () => {
       join(project, '.archon', 'config.yaml'),
       `aliases:\n  '@planner': { provider: claude, model: opus }\nassistants:\n  codex:\n    additionalDirectories: ['${PATH_SECRET}']\nenv:\n  FORGE_SOURCE: gh\n  SECRET_TOKEN: ${ENV_SECRET}\n`
     );
-    rows = [codebase({ id: 'cb-repo', name: 'acme/widget', kind: 'repo', default_cwd: project })];
+    rows = [
+      codebase({
+        id: 'cb-repo',
+        name: 'acme/widget',
+        kind: 'repo',
+        default_cwd: project,
+        storage_key: null,
+      }),
+    ];
     stdout = [];
     stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(((
       chunk: string,

@@ -24,7 +24,7 @@ type DispatchOptions = NonNullable<Parameters<typeof dispatchForge>[1]>;
 
 export type ProjectCodebase = Pick<
   Codebase,
-  'id' | 'kind' | 'repository_url' | 'name' | 'default_cwd'
+  'id' | 'kind' | 'repository_url' | 'name' | 'default_cwd' | 'storage_key'
 >;
 
 export interface ProjectForgeDeps {

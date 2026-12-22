@@ -13,7 +13,11 @@ const ITEM = {
   item: { id: 'item-1', projectKey: 'acme/widgets', key: 'issue-7' },
 } as AttentionQueueItem;
 
-const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
+const store = {
+  getWorkflowRun: async () => null,
+  listQueuedStartsOffHosts: async () => [],
+  getProjectByKey: async () => null,
+};
 const served = async (): Promise<ReadonlySet<string>> => new Set(['factory-host']);
 
 const start = (fields: Partial<AttentionStart>): AttentionStart => ({
@@ -132,6 +136,7 @@ describe('a start text that cannot be read', () => {
         throw new Error('database locked');
       },
       listQueuedStartsOffHosts: async () => [],
+      getProjectByKey: async () => null,
     };
     const refused = start({ outcome: 'unmatched', reason: 'no binding names drop' });
     const asked = {

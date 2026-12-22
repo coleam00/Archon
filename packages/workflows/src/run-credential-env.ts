@@ -3,6 +3,7 @@ import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, resolveProjectStorageKey } from '@archon/paths';
 import {
   GH_ENTERPRISE_TOKEN_KEYS,
+  GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_PORT_ENV,
   ghTokenKeysForHost,
 } from '@archon/paths/github-token-env';
@@ -20,14 +21,12 @@ import {
   credentialRefusal,
   effectiveDbCredentialValues,
   StoredCredentialDeliveryError,
-  type InconclusiveCredentialCheck,
   type PreparedRunAiConfiguration,
 } from './run-preflight';
 import { GITHUB_TOKEN_KEYS, resolveGithubTokenOverrides } from './utils/github-token-policy';
 import {
   type GitHubTokenProject,
   formatGitCredential,
-  GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_HASH_METADATA_KEY,
   hashGitCredentialSecret,
   newGitCredential,
@@ -91,7 +90,10 @@ type WorkflowGithubCodebaseRecord = NonNullable<
 /** A codebase id, or the record fields that name its GitHub project (`githubAppProject`). */
 type WorkflowGithubCodebase =
   | string
-  | Pick<WorkflowGithubCodebaseRecord, 'repository_url' | 'kind' | 'name' | 'default_cwd'>;
+  | Pick<
+      WorkflowGithubCodebaseRecord,
+      'repository_url' | 'kind' | 'name' | 'default_cwd' | 'storage_key'
+    >;
 
 /**
  * What an App-mode env gets for the GitHub host when the resolver selects no helper chain
@@ -202,7 +204,10 @@ function appTokenEnv({ token, github }: AppInstallation): Record<string, string>
  * so they agree on a run's project.
  */
 export function githubAppProject(
-  codebase: Pick<WorkflowGithubCodebaseRecord, 'repository_url' | 'kind' | 'name' | 'default_cwd'>,
+  codebase: Pick<
+    WorkflowGithubCodebaseRecord,
+    'repository_url' | 'kind' | 'name' | 'default_cwd' | 'storage_key'
+  >,
   github: GitHubHost = resolveGitHubHost()
 ): GitHubTokenProject | null {
   // The folder key is the project's storage key, so config and storage name it alike.
@@ -407,7 +412,9 @@ const NO_DELIVERY: RunCredentialDelivery = { providers: {}, protectedValues: [] 
  * The no-key path leaves the config byte-for-byte unchanged.
  *
  * A credential check that could not decide does not stop the run; it is recorded as a
- * `credential_check_inconclusive` event carrying the check's evidence. Each invocation (start
+ * `credential_check_inconclusive` event carrying the check's evidence. A model listing that
+ * could not be read, so efforts went unchecked, is recorded as `model_effort_check_inconclusive`.
+ * Each invocation (start
  * and every resume) records which credential every provider spends as a
  * `run_credential_sources` event, once delivery succeeds.
  */
@@ -434,13 +441,20 @@ export async function layerRunCredentials(
 
   const { providers, protectedValues } = await withArtifactWrites(async () => {
     await clearManagedProviderCredentialFiles(run.artifactsDir);
-    const inconclusive = await assertRunCredentials(deps, prepared, {
+    const notes = await assertRunCredentials(deps, prepared, {
       cwd: run.cwd,
       execContext: dispatch.execution.execContext,
     });
     const delivered = await deliverRunProviderCredentials(deps, prepared);
     // Recorded only once delivery succeeds: the event tells the operator the run started.
-    for (const check of inconclusive) await recordInconclusiveCheck(deps, run.runId, check);
+    for (const check of notes.credentials) {
+      await recordPreflightNote(deps, run.runId, 'credential_check_inconclusive', { ...check });
+    }
+    for (const listing of notes.modelListings) {
+      await recordPreflightNote(deps, run.runId, 'model_effort_check_inconclusive', {
+        ...listing,
+      });
+    }
     // Unlike the inconclusive check, this write is not best-effort: a failure propagates
     // through the run's failure boundary, so no node runs without a record of which
     // credential it spends.
@@ -484,20 +498,18 @@ async function bindRunGitCredential(deps: WorkflowDeps, runId: string): Promise<
   return formatGitCredential(credential);
 }
 
-async function recordInconclusiveCheck(
+/** Best-effort: the run started either way, and the warning is in the log too. */
+async function recordPreflightNote(
   deps: WorkflowDeps,
   runId: string,
-  check: InconclusiveCredentialCheck
+  eventType: 'credential_check_inconclusive' | 'model_effort_check_inconclusive',
+  data: Record<string, unknown>
 ): Promise<void> {
   try {
-    await deps.store.createWorkflowEvent({
-      workflow_run_id: runId,
-      event_type: 'credential_check_inconclusive',
-      data: { ...check },
-    });
+    await deps.store.createWorkflowEvent({ workflow_run_id: runId, event_type: eventType, data });
   } catch (err) {
     getLog().error(
-      { err: err as Error, workflowRunId: runId, eventType: 'credential_check_inconclusive' },
+      { err: err as Error, workflowRunId: runId, eventType },
       'workflow_event_persist_failed'
     );
   }
