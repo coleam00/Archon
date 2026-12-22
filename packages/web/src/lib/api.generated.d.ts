@@ -3896,7 +3896,7 @@ export interface paths {
             'application/json': components['schemas']['RunRestartRefusalError'];
           };
         };
-        /** @description The run has not ended, its record cannot describe a restart, its start was refused, or the item names no one stopped run */
+        /** @description The run has not ended, its record cannot describe a restart, its start was refused or does not read, or the item names no one stopped run */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3999,7 +3999,7 @@ export interface paths {
             'application/json': components['schemas']['RunStartRefusalError'];
           };
         };
-        /** @description The run it continues cannot be continued, or its start was refused */
+        /** @description The run it continues cannot be continued, or its start was refused or does not read */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4716,6 +4716,109 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/item/order': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Order an issue or pull request by its URL: fires its project's registered order binding, as a fire of that file by hand would, unless the item is already in work */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemOrderInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderResult'];
+          };
+        };
+        /** @description The URL names nothing the binding takes orders for, or an input it does not accept */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may order an item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderRefusalError'];
+          };
+        };
+        /** @description The URL's repository, or its binding's checkout, is not a registered project */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderRefusalError'];
+          };
+        };
+        /** @description The project has no one usable order binding, the item is already in work, or its start was refused */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemOrderRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/item/title-set': {
     parameters: {
       query?: never;
@@ -4961,109 +5064,6 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['ItemPriorityWithdrawRefusalError'];
-          };
-        };
-        /** @description The body is not a JSON document */
-        415: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The caller could not be looked up */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/item/order': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Order an issue or pull request by its URL: fires its project's registered order binding, as `archon trigger fire` would, unless the item is already in work */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['ItemOrderInput'];
-        };
-      };
-      responses: {
-        /** @description Done, or nothing changed because it already was */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemOrderResult'];
-          };
-        };
-        /** @description The URL names nothing the binding takes orders for, or an input it does not accept */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemOrderRefusalError'];
-          };
-        };
-        /** @description Only the operator or an admin may order an item */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemOrderRefusalError'];
-          };
-        };
-        /** @description The URL's repository, or its binding's checkout, is not a registered project */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemOrderRefusalError'];
-          };
-        };
-        /** @description The project has no one usable order binding, the item is already in work, or its start was refused */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemOrderRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -12305,6 +12305,7 @@ export interface components {
         workflow: string | null;
         itemKey: string | null;
         ownerId: string;
+        unread?: string;
       };
     };
     /** @description A queued start whose stored launch does not read, which holds up the starts queued behind it, shown in every scope. Withdrawing it (`triggerWithdraw`) closes it. Every drain of its host fails while it is queued: once one has, `drainFailed` carries that host's recorded failure and this item stands for the host's `drain_failed`; after withdrawing, the operator drains the host again (on the CLI: `archon trigger drain --host`). */
@@ -13806,6 +13807,12 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'not_grantable';
           message: string;
         }
@@ -15175,6 +15182,12 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'input_invalid';
           message: string;
         };
@@ -15416,6 +15429,12 @@ export interface components {
             problem?: string;
             inputs?: string[];
           };
+        }
+      | {
+          /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
         }
       | {
           /** @enum {string} */
@@ -16119,120 +16138,6 @@ export interface components {
       item?: string;
       config: string;
     };
-    ItemTitleSetResult: {
-      item: {
-        id: string;
-        projectKey: string;
-        key: string;
-        title?: string | null;
-      };
-    };
-    ItemRefusalError: {
-      error: string;
-      refusal: components['schemas']['ItemRefusal'];
-    };
-    ItemRefusal:
-      | {
-          /** @enum {string} */
-          code: 'not_permitted';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'unknown_project';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'project_ambiguous';
-          message: string;
-          candidates: {
-            id: string;
-            name: string;
-          }[];
-        }
-      | {
-          /** @enum {string} */
-          code: 'input_invalid';
-          message: string;
-        };
-    ItemTitleSetInput: {
-      project: string;
-      item: string;
-      title: string;
-    };
-    ItemPrioritySetResult: {
-      item: {
-        projectKey: string;
-        key: string;
-      };
-      priority: {
-        own: boolean;
-        inheritedFrom: {
-          id: string;
-          projectKey: string;
-          key: string;
-          title?: string | null;
-        }[];
-      };
-    };
-    ItemPrioritySetInput: {
-      project: string;
-      item: string;
-    };
-    ItemPriorityWithdrawResult: {
-      item: {
-        projectKey: string;
-        key: string;
-      };
-      priority: {
-        own: boolean;
-        inheritedFrom: {
-          id: string;
-          projectKey: string;
-          key: string;
-          title?: string | null;
-        }[];
-      } | null;
-    };
-    ItemPriorityWithdrawRefusalError: {
-      error: string;
-      refusal: components['schemas']['ItemPriorityWithdrawRefusal'];
-    };
-    ItemPriorityWithdrawRefusal:
-      | {
-          /** @enum {string} */
-          code: 'not_permitted';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'unknown_project';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'project_ambiguous';
-          message: string;
-          candidates: {
-            id: string;
-            name: string;
-          }[];
-        }
-      | {
-          /** @enum {string} */
-          code: 'unknown_item';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'input_invalid';
-          message: string;
-        };
-    ItemPriorityWithdrawInput: {
-      project: string;
-      item: string;
-    };
     ItemOrderResult: {
       receiptId: string;
       project: {
@@ -16488,6 +16393,12 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'start_unreadable';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'input_invalid';
           message: string;
         };
@@ -16497,6 +16408,120 @@ export interface components {
       inputs?: {
         [key: string]: string;
       };
+    };
+    ItemTitleSetResult: {
+      item: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+    };
+    ItemRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemRefusal'];
+    };
+    ItemRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemTitleSetInput: {
+      project: string;
+      item: string;
+      title: string;
+    };
+    ItemPrioritySetResult: {
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      priority: {
+        own: boolean;
+        inheritedFrom: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        }[];
+      };
+    };
+    ItemPrioritySetInput: {
+      project: string;
+      item: string;
+    };
+    ItemPriorityWithdrawResult: {
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      priority: {
+        own: boolean;
+        inheritedFrom: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        }[];
+      } | null;
+    };
+    ItemPriorityWithdrawRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemPriorityWithdrawRefusal'];
+    };
+    ItemPriorityWithdrawRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemPriorityWithdrawInput: {
+      project: string;
+      item: string;
     };
     ItemChangeRecordResult: {
       change: string;

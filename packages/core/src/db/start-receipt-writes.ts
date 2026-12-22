@@ -1,8 +1,6 @@
 import { storedBindingRefusal, storedProblem } from '@archon/workflows/schemas/binding-refusal';
-import {
-  ItemStartsMovedError,
-  SourceReceiptDigestConflictError,
-} from '@archon/workflows/resource-start-store';
+import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
+import { ItemStartsMovedError } from '@archon/workflows/schemas/start-acceptance';
 import { ObservationMetNoWaitError } from '@archon/workflows/webhook-source-plugin';
 import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schemas/start-grant';
 import {
@@ -67,7 +65,7 @@ export async function acceptStartReceipt(
   }
   const priority = await priorityTargets(input, projectKeyOf);
   return getDatabase().withTransaction(async query => {
-    if (startsSeen !== undefined) await assertItemUnmoved(query, input, startsSeen);
+    await assertItemUnmoved(query, input, startsSeen);
     const accepted = await insertStartReceipt(
       query,
       input,
@@ -117,21 +115,23 @@ async function countItemReceipts(query: Query, itemKey: string): Promise<number>
   return Number(counted.rows[0]?.receipts);
 }
 
-/** See `IGuardedStartStore.countItemStartReceipts`. */
+/** See `IStartAcceptanceStore.countItemStartReceipts`. */
 export function countItemStartReceipts(itemKey: string): Promise<number> {
   return countItemReceipts((sql, params) => getDatabase().query(sql, params), itemKey);
 }
 
 /**
- * Refuses the write unless the receipt's item key still has `startsSeen` receipts. Guarded
+ * Refuses a guarded write (one with `startsSeen`) unless the receipt's item key still has that
+ * many receipts. Guarded
  * writes on one key take turns: on PostgreSQL by the lock, whose holder's receipt the count
  * after it sees; on SQLite by the writer lock the transaction already holds.
  */
 async function assertItemUnmoved(
   query: Query,
   input: SourceReceiptAcceptance,
-  startsSeen: number
+  startsSeen: number | undefined
 ): Promise<void> {
+  if (startsSeen === undefined) return;
   const { itemKey } = input.receipt;
   if (itemKey === undefined) throw new Error('A guarded start must name its item.');
   if (getDatabaseType() === 'postgresql')

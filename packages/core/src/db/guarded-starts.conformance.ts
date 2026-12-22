@@ -1,11 +1,11 @@
 /**
- * Conformance for a guarded start on the SQL stores (`IGuardedStartStore`), run by the SQLite
+ * Conformance for a guarded start on the SQL stores (`acceptStartReceiptIfUnmoved`), run by the SQLite
  * and PostgreSQL integration tests: a start recorded since the caller counted refuses the
  * write, and of two that counted the same number exactly one is recorded.
  */
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { ItemStartsMovedError } from '@archon/workflows/resource-start-store';
+import { ItemStartsMovedError } from '@archon/workflows/schemas/start-acceptance';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { Harness } from './item-asks.conformance';
 

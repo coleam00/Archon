@@ -59,7 +59,7 @@ export interface BindingFire {
   startOverrides?: (recorded: boolean) => Promise<StartOverrides | undefined>;
   /**
    * Record the start only while its item has this many receipts, as the caller counted before it
-   * decided (`IGuardedStartStore`); `ItemStartsMovedError` when it no longer has.
+   * decided (`IStartAcceptanceStore`); `ItemStartsMovedError` when it no longer has.
    */
   startsSeen?: number;
   /** The run and node the fire comes from, known to this store; null for a fire from outside a run. */

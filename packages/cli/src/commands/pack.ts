@@ -49,6 +49,7 @@ import {
   type PackBinding,
   type PackBindingInput,
   type PackEventBinding,
+  type PackFireBinding,
   runEndedOutcomes,
 } from '@archon/workflows/schemas/pack-bindings';
 import {
@@ -195,6 +196,17 @@ function onFiles(
   });
 }
 
+/** The file of a fire-only binding: `config`, with the item it maps and the orders it takes. */
+function fireOnlyFile(
+  id: string,
+  path: string,
+  { item, order }: PackFireBinding,
+  config: Record<string, unknown>
+): Generated {
+  const document = { ...config, ...(item ? { item } : {}), ...(order ? { order } : {}) };
+  return { id, kind: 'fire', path, document, ...(order ? { order: true } : {}) };
+}
+
 function generate(
   id: string,
   binding: PackBinding,
@@ -248,19 +260,7 @@ function generate(
   };
   switch (kinded.kind) {
     case 'fire':
-      return [
-        {
-          id,
-          kind: kinded.kind,
-          path,
-          document: {
-            ...fireConfig,
-            ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
-            ...(kinded.binding.order ? { order: kinded.binding.order } : {}),
-          },
-          ...(kinded.binding.order ? { order: true as const } : {}),
-        },
-      ];
+      return [fireOnlyFile(id, path, kinded.binding, fireConfig)];
     case 'timer':
       return [
         {

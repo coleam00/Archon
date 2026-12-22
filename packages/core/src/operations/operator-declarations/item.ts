@@ -39,7 +39,7 @@ export const itemDeclarations = declareOperations({
     http: {
       method: 'post',
       summary:
-        "Order an issue or pull request by its URL: fires its project's registered order binding, as `archon trigger fire` would, unless the item is already in work",
+        "Order an issue or pull request by its URL: fires its project's registered order binding, as a fire of that file by hand would, unless the item is already in work",
       failure: 'Failed to order the item',
     },
   },

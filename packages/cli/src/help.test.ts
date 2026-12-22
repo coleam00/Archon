@@ -849,6 +849,11 @@ Commands:
                              Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that
                              will run with it still standing. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  item order --url <url> [--priority] [--input <name=value>]... [--data-file <path|->] [--json]
+                             Order an issue or pull request by its URL: finds the project's registered order binding
+                             (archon pack bindings --apply registers a pack's) and fires it, as trigger fire would.
+                             Refused when the item is already in work, naming what it is at. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   item end --project <id|name|key> --item <key> --reason <text> [--data-file <path|->] [--as <name>] [--json]
                              End an item: nothing more will happen on it. Its stop, and the refused starts on it now,
                              leave attention and reads show who ended it and why; a new step, start or resume opens it again.

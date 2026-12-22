@@ -23,7 +23,7 @@ import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
-import { readStartBack } from './start-read-back';
+import { readStartBack, startsOf, startUnreadableRefusalSchema } from './start-read-back';
 import { snapshotNote, type TriggerRetryDeps } from './trigger-retry';
 
 /** A listed file a hand-off retry could not hand on: it still does not read, or its asks are open. */
@@ -71,6 +71,7 @@ export const triggerRetryRefusalSchema = z.discriminatedUnion('code', [
     bindingRevision: z.string().nullable(),
     snapshot: z.boolean(),
   }),
+  startUnreadableRefusalSchema,
   /**
    * `grant` was asked on a start that cannot be granted one more start: it was not refused at
    * a start limit, it no longer stops its item (the message says what answered or holds it), it
@@ -107,6 +108,7 @@ export const triggerRetryRefusals = refusalSet({
     binding_required: 'invalid',
     not_retryable: 'conflict',
     refused_again: 'conflict',
+    start_unreadable: 'conflict',
     not_grantable: 'conflict',
     unknown_ref: 'unknown',
     not_incomplete: 'conflict',
@@ -222,6 +224,7 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
       'binding_required',
       'not_retryable',
       'refused_again',
+      'start_unreadable',
       'not_grantable',
       'unknown_ref',
       'not_incomplete',
@@ -246,11 +249,13 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
         return refuse({ code: result.kind, message: result.message, refused: result.refused });
       case 'retried': {
         // The retry's start, as its receipt reads once the surface started it.
-        const { start, refused: refusedAgain } = await readStartBack(
+        const read = await readStartBack(
           deps.triggerRetry.getStartReceipt,
           result.receiptId,
           result.acceptance
         );
+        if ('unreadable' in read) return refuse(read.unreadable);
+        const { start, refused: refusedAgain } = read;
         if (refusedAgain !== undefined)
           return refuse({
             code: 'refused_again',
@@ -316,11 +321,7 @@ async function handOffFileOf(
   file: HandOffFile
 ): Promise<HandOffRetryResult['files'][number]> {
   if (file.status !== 'handed_on') return file;
-  const starts = [];
-  for (const written of file.written)
-    starts.push(
-      (await readStartBack(deps.triggerRetry.getStartReceipt, written.receipt.id, written)).start
-    );
+  const starts = await startsOf(deps.triggerRetry.getStartReceipt, file.written);
   return { file: file.file, status: 'handed_on', starts };
 }
 

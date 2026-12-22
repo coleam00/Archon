@@ -92,7 +92,7 @@ import { CREDENTIAL_OPERATION_TEXT } from './credential-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
 import { ITEM_OPERATION_TEXT } from './item-operation-text';
-import { ITEM_ORDER_OPERATION_TEXT } from './item-order-operation-text';
+import { cliItemOrderDeps } from './item-order-deps';
 import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
@@ -166,7 +166,6 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ISOLATION_OPERATION_TEXT,
   ...ITEM_CONFIG_OPERATION_TEXT,
   ...ITEM_OPERATION_TEXT,
-  ...ITEM_ORDER_OPERATION_TEXT,
   ...ITEM_RECORD_OPERATION_TEXT,
   ...ITEM_END_OPERATION_TEXT,
   ...RULING_OPERATION_TEXT,
@@ -655,17 +654,7 @@ export async function cliOperatorDeps(
       hostId: triggerHostId,
       started: startedHere(host, 'run_restart'),
     }),
-    // An order is prepared here as a restart is, on the host its binding names. The forge
-    // plugins are loaded and searched only when one reads a URL.
-    itemOrder: {
-      host,
-      resolveSubject: async url => {
-        const { forgePluginsOnce, resolveSubjectUrl } = await import('@archon/adapters/forge-host');
-        const env = process.env;
-        return resolveSubjectUrl(url, { plugins: forgePluginsOnce(env), env });
-      },
-      started: startedHere(host, 'item_order'),
-    },
+    itemOrder: cliItemOrderDeps(host, startedHere(host, 'item_order')),
     // A start is recorded and prepared here as a restart is, and runs as the CLI's user.
     ...runStartDeps(host, {
       hostId: triggerHostId,
@@ -760,12 +749,10 @@ export async function operatorOperationCommand(
   cwd: string = process.cwd(),
   caller: CliCaller = OPERATOR_CALLER
 ): Promise<number> {
-  // The store the command's text reads beside what the operations read.
   const operator = await cliOperatorDeps(host, cwd, forgeTrustedEnv, caller);
-  const deps = { ...operator, store: host.deps.store };
   return runOperationCommand(
     operatorOperations,
-    deps,
+    { ...operator, store: host.deps.store },
     name,
     flags,
     json,

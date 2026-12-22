@@ -18,7 +18,6 @@ import { homeRestoreOperationEntries } from './home-restore';
 import { homeCompactOperationEntries } from './home-compact';
 import { itemConfigOperationEntries } from './item-config-operations';
 import { itemOperationEntries } from './item-operations';
-import { itemOrderOperationEntries } from './item-order-operation';
 import { itemRecordOperationEntries } from './item-record-operations';
 import { itemEndOperationEntries } from './item-end-operations';
 import { rulingOperationEntries } from './ruling-operations';
@@ -62,7 +61,6 @@ export const operatorOperations = operatorTable({
   ...nodeSessionOperationEntries,
   ...itemConfigOperationEntries,
   ...itemOperationEntries,
-  ...itemOrderOperationEntries,
   ...itemRecordOperationEntries,
   ...itemEndOperationEntries,
   ...rulingOperationEntries,

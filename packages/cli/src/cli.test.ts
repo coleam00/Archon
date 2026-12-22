@@ -1224,14 +1224,16 @@ describe('workflow read argument refusals', () => {
   });
 });
 
-describe('workflow status project scope', () => {
+describe('workflow status and runs project scope', () => {
   it('uses the run-owned project after its conversation moves and returns every project with --all', async () => {
     const scratch = mkdtempSync(join(tmpdir(), 'archon-cli-status-scope-'));
     const archonHome = join(scratch, 'home');
     const projectA = join(scratch, 'project-a');
     const projectB = join(scratch, 'project-b');
     const unregisteredProject = join(scratch, 'unregistered-project');
+    const plainDirectory = join(scratch, 'plain-directory');
     mkdirSync(archonHome, { recursive: true });
+    mkdirSync(plainDirectory);
     mkdirSync(projectA);
     mkdirSync(projectB);
     mkdirSync(unregisteredProject);
@@ -1362,6 +1364,26 @@ describe('workflow status project scope', () => {
       expect(new Set(fallbackJson.runs.map(run => run.workflow_name))).toEqual(
         new Set(['project-a-work', 'project-b-work'])
       );
+
+      // Neither a git checkout nor a registered folder: only `--all` has a scope to read.
+      for (const subcommand of ['status', 'runs']) {
+        const read = ['workflow', subcommand, '--cwd', plainDirectory];
+        const text = await captureCli([...read, '--all'], env);
+        expect({ status: text.status, stderr: text.stderr }).toEqual({ status: 0, stderr: '' });
+        expect(text.stdout).toContain('project-a-work');
+        expect(text.stdout).toContain('project-b-work');
+
+        const json = await captureCli([...read, '--all', '--json'], env);
+        expect({ status: json.status, stderr: json.stderr }).toEqual({ status: 0, stderr: '' });
+        const { runs } = JSON.parse(json.stdout) as { runs: Array<{ workflow_name: string }> };
+        expect(new Set(runs.map(run => run.workflow_name))).toEqual(
+          new Set(['project-a-work', 'project-b-work'])
+        );
+
+        const refused = await captureCli(read, env);
+        expect(refused.status).toBe(1);
+        expect(refused.stderr).toContain('Not in a git repository');
+      }
     } finally {
       await removeTempTree(scratch);
     }

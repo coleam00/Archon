@@ -88,7 +88,8 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
       session_source_node_id: 'writer1',
       session_forked: true,
     });
-    // Each completed node names its own session in `session_id` and nowhere else.
+    // Each completed node names its own session in `session_id`, the sessions a named turn
+    // descends from in `session_record`, and no session anywhere else.
     expect(
       events
         .filter(event => event.event_type === 'node_completed')
@@ -104,6 +105,7 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
       events.map(event => {
         const data = { ...event.data };
         delete data.session_id;
+        delete data.session_record;
         return { ...event, data };
       })
     );

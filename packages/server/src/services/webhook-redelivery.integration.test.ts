@@ -247,6 +247,29 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     }
   );
 
+  test('a refused binding that does not read fails the redelivery, after its sibling is evaluated', async () => {
+    const broken = { item: { field: 'check.result' } };
+    const refusing = await github([
+      checkBinding(broken),
+      checkBinding({ ...broken, bindingId: 'other' }),
+    ]);
+    await refusing.receive('github', delivery('d-1'));
+    const [refused] = await receipts();
+    const refusedId = refused?.id ?? '';
+    // A refused binding stores no intent; one that is no JSON does not read.
+    await getDatabase().query(
+      "UPDATE remote_agent_start_receipt_bindings SET intent = '{' WHERE receipt_id = $1 AND binding_id = 'react'",
+      [refusedId]
+    );
+
+    const fixed = await github([checkBinding({}), checkBinding({ bindingId: 'other' })]);
+    await expect(fixed.receive('github', delivery('d-1'))).rejects.toThrow(
+      `Unreadable start binding 'react' of receipt '${refusedId}'`
+    );
+    const [, ...retries] = await receipts();
+    expect(retries).toMatchObject([{ delivery_id: `${refusedId}:other` }]);
+  });
+
   test('attention and trigger retry name the redelivery, not a retry or a fire', async () => {
     const refusing = await github([
       checkBinding({ inputMapping: { result: { source: 'field', field: 'check.result' } } }),

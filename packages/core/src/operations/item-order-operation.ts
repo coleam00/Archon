@@ -11,28 +11,41 @@ import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { projectKeyForCodebase } from '@archon/paths';
 import { type ItemRead, type ItemReadSource, readItem } from '@archon/workflows/item-read';
 import { itemInWork, itemStandingSchema } from '@archon/workflows/item-standing';
-import { ItemStartsMovedError } from '@archon/workflows/resource-start-store';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import {
   orderInputs,
   type OrderSubject,
   type ResolvedSubject,
 } from '@archon/workflows/schemas/order-entry';
+import { ItemStartsMovedError } from '@archon/workflows/schemas/start-acceptance';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { LIVE_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { shellWord } from '@archon/workflows/shell-word';
 import { refusalRetryCommand } from '@archon/workflows/trigger-commands';
 import { z } from 'zod';
-import { boundItemKey, fireBinding, FireRefusedError } from '../workflows/fire-binding';
+import type { Codebase } from '../schemas/codebase';
+import {
+  type BindingFire,
+  boundItemKey,
+  fireBinding,
+  FireRefusedError,
+} from '../workflows/fire-binding';
 import type { WorkflowHost } from '../workflows/host-store';
 import { findOrderBinding, orderBindingFix } from '../workflows/order-binding';
-import { attentionStartSchema } from './attention-operations';
+import type { OrderBinding } from '../workflows/trigger-files';
+import { type AttentionStart, attentionStartSchema } from './attention-operations';
 import { callingRun } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
 import { targetProjectSchema } from './run-target';
-import { readStartBack, startStandingOf, startStandingSchema } from './start-read-back';
+import {
+  readStartBack,
+  type RefusedStart,
+  startStandingOf,
+  startStandingSchema,
+  startUnreadableRefusalSchema,
+} from './start-read-back';
 
 export interface ItemOrderDeps {
   /** The one attention queue and item read of the surface (`operatorAttentionQueue`). */
@@ -87,6 +100,8 @@ export const itemOrderRefusals = refusalSet({
       reason: z.string(),
       refusal: bindingRefusalSchema.optional(),
     }),
+    /** The start was written and does not read; it is not refused, so do not order again. */
+    startUnreadableRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
   kinds: {
@@ -100,6 +115,7 @@ export const itemOrderRefusals = refusalSet({
     item_open: 'conflict',
     binding_unusable: 'conflict',
     refused: 'conflict',
+    start_unreadable: 'conflict',
     input_invalid: 'invalid',
   },
   described: {
@@ -112,6 +128,11 @@ export const itemOrderRefusals = refusalSet({
 });
 
 const { refuse } = itemOrderRefusals;
+
+type AnyRefusal = z.infer<typeof itemOrderRefusals.schema>;
+/** A refusal the order's own steps make; the table makes the other two before `run`. */
+type Refusal = Exclude<AnyRefusal, { code: 'input_invalid' | 'not_permitted' }>;
+type Refused = { ok: false; refusal: Refusal };
 
 /** An item in work, as an order is refused for it. */
 interface OpenItem {
@@ -168,10 +189,127 @@ function openItemState({ read, waiting }: OpenItem, project: string, key: string
   );
 }
 
-const operation = operationOver<ItemOrderDeps>();
+/** What an order starts: the binding that takes it, its project, and the item and inputs it makes. */
+interface Order {
+  binding: OrderBinding;
+  project: Pick<Codebase, 'id' | 'name'>;
+  item: z.infer<typeof itemRefSchema>;
+  inputs: Record<string, string>;
+}
+
+const SUBJECT_NAMES: Record<OrderSubject['kind'], string> = {
+  issue: 'an issue',
+  pr: 'a pull request',
+};
+
+/** The order the URL and the operator's inputs make, or why they make none. Writes nothing. */
+async function resolveOrder(
+  { host, resolveSubject }: ItemOrderDeps['itemOrder'],
+  input: { url: string; inputs?: Record<string, string> | undefined }
+): Promise<{ ok: true; order: Order } | Refused> {
+  const refused = (refusal: Refusal): Refused => ({ ok: false, refusal });
+  const named = await resolveSubject(input.url);
+  if ('reason' in named)
+    return refused({
+      code: 'url_unresolved',
+      message: `'${maskRemoteCredentials(input.url)}' names no issue or pull request: ${named.reason}.`,
+    });
+  const found = await findOrderBinding(named.repo, host.records.codebases);
+  if (!found.ok) return found;
+  const { binding, project, projectKey } = found;
+  const { file, config } = binding;
+  const { kind, accepts } = config.order;
+  if (named.subject.kind !== kind)
+    return refused({
+      code: 'wrong_subject',
+      message: `The URL names ${SUBJECT_NAMES[named.subject.kind]}, and ${file} takes orders for ${SUBJECT_NAMES[kind]}.`,
+    });
+  const made = orderInputs(config, named.subject, input.inputs ?? {});
+  if (made.ok) {
+    const item = { projectKey, key: boundItemKey(config, made.inputs) };
+    return { ok: true, order: { binding, project, item, inputs: made.inputs } };
+  }
+  if ('undeclared' in made)
+    return refused({
+      code: 'undeclared_input',
+      message: `${file} does not accept ${made.undeclared.map(name => `'${name}'`).join(', ')} with an order. It accepts: ${accepts.join(', ') || 'no further input'}.`,
+      accepts,
+    });
+  return refused({ code: 'binding_unusable', message: `${file}: the item's ${made.reason}.` });
+}
+
+/** The refusal of an order for an item that is in work. */
+function itemOpenRefusal({ item, project }: Order, open: OpenItem): Refusal {
+  const { projectKey, key } = item;
+  return {
+    code: 'item_open',
+    message: `Item '${key}' in project ${project.name} is already in work: ${openItemState(open, projectKey, key)}. To order it again, end it first with ${operatorDeclarations.itemEnd.name} (on the CLI: \`archon item end --project ${shellWord(projectKey)} --item ${shellWord(key)} --reason <text>\`), then order it.`,
+    item,
+    standing: open.read?.standing ?? null,
+    ...(open.waiting === undefined ? {} : { receiptId: open.waiting }),
+  };
+}
 
 /** How often an order looks at the item again because another start arrived meanwhile. */
 const ORDER_ATTEMPTS = 5;
+
+/**
+ * Fire the order's binding unless its item is in work. The item's starts are counted before it
+ * is read and again as the start is written, so one that arrives in between has the item read
+ * again rather than started twice.
+ */
+async function recordOrder(
+  { itemOrder: { host }, queue }: ItemOrderDeps,
+  order: Order,
+  fire: Pick<BindingFire, 'priority' | 'caller'>
+): Promise<({ ok: true } & Awaited<ReturnType<typeof fireBinding>>) | Refused> {
+  const { binding, item, inputs } = order;
+  for (let attempt = 1; ; attempt += 1) {
+    const startsSeen = await host.deps.store.countItemStartReceipts(item.key);
+    const open = await openItem(queue, item.projectKey, item.key);
+    if (open !== null) return { ok: false, refusal: itemOpenRefusal(order, open) };
+    try {
+      const fired = await fireBinding(host, {
+        ...binding,
+        ...fire,
+        eventInputs: inputs,
+        startsSeen,
+      });
+      return { ok: true, ...fired };
+    } catch (error) {
+      if (error instanceof ItemStartsMovedError && attempt < ORDER_ATTEMPTS) continue;
+      if (!(error instanceof FireRefusedError)) throw error;
+      const message = `${binding.file} cannot be fired: ${error.message} Fix the file or replace it (on the CLI: ${orderBindingFix(binding)}).`;
+      return { ok: false, refusal: { code: 'binding_unusable', message } };
+    }
+  }
+}
+
+/** Why a recorded order starts nothing, when preparation or admission refused or skipped it. */
+function refusalOfOrder(
+  key: string,
+  receiptId: string,
+  { start: { bindings }, refused }: { start: AttentionStart; refused?: RefusedStart }
+): Refusal | undefined {
+  const [start] = bindings;
+  const cause =
+    start?.disposition?.status === 'skipped'
+      ? { reason: 'its binding skips a start while its slot is taken (overlap: skip)' }
+      : refused;
+  if (cause === undefined) return undefined;
+  const again = start?.retryable
+    ? `retry it with ${operatorDeclarations.triggerRetry.name} (on the CLI: \`${refusalRetryCommand({ receipt: receiptId }, start.refusal)}\`)`
+    : 'order it again';
+  return {
+    code: 'refused',
+    // The cause comes last, so nothing is appended to text that may end in its own period.
+    message: `The order of item '${key}' was recorded and its start refused. Fix the cause, then ${again}. The cause: ${cause.reason}`,
+    receiptId,
+    ...cause,
+  };
+}
+
+const operation = operationOver<ItemOrderDeps>();
 
 const itemOrder = operation(operatorDeclarations.itemOrder, {
   input: z.strictObject({
@@ -201,109 +339,38 @@ const itemOrder = operation(operatorDeclarations.itemOrder, {
       'item_open',
       'binding_unusable',
       'refused',
+      'start_unreadable',
     ],
   },
   run: async (deps, input, actor) => {
-    const { host, resolveSubject, started } = deps.itemOrder;
-    const { store } = host.deps;
-    const caller = await callingRun(store, actor);
-    const named = await resolveSubject(input.url);
-    if ('reason' in named)
-      return refuse({
-        code: 'url_unresolved',
-        message: `'${maskRemoteCredentials(input.url)}' names no issue or pull request: ${named.reason}.`,
-      });
-    const found = await findOrderBinding(named.repo, host.records.codebases);
-    if (!found.ok) return refuse(found.refusal);
-    const { binding, project, projectKey } = found;
-    const { file, config } = binding;
-    const { order } = config;
-    if (named.subject.kind !== order.kind)
-      return refuse({
-        code: 'wrong_subject',
-        message: `The URL names ${SUBJECT_NAMES[named.subject.kind]}, and ${file} takes orders for ${SUBJECT_NAMES[order.kind]}.`,
-      });
-    const made = orderInputs(config, named.subject, input.inputs ?? {});
-    if (!made.ok)
-      return 'undeclared' in made
-        ? refuse({
-            code: 'undeclared_input',
-            message: `${file} does not accept ${made.undeclared.map(name => `'${name}'`).join(', ')} with an order. It accepts: ${order.accepts.join(', ') || 'no further input'}.`,
-            accepts: order.accepts,
-          })
-        : refuse({ code: 'binding_unusable', message: `${file}: the item's ${made.reason}.` });
-
-    const key = boundItemKey(config, made.inputs);
-    for (let attempt = 1; ; attempt += 1) {
-      // Counted before the item is read, so a start that lands between the two refuses the write.
-      const startsSeen = await store.countItemStartReceipts(key);
-      const open = await openItem(deps.queue, projectKey, key);
-      if (open !== null)
-        return refuse({
-          code: 'item_open',
-          message: `Item '${key}' in project ${project.name} is already in work: ${openItemState(open, projectKey, key)}. To order it again, end it first with ${operatorDeclarations.itemEnd.name} (on the CLI: \`archon item end --project ${shellWord(projectKey)} --item ${shellWord(key)} --reason <text>\`), then order it.`,
-          item: { projectKey, key },
-          standing: open.read?.standing ?? null,
-          ...(open.waiting === undefined ? {} : { receiptId: open.waiting }),
-        });
-      let fired: Awaited<ReturnType<typeof fireBinding>>;
-      try {
-        fired = await fireBinding(host, {
-          file,
-          config,
-          eventInputs: made.inputs,
-          priority: input.priority,
-          caller,
-          startsSeen,
-        });
-      } catch (error) {
-        if (error instanceof ItemStartsMovedError && attempt < ORDER_ATTEMPTS) continue;
-        if (!(error instanceof FireRefusedError)) throw error;
-        return refuse({
-          code: 'binding_unusable',
-          message: `${file} cannot be fired: ${error.message} Fix the file or replace it (on the CLI: ${orderBindingFix(binding)}).`,
-        });
-      }
-      const { receiptId, acceptance } = fired;
-      await started([acceptance]);
-      const read = await readStartBack(store.getStartReceipt, receiptId, acceptance);
-      const [start] = read.start.bindings;
-      const refused =
-        start?.disposition?.status === 'skipped'
-          ? { reason: 'its binding skips a start while its slot is taken (overlap: skip)' }
-          : read.refused;
-      if (refused !== undefined) {
-        const again = start?.retryable
-          ? `fix the cause, then retry it with ${operatorDeclarations.triggerRetry.name} (on the CLI: \`${refusalRetryCommand({ receipt: receiptId }, start.refusal)}\`)`
-          : 'fix the cause, then order it again';
-        return refuse({
-          code: 'refused',
-          // The cause comes last, so nothing is appended to text that may end in its own period.
-          message: `The order of item '${key}' was recorded and its start refused. To go on: ${again}. The cause: ${refused.reason}`,
-          receiptId,
-          ...refused,
-        });
-      }
-      return {
-        ok: true,
-        result: {
-          receiptId,
-          project: { id: project.id, name: project.name },
-          item: { projectKey, key },
-          bindingId: config.binding.bindingId,
-          workflowName: config.binding.launch.workflowName,
-          ...startStandingOf(read.inspected),
-          start: read.start,
-        },
-      };
-    }
+    const { host, started } = deps.itemOrder;
+    const caller = await callingRun(host.deps.store, actor);
+    const resolved = await resolveOrder(deps.itemOrder, input);
+    if (!resolved.ok) return refuse(resolved.refusal);
+    const { order } = resolved;
+    const recorded = await recordOrder(deps, order, { priority: input.priority, caller });
+    if (!recorded.ok) return refuse(recorded.refusal);
+    const { receiptId, acceptance } = recorded;
+    await started([acceptance]);
+    const read = await readStartBack(host.deps.store.getStartReceipt, receiptId, acceptance);
+    if ('unreadable' in read) return refuse(read.unreadable);
+    const refusal = refusalOfOrder(order.item.key, receiptId, read);
+    if (refusal !== undefined) return refuse(refusal);
+    const { binding } = order.binding.config;
+    return {
+      ok: true,
+      result: {
+        receiptId,
+        project: { id: order.project.id, name: order.project.name },
+        item: order.item,
+        bindingId: binding.bindingId,
+        workflowName: binding.launch.workflowName,
+        ...startStandingOf(read.inspected),
+        start: read.start,
+      },
+    };
   },
 });
 
-const SUBJECT_NAMES: Record<OrderSubject['kind'], string> = {
-  issue: 'an issue',
-  pr: 'a pull request',
-};
-
-/** The order operation; an entry on the operator table. */
-export const itemOrderOperationEntries = { itemOrder } as const;
+/** The order operation; an entry on the operator table, joined through `itemOperationEntries`. */
+export const itemOrderEntries = { itemOrder } as const;
