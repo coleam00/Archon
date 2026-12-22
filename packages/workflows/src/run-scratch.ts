@@ -19,10 +19,10 @@
  * - The executor releases scratch when it exits and the run is terminal; its nodes have
  *   stopped by then. A host may defer deletion until it reports the settled outcome,
  *   then drain cleanup before sleeping or shutting down.
- * - Cancel, abandon and a conversation reset release the
- *   scratch of the runs they cancelled. Where the owner proof fails, scratch is kept: an
- *   owner on another host, a recorded owner process still alive, or commands a run hold is
- *   set for.
+ * - Whoever else records a run's end releases what it used through `releaseEndedRun`: cancel,
+ *   abandon, a conversation reset, and the executor of a parent that ends a sub-run no process
+ *   executes. Where the owner proof fails, scratch is kept: an owner on another host, a
+ *   recorded owner process still alive, or commands a run hold is set for.
  * - A container run is skipped by all of these: its container mounts the artifacts
  *   directory and lives past the terminal write. The container backend calls
  *   `removeRunScratch` once the container is removed.
@@ -54,6 +54,8 @@ import type { ExecutionContext } from '@archon/provider-contract';
 import { isRunHeld } from './run-hold';
 import { isContainerRun, readExecutionOwner, type WorkflowRun } from './schemas/workflow-run';
 import { probeContainerMarker } from './checkout-observation';
+import type { WorkflowDeps } from './deps';
+import type { IWorkflowStore } from './store';
 import { buildSubprocessDockerArgs } from './subprocess';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -148,6 +150,44 @@ export async function releaseRunScratch(
     await deregisterScratchWorktrees(run.working_path, getRunScratchDir(artifactsDir), logContext);
   }
   await removeScratchAndCaches(artifactsDir, logContext, caches);
+}
+
+/**
+ * Release what an ended run used: its scratch, then its recorded verification images. For
+ * whoever recorded the end of a run it does not execute, and only when its write won.
+ *
+ * The row is read here, after the end: the caller's was read before it, and another process may
+ * have resumed the run in between. Nobody can claim the ended run, so this row names its last
+ * executor, which `nothingCanWrite` judges. Never throws: the recorded end stands, and each
+ * failed or inconclusive release is logged and returned as one line for the operator.
+ */
+export async function releaseEndedRun(
+  {
+    store,
+    releaseRunResources,
+  }: Pick<WorkflowDeps, 'releaseRunResources'> & {
+    store: Pick<IWorkflowStore, 'getWorkflowRun' | 'listHolds' | 'getRunAncestry'>;
+  },
+  runId: string
+): Promise<string[]> {
+  const warnings: string[] = [];
+  try {
+    const run = await store.getWorkflowRun(runId);
+    if (!run) return [];
+    await releaseRunScratch(store, run);
+  } catch (err) {
+    getLog().warn({ workflowRunId: runId, err }, 'run_scratch.ended_run_lookup_failed');
+    warnings.push(
+      `Run ${runId} kept its scratch, because its row could not be read: ${String(err)}`
+    );
+  }
+  try {
+    warnings.push(...((await releaseRunResources?.(runId)) ?? []));
+  } catch (err) {
+    getLog().warn({ workflowRunId: runId, err }, 'run_resources.release_failed');
+    warnings.push(`Run ${runId} retained verification images: ${String(err)}`);
+  }
+  return warnings;
 }
 
 /**

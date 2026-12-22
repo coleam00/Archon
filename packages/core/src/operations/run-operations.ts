@@ -219,7 +219,7 @@ function cancelled(run: WorkflowRun, result: CancelWorkflowResult): RunCancelled
   const base = {
     runId: run.id,
     workflowName: run.workflow_name,
-    cleanupWarnings: result.kind === 'stopping' ? [] : (result.cleanupWarnings ?? []),
+    cleanupWarnings: result.cleanupWarnings ?? [],
   };
   if (result.kind === 'pending') return { ...base, stop: 'pending' };
   const cascadeFailures =

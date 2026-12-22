@@ -84,8 +84,8 @@ the ref a notice carries, with the chosen option ids (or the recommendation) and
 optional text. The host refuses an answer to a pause that is no longer open.
 Resume continues a paused or failed run; cancel cancels it. `RunActionResult`
 carries an answer or resume and whether it resumed, a stop its executor carries
-out (`stopping`, with the sub-runs it could not reach), or a stopped live owner
-with cleanup warnings, cascade failures and a blocked parent.
+out (`stopping`, with cleanup warnings and the sub-runs it could not reach), or a
+stopped live owner with cleanup warnings, cascade failures and a blocked parent.
 Unexpected host operation failures should become RPC errors, not a successful
 action result.
 

@@ -606,7 +606,7 @@ describe('abandonWorkflow', () => {
       status: 'running',
       metadata: { execution_owner: { host, pid, uid: process.getuid?.() } },
     });
-    mockGetWorkflowRun.mockResolvedValueOnce(run);
+    mockGetWorkflowRun.mockImplementation(async id => (id === run.id ? run : null));
 
     if (!kept)
       mockReleaseRunResources.mockRejectedValueOnce(new Error('root image removal denied'));
@@ -629,7 +629,9 @@ describe('abandonWorkflow', () => {
         id: `child-${randomUUID()}`,
         parent_run_id: root.id,
       });
-      mockGetWorkflowRun.mockResolvedValueOnce(root);
+      mockGetWorkflowRun.mockImplementation(
+        async id => [root, child].find(run => run.id === id) ?? null
+      );
       mockFindChildRuns.mockImplementation(async parentId => (parentId === root.id ? [child] : []));
       mockGetRunAncestry.mockResolvedValueOnce([root]);
       mockRequestDetachedRunStop.mockImplementationOnce(() =>
@@ -756,6 +758,7 @@ describe('abandonResumableRunsForConversation', () => {
       metadata: { execution_owner: { host: hostname(), pid, uid: process.getuid?.() } },
     });
     mockCancelResumableRunsForConversation.mockResolvedValueOnce([run]);
+    mockGetWorkflowRun.mockImplementation(async id => (id === run.id ? run : null));
 
     mockReleaseRunResources.mockClear();
     mockReleaseRunResources.mockRejectedValueOnce(new Error('reset image removal denied'));
