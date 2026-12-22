@@ -26,8 +26,8 @@ import { toBranchName } from '@archon/git';
 import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
 
 // The real logger, serialized as it would be written, so a test sees exactly what reaches
-// the log (an Error's message and stack included). Warnings are enabled before the store's
-// child logger exists, whatever LOG_LEVEL the run inherited.
+// the log (an Error's message and stack included). Warnings are enabled, whatever
+// LOG_LEVEL the run inherited.
 const logLines: string[] = [];
 const inheritedLogLevel = getLogLevel();
 setLogLevel('info');

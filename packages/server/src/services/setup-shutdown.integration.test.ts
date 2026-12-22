@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
 import { execFileAsync } from '@archon/git';
 import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 
@@ -60,35 +61,31 @@ test.skipIf(process.platform === 'win32')(
       }
     });\n`
     );
-    const configPath = join(root, 'sources.json');
-    await writeFile(
-      configPath,
-      JSON.stringify({
-        version: 1,
-        sources: [
-          {
-            sourceInstanceId: 'events',
-            module: modulePath,
-            config: {
-              binding: {
-                bindingId: 'hosted',
-                bindingRevision: null,
-                hostId: 'server-host',
-                runAsUserId: '22222222-2222-4222-8222-222222222222',
-                resource: 'repo:hosted',
-                capacity: 1,
-                overlap: 'queue',
-                launch: {
-                  cwd: project,
-                  workflowName: 'hosted',
-                  inputs: {},
-                  isolation: { kind: 'worktree' },
-                },
+    await writeEventFiles(
+      [
+        {
+          sourceInstanceId: 'events',
+          module: modulePath,
+          config: {
+            binding: {
+              bindingId: 'hosted',
+              bindingRevision: null,
+              hostId: 'server-host',
+              runAsUserId: '22222222-2222-4222-8222-222222222222',
+              resource: 'repo:hosted',
+              capacity: 1,
+              overlap: 'queue',
+              launch: {
+                cwd: project,
+                workflowName: 'hosted',
+                inputs: {},
+                isolation: { kind: 'worktree' },
               },
             },
           },
-        ],
-      })
+        },
+      ],
+      join(home, 'events')
     );
     const server = spawn(
       process.execPath,
@@ -103,7 +100,7 @@ test.skipIf(process.platform === 'win32')(
           ARCHON_TELEMETRY_DISABLED: '1',
           HOST: '127.0.0.1',
           ARCHON_TRIGGER_HOST: 'server-host',
-          ARCHON_WEBHOOK_SOURCES: configPath,
+          ARCHON_WEBHOOK_SOURCES: '',
         },
       }
     );

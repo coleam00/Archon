@@ -87,7 +87,10 @@ export const wakeLastPassSchema = z.object({
   lastRecordFailure: z
     .object({ since: z.string(), at: z.string(), path: z.string(), error: z.string() })
     .optional(),
-  /** The sources file the watcher loaded, so a reader can tell what the job observes. */
+  /**
+   * The hand-written sources file the watcher loaded. Only an older binary writes it: it shows
+   * that such a watcher still runs on that file (`oldSourcesUses`).
+   */
   sources: z.string().optional(),
   /**
    * Who wrote the record, so `archon update` and `wake schedule status` can tell the installed

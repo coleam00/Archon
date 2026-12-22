@@ -53,8 +53,7 @@ import {
   removeTempTree,
 } from '@archon/paths/test-utils';
 
-// Loggers take their level when created, and most are created on first use, so every
-// debug and trace line of the paths below is captured.
+// Every debug and trace line of the paths below is captured.
 rootLogger.level = 'trace';
 
 const { startPlatformAdapters } = await import('./platform-adapters');

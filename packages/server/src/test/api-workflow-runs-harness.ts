@@ -299,6 +299,7 @@ mock.module('@archon/paths', () => ({
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
@@ -662,7 +663,7 @@ export function makeApp(
     },
     adapters: NO_PLATFORM_ADAPTERS,
     githubAppAuthProvider: null,
-    webhookSources: undefined,
+    webhookSources: { hasSource: () => false, receive: async () => 'unauthenticated' },
     drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
     operatorDeps: serverOperatorDeps({
       platforms: new Map<string, RunDeliveryPlatform>([...chatPlatforms, ['web', mockWebAdapter]]),

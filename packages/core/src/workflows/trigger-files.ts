@@ -19,7 +19,7 @@ import {
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
 import type { BindingSource, TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 
 /** `ARCHON_HOME/triggers`: where run-ended trigger files are read from. */
 export function getTriggersPath(): string {
@@ -387,6 +387,20 @@ export async function readOrderBindings(
       'unread' in entry && entry.unread.loose.on === undefined ? [entry.unread] : []
     ),
   };
+}
+
+/**
+ * The files in `directory` nothing starts by itself: no `on`, no schedule. They are fired by an
+ * operator, a run or an order. A file that does not read is `trigger check`'s to report.
+ */
+export async function readFireOnlyBindings(
+  directory: string
+): Promise<{ file: string; config: TriggerConfig }[]> {
+  return ((await readTriggerFiles(directory)) ?? []).flatMap(entry =>
+    'unread' in entry || entry.config.on !== undefined || entry.config.schedule !== undefined
+      ? []
+      : [{ file: entry.file, config: entry.config }]
+  );
 }
 
 /** Every run-failed binding in `directory`, and the unread files that may be one. */

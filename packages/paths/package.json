@@ -43,6 +43,7 @@
     "./duration": "./src/duration.ts",
     "./rate-limit-backoff": "./src/rate-limit-backoff.ts",
     "./regexp": "./src/regexp.ts",
+    "./shell-word": "./src/shell-word.ts",
     "./github-token-env": "./src/github-token-env.ts",
     "./env-path": "./src/env-path.ts",
     "./home-identity": "./src/home-identity.ts",

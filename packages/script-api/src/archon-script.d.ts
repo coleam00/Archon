@@ -3776,6 +3776,29 @@ declare module 'archon:script' {
         readonly fix: string;
       }>;
     } | {
+      readonly kind: 'event_sources';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly files: ReadonlyArray<{
+        readonly file: string;
+        readonly reason: string;
+        readonly fix: string;
+      }>;
+    } | {
       readonly kind: 'container_leaked';
       readonly ref: string;
       readonly project: {
@@ -5160,6 +5183,29 @@ declare module 'archon:script' {
         readonly wakeWith: ReadonlyArray<string>;
       } | {
         readonly kind: 'unread_trigger_files';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly files: ReadonlyArray<{
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
+        }>;
+      } | {
+        readonly kind: 'event_sources';
         readonly ref: string;
         readonly project: {
           readonly key: string;

@@ -22,6 +22,7 @@ const mockExecFileAsync = mock(
 );
 
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeSafeDirectory: mock(async () => undefined),
   fetchBranch: mock(async () => undefined),
   execFileAsync: mockExecFileAsync,

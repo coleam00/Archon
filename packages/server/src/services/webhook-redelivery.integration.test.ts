@@ -17,7 +17,11 @@ import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/conne
 import { sourceBells } from '@archon/core/db/source-bells';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { retryRefusedStart } from '@archon/core/workflows/retry-start';
-import { loadWebhookSourceEntries } from '@archon/core/workflows/source-plugins';
+import {
+  loadTestSourceHost,
+  writeEventFiles,
+} from '@archon/core/workflows/event-files.test-fixture';
+import { getEventsPath } from '@archon/core/workflows/event-files';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -85,18 +89,10 @@ function checkBinding(overrides: Record<string, JsonValue>) {
   });
 }
 
-/** The receive host for a GitHub source with `bindings`: loading it again is the fix. */
-function github(bindings: JsonValue[]) {
-  return loadWebhookSourceEntries(
-    [
-      {
-        sourceInstanceId: 'github',
-        module: 'archon:github',
-        config: { version: 1, webhookSecretEnv: 'REDELIVERY_GITHUB', host: 'github.com', bindings },
-        // Nothing observes here; a source with a binding a read serves must declare it.
-        observe: { everySeconds: 180 },
-      },
-    ],
+/** A receive host over the install's owned files. */
+const receiveHost = () =>
+  loadTestSourceHost(
+    getEventsPath(),
     {
       acceptReceipt: input => store().acceptStartReceipt(input),
       isKnownUser: async id => id === USER_ID,
@@ -107,6 +103,20 @@ function github(bindings: JsonValue[]) {
     },
     { bundled: bundledSourcePlugins }
   );
+
+/** The receive host for a GitHub source with `bindings`: writing them again is the fix. */
+async function github(bindings: ReturnType<typeof binding>[]) {
+  await writeEventFiles([
+    {
+      sourceInstanceId: 'github',
+      module: 'archon:github',
+      config: { version: 1, webhookSecretEnv: 'REDELIVERY_GITHUB', host: 'github.com' },
+      // Nothing observes here; a source with a binding a read serves must declare it.
+      observe: { everySeconds: 180 },
+      bindings: bindings.map(binding => ({ binding })),
+    },
+  ]);
+  return receiveHost();
 }
 
 const checkRun = JSON.stringify({
@@ -285,7 +295,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     await refusing.receive('github', delivery('d-1'));
     const [refused] = await receipts();
     const route =
-      "fix what the refusal names, where a change to the sources file applies once the process that loads it restarts: the Archon server, or the wake watcher for an observed label (on the CLI: `archon serve` or `archon workflow wake --watch`); then redeliver delivery d-1 from the GitHub webhook's Recent Deliveries";
+      "fix what the refusal names, where a change to an event binding (on the CLI: `archon event list` names its file) applies on the running watcher's next pass, with no restart; then redeliver delivery d-1 from the GitHub webhook's Recent Deliveries";
     const items = await refusedStarts();
     expect(items).toEqual([
       expect.objectContaining({
@@ -439,28 +449,16 @@ describe('a redelivery of a delivery not refused while mapped stays a replay', (
 });
 
 describe('a Standard Webhooks message refused while its event was mapped', () => {
-  function standard(pointer: string) {
-    return loadWebhookSourceEntries(
-      [
-        {
-          sourceInstanceId: 'standard',
-          module: 'archon:standard-webhooks',
-          config: {
-            version: 1,
-            signingSecretEnv: 'REDELIVERY_STANDARD',
-            bindings: [binding({ inputMapping: { name: pointer } })],
-          },
-        },
-      ],
+  async function standard(pointer: string) {
+    await writeEventFiles([
       {
-        acceptReceipt: input => store().acceptStartReceipt(input),
-        isKnownUser: async id => id === USER_ID,
-        hasDeliveryReceipt: (source, id) => store().hasStartReceiptForDelivery(source, id),
-        getReceipt: id => store().getStartReceipt(id),
-        bells: sourceBells,
+        sourceInstanceId: 'standard',
+        module: 'archon:standard-webhooks',
+        config: { version: 1, signingSecretEnv: 'REDELIVERY_STANDARD' },
+        bindings: [{ binding: binding({ inputMapping: { name: pointer } }) }],
       },
-      { bundled: bundledSourcePlugins }
-    );
+    ]);
+    return receiveHost();
   }
 
   function message(id: string) {

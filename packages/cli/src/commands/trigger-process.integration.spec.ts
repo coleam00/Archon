@@ -20,10 +20,11 @@ import {
 } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { JsonValue } from '@archon/workflows/output-ref';
+import { z } from 'zod';
 import { getRunArtifactsDirForRoot } from '@archon/paths';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
-import { standardWebhooksSourceConfigSchema } from '@archon/adapters/sources/standard-webhooks/source-plugin';
+import { eventSourceFileSchema } from '@archon/core/workflows/event-files';
+import { writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
 import { isTerminalRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { CancelRefusedError } from '@archon/core/operations/workflow-operations';
 import { createSqlWorkflowOperations } from '@archon/core/workflows/sql-host';
@@ -257,21 +258,25 @@ describe('trigger durable execution', () => {
       config.binding.launch.cwd = projectRoot;
       // The server recipe defers to the guide's Standard Webhooks source; only
       // installation-local values are replaced.
-      const webhookJson = guide
-        .split('## Start workflows from any signed webhook')[1]
-        ?.split('### Sign a delivery')[0]
-        ?.match(/```json\n([\s\S]*?)```/)?.[1];
-      if (!webhookJson) throw new Error('Webhook source config missing');
-      const webhookSource = (
-        JSON.parse(webhookJson) as {
-          sources: [{ sourceInstanceId: string; config: unknown }];
-        }
-      ).sources[0];
-      const webhookConfig = standardWebhooksSourceConfigSchema.parse(webhookSource.config);
-      for (const binding of webhookConfig.bindings) {
-        binding.runAsUserId = runAsUserId;
-        binding.launch.cwd = projectRoot;
-      }
+      const webhookFiles = [
+        ...(guide
+          .split('## Start workflows from any signed webhook')[1]
+          ?.split('### Sign a delivery')[0]
+          ?.matchAll(/```json\n([\s\S]*?)```/g) ?? []),
+      ].map(([, text = '']): unknown => JSON.parse(text));
+      const webhookSource = eventSourceFileSchema.parse(webhookFiles[0]);
+      const { signingSecretEnv } = z
+        .object({ signingSecretEnv: z.string() })
+        .loose()
+        .parse(webhookSource.config);
+      const { binding } = z
+        .object({ binding: z.looseObject({ bindingId: z.string(), launch: z.looseObject({}) }) })
+        .parse(webhookFiles[1]);
+      const webhookBinding = {
+        ...binding,
+        runAsUserId,
+        launch: { ...binding.launch, cwd: projectRoot },
+      };
       const configPath = join(root, 'trigger.json');
       writeFileSync(configPath, JSON.stringify(config));
       const shellQuote = (value: string): string => "'" + value.replaceAll("'", "'\\''") + "'";
@@ -305,7 +310,7 @@ describe('trigger durable execution', () => {
         import createSource from ${JSON.stringify(join(packagesRoot, 'adapters/src/sources/standard-webhooks/source-plugin.ts'))};
         import { SourceReceiptDigestConflictError } from ${JSON.stringify(join(packagesRoot, 'workflows/src/resource-start-store.ts'))};
         const host = createSqlWorkflowHost();
-        const source = await createSource({ sourceInstanceId: ${JSON.stringify(webhookSource.sourceInstanceId)}, config: ${JSON.stringify(webhookConfig)} });
+        const source = await createSource({ sourceInstanceId: ${JSON.stringify(webhookSource.sourceInstanceId)}, config: ${JSON.stringify(webhookSource.config)}, bindings: [{ binding: ${JSON.stringify(webhookBinding)} }] });
         const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
           if (new URL(request.url).pathname === '/items') return Response.json(${JSON.stringify(items)});
           const result = await source.receive({ body: await request.text(), headers: Object.fromEntries(request.headers), receivedAt: new Date().toISOString() });
@@ -326,8 +331,7 @@ describe('trigger durable execution', () => {
         ARCHON_HOME: archonHome,
         DATABASE_URL: '',
         TOKEN_ENCRYPTION_KEY: 'ab'.repeat(32),
-        [webhookConfig.signingSecretEnv]:
-          'whsec_' + Buffer.from('recipe-test-key').toString('base64'),
+        [signingSecretEnv]: 'whsec_' + Buffer.from('recipe-test-key').toString('base64'),
       };
       const server = Bun.spawn([process.execPath, fixturePath], {
         cwd: projectRoot,
@@ -437,7 +441,7 @@ describe('trigger durable execution', () => {
     writeFileSync(runConfigPath, JSON.stringify({ env: { TRIGGER_CONFIG_PROOF: 'live-config' } }));
     const identity = await inProcess(archonHome, host => triggerCommand(host, 'whoami', [], {}));
     const { runAsUserId } = JSON.parse(identity.stdout) as { runAsUserId: string };
-    const forgeConfigPath = join(root, 'forge.json');
+    const forgeEvents = join(root, 'forge-events');
     const forgeBinding = {
       bindingId: 'pr-opened',
       hostId: 'integration-host',
@@ -452,18 +456,6 @@ describe('trigger durable execution', () => {
         isolation: { kind: 'in-place' },
       },
     };
-    const forgeConfig = {
-      version: 1,
-      webhookSecretEnv: 'ARCHON_SOURCE_PLUGIN_TEST_SECRET',
-      host: 'github.com',
-      bindings: [
-        {
-          ...forgeBinding,
-          selector: { kind: 'pr.lifecycle', actions: ['opened'] },
-          inputMapping: { count: { source: 'field', field: 'subject.number' } },
-        },
-      ],
-    };
     const packagesRoot = resolve(import.meta.dir, '../../..');
     const pluginInstall = join(root, 'installed-github-plugin');
     const built = await Bun.build({
@@ -475,31 +467,45 @@ describe('trigger durable execution', () => {
     if (!built.success)
       throw new Error(`Plugin build failed: ${built.logs.map(String).join('\n')}`);
     const modulePath = join(pluginInstall, 'source-plugin.mjs');
-    const hostConfig = (sourceConfig: JsonValue): JsonValue => ({
-      version: 1,
-      sources: [
-        {
-          sourceInstanceId: 'integration-github',
-          module: modulePath,
-          config: sourceConfig,
-        },
-      ],
-    });
-    writeFileSync(forgeConfigPath, JSON.stringify(hostConfig(forgeConfig)));
+    const writeForgeEvents = (count: Record<string, unknown>) =>
+      writeEventFiles(
+        [
+          {
+            sourceInstanceId: 'integration-github',
+            module: modulePath,
+            config: {
+              version: 1,
+              webhookSecretEnv: 'ARCHON_SOURCE_PLUGIN_TEST_SECRET',
+              host: 'github.com',
+            },
+            bindings: [
+              {
+                binding: {
+                  ...forgeBinding,
+                  selector: { kind: 'pr.lifecycle', actions: ['opened'] },
+                  inputMapping: { count },
+                },
+              },
+            ],
+          },
+        ],
+        forgeEvents
+      );
+    await writeForgeEvents({ source: 'field', field: 'subject.number' });
     const ingressScript = join(root, 'receive.ts');
     writeFileSync(
       ingressScript,
       `
       import { createHmac } from 'node:crypto';
       import { OpenAPIHono } from ${JSON.stringify(import.meta.resolve('@hono/zod-openapi'))};
-      import { loadWebhookSourcePlugins } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/source-plugins.ts'))};
+      import { loadTestSourceHost } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/event-files.test-fixture.ts'))};
       import { registerWebhookSourceRoutes } from ${JSON.stringify(join(packagesRoot, 'server/src/routes/webhooks.ts'))};
       import { closeDatabase } from ${JSON.stringify(join(packagesRoot, 'core/src/db/connection.ts'))};
       import { createSqlWorkflowHost } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/sql-host.ts'))};
       import { sourceBells } from ${JSON.stringify(join(packagesRoot, 'core/src/db/source-bells.ts'))};
       import { hasStartReceiptForDelivery } from ${JSON.stringify(join(packagesRoot, 'core/src/db/resource-starts.ts'))};
       const workflowHost = createSqlWorkflowHost();
-      const host = await loadWebhookSourcePlugins(${JSON.stringify(forgeConfigPath)}, {
+      const host = await loadTestSourceHost(${JSON.stringify(forgeEvents)}, {
         acceptReceipt: workflowHost.deps.store.acceptStartReceipt,
         isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
         hasDeliveryReceipt: hasStartReceiptForDelivery,
@@ -529,20 +535,7 @@ describe('trigger durable execution', () => {
     );
     await runProcess(ingressScript, projectRoot, archonHome, []);
     // Replaying after a policy edit retains the first resolved binding snapshot.
-    writeFileSync(
-      forgeConfigPath,
-      JSON.stringify(
-        hostConfig({
-          ...forgeConfig,
-          bindings: [
-            {
-              ...forgeConfig.bindings[0],
-              inputMapping: { count: { source: 'literal', value: 999 } },
-            },
-          ],
-        })
-      )
-    );
+    await writeForgeEvents({ source: 'literal', value: 999 });
     await runProcess(ingressScript, projectRoot, archonHome, []);
     const listing = await inProcess(archonHome, host => triggerCommand(host, 'list', [], {}));
     expect(JSON.parse(listing.stdout)).toEqual(
@@ -633,41 +626,41 @@ nodes:
       naming: 'source-plugin.mjs',
     });
     if (!standardBuild.success) throw new Error(standardBuild.logs.map(String).join('\n'));
-    const standardConfigPath = join(root, 'standard-webhooks.json');
-    writeFileSync(
-      standardConfigPath,
-      JSON.stringify({
-        version: 1,
-        sources: [
-          {
-            sourceInstanceId: 'integration-orders',
-            module: join(standardInstall, 'source-plugin.mjs'),
-            config: {
-              version: 1,
-              signingSecretEnv: 'ARCHON_STANDARD_WEBHOOKS_TEST_SECRET',
-              bindings: [
-                {
-                  ...bindingWithoutRevision,
-                  bindingId: 'order',
-                  inputMapping: { count: '/order/count' },
-                },
-                {
-                  ...bindingWithoutRevision,
-                  bindingId: 'undeclared',
-                  inputMapping: { undeclared: '/order/count' },
-                },
-                {
-                  ...bindingWithoutRevision,
-                  bindingId: 'undeclared-workflow',
-                  resource: 'integration:plain',
-                  launch: { ...bindingWithoutRevision.launch, workflowName: 'plain', inputs: {} },
-                  inputMapping: { count: '/order/count' },
-                },
-              ],
+    const standardEvents = join(root, 'standard-events');
+    await writeEventFiles(
+      [
+        {
+          sourceInstanceId: 'integration-orders',
+          module: join(standardInstall, 'source-plugin.mjs'),
+          config: { version: 1, signingSecretEnv: 'ARCHON_STANDARD_WEBHOOKS_TEST_SECRET' },
+          bindings: [
+            {
+              binding: {
+                ...bindingWithoutRevision,
+                bindingId: 'order',
+                inputMapping: { count: '/order/count' },
+              },
             },
-          },
-        ],
-      })
+            {
+              binding: {
+                ...bindingWithoutRevision,
+                bindingId: 'undeclared',
+                inputMapping: { undeclared: '/order/count' },
+              },
+            },
+            {
+              binding: {
+                ...bindingWithoutRevision,
+                bindingId: 'undeclared-workflow',
+                resource: 'integration:plain',
+                launch: { ...bindingWithoutRevision.launch, workflowName: 'plain', inputs: {} },
+                inputMapping: { count: '/order/count' },
+              },
+            },
+          ],
+        },
+      ],
+      standardEvents
     );
     const standardScript = join(root, 'receive-standard.ts');
     writeFileSync(
@@ -675,7 +668,7 @@ nodes:
       `
       import { createHmac } from 'node:crypto';
       import { OpenAPIHono } from ${JSON.stringify(import.meta.resolve('@hono/zod-openapi'))};
-      import { loadWebhookSourcePlugins } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/source-plugins.ts'))};
+      import { loadTestSourceHost } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/event-files.test-fixture.ts'))};
       import { registerWebhookSourceRoutes } from ${JSON.stringify(join(packagesRoot, 'server/src/routes/webhooks.ts'))};
       import { closeDatabase } from ${JSON.stringify(join(packagesRoot, 'core/src/db/connection.ts'))};
       import { createSqlWorkflowHost } from ${JSON.stringify(join(packagesRoot, 'core/src/workflows/sql-host.ts'))};
@@ -684,7 +677,7 @@ nodes:
       const workflowHost = createSqlWorkflowHost();
       process.env.ARCHON_STANDARD_WEBHOOKS_TEST_SECRET = 'whsec_' + Buffer.from('test-secret').toString('base64');
       let runAsUserRemoved = false;
-      const host = await loadWebhookSourcePlugins(${JSON.stringify(standardConfigPath)}, {
+      const host = await loadTestSourceHost(${JSON.stringify(standardEvents)}, {
         acceptReceipt: workflowHost.deps.store.acceptStartReceipt,
         isKnownUser: async id => !runAsUserRemoved && (await workflowHost.records.users.getUserById(id)) !== null,
         hasDeliveryReceipt: hasStartReceiptForDelivery,

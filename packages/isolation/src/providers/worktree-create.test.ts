@@ -1349,7 +1349,9 @@ describe('setup order and the setup lock', () => {
 
     const env = await provider.create(issueRequest);
 
-    expect(env.warnings?.join(' ')).toContain('git worktree unlock');
+    expect(env.warnings).toEqual([
+      expect.stringContaining(git.unlockWorktreeCommand(git.toWorktreePath(env.workingPath))),
+    ]);
   });
 });
 

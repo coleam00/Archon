@@ -23,6 +23,7 @@ import { backupDeclarations } from './operator-declarations/backup';
 import { capacityDeclarations } from './operator-declarations/capacity';
 import { databaseDeclarations } from './operator-declarations/database';
 import { credentialDeclarations } from './operator-declarations/credential';
+import { eventDeclarations } from './operator-declarations/event';
 import { holdDeclarations } from './operator-declarations/hold';
 import { isolationDeclarations } from './operator-declarations/isolation';
 import { itemDeclarations } from './operator-declarations/item';
@@ -45,6 +46,7 @@ export const operatorDeclarations = joinDeclarations(
   projectDeclarations,
   isolationDeclarations,
   triggerDeclarations,
+  eventDeclarations,
   runDeclarations,
   nodeSessionDeclarations,
   itemDeclarations,

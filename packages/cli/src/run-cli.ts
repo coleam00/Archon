@@ -172,7 +172,6 @@ async function parseCliArgs(args: string[], operations: CliOperations): Promise<
  * Commands default to warn: info records are engine internals that bury the
  * command's own output, even on stderr. `serve` is the exception: its logs are
  * its output, so they stay at info on stdout, as when the server runs directly.
- * Lazy loggers pick up this level at first creation.
  */
 function applyOutputPolicy(
   values: Record<string, unknown>,
@@ -462,6 +461,8 @@ const NO_GIT_COMMANDS = [
   'home',
   'tracker',
   'trigger',
+  // The event files are the install's.
+  'event',
   'hold',
   // The update acts on the checkout this CLI runs from, never the working directory.
   'update',
@@ -615,6 +616,8 @@ async function dispatchGatedCommand(
       return await routes.runTracker(ctx);
     case 'trigger':
       return await routes.runTrigger(ctx);
+    case 'event':
+      return await routes.runEvent(ctx);
     case 'update':
       return await routes.runUpdate(ctx);
     case 'version':

@@ -22,6 +22,7 @@ import { attentionClaimConformance } from './attention-claim-operations.conforma
 import { eventWaitConformance } from './event-wait-operations.conformance';
 import { triggerConformance } from './trigger-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
+import { eventConformance } from './event-operations.conformance';
 import { trackerConformance } from './tracker-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
 import { databaseConformance } from './database-operations.conformance';
@@ -131,6 +132,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runEndTurnConformance,
   nodeSessionConformance,
   capacityConformance,
+  eventConformance,
   trackerConformance,
   isolationConformance,
   itemConfigConformance,
@@ -379,6 +381,7 @@ export function runOperatorConformance(
           return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
         },
         capacity: { store },
+        events: { bundled: {}, codebases: records.codebases },
         runCleanup: { store },
         triggerRepairs: { store },
         itemConfig: { store },

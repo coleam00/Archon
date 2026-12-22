@@ -60,7 +60,7 @@ import {
   resolveProjectStorageKey,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { parseGitRemote } from '@archon/paths/git-remote';
 import { findCommandFiles } from '../utils/commands';

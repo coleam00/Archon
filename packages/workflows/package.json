@@ -11,7 +11,6 @@
     "./run-model-efforts": "./src/run-model-efforts.ts",
     "./run-records": "./src/run-records.ts",
     "./start-refusal": "./src/start-refusal.ts",
-    "./shell-word": "./src/shell-word.ts",
     "./pack-settings": "./src/pack-settings.ts",
     "./run-credential-env": "./src/run-credential-env.ts",
     "./run-git-credential-binding": "./src/run-git-credential-binding.ts",

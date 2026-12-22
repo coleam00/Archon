@@ -1,0 +1,106 @@
+/** How `archon event list` reads as CLI text. The command itself is the operator table's. */
+import type { eventOperationEntries } from '@archon/core/operations/event-operations';
+import type { EventsRead, ListedEventBinding } from '@archon/core/workflows/events-read';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import type { OperationText } from './operator-operations';
+
+/** How a binding's events arrive, in words. */
+function servedText({ described, observed, everySeconds, delivered, reason }: ListedEventBinding) {
+  if (!described) return reason ?? 'not described';
+  const ways = [
+    ...(observed ? [`observed every ${String(everySeconds)}s`] : []),
+    ...(delivered ? ['delivered'] : []),
+  ];
+  return `${ways.join(' and ') || 'nothing starts it'}${reason === null ? '' : ` (${reason})`}`;
+}
+
+/** Who may start a binding by adding its label. */
+const labellersText = (labellers: string[] | null): string =>
+  labellers === null
+    ? 'anyone'
+    : labellers.join(', ') || 'nobody: its limits have no login in common';
+
+function bindingLines(binding: ListedEventBinding): string[] {
+  const { bindingId, workflow, event, repo, labels, settings, lastRead, lastFailure, fault } =
+    binding;
+  const chosen = [
+    ...(settings.label === undefined ? [] : [`label ${settings.label}`]),
+    ...(settings.labellers === undefined ? [] : [`labellers ${settings.labellers.join(', ')}`]),
+  ];
+  const on = [event, repo && `on ${repo.host}/${repo.path}`].filter(Boolean).join(' ');
+  return [
+    `  ${bindingId} (${binding.sourceInstanceId})${workflow === null ? '' : ` starts ${workflow}`}${on === '' ? '' : `: ${on}`}`,
+    ...labels.map(
+      ({ label, labellers }) => `    label ${label}, added by ${labellersText(labellers)}`
+    ),
+    `    ${servedText(binding)}`,
+    ...(binding.described && !binding.observed
+      ? []
+      : [`    ${lastRead === null ? 'not read yet' : `last read ${lastRead}`}`]),
+    ...(lastFailure === null ? [] : [`    last failure ${lastFailure.at}: ${lastFailure.error}`]),
+    ...(chosen.length === 0 ? [] : [`    set: ${chosen.join('; ')}`]),
+    ...(fault === null ? [] : [`    does not load: ${fault.reason}`, `    fix: ${fault.fix}`]),
+    `    file: ${binding.file}`,
+  ];
+}
+
+/** Lines under their heading, or nothing. */
+const headed = (heading: string, lines: readonly string[]): string[] =>
+  lines.length === 0 ? [] : [heading, ...lines];
+
+const reportLines = (heading: string, reports: readonly TriggerFileReport[]): string[] =>
+  headed(
+    heading,
+    reports.flatMap(({ reason, fix }) => [`  ${reason}`, `    fix: ${fix}`])
+  );
+
+export function eventsText(read: EventsRead): string {
+  const { sources, projects, watchers, faults, oldSources, olderWakers } = read;
+  return [
+    // A source file that does not read is among the faults, and is not a missing one.
+    ...(sources.length + faults.length === 0
+      ? [
+          `No event source is configured in ${read.directory}. Add one: archon event source add <file>`,
+        ]
+      : headed(
+          'Sources:',
+          sources.map(
+            ({ sourceInstanceId, module, everySeconds, loaded, file }) =>
+              `  ${sourceInstanceId}: ${module}, ${everySeconds === null ? 'does not observe' : `polled every ${String(everySeconds)}s`}${loaded ? '' : ', does not load as it is'} (${file})`
+          )
+        )),
+    ...projects.flatMap(({ project, events, fires }) => [
+      ...headed(`${project?.name ?? 'No registered project'}:`, [
+        ...events.filter(({ cwd }) => cwd !== null).flatMap(bindingLines),
+        ...fires.flatMap(({ bindingId, workflow, command }) => [
+          `  ${bindingId} starts ${workflow} when fired:`,
+          `    ${command}`,
+        ]),
+      ]),
+      ...headed(
+        'Project not known, because these do not load or are not described:',
+        events.filter(({ cwd }) => cwd === null).flatMap(bindingLines)
+      ),
+    ]),
+    ...(watchers.length === 0
+      ? ['No watcher has recorded a pass: archon workflow wake schedule install, or archon serve']
+      : [
+          'Watchers:',
+          ...watchers.flatMap(({ name, standing, at, differences }) => [
+            `  ${name}: ${standing}, last pass ${at}`,
+            ...(standing === 'ended' ? [] : differences.map(line => `    ${line}`)),
+          ]),
+        ]),
+    ...olderWakers.map(
+      ({ pid }) => `  a waker (pid ${String(pid)}) runs an older Archon, which reads none of these`
+    ),
+    ...reportLines('Files that do not load:', faults),
+    ...reportLines('Old sources file:', oldSources),
+  ].join('\n');
+}
+
+type EventEntries = typeof eventOperationEntries;
+
+export const EVENT_OPERATION_TEXT: {
+  [Name in keyof EventEntries]: OperationText<EventEntries[Name]>;
+} = { eventList: { text: async read => eventsText(read) } };

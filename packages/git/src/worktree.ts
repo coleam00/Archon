@@ -14,6 +14,7 @@ import {
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { isMissingPathError } from '@archon/paths/missing-path';
+import { shellWord } from '@archon/paths/shell-word';
 import { readIndexHiding, readRemovalWork, removalWorkReason } from './branch';
 import { execFileAsync } from './exec';
 import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
@@ -271,6 +272,14 @@ export async function unlockWorktree(
 }
 
 /**
+ * The command an operator runs, from any directory, to release a worktree's lock. It runs
+ * inside the worktree, so it names no repository.
+ */
+export function unlockWorktreeCommand(worktreePath: WorktreePath): string {
+  return `git -C ${shellWord(worktreePath)} worktree unlock .`;
+}
+
+/**
  * Read a worktree's lock, or `null` when it is not locked.
  *
  * Reads the `locked` file in the worktree's administrative directory, which
@@ -335,7 +344,7 @@ export async function worktreeRemovalBlocker(
   if (lock)
     return {
       kind: 'locked',
-      message: `it is locked${lock.reason ? ` (${lock.reason})` : ''}; run git worktree unlock ${worktreePath}`,
+      message: `it is locked${lock.reason ? ` (${lock.reason})` : ''}; run ${unlockWorktreeCommand(worktreePath)}`,
     };
   if (await containsSubmodules(worktreePath))
     return {

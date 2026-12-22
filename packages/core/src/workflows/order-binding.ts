@@ -4,7 +4,7 @@
  * same by the rule registration compares remotes with (`remoteIdentity`).
  */
 import { projectKeyForCodebase } from '@archon/paths';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import type { Codebase } from '../schemas/codebase';
 import {
   CheckoutCodebaseAmbiguousError,
