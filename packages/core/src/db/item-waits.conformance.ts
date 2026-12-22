@@ -425,6 +425,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         hasDeliveryReceipt: (source, delivery) =>
           harness.store.hasStartReceiptForDelivery(source, delivery),
         getReceipt: id => harness.store.getStartReceipt(id),
+        bells: { ring: async () => undefined, recent: async () => [] },
       });
       const reads: string[] = [];
       const unread = async (): Promise<never> => {
@@ -532,6 +533,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         hasDeliveryReceipt: (source, delivery) =>
           harness.store.hasStartReceiptForDelivery(source, delivery),
         getReceipt: id => harness.store.getStartReceipt(id),
+        bells: { ring: async () => undefined, recent: async () => [] },
       });
       const reads: string[] = [];
       const unread = async (): Promise<never> => {
@@ -978,6 +980,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
           hasDeliveryReceipt: (source, delivery) =>
             harness.store.hasStartReceiptForDelivery(source, delivery),
           getReceipt: id => harness.store.getStartReceipt(id),
+          bells: { ring: async () => undefined, recent: async () => [] },
         });
         const unexpected = async (): Promise<never> => {
           throw new Error('Only reviews are read for a review wait');
@@ -1094,6 +1097,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         hasDeliveryReceipt: (source, delivery) =>
           harness.store.hasStartReceiptForDelivery(source, delivery),
         getReceipt: id => harness.store.getStartReceipt(id),
+        bells: { ring: async () => undefined, recent: async () => [] },
       });
       const reads: string[] = [];
       const unexpected = async (): Promise<never> => {

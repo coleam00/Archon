@@ -230,9 +230,9 @@ export async function continueSignaledWait(
 }
 
 /**
- * Observes open item waits for an install that receives no webhooks (the sources in
- * `ARCHON_WEBHOOK_SOURCES` that declare `observe`), and hands each start it admits to its
- * executor.
+ * Observes open item waits and declared reads through the sources in `ARCHON_WEBHOOK_SOURCES`
+ * that declare `observe`: on each source's interval, and at once when a delivery a server took
+ * rings for them. Hands each start it admits to its executor.
  */
 export interface WakeObservation {
   observer: ItemWaitObserver;
@@ -399,6 +399,7 @@ async function reportObserved(
 ): Promise<boolean> {
   const {
     source,
+    cause,
     waits,
     labels,
     openedIssues,
@@ -414,6 +415,7 @@ async function reportObserved(
       ok,
       action: 'observe',
       source,
+      cause,
       waits,
       labels,
       openedIssues,
@@ -426,7 +428,7 @@ async function reportObserved(
     });
   else {
     console.log(
-      `observe ${source}: ${String(waits)} wait(s), ${String(labels)} label(s), ${openedIssues ? `${String(openedIssues)} opened-issue read(s), ` : ''}${String(reads)} read(s), ${String(started)} start(s)${conflicts ? `, ${String(conflicts)} conflicting deliveries` : ''}${ok ? '' : `; ${error}`}`
+      `observe ${source} (${cause}): ${String(waits)} wait(s), ${String(labels)} label(s), ${openedIssues ? `${String(openedIssues)} opened-issue read(s), ` : ''}${String(reads)} read(s), ${String(started)} start(s)${conflicts ? `, ${String(conflicts)} conflicting deliveries` : ''}${ok ? '' : `; ${error}`}`
     );
     for (const { wait, reason } of unserved)
       console.log(
@@ -568,6 +570,20 @@ function wakeControl(
   };
 }
 
+/** How often a watch makes an observation pass, and how often between them it asks for one. */
+const OBSERVE_PASS_SECONDS = 5;
+
+/**
+ * Sleep until the next observation pass: `OBSERVE_PASS_SECONDS`, or less when a delivery rang
+ * or a wait opened. When that cannot be asked, the pass goes ahead and reports what is wrong.
+ */
+async function untilNextPass(observer: ItemWaitObserver, control: WakeControl): Promise<void> {
+  for (let second = 0; second < OBSERVE_PASS_SECONDS; second++) {
+    await control.sleep(1_000);
+    if (control.stopped() || (await observer.rung(new Date()).catch(() => true))) return;
+  }
+}
+
 /**
  * Observation's own loop. It runs beside the continuation loop, not inside it, because a
  * continuation pass awaits every resumed run to its end: a run that takes twenty minutes
@@ -600,7 +616,7 @@ async function observeLoop(
     ok = passOk && ok;
     await record('observe', passOk, errors);
     if (!watch || control.stopped()) break;
-    await control.sleep(5_000);
+    await untilNextPass(observation.observer, control);
   } while (!control.stopped());
   return ok;
 }

@@ -37,9 +37,45 @@ export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema.refine
   }
 );
 
+const changedRepoSchema = z.object({ host: z.string().min(1), path: z.string().min(1) }).strict();
+
+/**
+ * What a verified delivery says may have changed, by the observe reads that would show it:
+ * those of the open waits about a commit or a branch, or on a pull request; and the declared
+ * reads of a label, or of newly opened issues, in the repository. It decides nothing: the
+ * read does.
+ */
+export const sourceChangeSchema = z.discriminatedUnion('kind', [
+  z
+    .object({ kind: z.literal('commit'), repo: changedRepoSchema, revision: z.string().min(1) })
+    .strict(),
+  z
+    .object({ kind: z.literal('branch'), repo: changedRepoSchema, branch: z.string().min(1) })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('pr'),
+      repo: changedRepoSchema,
+      number: z.number().int().positive(),
+    })
+    .strict(),
+  z
+    .object({ kind: z.literal('label'), repo: changedRepoSchema, label: z.string().min(1) })
+    .strict(),
+  z.object({ kind: z.literal('opened-issues'), repo: changedRepoSchema }).strict(),
+]);
+export type SourceChange = z.infer<typeof sourceChangeSchema>;
+
 export const webhookSourceResultSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('rejected'), reason: z.literal('unauthenticated') }).strict(),
-  z.object({ status: z.literal('received'), acceptance: sourcePluginAcceptanceSchema }).strict(),
+  z
+    .object({
+      status: z.literal('received'),
+      acceptance: sourcePluginAcceptanceSchema,
+      /** Each rings the source's bell, so its observer makes the reads it names now. */
+      changes: z.array(sourceChangeSchema).optional(),
+    })
+    .strict(),
 ]);
 export type WebhookSourceResult = z.infer<typeof webhookSourceResultSchema>;
 
@@ -60,8 +96,8 @@ export interface ObservedItemWait {
    */
   remote: string | null;
   /**
-   * The wait's deadline has passed; it is still read because its wake is in the source's
-   * `pastDeadlineWakes`. A plugin reads it only for a binding whose event no webhook carries,
+   * The wait's deadline has passed; the poll still reads it because its wake is in the source's
+   * `pastDeadlineWakes`. Not set when a delivery named the wait: its event is not late to read. A plugin reads it only for a binding whose event no webhook carries,
    * such as settled checks; the others keep their cutoff at the deadline.
    */
   pastDeadline?: true;
@@ -163,6 +199,11 @@ export type ObservedOpenedIssues = z.input<typeof observedOpenedIssuesSchema>;
 
 /** Bindings of a kind no observe read serves, such as a comment binding, with why. */
 export const unservedBindingsSchema = z.array(unservedBindingSchema);
+
+/** See `WebhookSourcePlugin.bells`. */
+export const sourceBellsSchema = z
+  .object({ remoteAliases: z.record(z.string(), z.string()) })
+  .strict();
 
 /**
  * The forge reads a source may make while it observes. Each refuses what nothing passed to
@@ -272,18 +313,26 @@ export interface WebhookSourcePlugin {
   /** See `pastDeadlineWakesSchema`; none when absent. */
   readonly pastDeadlineWakes?: z.input<typeof pastDeadlineWakesSchema>;
   /**
-   * The bindings of this source that no observe read serves, with why, so an install with
-   * no webhooks is told instead of the binding never starting.
+   * The bindings of this source that no observe read serves, with why: on a source that
+   * receives no webhooks they never start, and on one that does they start from the delivery.
    */
   readonly unservedBindings?: readonly UnservedBinding[];
   /**
-   * The events a webhook would have delivered, for an install that receives none: for the
-   * state the open waits name, and for the open issues carrying a label in `labels`. A wait
-   * that names no binding of this source gets no entry; one this source binds but cannot
-   * read is `unserved`, with why. `labels` holds only reads this source declared. A read's
-   * `seenSince` is when the engine first saw it, or `null` on that first sight: a label
-   * added before it is recorded as seen and starts nothing, and on the first sight every
-   * label listed is.
+   * Present when this source takes deliveries and leaves some of its bindings to its observe
+   * reads: its deliveries then name `changes`, and the engine refuses to load it without
+   * `observe`. `remoteAliases` are the addresses the forge declares for its hosts, by which a
+   * wait's project is matched with a change's repository.
+   */
+  readonly bells?: Readonly<z.infer<typeof sourceBellsSchema>>;
+  /**
+   * The events the reads it is handed show: for the state the open waits name, and for the
+   * open issues carrying a label in `labels`. The engine hands on every open wait and declared
+   * read when the source's interval has passed, and only those a delivery's `changes` name, or
+   * a wait that just opened, in between. A wait that names no binding of this source gets no
+   * entry; one this source binds but cannot read is `unserved`, with why. `labels` holds only
+   * reads this source declared. A read's `seenSince` is when the engine first saw it, or
+   * `null` on that first sight: a label added before it is recorded as seen and starts
+   * nothing, and on the first sight every label listed is.
    *
    * `openedIssues` holds the declared opened-issue reads past their first sight, each with
    * the `since` to list from; every issue listed is new and starts its binding. It is absent
@@ -302,6 +351,11 @@ export interface WebhookSourcePlugin {
 export type WebhookSourcePluginFactory = (input: {
   sourceInstanceId: string;
   config: unknown;
+  /**
+   * The host takes no deliveries and never calls `receive`, so the plugin must not require
+   * its receiving secret.
+   */
+  observingOnly?: true;
 }) => WebhookSourcePlugin | Promise<WebhookSourcePlugin>;
 
 /**

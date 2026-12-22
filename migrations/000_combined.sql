@@ -1466,6 +1466,22 @@ ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_number INTE
 -- meets a branch wait, and it reads the unknown kind as no subject.
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS about_kind TEXT NOT NULL DEFAULT 'commit';
 
+-- Bells: what a verified delivery says may have changed, for the source's observer, in
+-- whichever process it runs, to read now. One row per thing; ringing it again gives it a new
+-- ring_id. `name` is the commit, branch, pull request number or label, or '' for a
+-- repository's opened issues. A hint, not a record: rows are deleted minutes after they are
+-- rung, and the source's poll covers a bell nobody heard.
+CREATE TABLE IF NOT EXISTS remote_agent_source_bells (
+  source_instance_id TEXT NOT NULL,
+  repo_host TEXT NOT NULL,
+  repo_path TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  ring_id TEXT NOT NULL,
+  rung_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  PRIMARY KEY (source_instance_id, repo_host, repo_path, kind, name)
+);
+
 -- The surface a state write outside a run came through (cli, api, ...). Nullable:
 -- rows written before it existed came through the CLI.
 ALTER TABLE remote_agent_state_revisions ADD COLUMN IF NOT EXISTS writer_via TEXT;
