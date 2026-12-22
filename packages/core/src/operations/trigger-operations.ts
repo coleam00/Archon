@@ -50,7 +50,8 @@ export const triggerRetryRefusalSchema = z.discriminatedUnion('code', [
   }),
   /**
    * The start cannot be started again: it recorded none (refused while its inputs were
-   * mapped), or for a start a run caused, its trigger file was removed or changed since.
+   * mapped), it keeps none (refused after it was recorded, with no intent kept), or for a
+   * start a run caused, its trigger file was removed or changed since.
    */
   z.object({ code: z.literal('not_retryable'), message: z.string() }),
   /**

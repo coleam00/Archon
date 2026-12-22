@@ -80,8 +80,8 @@ The isolation PR lookup conformance test requires `jq` on PATH to execute the pr
 
 Optional `bun run validate` runs `cli-import-boundary`, `package-edges`,
 `generated-files`, `type-check`, `lint`, `ratchet`,
-`format`, `installer` (POSIX only), `package-tests`, `cli-tests`, `core-tests`, and
-`script-tests`.
+`format`, `installer` (POSIX only), `auth-service-tests`, `package-tests`, `cli-tests`,
+`core-tests`, and `script-tests`.
 The generated group checks the Pi vendor map, the capability matrix,
 provider and chat contract schemas, API types, and the SDLC pack's generated
 workflow output types. Tests default to 20 seconds on every
@@ -138,9 +138,9 @@ format, generated files, the ratchet), the Linux test jobs (`test`, `test-script
 job on every platform, and that run is the complete verification of a merge. On Windows a push
 to `dev` runs only the Windows set (`windows-set`, see "How a test joins the Windows set"
 below); a push to `main` also runs the whole suite there. Once a day a scheduled run runs, for
-`dev`, the whole suite on Windows and the scheduled-only test files on Linux (see "How a test
-joins the scheduled set" below), and no other job a change selects, when `dev` has a commit no
-completed scheduled run covered; a scheduled run that succeeded or failed counts, a cancelled one
+`dev`, the whole suite on Windows and the scheduled-only checks (the scheduled-only test files
+on Linux, see "How a test joins the scheduled set" below, and the Windows schedule tick), and
+no other job a change selects, when `dev` has a commit no completed scheduled run covered; a scheduled run that succeeded or failed counts, a cancelled one
 does not. A failed scheduled run comments on the open issue titled "Scheduled test suite fails
 on dev", or opens it, with the failed jobs and the failing tests their logs name. These jobs wait
 for the push:
@@ -149,7 +149,7 @@ for the push:
 | --- | --- |
 | `windows-set`, `file-store-primitives-macos` | nothing narrower than the list below |
 | `test-windows`, `test-scripts-windows`, `test-pack-windows` (the whole suite on Windows) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
-| `scheduled-tests` (the scheduled-only test files) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
+| `scheduled-tests` (the scheduled-only test files), `windows-schedule-tick` (the Windows schedule tick) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
 | `docker-build` | `Dockerfile`, `.dockerignore`, `docker-entrypoint.sh`, or a script the image build or its upgrade test runs |
 | `serve-binary` | `scripts/build-binaries.sh`, `scripts/smoke-release-binaries.ts`, or a smoke script it runs |
 
@@ -175,10 +175,13 @@ run on `dev`, or, when no test in the Windows set reaches it, in the next schedu
 which opens or comments on the scheduled failure issue.
 
 A Windows schedule tick runs end to end in its own workflow, `windows-schedule-tick.yml`, on a
-pull request that changes a file the tick runs through, as its `paths:` list names them, daily
-on `dev`, and on dispatch. It builds `archon.exe`, installs a one-node bash workflow on a
-timer and starts the binding one hop further from the terminal each time, up to `schtasks /Run`;
-its step summary names the first hop whose run failed.
+pull request that changes a file the tick runs through, as its `paths:` list names them, and on
+dispatch. The Test Suite also runs it as `windows-schedule-tick` wherever it runs the
+scheduled-only checks: daily on `dev`, on a push to `main`, on a pull request whose change runs
+every job, and on a dispatch with `-f scheduled-tests=true`. That daily run catches a change to a
+file the hand-kept `paths:` list misses, and a failure there reaches the scheduled failure issue.
+It builds `archon.exe`, installs a one-node bash workflow on a timer and starts the binding one
+hop further from the terminal each time, up to `schtasks /Run`; its step summary names the first hop whose run failed.
 
 A change touching only prose or files no check reads skips the test, service and binary jobs.
 `scripts/should-run-test-suite.ts` decides which files those are: Markdown and the docs site

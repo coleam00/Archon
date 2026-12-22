@@ -18,6 +18,25 @@ export class WorkflowSourceIntegrityError extends Error {
   }
 }
 
+/**
+ * A keyed run's store entry, or its `runs/<id>` link to that entry, is missing. The link is
+ * the run's one reference to its entry and is never recreated, so this does not clear: the
+ * run fails with stop reason `source_unavailable`, wherever it is found (the executor, or a
+ * resume's admission).
+ */
+export class WorkflowSourceGoneError extends WorkflowSourceIntegrityError {
+  constructor(
+    message: string,
+    /** The missing entry or link. */
+    readonly path: string,
+    /** The run's source path: its link to the entry. */
+    readonly root: string
+  ) {
+    super(message, path);
+    this.name = 'WorkflowSourceGoneError';
+  }
+}
+
 export class WorkflowSourceUnavailableError extends WorkflowSourceIntegrityError {
   constructor(
     readonly path: string,
@@ -55,9 +74,10 @@ export function sourceReadError(path: string, error: unknown): unknown {
  * Invalid file/directory shapes are recoverable only where the inventory proves the
  * expected file or directory belonged.
  *
- * A capture missing from this host (`ENOENT`) counts: captures live on the host that made
- * them, so another host may still read it. If it never returns, the continuation host's
- * pre-admission check refuses the run and warns after repeated refusals.
+ * A per-run capture missing from this host (`ENOENT`) counts: such captures live on the host
+ * that made them, so another host may still read it. If it never returns, the continuation
+ * host's pre-admission check refuses the run and warns after repeated refusals. A keyed run
+ * whose store entry or link is gone ({@link WorkflowSourceGoneError}) does not count: it fails.
  */
 export function isSourceReadFailure(error: unknown, verifiedFiles?: ReadonlySet<string>): boolean {
   if (error instanceof WorkflowSourceUnavailableError) return true;

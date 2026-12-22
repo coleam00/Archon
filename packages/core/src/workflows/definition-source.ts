@@ -12,13 +12,14 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import {
+  ConfiguredBaseBranchNotFoundError,
   execFileAsync,
-  fetchWithRetry,
+  fetchBranch,
   getDefaultBranch,
   toBranchName,
   toRepoPath,
 } from '@archon/git';
-import { resolveWorktreeBase } from '@archon/isolation';
+import { baseBranchFix, resolveWorktreeBase, type BaseBranchSource } from '@archon/isolation';
 import { getArchonTempPath } from '@archon/paths';
 import type { WorkflowDeps } from '@archon/workflows/deps';
 import type { BaseRunDefinitions, RunDefinitions } from '@archon/workflows/schemas/run-metadata';
@@ -62,6 +63,8 @@ export interface LayeredDefinitionsInput {
   baseOverride?: string;
   /** The registered project's default branch. */
   defaultBranch?: string;
+  /** The registered project this base belongs to, for an actionable default-branch refusal. */
+  project?: { id: string; name: string };
   /**
    * The environment the base's remote reads (default-branch detection and the fetch)
    * authenticate with; this process's env when unset. A binding start sets it to its
@@ -177,7 +180,7 @@ export async function withLayeredDefinitions<T>(
  */
 export async function resolveDefinitionsBase(
   input: LayeredDefinitionsInput
-): Promise<{ remote: string | undefined; branch: string }> {
+): Promise<{ remote: string | undefined; branch: string; source?: BaseBranchSource }> {
   const repoPath = input.repoPath ?? input.checkout;
   try {
     const worktreeConfig = (await loadRepoConfig(repoPath)).worktree ?? null;
@@ -191,6 +194,7 @@ export async function resolveDefinitionsBase(
       branch:
         base.branch ??
         (await getDefaultBranch(toRepoPath(input.checkout), base.remote, input.remoteEnv)),
+      ...(base.source === undefined ? {} : { source: base.source }),
     };
   } catch (error) {
     throw new DefinitionSourceError(
@@ -260,11 +264,11 @@ async function fetchBase(
   input: LayeredDefinitionsInput
 ): Promise<{ remote: string | undefined; branch: string; commit: string }> {
   const repo = toRepoPath(input.checkout);
-  const { remote, branch } = await resolveDefinitionsBase(input);
+  const { remote, branch, source } = await resolveDefinitionsBase(input);
   const ref = baseRefName({ remote, branch });
   try {
     if (remote !== undefined)
-      await fetchWithRetry(repo, [remote, `+refs/heads/${branch}:refs/remotes/${ref}`], {
+      await fetchBranch(repo, remote, toBranchName(branch), {
         timeout: FETCH_TIMEOUT_MS,
         env: input.remoteEnv,
       });
@@ -274,8 +278,13 @@ async function fetchBase(
     ).trim();
     return { remote, branch, commit };
   } catch (error) {
+    // The named branch is proven absent: the fix is the setting that named it.
+    const fix =
+      error instanceof ConfiguredBaseBranchNotFoundError && source !== undefined
+        ? baseBranchFix(source, input.project)
+        : undefined;
     throw new DefinitionSourceError(
-      `Cannot read ${ref}, the base branch this run's definitions come from: ${(error as Error).message}`,
+      `Cannot read ${ref}, the base branch this run's definitions come from: ${(error as Error).message}${fix === undefined ? '' : ` ${fix}`}`,
       { cause: error }
     );
   }
@@ -378,7 +387,10 @@ async function readView<T>(read: () => Promise<T>): Promise<T> {
 }
 
 /** What a binding's definitions need to know about the registered project it launches in. */
-export type DefinitionsProject = Pick<Codebase, 'kind' | 'name' | 'default_cwd' | 'default_branch'>;
+export type DefinitionsProject = Pick<
+  Codebase,
+  'id' | 'kind' | 'name' | 'default_cwd' | 'default_branch'
+>;
 
 type BindingLaunch = Pick<ResourceStartBindingIntent['launch'], 'discoveryCwd' | 'isolation'>;
 
@@ -415,6 +427,7 @@ export function bindingDefinitionsPlan(
         landing ??
         (launch.isolation.kind === 'worktree' ? launch.isolation.baseOverride : undefined),
       defaultBranch: project?.default_branch?.trim() || undefined,
+      ...(project === null ? {} : { project: { id: project.id, name: project.name } }),
     },
   };
 }

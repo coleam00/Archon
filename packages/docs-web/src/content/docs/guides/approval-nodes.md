@@ -64,7 +64,7 @@ owner of a run on a chat platform is then notified by push instead, once per pau
 `stop` node is what ends it; leave it out when a rejection should continue
 somewhere else. A run ended by its `stop` node is recorded `cancelled`, but it is
 not a failure: the Web UI labels the run `Ended by the workflow`. A followed
-`archon workflow run` exits 1 for it, as for any cancelled run.
+`archon workflow run` exits 0 for it and prints `Ended by the workflow at node ...`.
 
 ## Forms
 

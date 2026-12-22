@@ -27,6 +27,7 @@ import {
   type SourceReceiptAcceptance,
   withCheckoutFrom,
 } from '@archon/workflows/schemas/resource-start';
+import { splitEventDerived } from '@archon/workflows/schemas/event-derived-intent';
 import { getDatabaseType, getDatabase, pool } from './connection';
 import type { ItemAnswerRows } from '@archon/workflows/item-answers';
 import { readItemAnswerRowsIn, readRunMetadataIn } from './item-asks';
@@ -373,7 +374,9 @@ async function resolveWake(
   // A wake rejected before any wait was matched keeps the binding's template, without the
   // event's inputs or pull request, to name its workflow and place it; its item goes in its
   // own slot. Never on a carried refusal: its `retryable` reads `intent`.
-  const { eventInputs: _event, checkoutFrom: _from, checkoutPr: _pr, itemKey, ...template } = rest;
+  const {
+    rest: { itemKey, ...template },
+  } = splitEventDerived(rest);
   const rejected = (reason: string) =>
     notStarted('rejected', reason, {
       intent: template,

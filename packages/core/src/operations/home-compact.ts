@@ -85,7 +85,7 @@ const backupCompact = operationOver<HomeBackupDeps>()(operatorDeclarations.backu
       'store_unreadable',
     ],
   },
-  run: async (deps, _input, actor) => {
+  run: async (deps, _input, actor, via) => {
     const storeRefused = compactStoreRefusal(await deps.install.storeKind());
     if (storeRefused) return storeRefused;
     const database = getSqliteDbPath();
@@ -112,6 +112,7 @@ const backupCompact = operationOver<HomeBackupDeps>()(operatorDeclarations.backu
     const claimed = await claimQuietHome('compact', {
       now: () => deps.install.now(),
       actor,
+      via,
       reason: 'archon home compact',
       hasStore: true,
     });

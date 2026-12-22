@@ -194,7 +194,12 @@ const runCancelledFields = {
 };
 export const runCancelledSchema = z.discriminatedUnion('stop', [
   z.object({ ...runCancelledFields, stop: z.literal('pending') }),
-  z.object({ ...runCancelledFields, stop: z.literal('cooperative') }),
+  z.object({
+    ...runCancelledFields,
+    stop: z.literal('cooperative'),
+    /** Sub-runs the cancel could not cancel; they may still be running. */
+    cascadeFailures: z.number().optional(),
+  }),
   z.object({
     ...runCancelledFields,
     stop: z.literal('stopped'),
@@ -252,12 +257,15 @@ function cancelled(run: WorkflowRun, result: CancelWorkflowResult): RunCancelled
     workflowName: run.workflow_name,
     cleanupWarnings: result.cleanupWarnings ?? [],
   };
-  if (result.kind !== 'stopped') return { ...base, stop: result.kind };
+  if (result.kind === 'pending') return { ...base, stop: 'pending' };
+  const cascadeFailures =
+    result.cascadeFailures > 0 ? { cascadeFailures: result.cascadeFailures } : {};
+  if (result.kind === 'cooperative') return { ...base, stop: 'cooperative', ...cascadeFailures };
   return {
     ...base,
     stop: 'stopped',
     pid: result.pid,
-    ...(result.cascadeFailures > 0 ? { cascadeFailures: result.cascadeFailures } : {}),
+    ...cascadeFailures,
     ...(result.blockedParentRunId ? { blockedParentRunId: result.blockedParentRunId } : {}),
   };
 }
@@ -684,6 +692,7 @@ export const runResumeRefusals = refusalSet({
     checkout_released: 'conflict',
     checkout_missing: 'conflict',
     outcome_unknown: 'conflict',
+    source_unavailable: 'conflict',
     not_continuable_here: 'conflict',
     some_refused: 'conflict',
     input_invalid: 'invalid',
@@ -763,6 +772,7 @@ const runResume = operation(operatorDeclarations.runResume, {
       'checkout_released',
       'checkout_missing',
       'outcome_unknown',
+      'source_unavailable',
       'not_continuable_here',
       'some_refused',
     ],

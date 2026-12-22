@@ -12,13 +12,18 @@ import {
   WorkflowItemHeldError,
   type CheckoutUse,
 } from '@archon/workflows/store';
-import { loadRunLimit } from '../config/concurrency-config';
+import {
+  checkedAdmissionConfig,
+  loadAdmissionConfig,
+  type AdmissionConfig,
+} from '../config/concurrency-config';
 import { claimCheckout, type CheckoutClaim } from './checkout-claim';
 import {
   countedTrees,
   liveItemRuns,
   lockAdmission,
   shareAdmissionWithoutLimit,
+  type AdmissionFacts,
   type TransactionQuery,
 } from './resource-slots';
 import { readHostDecision } from './run-room';
@@ -74,20 +79,22 @@ async function treeRoot(query: TransactionQuery, runId: string): Promise<string 
 }
 
 /**
- * The run limit as run `runId` meets it: absent while its tree already counts (`countedTrees`),
- * since it executes inside its tree's place, and when no limit is set. An admitted root, any
- * sub-run of a counted tree, and a paused root therefore pass; a hand start, a failed tree's
- * resume, and a sub-run created or recovered after its whole tree ended need room. Without a
- * `runId`, the fact for a new start, which no tree holds yet. Takes `lockAdmission` only when a
- * limit is set. A config that cannot be read is carried, not thrown.
+ * The run limit in `config` as run `runId` meets it: absent while its tree already counts
+ * (`countedTrees`), since it executes inside its tree's place, and when no limit is set. An
+ * admitted root, any sub-run of a counted tree, and a paused root therefore pass; a hand start,
+ * a failed tree's resume, and a sub-run created or recovered after its whole tree ended need
+ * room. Without a `runId`, the fact for a new start, which no tree holds yet. Takes
+ * `lockAdmission` only when a limit is set. `config` is read before the transaction's lock and
+ * checked here (`checkedAdmissionConfig`). A config that cannot be read is carried, not thrown.
  */
 export async function runLimitFact(
   query: TransactionQuery,
+  config: AdmissionConfig,
   runId?: string
 ): Promise<RunLimitFact | undefined> {
   let limit: number | undefined;
   try {
-    limit = await loadRunLimit();
+    limit = (await checkedAdmissionConfig(config)).runLimit();
   } catch (error) {
     return { unreadable: error };
   }
@@ -106,13 +113,14 @@ export async function runLimitFact(
  */
 export async function newStartRunLimitFact(
   query: TransactionQuery,
+  facts: AdmissionFacts,
   hostId: string,
   resource: string
 ): Promise<RunLimitFact | undefined> {
-  const fact = await runLimitFact(query);
+  const fact = await runLimitFact(query, facts.config);
   if (fact === undefined || 'unreadable' in fact || fact.live >= fact.limit) return fact;
   const room = fact.limit - fact.live;
-  const ahead = (await readHostDecision(query, hostId, room)).flatMap(verdict =>
+  const ahead = (await readHostDecision(query, facts, hostId, room)).flatMap(verdict =>
     verdict.verdict === 'admit' && verdict.resource !== resource ? [verdict.start] : []
   );
   return { ...fact, ahead };
@@ -130,7 +138,8 @@ export async function newStartRunLimitFact(
  * `mutates_checkout: false` workflow with no item, on an install with no run limit, is decided
  * by holds alone: it holds the lock shared (`shareAdmissionWithoutLimit`), so such claims do
  * not queue behind each other, and hold writers take it exclusive, so none commits after a hold
- * that keeps it. Every other claim decides under the exclusive lock.
+ * that keeps it. Every other claim decides under the exclusive lock. The config is read before
+ * either lock (`loadAdmissionConfig`) and checked once it is granted.
  */
 export async function decideClaim(
   query: TransactionQuery,
@@ -150,12 +159,13 @@ export async function decideClaim(
     )
   ).rows[0];
   if (run === undefined) return {};
+  const config = await loadAdmissionConfig();
   // Shared only for a hand start no rule but holds can keep out.
   const shared =
     Boolean(run.hand_start) &&
     use.mutatesCheckout === false &&
     run.item_id === null &&
-    (await shareAdmissionWithoutLimit(query));
+    (await shareAdmissionWithoutLimit(query, config));
   if (Boolean(run.hand_start) && !shared) await lockAdmission(query);
   const holds = run.hand_start
     ? await (await readHoldCover(query)).keeping({
@@ -165,7 +175,7 @@ export async function decideClaim(
     : undefined;
   const { item, checkout, facts } = shared
     ? { item: undefined, checkout: {}, facts: {} }
-    : await readClaimFacts(query, id, use);
+    : await readClaimFacts(query, config, id, use);
   const held = decideStart({ holds, ...facts });
   if (held?.holds === 'hold') throw new StartHeldError(held.by);
   if (held?.holds === 'item' && item) throw item;
@@ -174,7 +184,12 @@ export async function decideClaim(
 }
 
 /** The item, checkout and run-limit facts of the claim of pending run `id`. */
-async function readClaimFacts(query: TransactionQuery, id: string, use: CheckoutUse) {
+async function readClaimFacts(
+  query: TransactionQuery,
+  config: AdmissionConfig,
+  id: string,
+  use: CheckoutUse
+) {
   const item = await readItemHold(query, id, ['pending']);
   const checkout = await claimCheckout(query, id, 'pending', use);
   // Only a run still pending under the locks meets the limit: one cancelled while it waited
@@ -186,7 +201,7 @@ async function readClaimFacts(query: TransactionQuery, id: string, use: Checkout
   const facts: StartFacts = {
     itemHolder: item?.holderRunId,
     checkoutHolder: checkout.heldBy?.runId,
-    runLimit: pending.rows.length > 0 ? await runLimitFact(query, id) : undefined,
+    runLimit: pending.rows.length > 0 ? await runLimitFact(query, config, id) : undefined,
   };
   return { item, checkout, facts };
 }

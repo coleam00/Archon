@@ -18,6 +18,7 @@ import { sourceRefusalRouteSchema } from './refusal-route';
 import { attentionOptionSchema } from './wait-node';
 import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
+import { eventDerivedIntentMask } from './event-derived-intent';
 import { checkoutHandoffSchema, checkoutPrSchema, type CheckoutHandoff } from './start-checkout';
 import { triggerProvenanceSchema } from './trigger-provenance';
 import {
@@ -754,9 +755,7 @@ const triggerConfigShape = {
   version: z.literal(1),
   sourceInstanceId: z.string().min(1),
   binding: resourceStartBindingIntentSchema.omit({
-    eventInputs: true,
-    checkoutFrom: true,
-    checkoutPr: true,
+    ...eventDerivedIntentMask,
     itemKey: true,
     wake: true,
     // A binding file cannot choose the config and models of its starts.

@@ -12,6 +12,13 @@ export type NodeExecutionIdentity = Pick<
   'runId' | 'path' | 'invocation' | 'attempt'
 >;
 
+/**
+ * The engine key mapping each run value (input, binding, user-controlled variable) to the
+ * file that holds it, as a JSON object (`env-delivery.ts`). Reserved here, empty, so project env cannot
+ * shadow it and load-time validation counts it as engine-provided.
+ */
+export const ENV_FILES_KEY = 'ARCHON_ENV_FILES';
+
 export interface ExecNodeEnvironmentContext {
   artifactsDir: string;
   stateDir: string;
@@ -71,6 +78,8 @@ export function buildExecNodeEnvironment(context: ExecNodeEnvironmentContext): N
     // From the run's scope too; empty outside it and in a container run.
     ARCHON_RUN_REPOSITORY: currentRunRepository() ?? '',
     ARCHON_RUN_ENV_KEYS: '',
+    // `{}` until env delivery writes the run values to their files (env-delivery.ts).
+    [ENV_FILES_KEY]: '{}',
     ARCHON_NODE_EXECUTION:
       context.nodeExecution === null ? '' : nodeExecutionEnvValue(context.nodeExecution),
     // Blanked so a run started from an agent's shell does not hand its exec nodes the mark.

@@ -1,6 +1,6 @@
 {
   "name": "@archon/workflows",
-  "version": "0.20.1",
+  "version": "0.20.2",
   "type": "module",
   "exports": {
     "./schemas/*": "./src/schemas/*.ts",
@@ -8,6 +8,7 @@
     "./base-ai-profile": "./src/base-ai-profile.ts",
     "./run-ai-configuration": "./src/run-ai-configuration.ts",
     "./run-preflight": "./src/run-preflight.ts",
+    "./run-model-efforts": "./src/run-model-efforts.ts",
     "./run-records": "./src/run-records.ts",
     "./start-refusal": "./src/start-refusal.ts",
     "./shell-word": "./src/shell-word.ts",

@@ -1,5 +1,6 @@
 import { hostname } from 'node:os';
 import { releaseRunScratch } from '@archon/workflows/run-scratch';
+import { isTerminalRunStatus } from '@archon/workflows/schemas/run-status';
 import { readExecutionOwner, readOwnedWorktree } from '@archon/workflows/schemas/workflow-run';
 import type {
   ExecutionOwnerRecord,
@@ -12,7 +13,13 @@ import {
   type RunWorktreeRelease,
 } from '../../services/cleanup/run-worktree';
 import { resolveRunActorRole, type RunActor } from '../run-authorization';
+import { isCancellableRun } from './cancel';
 import { getLog, releaseRunResources, type OperationContext } from './context';
+import {
+  probeRunExecutor,
+  unprovenExecutorRefusal,
+  type ExecutorProbe,
+} from './run-executor-probe';
 import {
   cancelRunAndCleanup,
   findParentBlockedOn,
@@ -44,7 +51,8 @@ export function describeReleasedWorktrees(released: readonly ReleasedWorktree[] 
  *   isolation record says destroyed and the checkout is gone), or its state changed while
  *   abandon was recording.
  * `not_stopped`: a live owner answered, or its endpoint could not be asked, and abandon
- *   could not stop it.
+ *   could not stop it; or the run's executor answers, or cannot be asked, at another run's
+ *   endpoint (`runExecutor`), which abandon does not stop.
  *
  * The message states the reason and what the operator can do; surfaces show it as is.
  */
@@ -106,8 +114,10 @@ export interface AbandonConversationRunsResult {
  * retry.
  *
  * `cancelled` releases the run's worktree lock and resource slot, so a live owner is
- * stopped first. When no owner answers, the result carries the recorded owner facts;
- * no timer, age, or PID decides that the run is dead.
+ * stopped first. An executor that answers for the run at another run's endpoint (a sub-run
+ * inside its root's process, or a parent a finished sub-run's process continues) is not
+ * stopped: abandon refuses. When nothing answers, the result carries the recorded owner
+ * facts; no timer, age, or PID decides that the run is dead.
  */
 export async function abandonWorkflow(
   ctx: OperationContext,
@@ -119,6 +129,7 @@ export async function abandonWorkflow(
   await assertAbandonable(ctx, run);
   const owner = await stopLiveOwner(ctx, run);
   if (owner.kind === 'not_stopped') throw new AbandonRefusedError('not_stopped', owner.message);
+  if (owner.kind === 'no_owner_answered') await assertNoExecutorElsewhere(ctx, run);
   const result = await recordAbandonment(
     ctx,
     run,
@@ -139,6 +150,45 @@ export async function abandonWorkflow(
     ...(warnings.length ? { cleanupWarnings: warnings } : {}),
     ...(releasedWorktrees.length ? { releasedWorktrees } : {}),
   };
+}
+
+/**
+ * Nothing answered at the run's own endpoint, but its executor may answer at another run's
+ * (`runExecutor`): a sub-run inside its root's process, or a parent a finished sub-run's
+ * process continues. For a finished (failed or cancelled) sub-run that is the process that
+ * may still continue its parent from this sub-run's outcome. Abandon records a run dead and
+ * releases its checkout, so it refuses while that process answers or cannot be asked.
+ */
+async function assertNoExecutorElsewhere(ctx: OperationContext, run: WorkflowRun): Promise<void> {
+  const executor = await probeRunExecutor(ctx, run, { except: run.id });
+  if (executor.kind !== 'absent')
+    throw new AbandonRefusedError('not_stopped', executorRefusal(run, executor));
+}
+
+/** Why abandon or `/reset` left `run` unchanged while its executor answers or cannot be asked. */
+function executorRefusal(
+  run: WorkflowRun,
+  executor: Exclude<ExecutorProbe, { kind: 'absent' }>
+): string {
+  const at = executor.endpointRunId;
+  if (executor.kind === 'unproven') return unprovenExecutorRefusal(run.id, at);
+  const unchanged = `Abandon records a run whose process is gone, so run ${run.id} was not changed.`;
+  if (isTerminalRunStatus(run.status) && run.parent_run_id)
+    return (
+      `Run ${run.id} has finished (${run.status}), but the process that answers on this host at run ${at} may still ` +
+      `continue its parent run ${run.parent_run_id} from this sub-run's outcome. ${unchanged} ` +
+      'Abandon it once that process has exited.'
+    );
+  const [recorded] = executor.recordedOwners;
+  const ownerName = recorded
+    ? `host ${recorded.host}, pid ${String(recorded.pid)}`
+    : 'no recorded owner';
+  return (
+    `Run ${run.id} is still executed by the process (${ownerName}) that answers on this host at run ${at}. ${unchanged} ` +
+    (isCancellableRun(run)
+      ? 'Cancel it to stop it at its next status check, or abandon it once that process has exited.'
+      : 'Abandon it once that process has exited.')
+  );
 }
 
 async function recordAbandonment(
@@ -363,6 +413,13 @@ export async function releaseRunWorktree(
  * Backs `/reset`: with these gone, the resume lookups find nothing, so the next
  * message starts fresh instead of continuing a stale run.
  *
+ * Reset judges ownership the way single abandon does: each run's executor is probed
+ * (`probeRunExecutor`) before anything is written, and one that answers or cannot be
+ * asked refuses the whole reset. Reset stops no owner, so the run's own endpoint counts
+ * too. A partial reset would leave a run the next message resumes. Probing is network
+ * I/O, so it runs outside the store's lock; the lock's callback refuses when the locked
+ * snapshot is not the set that was probed.
+ *
  * The DB owns selection and cancellation in one transaction. This matters when
  * selected paused roots overlap through an unselected running intermediate:
  * traversing each tree independently can visit the same descendant twice and
@@ -377,8 +434,12 @@ export async function abandonResumableRunsForConversation(
   actor: RunActor
 ): Promise<AbandonConversationRunsResult> {
   const role = await resolveRunActorRole(actor, ctx.getUserRole);
-  const runs = await ctx.store.cancelResumableRunsForConversation(conversationId, runs => {
-    for (const run of runs) ctx.assertAuthorized(run, actor, 'abandon', role);
+  const probed = await ctx.store.listResumableRunsForConversation(conversationId);
+  for (const run of probed) ctx.assertAuthorized(run, actor, 'abandon', role);
+  await assertNoExecutorAnswers(ctx, probed);
+  const runs = await ctx.store.cancelResumableRunsForConversation(conversationId, locked => {
+    for (const run of locked) ctx.assertAuthorized(run, actor, 'abandon', role);
+    assertSnapshotProbed(probed, locked);
   });
   let blockedParentRunId: string | null = null;
   const cleanupWarnings: string[] = [];
@@ -410,6 +471,36 @@ export async function abandonResumableRunsForConversation(
     ...(cleanupWarnings.length > 0 ? { cleanupWarnings } : {}),
     ...(releasedWorktrees.length > 0 ? { releasedWorktrees } : {}),
   };
+}
+
+/** Refuse the whole reset, naming each run, while any run's executor answers or cannot be asked. */
+async function assertNoExecutorAnswers(ctx: OperationContext, runs: WorkflowRun[]): Promise<void> {
+  const refusals: string[] = [];
+  for (const run of runs) {
+    const executor = await probeRunExecutor(ctx, run);
+    if (executor.kind !== 'absent') refusals.push(executorRefusal(run, executor));
+  }
+  if (refusals.length > 0)
+    throw new AbandonRefusedError(
+      'not_stopped',
+      `Reset refused; no run was changed and the session and workspace binding were kept. ${refusals.join(' ')}`
+    );
+}
+
+/**
+ * Refuse when the locked snapshot is not the set reset probed. Status counts too: a run that
+ * went paused -> running -> failed since the probe had a live executor.
+ */
+function assertSnapshotProbed(probed: WorkflowRun[], locked: WorkflowRun[]): void {
+  const probedStatus = new Map(probed.map(run => [run.id, run.status]));
+  if (
+    locked.length !== probed.length ||
+    locked.some(run => probedStatus.get(run.id) !== run.status)
+  )
+    throw new AbandonRefusedError(
+      'not_running',
+      "The conversation's resumable runs changed while reset checked them; no run was changed. Retry /reset."
+    );
 }
 
 async function checkBatchWorktreeOwners(

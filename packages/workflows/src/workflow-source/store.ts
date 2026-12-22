@@ -33,7 +33,12 @@ import { basename, dirname, join, relative } from 'path';
 import { getWorkflowSourceStoreDirForRunDir } from '@archon/paths/archon-paths';
 import { restoreWrite } from '@archon/paths/writable-tree';
 import { withFileStoreLock } from '../file-store/lock';
-import { WorkflowSourceIntegrityError, isSystemError, sourceReadError } from './integrity';
+import {
+  WorkflowSourceGoneError,
+  WorkflowSourceIntegrityError,
+  isSystemError,
+  sourceReadError,
+} from './integrity';
 import { loadWorkflowSource } from './load';
 import { getLog } from './log';
 import { entryKey, readManifest } from './manifest';
@@ -154,16 +159,17 @@ async function isStoredEntry(entry: string): Promise<boolean> {
 /**
  * Fail unless the run's source path is its link to the store entry its record names. The
  * entry is resolved from the recorded key first, so a same-named copy elsewhere never stands
- * in for it. A missing entry or a missing link fails the run: the link is the run's one
- * reference to its entry and is never recreated. A link that resolves anywhere but the entry
+ * in for it. A missing entry or a missing link ({@link WorkflowSourceGoneError}) fails the run:
+ * the link is the run's one reference to its entry and is never recreated. A link that resolves anywhere but the entry
  * is refused like any other replaced capture.
  */
 export async function assertRecordedEntry(root: string, key: string): Promise<void> {
   const entry = join(getWorkflowSourceStoreDirForRunDir(root), key);
   if (!(await isStoredEntry(entry))) {
-    throw new WorkflowSourceIntegrityError(
+    throw new WorkflowSourceGoneError(
       `This run's stored workflow source ${entry} is missing.`,
-      entry
+      entry,
+      root
     );
   }
   let linked: string;
@@ -171,8 +177,9 @@ export async function assertRecordedEntry(root: string, key: string): Promise<vo
     linked = await realpath(root);
   } catch (error) {
     if (isSystemError(error) && error.code === 'ENOENT') {
-      throw new WorkflowSourceIntegrityError(
+      throw new WorkflowSourceGoneError(
         `This run's link to its stored workflow source, ${root}, is missing.`,
+        root,
         root
       );
     }

@@ -126,8 +126,8 @@ A build running from inside an Archon home's `workspaces/` directory, such as a 
 Every Archon process on a machine shares one SQLite file, and SQLite lets one writer at a
 time hold its lock. A write transaction takes that lock when it begins (`BEGIN IMMEDIATE`),
 so it never has to roll back because another process wrote between its reads and its
-writes. The run-limit status read is the exception: it runs as a read-only snapshot that
-does not wait on another connection's writer lock. When another process holds the lock past
+writes. The reports of the run limit, usage-limited starts and holds are the exception:
+each runs as a read-only snapshot that does not wait on another connection's writer lock. When another process holds the lock past
 the 5-second busy timeout, a statement or a write transaction's `BEGIN` keeps waiting
 instead of failing: it retries with a growing pause of up to 2 seconds between attempts.
 There is no deadline, so a run whose write is waiting stays alive until the lock clears.
@@ -167,6 +167,10 @@ DATABASE_URL=postgresql://user:password@host:5432/dbname
 **No manual migration step is required.** On startup, the Postgres adapter applies the bundled `migrations/000_combined.sql` inside an advisory-lock transaction. The SQL is idempotent (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`), so both fresh installs and version upgrades converge automatically — including new tables and columns added in later releases. A process that finds the schema already current skips this step; see [Schema initialization and upgrades](#schema-initialization-and-upgrades).
 
 When PostgreSQL picks a statement or transaction as a deadlock victim or fails it for serialization (SQLSTATE `40P01` or `40001`), the adapter reruns it, up to four attempts in all, with a short growing pause between attempts, and logs `db.postgres_query_retry` or `db.postgres_transaction_retry` at warn level. A transaction reruns from its start. Other errors fail right away.
+
+Admission (claims, starts, resumes and hold changes) takes an install-wide advisory lock for its decision. The reports of the run limit, usage-limited starts and holds take no such lock: each reads one `REPEATABLE READ READ ONLY` snapshot, so the web UI never waits on admission. A report can be momentarily stale against an admission that has not committed yet.
+
+Every claim, start, drain, resume and hold change on the install takes one admission lock (PostgreSQL advisory lock 1797) for the rest of its transaction, so a transaction that holds it delays every machine's admissions while it stays open. When the Archon process itself holds a transaction up for a second or more, the transaction logs `db.postgres_transaction_stalled` at warn level when it ends. The process holds it up either between two of its statements (it was doing other work) or by a late event loop, which also leaves a result that already arrived unread, so the server shows the transaction `idle in transaction`. The line names the transaction (`name`, such as `admission.claim`, `admission.start`, `admission.drain`, `admission.resume` or `hold.set`), the advisory locks it held (`advisoryLocks`, where `1797:exclusive` or `1797:shared` is the admission lock), its statement count (`statements`), its time open (`totalMs`), the longest wait between two statements (`longestGapMs`) and the longest the event loop ran late while it was open (`eventLoopDelayMs`). No SQL text or parameters are logged. A transaction that was open a second or more while the process kept up, its time in the server, lock waits or the network, logs the same fields as `db.postgres_transaction_slow` at debug level: a slow but normal admission against a distant database is one of these, not a warning.
 
 Schema initialization is serialized rather than retried; the former
 `db.postgres_schema_init_retry` event is no longer emitted. A schema failure logs
@@ -575,7 +579,9 @@ The engine-written records read this way:
 - the refusal reason: the `reason` of each `refused` entry in `metadata.item_stopped` and
   of a binding row's `refusal`. A reason code the reader does not know reads as that code,
   shows as a reason this version does not know, quoting the code, and leaves the start
-  refused. The stop's entry is kept, with its code, when the stop is written back.
+  refused. A stop writer patches the stored `item_stopped` object: it changes only the part
+  it means to change (the limit, one refused entry, or the hand-off files) and writes every
+  other top-level key, limit field, entry and value back as stored.
 
 Only the records marked above are held to keeping an unknown key on write-back. For any
 other record, do not rely on a key the reader does not know surviving a write. Two places

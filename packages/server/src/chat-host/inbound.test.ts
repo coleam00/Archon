@@ -310,6 +310,7 @@ test('starter cancel succeeds; another member is forbidden; admins can act', asy
           process.platform === 'win32'
             ? []
             : [expect.stringContaining('untracked background work')],
+        cascadeFailures: 0,
       },
     });
   } finally {

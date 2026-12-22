@@ -11,13 +11,14 @@ import { StreamToolbar, type DetailView } from '../components/StreamToolbar';
 import { AttentionAnswerPanel } from '../components/AttentionAnswerPanel';
 import { SubRunsBlock } from '../components/SubRunsBlock';
 import { RunGraphPanel } from '../components/RunGraphPanel';
+import { ReadFailure } from '../components/ReadFailure';
 import { ArtifactPanel } from '../components/ArtifactPanel';
 import { RunStartedLine, RunFinishedLine } from '../components/RunLifecycle';
 import { StreamContextProvider } from '../lib/stream-context';
 import { useRunStreamSSE } from '../lib/sse';
 import { providerEventStore, useRunProviderEvents } from '../lib/provider-events';
 import { buildRunLog, LOG_FILTERS, type LogFilter } from '../lib/run-log';
-import { useEntity, invalidate } from '../store/cache';
+import { useEntity, invalidate, type EntityView } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
 import { projectPath, runMessageConversationId } from '../primitives/run';
@@ -143,12 +144,13 @@ function useRunDetailData(runId: string | undefined) {
   // casts the original sentinel used — keeps the null path honest for
   // downstream readers (they can guard explicitly instead of meeting a
   // mis-typed value).
-  const { data: detail, error: detailError } = useEntity<RunDetailView | null>(
+  const detailRead = useEntity<RunDetailView | null>(
     runId !== undefined ? K.run(runId) : 'noop:no-run-id',
     () => (runId !== undefined ? skill.getRun(runId) : Promise.resolve(null))
   );
+  const detail = detailRead.data;
   const projectId = detail?.run.projectId ?? undefined;
-  const { data: project, error: projectError } = useEntity<Project | null>(
+  const projectRead = useEntity<Project | null>(
     projectId !== undefined ? K.project(projectId) : 'noop:no-project-id',
     () => (projectId !== undefined ? skill.getProject(projectId) : Promise.resolve(null))
   );
@@ -208,7 +210,7 @@ function useRunDetailData(runId: string | undefined) {
 
   const stuck = useStuckRun(detail?.run);
 
-  return { detail, detailError, projectId, project, projectError, messages, artifactFiles, stuck };
+  return { detailRead, projectId, projectRead, messages, artifactFiles, stuck };
 }
 
 function JumpToBottom({
@@ -277,8 +279,7 @@ interface RunGraphViewProps {
   run: RunDetailView['run'];
   nodes: RunDetailView['nodes'];
   projectId: string | undefined;
-  project: Project | null | undefined;
-  projectError: Error | undefined;
+  projectRead: EntityView<Project | null>;
   selectedNodeId: string | null;
   onNodeSelect: (nodeId: string) => void;
 }
@@ -288,31 +289,34 @@ function RunGraphView({
   run,
   nodes,
   projectId,
-  project,
-  projectError,
+  projectRead: { data: project, error, refetch },
   selectedNodeId,
   onNodeSelect,
 }: RunGraphViewProps): ReactElement {
-  if (project !== undefined && project !== null) {
-    return (
-      <RunGraphPanel
-        workflowName={run.workflow}
-        projectCwd={project.path}
-        nodes={nodes}
-        live={isRunLive(run)}
-        selectedNodeId={selectedNodeId}
-        onNodeSelect={onNodeSelect}
-      />
-    );
-  }
   return (
-    <div className="p-6 text-console-12 text-text-tertiary">
-      {projectId === undefined
-        ? 'This run has no project. Its logs and artifacts are available in the other views.'
-        : projectError
-          ? `Could not load project: ${projectError.message}`
-          : 'Loading project…'}
-    </div>
+    <>
+      {error && (
+        <div className="p-6">
+          <ReadFailure retry={refetch}>Could not load project: {error.message}</ReadFailure>
+        </div>
+      )}
+      {project ? (
+        <RunGraphPanel
+          workflowName={run.workflow}
+          projectCwd={project.path}
+          nodes={nodes}
+          live={isRunLive(run)}
+          selectedNodeId={selectedNodeId}
+          onNodeSelect={onNodeSelect}
+        />
+      ) : !error ? (
+        <div className="p-6 text-console-12 text-text-tertiary">
+          {projectId === undefined
+            ? 'This run has no project. Its logs and artifacts are available in the other views.'
+            : 'Loading project…'}
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -351,8 +355,9 @@ export function RunDetailPage(): ReactElement {
     return willMove;
   }, []);
 
-  const { detail, detailError, projectId, project, projectError, messages, artifactFiles, stuck } =
+  const { detailRead, projectId, projectRead, messages, artifactFiles, stuck } =
     useRunDetailData(runId);
+  const { data: detail, error: detailError, refetch: retryRun } = detailRead;
 
   // Distinct nodes drive the node-filter dropdown — derived from the same fold
   // the stream renders, so the options match the dividers exactly.
@@ -515,19 +520,14 @@ export function RunDetailPage(): ReactElement {
     );
   }
 
-  if (detailError !== undefined) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-        <p className="text-sm text-text-primary">Could not load run.</p>
-        <p className="font-mono text-console-11 text-text-tertiary">{detailError.message}</p>
-      </div>
-    );
-  }
+  const readFailure = detailError && (
+    <ReadFailure retry={retryRun}>Could not load run. {detailError.message}</ReadFailure>
+  );
 
   if (detail === undefined || detail === null) {
     return (
       <div className="flex h-full items-center justify-center text-sm text-text-tertiary">
-        Loading run…
+        {readFailure ?? 'Loading run…'}
       </div>
     );
   }
@@ -611,8 +611,7 @@ export function RunDetailPage(): ReactElement {
           run={run}
           nodes={nodes}
           projectId={projectId}
-          project={project}
-          projectError={projectError}
+          projectRead={projectRead}
           selectedNodeId={selectedNodeId}
           onNodeSelect={(nodeId): void => {
             pendingNodeIdRef.current = nodeId;
@@ -632,11 +631,12 @@ export function RunDetailPage(): ReactElement {
   return (
     <StreamContextProvider value={{ runStartedAt: run.startedAt }}>
       <section className="flex h-full flex-col">
+        {readFailure}
         <RunDetailHeader
           run={run}
           stuck={stuck}
           projectId={projectId}
-          projectName={project?.name ?? detail.run.projectName ?? 'All runs'}
+          projectName={projectRead.data?.name ?? detail.run.projectName ?? 'All runs'}
         />
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{content[view]}</div>

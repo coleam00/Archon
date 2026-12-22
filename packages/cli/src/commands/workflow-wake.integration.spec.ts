@@ -16,6 +16,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -210,6 +211,7 @@ function metadata(f: Fixture): {
   continuation_retry_at?: string;
   continuation_given_up?: { reason?: string };
   workflow_source: { root: string };
+  stop_reason?: { reason: string };
 } {
   return JSON.parse(row(f).metadata) as ReturnType<typeof metadata>;
 }
@@ -376,6 +378,52 @@ describe('cold CLI continuation host', () => {
       expect(row(f).status).toBe('completed');
     }, 30_000);
   }
+
+  // The link is the run's one reference to its shared store entry and is never recreated, so
+  // a resume that finds either gone fails the run rather than leave it paused.
+  test('a resume by hand fails a run whose source link is gone, and says why', async () => {
+    const f = await seed('    wait:\n      duration_ms: 60000');
+    const { id } = row(f);
+    const link = metadata(f).workflow_source.root;
+    rmSync(link);
+
+    const resumed = await command(f, host =>
+      operatorOperationCommand(host, 'runResume', { run: id }, true, process.env)
+    );
+
+    expect(resumed.exitCode).toBe(2);
+    expect(resumed.docs).toMatchObject([
+      {
+        ok: false,
+        refusal: {
+          code: 'source_unavailable',
+          final: true,
+          message: expect.stringContaining(
+            `link to its stored workflow source, ${link}, is missing`
+          ),
+          restartCommand: `archon workflow restart --run ${id}`,
+        },
+      },
+    ]);
+    expect(row(f).status).toBe('failed');
+    expect(metadata(f).stop_reason).toEqual({ reason: 'source_unavailable' });
+  }, 30_000);
+
+  test('a wake fails a due run whose stored source entry is gone at once, and never lists it again', async () => {
+    const f = await seed('    wait:\n      duration_ms: 1000');
+    makeDue(f);
+    const entry = realpathSync(metadata(f).workflow_source.root);
+    // Within its own parent: a sealed directory cannot move to another one.
+    renameSync(entry, `${entry}-away`);
+
+    expect((await wake(f)).doc.outcomes).toMatchObject([
+      { kind: 'failed', error: expect.stringContaining(`${entry} is missing`) },
+    ]);
+    expect(row(f).status).toBe('failed');
+    expect(metadata(f).stop_reason).toEqual({ reason: 'source_unavailable' });
+    expect(metadata(f).continuation_given_up).toBeUndefined();
+    expect((await wake(f)).doc.outcomes).toEqual([]);
+  }, 30_000);
 
   for (const { form, options, refused, choose, reads, recorded } of [
     {

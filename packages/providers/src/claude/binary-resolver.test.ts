@@ -12,7 +12,6 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { createMockLogger } from '../test/mocks/logger';
 import { ClassifiedProviderError } from '../shared/failure';
 import { classifyBinaryPath } from '../shared/binary-resolution';
-import { diagnoseBinary } from '../shared/binary-diagnostics';
 
 // Windows only permits symlink creation for an elevated process or with Developer
 // Mode enabled, so the broken-symlink case below is a capability question, not a
@@ -56,6 +55,7 @@ mock.module('@archon/paths', () => ({
 
 import * as resolver from './binary-resolver';
 import { CLAUDE_BINARY_NAME } from './binary-resolver';
+import { ClaudeProvider } from './provider';
 
 async function rejectionMessage(promise: Promise<unknown>): Promise<string> {
   try {
@@ -189,7 +189,7 @@ describe('resolveClaudeBinaryWithSource PATH lookup (binary mode)', () => {
   function claudeOnPath(): string {
     const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-claude-path-')));
     const binary = join(dir, CLAUDE_BINARY_NAME);
-    writeFileSync(binary, '#!/bin/sh\necho "2.0.0 (Claude Code)"\n');
+    writeFileSync(binary, '#!/bin/sh\necho "2.1.354 (Claude Code)"\n');
     chmodSync(binary, 0o755);
     process.env.PATH = dir;
     return binary;
@@ -265,22 +265,19 @@ describe('resolveClaudeBinaryWithSource PATH lookup (binary mode)', () => {
   });
 
   // `archon doctor` runs the Claude provider's diagnose hook, which is exactly this call.
+  const doctor = () =>
+    new ClaudeProvider().diagnose({ assistantConfig: {}, signal: new AbortController().signal });
+
   test.skipIf(process.platform === 'win32')(
     'doctor passes for a claude found only on PATH',
     async () => {
       const binary = claudeOnPath();
       missNativePath();
 
-      const result = await diagnoseBinary(
-        'claude-binary',
-        'Claude binary',
-        () => resolver.resolveClaudeBinaryWithSource(),
-        new AbortController().signal
-      );
-      expect(result.checks).toEqual([
+      expect((await doctor()).checks).toEqual([
         expect.objectContaining({
           status: 'ok',
-          message: `${binary} (via path, spawns OK)`,
+          message: `${binary} (via path): Claude Code 2.1.354`,
         }),
       ]);
     }
@@ -290,12 +287,7 @@ describe('resolveClaudeBinaryWithSource PATH lookup (binary mode)', () => {
     process.env.PATH = join(tmpdir(), 'archon-no-such-dir');
     missNativePath();
 
-    const result = await diagnoseBinary(
-      'claude-binary',
-      'Claude binary',
-      () => resolver.resolveClaudeBinaryWithSource(),
-      new AbortController().signal
-    );
+    const result = await doctor();
     expect(result.checks).toHaveLength(1);
     expect(result.checks[0]?.status).toBe('fail');
     expect(result.checks[0]?.message).toContain('Claude Code not found');
