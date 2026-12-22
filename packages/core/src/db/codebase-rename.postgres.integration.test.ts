@@ -49,6 +49,23 @@ test.skipIf(!baseUrl)(
       expect(new Set(managed.map(project => project.name)).size).toBe(2);
       expect(new Set(managed.map(project => project.default_cwd)).size).toBe(2);
 
+      // Two clones of one remote: only the registration that gets the row places its checkout.
+      const place = mock(async () => undefined);
+      const clones = await Promise.allSettled(
+        ['first', 'second'].map(name =>
+          codebases.createCodebase(
+            {
+              name: `clones/${name}`,
+              default_cwd: `/clones/${name}`,
+              repository_url: 'https://github.com/acme/cloned',
+            },
+            { place }
+          )
+        )
+      );
+      expect(clones.filter(clone => clone.status === 'fulfilled')).toHaveLength(1);
+      expect(place).toHaveBeenCalledTimes(1);
+
       // Under READ COMMITTED, a NOT EXISTS check in two concurrent UPDATEs of
       // different rows sees neither rename; repeat to make an unguarded race show.
       for (let round = 0; round < ROUNDS; round++) {

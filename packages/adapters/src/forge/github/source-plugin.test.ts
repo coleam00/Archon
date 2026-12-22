@@ -16,7 +16,10 @@ import type {
   ResourceStartBindingIntent,
   SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
-import type { ObservedItemWait } from '@archon/workflows/webhook-source-plugin';
+import type {
+  ObservedItemWait,
+  WebhookSourcePlugin,
+} from '@archon/workflows/webhook-source-plugin';
 import type { z } from '@hono/zod-openapi';
 
 type GitHubTriggerConfig = z.infer<typeof githubWebhookSourceConfigSchema>;
@@ -664,6 +667,22 @@ describe('GitHub source plugin starting on a pull request head', () => {
   });
 });
 
+type ObserveInput = Parameters<NonNullable<WebhookSourcePlugin['observe']>>[0];
+
+/** The plugin's `observe`, for an engine whose waits' projects own every pinned repository. */
+function observing(plugin: WebhookSourcePlugin) {
+  return (input: Omit<ObserveInput, 'pinnedRead'> & Partial<Pick<ObserveInput, 'pinnedRead'>>) => {
+    if (!plugin.observe) throw new Error('The GitHub source plugin observes waits');
+    return plugin.observe({
+      pinnedRead: async ({ repo }) => ({
+        kind: 'read',
+        remote: `https://${repo.host}/${repo.path}`,
+      }),
+      ...input,
+    });
+  };
+}
+
 describe('GitHub source plugin observing open waits', () => {
   /** A webhook's start as the observation of the wait on `item` makes it. */
   const observedFor = (start: ResourceStartBindingIntent, item: string) => ({
@@ -785,8 +804,7 @@ describe('GitHub source plugin observing open waits', () => {
   }
   async function observer(bindings: unknown[], withSecret = false) {
     const plugin = await source(bindings, withSecret);
-    if (!plugin.observe) throw new Error('The GitHub source plugin observes waits');
-    return { plugin, observe: plugin.observe.bind(plugin) };
+    return { plugin, observe: observing(plugin) };
   }
 
   test('a completed check at the waited commit is the start its webhook would make, on the wait’s item', async () => {
@@ -1077,6 +1095,45 @@ describe('GitHub source plugin observing open waits', () => {
     );
   });
 
+  test('a binding whose selector pins a repository reads there, not at the wait’s registered remote', async () => {
+    // A fork clone: the project is registered from the fork, its bindings pin upstream.
+    const forkWait = { ...wait, remote: 'https://github.com/fork/repo' };
+    const upstream = { host: 'github.com', path: 'owner/repo' };
+    const pinned = (wake: ReturnType<typeof binding>) =>
+      binding({
+        ...wake,
+        selector: { ...(wake.selector as Record<string, unknown>), repository: upstream },
+      });
+    const { observe } = await observer([pinned(settledWake), pinned(reviewWake)]);
+    const { forge, reads } = reader(
+      [unit('77', 'completed')],
+      [review('300', 'APPROVED', revision)]
+    );
+    const observed = await observe({
+      labels: [],
+      waits: [forkWait, { ...forkWait, event: 'review' }],
+      forge,
+    });
+    const read = 'https://github.com/owner/repo';
+    expect(reads).toEqual([
+      { remote: read, number: 7, revision, checks: true },
+      { remote: read, number: 7 },
+    ]);
+    expect(observed.unserved).toEqual([]);
+    expect(observed.acceptances.map(a => a.bindings[0]?.bindingId)).toEqual([
+      'checks-settled',
+      'reviewed',
+    ]);
+
+    // Without a pinned repository the wait's registered remote is read, as before.
+    const plain = await observer([settledWake]);
+    const unpinned = reader([unit('77', 'completed')]);
+    await plain.observe({ labels: [], waits: [forkWait], forge: unpinned.forge });
+    expect(unpinned.reads).toEqual([
+      { remote: forkWait.remote, number: 7, revision, checks: true },
+    ]);
+  });
+
   test('a required check of the base that has not reported keeps the checks unsettled', async () => {
     const { observe } = await observer([settledWake]);
     const expected = {
@@ -1286,8 +1343,7 @@ describe('GitHub source plugin observing a wait about a branch', () => {
   }
   async function observer(bindings: unknown[]) {
     const plugin = await source(bindings);
-    if (!plugin.observe) throw new Error('The GitHub source plugin observes waits');
-    return { plugin, observe: plugin.observe.bind(plugin) };
+    return { plugin, observe: observing(plugin) };
   }
 
   test('one read of a green head wakes every wait on the branch, each once, whatever commit it is', async () => {
@@ -1587,7 +1643,7 @@ describe('GitHub source plugin observing label bindings', () => {
       }),
     ]);
     const { forge } = labelReader();
-    const observed = await plugin.observe?.({ waits: [], labels: [], forge });
+    const observed = await observing(plugin)({ waits: [], labels: [], forge });
     // An older engine parses the observation strictly; a key it does not know fails the pass.
     expect(observed).toBeDefined();
     expect(Object.keys(observed ?? {})).not.toContain('openedIssueFailures');
@@ -1694,7 +1750,7 @@ describe('GitHub source plugin observing label bindings', () => {
     const plugin = await source([issues]);
     const { forge, reads } = labelReader();
     const read = { bindingId: 'factory-intake', repo, label: 'factory' };
-    const observed = await plugin.observe?.({
+    const observed = await observing(plugin)({
       waits: [],
       labels: [{ ...read, seenSince: '2026-11-01T00:00:00Z' }],
       forge,
@@ -1725,12 +1781,12 @@ describe('GitHub source plugin observing label bindings', () => {
 
     // On the read's first sight, or when the add is older than it, the same add is recorded
     // under the same delivery, unmatched.
-    const seeded = await plugin.observe?.({
+    const seeded = await observing(plugin)({
       waits: [],
       labels: [{ ...read, seenSince: null }],
       forge: labelReader().forge,
     });
-    const older = await plugin.observe?.({
+    const older = await observing(plugin)({
       waits: [],
       labels: [{ ...read, seenSince: '2026-11-24T00:00:00Z' }],
       forge: labelReader().forge,
@@ -1750,7 +1806,7 @@ describe('GitHub source plugin observing label bindings', () => {
     });
     const plugin = await source([broken]);
     const read = { bindingId: 'factory-intake', repo, label: 'factory' };
-    const observed = await plugin.observe?.({
+    const observed = await observing(plugin)({
       waits: [],
       labels: [{ ...read, seenSince: '2026-11-01T00:00:00Z' }],
       forge: labelReader().forge,
@@ -1782,7 +1838,7 @@ describe('GitHub source plugin observing label bindings', () => {
     const prs = onlyKind('pr', { item: { field: 'subject.number', prefix: 'pr-' } });
     const plugin = await source([prs]);
     const { forge, reads } = labelReader();
-    const observed = await plugin.observe?.({
+    const observed = await observing(plugin)({
       waits: [],
       labels: [
         { bindingId: 'factory-intake', repo, label: 'factory', seenSince: '2026-11-01T00:00:00Z' },
@@ -1868,7 +1924,7 @@ describe('GitHub source plugin observing label bindings', () => {
       label: 'factory',
       seenSince: '2026-11-01T00:00:00Z',
     };
-    const stranger = await (await source([limitedTo('someone-else')])).observe?.({
+    const stranger = await observing(await source([limitedTo('someone-else')]))({
       waits: [],
       labels: [read],
       forge: labelReader().forge,
@@ -1877,7 +1933,7 @@ describe('GitHub source plugin observing label bindings', () => {
     expect(stranger?.labelAcceptances).toEqual([]);
     expect(stranger?.labelFailures).toEqual([]);
     // The labeller is `maintainer`; the binding names `MAINTAINER`.
-    const listed = await (await source([limitedTo('MAINTAINER')])).observe?.({
+    const listed = await observing(await source([limitedTo('MAINTAINER')]))({
       waits: [],
       labels: [read],
       forge: labelReader().forge,
@@ -1908,7 +1964,7 @@ describe('GitHub source plugin observing label bindings', () => {
   test('a selector that names no kind observes issues and pull requests', async () => {
     const plugin = await source([intake()]);
     const { forge, reads } = labelReader();
-    const observed = await plugin.observe?.({
+    const observed = await observing(plugin)({
       waits: [],
       labels: [
         { bindingId: 'factory-intake', repo, label: 'factory', seenSince: '2026-11-01T00:00:00Z' },

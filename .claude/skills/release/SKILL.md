@@ -78,7 +78,7 @@ if [ -f scripts/build-binaries.sh ] && [ -f packages/cli/src/cli.ts ]; then
   TMP_BINARY=$(mktemp)
   trap "rm -f $TMP_BINARY" EXIT
 
-  # Compile for the native target only (not full cross-compile — that's CI's job).
+  # Compile for the native target only (the other platforms are CI's job).
   # Match the real release flags so any bundler quirk reproduces locally.
   bun build \
     --compile \
@@ -366,9 +366,10 @@ Return the PR URL to the user.
 > `scripts/smoke-release-binaries.ts`. Test Suite's `serve-binary` job runs that same script
 > on every push to dev, and on pull requests that change the build or smoke scripts, but
 > against binaries built at the package version, not the release version. Only this dry run
-> runs it on the release build, and only it builds every platform's binary. On 0.20.0 the
-> smokes ran only on the tag, so the release shipped no binaries, its GitHub release had to
-> be deleted, and the fix went out as 0.20.1. Step 1.5's `--help` smoke does not reach them.
+> runs it on the release build, and only it builds and smokes every platform's binaries, each
+> on a runner of that platform. On 0.20.0 the smokes ran only on the tag, so the release
+> shipped no binaries, its GitHub release had to be deleted, and the fix went out as 0.20.1.
+> Step 1.5's `--help` smoke does not reach them.
 
 With the release commit pushed to dev (Step 8), run the same workflow on it, without
 publishing, and wait for it:
@@ -380,9 +381,11 @@ RUN_ID=$(gh run list --repo coleam00/Archon --workflow release.yml --event workf
 gh run watch "$RUN_ID" --repo coleam00/Archon --exit-status --interval 30
 ```
 
-`dry-run=true` builds every platform's binary, runs every smoke on the Linux x64 build, and skips the
-`release` and `update-homebrew` jobs, so nothing is published. Check the run's head commit is
-the release commit (`gh run view "$RUN_ID" --json headSha`).
+`dry-run=true` builds every platform's binaries, runs the smokes on each build, and skips the
+`release` and `update-homebrew` jobs, so nothing is published. One smoke does not run on
+Windows: the Claude plugin with Claude Code installed, because the script installs Claude Code
+with a bash installer. Check the run's head commit is the release commit
+(`gh run view "$RUN_ID" --json headSha`).
 
 **If it fails, do not merge the release PR.** Nothing is public yet: fix the cause on a
 branch off dev, merge it, and re-run this step (the release PR picks the fix up). Re-run a
@@ -864,7 +867,7 @@ Common causes:
 - **Module-init crash** — a dependency does `readFileSync('package.json')` or similar at module top level via a path that exists in `node_modules/` but not next to a compiled binary. Symptom: every binary subcommand crashes immediately; error typically mentions a missing file adjacent to `process.execPath`. Fix by lazy-importing the dependency behind the code path that actually uses it.
 - **Smoke-test timeout on Windows** — not actually a bug in the code; the Windows runner is slow. Rerun once; if it recurs, bump the test timeout.
 
-Step 1.5 now runs a local compiled-binary smoke test before any user-visible step. If the failure mode above reproduces locally, you've found it. If it doesn't, the bug is platform-specific (Windows cross-compile, Linux glibc, etc.) and you need the CI logs.
+Step 1.5 now runs a local compiled-binary smoke test before any user-visible step. If the failure mode above reproduces locally, you've found it. If it doesn't, the bug is platform-specific (a Windows-only compile fault, Linux glibc, etc.) and you need the CI logs.
 
 ### Fix and re-release as the NEXT patch
 

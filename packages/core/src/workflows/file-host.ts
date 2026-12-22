@@ -168,7 +168,7 @@ export async function createFileWorkflowHost(
             return { result: undefined, changes: {} };
           })
         ),
-      createCodebase: async input => {
+      createCodebase: async (input, options) => {
         assertAbsoluteDefaultCwd(input.default_cwd, input.name);
         const row = {
           id: randomUUID(),
@@ -185,6 +185,7 @@ export async function createFileWorkflowHost(
         await commit(root, [], async () => {
           const registered = await codebases();
           await assertProjectRegistrationAvailable(row, registered);
+          await options?.place?.();
           return {
             result: undefined,
             changes: { documents: { 'host/codebases.json': [...registered, row] } },

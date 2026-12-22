@@ -38,7 +38,7 @@ export function prioritySourceText(priority: ItemPriority): string {
 }
 
 /** A recorded time to the minute, or the stored text when it does not parse. */
-function minute(at: string): string {
+export function minute(at: string): string {
   const time = new Date(at);
   return Number.isNaN(time.getTime()) ? at : `${time.toISOString().slice(0, 16)}Z`;
 }

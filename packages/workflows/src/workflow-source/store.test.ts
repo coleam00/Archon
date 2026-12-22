@@ -466,6 +466,78 @@ describe('withdrawUnreferencedEntries', () => {
     await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
   });
 
+  test("a publication during the sweep's link read does not wait for it, and keeps its entry", async () => {
+    const at = await projectSource();
+    const used = await publish(at, 'run-used');
+    const chosen = { files: { 'project/chosen.md': 'x' } };
+    for (const [run, shape] of [
+      ['run-x', chosen],
+      ['run-y', { files: { 'project/unused.md': 'y' } }],
+    ] as const)
+      await rm((await publish(at, run, shape)).runRoot, { recursive: true, force: true });
+    const kind = process.platform === 'win32' ? 'junction' : 'dir';
+    for (let i = 0; i < 200; i++)
+      await symlink(join(at.storeDir, used.key), join(at.runsDir, `run-many-${String(i)}`), kind);
+
+    // The runs directory is already listed when the first link is read, so this sweep never
+    // sees the links published here. A sweep holding the lock would refuse them.
+    const read = fsp.readlink;
+    const published: Awaited<ReturnType<typeof publish>>[] = [];
+    let reads = 0;
+    let readsUnderLock = 0;
+    const paused = spyOn(fsp, 'readlink').mockImplementation((async (path: string) => {
+      if ((await readdir(at.storeDir)).includes('lock')) readsUnderLock++;
+      if (reads++ === 0) {
+        published.push(await publish(at, 'run-existing-entry', chosen));
+        published.push(await publish(at, 'run-new-entry', { files: { 'project/new.md': 'z' } }));
+      }
+      return read(path);
+    }) as typeof fsp.readlink);
+    let withdrawn: string[];
+    try {
+      withdrawn = await withdrawUnreferencedEntries(at);
+    } finally {
+      paused.mockRestore();
+    }
+    expect(reads).toBe(201);
+    expect(readsUnderLock).toBe(0);
+    expect(withdrawn).toHaveLength(1);
+    expect((await entries(at)).sort()).toEqual([used.key, ...published.map(run => run.key)].sort());
+    for (const run of published)
+      await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
+  });
+
+  test('a run path linked again during the sweep keeps its new entry', async () => {
+    const at = await projectSource();
+    const other = { files: { 'project/other.md': 'y' } };
+    await publish(at, 'run-a');
+    const freed = await publish(at, 'run-b', other);
+    await rm(freed.runRoot, { recursive: true, force: true });
+
+    const read = fsp.readlink;
+    let again: Awaited<ReturnType<typeof publish>> | undefined;
+    const paused = spyOn(fsp, 'readlink').mockImplementationOnce((async (path: string) => {
+      const target = await read(path);
+      again = await publish(at, 'run-a', other);
+      return target;
+    }) as typeof fsp.readlink);
+    try {
+      expect(await withdrawUnreferencedEntries(at)).toEqual([]);
+    } finally {
+      paused.mockRestore();
+    }
+    expect(again?.key).toBe(freed.key);
+    await loadWorkflowSource(join(at.runsDir, 'run-a'), freed.manifest.digest, CONFIG, freed.key);
+  });
+
+  test('two sweeps at once both finish', async () => {
+    const at = await projectSource();
+    const freed = await publish(at, 'run-a');
+    await rm(freed.runRoot, { recursive: true, force: true });
+    await Promise.all([withdrawUnreferencedEntries(at), withdrawUnreferencedEntries(at)]);
+    expect(await entries(at)).toEqual([]);
+  });
+
   test('removes nothing when the run links cannot be read', async () => {
     // A relocated runs directory whose volume is offline: the link inventory is unknown, not
     // empty, so no entry is called unused. Once the volume is back, the run still reads.

@@ -15,7 +15,7 @@ sidebar:
 
 Install Archon and add a provider; see the [Quickstart](/getting-started/quick-start/). From a source checkout, run `bun run cli` in the repository, or `bun link` inside `packages/cli` to put `archon` on your PATH; see [Installation](/getting-started/installation/#from-source).
 
-The `workflow` subcommands, except `attention`, `answer`, `withdraw`, `cancel`, `resume`, `notice`, `test`, `types`, `wake`, `signal`, the run reads `get`, `logs`, `artifacts` and `wait <run-id>`, and the `--item-of` form of `runs`, plus `validate` and `setup --scope project`, run inside a git repository; a subdirectory resolves to the repository root. A non-git directory also works when it is a registered [folder project](/guides/multi-repo-projects/) (`archon project add --path <dir> --folder`). `workflow run` and `workflow try` name their project with `--project` and do not read the directory's project. The run reads take a full run id from any directory; a short id prefix resolves only in the directory's registered project or the one `--chat-project-id` selects. `wait --item` still needs a project. Every other command works from any directory. See [Working directory](#working-directory) for how the project is resolved.
+The `workflow` subcommands, except `attention`, `answer`, `withdraw`, `cancel`, `resume`, `notice`, `test`, `types`, `wake`, `signal`, the run reads `get`, `logs`, `artifacts` and `wait <run-id>`, the `--item-of` form of `runs`, and `runs` and `status` with `--all`, plus `validate` and `setup --scope project`, run inside a git repository; a subdirectory resolves to the repository root. A non-git directory also works when it is a registered [folder project](/guides/multi-repo-projects/) (`archon project add --path <dir> --folder`). `workflow run` and `workflow try` name their project with `--project` and do not read the directory's project. The run reads take a full run id from any directory; a short id prefix resolves only in the directory's registered project or the one `--chat-project-id` selects. `wait --item` still needs a project. Every other command works from any directory. See [Working directory](#working-directory) for how the project is resolved.
 
 ## Setup and maintenance
 
@@ -806,7 +806,7 @@ archon workflow run --workflow archon-ship --project my-app \
 | Exit | When |
 |------|------|
 | `0` | The run completed, its own `cancel:` node ended it, or it waits for an operator. For a run its `cancel:` node ended, the last line is `Ended by the workflow at node '<id>': <reason>`; for a wait, it names the wait, as [`workflow wait`](#workflow-wait) does. |
-| `1` | The run failed, or was cancelled by anything but its own `cancel:` node. The last line names `archon workflow get <run-id>`. Also a usage error, or a waiting start that was withdrawn or refused, or stopped reading, before it ran. |
+| `1` | The run failed, or was cancelled by anything but its own `cancel:` node. The last line names `archon workflow get <run-id>`; when start refused the run in preflight, such as for a credential or an effort its model does not offer, the refusal's message comes before it. Also a usage error, or a waiting start that was withdrawn or refused, or stopped reading, before it ran. |
 | `2` | `runStart` refused the start: an unknown project or workflow, missing or undeclared inputs, a run `--adopt` or `--supersedes` cannot continue, no CLI user, a refusal from preparation or admission (`refused`), or a recorded start that does not read (`start_unreadable`). The refusal's message is the last line; under `--json` it is `{ "ok": false, "refusal": { "code", "message" } }`. The codes are those [`POST /api/run/start`](/reference/api/#runs) answers. |
 | `130` | Ctrl-C stopped following. |
 
@@ -1124,7 +1124,7 @@ This validates deterministic engine wiring; it does not validate model reasoning
 
 ### `workflow status`
 
-Show active runs (running and paused) for the current project, resolved from `cwd` through its registered checkout, including linked git worktrees. `--all` shows active runs across the install. Under [`--chat-project-id`](#global-options) the selected project is used and `--all` is rejected. For every status, use `workflow runs`.
+Show active runs (running and paused) for the current project, resolved from `cwd` through its registered checkout, including linked git worktrees. `--all` shows active runs across the install, from any directory. Under [`--chat-project-id`](#global-options) the selected project is used and `--all` is rejected. For every status, use `workflow runs`.
 
 ```bash
 archon workflow status
@@ -1135,7 +1135,7 @@ archon workflow status --verbose   # add a per-node summary for each run
 archon workflow status --json --verbose
 ```
 
-If `cwd` is an unregistered Git checkout, the command falls back to install-wide active runs and says so. Every successful JSON result carries `scopeFallback`: `true` for that fallback and `false` for a resolved project or explicit `--all` request. A registry lookup failure fails the command instead of returning install-wide runs under the fallback label. A registered folder project scopes normally; an unregistered non-repository directory is rejected with `Not in a git repository` before status lookup.
+If `cwd` is an unregistered Git checkout, the command falls back to install-wide active runs and says so. Every successful JSON result carries `scopeFallback`: `true` for that fallback and `false` for a resolved project or explicit `--all` request. A registry lookup failure fails the command instead of returning install-wide runs under the fallback label. A registered folder project scopes normally; without `--all`, an unregistered non-repository directory is rejected with `Not in a git repository` before status lookup.
 
 Each run carries the latest [notice](#workflow-notice) it emitted, which says what the run
 is about: a `Notice:` line in text, and `notice` (`{ at, node, text, labels }` or null) in
@@ -1168,7 +1168,7 @@ While a [hold](#hold) is set, the text view starts with the holds, and lists the
 
 ### `workflow runs`
 
-List recent runs of every execution status for the current project, resolved from `cwd` like [`workflow status`](#workflow-status). A separate clone does not resolve to that project, even after a launch with `workflow run --project`. `--open` lists the open-work inbox: failed runs that no later run has adopted or superseded, leaving out runs on an item whose end still holds.
+List recent runs of every execution status for the current project, resolved from `cwd` like [`workflow status`](#workflow-status). `--all` lists every project's runs, from any directory. A separate clone does not resolve to that project, even after a launch with `workflow run --project`. `--open` lists the open-work inbox: failed runs that no later run has adopted or superseded, leaving out runs on an item whose end still holds.
 
 ```bash
 archon workflow runs
@@ -1920,8 +1920,10 @@ Every run line carries the run's `workflow` and `parentRunId`, so a consumer can
 top-level runs or one parent's children. A failed `terminal` line carries `cause` with the
 failed node and its recorded error class when available; `cause` is null for failures
 outside a node, including launch failures, and for runs without terminal records. A recorded
-`launch_failed` event carries `reason: ["launch failed before the first node"]` and the
-run ID, without error text. Read the full error with `archon workflow get <run-id>` or
+`launch_failed` event carries the run ID and a `reason`: up to two lines of the refusal's
+message when start refused the run in preflight, else
+`["launch failed before the first node"]`, without error text. Read the full error with
+`archon workflow get <run-id>` or
 `archon trigger inspect <receipt-or-request-id>`
 ([fields](/getting-started/operate/#the-full-protocol-for-programs)).
 Repeated run-projection failures send an identifier-free `degraded` line with
@@ -2221,9 +2223,66 @@ Called from inside a workflow node, a record or a withdrawal records the node's 
 `fromRun`, read from the node's environment. A script links its run's own item with
 [`linkItem`](/guides/script-nodes/) in `archon:script`.
 
+### `item list`
+
+List where a project's items stand now: which are in flight, which wait, and which need a
+decision. Every item of the project is read, whether or not it has a run, and placed by the
+same standing rule as every other item read (`standing`, as [`runs --item`](#workflow-runs)
+shows it). Without `--state` it lists the items that are not settled: every state but `done`
+and `resting`. So an item between runs, waiting on CI or on an ask, is listed, and a merged or
+ended item is not.
+
+```bash
+archon item list --project acme/widgets                  # running, waiting, queued, failed, stopped
+archon item list --project acme/widgets --state done
+archon item list --project acme/widgets --state failed --state stopped --json
+```
+
+| Flag | Effect |
+| --- | --- |
+| `--project <id\|name\|key>` | The project, by project id, project name or project key |
+| `--state <state>` | Keep the items standing in this state: `running`, `waiting`, `queued`, `failed`, `stopped`, `done` or `resting`; repeatable. Without it, every state but `done` and `resting` |
+| `--json` | Print the result, or `{ ok: false, refusal: { code, message } }` |
+
+Items come most recently active first. Each prints its state, key and title, the run it stands
+at, and one line for each thing it waits on; then comes a count of the project's items in each
+state:
+
+```text
+waiting  issue-42: Add dark mode
+  run 9f2f7d72-…  build  completed (built), ended 2026-12-01T11:00Z
+  waits on event 'checks' about 3c1e0ab, due 2026-12-01T12:00Z
+
+failed   issue-43
+  run 7036a44c-…  build  failed, ended 2026-12-01T10:30Z
+  attention stopped:7036a44c-…: build failed: tests failed
+```
+
+`--json` prints `{ states, items, totals }`: `states` the states read, and `totals` how many
+items of the project stand in each state, whatever `--state` keeps. An entry of `items` is short:
+
+| Field | What it holds |
+| --- | --- |
+| `item` | The item's `id`, `projectKey`, `key` and `title` |
+| `standing` | Its `state`, the `runId` it stands at, and the `pack` it counts for |
+| `run` | That run: its live step, else its last, with its `status`, `outcome` and times. Its stage is `pack.workflow`, or `workflow` for a run of no pack. Null when no step has a run |
+| `waitsOn` | What is open on it, each by `on`: `attention` (a question or a stop, with the `ref` that answers or reads it and its first line as `text`), `event` (such as checks finishing), `item` (an open dependency), `start` (a start that has not begun), `hold`, `time`, `signal`, `sub_runs` or `resume` (an operator's pause) |
+| `degraded` | Its runs that could not be read |
+
+To read one item's runs, answers and links, use [`workflow runs --item`](#workflow-runs).
+`item list` is an operator operation: the HTTP API ([`POST /api/item/list`](/reference/api/)),
+the chat agent and the MCP connector's `operate_read` reach the same `itemList` entry, with the same input, result and refusals.
+Anyone may read it. It refuses `unknown_project`, `project_ambiguous`, and `input_invalid` for a
+state that is not one above, and exits 2 on a refusal. Every call places every item of the
+project, so it costs more on a project with a long history. It needs the database store.
+
+`item list` reads where items stand now; [`workflow items`](#workflow-items) is the history
+read: the items with a run started in a window.
+
 ### `workflow items`
 
-Read the items of the current project that had a run in a window, a page at a time. Each
+Read the items of the current project that had a run in a window, a page at a time: the
+history read. To see which items are in flight now, use [`item list`](#item-list). Each
 item is read whole, as [`runs --item`](#workflow-runs) reads it: all of its runs in start
 order, not only those in the window, its open questions, its answers and rulings, its
 merge and its `degraded` parts. Only `runs --item` adds up what the item spent and says how
