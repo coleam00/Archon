@@ -66,8 +66,7 @@ import {
   WorktreeUncommittedChangesError,
 } from '../errors';
 
-// The provider logs a full setup failure and its rollback. Both are expected here,
-// and a child logger takes the level set before it is created.
+// The provider logs a full setup failure and its rollback. Both are expected here.
 setLogLevel('silent');
 
 // Each successful create waits for the clock to leave the current second before it
