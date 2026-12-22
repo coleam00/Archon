@@ -20682,6 +20682,7 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      operator_actions: components['schemas']['WorkflowRunActions'];
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
@@ -21642,6 +21643,7 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      operator_actions: components['schemas']['WorkflowRunActions'];
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
