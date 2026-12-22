@@ -5,7 +5,7 @@
  * timer or start a fire-only file, `item order` for one that takes orders, and `event add` for
  * an event binding.
  */
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import type { PackBindingKind } from '@archon/workflows/schemas/pack-bindings';
 import type { Target } from './pack-target';
 

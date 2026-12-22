@@ -28,6 +28,7 @@ export {
   worktreeRemovalBlocker,
   type WorktreeRemovalBlocker,
   unlockWorktree,
+  unlockWorktreeCommand,
   readWorktreeLock,
   refreshWorktreeIndex,
   getCanonicalRepoPath,

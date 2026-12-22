@@ -1,6 +1,6 @@
 /** How Archon spells `item end` for an operator to run next. */
 import type { ProjectRef } from './project-ref';
-import { shellWord } from './shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 
 /**
  * The command that ends an attention item's item, naming its project (by id while it is

@@ -4,7 +4,7 @@
  * the same home names the same job. `pack bindings --apply` installs and removes timers
  * through `installTimer` and `unscheduleJob` here too.
  */
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { createHash } from 'node:crypto';
 import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';

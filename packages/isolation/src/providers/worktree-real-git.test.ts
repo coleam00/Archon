@@ -462,6 +462,28 @@ describe('WorktreeProvider against real git', () => {
     expect(await branchCommit('new-task')).toBeNull();
   });
 
+  test('a worktree left locked says so with a command that unlocks it as printed', async () => {
+    // A space and a `$`: the printed path has to be quoted, or a shell changes it.
+    process.env.ARCHON_HOME = join(root, 'archon $HOME dir');
+    const unlock = spyOn(gitModule, 'unlockWorktree').mockRejectedValueOnce(
+      new Error('fatal: unable to write lock file')
+    );
+    try {
+      const env = await provider.create(newTaskAttempt());
+      expect(await lockReasonOf(env.workingPath)).toMatch(/^archon: worktree setup in progress/);
+      expect((await typedFailure(provider.create(newTaskAttempt()))).kind).toBe('setup_unfinished');
+
+      expect(env.warnings).toHaveLength(1);
+      const [, command = ''] = /`([^`]+)`/.exec(env.warnings?.[0] ?? '') ?? [];
+      await execFileAsync(resolveBashPath(), ['-c', command], { cwd: root });
+
+      expect(await lockReasonOf(env.workingPath)).toBeNull();
+      expect((await provider.create(newTaskAttempt())).metadata.adopted).toBe(true);
+    } finally {
+      unlock.mockRestore();
+    }
+  });
+
   test('a failed add keeps changes git cannot see and the lock that claims them', async () => {
     const attempt = newTaskAttempt();
     const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
