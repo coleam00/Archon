@@ -76,6 +76,48 @@ export function describeStalledAttentionConformance(getHarness: () => WorkflowSt
       expect(await listed([run.id])).toEqual([]);
     });
 
+    test('reads as stopping once an operator cancels it, until it ends or its owner is gone', async () => {
+      const run = await running(store);
+      await store.setToolCallAttention(run.id, 'stream', [stalledCall('stream')]);
+      const quiet = await running(store);
+      const request = { at: '2026-12-07T04:00:00.000Z', by: null };
+      for (const { id } of [run, quiet]) await store.requestRunStop(id, request);
+      const ids = [run.id, quiet.id];
+      const owners = (...gone: string[]) =>
+        source({
+          runs: () => store.listUnfinishedRuns(),
+          observe: async ({ id }) => (gone.includes(id) ? 'unreachable' : 'reachable'),
+        });
+      const stopping = (id: string) => ({
+        kind: 'stopping',
+        ref: id,
+        run: { id },
+        stopRequested: request,
+      });
+
+      expect(await listed(ids, owners())).toMatchObject(ids.map(stopping));
+      expect(await readAttentionQueueItem(owners(), quiet.id)).toMatchObject(stopping(quiet.id));
+      // Runs of one second are listed in id order on SQLite, so the order says nothing here.
+      const lost = await listed(ids, owners(...ids));
+      expect(lost.sort((a, b) => ids.indexOf(a.ref) - ids.indexOf(b.ref))).toMatchObject(
+        ids.map(id => ({ ...stopping(id), kind: 'owner_lost' }))
+      );
+      for (const id of ids) await store.cancelWorkflowRun(id);
+      expect(await listed(ids, owners())).toEqual([]);
+    });
+
+    // A gate pauses the row while the nodes beside it still run, so its executor must be asked.
+    test('a paused run takes a stop request, keeps the first, and an ended run takes none', async () => {
+      const run = await running(store);
+      await store.pauseWorkflowRunForWait(run.id, wait, { kind: 'started', stepName: 'wait' });
+      const first = { at: '2026-12-07T04:00:00.000Z', by: 'first' };
+      expect(await store.requestRunStop(run.id, first)).toEqual(first);
+      expect(await store.requestRunStop(run.id, { ...first, by: 'second' })).toEqual(first);
+      expect(await store.getWorkflowRunStatus(run.id)).toBe('paused');
+      await store.cancelWorkflowRun(run.id);
+      expect(await store.requestRunStop(run.id, first)).toBeUndefined();
+    });
+
     test('a sub-run is listed under itself until its own owner is proven gone', async () => {
       const parent = await running(store);
       const child = await running(store, { parent_run_id: parent.id });

@@ -191,6 +191,7 @@ export const mockCountCommitsNotReachedBy = mock<typeof Git.countCommitsNotReach
 export const mockInspectRemoteBranch = mock<typeof Git.inspectRemoteBranch>();
 mock.module('@archon/git', () => ({
   fetchBranch: mock(async () => undefined),
+  fetchWithRetry: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   GitFailure,
   getGitCheckoutIdentity: async () => ({
@@ -356,6 +357,7 @@ export const mockGetRunIdsByIsolationEnvId = mock<typeof WorkflowDb.getRunIdsByI
 export const mockGetRunByIsolationEnvId = mock<typeof WorkflowDb.getRunByIsolationEnvId>();
 mock.module('../../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
   listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getWorkflowRun: mockGetWorkflowRun,

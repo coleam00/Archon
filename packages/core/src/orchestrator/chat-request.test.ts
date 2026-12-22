@@ -312,6 +312,23 @@ describe('chat turn credential delivery', () => {
     expect(titleOptions?.protectedEnvKeys).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
   });
 
+  test('a turn and its title get the project PostHog host, with telemetry off for the archon they run', async () => {
+    mockGetOrCreateConversation.mockImplementation(() =>
+      Promise.resolve(makeConversation({ user_id: 'u-test', title: null }))
+    );
+    mockLoadConfig.mockResolvedValueOnce(
+      makeConfig({ envVars: { POSTHOG_HOST: 'https://repo.test' } })
+    );
+    await handleMessage(makePlatform(), 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    const expected = { POSTHOG_HOST: 'https://repo.test', ARCHON_TELEMETRY_PARENT_OFF: '1' };
+    expect(turnOptions()?.env).toMatchObject(expected);
+    const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[5] as TurnOptions | undefined;
+    expect(titleOptions?.env).toMatchObject(expected);
+  });
+
   test("an untitled conversation's title spends its project's credential, as the turn does", async () => {
     mockGetOrCreateConversation.mockImplementation(() =>
       Promise.resolve(

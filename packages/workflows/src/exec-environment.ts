@@ -1,6 +1,7 @@
 import type { ExecutionContext } from '@archon/provider-contract';
 import { getArchonHome, type AgentHomeEnv } from '@archon/paths/archon-paths';
 import { archonCliShimPath } from '@archon/paths/cli-command';
+import { CHILD_TELEMETRY_OFF } from '@archon/paths/telemetry-env';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
 import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
 import { currentNodeScratchDir, currentPackDir, currentRunRepository } from './workflow-variables';
@@ -142,13 +143,16 @@ export function buildAiNodeEnvironment(
  * follows the shim.
  *
  * A container gets an empty command and no search path: the host executable is not
- * assumed to exist there.
+ * assumed to exist there. Telemetry is off in it: neither the operator's environment nor
+ * their `ARCHON_HOME/.env` reaches it, so an `archon` there cannot know their decision.
  */
 export function hostCliEnvironment(
   execContext: ExecutionContext,
   baseEnv: Readonly<Record<string, string | undefined>>
 ): Record<string, string> {
-  if (execContext.kind !== 'host') return { ARCHON_CLI_COMMAND: '' };
+  if (execContext.kind !== 'host') {
+    return { ARCHON_CLI_COMMAND: '', ...CHILD_TELEMETRY_OFF };
+  }
   const shimPath = archonCliShimPath({ ...process.env, ...baseEnv });
   return {
     ARCHON_CLI_COMMAND: process.env.ARCHON_CLI_COMMAND ?? '',

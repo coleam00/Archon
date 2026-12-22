@@ -60,6 +60,7 @@ the project, so [renaming](/reference/cli/#project-rename) it moves none of thes
 │           └── runs/<run-id>/      # The source one run executes: a link into store/ (a copy for runs from before the store)
 ├── workflows/  commands/  scripts/ # Home-scoped ("global") definitions
 ├── temp/                           # Ephemeral scratch (per-simulation dry-run dirs; removed when the run ends)
+├── cache/forge/<plugin>/           # Answers to observe reads, reused only when the forge confirms them; safe to delete
 ├── worktrees/                      # Worktrees older versions left; no longer created
 ├── vendor/codex/                   # Codex native binary (binary builds, user-placed)
 ├── plugins/                        # Installed plugins: executables and their companion files, installed/**/receipt.json, packs/

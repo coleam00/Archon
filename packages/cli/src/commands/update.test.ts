@@ -631,6 +631,48 @@ describe('archon update on a source install', () => {
     expect(calls).not.toContain('openForWrites');
   });
 
+  describe.each([
+    {
+      step: 'preflight',
+      fetch:
+        'fetch --quiet --no-write-fetch-head --no-auto-maintenance --refmap= origin refs/heads/dev',
+    },
+    { step: 'fast-forward', fetch: 'fetch --quiet origin refs/heads/dev' },
+  ])('the $step fetch', ({ step, fetch }) => {
+    /** An update whose fetch exits with `codes` in turn, then succeeds. */
+    async function updateWithFetchExits(codes: number[]) {
+      const { ran, envs, deps } = fakeInstall();
+      const exec = deps.exec;
+      deps.exec = async (argv, cwd, env) => {
+        const result = await exec(argv, cwd, env);
+        const code = argv.join(' ') === `git ${fetch}` ? (codes.shift() ?? 0) : 0;
+        return code === 0 ? result : { code, stdout: '', stderr: 'fatal: what git said' };
+      };
+      const report = await update(deps);
+      return { report, envs, fetches: ran.filter(command => command === `git ${fetch}`).length };
+    }
+
+    // Another start's half-written worktree entry ends a fetch with exit 1.
+    it('is repeated after exit 1', async () => {
+      const { report, envs, fetches } = await updateWithFetchExits([1]);
+      expect(report.ok).toBe(true);
+      expect(fetches).toBe(2);
+      // The repeat still fetches into the scratch object directory, or into the checkout.
+      expect(envs[`git ${fetch}`] !== undefined).toBe(step === 'preflight');
+    });
+
+    it("fails the step with git's output when the failure lasts", async () => {
+      const { report, fetches } = await updateWithFetchExits([128, 128, 128]);
+      expect(report.ok).toBe(false);
+      expect(fetches).toBe(3);
+      expect(stepOf(report, step)).toMatchObject({
+        status: 'failed',
+        summary: `git ${fetch} exited 128`,
+        output: 'fatal: what git said',
+      });
+    });
+  });
+
   it('refuses a target that is not a fast-forward and moves no ref', async () => {
     const { ran, calls, deps } = fakeInstall({ fastForward: false });
     const report = await update(deps);

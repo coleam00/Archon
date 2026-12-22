@@ -190,6 +190,10 @@ describe('parsePackDeclaration bindings', () => {
   const timer = (extra = ''): string =>
     `  sweep:\n    workflow: sweep\n    resource: sweep\n    overlap: skip\n    schedule: { interval_seconds: 60 }\n${extra}`;
 
+  /** The rest of a binding that takes orders, whose item is made of `field`. */
+  const orders = (field = 'subject.number'): string =>
+    `    workflow: w\n    resource: r\n    overlap: queue\n    order:\n      kind: issue\n      item: { field: ${field}, prefix: ticket- }\n      inputs: { link: { event: subject.url } }\n`;
+
   it('reads a timer, an event and a fire-only binding, applying the defaults', () => {
     const declared = parsePackDeclaration(
       `bindings:\n${timer('    inputs:\n      self: { binding: sweep }\n      host: { repo: host }\n      mode: fast\n      next: { binding: follow-up }\n')}  follow-up:\n    workflow: sweep\n    resource: follow-up\n    overlap: queue\n    item: { field: number, prefix: issue- }\n  opened:\n    workflow: sweep\n    resource: opened\n    capacity: 2\n    overlap: queue\n    isolation: { kind: worktree }\n    event: { kind: issue.lifecycle, actions: [opened] }\n    item: { field: subject.number }\n    inputs:\n      number: { event: subject.number }\n`,
@@ -335,6 +339,27 @@ describe('parsePackDeclaration bindings', () => {
     ],
     [timer('    event: { kind: issue.lifecycle }\n'), "must set at most one of 'schedule'"],
     [timer('    item: { field: number }\n'), 'Unrecognized key: "item"'],
+    // Only a fire-only binding takes orders; its `order` needs an `item` it can fill whole.
+    [timer('    order: { kind: issue, item: { field: subject.number } }\n'), 'key: "order"'],
+    [`  ev:\n    event: { kind: k }\n${orders()}`, 'Unrecognized key: "order"'],
+    [
+      `  after:\n    run_ended: { workflow: w, outcome: done }\n${orders()}`,
+      'Unrecognized key: "order"',
+    ],
+    [
+      `  answered:\n    asks_settled: { workflow: w, settled: answered }\n${orders()}`,
+      'Unrecognized key: "order"',
+    ],
+    [`  order:\n${orders()}`, "order needs the binding's item"],
+    [
+      `  order:\n    item: { field: key, prefix: t- }\n${orders()}`,
+      "the binding's item takes no prefix",
+    ],
+    [`  order:\n    item: { field: link }\n${orders()}`, "accepts input 'link' more than once"],
+    [
+      `  order:\n    item: { field: key }\n${orders('subject.title')}`,
+      "binding 'order' is invalid at 'order.item.field'",
+    ],
     // A schedule key without its expression is a broken timer, never a fire-only binding.
     [
       '  sweep:\n    workflow: sweep\n    resource: sweep\n    overlap: skip\n    schedule:\n',

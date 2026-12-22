@@ -6,16 +6,17 @@
  */
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import {
   selectStartedWorkflow,
   startedWorkflowInputProblems,
   type SuppliedAtStart,
 } from '@archon/core/workflows/binding-workflow';
+import { fireConfig } from '@archon/core/workflows/fire-binding';
 import { getTriggersPath, type OnBindingFile } from '@archon/core/workflows/run-ended';
 import { readTriggerJson } from '@archon/core/workflows/trigger-files';
-import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
+import type { TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   discoverBindingWorkflows,
   type BindingDefinitionsDeps,
@@ -26,18 +27,6 @@ import {
   type NativeScheduleOptions,
 } from './native-schedule';
 import { timerConfigPath } from './timer-job';
-
-/** A parsed trigger file `trigger fire` accepts; throws naming what is wrong. */
-export function fireConfig(json: unknown): TriggerConfig {
-  const value = triggerConfigSchema.safeParse(json);
-  if (!value.success)
-    throw new Error(
-      `Invalid trigger configuration fields: ${value.error.issues.map(issue => issue.path.join('.')).join(', ')}`
-    );
-  if (!isAbsolute(value.data.binding.launch.cwd))
-    throw new Error('Trigger execution cwd must be absolute.');
-  return value.data;
-}
 
 /** One binding without `on`, as `trigger check` lists it; null where the file cannot say. */
 export interface CheckedFireBinding {

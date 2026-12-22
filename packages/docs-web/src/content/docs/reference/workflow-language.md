@@ -167,11 +167,14 @@ instead of taking `on_timeout: skip`. Once the node's own process has exited, an
 process left in its group is killed with `SIGKILL` before the timeout is reported, and the
 node still times out.
 
-Foreground and serve timeouts do not confirm group disappearance or send a later group
-`SIGKILL`. A process that handles or ignores `SIGTERM` can outlive their reported timeout;
-when that process is the node's own process, timeout reporting waits for its exit.
+Foreground and serve timeouts do not confirm group disappearance. A process that handles or
+ignores `SIGTERM` can outlive their reported timeout; when that process is the node's own
+process, timeout reporting waits for its exit. Once the node's own process has exited, a
+process in its group that still holds the node's output a second later is killed with its tree.
 A process that deliberately leaves the node's group, for example with `setsid`, escapes
-group cleanup. Background jobs left by an already-completed node are outside this cleanup.
+group cleanup. While it still holds the node's output it holds the run
+([run holds](/reference/cli/#run-holds)). Background jobs left by an already-completed node are ended when the run ends, as
+described below.
 
 If a tree cannot be ended, the node fails with the termination error instead of timing
 out. Dependents follow their `trigger_rule` as for any failed node.
@@ -184,19 +187,21 @@ left the node's group with `setsid` escapes. On Windows, background work whose n
 already exited is not reached. A container node's command is not reached.
 On macOS and Linux, detached cancellation first ends every unfinished node's tree through
 its keeper, including work whose node process already exited, then stops the owner group
-and confirms those groups are gone. If a node's output pipes
-remain held after that, cancellation still ends the run and warns in the
-cancel result and run event that some process outside the run's process group holds the
-output and was not signalled. Archon does not identify that holder. Use `lsof` on the run's
-checkout to find it before reusing or removing the checkout.
-Background jobs of already-completed nodes are excluded from automatic signalling.
-For POSIX host commands that started or completed, cancellation reports possible untracked
-background work in the cancel result and run event, including after continuation under a
-new detached owner. Neither a survivor nor cleanup is confirmed. Inspect checkout processes
-with `lsof`, verify ownership, and stop leftovers before checkout reuse or removal.
-Owner-stop warnings retain owned checkouts for inspection.
+and confirms those groups are gone.
 When any POSIX owner dies, even by `SIGKILL`, each keeper sees its owner's channel close
-and ends its unfinished node's tree.
+and ends the tree it keeps.
+
+When a run ends, whether it completes, fails or is cancelled, its executor ends what its
+host nodes left running. A node whose process exited while its group still had members (a
+background job, a detached command) keeps that group until the run ends; the executor then
+sends it `SIGKILL` and waits up to five seconds for it to be gone. On Windows such leftovers
+cannot be stopped, and the executor looks them up in the process table instead. A tree it cannot
+confirm gone, and a process outside the group that still holds a node's output, hold the run: the
+engine sets a
+[run hold](/reference/cli/#run-holds) before it records the run's end, and the run keeps its
+resource slots and checkout until an operator stops those processes and runs
+`archon hold withdraw --run <run-id>`. Cancelling a detached run sets the same hold when its
+owner stop cannot confirm what it left.
 On Windows, cancellation ends the
 owner's Job Object, which also holds node processes whose parent already exited.
 A detached Windows owner's Job Object also ends when the owner exits for any reason, so
@@ -1190,7 +1195,7 @@ A node whose latest stored record cannot be read is an unknown outcome too. A re
 The rule: while a run holds a live unknown outcome, nothing continues it by itself. A node's failure is live while its latest stored record is that failure, unless it sits in a composed fan-out whose join, in the same loop round, completed after it (`join: all_done` absorbs a failed instance, as today).
 
 - The node is never retried, whatever its `retry.on_error` says.
-- When a node fails over a live unknown outcome it owns, the walk it ran in starts nothing more: no queued node of the same layer and no later layer, an `always_run` node or one with `trigger_rule: all_done` included. At the top level Archon fails the run right then with stop reason `outcome_unknown`, and nodes still running beside it are stopped, as at any run end. Inside a `loop_group` body or a composed fan-out instance, the body or instance ends there and its aggregate fails over it.
+- When a node fails over a live unknown outcome it owns, the walk it ran in starts nothing more: no queued node of the same layer and no later layer, an `always_run` node or one with `trigger_rule: all_done` included. At the top level Archon stops the nodes still running beside it, then fails the run with stop reason `outcome_unknown`. Inside a `loop_group` body or a composed fan-out instance, the body or instance ends there and its aggregate fails over it.
 - A node owns its own record and the records of what ran under it: the body of the `loop_group` it is, and the instances of the composed fan-out it is. Another node's record does not stop its walk. So a node that fails ordinarily while an instance of a running `join: all_done` fan-out holds such a failure records an ordinary failure (stop reason `node_error`), and a resume by hand past an ordinary failure still reaches the uncertain node and runs it again.
 - A pause that a parallel `wait:` of the same pass published does not survive: the pass fails the run, not leaves it paused.
 - Every claim that would continue the run by itself is refused while the run holds a live unknown outcome anywhere: a timed or event wait coming due, an answered attention wait, a source release, and a parent continued after the child it waited on. A run whose sibling's source is unreadable is failed instead of released. A node that fails this way after a provider usage limit fails the run before it waits.
@@ -3420,6 +3425,16 @@ bindings:
     resource: follow-up
     overlap: queue
     item: { field: number, prefix: pr- }  # a key of the fire's event inputs
+  review-order:
+    workflow: review-pull-request
+    resource: order
+    overlap: queue
+    item: { field: key }              # the input the ordered item's key fills
+    order:                            # optional, fire-only: `archon item order --url <url>` starts it
+      kind: pr                        # issue | pr: the subject it takes orders for
+      item: { field: subject.number, prefix: pr- }  # makes the item's key
+      inputs: { source: { event: subject.url } }    # inputs read from the subject
+      accepts: [focus]                # optional: further inputs an operator may give
   fix:
     workflow: review-fix
     resource: fix
@@ -3592,6 +3607,18 @@ An event binding's `field` is a source plugin event field, checked when the bind
 generated; a fire-only binding's is a key of the fire's event inputs (`--inputs` or
 `--input`). A timer binding with `item:` is refused at load, since a tick is about no
 item, and so is a run-ended binding with `item:`, since its start is on the ended run's item.
+
+`order:` lets an operator order an item through a fire-only binding by its forge URL, with
+[`archon item order`](/reference/cli/#item-order), instead of naming the binding file, the item key
+and the inputs to `trigger fire`. `kind` is the subject the binding takes, and each `field` or
+`event` is `subject.kind`, `subject.number` or `subject.url`. The binding's own `item:` stays the
+one rule for the start's item: `order.item` makes the key, and that key fills the input `item.field`
+names, so `item:` is required and takes no `prefix`. `order.inputs` fill further inputs of the
+start, and `accepts` names those an operator may add with `--input`; a name filled or accepted twice
+is refused at load. All values are text, as `trigger fire --input` gives them.
+`pack bindings --apply` registers the file of such a binding, and one repository has one: with two
+registered, an order is refused and names both. An Archon from before this key refuses a pack that
+declares it, so raise the `compatibility.archon` range in the pack's manifest with it.
 
 ### Pack forge needs
 
@@ -3771,13 +3798,19 @@ when the child declares named `inputs:` or when its `command:` bodies need named
   run). When the parent's process died while the child was running, the child is left
   `running`: resuming the parent pauses it blocked on that child and names
   `archon workflow resume --run <childRunId>`, which continues the child and then the parent.
-- **Cancel cascade.** Abandoning the parent attempts to cancel discovered descendants except completed
-  and cancelled runs, within the [500-parent expansion bound](#max_parallel-bounds-concurrency-not-count).
-  Cancellation is cooperative: their executors abort at the next status check, within ~10s. A running
+- **Cancel cascade.** Cancelling or abandoning the parent ends every descendant except completed
+  and cancelled runs, a descendant paused at a gate included. Detached processes are stopped
+  first. When a server, or another process that must stay, executes one of the runs, abandoning
+  the parent is refused and changes nothing
+  ([`workflow abandon`](/reference/cli/#workflow-abandon)), and cancelling it asks
+  every run to stop: each executor stops at the next status check, within
+  ~10s, ends what its nodes left running and records itself `cancelled`. A running
   host `bash:` or `script:` node of a run that `archon serve` executes is ended as described
   under [Bash and script node timeouts](#bash-and-script-node-timeouts), and cancelling a
   detached run stops its live node groups and owner group (macOS and Linux) or Job Object
-  (Windows), with the output-holder warnings described above.
+  (Windows). A run whose processes cannot be confirmed gone is held
+  ([run holds](/reference/cli/#run-holds)) and keeps its slots and checkout until an operator
+  withdraws the hold.
 - **Cost roll-up.** The parent run total includes all child spend. A resumed `workflow:`
   node event carries only the increment not previously reported for that child.
   The `parent_run_id` on the child row makes the run tree visible
@@ -4009,11 +4042,8 @@ Consequences worth planning for:
 - A child that pauses keeps its slot until it finishes, so unanswered children can hold
   the whole window and later items wait. Paused children use no process or provider, so
   a wider window starts more children before they pause and can run their post-answer work concurrently.
-- Abandoning the parent expands at most 500 parents (`MAX_CASCADE_RUNS`), considering
-  every discovered child for cancellation even in a wide fan-out. One final aggregate
-  lookup checks beneath the remaining queue, excluding completed and cancelled leaves. Deeper subtrees may remain
-  unvisited; a warning means those descendants need individual inspection. This bounds
-  lookup rounds, not cancellation count or total work. A run-tree-wide budget ceiling is tracked in
+- Abandoning the parent stops and cancels every unfinished child, however many there are. A
+  run-tree-wide budget ceiling is tracked in
   [#1961](https://github.com/coleam00/Archon/issues/1961).
 
 #### Join semantics
@@ -4256,8 +4286,9 @@ what makes a parent resume cheap and predictable:
 
 Because the key is the index, the `items` list changing between attempts matters:
 
-- **The list got shorter**: a child whose index no longer exists is logged and, if still
-  running, cancelled as an orphan. It is never silently dropped.
+- **The list got shorter**: a child whose index no longer exists is logged and, if it has not
+  ended, cancelled as an orphan. When a process may still be running it, the node fails instead
+  and names the child: cancel that run, or abandon it when no process runs it, then resume the parent. It is never silently dropped.
 - **An item at some index changed** (a non-deterministic producer): resume still re-keys by
   index and warns (`workflow.fan_out_item_content_changed`) that a child's item is not the
   one it was spawned with. In the normal case this can't happen: the producer's output is

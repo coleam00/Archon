@@ -26,6 +26,9 @@ const reports: string[] = [];
 mock.module('@archon/paths', () => ({
   ...paths,
   isTelemetryDisabled: (): boolean => false,
+  // Mocking the check above turns it off for the real capture too, whose upload the network guard
+  // then refuses ten seconds later, in whatever test is running.
+  captureWorkflowInvoked: (): void => undefined,
   captureWorkflowTerminal: (properties: WorkflowTerminalProperties): void => {
     if (properties.runId === undefined) throw new Error('Missing terminal run ID');
     reports.push(properties.runId);

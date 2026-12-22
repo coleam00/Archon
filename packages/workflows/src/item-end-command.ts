@@ -9,7 +9,7 @@ import { shellWord } from './shell-word';
  */
 export function endItemCommand(
   item: { projectKey: string; key: string },
-  project: ProjectRef | null
+  project: Pick<ProjectRef, 'codebaseId'> | null
 ): string {
   return `archon item end --project ${shellWord(project?.codebaseId ?? item.projectKey)} --item ${shellWord(item.key)} --reason <why> --as <name>`;
 }

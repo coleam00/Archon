@@ -54,8 +54,10 @@ import {
   sourceReleasedEvent,
   operatorPauseRequestWrite,
   operatorPauseWrite,
+  runStopRequestWrite,
 } from '../store';
 import { EXECUTION_OWNER_METADATA_KEY } from '../schemas/run-metadata';
+import { STOP_REQUEST_METADATA_KEY } from '../schemas/run-stop-request';
 import { START_WAIT_METADATA_KEY } from '../schemas/start-wait';
 import {
   isResumableRunStatus,
@@ -177,11 +179,12 @@ const endedAt = (run: WorkflowRun): number => run.completed_at?.getTime() ?? las
  * What keeps a run from an old-run sweep (`deleteOldWorkflowRuns` and run-file retention),
  * judged against every run in the store; null when nothing does. A run that ended inside the
  * window (`endedAt`) is not old. A sub-run that has not ended keeps every run above it, and a
- * continuation that has not ended keeps its source, whose artifacts it reads. This store has
- * no items, so no run is kept for open asks or waits.
+ * continuation that has not ended keeps its source, whose artifacts it reads. A run hold
+ * (`held`) keeps its run, whose snapshot admission reads the occupancy from. This store has no items, so no run is kept for open asks or waits.
  */
 function oldRunGuard(
   runs: ReadonlyMap<string, WorkflowRun>,
+  held: ReadonlySet<string>,
   days: number
 ): (run: WorkflowRun) => RunFilesKeptReason | 'inside_window' | null {
   if (!Number.isInteger(days) || days < 0) throw new Error('Invalid olderThanDays');
@@ -194,6 +197,7 @@ function oldRunGuard(
   return run => {
     if (endedAt(run) >= cutoff) return 'inside_window';
     if (!isTerminalRunStatus(run.status)) return 'not_ended';
+    if (held.has(run.id)) return 'run_hold';
     if (liveSubRuns.has(run.id)) return 'live_sub_run';
     if (liveAdopters.has(run.id)) return 'live_continuation';
     return null;
@@ -207,20 +211,25 @@ const runFilesOwner = ({ id, output_root, codebase_id }: WorkflowRun): DeletedWo
 });
 
 /** The old runs: what `deleteOldWorkflowRuns` deletes and `listOldWorkflowRuns` lists. */
-function oldRuns(runs: ReadonlyMap<string, WorkflowRun>, days: number): DeletedWorkflowRun[] {
-  const guard = oldRunGuard(runs, days);
+function oldRuns(
+  runs: ReadonlyMap<string, WorkflowRun>,
+  held: ReadonlySet<string>,
+  days: number
+): DeletedWorkflowRun[] {
+  const guard = oldRunGuard(runs, held, days);
   return [...runs.values()].filter(run => guard(run) === null).map(runFilesOwner);
 }
 
 /**
  * `artifacts` holds the manifests the caller walked before taking the store lock; a
- * terminal write never walks the filesystem itself.
+ * terminal write never walks the filesystem itself. `heldRuns` reads the runs a run hold names.
  */
 export function createTransactionView(
   runs: Map<string, WorkflowRun>,
   events: WorkflowEventRow[],
   getCodebase: IWorkflowStore['getCodebase'],
-  artifacts: TerminalArtifacts
+  artifacts: TerminalArtifacts,
+  heldRuns: () => Promise<ReadonlySet<string>>
 ): TransactionView {
   const resetTargets = (conversationId: string): WorkflowRun[] =>
     newestFirst([...runs.values()].filter(run => isConversationResetTarget(run, conversationId)));
@@ -542,7 +551,7 @@ export function createTransactionView(
       return { persisted: true };
     },
     deleteOldWorkflowRuns: async days => {
-      const removed = oldRuns(runs, days);
+      const removed = oldRuns(runs, await heldRuns(), days);
       const deleted = new Set(removed.map(run => run.id));
       for (const id of deleted) runs.delete(id);
       const kept = events.filter(event => !deleted.has(event.workflow_run_id));
@@ -554,9 +563,11 @@ export function createTransactionView(
       }
       return { runs: removed };
     },
-    listOldWorkflowRuns: async days => ({ runs: oldRuns(runs, days) }),
+    listOldWorkflowRuns: async days => ({
+      runs: oldRuns(runs, await heldRuns(), days),
+    }),
     listRunFilesRetention: async days => {
-      const guard = oldRunGuard(runs, days);
+      const guard = oldRunGuard(runs, await heldRuns(), days);
       const retention: RunFilesRetention = { eligible: [], kept: [] };
       const unretired = [...runs.values()].filter(run => run.files_retired_at === null);
       unretired.sort((a, b) => endedAt(a) - endedAt(b) || a.id.localeCompare(b.id));
@@ -569,7 +580,7 @@ export function createTransactionView(
       return retention;
     },
     retireRunFiles: async (ids, days) => {
-      const guard = oldRunGuard(runs, days);
+      const guard = oldRunGuard(runs, await heldRuns(), days);
       const runIds: string[] = [];
       for (const id of new Set(ids)) {
         const run = runs.get(id);
@@ -651,6 +662,7 @@ export function createTransactionView(
       run.metadata[EXECUTION_OWNER_METADATA_KEY] = currentExecutionOwner();
       run.last_activity_at = run.active_phase_started_at;
       delete run.metadata[CANCELLED_REASON_METADATA_KEY];
+      Reflect.deleteProperty(run.metadata, STOP_REQUEST_METADATA_KEY);
       Reflect.deleteProperty(run.metadata, TOOL_CALL_ATTENTION_METADATA_KEY);
       for (let index = events.length - 1; index >= 0; index--) {
         const event = events[index];
@@ -682,6 +694,13 @@ export function createTransactionView(
       const run = runs.get(id);
       if (!run) return undefined;
       const write = operatorPauseRequestWrite(run, requested);
+      if (write?.metadata) run.metadata = mergeRunMetadata(run.metadata, write.metadata);
+      return write?.request;
+    },
+    requestRunStop: async (id, requested) => {
+      const run = runs.get(id);
+      if (!run) return undefined;
+      const write = runStopRequestWrite(run, requested);
       if (write?.metadata) run.metadata = mergeRunMetadata(run.metadata, write.metadata);
       return write?.request;
     },

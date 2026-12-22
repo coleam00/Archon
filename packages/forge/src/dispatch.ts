@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { z } from 'zod';
 import {
   forgeAuditResponse,
@@ -28,7 +29,7 @@ import {
   type SourcePlugin,
 } from './discovery';
 import { ForgeConfigError, normalizeHost, type ForgePluginConfig } from './plugin-config';
-import { runPluginProcess, type PluginProcessResult } from './plugin-process';
+import { relayStderr, runPluginProcess, type PluginProcessResult } from './plugin-process';
 import { type LimitWaitEnd, retryRead, waitOutLimit } from './repeat';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 export type { LimitWaitEnd } from './repeat';
@@ -170,6 +171,9 @@ interface DispatchOptions {
   timeoutMs?: number;
   maxOutputBytes?: number;
   signal?: AbortSignal;
+  /** Where each plugin may keep answers to reads, to reuse one the forge confirms is current.
+   * Given only by a caller whose reads decide no write; absent, every read is full. */
+  readCacheDir?: string;
   /** How the host waits between repeats of a read; tests replace it so they do not sleep. */
   sleep?: (ms: number) => Promise<unknown>;
   /** The clock the rate-limit wait reads; tests replace it, as they do `sleep`. */
@@ -694,6 +698,7 @@ async function runOperation(
     stdin: JSON.stringify(request),
     token,
     remote: request.op === 'resolve' ? request.remote : null,
+    readCacheDir: options.readCacheDir && join(options.readCacheDir, plugin.metadata.name),
     timeoutMs: options.timeoutMs,
     maxOutputBytes: options.maxOutputBytes,
     signal: options.signal,
@@ -702,6 +707,7 @@ async function runOperation(
   const lost = outcome.launched ? 'outcome_unknown' : 'refused';
   const failure = processFailure(outcome);
   if (failure) return errorResponse(request, failure, lost);
+  relayStderr(plugin.metadata.name, outcome.stderr);
   const response = pluginResponse(outcome.stdout);
   if (!response.ok) {
     return errorResponse(

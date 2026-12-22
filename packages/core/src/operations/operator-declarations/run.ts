@@ -151,7 +151,7 @@ export const runDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary: 'Cancel a pending or running run, by run id or by item',
+      summary: 'Cancel a run that has not ended, by run id or by item',
       failure: 'Failed to cancel the run',
     },
   },

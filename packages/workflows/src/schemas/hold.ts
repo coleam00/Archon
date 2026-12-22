@@ -7,6 +7,12 @@
  * hold: a hold set later covers the scope again. A start is kept by every hold on its chain
  * (install, its project, its item and the items it is part of) that no allow on its chain
  * excepts. A hold never stops or pauses work already running.
+ *
+ * A run hold is the engine's, not an operator's: it is set when a run ended without its host
+ * process trees confirmed gone (`endRunProcessTrees`), so its commands may still write its
+ * checkout. It keeps no start by its chain. It keeps the ended run's resource slots and its
+ * checkout occupied, as a running run occupies them, until an operator who has stopped what
+ * was left withdraws it (`archon hold withdraw --run <id>`).
  */
 import { z } from 'zod';
 import {
@@ -29,11 +35,15 @@ const projectScopeSchema = z.object({
 });
 const itemScopeSchema = z.object({ scope: z.literal('item'), item: workflowItemSchema, project });
 
-/** What a hold or an allow covers. An item scope covers the items `part_of` it too. */
+/**
+ * What a hold or an allow covers. An item scope covers the items `part_of` it too. A run scope
+ * covers the slots and checkout of one ended run (see the module doc).
+ */
 export const holdScopeSchema = z.discriminatedUnion('scope', [
   z.object({ scope: z.literal('install') }),
   projectScopeSchema,
   itemScopeSchema,
+  z.object({ scope: z.literal('run'), runId: z.string() }),
 ]);
 export type HoldScope = z.infer<typeof holdScopeSchema>;
 
@@ -75,14 +85,20 @@ export const holdsSchema = z.object({
 });
 export type Holds = z.infer<typeof holdsSchema>;
 
-/** A scope an operator names to set, allow or withdraw: an item by its key in its project. */
-export type HoldTarget =
+/**
+ * A scope an operator names to withdraw: an item by its key in its project, or an ended run.
+ * Only the engine sets a run hold (`setRunHold`), so a set or an allow names a `SetTarget`.
+ */
+export type HoldTarget = SetTarget | { scope: 'run'; runId: string };
+
+/** A scope an operator names to set a hold on. */
+export type SetTarget =
   | { scope: 'install' }
   | { scope: 'project'; projectKey: string }
   | { scope: 'item'; projectKey: string; key: string };
 
 /** A scope an allow can name: never the install, which nothing is broader than. */
-export type AllowTarget = Exclude<HoldTarget, { scope: 'install' }>;
+export type AllowTarget = Exclude<SetTarget, { scope: 'install' }>;
 
 /**
  * A start as a reader names it to ask which holds keep it: its project by key or by codebase,
@@ -105,9 +121,11 @@ export interface HoldChain {
   itemIds: ReadonlySet<string>;
 }
 
-function onChain(target: HoldScope, chain: HoldChain): boolean {
+function onChain(target: HoldScope | HoldAllow['target'], chain: HoldChain): boolean {
   if (target.scope === 'install') return true;
   if (target.scope === 'project') return target.projectKey === chain.projectKey;
+  // A run hold occupies its run's slots and checkout; it keeps no start by its chain.
+  if (target.scope === 'run') return false;
   return chain.itemIds.has(target.item.id);
 }
 
@@ -122,9 +140,9 @@ export function keepingHolds(state: Holds, chain: HoldChain): Hold[] {
   return state.holds.filter(hold => onChain(hold.target, chain) && !excepted.has(hold.id));
 }
 
-/** How a hold or an allow names its scope: `the install`, `project <name>`, `item <key> in project <name>`. */
+/** How a hold or an allow names its scope: `the install`, `project <name>`, `item <key> in project <name>`, `run <id>`. */
 export function describeHoldScope(target: HoldScope): string {
-  if (target.scope === 'install') return describeHoldTarget(target, null);
+  if (target.scope === 'install' || target.scope === 'run') return describeHoldTarget(target, null);
   return target.scope === 'item'
     ? describeHoldTarget({ ...target.item, scope: 'item' }, target.project)
     : describeHoldTarget(target, target.project);
@@ -133,20 +151,39 @@ export function describeHoldScope(target: HoldScope): string {
 /** How an operator's target reads, as `describeHoldScope` words it. */
 export function describeHoldTarget(target: HoldTarget, project: RegisteredProject | null): string {
   if (target.scope === 'install') return 'the install';
+  if (target.scope === 'run') return `run ${target.runId}`;
   const named = `project ${projectLabel(target.projectKey, project)}`;
   return target.scope === 'project' ? named : `item ${target.key} in ${named}`;
 }
 
 /**
  * The CLI flags that name a hold's scope again, for a command an operator runs next:
- * `--install`, `--project <id>`, or `--project <id> --item <key>` (`projectSelector`).
+ * `--install`, `--project <id>`, `--project <id> --item <key>` (`projectSelector`), or `--run <id>`.
  */
 export function holdScopeFlags(target: HoldScope): string {
   if (target.scope === 'install') return '--install';
   if (target.scope === 'project')
     return `--project ${projectSelector(target.projectKey, target.project)}`;
+  if (target.scope === 'run') return `--run ${target.runId}`;
   const { item, project } = target;
   return `--project ${projectSelector(item.projectKey, project)} --item ${item.key}`;
+}
+
+/**
+ * The reason a run hold records (`setRunHold`): the run, its checkout, every process tree that
+ * was not confirmed gone, and the command that withdraws it once they are stopped.
+ */
+export function runHoldReason(
+  runId: string,
+  workingPath: string | null,
+  unconfirmed: readonly string[]
+): string {
+  const where = workingPath === null ? '' : ` in ${workingPath}`;
+  return (
+    `Run ${runId} ended without its host commands confirmed stopped${where}: ` +
+    `${unconfirmed.join('; ')}. Its resource slots and checkout stay occupied. ` +
+    `Stop those processes, then withdraw this hold: archon hold withdraw ${holdScopeFlags({ scope: 'run', runId })}`
+  );
 }
 
 /** `the hold on project sasha (set by x at t: reason)`. */
