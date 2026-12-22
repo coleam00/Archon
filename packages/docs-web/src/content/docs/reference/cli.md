@@ -3500,7 +3500,9 @@ one of its unfinished sub-runs on this host, as [`workflow cancel`](#workflow-ca
   `archon workflow cancel --run <id>`, which works on a paused run too while its process
   answers. A failed or cancelled sub-run is refused while its root's or parent's process
   answers, since that process may still continue the parent from the sub-run's outcome; abandon
-  it once that process has exited. Sub-runs that cannot all be read are refused the same way.
+  it once that process no longer executes the parent and no longer answers at the run the
+  refusal names. The process need not exit: a server stops answering when that execution ends
+  and keeps running. Sub-runs that cannot all be read are refused the same way.
 - **Nothing answers:** abandon records `cancelled` and prints what the run recorded:
   the host and pid of the process that last executed it, and its last activity. If that
   host is not this one, or the owner ran as another user on this host, it says so:

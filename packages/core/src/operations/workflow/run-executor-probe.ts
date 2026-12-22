@@ -59,7 +59,7 @@ export function unprovenExecutorRefusal(runId: string, endpointRunId: string): s
 
 /**
  * Why abandon or `/reset` left `run` unchanged while its executor answers or cannot be asked,
- * with the command that does end the run in that state.
+ * with what ends the run, or when abandon will take it.
  */
 export function executorRefusal(
   run: WorkflowRun,
@@ -72,8 +72,10 @@ export function executorRefusal(
       `Run ${run.id} has finished (${run.status}), but the process that answers on this host at run ${at} ` +
       (run.parent_run_id
         ? `may still continue its parent run ${run.parent_run_id} from this sub-run's outcome. `
-        : 'has not exited yet. ') +
-      `Run ${run.id} was not changed. Abandon it once that process has exited.`
+        : 'still holds it. ') +
+      `Run ${run.id} was not changed. Abandon it once that process ` +
+      (run.parent_run_id ? `no longer executes run ${run.parent_run_id} and ` : '') +
+      `no longer answers at run ${at}; it need not exit.`
     );
   const [recorded] = executor.recordedOwners;
   const ownerName = recorded
