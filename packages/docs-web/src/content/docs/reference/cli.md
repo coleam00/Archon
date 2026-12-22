@@ -343,7 +343,11 @@ archon home recreate-tables --json
 ```
 
 It creates only what is missing and changes nothing when every table exists. The tables' own indexes
-come back with them; foreign keys other tables had on them do not. It takes the same locks as the
+come back with them; foreign keys other tables had on them do not. Unlike an upgrade, it copies
+nothing into the new tables from older ones: a credential you removed stays removed, and an item
+whose run config was lost has none. New events and queued starts continue the earlier numbering.
+Two tables come back with bookkeeping only: the record of adopted per-user keys, which marks every
+stored key as adopted, and the event head. It takes the same locks as the
 first start after an upgrade, so running work may wait for it briefly. `--json` prints
 `{ ok: true, recreated, message }`: the tables' names, and a sentence that says their rows are gone.
 

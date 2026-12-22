@@ -354,6 +354,11 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener, LostT
         this.underSchemaLock(async client => {
           const missing = await this.missingTables(client);
           if (missing.length === 0) return missing;
+          // The bundled SQL fills some new tables from older ones, as an upgrade needs. It
+          // reads this, for the transaction, to leave a table that was lost empty.
+          await client.query("SELECT set_config('archon.lost_tables', $1, true)", [
+            missing.join(','),
+          ]);
           await this.converge(client);
           const remaining = await this.missingTables(client);
           if (remaining.length > 0)
