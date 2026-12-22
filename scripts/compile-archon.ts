@@ -5,16 +5,18 @@
  * build (scripts/build-binaries.sh) and the pack-test runner (scripts/repo-tests.ts) both
  * compile through it, so a test binary is built exactly as a release binary is.
  *
- * An onLoad plugin replaces two modules in the compiled graph only: `@archon/paths`
- * bundled-build.ts gets `BUNDLED_IS_BINARY = true` and the given values, and
- * bundled-data.ts gets the pack contents as literals from generate-bundled-defaults.ts. The
+ * Bun.build bundles the entry into a temp directory with an onLoad plugin that replaces two
+ * modules only: `@archon/paths` bundled-build.ts gets `BUNDLED_IS_BINARY = true` and the given
+ * values, and bundled-data.ts gets the pack contents as literals from
+ * generate-bundled-defaults.ts. The `bun build --compile` CLI then compiles that bundle. The
  * checkout is never rewritten, so a failed or interrupted build leaves nothing to restore.
  *
  * Usage: bun scripts/compile-archon.ts --entry <path> --outfile <path> [--target <bun-target>]
  *   --version <v> --commit <sha> --web-dist-sha256 <hex|''> --server-sha256 <hex|''>
  *   --untracked <refuse|embed>
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { bundledDataSource, type UntrackedPackFiles } from './generate-bundled-defaults';
@@ -50,29 +52,25 @@ function bundledBuildSource(options: CompileArchonOptions): string {
   ].join('\n');
 }
 
-/** Bun.build with the release flags and the two module substitutes. Paths are absolute. */
-function compile(
+/**
+ * Bundles `entry` into `<dir>/entry.js` with the two module substitutes. The compile itself is
+ * a second step (`compileBundle`): on Windows, an executable that `Bun.build({ compile })`
+ * writes names its embedded entry without `.exe`, so `import.meta.main` is false and every
+ * entry that gates on it (the server, the plugins) exits 0 doing nothing (Bun 1.4.5, probed on
+ * windows-latest). The `bun build --compile` CLI keeps the name, so it does the compile.
+ */
+async function bundle(
   entry: string,
-  outfile: string,
-  target: Bun.Build.CompileTarget | undefined,
+  dir: string,
   substitutes: ReadonlyMap<string, string>
-): Promise<Bun.BuildOutput> {
-  return Bun.build({
+): Promise<void> {
+  const result = await Bun.build({
     entrypoints: [entry],
-    // Always minify, for release parity. No bytecode: Bun 1.3.11 produced broken bytecode for
-    // our module graph (likely @earendil-works/pi-coding-agent's CJS/ESM interop shape),
-    // "TypeError: Expected CommonJS module to have a function wrapper" at runtime.
+    target: 'bun',
+    outdir: dir,
+    naming: 'entry.js',
+    // Always minify, for release parity.
     minify: true,
-    compile: {
-      ...(target === undefined ? {} : { target }),
-      outfile,
-      // A standalone executable autoloads .env and bunfig.toml from its working directory
-      // unless told not to. Providers run in the target repository, so autoloading would
-      // undo strip-cwd-env.ts and hand the repository's keys to them; source mode passes
-      // --no-env-file for the same reason.
-      autoloadDotenv: false,
-      autoloadBunfig: false,
-    },
     plugins: [
       {
         name: 'archon-bundled-modules',
@@ -93,38 +91,57 @@ function compile(
     ],
     throw: false,
   });
+  if (!result.success) {
+    throw new Error(`Bundling ${entry} failed:\n${result.logs.map(log => String(log)).join('\n')}`);
+  }
 }
 
-/** Compiles one entry; throws with Bun's logs when the build fails or its output is broken. */
+/** Compiles the bundle in `dir` to `outfile` with the release flags. */
+async function compileBundle(
+  dir: string,
+  outfile: string,
+  target: Bun.Build.CompileTarget | undefined
+): Promise<void> {
+  // No --bytecode: Bun 1.3.11 produced broken bytecode for our module graph (likely
+  // @earendil-works/pi-coding-agent's CJS/ESM interop shape), "TypeError: Expected CommonJS
+  // module to have a function wrapper" at runtime.
+  // A standalone executable autoloads .env and bunfig.toml from its working directory unless
+  // told not to. Providers run in the target repository, so autoloading would undo
+  // strip-cwd-env.ts and hand the repository's keys to them; source mode passes --no-env-file
+  // for the same reason.
+  // The working directory is `dir`, so any `.*.bun-build` runtime copy the compile leaves
+  // behind goes with it.
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      'build',
+      '--compile',
+      '--minify',
+      '--no-compile-autoload-dotenv',
+      '--no-compile-autoload-bunfig',
+      ...(target === undefined ? [] : [`--target=${target}`]),
+      `--outfile=${outfile}`,
+      'entry.js',
+    ],
+    { cwd: dir, stdio: ['ignore', 'inherit', 'inherit'] }
+  );
+  const code = await child.exited;
+  if (code !== 0) throw new Error(`Compiling ${outfile} failed: bun build exited ${String(code)}`);
+}
+
+/** Compiles one entry; throws when the bundle or the compile fails or its output is broken. */
 export async function compileArchon(options: CompileArchonOptions): Promise<void> {
   const substitutes = new Map([
     [BUNDLED_BUILD, bundledBuildSource(options)],
     [BUNDLED_DATA, await bundledDataSource(REPO_ROOT, options.untracked)],
   ]);
-  const entry = resolve(options.entry);
   const outfile = resolve(options.outfile);
-  // Bun.build({ compile }) leaves a copy of the Bun runtime (`.*.bun-build`, about 90MB) in
-  // the working directory, on success and on failure (Bun 1.4.5). Build from a scratch
-  // directory so neither the checkout nor the output directory collects them. It sits under
-  // the checkout's ignored node_modules/.cache, on the same volume as the entry: compiled
-  // from the OS temp dir, which Windows CI keeps on C: while the checkout is on D:, the
-  // server's `import.meta.main` block never ran and the binary exited 0 doing nothing.
-  const cache = join(REPO_ROOT, 'node_modules', '.cache');
-  mkdirSync(cache, { recursive: true });
-  const cwd = process.cwd();
-  const scratch = mkdtempSync(join(cache, 'archon-compile-'));
-  process.chdir(scratch);
-  let result: Bun.BuildOutput;
+  const dir = mkdtempSync(join(tmpdir(), 'archon-compile-'));
   try {
-    result = await compile(entry, outfile, options.target, substitutes);
+    await bundle(resolve(options.entry), dir, substitutes);
+    await compileBundle(dir, outfile, options.target);
   } finally {
-    process.chdir(cwd);
-    rmSync(scratch, { recursive: true, force: true });
-  }
-  if (!result.success) {
-    throw new Error(
-      `Compiling ${options.entry} failed:\n${result.logs.map(log => String(log)).join('\n')}`
-    );
+    rmSync(dir, { recursive: true, force: true });
   }
   const size = existsSync(outfile) ? statSync(outfile).size : 0;
   if (size < MIN_BINARY_SIZE) {
