@@ -676,11 +676,13 @@ The optional `name` resolves like a run does (see [Workflow name matching](#work
 Replay the dry-run fixtures declared next to a workflow. A fixture is a `<name>.stubs.yaml` file in the `fixtures/` folder beside the workflow YAML. `workflow test` never creates a run or contacts a provider; [Build your first workflow](/getting-started/first-workflow/#keep-the-routes-as-fixtures) walks through writing them.
 
 ```bash
-archon workflow test                     # every fixture in the repository
+archon workflow test                     # every fixture in scope
 archon workflow test build-change        # one workflow, by name
 archon workflow test .archon/workflows/my-team   # a workflow folder or pack, by path
 archon workflow test build-change --json
 ```
+
+Without a target, it checks the fixtures of the project's workflows and your home workflows. On a source install it also checks those of the packs Archon ships, unless bundled workflows are turned off.
 
 A relative path resolves from the invoking directory before the repository root. Every key in a fixture other than the two reserved keys is a node stub, exactly what `workflow dry-run --stubs` accepts. The reserved keys are:
 

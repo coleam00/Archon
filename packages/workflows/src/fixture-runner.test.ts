@@ -25,7 +25,10 @@ import { readBundleIndex } from './defaults/bundle-inventory';
 // Both getters sit under the owned root because capture resolves their parent directories.
 const bundledDefaultsRoot = join(tmpdir(), `fixture-runner-test-empty-bundled-${process.pid}`);
 await mkdir(join(bundledDefaultsRoot, 'defaults'), { recursive: true });
-for (const pack of await readBundleIndex()) {
+const listedPacks = await readBundleIndex();
+const [listedPack] = listedPacks;
+if (listedPack === undefined) throw new Error('the bundle index lists no pack');
+for (const pack of listedPacks) {
   await mkdir(join(bundledDefaultsRoot, pack), { recursive: true });
 }
 afterAll(() => removeTempTree(bundledDefaultsRoot));
@@ -46,8 +49,8 @@ import {
   DEFAULT_WORKFLOW_SOURCE_CONFIG,
   liveSourceRoots,
   type WorkflowSourceConfig,
-  type WorkflowSourceRoots,
 } from './workflow-source';
+import type { LiveWorkflowSourceRoots } from './workflow-source/roots';
 
 /** Load the temp project's on-disk workflows so targets match discovery's output shape. */
 function workflowsOnDisk(cwd: string, names: string[], pack = 'pack'): WorkflowWithSource[] {
@@ -124,7 +127,7 @@ async function commitEmptyCheckout(cwd: string): Promise<void> {
   );
 }
 
-function isolatedSourceRoots(cwd: string): WorkflowSourceRoots {
+function isolatedSourceRoots(cwd: string): LiveWorkflowSourceRoots {
   const roots = liveSourceRoots(cwd);
   return {
     ...roots,
@@ -1627,7 +1630,7 @@ describe('runFixtures', () => {
     // folder to customize it. Both declare the same workflow name, so both would be checked
     // against the same catalog entry and print the same label — indistinguishable in output.
     const write = (root: string, expectOutcome: string) => {
-      const dir = join(root, 'ship');
+      const dir = join(root, listedPack);
       mkdirSync(join(dir, 'fixtures'), { recursive: true });
       writeFileSync(
         join(dir, 'ship-wf.yaml'),
@@ -1642,7 +1645,7 @@ describe('runFixtures', () => {
     write(bundled, 'failed');
 
     const report = await runFixtures({
-      workflows: workflowsOnDisk(cwd, ['ship-wf'], 'ship'),
+      workflows: workflowsOnDisk(cwd, ['ship-wf'], listedPack),
       cwd,
       sourceRoots: {
         ...liveSourceRoots(cwd),
@@ -1654,21 +1657,33 @@ describe('runFixtures', () => {
     // One result, and it is the project's: a path-keyed `seen` never dedups across scopes
     // (absolute paths are scope-unique) and yields two, while dedup that kept the wrong
     // side would report the bundled `expect: failed` under an identical label.
-    expect(report.results.map(r => r.fixture)).toEqual(['ship/fixtures/x.stubs.yaml']);
+    expect(report.results.map(r => r.fixture)).toEqual([`${listedPack}/fixtures/x.stubs.yaml`]);
     expect(report.results[0].expect).toBe('completed');
   });
 });
 
 describe('bundled fixtures follow the bundled-workflow setting', () => {
   /** A project whose own fixture is valid, beside a bundled scope with a fixture of its own. */
-  function projectWithBundledFixture(): { cwd: string; sourceRoots: WorkflowSourceRoots } {
+  function projectWithBundledFixture(): {
+    cwd: string;
+    bundled: string;
+    sourceRoots: LiveWorkflowSourceRoots;
+  } {
     const cwd = makeTempProject();
     writeWorkflowDirs(cwd, ['mine']);
     const bundled = makeTempProject();
-    mkdirSync(join(bundled, 'ship', 'fixtures'), { recursive: true });
-    writeFileSync(join(bundled, 'ship', 'ship-wf.yaml'), stubWorkflowYaml('ship-wf'));
-    writeFileSync(join(bundled, 'ship', 'fixtures', 'ship.stubs.yaml'), STUB_FIXTURE);
-    return { cwd, sourceRoots: { ...isolatedSourceRoots(cwd), bundledWorkflows: bundled } };
+    writeBundledPack(bundled, listedPack);
+    return {
+      cwd,
+      bundled,
+      sourceRoots: { ...isolatedSourceRoots(cwd), bundledWorkflows: bundled },
+    };
+  }
+
+  function writeBundledPack(bundled: string, pack: string): void {
+    mkdirSync(join(bundled, pack, 'fixtures'), { recursive: true });
+    writeFileSync(join(bundled, pack, `${pack}-wf.yaml`), stubWorkflowYaml(`${pack}-wf`));
+    writeFileSync(join(bundled, pack, 'fixtures', 'ship.stubs.yaml'), STUB_FIXTURE);
   }
 
   it('skips them when bundled workflows are off, so a workflow left out of the catalog is not a failure', async () => {
@@ -1696,9 +1711,26 @@ describe('bundled fixtures follow the bundled-workflow setting', () => {
 
     expect(report.results.map(r => [r.fixture, r.pass])).toEqual([
       ['mine/fixtures/mine.stubs.yaml', true],
-      ['ship/fixtures/ship.stubs.yaml', false],
+      [`${listedPack}/fixtures/ship.stubs.yaml`, false],
     ]);
     expect(report.results[1].failureReason).toContain('no discovered workflow matches');
+  });
+
+  it('collects bundled fixtures only from packs the bundle index lists', async () => {
+    const { cwd, bundled, sourceRoots } = projectWithBundledFixture();
+    writeBundledPack(bundled, 'unlisted-pack');
+
+    const report = await runFixtures({
+      workflows: workflowsOnDisk(cwd, ['mine-wf'], 'mine'),
+      cwd,
+      sourceRoots,
+    });
+
+    // The project's `mine` is not in the index either: only the bundled scope is filtered.
+    expect(report.results.map(r => r.fixture)).toEqual([
+      'mine/fixtures/mine.stubs.yaml',
+      `${listedPack}/fixtures/ship.stubs.yaml`,
+    ]);
   });
 });
 

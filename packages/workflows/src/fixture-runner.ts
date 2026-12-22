@@ -39,6 +39,8 @@ import { z } from 'zod';
 import { createLogger, getArchonTempPath, isPathInside } from '@archon/paths';
 import { execFileAsync } from '@archon/git';
 import { runWorktreeCommand } from '@archon/git/worktree-command';
+import { readBundleIndex } from './defaults/bundle-inventory';
+import { isBinaryBuild } from './defaults/bundled-defaults';
 import {
   RESERVED_FIXTURE_KEYS,
   dryRunStubsSchema,
@@ -65,6 +67,7 @@ import {
   type WorkflowSourceConfig,
   type WorkflowSourceRoots,
 } from './workflow-source';
+import type { LiveWorkflowSourceRoots } from './workflow-source/roots';
 import { FIXTURE_SUFFIX, FIXTURES_DIR } from './fixture-layout';
 import { parseYaml } from './loader';
 import { attentionLabelsSchema } from './schemas/wait-node';
@@ -282,27 +285,27 @@ async function walkForFixtures(
 }
 
 /**
- * Fixtures under one scope root, ordered by label.
- *
- * `readdir` yields filesystem order, which is not stable across machines or
- * filesystems, and this order reaches the report a human reads. Sorting here is the
- * single point that defines it; nothing downstream reorders.
+ * Fixtures of every scope, in scope order and by label within a scope. The bundled root also
+ * holds packs that do not ship, so there only the packs the bundle index lists are walked.
  */
-async function fixturesUnderScope(scopeRoot: string): Promise<DiscoveredFixture[]> {
-  const found = await walkForFixtures(scopeRoot, scopeRoot, 0);
-  return found.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
-}
-
-async function discoverFixtures(roots: readonly string[]): Promise<DiscoveredFixture[]> {
+async function discoverFixtures(
+  scopes: readonly { root: string; bundled: boolean }[]
+): Promise<DiscoveredFixture[]> {
   const seen = new Set<string>();
   const found: DiscoveredFixture[] = [];
-  for (const root of roots) {
+  for (const { root, bundled } of scopes) {
     if (!(await exists(root))) continue;
     // Path targets compare against fixture paths by real path, so discovery reports
     // canonical spellings and a target spelled through a symlink still matches
     // (e.g. macOS /tmp → /private/tmp).
     const scopeRoot = await realpath(root).catch(() => root);
-    for (const fixture of await fixturesUnderScope(scopeRoot)) {
+    const starts = bundled
+      ? (await readBundleIndex()).map(pack => join(scopeRoot, pack))
+      : [scopeRoot];
+    const walked = await Promise.all(starts.map(dir => walkForFixtures(scopeRoot, dir, 0)));
+    // `readdir` order differs between machines, and this order reaches the report a human
+    // reads. This sort alone defines it; nothing downstream reorders.
+    for (const fixture of walked.flat().sort((a, b) => (a.label < b.label ? -1 : 1))) {
       // Keyed on the scope-relative label, not the absolute path: an absolute path is
       // unique per scope by construction, so keying on it would never dedup anything and
       // a project copy of a bundled workflow would run both fixtures. The label is what
@@ -352,8 +355,9 @@ export interface RunFixturesOptions {
   cwd: string;
   /** Directory from which a relative fixture path target is interpreted; defaults to `cwd`. */
   targetCwd?: string;
-  /** Source scopes corresponding to `workflows`; defaults to the live project, global, and bundled scopes. */
-  sourceRoots?: WorkflowSourceRoots;
+  /** Source scopes corresponding to `workflows`; defaults to the live project, global, and bundled
+   * scopes. Never a capture: its packs belong to its run, not to today's bundle index. */
+  sourceRoots?: LiveWorkflowSourceRoots;
   /**
    * The install's command and default-loading policy, frozen with the capture so a repo
    * that points `commands.folder` outside `.archon/commands` still resolves its commands.
@@ -521,11 +525,16 @@ async function disposeExecWorkspace(cwd: string, workspace: string): Promise<voi
  */
 export async function runFixtures(options: RunFixturesOptions): Promise<FixtureReport> {
   const roots = options.sourceRoots ?? liveSourceRoots(options.cwd);
-  // Same roots discovery reads; bundled only when enabled, or its fixtures fail unloaded.
+  // Same scopes discovery reads; bundled only when enabled, or its fixtures fail unloaded.
+  // A binary embeds its packs without fixtures, so it has no bundled folder to walk.
   const all = await discoverFixtures([
-    ...(roots.project !== null ? [join(roots.project, '.archon', 'workflows')] : []),
-    roots.globalWorkflows,
-    ...(options.sourceConfig.load_default_workflows ? [roots.bundledWorkflows] : []),
+    ...(roots.project !== null
+      ? [{ root: join(roots.project, '.archon', 'workflows'), bundled: false }]
+      : []),
+    { root: roots.globalWorkflows, bundled: false },
+    ...(options.sourceConfig.load_default_workflows && !isBinaryBuild()
+      ? [{ root: roots.bundledWorkflows, bundled: true }]
+      : []),
   ]);
 
   const byName = new Map(options.workflows.map(ws => [ws.workflow.name, ws]));
@@ -608,45 +617,38 @@ async function runOneFixture(
   options: RunFixturesOptions,
   captured: WorkflowSourceRoots
 ): Promise<FixtureCheckResult[]> {
+  const notRun = (
+    unnamed: string,
+    expect: FixtureCheckResult['expect'],
+    failureReason: string
+  ): FixtureCheckResult => ({
+    fixture: fixture.label,
+    workflow: fixture.workflowNames[0] ?? unnamed,
+    expect,
+    pass: false,
+    failureReason,
+    missingStubs: [],
+    toleratedMissingStubs: [],
+    unusedStubs: [],
+  });
+
   let parsed: ParsedFixtureFile;
   try {
     parsed = parseFixtureFile(await Bun.file(fixture.path).text(), fixture.path);
   } catch (error) {
-    return [
-      {
-        fixture: fixture.label,
-        workflow: fixture.workflowNames[0] ?? '(unresolved)',
-        expect: 'completed',
-        pass: false,
-        failureReason: (error as Error).message,
-        missingStubs: [],
-        toleratedMissingStubs: [],
-        unusedStubs: [],
-      },
-    ];
+    return [notRun('(unresolved)', 'completed', (error as Error).message)];
   }
 
-  const targets = fixture.workflowNames.filter(name => byName.has(name)).map(name => ({ name }));
+  const targets = fixture.workflowNames.flatMap(name => byName.get(name) ?? []);
   if (targets.length === 0) {
-    return [
-      {
-        fixture: fixture.label,
-        workflow: fixture.workflowNames[0] ?? '(none)',
-        expect: parsed.declaration.expect,
-        pass: false,
-        failureReason: `no discovered workflow matches (${fixture.workflowNames.join(', ') || 'none declared alongside'})`,
-        missingStubs: [],
-        toleratedMissingStubs: [],
-        unusedStubs: [],
-      },
-    ];
+    const names = fixture.workflowNames.join(', ') || 'none declared alongside';
+    const reason = `no discovered workflow matches (${names})`;
+    return [notRun('(none)', parsed.declaration.expect, reason)];
   }
 
   const out: FixtureCheckResult[] = [];
-  for (const entry of targets) {
-    const ws = byName.get(entry.name);
-    if (ws === undefined) continue;
-    out.push(await checkFixture(entry.name, ws, fixture, parsed, options, captured));
+  for (const ws of targets) {
+    out.push(await checkFixture(ws.workflow.name, ws, fixture, parsed, options, captured));
   }
   return out;
 }
