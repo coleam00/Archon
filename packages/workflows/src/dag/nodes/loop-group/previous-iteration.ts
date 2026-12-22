@@ -1,11 +1,15 @@
 import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
-import { nodeInvocationKey, readNodeRecordEvent } from '../../../node-record-reader';
+import {
+  nodeInvocationKey,
+  readNodeRecordEvent,
+  type ReadExecutionEvent,
+} from '../../../node-record-reader';
 import { isExecutionEvent } from '../../../node-record-serialization';
 import { definedOutputPaths, type NodeOutput } from '../../../schemas';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from '../../../store';
 import type { WorkflowEventRow } from '../../../schemas/workflow-event';
-import type { NodeExecutionMetadata, NodeInvocation } from '../../../schemas/node-execution';
-import type { LoopGroupRun } from './loop-group-state';
+import type { NodeInvocation } from '../../../schemas/node-execution';
+import type { InterruptedIteration, LoopGroupRun } from './loop-group-state';
 
 type PreviousIterationRun = Pick<LoopGroupRun, 'node' | 'bodyNodes' | 'bodyStepNamePrefix'> & {
   ctx: Pick<LoopGroupRun['ctx'], 'workflowRun' | 'loopGroupPath'> & {
@@ -58,7 +62,8 @@ function restorationError(
 /**
  * The round a failed or interrupted run stopped in: the highest iteration of THIS group
  * invocation that has any body row, and whether every body node finished in it (its
- * latest row there is completed or skipped). Undefined when no body row was written.
+ * latest row there is completed or skipped). Undefined when no body row was written. `rounds`
+ * holds the records of every round up to it, which the owner sessions are restored from.
  *
  * Only rows after the group execution `invocationId` first started count. A retry of that
  * execution reuses its id, so its earlier rounds stay; an earlier execution of the group
@@ -67,7 +72,7 @@ function restorationError(
 export async function findInterruptedIteration(
   run: Omit<PreviousIterationRun, 'resume'>,
   invocationId: string
-): Promise<{ iteration: number; finished: boolean } | undefined> {
+): Promise<Omit<InterruptedIteration, 'exhausted'> | undefined> {
   const runId = run.ctx.workflowRun.id;
   const events = await run.ctx.deps.store.listEventsForRuns([runId], NODE_STATE_EVENT_TYPES);
   const rows = events.get(runId) ?? [];
@@ -83,9 +88,8 @@ export async function findInterruptedIteration(
       `Loop group '${run.node.id}' cannot find the iteration it stopped in: the start of its execution is missing`
     );
   }
-  let interrupted: number | undefined;
-  let latest = new Map<string, WorkflowEventRow['event_type']>();
-  for (const { row, path, iteration } of ownBodyRecords(
+  const rounds = new Map<number, Map<string, ReadExecutionEvent>>();
+  for (const { record, iteration } of ownBodyRecords(
     run,
     rows.slice(executionStart),
     (stepName, reason) =>
@@ -93,17 +97,18 @@ export async function findInterruptedIteration(
         `Loop group '${run.node.id}' cannot find the iteration it stopped in from node '${stepName}': ${reason}`
       )
   )) {
-    if (iteration === undefined || iteration < (interrupted ?? 0)) continue;
-    if (iteration > (interrupted ?? 0)) latest = new Map();
-    interrupted = iteration;
-    latest.set(path, row.event_type);
+    if (iteration === undefined) continue;
+    const round = rounds.get(iteration) ?? new Map<string, ReadExecutionEvent>();
+    round.set(record.path.slice(run.bodyStepNamePrefix.length), record);
+    rounds.set(iteration, round);
   }
-  if (interrupted === undefined) return undefined;
+  if (rounds.size === 0) return undefined;
+  const interrupted = Math.max(...rounds.keys());
   const finished = run.bodyNodes.every(body => {
-    const eventType = latest.get(run.bodyStepNamePrefix + body.id);
+    const eventType = rounds.get(interrupted)?.get(body.id)?.eventType;
     return eventType === 'node_completed' || eventType === 'node_skipped';
   });
-  return { iteration: interrupted, finished };
+  return { iteration: interrupted, finished, rounds };
 }
 
 function selectPreviousIterationRows(
@@ -119,8 +124,8 @@ function selectPreviousIterationRows(
     // Once the target's latest row is found, older opaque records cannot supersede it.
     stepName => latest.has(stepName)
   );
-  for (const record of records) {
-    if (record.iteration === iteration) latest.set(record.path, record.row);
+  for (const { row, record, iteration: ranIn } of records) {
+    if (ranIn === iteration) latest.set(record.path, row);
   }
   return latest;
 }
@@ -137,7 +142,11 @@ function* ownBodyRecords(
   rows: readonly WorkflowEventRow[],
   fail: (stepName: string, reason: string) => Error,
   skip?: (stepName: string) => boolean
-): Generator<{ row: WorkflowEventRow; path: string; iteration: number | undefined }> {
+): Generator<{
+  row: WorkflowEventRow;
+  record: ReadExecutionEvent;
+  iteration: number | undefined;
+}> {
   const bodyPaths = new Set(run.bodyNodes.map(body => run.bodyStepNamePrefix + body.id));
   for (const row of rows) {
     const stepName = row.step_name;
@@ -151,7 +160,7 @@ function* ownBodyRecords(
     const record = readLineage(row, stepName, fail);
     yield {
       row,
-      path: record.path,
+      record,
       iteration: ownIteration(run, record.metadata.invocation.loopPath),
     };
   }
@@ -161,7 +170,7 @@ function readLineage(
   row: WorkflowEventRow,
   stepName: string,
   fail: (stepName: string, reason: string) => Error
-): { path: string; metadata: NodeExecutionMetadata } {
+): ReadExecutionEvent {
   let record;
   try {
     record = readNodeRecordEvent(row);
@@ -169,7 +178,7 @@ function readLineage(
     throw new Error(fail(stepName, 'invalid historical execution record').message, { cause });
   }
   if (!record?.metadata) throw fail(stepName, 'historical invocation lineage unavailable');
-  return { path: record.path, metadata: record.metadata };
+  return { ...record, metadata: record.metadata };
 }
 
 /** The iteration of THIS group invocation a body row's loop path ran in, if it is one. */

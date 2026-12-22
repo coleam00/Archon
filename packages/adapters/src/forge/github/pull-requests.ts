@@ -80,6 +80,14 @@ export function prRecord(repo: RepoRef, pull: Pull): ForgePrRecord {
 }
 
 /**
+ * The commit a pull request merged as, or null until GitHub shows it merged with one. Before
+ * the merge GitHub's `merge_commit_sha` names a test merge, not a landing.
+ */
+export function mergeCommit(pull: Pull): string | null {
+  return pull.merged ? (pull.merge_commit_sha ?? null) : null;
+}
+
+/**
  * Repository identity, compared the way GitHub registers it.
  *
  * GitHub echoes `owner/name` in its canonically-registered case whatever case a
@@ -390,8 +398,7 @@ export async function handleGithubPrView(
               merged_at: pull.merged_at,
               closed_at: pull.closed_at,
             },
-            // Before the merge GitHub's `merge_commit_sha` names a test merge, not a landing.
-            merge_commit: pull.merged ? (pull.merge_commit_sha ?? null) : null,
+            merge_commit: mergeCommit(pull),
           }
         : null,
     },

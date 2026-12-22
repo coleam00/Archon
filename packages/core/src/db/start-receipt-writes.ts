@@ -3,6 +3,7 @@ import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-sta
 import { ObservationMetNoWaitError } from '@archon/workflows/webhook-source-plugin';
 import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schemas/start-grant';
 import {
+  type BindingWake,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
   startCause,
@@ -53,7 +54,9 @@ export async function acceptStartReceipt(
         inputProblems.set(waiting.runId, await wakes.inputProblems({ ...binding, wake }, waiting));
     prepared.set(binding.bindingId, {
       projectKey: await projectKeyOf(binding.launch.cwd),
-      ...(wake.repo && { foreignRepo: await foreignRepo(binding.launch.cwd, wake.repo) }),
+      ...(wake.repo && {
+        foreignRepo: await foreignRepo(binding.launch.cwd, wake.repo, wake.remoteAliases),
+      }),
       inputProblems,
     });
   }
@@ -116,16 +119,18 @@ function metSomeWait(
 
 /**
  * Why `repo` is not the repository of the checkout at `cwd`, or undefined when one of its
- * remotes points there: the rule `archon pack bindings --repo` accepts a checkout by, so a
- * fork clone whose bindings pin its upstream keeps matching.
+ * remotes points there, also through an address its forge declares as an alias
+ * (`remoteAliases`): any remote counts, so a fork clone whose bindings pin its upstream
+ * keeps matching.
  */
 async function foreignRepo(
   cwd: string,
-  repo: { host: string; path: string }
+  repo: { host: string; path: string },
+  remoteAliases: BindingWake['remoteAliases']
 ): Promise<string | undefined> {
   const named = `${repo.host}/${repo.path}`;
   try {
-    if (await checkoutHasRemote(cwd, `https://${named}`)) return undefined;
+    if (await checkoutHasRemote(cwd, `https://${named}`, remoteAliases)) return undefined;
     return `no remote of launch.cwd '${cwd}' points at ${named}`;
   } catch (error) {
     return `the remotes of launch.cwd '${cwd}' cannot be read: ${(error as Error).message}`;
