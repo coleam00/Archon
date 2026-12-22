@@ -188,7 +188,7 @@ type DashboardWorkflowRun = components['schemas']['DashboardWorkflowRun'];
 type DetailRun = components['schemas']['WorkflowRunDetail']['run'];
 type RawWorkflowRun = Pick<
   WorkflowRun,
-  'id' | 'workflow_name' | 'codebase_id' | 'status' | 'started_at'
+  'id' | 'workflow_name' | 'codebase_id' | 'status' | 'started_at' | 'operator_actions'
 > &
   Partial<
     Pick<

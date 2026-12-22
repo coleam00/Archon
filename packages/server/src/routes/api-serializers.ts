@@ -1,4 +1,5 @@
 import type { z } from '@hono/zod-openapi';
+import { pauseRefusalOf } from '@archon/core/operations/workflow/pause';
 import type { Codebase, Conversation } from '@archon/core';
 import { toIsoTimestamp } from '@archon/core/db/timestamps';
 import type { MessageRow } from '@archon/core/schemas/message';
@@ -114,7 +115,7 @@ function toApiRunActions(
   row: Pick<WorkflowRun, 'status' | 'parent_run_id' | 'metadata'>
 ): ApiWorkflowRun['operator_actions'] {
   return {
-    pause: row.status === 'running' && row.parent_run_id === null,
+    pause: pauseRefusalOf(row) === null,
   };
 }
 

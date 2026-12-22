@@ -182,6 +182,37 @@ describe('workflow run detail root projection', () => {
     expect(body.run.root_run).toEqual({ id: root.id, codebase_id: root.codebase_id });
     expect(body.run.operator_actions).toEqual({ pause: false });
   });
+
+  test('keeps child details available when root lookup fails', async () => {
+    const child = { ...MOCK_RUNNING_RUN, id: 'child', parent_run_id: 'missing-parent' };
+    mockGetWorkflowRun.mockImplementationOnce(async () => child);
+    mockGetRunAncestry.mockImplementationOnce(async () => {
+      throw new Error('ancestry read failed');
+    });
+
+    const response = await makeApp().app.request(`/api/workflows/runs/${child.id}`);
+    expect(response.status).toBe(200);
+    const body = workflowRunDetailSchema.parse(await response.json());
+    expect(body.run.root_run).toBeNull();
+  });
+
+  test('keeps pause available for a running root with a pending request', () => {
+    const run = {
+      ...MOCK_RUNNING_RUN,
+      metadata: {
+        operator_pause: {
+          requested: {
+            at: '2026-10-15T09:00:00.000Z',
+            via: 'cli',
+            by: null,
+            byProof: null,
+            fromRun: null,
+          },
+        },
+      },
+    };
+    expect(toApiWorkflowRun(run).operator_actions).toEqual({ pause: true });
+  });
 });
 
 describe('workflow run API wait metadata', () => {
