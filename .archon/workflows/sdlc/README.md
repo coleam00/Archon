@@ -414,11 +414,10 @@ not. The command writes one file per binding and prints what registers each. Wit
 `--only` too, or its file already in `--out`.
 
 With `--apply` (and no `--only`), one command also registers the pack's run-ended,
-asks-settled and fire-only files, removes the files of bindings the pack dropped, and reschedules or
-unschedules its installed timers; `--schedule` also installs the timers it added, and
+asks-settled and fire-only files and its event bindings, removes those the pack dropped, and
+reschedules or unschedules its installed timers; `--schedule` also installs the timers it added, and
 `--dry-run` prints the plan without changing anything. Run it again after every pack
-update. It does not register event bindings: add each with `archon event add <file>`, and
-remove each dropped one it names with `archon event remove`. See
+update: it keeps the label and labellers you set, and any file you edited. See
 [Apply a pack's bindings](https://archon.diy/reference/cli/#apply-a-packs-bindings).
 
 Registering a file starts runs, so ask first:
@@ -434,18 +433,14 @@ Registering a file starts runs, so ask first:
 
   On Linux or Windows, run the same `trigger fire` command from cron, systemd or Task
   Scheduler. If a queue is already scheduled another way, remove that schedule first.
-- **An event binding**'s file holds, under `binding`, one entry for the GitHub source
-  plugin's `bindings` array on a running server with a webhook; copy that entry, not the
-  whole file. A delivery only says what to read, so the source's entry also needs
-  `"observe": { "everySeconds": 180 }`, without which the server does not start, and the
-  server needs a GitHub credential for its reads. See
+- **An event binding** is registered by `pack bindings --apply`, which on an install
+  without an event source also adds a GitHub source that polls every 60 seconds. Its reads
+  run in `archon serve` or `archon workflow wake --watch` and need a GitHub credential;
+  `archon trigger check` says whether a watcher uses the bindings. Until then, run intake by
+  hand for each new issue. A webhook makes the source read at once instead of on its next
+  poll; the merge stage's check binding needs it subscribed to check runs and commit
+  statuses. See
   [Configure GitHub event starts](https://archon.diy/guides/workflow-triggers/#configure-github-event-starts).
-  Until then, run intake by hand for each new issue. The merge stage's check
-  binding needs the webhook subscribed to check runs and commit statuses; without them a
-  pull request whose checks were running is read again only on the source's next poll. An
-  install with no webhook leaves out `webhookSecretEnv` and
-  [polls instead](https://archon.diy/guides/workflow-triggers/#without-a-webhook), with the
-  same `observe`, from `archon workflow wake --watch`.
 - **A run-ended or asks-settled binding** is a whole file: `archon trigger add <file>`
   (or `pack bindings --apply`) registers it, `archon trigger remove <binding-id>` turns
   it off, and `archon trigger check` lists the registered ones with any problem.

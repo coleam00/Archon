@@ -365,14 +365,14 @@ above).
    ```
 
 3. Re-apply the bindings with the same flags as the first apply: `--repo`, and
-   `--host`, `--run-as`, `--cwd`, `--out`, `--config`, `--workflow-source` and
-   `--labellers` when you passed them. A flag you leave out takes its default,
-   and the apply then rewrites every file that held another value: leaving out
-   `--config` puts new items' starts on the install's config, and leaving out
-   `--labellers` lets anyone start the label bindings. The command prints each
-   value it chose by default. Preview the apply first; the preview needs
-   `--run-as` even when the apply does not (`archon trigger whoami` prints
-   yours):
+   `--host`, `--run-as`, `--cwd`, `--out`, `--config` and `--workflow-source`
+   when you passed them. A flag you leave out takes its default, and the apply
+   then rewrites every file that held another value: leaving out `--config`
+   puts new items' starts on the install's config. The command prints each
+   value it chose by default. `--labellers` is a setting: the label, the
+   labellers and the read interval you chose stay without it. Preview the apply
+   first; the preview needs `--run-as` even when the apply does not
+   (`archon trigger whoami` prints yours):
 
    ```bash
    archon pack bindings <pack> --repo <host>/<owner>/<name> [<the same flags>] --apply --dry-run
@@ -384,16 +384,19 @@ above).
    apply when its `pack` field names the same pack and repository. The apply:
 
    - adds the files of bindings the pack added;
-   - replaces its own files whose content changed;
+   - replaces its own files whose content changed, and keeps one you edited:
+     it names the file, and the command that drops the edit;
    - removes its own files of bindings the pack dropped, unschedules their
      timers and reschedules a timer whose interval changed;
-   - names each dropped event binding that is still registered, with the
-     `archon event remove` command that removes it;
+   - does the same for its event bindings, which stay with their
+     [event source](/guides/workflow-triggers/#change-event-sources-and-bindings);
+     an install without one gets a GitHub source that polls;
    - refuses, and writes nothing, when a file at a path the pack writes
-     belongs to another pack or repository, or has no `pack` field.
+     belongs to another pack or repository, or has no `pack` field, or when it
+     cannot tell which event source a new binding belongs to.
 
    A file with no `pack` field counts as written by hand, and `--force` makes
-   the apply take it over and lose your edit. So `--force` is not the answer to
+   the apply take it over and lose what you wrote. So `--force` is not the answer to
    a refusal: read the file first, and use it only when you want the pack's
    file in its place. A pack's own files written by an engine older than this
    release have no `pack` field either; this release's apply rewrites them
@@ -406,26 +409,18 @@ above).
    [apply a pack's bindings](/reference/cli/#apply-a-packs-bindings) for every
    rule.
 
-4. Bring the event bindings in step. The apply does not change the install's
-   [event files](/guides/workflow-triggers/#change-event-sources-and-bindings).
-   It lists each event binding's file under `Event bindings`: run
-   `archon event add <file>` for each one it adds or replaces, which keeps the
-   label and labellers you set, and `archon event remove <binding-id>` for each
-   one it names as dropped. A source that receives webhooks needs `observe` for
-   the bindings [a read serves](/guides/workflow-triggers/#what-a-delivery-starts).
-   A running server or wake watcher uses the change on its next pass.
-
-5. Check the bindings. `archon trigger check` checks every file in the triggers
-   directory and every installed timer against the workflow it starts, and
-   names the fix for each problem. It exits 1 when one fails.
+4. Check the bindings. `archon trigger check` checks every file in the triggers
+   directory and every installed timer against the workflow it starts, and that
+   the running watchers use the event bindings. It names the fix for each
+   problem and exits 1 when one fails.
 
    ```bash
    archon trigger check
    ```
 
 To update a pack without updating the engine, follow the same steps under the
-hold. When an event binding changed, restart the server afterward so it reads
-the config again.
+hold. A running server or wake watcher uses changed event bindings on its next
+pass, without a restart.
 
 ## Homebrew
 

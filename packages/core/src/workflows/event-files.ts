@@ -256,7 +256,8 @@ export function eventFileFaults({ sources, bindings, unlisted }: EventFiles): Tr
  * taken, then with a number. Names that differ only in case are one file on macOS and Windows.
  */
 export function newEventFilePath(
-  files: EventFiles,
+  files: Pick<EventFiles, 'directory'> &
+    Record<'sources' | 'bindings', readonly Pick<EventFile, 'file'>[]>,
   kind: EventFileKind,
   ids: { sourceInstanceId: string; bindingId?: string }
 ): string {

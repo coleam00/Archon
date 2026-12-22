@@ -36,14 +36,19 @@ export interface PackBindingsOptions {
   only?: string;
   /**
    * `--labellers <login,...>`: the forge logins that alone may start the written label
-   * bindings by adding their label. The install's own list, written into the files' `settings`,
-   * apart from what the pack generates.
+   * bindings by adding their label. The install's own list, kept in the `settings` of the
+   * registered bindings, apart from what the pack generates, so a later apply needs no flag.
    */
   labellers?: string;
+  /**
+   * `--source`, with `--apply` only: the event source for the pack's event bindings the install
+   * does not have yet. One it has stays with its source.
+   */
+  source?: string;
   force?: boolean;
   /**
-   * `--apply`: after writing, bring the triggers directory, `--out` and the installed timers
-   * in step with the bindings this pack produces for `--repo` (see `pack-apply`).
+   * `--apply`: after writing, bring the triggers directory, the owned event files, `--out` and
+   * the installed timers in step with the bindings this pack produces for `--repo` (see `pack-apply`).
    */
   apply?: boolean;
   /** `--schedule`, with `--apply` only: also install the timers the pack added. */
@@ -54,7 +59,7 @@ export interface PackBindingsOptions {
 }
 
 export const USAGE =
-  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--labellers <login,...>] [--force] [--apply [--schedule] [--dry-run]]';
+  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--labellers <login,...>] [--force] [--apply [--source <id>] [--schedule] [--dry-run]]';
 
 export interface Target {
   packKey: string;
@@ -154,7 +159,7 @@ export async function targetFrom(
     isPathInside(getEventsPath(), resolve(options.out), { includeRoot: true })
   )
     throw new Error(
-      `--out ${options.out} is inside ${getEventsPath()}, where every file is registered at once. Write the files elsewhere, then add each: archon event add <file>.`
+      `--out ${options.out} is inside ${getEventsPath()}, where every file is registered at once. Write the files elsewhere: --apply registers them.`
     );
   const cwd =
     absolute(options.cwd) ??

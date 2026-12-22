@@ -14340,6 +14340,7 @@ export interface components {
             repository: string;
             binding: string;
             version?: string;
+            digest?: string;
           } | null;
           observed: boolean | null;
           everySeconds: number | null;
@@ -14367,6 +14368,7 @@ export interface components {
             repository: string;
             binding: string;
             version?: string;
+            digest?: string;
           } | null;
           command: string;
         }[];

@@ -108,8 +108,8 @@ describe('changeTriggerFiles', () => {
   it('chooses the host of a fresh home from every file it places, not the first', async () => {
     await changeTriggerFiles(store, {
       place: [
-        await source('a.json', trigger('host-a', 'a')),
-        await source('b.json', trigger('host-b', 'b')),
+        { name: 'a.json', text: trigger('host-a', 'a') },
+        { name: 'b.json', text: trigger('host-b', 'b') },
       ],
     });
     const { hostId, fileHostIds } = await recorded();

@@ -138,7 +138,7 @@ archon trigger whoami
 
 It prints `runAsUserId`, the ID to put in the binding, and `cliIdentity`, the name it resolved from `ARCHON_USER_ID` or `$USER`. It creates the Archon user for that identity when none exists yet. Use the same store for this command and the host that executes the binding: the same `ARCHON_HOME` with `store: files`, or the same `DATABASE_URL` with database storage. User IDs belong to that installation store.
 
-A workflow pack can declare the bindings it recommends. [`archon pack bindings`](/reference/cli/#pack-bindings) writes them as the files described below for one repository, and you register each as this page describes.
+A workflow pack can declare the bindings it recommends. [`archon pack bindings`](/reference/cli/#pack-bindings) writes them as the files described below for one repository. With `--apply` it also registers them all, and brings them in step after a pack update.
 
 ## Configure a native schedule
 
@@ -207,7 +207,7 @@ A tick's environment holds what the scheduler gives every job, plus that working
 
 Run `archon trigger check` after a pack or engine update. It reads every binding file in `ARCHON_HOME/triggers`, and every timer `schedule install` installed for this `ARCHON_HOME`, wherever the timer's config file is: it reads the job definitions the scheduler holds, so a timer installed with `--config` pointing outside the triggers directory is checked too. It reports a binding whose started workflow is missing or does not load, or does not declare an input the binding passes, and a timer or [`on` binding](#start-a-stage-when-a-run-on-an-item-ends) that lacks a required input, by the same validation a start runs, against the definitions a start without an item reads: the binding's base branch as fetched now, with the launch checkout's uncommitted changes on top (see [where a run reads its definitions](/reference/configuration/#where-a-run-reads-archonconfigyaml)). A [fire-only binding](#start-a-binding-only-with-trigger-fire) missing a required input is not reported, because `trigger fire --inputs` may supply it. A timer whose config file is gone or invalid fails every tick, so check reports it with the scheduler command that removes the job by hand. These bindings are listed under `bindings`, each with its `timer` (the installed job's definition file, or null), and each file with `on` that does not read under `unread`, with why and the command that fixes it; the command exits nonzero when any binding has a problem or any file does not read. Check only reads: it starts nothing and changes nothing. A check with no problems does not mean a stage will start: `directoryExists` and `counts` say whether `ARCHON_HOME/triggers` exists and how many run-ended, run-failed and asks-settled bindings it holds, and stderr says in one line when there are none. That case exits 0; pass `--require-bindings` when this install relies on bindings to start its next stages, and the check fails instead.
 
-After an engine update, also preview each pack you apply: `archon pack bindings <pack> --repo <host/owner/name> --run-as <user-id> --apply --dry-run`, with the same `--host`, `--cwd` and `--out` your apply uses. A dry run needs `--run-as`; `archon trigger whoami` prints your user ID. `trigger check` does not read `--out`; the dry run lists each event file the pack would rewrite from the format before files carried `pack`, and refuses, naming the fields, any whose binding differs from the pack's, while still listing the rewrites that wait on it ([`pack bindings --apply`](/reference/cli/#pack-bindings)).
+After an engine update, also preview each pack you apply: `archon pack bindings <pack> --repo <host/owner/name> --run-as <user-id> --apply --dry-run`, with the same `--host`, `--cwd` and `--out` your apply uses. A dry run needs `--run-as`; `archon trigger whoami` prints your user ID. `trigger check` does not read `--out`; the dry run lists every file and event binding the apply would add, replace, rewrite or remove, those you edited and it would keep, and refuses, naming the fields, a hand-written event binding that differs from the pack's ([`pack bindings --apply`](/reference/cli/#pack-bindings)).
 
 A run that is still running when you update Archon hands off through the installed version when it ends ([after an update](#start-a-stage-when-a-run-on-an-item-ends)). A start a run's end or settled asks caused follows its trigger file while it waits. Its receipt records the revision of the file it was written from, `binding` and `on` together, and each drain of its host compares that with the file registered now under the start's `sourceInstanceId` and host:
 
@@ -425,7 +425,7 @@ The file lives in `ARCHON_HOME/triggers/` (`~/.archon/triggers/` by default), fo
 }
 ```
 
-A workflow pack can declare this hand-off as a [`run_ended:` binding](/reference/workflow-language/#pack-bindings); [`archon pack bindings`](/reference/cli/#pack-bindings) writes it, checked, to its `--out` directory for one repository; `archon trigger add` registers it, and `pack bindings --apply` registers the pack's whole set and removes the files of bindings a pack update dropped.
+A workflow pack can declare this hand-off as a [`run_ended:` binding](/reference/workflow-language/#pack-bindings); [`archon pack bindings`](/reference/cli/#pack-bindings) writes it, checked, to its `--out` directory for one repository; `archon trigger add` registers it, and `pack bindings --apply` registers the pack's whole set and removes the files of bindings a pack update dropped, except one you edited, which it keeps and names.
 
 ```bash
 archon trigger add build-after-plan.json
@@ -1131,13 +1131,25 @@ archon event add widgets-pr-review.json
 archon event list
 ```
 
-[`archon pack bindings`](/reference/cli/#pack-bindings) writes binding files of the same shape for a pack's event bindings; add each with `archon event add`.
+#### A pack's event bindings
+
+For the event bindings a workflow pack declares, write no file. [`archon pack bindings --apply`](/reference/cli/#apply-a-packs-bindings) registers them, with the source they need:
+
+```sh
+archon pack bindings <pack> --repo github.com/acme/widgets --labellers <login,...> --apply --dry-run --run-as <user-id>
+archon pack bindings <pack> --repo github.com/acme/widgets --labellers <login,...> --apply
+archon trigger check
+```
+
+On an install with no source that can take them, it adds one named `github` that polls every 60 seconds and needs no webhook. Run it again with another `--repo` to add a repository to the same source. After a pack update, run it again without `--labellers`: what you set stays.
+
+A running server or `archon workflow wake --watch` uses the bindings on its next pass, and its reads need a GitHub credential. Add the label after that pass: one [already on an issue](#label-an-issue-or-pull-request-without-a-webhook) when a binding is first read starts nothing.
 
 ### Change event sources and bindings
 
 Archon keeps each source in `ARCHON_HOME/events/sources/` and each binding in `ARCHON_HOME/events/bindings/`, one JSON file each. You can change them with [`archon event`](/reference/cli/#event) or in an editor. Every watcher (`archon workflow wake --watch`, the [installed wake job](/reference/cli/#workflow-wake) and `archon serve`) reads the files at the start of each pass and uses what changed. Nothing needs a restart, except new code in a plugin file named by path and a new value in an `.env` file.
 
-- **What is yours and what a pack writes.** A binding file has two parts. `binding`, with `pack` beside it, is what `pack bindings` generates. `settings` is what you chose: `label` replaces the label the binding starts on, and `labellers` limits who starts it by adding the label. `archon event add` with a newer generated file replaces the first part and keeps `settings`. Set them with `archon event set <binding-id> --label <name> --labellers <login,...>` and drop them with `--no-label` and `--no-labellers`. A source's file, with its `observe` interval, is wholly yours: `archon event source set <id> --every <seconds>`.
+- **What is yours and what a pack writes.** A binding file has two parts. `binding`, with `pack` beside it, is what `pack bindings` generates. `settings` is what you chose: `label` replaces the label the binding starts on, and `labellers` limits who starts it by adding the label. `archon pack bindings --apply`, and `archon event add` with a newer generated file, replace the first part and keep `settings`. An apply leaves a `binding` you edited by hand as it is and names it, with the command that drops the edit, so prefer a setting where there is one. Set them with `archon event set <binding-id> --label <name> --labellers <login,...>` and drop them with `--no-label` and `--no-labellers`. A source's file, with its `observe` interval, is wholly yours: `archon event source set <id> --every <seconds>`.
 - **A file that does not load** stops nothing else. `archon event list`, [`archon trigger check`](/reference/cli/#trigger-check), `archon workflow attention` and the watcher's own output name the file, the field and the fix. A watcher that had loaded an earlier version keeps running that one until the file loads or is removed. A watcher that starts while the file is broken leaves it out and runs the rest. While a watcher still runs an earlier version, `archon event list` says which one. The commands check an edit with the source's plugin first, and write nothing when it does not load.
 - **What a change does to what was seen.** Receipts are kept by source id, binding id, repository and label. A binding you add, or one whose label you change, is [seen for the first time](#label-an-issue-or-pull-request-without-a-webhook): what is already there starts nothing. Any other change reads the source again at once and starts nothing twice.
 - **The name of a file means nothing.** The ids inside it identify it, so a file you rename is the same binding. Two files with the same ids are both refused.
