@@ -10,6 +10,9 @@ import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
 const root = await mkdtemp(join(tmpdir(), 'archon-registration-'));
 const path = join(root, 'registry.sqlite');
 const databases = [new SqliteAdapter(path), new SqliteAdapter(path)];
+// The two connections share one event loop: with a zero busy timeout a blocked claim waits
+// in the adapter's async backoff instead of stopping the lock holder from committing.
+for (const db of databases) await db.query('PRAGMA busy_timeout = 0');
 let connection = 0;
 mock.module('./connection', () => ({
   pool: databases[0],
