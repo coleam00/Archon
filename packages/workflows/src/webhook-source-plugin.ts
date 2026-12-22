@@ -82,12 +82,15 @@ export type PinnedRead =
   | { kind: 'unserved' | 'failed'; reason: string };
 
 /**
- * Asks the engine for a `PinnedRead`; `cwd` is the binding's `launch.cwd`. The engine
- * holds the forge reads to the same answer.
+ * Asks the engine for a `PinnedRead`; `cwd` is the binding's `launch.cwd`, and
+ * `remoteAliases` the addresses the forge's plugin declares for its hosts, as a wake carries
+ * them. The engine admits a forge read outside the wait's `remote` only where this answered
+ * `read` in the same pass.
  */
 export type PinnedReadOf = (input: {
   wait: ObservedItemWait;
   repo: { host: string; path: string };
+  remoteAliases?: Readonly<Record<string, string>>;
   cwd: string;
 }) => Promise<PinnedRead>;
 
@@ -168,8 +171,8 @@ export const unservedBindingsSchema = z.array(unservedBindingSchema);
  * with the checks its base requires) a wait names as its subject, or whose number ends the
  * key of an item a wait is on; the open items of a repository with a label a declared read
  * names; and when a label was added to an issue or pull request that list returned in the
- * same call, as the kind it was listed as. A wait names a commit, branch or pull request in
- * the repositories its project owns, the ones `pinnedRead` answers `read` for.
+ * same call, as the kind it was listed as. A wait names a commit, branch or pull request at
+ * its `remote`, and where `pinnedRead` answered `read` for it.
  */
 export interface SourceForgeReader {
   commitChecks(input: { remote: string; revision: string }): Promise<CommitChecksObservation>;

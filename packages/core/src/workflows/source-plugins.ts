@@ -594,25 +594,15 @@ export function createItemWaitObserver(input: {
     // key of the wait's item. How the number is read from the key is the binding's own
     // mapping, which only the plugin knows; any prefix-and-number mapping leaves the number at
     // the end, so this holds for each. A commit is named by a wait about that value, and a
-    // branch's head only by a wait about that branch. The wait names it in the repositories
-    // its project owns (`observedRepos`).
-    const requireNamed = async (
+    // branch's head only by a wait about that branch. The wait names it where `observedRepos`
+    // lets it be read.
+    const requireNamed = (
       remote: string,
       names: (wait: ObservedItemWait) => boolean,
       subject: string
-    ): Promise<void> => {
-      // A checkout that cannot be read is not a silent "no": say why it was not asked.
-      const unreadable = new Set<string>();
-      for (const wait of waits.filter(names)) {
-        try {
-          if (await repos.owns(wait, remote)) return;
-        } catch (error) {
-          unreadable.add((error as Error).message);
-        }
-      }
-      throw new Error(
-        [`No open wait ${subject} of '${maskRemoteCredentials(remote)}'`, ...unreadable].join('; ')
-      );
+    ): void => {
+      if (!waits.some(wait => names(wait) && repos.admits(wait, remote)))
+        throw new Error(`No open wait ${subject} of '${maskRemoteCredentials(remote)}'`);
     };
     const aboutIs =
       (about: ItemWaitAbout) =>
@@ -654,7 +644,7 @@ export function createItemWaitObserver(input: {
     const guarded: SourceForgeReader = {
       commitChecks: async request => {
         const key = JSON.stringify(['commit', request.remote, request.revision]);
-        await requireNamed(
+        requireNamed(
           request.remote,
           aboutIs(request.revision),
           `names commit '${request.revision}'`
@@ -662,7 +652,7 @@ export function createItemWaitObserver(input: {
         return call(key, () => forge.commitChecks(request));
       },
       branchChecks: async request => {
-        await requireNamed(
+        requireNamed(
           request.remote,
           aboutIs({ branch: request.branch }),
           `is about branch '${request.branch}'`
@@ -673,7 +663,7 @@ export function createItemWaitObserver(input: {
       },
       prReviews: async request => {
         const key = JSON.stringify(['pr', request.remote, String(request.number)]);
-        await requireNamed(
+        requireNamed(
           request.remote,
           onPullRequest(request.number),
           `is on pull request ${String(request.number)}`
@@ -683,8 +673,8 @@ export function createItemWaitObserver(input: {
       prChecks: async request => {
         const { remote, number, revision } = request;
         const key = JSON.stringify(['pr-checks', remote, String(number), revision]);
-        await requireNamed(remote, onPullRequest(number), `is on pull request ${String(number)}`);
-        await requireNamed(remote, aboutIs(revision), `names commit '${revision}'`);
+        requireNamed(remote, onPullRequest(number), `is on pull request ${String(number)}`);
+        requireNamed(remote, aboutIs(revision), `names commit '${revision}'`);
         return call(key, () => forge.prChecks(request));
       },
       issuesWithLabel: async request => {

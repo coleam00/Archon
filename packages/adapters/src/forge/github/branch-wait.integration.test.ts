@@ -279,6 +279,29 @@ test("a binding pinned to another project's repository reads nothing for a wait 
   expect(open).toEqual([]);
 });
 
+test("a pinned repository is read and woken when the clone's remote is GitHub's SSH-over-443 address", async () => {
+  const { report, reads, open } = await observeTwoProjects(
+    {
+      // A plain clone, and a fork clone with that address only at its upstream.
+      widgets: { origin: REMOTE },
+      gadgets: {
+        origin: 'https://github.com/fork/gadgets',
+        upstream: 'ssh://git@ssh.github.com:443/acme/gadgets.git',
+      },
+    },
+    cwd => [
+      devGreen('widgets', cwd.widgets, 'acme/widgets'),
+      devGreen('gadgets', cwd.gadgets, 'acme/gadgets'),
+    ]
+  );
+  // The plain clone is read at its registered URL, as without a pinned repository.
+  expect(reads.sort()).toEqual([`${GADGETS}#dev`, `${REMOTE}#dev`]);
+  expect(report?.error).toBeUndefined();
+  expect(report?.unserved).toEqual([]);
+  expect(report?.receipts).toHaveLength(2);
+  expect(open).toEqual([]);
+});
+
 test('a fork clone is read at its upstream; a pinned repository its checkout lacks is named', async () => {
   const { cwd, report, reads, open } = await observeTwoProjects(
     {

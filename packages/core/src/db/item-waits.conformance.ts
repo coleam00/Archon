@@ -494,8 +494,11 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         modulePath,
         `export default ({ config }) => ({
   receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
-  observe: async ({ waits, forge }) => {
-    for (const wait of waits) await forge.prChecks({ remote: config.read, number: 7, revision: wait.about });
+  observe: async ({ waits, forge, pinnedRead }) => {
+    for (const wait of waits) {
+      const { remote } = await pinnedRead({ wait, ...config.pinned });
+      await forge.prChecks({ remote, number: 7, revision: wait.about });
+    }
     const { acceptance } = config;
     return { acceptances: [{ ...acceptance, receipt: { ...acceptance.receipt, id: crypto.randomUUID() } }], unserved: [], failed: [] };
   },
@@ -510,7 +513,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
               sourceInstanceId: 'github',
               module: modulePath,
               config: {
-                read: upstream,
+                pinned: { repo: { host: 'github.com', path: 'acme/widgets' }, cwd: checkout },
                 acceptance: wakeReceipt(HEAD, {
                   deliveryId: 'observe:checks-settled:acme/widgets:7:next-stage:pr-7',
                   observedItem: 'pr-7',

@@ -373,7 +373,12 @@ async function plannedTarget(
 ): Promise<ObserveTarget | NotRead | null> {
   const repo = binding.selector.repository;
   if (repo === undefined) return targetOf(binding, wait);
-  const read = await pinnedRead({ wait, repo, cwd: binding.launch.cwd });
+  const read = await pinnedRead({
+    wait,
+    repo,
+    remoteAliases: Object.fromEntries(githubRemoteAliases),
+    cwd: binding.launch.cwd,
+  });
   if (read.kind === 'other-project') return null;
   if (read.kind === 'read') return targetOf(binding, { ...wait, remote: read.remote });
   return { kind: read.kind, reason: `binding '${binding.bindingId}': ${read.reason}` };
