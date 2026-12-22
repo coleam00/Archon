@@ -623,8 +623,8 @@ async function readItemFacts(
 
 /**
  * Where the item stands, from the few reads that decide it, and `read` for the rest of the
- * item. A reader of many items that keeps only some of them (`readItemWindow` with `open`)
- * reads the rest of those alone. Null when the item has gone from the store.
+ * item. A reader of many items that keeps only some of them (`placeItems` in `item-window.ts`,
+ * by state or pack) reads the rest of those alone. Null when the item has gone from the store.
  */
 export async function placeItem(
   source: ItemReadSource,

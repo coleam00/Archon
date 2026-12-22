@@ -3,7 +3,7 @@
  * item links both ways; whether an order is resolved is its own read's `standing` (an order
  * stands `done` once every part is), never counted again here.
  */
-import { getItem, ITEM_STATES, listItems, type ItemRead } from '../../skills/items';
+import type { ItemRead } from '../../skills/items';
 import { isMoving } from '../../routes/board/standing';
 
 /** The work order an item is part of: the item its active `part_of` link points at. */
@@ -13,7 +13,7 @@ export function orderOf(read: ItemRead): ItemRead['item'] | undefined {
   )?.other;
 }
 
-/** A member of a work order, with its read when it has a run (the window lists only those). */
+/** A member of a work order, with its read when it is among the items read. */
 export interface Member {
   item: ItemRead['item'];
   read: ItemRead | undefined;
@@ -36,7 +36,7 @@ const isOpenMember = (member: Member): boolean =>
 /**
  * Every work order with a member: each item others are `part_of`, with those members, open
  * ones first, then by their newest member. Membership is read from both ends of each link:
- * a member's own read, and the order's read, which also names members with no run yet. An
+ * a member's own read, and the order's read. An
  * order's title is its own read's when that is among `items`. `items` come most recently
  * active first, as the item read pages them.
  */
@@ -71,7 +71,7 @@ export function workOrders(items: readonly ItemRead[]): WorkOrder[] {
 export interface OrderSummary {
   merged: number;
   total: number;
-  /** Members with no run, so no read. */
+  /** Members with no run yet. */
   unstarted: number;
   /** The order's own read stands `done`: every part is done. */
   resolved: boolean;
@@ -82,25 +82,7 @@ export function orderSummary(order: WorkOrder): OrderSummary {
   return {
     merged: members.filter(({ read }) => read != null && read.merged !== null).length,
     total: members.length,
-    unstarted: members.filter(({ read }) => read === undefined).length,
+    unstarted: members.filter(({ read }) => (read?.runs.length ?? 0) === 0).length,
     resolved: order.read?.standing.state === 'done',
   };
-}
-
-/**
- * Every item of a project, and the read of each work order among their links that has no
- * run of its own, so the window does not list it: its links name the members with no run.
- * The Board and the Overview both read this, under `K.boardOrders`.
- */
-export async function listOrderItems(projectId: string): Promise<ItemRead[]> {
-  const items = await listItems(projectId, ITEM_STATES);
-  const read = new Set(items.map(item => item.item.id));
-  const missing = new Map(
-    items.flatMap(item => {
-      const order = orderOf(item);
-      return order === undefined || read.has(order.id) ? [] : [[order.id, order.key] as const];
-    })
-  );
-  const orders = await Promise.all([...missing.values()].map(key => getItem(projectId, key)));
-  return [...items, ...orders];
 }

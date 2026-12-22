@@ -1,10 +1,7 @@
 import type { components } from '@/lib/api.generated';
 import { requestJson } from '../lib/http';
 
-/**
- * An item as the window lists it; `standing` says where it is and whether it is open. A read of
- * one item (`getItem`) has the same fields and more.
- */
+/** An item as a list holds it; `standing` says where it is and whether it is open. */
 export type ItemRead = components['schemas']['WindowItem'];
 export type PackGraph = components['schemas']['PackGraph'];
 
@@ -21,27 +18,15 @@ export const ITEM_STATES = Object.keys({
   resting: true,
 } satisfies Record<ItemState, true>) as ItemState[];
 
-// The read lists the items with a run started in a window; this one holds every item that has
-// a run. An item with no run is in no window: a work order shows its runless members itself.
-const EVERY_ITEM = '1970-01-01';
-
-/**
- * Every item of a project that has a run, standing in one of `states`, most recently active
- * first, in one request: paging a read by state places every item again for each page.
- */
+/** Every item of a project, run or not, standing in one of `states`, most recently active first. */
 export async function listItems(
   projectId: string,
   states: readonly ItemState[]
 ): Promise<ItemRead[]> {
-  const window = await requestJson('/api/items/window', 'get', {
-    query: { project: projectId, states: states.join(','), since: EVERY_ITEM, all: 'true' },
+  const list = await requestJson('/api/item/list', 'post', {
+    body: { project: projectId, state: [...states] },
   });
-  return window.items;
-}
-
-/** One item of a project, read whole, whether or not it has a run. */
-export async function getItem(projectId: string, key: string): Promise<ItemRead> {
-  return requestJson('/api/items', 'get', { query: { project: projectId, key } });
+  return list.items;
 }
 
 /** A pack's stages, in the order work flows through them, as the project has it installed. */

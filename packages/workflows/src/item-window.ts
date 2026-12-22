@@ -1,9 +1,14 @@
 /**
- * The read of a project's items over a window (`workflow items`, `GET /api/items/window`,
- * `items()` in `archon:script`): the items with one of their own runs started in the
- * window, each read as `readItem` reads it but for usage coverage. Paged by item id under an opaque cursor
- * that pins the window, so following it returns each remaining item once; or, with `all`,
- * every item of the window in one answer.
+ * The reads of many items of a project, each read as `readItem` reads it but for usage
+ * coverage, and placed by `placeItem` (so by `itemStanding`) through one routine
+ * (`placeItems`):
+ *
+ * - The window (`workflow items`, `GET /api/items/window`, `items()` in `archon:script`): the
+ *   history read, the items with one of their own runs started in the window. Paged by item
+ *   id under an opaque cursor that pins the window, so following it returns each remaining
+ *   item once; or, with `all`, every item of the window in one answer.
+ * - By standing (`readItemsByStanding`, the `itemList` operation): every item of the project,
+ *   run or not, kept by where it stands now.
  */
 import { z } from 'zod';
 import {
@@ -14,20 +19,20 @@ import {
   type WindowItem,
 } from './item-read';
 import { MetricsQueryError, resolveMetricsWindow } from './metrics';
-import { ITEM_STANDING_STATES, type ItemStanding } from './item-standing';
+import { ITEM_STANDING_STATES, itemStandingSchema, type ItemStanding } from './item-standing';
 import type { WorkflowItem } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 
 export const ITEM_WINDOW_DEFAULT_LIMIT = 20;
 export const ITEM_WINDOW_MAX_LIMIT = 100;
 
-/**
- * `items` holds every run of each item, not only those that started in the window: a
- * per-item figure such as rounds per merged item needs the item's whole history.
- */
+// An item a list holds is its own component, so a client names it apart from the read of one
+// item (`itemReadSchema`, which extends it without the id).
+const listedItemSchema = windowItemSchema.meta({ id: 'WindowItem' });
+
 const count = z.number().int();
 // One count per standing state; `satisfies` fails the build when a state is added without one.
-const stateCounts = {
+const itemStateTotalsSchema = z.object({
   running: count,
   waiting: count,
   queued: count,
@@ -35,18 +40,23 @@ const stateCounts = {
   stopped: count,
   done: count,
   resting: count,
-} satisfies Record<ItemStanding['state'], z.ZodNumber>;
+} satisfies Record<ItemStanding['state'], z.ZodNumber>);
+type ItemStateTotals = z.infer<typeof itemStateTotalsSchema>;
 
 export const itemWindowSchema = z.object({
   window: z.object({ since: z.string().datetime(), until: z.string().datetime() }),
-  items: z.array(windowItemSchema),
+  /**
+   * Each item with every one of its runs, not only those that started in the window: a
+   * per-item figure such as rounds per merged item needs the item's whole history.
+   */
+  items: z.array(listedItemSchema),
   /** Pass as `after` to read the next page; null on the last one. */
   next: z.string().nullable(),
   /**
    * With `states` or `pack` in the query: how many items of the window (of that pack, when
    * named) stand in each state, whatever the page holds. Null without either.
    */
-  totals: z.object(stateCounts).nullable(),
+  totals: itemStateTotalsSchema.nullable(),
 });
 export type ItemWindow = z.infer<typeof itemWindowSchema>;
 
@@ -175,34 +185,41 @@ async function listWindow(
   }
 }
 
-/** Place `item`; items are never deleted, so one the window listed is still there. */
-async function placed(source: ItemWindowSource, item: WorkflowItem, install: Install) {
+/** Place `item`; items are never deleted, so one the store listed is still there. */
+async function placed(source: ItemReadSource, item: WorkflowItem, install: Install) {
   const place = await placeItem(source, item, install);
   if (place === null) throw new Error(`Item '${item.key}' was listed but not found`);
   return place;
 }
 
+/** How a placed read keeps items: by `standing.state`, and by `standing.pack`. */
+interface PlacedFilter {
+  states?: readonly ItemStanding['state'][];
+  pack?: string;
+}
+
 /**
- * A page of a placed read (`states`, `pack`): every item of the window is placed, which costs
- * a few reads each, and only the page's items are read whole. A null `limit` keeps every item.
+ * A page of a placed read: every candidate is placed, which costs a few reads each, counted
+ * in `totals` (of `pack`, when named), kept by `filter`, ordered most recently active first
+ * (when its standing run ended, or started), and only the page's items are read whole. A null
+ * `limit` keeps every kept item.
  */
-async function readPlacedPage(
-  source: ItemWindowSource,
-  range: { projectKey: string; since: Date; until: Date },
-  query: ItemWindowQuery,
+async function placeItems(
+  source: ItemReadSource,
+  candidates: readonly WorkflowItem[],
+  filter: PlacedFilter,
   page: { offset: number; limit: number | null },
   install: Install
-): Promise<Pick<ItemWindow, 'items' | 'totals'> & { nextOffset: number | null }> {
-  const totals = Object.fromEntries(ITEM_STANDING_STATES.map(state => [state, 0])) as Record<
-    ItemStanding['state'],
-    number
-  >;
+): Promise<{ items: WindowItem[]; totals: ItemStateTotals; nextOffset: number | null }> {
+  const totals = Object.fromEntries(
+    ITEM_STANDING_STATES.map(state => [state, 0])
+  ) as ItemStateTotals;
   const kept: { place: Awaited<ReturnType<typeof placed>>; at: number }[] = [];
-  for (const item of await listWindow(source, range)) {
+  for (const item of candidates) {
     const place = await placed(source, item, install);
-    if (query.pack !== undefined && place.standing.pack !== query.pack) continue;
+    if (filter.pack !== undefined && place.standing.pack !== filter.pack) continue;
     totals[place.standing.state] += 1;
-    if (query.states === undefined || query.states.includes(place.standing.state))
+    if (filter.states === undefined || filter.states.includes(place.standing.state))
       kept.push({
         place,
         at: (place.run?.completed_at ?? place.run?.started_at)?.getTime() ?? 0,
@@ -238,8 +255,8 @@ export async function readItemWindow(
     });
   const install = await readInstallFacts(source);
   if (query.states !== undefined || query.pack !== undefined) {
-    const range = { projectKey, since, until };
-    const page = await readPlacedPage(source, range, query, { offset, limit }, install);
+    const candidates = await listWindow(source, { projectKey, since, until });
+    const page = await placeItems(source, candidates, query, { offset, limit }, install);
     return {
       window,
       items: page.items,
@@ -262,4 +279,55 @@ export async function readItemWindow(
     items.push(await (await placed(source, item, install)).read());
   const last = limit !== null && listed.length > limit ? listed[limit - 1] : undefined;
   return { window, items, next: last === undefined ? null : cursor(last.id), totals: null };
+}
+
+/** Every item of the project, run or not, in id order, read from the store a page at a time. */
+async function listProject(source: ItemsByStandingSource, projectKey: string) {
+  const items: WorkflowItem[] = [];
+  for (;;) {
+    const listed = await source.store.listProjectItems({
+      projectKey,
+      afterItemId: items.at(-1)?.id ?? null,
+      limit: ITEM_WINDOW_MAX_LIMIT,
+    });
+    items.push(...listed);
+    if (listed.length < ITEM_WINDOW_MAX_LIMIT) return items;
+  }
+}
+
+export interface ItemsByStandingSource extends ItemReadSource {
+  store: ItemReadSource['store'] & Pick<IWorkflowStore, 'listProjectItems'>;
+}
+
+/**
+ * Where every item of a project stands now: `states` names the states read, `totals` counts
+ * every item of the project in each state, and `items` holds those standing in one of
+ * `states`, most recently active first.
+ */
+export const itemListSchema = z.object({
+  states: z.array(itemStandingSchema.shape.state),
+  items: z.array(listedItemSchema),
+  totals: itemStateTotalsSchema,
+});
+export type ItemList = z.infer<typeof itemListSchema>;
+
+/**
+ * Every item of the project standing in one of `states`, unpaged: each item is placed, and
+ * only those kept are read whole.
+ */
+export async function readItemsByStanding(
+  source: ItemsByStandingSource,
+  projectKey: string,
+  states: readonly ItemStanding['state'][]
+): Promise<ItemList> {
+  const install = await readInstallFacts(source);
+  const candidates = await listProject(source, projectKey);
+  const { items, totals } = await placeItems(
+    source,
+    candidates,
+    { states },
+    { offset: 0, limit: null },
+    install
+  );
+  return { states: [...states], items, totals };
 }
