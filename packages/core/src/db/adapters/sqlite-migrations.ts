@@ -818,6 +818,10 @@ function addRetriesReceiptColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_start_receipts').has('retries_receipt_id')) {
     db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN retries_receipt_id TEXT');
   }
+  db.run(
+    `CREATE INDEX IF NOT EXISTS idx_start_receipts_retries_receipt_id
+       ON remote_agent_start_receipts(retries_receipt_id) WHERE retries_receipt_id IS NOT NULL`
+  );
 }
 
 // The file a `trigger fire` fired, kept with its receipt; see migrations/000_combined.sql.
