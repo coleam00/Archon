@@ -54,7 +54,11 @@ export async function getOrCreateCodebaseForRepo(
     }
   }
 
-  const checkout = await resolveSavedCheckout(existing, repoUrlNoGit, await installRemoteAliases());
+  const checkout = await resolveSavedCheckout(
+    existing,
+    repoUrlNoGit,
+    await installRemoteAliases(repoUrlNoGit)
+  );
   if (checkout !== existing.default_cwd) {
     await codebaseDb.updateCodebase(existing, { default_cwd: checkout });
     existing.default_cwd = checkout;

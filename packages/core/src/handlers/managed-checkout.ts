@@ -177,11 +177,12 @@ export async function cloneMissingCheckout(
   const managedPath = managedCheckoutPath(project);
   if (!managedPath)
     throw new ProjectRegistrationError(missingCheckoutMessage(project.name, project.default_cwd));
+  const remoteUrl = project.repository_url ?? url;
   await assertSavedCheckoutRemote(
     managedPath,
-    project.repository_url ?? url,
+    remoteUrl,
     managedPath,
-    await installRemoteAliases()
+    await installRemoteAliases(remoteUrl)
   );
   const appSource = appRepository(url, options);
   return restoreManagedCheckout(codebases, project, managedPath, {
@@ -246,11 +247,12 @@ async function restoreManagedCheckout(
     // The project is ready; only this caller's spare clone is left.
     getLog().warn({ err, path: clonePath }, 'registration.spare_clone_left');
   });
+  const remoteUrl = current.repository_url ?? source.url;
   await assertSavedCheckoutRemote(
     targetPath,
-    current.repository_url ?? source.url,
+    remoteUrl,
     targetPath,
-    await installRemoteAliases()
+    await installRemoteAliases(remoteUrl)
   );
   return current;
 }

@@ -161,7 +161,7 @@ export async function createFileWorkflowHost(
           )
           .sort((a, b) => resolve(b.default_cwd).length - resolve(a.default_cwd).length)[0] ?? null,
       findCodebaseByRepoUrl: async url => {
-        const remoteAliases = await installRemoteAliases();
+        const remoteAliases = await installRemoteAliases(url);
         return findRemoteOwner(await readPublicCodebases(), url, remoteAliases);
       },
       withRegistrationLock: work =>
@@ -186,7 +186,8 @@ export async function createFileWorkflowHost(
           updated_at: new Date(),
         };
         // Read before the store lock: it can start plugin processes. A folder owns no remote.
-        const remoteAliases = row.kind === 'folder' ? {} : await installRemoteAliases();
+        const remoteAliases =
+          row.kind === 'folder' ? {} : await installRemoteAliases(row.repository_url);
         await commit(root, [], async () => {
           const registered = await codebases();
           await assertProjectRegistrationAvailable(row, registered, remoteAliases);

@@ -339,7 +339,7 @@ async function reuseRegisteredCheckout(
         existing.default_cwd,
         existing.repository_url,
         managedPath,
-        await installRemoteAliases()
+        await installRemoteAliases(existing.repository_url)
       );
     if (appSource) await setupAppRepository(checkoutPath);
   }
@@ -598,7 +598,7 @@ export async function existingRepository(
     await assertCheckoutRemote(
       existing.default_cwd,
       existing.repository_url,
-      await installRemoteAliases()
+      await installRemoteAliases(existing.repository_url)
     );
   return existingRegistration(existing);
 }

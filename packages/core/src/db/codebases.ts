@@ -95,7 +95,8 @@ async function insertCodebase(
   // transaction reads only rows that are new or changed since. A folder project owns no
   // remote, so nothing is read for it. The aliases are read here too, as that can start
   // plugin processes.
-  const remoteAliases = data.kind === 'folder' ? {} : await installRemoteAliases();
+  const remoteAliases =
+    data.kind === 'folder' ? {} : await installRemoteAliases(data.repository_url ?? null);
   const knownIdentities =
     data.kind === 'folder'
       ? undefined
@@ -239,7 +240,7 @@ export async function getCodebaseCommands(
 }
 
 export async function findCodebaseByRepoUrl(repoUrl: string): Promise<Codebase | null> {
-  const remoteAliases = await installRemoteAliases();
+  const remoteAliases = await installRemoteAliases(repoUrl);
   const owner = await findRemoteOwner(await listCodebaseClaims(), repoUrl, remoteAliases);
   return owner && validateCodebase(owner);
 }
@@ -409,14 +410,14 @@ export async function renameCodebase(
   repository?: string
 ): Promise<RenamedCodebase> {
   // Read before the transaction, as `insertCodebase` explains.
-  const remoteAliases = repository === undefined ? {} : await installRemoteAliases();
-  const knownIdentities =
+  const registered =
     repository === undefined
       ? undefined
-      : await readRemoteIdentities(
-          (await pool.query<Codebase>('SELECT * FROM remote_agent_codebases')).rows,
-          remoteAliases
-        );
+      : (await pool.query<Codebase>('SELECT * FROM remote_agent_codebases')).rows;
+  // `repository` is a path on the recorded remote's host, so that remote stands for both.
+  const recorded = registered?.find(codebase => codebase.id === id)?.repository_url ?? null;
+  const remoteAliases = registered ? await installRemoteAliases(recorded) : {};
+  const knownIdentities = registered && (await readRemoteIdentities(registered, remoteAliases));
   const remotes = new Set<string>();
   let release = false;
   const previous = await registrationTransaction(async (query, rows) => {

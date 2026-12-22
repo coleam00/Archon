@@ -166,7 +166,7 @@ export function registerCodebaseRoutes(
       // Without the aliases no two remotes are known to be equal, so every row is listed.
       let remoteAliases: RemoteAliases | null;
       try {
-        remoteAliases = await installRemoteAliases();
+        remoteAliases = await installRemoteAliases(null);
       } catch (error) {
         getLog().warn({ err: error }, 'list_codebases_remote_aliases_unavailable');
         remoteAliases = null;

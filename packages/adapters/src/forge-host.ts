@@ -4,9 +4,9 @@
  * the server and the CLI. Plugins are found through `hostForgeDiscovery`.
  */
 import { readForgeBlock } from '@archon/core/config/config-file';
-import type { RemoteAliases } from '@archon/core/services/project-registration-identity';
+import type { RemoteAliasSource } from '@archon/core/services/remote-aliases';
 import { randomUUID } from 'node:crypto';
-import { discoverPlugins, type PluginDiscovery } from '@archon/forge/discovery';
+import { discoverPlugins, unansweredRemote, type PluginDiscovery } from '@archon/forge/discovery';
 import { dispatchForge } from '@archon/forge/dispatch';
 import { discoveryOnce, hostForgeDiscovery } from '@archon/forge/host-plugins';
 import {
@@ -237,8 +237,9 @@ function asker(options: ForgeHostOptions): Ask {
  * lookup stalled a cold server's first read for seconds (#137). Concurrent callers share the
  * one in flight. A discovery that failed, or left a plugin unavailable, is not kept once it settles,
  * so the next lookup discovers again rather than answering `unknown` until a restart. A plugin
- * added or changed after that needs a server restart to be seen: the read is display-only,
- * and runs and the CLI discover for themselves.
+ * added, updated or removed after that is seen by a running server only once it restarts, in
+ * what the console shows and in which project a remote belongs to alike. Runs and the CLI
+ * discover for themselves.
  */
 export function forgePluginsOnce(
   env: NodeJS.ProcessEnv,
@@ -252,10 +253,16 @@ export function forgePluginsOnce(
 
 /**
  * The remote aliases the plugins declare, as core compares remotes by them
- * (`setRemoteAliasSource`). Throws when the plugins cannot be discovered.
+ * (`setRemoteAliasSource`). Throws when the plugins cannot be discovered, and, as dispatch
+ * does, when none that answered serves `remote` and one did not answer.
  */
-export function pluginRemoteAliases(plugins: Discovery): () => Promise<RemoteAliases> {
-  return async () => Object.fromEntries((await plugins()).remoteAliases);
+export function pluginRemoteAliases(plugins: Discovery): RemoteAliasSource {
+  return async remote => {
+    const discovery = await plugins();
+    const unanswered = remote === null ? undefined : unansweredRemote(discovery, remote);
+    if (unanswered) throw new Error(unanswered.message);
+    return Object.fromEntries(discovery.remoteAliases);
+  };
 }
 
 /**

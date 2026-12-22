@@ -1,7 +1,8 @@
 import type { RemoteAliases } from './project-registration-identity';
 import { ProjectRegistrationError } from './registration-remote';
 
-type RemoteAliasSource = () => Promise<RemoteAliases>;
+/** Throws when it cannot say whether `remote` is on an alias; see {@link installRemoteAliases}. */
+export type RemoteAliasSource = (remote: string | null) => Promise<RemoteAliases>;
 
 let source: RemoteAliasSource | undefined;
 
@@ -15,22 +16,25 @@ export function setRemoteAliasSource(read: RemoteAliasSource): void {
 }
 
 /**
- * The aliases the install's forge plugins declare, by which core compares remotes. None when
- * the host has no forge plugins to ask. Plugins that cannot be read refuse the comparison:
- * going on without their aliases would register one repository as two projects.
+ * The aliases the install's forge plugins declare, by which core compares remotes with
+ * `remote`, or null when no one remote is looked for. None when the host has no forge plugins
+ * to ask. Refused when the plugins cannot be discovered, or when one did not answer and no
+ * other serves the host of `remote`: going on without its aliases could register one
+ * repository as two projects.
  *
  * Call it before a transaction or a store lock and pass the value down: a read can start
  * plugin processes.
  */
-export async function installRemoteAliases(): Promise<RemoteAliases> {
+export async function installRemoteAliases(remote: string | null): Promise<RemoteAliases> {
   if (!source) return {};
   try {
-    return await source();
+    return await source(remote);
   } catch (error) {
     throw new ProjectRegistrationError(
       'Archon cannot tell which project a remote belongs to, because the forge plugins could not ' +
         `be read: ${error instanceof Error ? error.message : String(error)}. ` +
-        'Repair them (`archon doctor` checks them), then retry.',
+        'Run the named plugin with the argument `metadata` to see why it fails, or reinstall it. ' +
+        '`archon doctor` checks the `forge:` block of the Archon config. Then retry.',
       { cause: error }
     );
   }

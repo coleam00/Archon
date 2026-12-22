@@ -109,7 +109,7 @@ async function currentCheckout(repo: Target['repo']): Promise<string> {
       `Pass --cwd <checkout of ${named}>: ${here} is not in a git checkout, so the checkout the bindings launch in cannot be chosen for you.`
     );
   // Outside the try: plugins that cannot be read do not mean the checkout has no such remote.
-  const remoteAliases = await installRemoteAliases();
+  const remoteAliases = await installRemoteAliases(`https://${named}`);
   try {
     await assertCheckoutRemote(root, `https://${named}`, remoteAliases);
   } catch (error) {

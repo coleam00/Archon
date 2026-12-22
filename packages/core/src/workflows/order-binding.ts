@@ -44,7 +44,7 @@ export async function findOrderBinding(
     refusal: { code, message },
   });
   const named = `${repo.host}/${repo.path}`;
-  const remoteAliases = await installRemoteAliases();
+  const remoteAliases = await installRemoteAliases(`https://${named}`);
   const wanted = await remoteIdentity(`https://${named}`, remoteAliases);
   const { bindings, unread } = await readOrderBindings(getTriggersPath());
   const matching: OrderBinding[] = [];
