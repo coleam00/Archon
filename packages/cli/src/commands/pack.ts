@@ -280,34 +280,43 @@ function generate(
           },
         },
       ];
-    case 'event': {
-      const { event } = kinded.binding;
-      const labellers = event.kind === 'label.changed' ? target.labellers : undefined;
+    case 'event':
       return [
-        {
-          id,
-          kind: kinded.kind,
-          path,
-          ...(labellers === undefined ? {} : { labellers }),
-          // The user's choice sits beside the generated part, so a later version of the pack's
-          // file leaves it as it is.
-          document: {
-            version: 1,
-            pack: provenance(pack, target, id),
-            ...(labellers === undefined ? {} : { settings: { labellers } }),
-            binding: {
-              ...intent,
-              selector: { ...event, repository: target.repo },
-              inputMapping: fields,
-              ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
-              ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
-              ...(kinded.binding.checkout ? { checkout: kinded.binding.checkout } : {}),
-            },
-          },
-        },
+        eventFile(id, path, kinded.binding, target, pack, {
+          ...intent,
+          selector: { ...kinded.binding.event, repository: target.repo },
+          inputMapping: fields,
+          ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
+          ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
+          ...(kinded.binding.checkout ? { checkout: kinded.binding.checkout } : {}),
+        }),
       ];
-    }
   }
+}
+
+/** An event binding's file: the generated part, and the user's choice of labellers beside it. */
+function eventFile(
+  id: string,
+  path: string,
+  { event }: Extract<KindedPackBinding, { kind: 'event' }>['binding'],
+  target: Target,
+  pack: DeclaredPack,
+  binding: Record<string, unknown>
+): Generated {
+  const labellers = event.kind === 'label.changed' ? target.labellers : undefined;
+  return {
+    id,
+    kind: 'event',
+    path,
+    ...(labellers === undefined ? {} : { labellers }),
+    // Apart, so a later version of the pack's file leaves the choice as it is.
+    document: {
+      version: 1,
+      pack: provenance(pack, target, id),
+      ...(labellers === undefined ? {} : { settings: { labellers } }),
+      binding,
+    },
+  };
 }
 
 /**

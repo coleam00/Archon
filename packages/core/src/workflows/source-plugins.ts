@@ -1,6 +1,7 @@
 /**
- * The owned event sources (`event-set.ts`) and the two ways their events reach the engine. A source that declares `observe` is read, over the open item
- * waits and the labels and issues its bindings start on (`createItemWaitObserver`). A webhook
+ * The owned event sources (`event-set.ts`) and the two ways their events reach the engine. A
+ * source that declares `observe` is read, over the open item waits and the labels and issues
+ * its bindings start on (`createItemWaitObserver`). A webhook
  * delivery (`receive`) rings a bell for the reads it says are due, which the observer then
  * makes at once, and starts by itself only the bindings no read serves. Both admit through the
  * same `admit`, so each event is recorded, deduplicated and matched against the waits alike.
@@ -13,6 +14,7 @@ import type { StartReceiptInspection } from '@archon/workflows/resource-start-st
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { createLogger } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
+import { bindingsWaking, type ObserveFailure, readBindings } from './binding-reads';
 import type { EventSet, LoadedSource } from './event-set';
 import { redeliverMappingRefusals } from './retry-start';
 import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened-issue-reads';
@@ -55,12 +57,6 @@ export type ObservingSource = LoadedSource & { everySeconds: number };
 
 const observes = (source: LoadedSource): source is ObservingSource =>
   source.everySeconds !== undefined;
-
-/** Why something a source read could not be used, and the bindings it was read for. */
-export interface ObserveFailure {
-  bindingIds: readonly string[];
-  error: string;
-}
 
 /**
  * What one source's observation admitted: each receipt, the waits it could not read, and
@@ -356,16 +352,6 @@ export function createWebhookSourceHost(
   };
 }
 
-/** The bindings of `source` that wake this wait. */
-function bindingsWaking(
-  { descriptions }: LoadedSource,
-  wait: { workflowName: string; event: string }
-): string[] {
-  return descriptions.flatMap(({ bindingId, wake }) =>
-    wake?.workflow === wait.workflowName && wake.wait === wait.event ? [bindingId] : []
-  );
-}
-
 /** The wait an observed acceptance is for, as one key, or undefined for one that is for none. */
 function observedWaitOf({ bindings }: SourceReceiptAcceptance): string | undefined {
   const wake = bindings[0]?.wake;
@@ -426,11 +412,12 @@ export interface ItemWaitObserver {
   /** The sources that observe now. */
   readonly observing: readonly ObservingSource[];
   /**
-   * Take the owned files' changes, then observe the open waits and the declared label and opened-issue reads through each source
-   * whose interval has passed since it last observed, and, through each other source whose
-   * deliveries ring, only what a bell or a newly opened wait says to read now. Calls no source, so reads nothing from
-   * the forge for it, when no wait is open and it declares no read; such a source is
-   * reported only when it has bindings it cannot observe. A source whose file or bindings
+   * Take the owned files' changes, then observe the open waits and the label and opened-issue
+   * reads through each source whose interval has passed since it last observed, and, through
+   * each other source whose deliveries ring, only what a bell or a newly opened wait says to
+   * read now. Calls no source, so reads nothing from the forge for it, when no wait is open and
+   * its bindings name no read; such a source is reported only when it has bindings it cannot
+   * observe. A source whose file or bindings
    * changed since its last poll is polled at once, unless it is backing off. A pass started
    * while another runs still takes the changes, and returns nothing.
    */
@@ -742,8 +729,8 @@ export function createItemWaitObserver(input: {
     const isOverdue = ({ deadlineAt }: OpenWait): boolean =>
       Date.parse(deadlineAt) <= now.getTime();
     const overdue = open.filter(isOverdue);
-    // A wait whose binding says `readPastDeadline` is still read after its deadline, for as long as it stays open: no webhook delivers its event, so a late event
-    // can only be read. Attention lists it as overdue all the same. Any other overdue wait is
+    // A wait whose binding says `readPastDeadline` is still read after its deadline, for as long
+    // as it stays open: no webhook delivers its event, so a late event can only be read. Attention lists it as overdue all the same. Any other overdue wait is
     // not passed to the source and is reported once as no longer polled; a delivery about it
     // still has it read (`readEvents`).
     const wakes = source.descriptions.flatMap(({ wake }) => (wake === undefined ? [] : [wake]));
@@ -879,22 +866,4 @@ export function createItemWaitObserver(input: {
       }
     },
   };
-}
-
-/** The bindings `reads` were made for, each with its own failure, or the whole read's. */
-function readBindings(
-  source: ObservingSource,
-  { waits, labels, openedIssues }: SourceReads,
-  failures: readonly ObserveFailure[],
-  error: string | undefined
-): ObservedSourceReport['bindings'] {
-  const ids = new Set([
-    ...[...labels, ...openedIssues].map(({ bindingId }) => bindingId),
-    ...waits.flatMap(wait => bindingsWaking(source, wait)),
-  ]);
-  return [...ids].map(bindingId => {
-    const own = failures.filter(failure => failure.bindingIds.includes(bindingId));
-    const failed = failures.length > 0 ? own.map(failure => failure.error).join('; ') : error;
-    return { bindingId, ...(failed ? { error: failed } : {}) };
-  });
 }

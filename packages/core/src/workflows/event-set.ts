@@ -173,6 +173,26 @@ export function createEventSet(options: {
     };
   };
 
+  /** The source loaded, unless it cannot, with each version it or its plugin refuses and why. */
+  const tryLoad = async (
+    source: ChosenSource
+  ): Promise<{ loaded?: LoadedSource; refusals: [Chosen<unknown>, string][] }> => {
+    try {
+      const loaded = await load(source);
+      return {
+        loaded,
+        refusals: loaded.refused.flatMap(({ bindingId, problems }) => {
+          const reason = problems.map(({ path, message }) => `${path}: ${message}`).join('; ');
+          return source.bindings
+            .filter(({ entry }) => entry.binding.bindingId === bindingId)
+            .map((binding): [Chosen<unknown>, string] => [binding, reason]);
+        }),
+      };
+    } catch (error) {
+      return { refusals: [[source, problemsText(error)]] };
+    }
+  };
+
   const build = async (files: EventFiles): Promise<{ next: EventSetSnapshot; retry: boolean }> => {
     const all: EventFile[] = [...files.sources, ...files.bindings];
     const byPath = new Map(all.map(file => [file.file, file]));
@@ -202,28 +222,14 @@ export function createEventSet(options: {
           ({ entry }) => entry.sourceInstanceId === source.entry.sourceInstanceId
         ),
       }));
-      const sources: LoadedSource[] = [];
-      let refused = false;
-      for (const source of chosen) {
-        if (!runsSource(host, source.entry)) continue;
-        try {
-          const loaded = await load(source);
-          for (const { bindingId, problems } of loaded.refused) {
-            const binding = source.bindings.find(
-              ({ entry }) => entry.binding.bindingId === bindingId
-            );
-            if (binding === undefined) continue;
-            refused = true;
-            refuse(binding, problems.map(({ path, message }) => `${path}: ${message}`).join('; '));
-          }
-          sources.push(loaded);
-        } catch (error) {
-          refused = true;
-          retry = true;
-          refuse(source, problemsText(error));
-        }
-      }
-      if (refused) continue;
+      const tried = [];
+      for (const source of chosen)
+        if (runsSource(host, source.entry)) tried.push(await tryLoad(source));
+      if (tried.some(({ loaded }) => loaded === undefined)) retry = true;
+      const refused = tried.flatMap(({ refusals }) => refusals);
+      for (const [version, reason] of refused) refuse(version, reason);
+      if (refused.length > 0) continue;
+      const sources = tried.flatMap(({ loaded }) => (loaded === undefined ? [] : [loaded]));
       keepGood(files.sources, chosen, goodSources);
       keepGood(files.bindings, bindings, goodBindings);
       return {

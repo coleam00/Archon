@@ -25,7 +25,7 @@ import {
   wakeJobRepair,
   workflowWakeScheduleTarget,
 } from './wake-schedule';
-import type { WakeObservation } from './workflow-continuations';
+import type { WakeObservation } from './wake-event-set';
 
 /** How the installed wake job's own command line names the old sources file, if it does. */
 export async function wakeJobSourcesUses(

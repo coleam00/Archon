@@ -15,10 +15,7 @@ import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
-import type { EventSet } from '@archon/core/workflows/event-set';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
-import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
-import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
@@ -44,6 +41,7 @@ import {
   type WakeWatchStop,
   type FollowedWakeJob,
 } from './wake-job';
+import { eventSetReporter, type WakeObservation } from './wake-event-set';
 
 function writeJsonLine(value: unknown): Promise<void> {
   return writeStdout(`${JSON.stringify(value)}\n`);
@@ -232,22 +230,6 @@ export async function continueSignaledWait(
 }
 
 /**
- * Observes open item waits and the bindings' reads through the owned sources that declare
- * `observe`: on each source's interval, and at once when a delivery a server took
- * rings for them. Hands each start it admits to its executor.
- */
-export interface WakeObservation {
-  observer: ItemWaitObserver;
-  /** The set it runs, whose changes and faults the wake reports. */
-  events: Pick<EventSet, 'current'>;
-  /** What it says when the process still names the old sources file. */
-  notices: readonly TriggerFileReport[];
-  /** Records that this watcher ended on its own. */
-  stop(): Promise<void>;
-  dispatch: (requestId: string, hostId: string) => Promise<StartedExecutor | null>;
-}
-
-/**
  * `workflow wake` from its route, on a workflow host of its own that executes workflows. Wake
  * observation, loaded only when wake asks for it, runs over the same host.
  */
@@ -369,56 +351,6 @@ async function owedStarts(
     }
   }
   return { started, unread };
-}
-
-/** Says which sources a watch observes and how often. */
-async function announceObserving(
-  { observing }: ItemWaitObserver,
-  watch: boolean,
-  json: boolean
-): Promise<void> {
-  if (!watch) return;
-  const observe = observing.map(({ sourceInstanceId, everySeconds }) => ({
-    source: sourceInstanceId,
-    everySeconds,
-  }));
-  if (json) await writeJsonLine({ ok: true, action: 'wake', observe });
-  else
-    for (const { source, everySeconds } of observe)
-      console.log(`wake: observing source ${source} every ${String(everySeconds)}s`);
-}
-
-/**
- * Says what changed in the set a wake runs: the sources it observes, for a watch, and each
- * fault or notice, once until it changes. Every fault goes into the pass's `errors`, so the
- * job's record keeps showing it, while the pass goes on with what does load.
- */
-function eventSetReporter(
-  { observer, events, notices }: WakeObservation,
-  watch: boolean,
-  json: boolean
-): (errors: string[]) => Promise<boolean> {
-  let observing = JSON.stringify([]);
-  let told = new Set<string>();
-  return async errors => {
-    const now = JSON.stringify(
-      observer.observing.map(({ sourceInstanceId, everySeconds }) => [
-        sourceInstanceId,
-        everySeconds,
-      ])
-    );
-    if (now !== observing) await announceObserving(observer, watch, json);
-    observing = now;
-    const reports = [...notices, ...events.current.faults];
-    for (const { file, reason, fix } of reports) {
-      errors.push(reason);
-      if (told.has(reason)) continue;
-      if (json) await writeJsonLine({ ok: false, action: 'observe', file, error: reason, fix });
-      else console.error(`observe: ${reason}. Fix: ${fix}`);
-    }
-    told = new Set(reports.map(({ reason }) => reason));
-    return reports.length === 0;
-  };
 }
 
 /**

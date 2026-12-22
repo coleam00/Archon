@@ -23,6 +23,7 @@ import { createEventSet } from '@archon/core/workflows/event-set';
 import { importSourceModule } from '@archon/core/workflows/load-source-plugin';
 import { OLD_SOURCES_VARIABLE, oldSourcesUses } from '@archon/core/workflows/old-event-sources';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { ConfiguredBinding, SplitSourceConfig } from '@archon/workflows/webhook-source-plugin';
 import { getArchonHome } from '@archon/paths';
 import { replaceFileAsync } from '@archon/paths/replace-file';
@@ -164,17 +165,8 @@ async function namedFiles(
   return [...new Set(uses.map(({ path }) => resolve(path)))];
 }
 
-export async function moveEventSources(
-  { from, dryRun }: { from?: string; dryRun: boolean },
-  schedules: NativeScheduleOptions = {}
-): Promise<EventOutcome> {
-  const named = await namedFiles(from, schedules);
-  if (named.length === 0)
-    return {
-      result: { moved: [], dryRun },
-      text: `This install names no old sources file, so there is nothing to move. Pass one with --from <file>.`,
-    };
-
+/** The named files that are still there, refusing one that is neither there nor moved before. */
+async function filesToMove(named: readonly string[]): Promise<string[]> {
   const present: string[] = [];
   for (const path of named) {
     if (!(await missing(path))) present.push(path);
@@ -183,11 +175,16 @@ export async function moveEventSources(
         `${path} is named, but it is not there. Restore it, name the right file with --from, or remove what names it: ${OLD_SOURCES_VARIABLE}, or --sources in the wake job.`
       );
   }
+  return present;
+}
 
-  // Everything is read and compared before anything is written.
+/** Every owned file the old ones become, each once, read and compared before anything is written. */
+async function readCarried(
+  paths: readonly string[]
+): Promise<{ carried: CarriedFile[]; notes: string[] }> {
   const carried = new Map<string, CarriedFile & { from: string }>();
   const notes: string[] = [];
-  for (const path of present)
+  for (const path of paths)
     for (const source of await readOldFile(path)) {
       const { files, note } = await carriedFiles(source);
       if (note !== undefined) notes.push(note);
@@ -201,47 +198,63 @@ export async function moveEventSources(
         carried.set(key, other ?? { ...file, from: path });
       }
     }
+  return { carried: [...carried.values()], notes };
+}
 
-  const added: string[] = [];
-  const kept: string[] = [];
-  for (const file of carried.values()) {
+/** Writes each carried file whose ids are not owned yet, or with `dryRun` says which it would. */
+async function writeCarried(carried: readonly CarriedFile[], dryRun: boolean) {
+  const [added, kept, notes]: [string[], string[], string[]] = [[], [], []];
+  for (const file of carried) {
     const files = await readEventFiles();
     const held = heldAs(files, file);
-    if (held !== undefined) {
-      kept.push(nameOf(file));
-      if (!Bun.deepEquals(held.value, file.document))
-        notes.push(
-          `${nameOf(file)} is already owned and differs from the old file's; ${held.file} is kept`
-        );
+    if (held === undefined) {
+      added.push(nameOf(file));
+      if (dryRun) continue;
+      const path = newEventFilePath(files, file.kind, file.ids);
+      await placeEventFile(files.directory, path, file.document);
       continue;
     }
-    added.push(nameOf(file));
-    if (!dryRun)
-      await placeEventFile(
-        files.directory,
-        newEventFilePath(files, file.kind, file.ids),
-        file.document
+    kept.push(nameOf(file));
+    if (!Bun.deepEquals(held.value, file.document))
+      notes.push(
+        `${nameOf(file)} is already owned and differs from the old file's; ${held.file} is kept`
       );
   }
+  return { added, kept, notes };
+}
 
-  if (!dryRun)
-    for (const path of present) {
-      // A file moved before and written again keeps the earlier one beside it.
-      const target = (await missing(movedPath(path)))
-        ? movedPath(path)
-        : `${path}.${String(Date.now())}.moved`;
-      await rename(path, target);
-    }
+/** Renames a moved file, beside an earlier one of that name when it was moved before. */
+async function retire(path: string): Promise<void> {
+  const target = (await missing(movedPath(path)))
+    ? movedPath(path)
+    : `${path}.${String(Date.now())}.moved`;
+  await rename(path, target);
+}
+
+export async function moveEventSources(
+  { from, dryRun }: { from?: string; dryRun: boolean },
+  schedules: NativeScheduleOptions = {}
+): Promise<EventOutcome> {
+  const named = await namedFiles(from, schedules);
+  if (named.length === 0)
+    return {
+      result: { moved: [], dryRun },
+      text: 'This install names no old sources file, so there is nothing to move. Pass one with --from <file>.',
+    };
+
+  const present = await filesToMove(named);
+  const { carried, notes } = await readCarried(present);
+  const written = await writeCarried(carried, dryRun);
+  notes.push(...written.notes);
+  if (!dryRun) for (const path of present) await retire(path);
 
   const moved = new Set(named);
-  const job = await dropWakeJobSources(path => moved.has(resolve(path)), { dryRun, schedules });
+  const wakeJob = await dropWakeJobSources(path => moved.has(resolve(path)), { dryRun, schedules });
   const envFile = join(getArchonHome(), '.env');
   const env = await dropEnvLine(envFile, moved, dryRun);
   const faults = dryRun
     ? []
     : (await createEventSet({ host: 'read', bundled: bundledSourcePlugins }).refresh()).faults;
-
-  const would = dryRun ? 'Would move' : 'Moved';
   const remains = [
     ...(env?.dropped === false
       ? [`Remove ${OLD_SOURCES_VARIABLE} from ${envFile} by hand (line ${env.line}).`]
@@ -249,32 +262,43 @@ export async function moveEventSources(
     `Unset ${OLD_SOURCES_VARIABLE} wherever else it is set, such as a shell profile or a service definition.`,
     'Restart archon serve and any watch that started before this Archon was installed: an older one still runs the set it loaded.',
   ];
-  return {
-    result: {
-      dryRun,
-      moved: present,
-      added,
-      kept,
-      notes,
-      faults,
-      wakeJob: job,
-      envFile: env?.dropped === true ? envFile : null,
-      remains,
-    },
-    text: [
-      present.length === 0
-        ? `${named.join(', ')} was moved before; finishing what is left.`
-        : `${would} ${present.join(', ')}: ${String(added.length)} added, ${String(kept.length)} already owned.`,
-      ...added.map(name => `  add ${name}`),
-      ...notes.map(note => `  note: ${note}`),
-      ...faults.flatMap(({ reason, fix }) => [`  does not load: ${reason}`, `    fix: ${fix}`]),
-      ...(job ? [`${dryRun ? 'Would rewrite' : 'Rewrote'} the wake job without --sources.`] : []),
-      ...(env?.dropped
-        ? [`${dryRun ? 'Would remove' : 'Removed'} ${OLD_SOURCES_VARIABLE} from ${envFile}.`]
-        : []),
-      'What is left for you:',
-      ...remains.map(line => `  ${line}`),
-      'Then check it: archon trigger check',
-    ].join('\n'),
+  const { added, kept } = written;
+  const did = {
+    ...{ dryRun, moved: present, added, kept, notes, faults, wakeJob, remains },
+    envFile: env?.dropped === true ? envFile : null,
   };
+  return { result: did, text: moveText(did, named) };
+}
+
+function moveText(
+  did: {
+    dryRun: boolean;
+    moved: readonly string[];
+    added: readonly string[];
+    kept: readonly string[];
+    notes: readonly string[];
+    faults: readonly TriggerFileReport[];
+    wakeJob: boolean;
+    envFile: string | null;
+    remains: readonly string[];
+  },
+  named: readonly string[]
+): string {
+  const { dryRun, moved, added, kept, notes, faults, wakeJob, envFile, remains } = did;
+  const say = (now: string, planned: string): string => (dryRun ? planned : now);
+  return [
+    moved.length === 0
+      ? `${named.join(', ')} was moved before; finishing what is left.`
+      : `${say('Moved', 'Would move')} ${moved.join(', ')}: ${String(added.length)} added, ${String(kept.length)} already owned.`,
+    ...added.map(name => `  add ${name}`),
+    ...notes.map(note => `  note: ${note}`),
+    ...faults.flatMap(({ reason, fix }) => [`  does not load: ${reason}`, `    fix: ${fix}`]),
+    ...(wakeJob ? [`${say('Rewrote', 'Would rewrite')} the wake job without --sources.`] : []),
+    ...(envFile === null
+      ? []
+      : [`${say('Removed', 'Would remove')} ${OLD_SOURCES_VARIABLE} from ${envFile}.`]),
+    'What is left for you:',
+    ...remains.map(line => `  ${line}`),
+    'Then check it: archon trigger check',
+  ].join('\n');
 }

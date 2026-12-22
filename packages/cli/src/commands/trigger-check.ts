@@ -136,9 +136,7 @@ export async function checkTriggers(
   const none =
     bindings.length > 0 || unread.length > 0
       ? undefined
-      : directory.exists
-        ? `No run-ended, run-failed or asks-settled binding in ${triggersPath} (0 of each); nothing starts a stage when a run on an item ends, fails or has its asks settled.`
-        : `No trigger directory at ${triggersPath}: no run-ended, run-failed or asks-settled binding is registered, so nothing starts a stage when a run on an item ends, fails or has its asks settled.`;
+      : noBindingsLine(triggersPath, directory.exists);
   // With --require-bindings the same line is the error, so it is said once.
   if (none !== undefined && !options.requireBindings) await writeStderr(`${none}\n`);
   const broken = [
@@ -165,6 +163,13 @@ export async function checkTriggers(
   if (failures.length === 0) return 0;
   await writeStderr(`${failures.join(' ')}\n`);
   return 1;
+}
+
+/** Says that nothing hands an item on, telling an empty directory from a missing one. */
+function noBindingsLine(triggersPath: string, exists: boolean): string {
+  return exists
+    ? `No run-ended, run-failed or asks-settled binding in ${triggersPath} (0 of each); nothing starts a stage when a run on an item ends, fails or has its asks settled.`
+    : `No trigger directory at ${triggersPath}: no run-ended, run-failed or asks-settled binding is registered, so nothing starts a stage when a run on an item ends, fails or has its asks settled.`;
 }
 
 /**

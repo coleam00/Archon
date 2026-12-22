@@ -52,6 +52,22 @@ function triggerAddSteps(files: readonly Generated[], heading: string, starts: s
   ];
 }
 
+/** How the fire-only files are registered, unless an apply did, and started. */
+function fireSteps(fires: readonly Generated[], applied: boolean): string[] {
+  if (fires.length === 0) return [];
+  return [
+    '',
+    'Fire-only bindings. Nothing schedules these; a run or an operator starts each with:',
+    ...fires.flatMap(fire => [
+      ...(!applied && registeredAs(fire) === 'fire'
+        ? [`  archon trigger add ${shellWord(fire.path)}`]
+        : []),
+      `  archon trigger fire --binding ${shellWord(fire.path)}`,
+    ]),
+    `${applied ? 'Each is registered' : '`trigger add` registers one'}, so \`archon event list\` shows the command that fires it.`,
+  ];
+}
+
 /**
  * What registers each file. An apply has registered those the engine reads (`registeredAs`), and
  * its plan has scheduled each timer or printed the command that does.
@@ -101,21 +117,12 @@ export function nextSteps(
       );
     }
   }
-  const fires = generated.filter(g => g.kind === 'fire');
-  if (fires.length > 0) {
-    lines.push(
-      '',
-      'Fire-only bindings. Nothing schedules these; a run or an operator starts each with:'
-    );
-    for (const fire of fires) {
-      if (!applied && registeredAs(fire) === 'fire')
-        lines.push(`  archon trigger add ${shellWord(fire.path)}`);
-      lines.push(`  archon trigger fire --binding ${shellWord(fire.path)}`);
-    }
-    lines.push(
-      `${applied ? 'Each is registered' : '`trigger add` registers one'}, so \`archon event list\` shows the command that fires it.`
-    );
-  }
+  lines.push(
+    ...fireSteps(
+      generated.filter(g => g.kind === 'fire'),
+      applied
+    )
+  );
   if (events.length > 0) {
     lines.push(
       '',
