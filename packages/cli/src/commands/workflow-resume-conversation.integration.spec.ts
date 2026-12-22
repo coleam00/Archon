@@ -526,7 +526,7 @@ describe('origin-free continuations stay headless', () => {
     writeFileSync(marker, '');
 
     const resumed = await resumeForeground(fixture, seeded.id);
-    expect(resumed.output).toContain('this process resumes the run at its deadline');
+    expect(resumed.output).toContain('this process resumes the run when it comes due');
     // An event wait's pause output names the ref the operator signals it with.
     expect(resumed.output).toContain(`archon workflow signal --ref ${seeded.id}:`);
     expect(resumed.status).toBe(0);
