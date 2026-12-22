@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { trackTempRoots } from './temp-roots';
-import { filedIssues, splitMarker } from '../../workflows/sdlc/.shared/split';
+import { filedIssues, type SplitIssue, type SplitRecord, splitMarker } from '../../workflows/sdlc/.shared/split';
 import { state } from 'archon:script';
 import { newWorkItem, parseWorkItem, type TriageFacts, type WorkItem } from '../../workflows/sdlc/.shared/workitem';
 import { gitCheckout, hostCli, labelWrites, packScriptRunner, PR, type ScriptRun, type TrackerIssue } from './deliver-checks-harness';
@@ -65,20 +65,32 @@ function inProcess<T>(at: Install, body: () => T): T {
   }
 }
 
-/** Store the item as a split queue run holding its claim finds it. */
+/**
+ * Store the item as a split queue run holding its claim finds it. Each test installs a
+ * fresh store and seeds it once, so this is one create: every state call starts the CLI.
+ */
 function seed(at: Install, change: (doc: WorkItem) => WorkItem = doc => doc): void {
-  inProcess(at, () => {
-    const stored = state.get('work/7');
-    const current = stored.value === null ? newWorkItem(SUBJECT, AT) : parseWorkItem(stored.value);
-    const doc = change({
-      ...current,
-      stage: 'split',
-      trust: 'maintainer',
-      claim: { run_id: 'run-1', at: AT, requests: [] },
-      facts: { ...current.facts, triage: TRIAGE },
-    });
-    expect(state.put('work/7', doc, { ifRevision: stored.revision }).ok).toBe(true);
+  const fresh = newWorkItem(SUBJECT, AT);
+  const doc = change({
+    ...fresh,
+    stage: 'split',
+    trust: 'maintainer',
+    claim: { run_id: 'run-1', at: AT, requests: [] },
+    facts: { ...fresh.facts, triage: TRIAGE },
   });
+  inProcess(at, () => expect(state.put('work/7', doc, { ifRevision: 0 }).ok).toBe(true));
+}
+
+/** The issues an earlier split run filed from ISSUES. */
+const FILED: readonly SplitIssue[] = [
+  { key: 'measure', number: 100, url: 'https://github.com/o/r/issues/100', title: 'Measure the signal' },
+  { key: 'feature', number: 101, url: 'https://github.com/o/r/issues/101', title: 'Ship the thin slice' },
+];
+const SPLIT_DONE: SplitRecord = { status: 'done', kind: 'prd', issues: FILED, adopted: [], at: AT, run_id: 'run-0' };
+
+/** The item as an earlier split left it, sent back to split by a re-triage. */
+function splitBefore(doc: WorkItem): WorkItem {
+  return { ...doc, facts: { ...doc.facts, split: SPLIT_DONE } };
 }
 
 function stored(at: Install): WorkItem {
@@ -114,26 +126,35 @@ function ok(result: ScriptRun): Record<string, unknown> {
 }
 
 describe('split publish', () => {
-  test("files the current phase once, posts the agent's comment as written, and a rerun files none again", () => {
+  test("files the current phase once and posts the agent's comment as written", () => {
     const at = install();
     seed(at);
-    const first = publish(at, { kind: 'prd' });
-    expect(ok(first)).toMatchObject({ path: 'slice', item: 7, kind: 'prd' });
-    expect(first.createdIssues.map(issue => [issue.number, issue.title])).toEqual([
+    const run = publish(at, { kind: 'prd' });
+    expect(ok(run)).toMatchObject({ path: 'slice', item: 7, kind: 'prd' });
+    expect(run.createdIssues.map(issue => [issue.number, issue.title])).toEqual([
       [100, 'Measure the signal'],
       [101, 'Ship the thin slice'],
     ]);
-    expect(first.createdIssues[0]?.body).toBe(`${splitMarker(7, 'measure')}\n\nThe measurement contract.`);
+    expect(run.createdIssues[0]?.body).toBe(`${splitMarker(7, 'measure')}\n\nThe measurement contract.`);
     // The agent's text is posted unchanged; the script adds only the marker and the filed issues.
-    expect(first.comments).toEqual([
+    expect(run.comments).toEqual([
       { issue: 7, body: `<!-- archon-split -->\n\n${COMMENT}\n\n- #100 Measure the signal\n- #101 Ship the thin slice` },
     ]);
-    expect(labelWrites(first, 7).add).toContain('archon-prd');
-    expect(first.closes).toEqual([]);
+    expect(labelWrites(run, 7).add).toContain('archon-prd');
+    expect(run.closes).toEqual([]);
+  });
 
-    // A re-triage sends the item back; the next split lists the same keys.
-    seed(at);
-    expect(publish(at, { kind: 'prd' }, { issues: [...first.createdIssues] }).createdIssues).toEqual([]);
+  test('a rerun files none of the issues the item records', () => {
+    const at = install();
+    seed(at, splitBefore);
+    // The tracker is empty on purpose: holding the issues would let marker recovery
+    // stand in for the record, and a rerun that ignored it would still file nothing.
+    const run = publish(at, { kind: 'prd' });
+    ok(run);
+    expect(run.createdIssues).toEqual([]);
+    expect(run.comments).toEqual([
+      { issue: 7, body: `<!-- archon-split -->\n\n${COMMENT}\n\n- #100 Measure the signal\n- #101 Ship the thin slice` },
+    ]);
   });
 
   test('an issue filed before a stop, but not recorded, is recovered by its marker', () => {
@@ -188,11 +209,8 @@ describe('split publish', () => {
 
   test('an item an earlier split filed issues from cannot be built whole', () => {
     const at = install();
-    seed(at);
-    const first = publish(at, { kind: 'prd' });
-    ok(first);
-    seed(at);
-    const run = publish(at, { kind: 'whole', route: 'plan' }, { issues: [...first.createdIssues], planned: [] });
+    seed(at, splitBefore);
+    const run = publish(at, { kind: 'whole', route: 'plan' }, { planned: [] });
     expect(run.code).not.toBe(0);
     expect(run.stderr).toContain('the item is already split into #100, #101, so it cannot be built whole');
     expect(run.comments).toEqual([]);

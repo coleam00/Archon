@@ -36,7 +36,6 @@ import {
   execute,
   heldTriggerRun,
   inProcess,
-  processAlive,
   readRows,
   registerTriggerScratch,
   runProcess,
@@ -47,6 +46,7 @@ import {
 import { triggerCommand } from './trigger';
 import { validateWorkflowsCommand } from './validate';
 import { operatorOperationCommand } from './operator-operations';
+import { processHasExited } from '@archon/paths/test-utils';
 
 registerTriggerScratch();
 
@@ -90,7 +90,7 @@ async function publishPidsAfterConsumerWaits(
     // Allow several consumer polls while the shell is held at the publication gate.
     await Bun.sleep(100);
     expect(consumed).toBe(false);
-    if (process.platform !== 'win32') expect(processAlive(expected[0])).toBe(true);
+    if (process.platform !== 'win32') expect(processHasExited(expected[0])).toBe(false);
   } finally {
     writeFileSync(`${pidFile}.publish`, '');
   }
@@ -812,7 +812,10 @@ nodes:
         expect(JSON.parse(failed.metadata)).toMatchObject({
           error: 'Process terminated (SIGTERM)',
         });
-        await waitFor(() => (processAlive(ownerPid) ? undefined : true), 'signalled owner to exit');
+        await waitFor(
+          () => (processHasExited(ownerPid) ? true : undefined),
+          'signalled owner to exit'
+        );
         activeRuns.delete(first);
 
         // With the run terminal, the capacity-1 slot admits the next start at once.
@@ -857,7 +860,7 @@ nodes:
       // Git Bash reports MSYS PIDs on Windows, so the PID check is POSIX-only; there the
       // cancel command's own confirmation that the owner's tree stopped is the proof.
       if (process.platform !== 'win32') {
-        for (const pid of pids) expect(processAlive(pid)).toBe(false);
+        for (const pid of pids) expect(processHasExited(pid)).toBe(true);
       }
 
       // The cancelled run released the capacity-1 slot, so a drain admits the queue.
@@ -903,7 +906,7 @@ nodes:
         if (
           process.platform !== 'win32' &&
           runs()[0]?.status === 'cancelled' &&
-          pids.some(processAlive)
+          !pids.every(processHasExited)
         ) {
           released = true;
         }
@@ -956,7 +959,7 @@ nodes:
       expect(abandon.stdout).toContain("Stopped the run's live owner process");
       if (process.platform !== 'win32') {
         expect(abandon.stdout).toContain(`(pid ${String(ownerPid)})`);
-        for (const pid of pids) expect(processAlive(pid)).toBe(false);
+        for (const pid of pids) expect(processHasExited(pid)).toBe(true);
       }
 
       // With the owner gone and the run cancelled, the queued start is admitted.
@@ -1024,7 +1027,7 @@ nodes:
       expect(fixture.runs()[0]?.status).toBe('cancelled');
       if (process.platform !== 'win32') {
         expect(cancel.pid).toBe(ownerPid);
-        for (const pid of pids) expect(processAlive(pid)).toBe(false);
+        for (const pid of pids) expect(processHasExited(pid)).toBe(true);
       }
 
       await inProcess(fixture.archonHome, async host => {
@@ -1046,7 +1049,7 @@ nodes:
         pids = await recordedPids(fixture.pidFile);
         const [ownerPid] = pids;
         process.kill(ownerPid, 'SIGKILL');
-        await waitFor(() => (processAlive(ownerPid) ? undefined : true), 'owner to die');
+        await waitFor(() => (processHasExited(ownerPid) ? true : undefined), 'owner to die');
         activeRuns.delete(first);
 
         const cancel = await serverSideCancel(fixture.archonHome, first);
@@ -1076,7 +1079,7 @@ nodes:
         const [ownerPid] = pids;
 
         process.kill(ownerPid, 'SIGKILL');
-        await waitFor(() => (processAlive(ownerPid) ? undefined : true), 'owner to die');
+        await waitFor(() => (processHasExited(ownerPid) ? true : undefined), 'owner to die');
         activeRuns.delete(first);
         // Nothing settled the row: SIGKILL gives the owner no chance to.
         expect(fixture.runs()[0]?.status).toBe('running');

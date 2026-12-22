@@ -195,6 +195,18 @@ export const startBindingPreparationStatusSchema = z.enum([
   'unmatched',
   'complete',
 ]);
+export type StartBindingPreparationStatus = z.infer<typeof startBindingPreparationStatusSchema>;
+/**
+ * A binding an owner may claim for preparation: not yet prepared, and held by nobody. Nothing
+ * writes `failed` any more, but a row an older binary wrote stays claimable.
+ */
+export const CLAIMABLE_START_BINDING_STATUSES: readonly StartBindingPreparationStatus[] =
+  startBindingPreparationStatusSchema.extract(['pending', 'failed']).options;
+/** A binding whose start is still owed: claimable, or claimed and being prepared now. */
+export const OWED_START_BINDING_STATUSES: readonly StartBindingPreparationStatus[] = [
+  ...CLAIMABLE_START_BINDING_STATUSES,
+  startBindingPreparationStatusSchema.enum.preparing,
+];
 export const sourceReceiptOutcomeSchema = z.enum([
   'matched',
   'unmatched',

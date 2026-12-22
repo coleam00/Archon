@@ -43,6 +43,7 @@ import {
   holdWorkflowResource,
   heldByHolds,
   itemHold,
+  leaveStartUnresolved,
   refuseStart,
   type StartHold,
   type TurnAttempt,
@@ -409,20 +410,13 @@ async function claimPendingRun(
   if ('error' in claim) {
     const error = claim.error;
     getLog().error({ err: error, workflowRunId: workflowRun.id }, 'workflow.pending_claim_failed');
-    // A lost connection may hide a committed claim. Do not release ownership or
-    // write a terminal state when this process cannot confirm the transition.
-    await sendCriticalMessage(
-      platform,
-      conversationId,
-      `Unable to confirm execution ownership for workflow run '${workflowRun.id}'. Please inspect the run before retrying.`
-    );
+    // A lost connection may hide a committed claim.
     return {
       stopped: true,
-      result: {
-        success: false,
-        workflowRunId: workflowRun.id,
+      result: await leaveStartUnresolved(platform, conversationId, workflowRun.id, {
+        message: `Unable to confirm execution ownership for workflow run '${workflowRun.id}'. Please inspect the run before retrying.`,
         error: 'Unable to confirm workflow execution claim; inspect the run before retrying',
-      },
+      }),
     };
   }
   const claimed = claim.run;
