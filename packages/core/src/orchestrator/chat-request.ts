@@ -38,6 +38,7 @@ import { getCodebaseEnvVars } from '../db/env-vars';
 import { generateTitle } from '../services/title-credential';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
 import { getLog } from './agent-log';
+import { agentArchonHomeEnv } from '@archon/paths/archon-paths';
 import { withoutTelemetryChoice } from '@archon/paths/telemetry-env';
 import { TURN_CREDENTIAL_ENV } from '@archon/paths/turn-credential-env';
 
@@ -411,7 +412,9 @@ export async function prepareChatTurnRequest(
     providerKey,
     chatRequest.model
   );
-  const baseEnv = withoutTelemetryChoice({ ...config.envVars, ...dbEnvVars });
+  const configuredEnv = withoutTelemetryChoice({ ...config.envVars, ...dbEnvVars });
+  // The install's own home, last: project env cannot move the install the turn's shell acts on.
+  const baseEnv = { ...configuredEnv, ...agentArchonHomeEnv() };
   const caps = getProviderCapabilities(providerKey);
   const systemAppend = await buildOrchestratorSystemAppend(
     conversation,
@@ -423,7 +426,7 @@ export async function prepareChatTurnRequest(
   const requestOptions: SendQueryOptions = withUserCredentials(
     {
       assistantConfig: { ...(config.assistants[providerKey] ?? {}) },
-      env: Object.keys(baseEnv).length > 0 ? baseEnv : undefined,
+      env: baseEnv,
       model: chatRequest.model,
       appendSystemPrompt: systemAppend,
       abortSignal: input.abortSignal,
@@ -432,7 +435,10 @@ export async function prepareChatTurnRequest(
   );
   withTurnCredentialEnv(requestOptions, providerKey, caps, input.turnCredential);
   // Warn if provider doesn't support env injection but env vars are configured
-  const envVarCount = Object.keys(requestOptions.env ?? {}).length;
+  const envVarCount = Object.keys({
+    ...configuredEnv,
+    ...delivery.providers[providerKey]?.env,
+  }).length;
   if (envVarCount > 0 && !caps.envInjection) {
     getLog().warn({ provider: providerKey, envVarCount }, 'orchestrator.unsupported_env_injection');
   }

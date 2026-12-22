@@ -881,6 +881,32 @@ process.exit(9);`,
     expect(JSON.parse(fields[5] ?? 'null')).toEqual([...EXEC_NODE_ENVIRONMENT_NAMES]);
   });
 
+  test("exec-code keeps the operator's home whatever the project's env names", async () => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'project-home',
+        nodes: [
+          {
+            id: 'code',
+            bash: `printf '%s|%s|%s' "$ARCHON_HOME" "$ARCHON_DOCKER" "$WORKSPACE_PATH"`,
+          },
+        ],
+      }),
+      config: {
+        assistant: undefined,
+        assistants: { claude: {}, codex: {} },
+        commands: {},
+        envVars: {
+          ARCHON_HOME: '/project/home',
+          ARCHON_DOCKER: 'true',
+          WORKSPACE_PATH: '/workspace',
+        },
+      },
+      execCode: true,
+    });
+    expect(result.trace[0]?.output).toBe(`${process.env.ARCHON_HOME}|false|/workspace`);
+  });
+
   test('a dry run that executes nothing creates no temp directory', async () => {
     const home = temporaryDirectory();
     const previousHome = process.env.ARCHON_HOME;

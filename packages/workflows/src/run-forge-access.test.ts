@@ -204,6 +204,29 @@ describe('assertRunForgeAccess', () => {
     expect(check.mock.calls[0]?.[1].env.GH_TOKEN).toBe('user-token');
   });
 
+  // The real `forgeThroughCli`, which the merge read at a run's end and the pull request head
+  // read go through too, against a stand-in CLI that answers with the home it was given.
+  test("a project's env cannot move the home the engine's own forge calls run in", async () => {
+    const dir = checkout({ origin: 'git@github.com:o/r.git' });
+    const cli = join(dir, 'cli.ts');
+    writeFileSync(
+      cli,
+      `const { ARCHON_HOME, ARCHON_DOCKER, WORKSPACE_PATH } = process.env;
+const message = [ARCHON_HOME, ARCHON_DOCKER, WORKSPACE_PATH].join('|');
+console.log(JSON.stringify({ operationId: 'op', ok: false, error: { kind: 'not_found', message } }));`
+    );
+    process.env.ARCHON_CLI_COMMAND = JSON.stringify([process.execPath, cli]);
+    const envVars = {
+      ARCHON_HOME: '/project/home',
+      ARCHON_DOCKER: 'true',
+      WORKSPACE_PATH: '/workspace',
+    };
+    const failures = await refusal(
+      assertRunForgeAccess(noGithub, declaring, { config: { envVars } }, site(dir))
+    );
+    expect(failures?.[0]?.message).toBe(`${process.env.ARCHON_HOME}|false|/workspace`);
+  });
+
   describe('a pack that names its repository by inputs', () => {
     const naming: { name: string; pack: WorkflowPackMember } = {
       name: 'merge-queue',

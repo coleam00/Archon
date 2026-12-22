@@ -714,8 +714,8 @@ function onceObservedMerge(
   config: RunDispatch['prepared']['config']
 ): () => Promise<void> {
   let observed: Promise<void> | undefined;
-  // The env the run's own script nodes reach the forge with: the host's, under the run's
-  // prepared env (project config, stored project env, run config and GitHub credential).
+  // The host's env under the run's prepared env (project config, stored project env, run config
+  // and GitHub credential), as its script nodes get; `forgeThroughCli` adds the install's home.
   const runEnv = async () => ({ ...process.env, ...config.envVars });
   return () => (observed ??= observeRunItemMerge(deps.store, workflowRun, runEnv));
 }

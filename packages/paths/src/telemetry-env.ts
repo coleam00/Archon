@@ -4,10 +4,15 @@
  * That covers its env files, the env configured for a project, and values exported from its root
  * env files. The operator decides the rest, through the process environment and `ARCHON_HOME/.env`.
  *
+ * A provider's own project settings are outside this rule. Claude Code applies the `env` of a
+ * repository's `.claude/settings.json` after Archon starts it, over anything Archon passes in the
+ * process environment. Only the `ARCHON_HOME/.env` that a nested `archon` loads overrides it, unless
+ * that block also moves the home.
+ *
  * Imports no logger, directly or through another module: `strip-cwd-env` applies this rule
  * before anything reads LOG_LEVEL.
  */
-import { envKeyName, namesHomeInput } from './install-only-keys';
+import { envKeyName } from './install-only-keys';
 
 /**
  * Set by the boot strip when it removed telemetry values that may be a repository's, and inherited
@@ -83,8 +88,8 @@ export function telemetryKeysIn(names: readonly string[]): string[] {
  * The env `configured` for a project (`env:` in its config, its stored variables, a run config),
  * as the processes started with it get it. The project's own programs read these values, so only
  * Archon's {@link INTERNAL_OPT_OUTS} are removed. When the rest would choose a host or key, opt
- * out, could lift the `operator`'s opt-out, or decide the Archon home and so which `.env` in it
- * loads, telemetry is off for the `archon` commands among those processes.
+ * out, or could lift the `operator`'s opt-out, telemetry is off for the `archon` commands among
+ * those processes. Which home's `.env` they load is not the project's choice: `archonHomeEnv`.
  *
  * Pass the configured env alone: merged with the process env, the operator's own host would
  * count as the project's.
@@ -96,7 +101,6 @@ export function withoutTelemetryChoice(
   const own = withoutInternal(configured);
   const names = Object.keys(own);
   const off =
-    namesHomeInput(names) ||
     (telemetryKeysIn(names).length > 0 && telemetryOptOut(operator) !== null) ||
     names.some(name => {
       const key = envKeyName(name);

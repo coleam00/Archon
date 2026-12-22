@@ -64,7 +64,7 @@ export async function checkTelemetry(): Promise<CheckResult> {
       'file in this directory or one above it; set your own in ~/.archon/.env',
     ARCHON_TELEMETRY_PARENT_OFF:
       'turned off by the Archon process that started this command: telemetry is off there, this ' +
-      "project's configured env sets a telemetry variable or the Archon home, or this is a container run",
+      "project's configured env sets a telemetry variable, or this is a container run",
   };
   return { label, status: 'skip', message: `disabled (${reasonText[status.disabledReason]})` };
 }
