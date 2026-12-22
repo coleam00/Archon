@@ -203,6 +203,12 @@ export function createFileAdmissionStore(
     // The file store keeps no items, so no refused start is any item's step.
     listRefusedStarts: async () => [],
     refusedStartStanding: async () => null,
+    countItemStartReceipts: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
+    acceptStartReceiptIfUnmoved: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     // Nor start limits, so no start is refused at one for an operator to grant past.
     acceptGrantedRetry: async () => {
       throw new FileStoreUnsupportedError('start grant');

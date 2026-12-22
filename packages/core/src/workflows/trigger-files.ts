@@ -1,10 +1,10 @@
 /**
- * Reading the trigger files that hold run-ended, run-failed and asks-settled bindings, from
- * `ARCHON_HOME/triggers` only. Every file is read on its own (`readTriggerFiles`), so a file
+ * Reading the trigger files that hold run-ended, run-failed, asks-settled and order bindings,
+ * from `ARCHON_HOME/triggers` only. Every file is read on its own (`readTriggerFiles`), so a file
  * that does not read never stops a reader of the others: it is reported as an
  * `UnreadTriggerFile`, naming the file, why, and the command that fixes it. Readers are views
- * of that one read: the `on` bindings (`readOnBindings`), and the files by start and host
- * (`readStartFiles`).
+ * of that one read: the `on` bindings (`readOnBindings`), the bindings an operator orders items
+ * through (`readOrderBindings`), and the files by start and host (`readStartFiles`).
  */
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -358,6 +358,34 @@ function ofKind<B extends OnBinding>(
   return {
     bindings: read.bindings.filter(isKind),
     unread: read.unread.filter(file => file.loose.on === undefined || file.loose.on.kind === kind),
+  };
+}
+
+/** A trigger file an operator orders items through: a pack wrote it, for one repository. */
+export interface OrderBinding {
+  file: string;
+  config: TriggerConfig & Required<Pick<TriggerConfig, 'order' | 'item' | 'pack'>>;
+}
+
+/**
+ * Every binding in `directory` that takes orders, and the files without `on` that do not read,
+ * which may take them. A file without `pack` names no repository, so it is not one.
+ */
+export async function readOrderBindings(
+  directory: string
+): Promise<{ bindings: OrderBinding[]; unread: UnreadTriggerFile[] }> {
+  const files = (await readTriggerFiles(directory)) ?? [];
+  return {
+    bindings: files.flatMap(entry => {
+      if ('unread' in entry) return [];
+      const { order, item, pack } = entry.config;
+      return order && item && pack
+        ? [{ file: entry.file, config: { ...entry.config, order, item, pack } }]
+        : [];
+    }),
+    unread: files.flatMap(entry =>
+      'unread' in entry && entry.unread.loose.on === undefined ? [entry.unread] : []
+    ),
   };
 }
 

@@ -263,7 +263,7 @@ The host scheduler owns login, sleep, wake, missed-time, and credential-loading 
 
 ## Start a binding only with `trigger fire`
 
-A binding file without `schedule` is fire-only: no clock starts it. A workflow node, a script or an operator starts it with `archon trigger fire --binding <file>`, and the start goes through the same receipt, resource admission, capacity, overlap policy and deduplication as a scheduled one. Use it for a workflow that other runs start, such as a follow-up a run requests when it finishes. A fire from inside a node records the requesting run on the receipt (see [preparation and retained records](#preparation-and-retained-records)).
+A binding file without `schedule` or `on` is fire-only: no clock or run starts it. A workflow node, a script or an operator starts it with `archon trigger fire --binding <file>`, and the start goes through the same receipt, resource admission, capacity, overlap policy and deduplication as a scheduled one. Use it for a workflow that other runs start, such as a follow-up a run requests when it finishes. A fire from inside a node records the requesting run on the receipt (see [preparation and retained records](#preparation-and-retained-records)).
 
 ```json
 {
@@ -285,6 +285,8 @@ A binding file without `schedule` is fire-only: no clock starts it. A workflow n
   }
 }
 ```
+
+A pack's fire-only binding can also take orders: with `order` in its file, registered in `ARCHON_HOME/triggers/`, [`archon item order --url <issue-url>`](/reference/cli/#item-order) finds it by the URL's repository, makes the item key and the inputs, and fires it. The start and its receipt are the ones `trigger fire` with those inputs records, and an item already in work is refused.
 
 `archon trigger schedule install` refuses a fire-only binding, because it has no timer to install. A `schedule` that is present must be complete: a file with an empty or partial `schedule` is invalid, not fire-only.
 

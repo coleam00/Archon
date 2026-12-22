@@ -13,6 +13,7 @@ import { basename, dirname, join } from 'node:path';
 import { githubWebhookSourceConfigSchema } from '@archon/adapters/forge/github/source-config';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
+import { readOrderBindings } from '@archon/core/workflows/trigger-files';
 import { readAsksSettledBindings, readOnBindings } from '@archon/core/workflows/run-ended';
 
 /** The run-ended bindings that read in `directory`. */
@@ -864,6 +865,46 @@ describe('archon pack bindings --apply', () => {
     expect(printed).toContain(
       '0 to add, 0 to replace, 0 to take over, 0 to rewrite, 1 to remove, 1 unchanged.'
     );
+  });
+
+  it('registers a fire-only binding only while it takes orders', async () => {
+    const order = `    item: { field: ref }
+    order:
+      kind: issue
+      item: { field: subject.number, prefix: ticket- }
+      inputs: { link: { event: subject.url } }
+`;
+    const pack = (extra: string) => `bindings:
+  drain:
+    workflow: fixture-sweep
+    resource: drain
+    overlap: queue
+  intake:
+    workflow: fixture-sweep
+    resource: intake
+    overlap: queue
+${extra}`;
+    const apply = async (extra: string) => {
+      await writePack(pack(extra));
+      await packCommand('bindings', ['fixture'], options({ apply: true }));
+      return existsSync(triggers()) ? registered() : [];
+    };
+    // An install from before the pack declared `order`: neither file is registered.
+    expect(await apply('')).toEqual([]);
+    const [file, ...others] = await apply(order);
+    expect(others).toEqual([]);
+    const { bindings } = await readOrderBindings(triggers());
+    expect(bindings).toMatchObject([
+      {
+        file: join(triggers(), file ?? ''),
+        config: {
+          order: { kind: 'issue', accepts: [] },
+          pack: { repository: 'git.example.com/acme/widgets', binding: 'intake' },
+        },
+      },
+    ]);
+    expect(logSpy.mock.calls.flat().join('\n')).toContain('archon item order --url <url>');
+    expect(await apply('')).toEqual([]);
   });
 
   it('records the host of a file it removes when no earlier command had', async () => {

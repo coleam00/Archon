@@ -12,6 +12,37 @@ const CHANGE = {
 } as const;
 
 export const itemDeclarations = declareOperations({
+  itemOrder: {
+    resource: 'item',
+    action: 'order',
+    // The start runs as its binding's user, whoever orders, so only the operator or an admin may.
+    permission: 'admin',
+    readOnly: false,
+    cli: {
+      input: {
+        url: {
+          kind: 'string',
+          required: true,
+          value: '<url>',
+          description: "The issue's or pull request's web URL; it names the project and the item",
+        },
+        priority: { kind: 'boolean', description: 'Give the item priority with the order' },
+        inputs: {
+          kind: 'pairs',
+          flag: 'input',
+          value: '<name=value>',
+          description: 'A further input the order binding accepts; repeatable',
+        },
+      },
+      noProjectScope: 'an order: its URL names the project.',
+    },
+    http: {
+      method: 'post',
+      summary:
+        "Order an issue or pull request by its URL: fires its project's registered order binding, as a fire of that file by hand would, unless the item is already in work",
+      failure: 'Failed to order the item',
+    },
+  },
   itemList: {
     resource: 'item',
     action: 'list',

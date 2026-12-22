@@ -578,6 +578,7 @@ run. The chat agent's answer tool returns the same result.
 | POST | `/api/link/record` | Record a [link](/reference/cli/#link) from one item of a project to another, from `{ project, item, kind, to }`: `kind` is `depends_on`, `part_of` or `duplicate_of`, read from `item` to `to`. Writes either item if nothing named it yet. 200 with `{ link, created }`, as `archon link record --json` prints it; `created` is false when the same active link was already recorded. A refusal otherwise, as below |
 | POST | `/api/link/withdraw` | Withdraw a link by its id, from `{ link, project? }`; with `project`, only a link from an item of that project. The link stays in both items' reads with `ended` set. 200 with `{ link }`, as `archon link withdraw --json` prints it; a refusal otherwise, as below |
 | POST | `/api/item/config-set` | Set the [run config](/reference/cli/#workflow-config) an item runs on from its next start, from `{ project, item?, config }`: the item `item` names, or without it every open item of `project`. `config` is an absolute path to a run config file, read where the server runs. Runs in progress and queued starts keep theirs. 200 with `{ items, unread }`, as `archon workflow config --json` prints it; a refusal otherwise, as below |
+| POST | `/api/item/order` | [Order](/reference/cli/#item-order) an issue or pull request by its web URL, from `{ url, priority?, inputs? }`: finds the registered binding that takes orders for the URL's repository and records its start as `archon trigger fire` would. `inputs` are further inputs the binding accepts, as text. 200 with `{ receiptId, project, item, bindingId, workflowName, status, runId, start }`, as `archon item order --json` prints it; a refusal otherwise, as below |
 | POST | `/api/item/title-set` | Set what an [item](/reference/cli/#item) is called, from `{ project, item, title }`; setting it again replaces it. Writes the item if nothing named it yet. 200 with `{ item }`, the item as `{ id, projectKey, key, title }`, as `archon item title-set --json` prints it; a refusal otherwise, as below |
 | POST | `/api/item/priority-set` | Give an [item](/reference/cli/#item) priority, from `{ project, item }`: its queued starts, and those of items `part_of` it, go ahead of ordinary queued starts at the next drain. Writes the item if nothing named it yet. 200 with `{ item, priority }`, as `archon item priority-set --json` prints it; a refusal otherwise, as below |
 | POST | `/api/item/priority-withdraw` | Withdraw an [item](/reference/cli/#item)'s own priority, from `{ project, item }`. 200 with `{ item, priority }`, `priority` what it still has through the items it is `part_of`, or null; a refusal otherwise, as below |
@@ -624,6 +625,12 @@ way: 404 for `unknown_project` and `unknown_item` (a key that names no item is n
 400 for `project_ambiguous`, `config_invalid` (the file does not read or is not a run config;
 nothing was written) and `input_invalid` (a `config` that is not an absolute path included);
 403 for `not_permitted` (a signed-in user who is not an admin).
+
+`POST /api/item/order` is the operation `archon item order` calls, and refuses the same way: 400 for
+`url_unresolved`, `wrong_subject`, `undeclared_input` and `input_invalid`; 404 for
+`unknown_repository`; 409 for `no_order_binding`, `several_order_bindings`, `item_open` (the item is
+already in work), `binding_unusable`, `refused` (the start was recorded, then refused) and `start_unreadable`; 403 for
+`not_permitted` (only the operator side or an admin may order).
 
 `POST /api/item/title-set`, `POST /api/item/priority-set` and `POST /api/item/priority-withdraw` are
 the operations `archon item title-set`, `item priority-set` and `item priority-withdraw` call, and

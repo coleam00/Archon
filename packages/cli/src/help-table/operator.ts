@@ -146,7 +146,7 @@ export const operatorHelp: HelpGroup = {
         {
           spec: '--apply',
           description:
-            "Make ARCHON_HOME/triggers hold exactly the pack's run-ended and asks-settled files for --repo, remove its dropped files from --out, unschedule its dropped timers and reschedule changed ones, and name dropped event bindings; a hand-written file or timer is never touched",
+            "Make ARCHON_HOME/triggers hold exactly the pack's run-ended, asks-settled and order files for --repo, remove its dropped files from --out, unschedule its dropped timers and reschedule changed ones, and name dropped event bindings; a hand-written file or timer is never touched",
         },
         {
           spec: '--schedule',

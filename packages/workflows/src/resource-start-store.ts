@@ -62,6 +62,7 @@ import type { WorkflowResource } from './schemas/resource-name';
 import type { ResumeClaimCursor, ResumeRefusedState } from './store';
 import { itemHolder } from './item-hold';
 import type { StartLimitStanding } from './start-limit';
+import type { IStartAcceptanceStore } from './schemas/start-acceptance';
 import type { IStartGrantStore } from './schemas/start-grant';
 
 export type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
@@ -569,7 +570,10 @@ export interface DamagedStartReceipt {
 
 export type PendingStartBindingInspection = StartBindingInspection | DamagedStartReceipt;
 
-export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
+export interface IResourceStartStore
+  extends IHandOffStore,
+    IStartGrantStore,
+    IStartAcceptanceStore {
   /** Every hold and allow set. A store without holds reports none. */
   listHolds(): Promise<Holds>;
   /**
@@ -661,15 +665,6 @@ export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
    * belong to a first acceptance; `acceptStartReceipt` still decides replay versus conflict.
    */
   hasStartReceiptForDelivery(sourceInstanceId: string, deliveryId: string): Promise<boolean>;
-  /**
-   * Record a receipt and the starts its bindings make. A binding with `wake` is resolved
-   * here, in the same transaction, against the open waits (see `wake` on the binding
-   * intent): it starts on the wait's item or is recorded as not started, so an event that
-   * arrives twice wakes a set once. A replayed delivery resolves nothing.
-   */
-  acceptStartReceipt(
-    input: SourceReceiptAcceptance
-  ): Promise<{ receiptId: string; replay: boolean }>;
   getStartReceipt(id: string): Promise<StartReceiptInspection | null>;
   listStartReceipts(
     limit?: number

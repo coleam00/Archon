@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { runPackKey } from './run-pack';
 import type { AttentionQueueItem, StoppedQueueItem } from './attention-queue';
+import type { WindowItem } from './item-read';
 import { pendingScheduledResume } from './schemas/run-wait';
 import { waitsOn, type ItemDependency } from './item-depends-on';
 import { observesItemRecorded, startMovesItem, type QueuedItemRole } from './schemas/item-role';
@@ -181,6 +182,29 @@ export function itemStanding(facts: {
   const keys = runs.map(runPackKey).filter(key => key !== null);
   const pack = (standingAt === undefined ? null : runPackKey(standingAt)) ?? keys.at(-1) ?? null;
   return { runId: namedId ?? at?.id ?? null, state, pack };
+}
+
+/**
+ * Whether the item `read` shows is in work: something was started on it and nothing says it is
+ * finished, so an order would start it a second time. An item that holds only facts (a title,
+ * a priority, a landing, a link) was never started. One that rests is still in work until an end
+ * holds, or, as a work order, until its parts are done. A run that does not read counts as a
+ * start: what it did is unknown.
+ */
+export function itemInWork(
+  read: Pick<
+    WindowItem,
+    'runs' | 'queued' | 'held' | 'preparing' | 'questions' | 'degraded' | 'workOrder' | 'ended'
+  > & { standing: Pick<ItemStanding, 'state'> }
+): boolean {
+  const started =
+    read.runs.some(run => !run.observes) ||
+    read.queued.some(start => start.movesItem) ||
+    read.held.length + read.preparing.length + read.questions.length > 0 ||
+    read.degraded.some(report => report.reason === 'run_unreadable');
+  if (!started || read.standing.state === 'done') return false;
+  if (UNSETTLED_STANDING_STATES.some(state => state === read.standing.state)) return true;
+  return read.workOrder === null ? read.ended === null : read.workOrder.state !== 'done';
 }
 
 /**
