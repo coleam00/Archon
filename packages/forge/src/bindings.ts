@@ -360,7 +360,10 @@ export function eventRepo(event: ForgeEvent): RepoRef {
   }
 }
 
-function eventSubject(event: ForgeEvent): { kind: 'issue' | 'pr'; number: number } | undefined {
+/** The issue or pull request an event names, or undefined for one that names none. */
+export function eventSubject(
+  event: ForgeEvent
+): { kind: 'issue' | 'pr'; number: number } | undefined {
   switch (event.kind) {
     case 'issue.lifecycle':
       return { kind: 'issue', number: event.issue.number };

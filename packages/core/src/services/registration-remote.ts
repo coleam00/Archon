@@ -104,11 +104,15 @@ export async function assertCheckoutRemote(
 
 /**
  * Whether any remote of the checkout at `path` points at `remoteUrl`, compared by
- * `remoteIdentity` (the rule {@link assertCheckoutRemote} holds). Throws when Git cannot
- * read the checkout's remotes.
+ * `remoteIdentity` (the rule {@link assertCheckoutRemote} holds) under the forge's
+ * `remoteAliases`, when given. Throws when Git cannot read the checkout's remotes.
  */
-export async function checkoutHasRemote(path: string, remoteUrl: string): Promise<boolean> {
-  const expected = await remoteIdentity(remoteUrl, path);
+export async function checkoutHasRemote(
+  path: string,
+  remoteUrl: string,
+  remoteAliases?: Readonly<Record<string, string>>
+): Promise<boolean> {
+  const expected = await remoteIdentity(remoteUrl, path, remoteAliases);
   const { stdout } = await execFileAsync('git', ['-C', path, 'remote']);
   const names = stdout.split(/\r?\n/).map(name => name.trim());
   const observed = new Set<string>();
@@ -116,7 +120,7 @@ export async function checkoutHasRemote(path: string, remoteUrl: string): Promis
     if (!name) continue;
     const url = (await execFileAsync('git', ['-C', path, 'remote', 'get-url', name])).stdout.trim();
     if (!url) continue;
-    const identity = await remoteIdentity(resolveRegistrationUrl(url, path), path);
+    const identity = await remoteIdentity(resolveRegistrationUrl(url, path), path, remoteAliases);
     if (identity === expected) return true;
     observed.add(identity);
   }
@@ -124,7 +128,7 @@ export async function checkoutHasRemote(path: string, remoteUrl: string): Promis
   // Registrations save either requested or already-expanded URLs, so direct
   // matches take precedence over applying another rewrite.
   const expanded = await expandRegistrationUrl(path, remoteUrl, names);
-  return expanded !== '' && observed.has(await remoteIdentity(expanded, path));
+  return expanded !== '' && observed.has(await remoteIdentity(expanded, path, remoteAliases));
 }
 
 /**
