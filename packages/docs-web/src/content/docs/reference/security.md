@@ -357,6 +357,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `landingRecord` | `archon landing record` | `POST /api/landing/record` | Admin only |
 | `linkRecord` | `archon link record` | `POST /api/link/record` | Admin only |
 | `linkWithdraw` | `archon link withdraw` | `POST /api/link/withdraw` | Admin only |
+| `eventList` | `archon event list` | `GET /api/event/list` | Anyone who reaches the install |
 | `capacityList` | `archon capacity list` | `GET /api/capacity/list` | Anyone who reaches the install |
 | `capacitySet` | `archon capacity set` | `POST /api/capacity/set` | Admin only |
 | `capacityRelease` | `archon capacity release` | `POST /api/capacity/release` | Admin only |
