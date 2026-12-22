@@ -6,11 +6,13 @@ import {
   isObservedOnlyEvent,
   admittedLabellers,
   eventRepo,
+  eventSubject,
   mapForgeInputs,
   matchForgeEvent,
   predicateValues,
   readForgeEventField,
 } from '@archon/forge';
+import { githubRemoteAliases } from './api';
 import { normalizeGitHubWebhook } from './normalize-event';
 import {
   branchCheckEvents,
@@ -53,12 +55,11 @@ type EvaluatedBinding = NonNullable<
 >[number];
 
 /**
- * The wake a binding hands the engine: the value of its `about` field and the issue or pull
- * request the event names, which the engine matches against the open waits, and the rest as
- * configured. A wake about `branch.name` is about that branch (`{ branch }`), so it meets only
- * a wait about the branch; every other field, `pr.head.branch` and `pr.base.branch` included,
- * stays the text it always compared as, and the subject's repository. The plugin reads the values;
- * whether they meet a wait, and what the waiting run carries, is the engine's to resolve.
+ * The wake a binding hands the engine as configured, with its `about` field's value, the issue or
+ * pull request the event names, if any, and the event's repository with GitHub's declared remote
+ * aliases. A wake about `branch.name` is about that branch (`{ branch }`) and meets only a wait
+ * about it; any other field, `pr.head.branch` included, stays text. The plugin compares nothing:
+ * whether the wake meets a wait, and what the waiting run carries, is the engine's to resolve.
  */
 function wakeOf(
   wake: NonNullable<z.infer<typeof githubSourceBindingSchema>['wake']>,
@@ -66,17 +67,16 @@ function wakeOf(
 ): { wake: BindingWake } | { reason: string } {
   const { workflow, about: aboutField, ...carried } = wake;
   const about = readForgeEventField(event, aboutField.field);
-  const kind = readForgeEventField(event, 'subject.kind');
-  const number = readForgeEventField(event, 'subject.number');
+  const subject = eventSubject(event);
   if (typeof about === 'string' && about !== '')
     return {
       wake: {
         ...carried,
         workflowName: workflow,
         about: aboutField.field === 'branch.name' ? { branch: about } : about,
-        ...((kind === 'pr' || kind === 'issue') && typeof number === 'number'
-          ? { subject: { kind, number }, repo: eventRepo(event) }
-          : {}),
+        repo: eventRepo(event),
+        remoteAliases: Object.fromEntries(githubRemoteAliases),
+        ...(subject && { subject }),
       },
     };
   const state = about === undefined || about === null || about === '' ? 'missing' : 'not text';

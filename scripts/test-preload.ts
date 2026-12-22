@@ -14,8 +14,11 @@ import {
 import {
   GH_DOTCOM_TOKEN_KEYS,
   GH_ENTERPRISE_TOKEN_KEYS,
+  GIT_CREDENTIAL_ENV_KEY,
+  GIT_CREDENTIAL_PORT_ENV,
   GITHUB_APP_CREDENTIAL_KEYS,
 } from '@archon/paths/github-token-env';
+import { nestedSessionMarkerKeys } from '@archon/paths/strip-cwd-env';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { installTestHomeGuard } from '@archon/paths/test-home-guard';
 import { NO_AUTO_MAINTENANCE } from './bun-test-command';
@@ -88,6 +91,11 @@ process.env.ARCHON_NODE_EXECUTION = '';
 // channel for command-scoped config; '' for the reason given below.
 process.env.GIT_CONFIG_PARAMETERS = NO_AUTO_MAINTENANCE;
 process.env.GIT_CONFIG_COUNT = '';
+// The node's env also carries the engine's git credential and the source's port. With both
+// set, engineGitEnv probes the checkout's helper config before every engine git call, a
+// path CI never takes. A test of that path sets its own; '' for the reason given below.
+process.env[GIT_CREDENTIAL_ENV_KEY] = '';
+process.env[GIT_CREDENTIAL_PORT_ENV] = '';
 // An operator's shell, or the Archon node a suite runs in, can name a real sources file.
 // `workflow wake`, `trigger check`, the wake-schedule install and a server boot would then
 // observe the operator's tracker with the operator's credentials (#6124). A test that
@@ -103,6 +111,13 @@ for (const key of [
   ...GH_DOTCOM_TOKEN_KEYS,
   ...GH_ENTERPRISE_TOKEN_KEYS,
 ]) {
+  process.env[key] = '';
+}
+// A suite run from a Claude Code session inherits that session's markers, such as
+// CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1, and a provider subprocess env built from process.env
+// would carry them. The entry points delete them at boot (strip-cwd-env-boot), which tests do
+// not run. '' for the same reason as above.
+for (const key of nestedSessionMarkerKeys()) {
   process.env[key] = '';
 }
 // isDocker() owns the signal list; fail the process rather than run against a home

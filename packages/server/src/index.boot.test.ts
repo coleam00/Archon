@@ -19,8 +19,7 @@ import {
 } from '@archon/core/platforms/registry';
 import { afterAll, afterEach, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { IGitHubAppAuthProvider, GitHubAuth, TokenProject } from '@archon/core';
-import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
-import { GIT_CREDENTIAL_ENV_KEY } from '@archon/workflows/run-git-credential-binding';
+import { GIT_CREDENTIAL_ENV_KEY, GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';

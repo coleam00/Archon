@@ -6,7 +6,11 @@ import { execFile } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { getArchonHome } from '@archon/paths';
-import { GIT_CREDENTIAL_PORT_ENV, carriesRunGitHubIdentity } from '@archon/paths/github-token-env';
+import {
+  GIT_CREDENTIAL_ENV_KEY,
+  GIT_CREDENTIAL_PORT_ENV,
+  carriesRunGitHubIdentity,
+} from '@archon/paths/github-token-env';
 import { type GitDeadline, timeLeft } from './git-deadline';
 import { type GitRunOptions, gitCallDirectory, toGitFailure } from './git-failure';
 import { resolveGitHubHost } from './github-host';
@@ -148,7 +152,11 @@ export async function engineGitEnv(
   options: { cwd?: string; env?: NodeJS.ProcessEnv; deadline: GitDeadline }
 ): Promise<NodeJS.ProcessEnv> {
   const env = options.env ?? process.env;
-  if (!env.ARCHON_GIT_CREDENTIAL || !env[GIT_CREDENTIAL_PORT_ENV] || carriesRunGitHubIdentity(env))
+  if (
+    !env[GIT_CREDENTIAL_ENV_KEY] ||
+    !env[GIT_CREDENTIAL_PORT_ENV] ||
+    carriesRunGitHubIdentity(env)
+  )
     return env;
   const checkout = resolve(gitCallDirectory(args, options.cwd) ?? '.');
   if (!(await checkoutHasArchonHelper(checkout, env, options.deadline))) return env;

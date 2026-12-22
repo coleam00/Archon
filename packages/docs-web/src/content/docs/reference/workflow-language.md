@@ -232,7 +232,7 @@ nodes:
 
 `synthesize` forks the exact provider session produced by `scope`; the parallel lenses do not change that ancestry. The source must be a transitively upstream command, prompt, or plain `loop:` node, and the consumer must be a command or prompt node. The source may be an `include:` node: the reference then names the node the included workflow returns (its `returns:` node, or its first sink when it declares none), exactly as `$<includeId>.output` does. That node must be a command, prompt, or plain `loop:` node, or the workflow fails to load with both ids named. An include with `fan_out:` runs one instance per item and has no single session, so it is not a source. Inside a `loop_group` body, the source takes one of two forms:
 
-- **An enclosing ancestor** that completes before entry into the group: a command, prompt, or plain `loop:` node outside the body. The first owner turn forks the point the group is reached with: the newest completed resumer of that source upstream of the group, or the source itself (see [Chains of resumers](#chains-of-resumers)); each later owner turn forks the owner's own last completed turn, so the branch carries every completed turn while a failed or rejected attempt never enters it. Fresh reviewers and `fresh_context: true` leave that branch intact. Terminal body attention waits and other durable waits restore its provider-tagged cursor. A missing cursor snapshot, a lost session, or a provider that hands back the session it was asked to fork fails rather than silently starting over. A [failure resume](/guides/loop-nodes/#resume) continues in the iteration the group stopped in, but no cursor is persisted for it, so the first owner turn after it forks that point again. See [Named owner sessions](/guides/loop-nodes/#named-owner-sessions) for an example.
+- **An enclosing ancestor** that completes before entry into the group: a command, prompt, or plain `loop:` node outside the body. The first owner turn forks the point the group is reached with: the newest completed resumer of that source upstream of the group, or the source itself (see [Chains of resumers](#chains-of-resumers)); each later owner turn forks the owner's own last completed turn, so the branch carries every completed turn while a failed or rejected attempt never enters it. Fresh reviewers and `fresh_context: true` leave that branch intact. Terminal body attention waits and other durable waits restore its provider-tagged cursor. A missing cursor snapshot, a lost session, or a provider that hands back the session it was asked to fork fails rather than silently starting over. A [failure resume](/guides/loop-nodes/#resume) continues in the iteration the group stopped in, and each owner forks its last completed turn from the iterations before it, read from the run's node history. A turn from the iteration that runs again is not kept, even one that completed. History that does not record an owner's session lineage, such as a run an older Archon version started, fails the resume. See [Named owner sessions](/guides/loop-nodes/#named-owner-sessions) for an example.
 - **An upstream node in the same body**: each iteration's consumer forks that iteration's session of the source. It never continues an earlier iteration's branch. A nested group's pause between the source and the consumer resumes within the paused iteration, which re-runs the source, so the consumer forks the re-run source. A terminal body attention wait compares the question on the first answer and may ask again in the same iteration; after one re-ask, it accepts the next answer even if the question changes again. Once an answer is accepted, `until_bash` determines whether the group completes or starts the next iteration. See [Same-iteration sessions](/guides/loop-nodes/#same-iteration-sessions).
 
 Scalar `context: shared` is only for ambient session threading through a sequential layer. It is rejected on a node in a structurally parallel layer because there is no single unambiguous ambient lineage there. Use named resume as above, or add dependencies to serialize the nodes. This remains a structural rule when sibling `when:` conditions appear mutually exclusive: Archon constructs the parallel layer before evaluating those conditions.
@@ -308,7 +308,7 @@ The session is the node's own:
 - A parallel layer, `fresh_context: true` on the loop, and the start of a composed block do not reset it. Nodes that run side by side each continue their own session.
 - A default-context node after it in a sequential layer still forks its session, as it would any node's. Set that node to `context: fresh` if it should start clean.
 
-Every round writes its session under the item, so a later run, or a [failure resume](/guides/loop-nodes/#resume) that restarts mid-loop, continues the newest round. A pause inside the loop (an attention wait or a durable wait) keeps the cursor, and the next round continues it.
+Every round writes its session under the item, so a later run continues the newest round. A pause inside the loop (an attention wait or a durable wait) keeps the cursor, and the next round continues it. A [failure resume](/guides/loop-nodes/#resume) restores the cursor from the rounds that stay done, with or without an item. The session continues in place, so it still holds any turn the node took in the round that runs again. A resume that starts again in round one has none to restore and follows the order above.
 
 A recorded session that ran on another provider or model than the node now resolves to is not continued. The node starts fresh, the run records a `node_session_not_continued` event with `reason: provider_changed` or `model_changed` and both pairs, and posts a notice naming them. A provider without `sessionFork` continues between rounds but starts fresh across runs, with `reason: no_fork`. Sessions are kept one per provider, and a store may record their time to the second, so two providers' sessions can tie as the newest; neither is then provably the last, and the node starts fresh with `reason: ambiguous`. A provider without `sessionResume` cannot use `same`: `archon validate workflows` reports it as an error for the provider the node resolves to, and a run refuses to start before any node runs. A failed lookup runs the node fresh and posts a notice.
 
@@ -1783,8 +1783,10 @@ Three properties worth knowing:
 - **Credentials are removed on write.** Values the engine put in the subprocess environment
   (keys ending in `TOKEN`/`KEY`/`SECRET`/`PASSWORD`, `DATABASE_URL`, and credentials Archon
   injected), the same secret-named values of Archon's own environment, and every GitHub token
-  Archon minted or selected are replaced with `[REDACTED]` before the row is written. This protects the
-  transcript, not the `node_output` preview above. The "never print secrets" rule still stands.
+  Archon minted or selected are replaced with `[REDACTED]` before the row is written. The key-name
+  rule does not apply to workflow inputs (`INPUTS_*`): they
+  [are not for secrets](#running-a-workflow-that-declares-inputs) and stay readable. This protects
+  the transcript, not the `node_output` preview above. The "never print secrets" rule still stands.
 
 ## Cross-Run State with `$STATE_DIR`
 
@@ -2626,7 +2628,7 @@ nodes:
     depends_on: [synthesize]
 ```
 
-- **`inputs:`**: a map of input name → `{ required?, default?, description?, result_of?, at?, history_of?, reset_on? }`. `required: true`
+- **`inputs:`**: a map of input name → `{ required?, default?, description?, result_of?, at?, history_of?, reset_on?, session? }`. `required: true`
   and `default:` are mutually exclusive (a required input has no default; declaring both drops
   the key at load with a warning). `result_of: <workflow>` fills an unsupplied input with what
   the latest completed run of that workflow on the run's item returned (in a pack, a bare name
@@ -2637,8 +2639,10 @@ nodes:
   that holds at this run's commit](#the-result-that-holds-at-this-runs-commit)). `history_of:
   <workflow>` fills an unsupplied input with every completed run of that workflow on the item,
   oldest first, since `reset_on: <workflow>` last completed (see [Reading an item's earlier
-  runs](#reading-an-items-earlier-runs)). Values come from `with:` on the `include:`/`workflow:` node
-  that references this workflow, or, for a direct run, from `--input name=value` on the CLI or
+  runs](#reading-an-items-earlier-runs)). `session: true` declares a session input, which only an
+  `include:` can pass (see [Session input declarations](#session-input-declarations)). Values come
+  from `with:` on the `include:`/`workflow:` node that references this workflow, or, for a direct
+  run of a workflow with no session input, from `--input name=value` on the CLI or
   the run form in the web console (see [Running a workflow that declares
   inputs](#running-a-workflow-that-declares-inputs)). Whichever channel supplies them, the same
   contract applies: a missing **required** input and an **undeclared** key are both rejected, and
@@ -3119,10 +3123,24 @@ evaluation time, while an included block is inlined into the caller's own run an
 input scope left to resolve against.
 :::
 
+### Session input declarations
+
+`session: true` declares a required session reference. It cannot be combined with `default:`,
+`required: false`, `result_of:`, `at:`, `history_of:`, or `reset_on:`. `session: false` declares an ordinary input.
+A session input is not a value: the only place it may be named is a static include's `with:`
+argument for another session input. It cannot be read from prompts, conditions, command or
+script bodies, other value positions, or the environment.
+
+A workflow with a session input runs only through a static include. Every start refuses it on
+its own, before any of its steps runs: a run from the CLI, HTTP or chat, a dry run, a `workflow:`
+child, a trigger and a fixture. To test the block, target a workflow
+that includes it.
+
 ### Running a workflow that declares inputs
 
-Declaring `inputs:` does not make a workflow callable-only. The same file runs on its own **and**
-composes into any number of parents. Supply the values at invocation:
+Declaring `inputs:` does not make a workflow callable-only, unless one of them is a
+[session input](#session-input-declarations). Any other workflow with `inputs:` runs on its own
+**and** composes into any number of parents. Supply the values at invocation:
 
 ```bash
 # one flag per input; repeat it
@@ -3162,6 +3180,20 @@ map goes through, so a map accepted when composing is accepted here:
 A `--input`, or a trigger binding's input (event-mapped ones included), may also name one of
 the workflow's [pack settings](#pack-settings): it overrides the project's value for this one
 run, and is checked against the setting's type.
+
+:::caution[Inputs are not for secrets]
+Do not pass a secret as an input. An input's value is stored in plain text in the run's
+metadata, substituted into prompts, and shown unmasked in a node's stderr, retained evidence
+and logs, even when the input is named `token` or `key`. Deliver a secret through a channel
+Archon masks instead:
+
+- a project environment variable stored in Archon's database (**Environment variables** on the
+  project row in the web console), masked by value whatever its name;
+- a credential Archon delivers itself, such as a [stored AI credential](/reference/security/#secrets-handling)
+  or the run's GitHub token;
+- a key in `~/.archon/.env` whose name ends in `TOKEN`, `KEY`, `SECRET` or `PASSWORD`, or
+  `DATABASE_URL`. These are masked by that name only, and do not reach a container run.
+:::
 
 One consequence worth knowing in **chat**, which reuses a conversation: invoking a workflow there
 when exactly one resumable run of it exists in that conversation normally *continues that run*

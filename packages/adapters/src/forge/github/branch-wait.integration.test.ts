@@ -7,7 +7,7 @@
  */
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { summarizeChecks } from '@archon/forge/operations';
@@ -25,7 +25,8 @@ import type { SourceForgeReader } from '@archon/workflows/webhook-source-plugin'
 
 const trackTempRoot = trackTempRoots();
 
-const REMOTE = 'https://github.com/acme/widgets.git';
+// GitHub's SSH-over-443 address: an alias its forge plugin declares for `github.com`.
+const REMOTE = 'ssh://git@ssh.github.com:443/acme/widgets.git';
 const HEAD = 'c'.repeat(40);
 const WIDGETS = 'https://github.com/acme/widgets';
 const GADGETS = 'https://github.com/acme/gadgets';
@@ -132,9 +133,14 @@ test('a green head wakes the waiting run once, and wakes a later run waiting on 
       REMOTE,
       CONFORMANCE_CODEBASE_ID,
     ]);
+    // The launch checkout: the wake names the branch's repository, which a remote must point at.
+    const checkout = join(root, 'checkout');
+    await mkdir(checkout);
+    execFileSync('git', ['-C', checkout, 'init', '-q']);
+    execFileSync('git', ['-C', checkout, 'remote', 'add', 'origin', REMOTE]);
     const first = await completeWithWaits(harness, [DEV_GREEN], { workflow: 'land' });
     const project = await projectKey(harness);
-    const configPath = await sourcesFile(root, [devGreen('dev-green', '/srv/conformance')]);
+    const configPath = await sourcesFile(root, [devGreen('dev-green', checkout)]);
     const sources = await loadWebhookSourcePlugins(configPath, {
       acceptReceipt: input => acceptStartReceipt(input, async () => project),
       isKnownUser: async () => true,

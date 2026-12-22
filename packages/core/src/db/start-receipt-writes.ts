@@ -53,7 +53,9 @@ export async function acceptStartReceipt(
         inputProblems.set(waiting.runId, await wakes.inputProblems({ ...binding, wake }, waiting));
     prepared.set(binding.bindingId, {
       projectKey: await projectKeyOf(binding.launch.cwd),
-      ...(wake.repo && { foreignRepo: await foreignRepo(binding.launch.cwd, wake.repo) }),
+      ...(wake.repo && {
+        foreignRepo: await foreignRepo(binding.launch.cwd, wake.repo, wake.remoteAliases),
+      }),
       inputProblems,
     });
   }

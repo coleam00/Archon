@@ -570,22 +570,20 @@ process.exit(9);`,
     }
   );
 
-  test('redacts declared token inputs from failed subprocess diagnostics', async () => {
-    const secret = 'synthetic-input-credential-4353';
+  test('keeps a declared input named token readable in failed subprocess diagnostics', async () => {
     const result = await dryRunWorkflow({
       workflow: makeTestWorkflow({
-        name: 'input-credential',
+        name: 'input-named-token',
         inputs: { token: { required: true } },
         nodes: [{ id: 'code', bash: 'printf "%s" "$INPUTS_TOKEN"; exit 7' }],
       }),
-      inputs: { token: secret },
+      inputs: { token: 'PROJ-12' },
       execCode: true,
     });
     expect(result.outcome).toBe('failed');
     expect(result.trace[0]).toMatchObject({ state: 'failed' });
     expect(result.trace[0]?.reason).toContain('[exit 7]');
-    expect(result.trace[0]?.reason).toContain('[REDACTED]');
-    expect(JSON.stringify(result)).not.toContain(secret);
+    expect(result.trace[0]?.reason).toContain('PROJ-12');
   });
 
   test.each(['bash', 'script'] as const)(
