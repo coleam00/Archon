@@ -95,11 +95,11 @@ export async function awaitAdmission(
 }
 
 /** How the start of an id with no run ended, or undefined when no start had the id. */
-export function missingStartMessage({ start }: MissingTarget): string | undefined {
+export function missingStartMessage({ start }: Pick<MissingTarget, 'start'>): string | undefined {
   return start === undefined ? undefined : `Its start was ${start}, so no run exists.`;
 }
 
-export function missingRunLines(runId: string, target: MissingTarget): string[] {
+export function missingRunLines(runId: string, target: Pick<MissingTarget, 'start'>): string[] {
   const message = missingStartMessage(target);
   return [`Workflow run not found: ${runId}`, ...(message === undefined ? [] : [message])];
 }

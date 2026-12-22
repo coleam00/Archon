@@ -45,6 +45,7 @@ import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
+import { type MissingTarget, missingRunLines, missingStartMessage } from './run-target';
 import { type QueuedStart, queuedStartJson, queuedStartLines } from './queued-start-text';
 import {
   readWorkflowNotices,
@@ -174,10 +175,14 @@ async function stallMessageStatusLines(
   });
 }
 
-/** What `workflow wait` ends with: the run's own result, or a deadline before the run existed. */
+/**
+ * What `workflow wait` ends with: the run's own result, a deadline before the run existed, or no
+ * run, with how its start ended when it had one.
+ */
 export type WaitOutcome =
-  | RunWaitResult
-  | { kind: 'deadline'; runId: string; observedStatus: 'queued' };
+  | Exclude<RunWaitResult, { kind: 'not_found' }>
+  | { kind: 'deadline'; runId: string; observedStatus: 'queued' }
+  | { kind: 'not_found'; runId: string; start?: MissingTarget['start'] };
 
 export async function writeWaitOutcome(
   runId: string,
@@ -191,8 +196,16 @@ export async function writeWaitOutcome(
 
 /** The `--json` value `workflow wait` prints for one run: `runId` is the id as the caller gave it. */
 export function waitOutcomePayload(runId: string, resolvedId: string, result: WaitOutcome) {
-  if (result.kind === 'not_found')
-    return { ok: false, runId, action: 'wait', error: 'not_found' } as const;
+  if (result.kind === 'not_found') {
+    const message = missingStartMessage(result);
+    return {
+      ok: false,
+      runId,
+      action: 'wait',
+      error: 'not_found',
+      ...(message ? { message } : {}),
+    } as const;
+  }
   return {
     ok: true,
     action: 'wait',
@@ -205,7 +218,7 @@ export function waitOutcomePayload(runId: string, resolvedId: string, result: Wa
   } as const;
 }
 
-/** One human-readable line naming the run and what it needs. */
+/** The human-readable answer: the run and what it needs, or why there is no run. */
 export function formatWaitOutcome(watchedRunId: string, result: WaitOutcome): string {
   switch (result.kind) {
     case 'deadline':
@@ -213,7 +226,7 @@ export function formatWaitOutcome(watchedRunId: string, result: WaitOutcome): st
     case 'aborted':
       return `Stopped waiting on run ${watchedRunId}.`;
     case 'not_found':
-      return `Workflow run not found: ${watchedRunId}`;
+      return missingRunLines(watchedRunId, result).join('\n');
     case 'owner_lost':
       return (
         `Run ${watchedRunId} lost its execution owner while still ${result.observedStatus}. ` +

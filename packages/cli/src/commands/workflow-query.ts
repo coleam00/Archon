@@ -40,13 +40,7 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
 import { getLog, resolveRunTranscriptPath } from './workflow-shared';
 import { queuedStartLines, readQueuedStart } from './queued-start-text';
-import {
-  awaitAdmission,
-  missingRunLines,
-  missingStartMessage,
-  readRunTarget,
-  type MissingTarget,
-} from './run-target';
+import { awaitAdmission, missingRunLines, readRunTarget } from './run-target';
 import {
   TRANSCRIPT_POLL_INTERVAL_MS,
   type TranscriptFormat,
@@ -152,7 +146,7 @@ export async function workflowWaitCommand(
   cwd?: string,
   timeoutSeconds?: number
 ): Promise<number> {
-  let waited: Awaited<ReturnType<typeof waitForTarget>>;
+  let waited: { resolvedId: string; result: WaitOutcome };
   try {
     waited = await waitForTarget(host, runId, json, cwd, timeoutSeconds);
   } catch (error) {
@@ -167,7 +161,6 @@ export async function workflowWaitCommand(
     throw new Error(`Failed to wait for workflow run: ${err.message}`);
   }
 
-  if ('missing' in waited) return writeWaitMissing(runId, waited.missing, json);
   const { resolvedId, result } = waited;
   await writeWaitOutcome(runId, resolvedId, result, json);
   if (result.kind === 'not_found') return 1;
@@ -184,7 +177,7 @@ async function waitForTarget(
   json: boolean | undefined,
   cwd: string | undefined,
   timeoutSeconds: number | undefined
-): Promise<{ resolvedId: string; result: WaitOutcome } | { missing: MissingTarget }> {
+): Promise<{ resolvedId: string; result: WaitOutcome }> {
   // No timeout by default: a wait that ends on its own clock would answer a
   // question only the run can answer.
   let deadlineMs = timeoutSeconds === undefined ? undefined : timeoutSeconds * 1000;
@@ -195,7 +188,8 @@ async function waitForTarget(
     target = await awaitAdmission(host, target.request, deadlineAt);
     if (deadlineAt !== undefined) deadlineMs = Math.max(0, deadlineAt - Date.now());
   }
-  if (target.kind === 'missing') return { missing: target };
+  if (target.kind === 'missing')
+    return { resolvedId: runId, result: { kind: 'not_found', runId, start: target.start } };
   if (target.kind === 'queued') {
     const { id } = target.request;
     return { resolvedId: id, result: { kind: 'deadline', runId: id, observedStatus: 'queued' } };
@@ -207,25 +201,6 @@ async function waitForTarget(
       announceWaitAttached(id, observedStatus, json, ownerLiveness),
   });
   return { resolvedId: id, result };
-}
-
-/** Print that a wait's id names no run, or that its start ended without one; exits 1. */
-async function writeWaitMissing(
-  runId: string,
-  target: MissingTarget,
-  json: boolean | undefined
-): Promise<number> {
-  const message = missingStartMessage(target);
-  if (json)
-    await writeJsonLine({
-      ok: false,
-      runId,
-      action: 'wait',
-      error: 'not_found',
-      ...(message ? { message } : {}),
-    });
-  else console.log(missingRunLines(runId, target).join('\n'));
-  return 1;
 }
 
 /**
