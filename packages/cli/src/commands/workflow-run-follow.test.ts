@@ -133,3 +133,15 @@ it('prints nothing for a time wait', async () => {
   expect(listEvents).not.toHaveBeenCalled();
   expect(code).toBe(0);
 });
+
+it('says a paused run stays paused when Ctrl-C stops the follow, and how to end it', async () => {
+  const interrupted = follow(pausedRun('quota'), failedWith({ provider: 'claude' }));
+  // The follower announces the pause once it has read the run, and listens for SIGINT by then.
+  while (stderrSpy.mock.calls.length === 0) await Bun.sleep(5);
+  process.emit('SIGINT');
+  const { code, lines } = await interrupted;
+  expect(lines.at(-1)).toBe(
+    `Stopped following; run ${RUN_ID} stays paused. Abandon it with: archon workflow abandon --run ${RUN_ID}`
+  );
+  expect(code).toBe(130);
+});

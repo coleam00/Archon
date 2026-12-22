@@ -1,7 +1,7 @@
 /**
  * What `archon workflow run` does after the `runStart` operation recorded and drained its
  * start: follow the run's transcript to its end and exit with its result. Following only reads:
- * Ctrl-C stops the follow and leaves the run running, and `workflow cancel` cancels it.
+ * Ctrl-C stops the follow and leaves the run running or paused, and says how to end it.
  *
  * A run paused on a time, event or usage-limit wait continues by a wake pass. A laptop may have
  * no wake job, so at the wait's deadline the follower starts one pass of `archon workflow wake`
@@ -209,6 +209,18 @@ function endOf(run: WorkflowRun): { line: string | undefined; code: number } {
   };
 }
 
+/**
+ * What a follow Ctrl-C stopped leaves behind, in the status the run was last read in, and how to
+ * end it. `workflow cancel` refuses a paused run, so a paused one is abandoned.
+ */
+function printStoppedFollowing(runId: string, status?: WorkflowRun['status']): void {
+  console.error(
+    status === 'paused'
+      ? `Stopped following; run ${runId} stays paused. Abandon it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`
+      : `Stopped following; run ${runId} keeps running. Cancel it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'cancel', runId)}`
+  );
+}
+
 /** Follow run `runId`'s transcript until it ends or waits for an operator, or `signal` stops it. */
 async function followRun(
   host: Follow,
@@ -237,7 +249,10 @@ async function followRun(
   );
   await drainTranscript(transcriptPath, state);
   await finishTranscriptDecode(state);
-  if (signal.aborted) return INTERRUPTED_EXIT;
+  if (signal.aborted) {
+    printStoppedFollowing(runId, run.status);
+    return INTERRUPTED_EXIT;
+  }
   const { line, code } = endOf(run);
   if (line !== undefined) console.error(line);
   // A next stage the run's end could not start, and how to start it.
@@ -249,7 +264,7 @@ async function followRun(
  * Follow the run a start admitted, or will admit once queued, to its end: 0 when it completed or
  * its own `cancel:` node ended it, 1 when it failed or was cancelled otherwise, 0 when it waits
  * for an operator, which the last line says,
- * and 130 when Ctrl-C stopped the follow, which leaves the run running. `onAdmitted` hears the
+ * and 130 when Ctrl-C stopped the follow, which leaves the run as it is. `onAdmitted` hears the
  * run id once the start is admitted, before its transcript.
  */
 export async function followStartedRun(
@@ -267,20 +282,16 @@ export async function followStartedRun(
       console.error(`Error: ${admitted.ended}`);
       return 1;
     }
-    if (admitted !== undefined) await onAdmitted?.(admitted.runId);
-    const code =
-      admitted === undefined
-        ? INTERRUPTED_EXIT
-        : await followRun(host, admitted.runId, cwd, controller.signal);
-    if (code === INTERRUPTED_EXIT) {
-      const runId = admitted?.runId ?? start.runId;
-      console.error(
-        runId === null
-          ? `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}`
-          : `Stopped following; run ${runId} keeps running. Cancel it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'cancel', runId)}`
-      );
+    if (admitted === undefined) {
+      if (start.runId !== null) printStoppedFollowing(start.runId);
+      else
+        console.error(
+          `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}`
+        );
+      return INTERRUPTED_EXIT;
     }
-    return code;
+    await onAdmitted?.(admitted.runId);
+    return await followRun(host, admitted.runId, cwd, controller.signal);
   } finally {
     process.off('SIGINT', stop);
   }
