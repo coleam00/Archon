@@ -13,10 +13,11 @@ import ts from 'typescript';
  * `'git'`, an array starting with it, or a command string starting with `git `. A command held
  * in a variable is not seen; the check guards against the plain call, not against evasion.
  *
- * It also refuses the git commands that read every worktree's admin entry anywhere but
- * `runWorktreeCommand`, which owns the wait for an entry another start is still writing. It
- * looks at any array holding the arguments, not only at an `execFileAsync` call, so one built
- * in a variable or passed to a runner is seen too.
+ * It also refuses the `git worktree` and `git branch` commands that read every worktree's admin
+ * entry anywhere but `runWorktreeCommand`, which owns the wait for an entry another start is
+ * still writing. It looks at any array holding the arguments, not only at an `execFileAsync`
+ * call, so one built in a variable or passed to a runner is seen too. `git fetch` reads the
+ * entries as well and is not checked.
  */
 
 const ROOT = resolve(import.meta.dir, '..');

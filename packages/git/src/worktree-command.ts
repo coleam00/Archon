@@ -12,7 +12,7 @@ import { SHORT_LOCK_WAIT_MS, waitOutGitLocks } from './lock-wait';
  */
 export type RemovalForce = 'none' | 'uncommitted' | 'locked';
 
-/** A git command that reads every worktree's admin entry. */
+/** The `git worktree` and `git branch` commands that read every worktree's admin entry. */
 export type WorktreeCommand =
   /** The porcelain listing, each field ended by NUL. */
   | { run: 'list' }
@@ -38,8 +38,9 @@ export interface RepoWithRunner {
 }
 
 /**
- * Run a git command that reads worktree admin entries and return its stdout. Every such
- * command in the engine runs here (`scripts/check-git-exec.ts` refuses one elsewhere).
+ * Run a `git worktree` or `git branch` command that reads worktree admin entries and return
+ * its stdout. The engine runs these only here (`scripts/check-git-exec.ts` refuses one
+ * elsewhere).
  *
  * `git worktree add` writes its admin entry one file at a time, and each of these commands
  * reads every worktree's entry and fails on one that another start has half written. This
@@ -58,7 +59,10 @@ export interface RepoWithRunner {
  * - `add`: a post-checkout hook can exit 128 as well, after the checkout exists. It is
  *   repeated only while nothing is at its path, which this host must be able to see.
  *
- * `git fetch` reads the entries too, but exits 1 on one; `fetchWithRetry` repeats it.
+ * `git fetch` reads the entries too, and neither this function nor the check covers it. On a
+ * half-written entry it exits 1, or 128 when it writes a local branch. A fetch is repeated
+ * only where it goes through `fetchWithRetry`, and not every engine fetch does.
+ *
  * `worktree prune`, `branch --no-track`, `branch --set-upstream-to`, `checkout -b` and
  * `checkout --detach` succeed whatever another entry holds.
  */
