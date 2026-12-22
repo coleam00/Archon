@@ -398,7 +398,7 @@ const PLUGIN_ID = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
 export function pluginInstalledEventProperties(
   props: PluginInstalledProperties
 ): EventProperties | undefined {
-  if (!PLUGIN_ID.test(props.pluginId) || props.pluginId.length > 200) return undefined;
+  if (!PLUGIN_ID.test(props.pluginId)) return undefined;
   return {
     schema_version: TELEMETRY_SCHEMA_VERSION,
     plugin_id: props.pluginId,
