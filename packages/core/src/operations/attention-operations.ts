@@ -52,6 +52,7 @@ import {
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
+import { stoppingRunRefusal } from './workflow/answer-admission';
 import {
   decodeFeedCursor,
   encodeFeedCursor,
@@ -221,7 +222,14 @@ export function claimHeld(ref: string, claim: AttentionClaim) {
 export function takesNoAnswerRefusal(ref: string, item: TakesNoAnswerItem) {
   return refuse({
     code: 'takes_no_answer',
-    message: `Item '${ref}' (${item.kind}) takes no answer.`,
+    message:
+      'stopRequested' in item && item.stopRequested !== undefined
+        ? stoppingRunRefusal(
+            item.run.id,
+            item.stopRequested,
+            item.kind === 'owner_lost' ? 'lost' : 'not_known_lost'
+          )
+        : `Item '${ref}' (${item.kind}) takes no answer.`,
     item,
   });
 }

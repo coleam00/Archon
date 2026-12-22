@@ -17,7 +17,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -30,7 +30,12 @@ import {
   removeNativeSchedule,
   type NativeScheduleOptions,
 } from '../triggers/native-schedule';
+import { writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
+import { createEventSet } from '@archon/core/workflows/event-set';
+import { eventWatcherRecorder } from '@archon/core/workflows/event-watchers';
+import type { EventsRead } from '@archon/core/workflows/events-read';
 import { triggerCommand } from './trigger';
+import { checkTriggers } from './trigger-check';
 import type { CheckedFireBinding } from '../triggers/fire-binding-check';
 import { wakeLastPassPath, writeWakeLastPass } from '@archon/core/workflows/wake-last-pass';
 import { workflowWakeScheduleConfig, workflowWakeScheduleTarget } from './wake-schedule';
@@ -94,6 +99,7 @@ async function fixture() {
   await writeFile(join(project, '.archon', 'workflows', 'stage.yaml'), WORKFLOW);
   await mkdir(join(archonHome, 'triggers'), { recursive: true });
   process.env.ARCHON_HOME = archonHome;
+  delete process.env.ARCHON_WEBHOOK_SOURCES;
   registerBuiltinProviders();
   setPlatformPolicies([]);
   const scheduled: string[][] = [];
@@ -159,7 +165,7 @@ async function fixture() {
     options: { requireBindings?: boolean; operatorHost?: WorkflowHost } = {}
   ): Promise<{
     bindings: CheckedBinding[];
-    observing?: Record<string, unknown>;
+    events: EventsRead & { wakeJob?: Record<string, unknown> };
     exitCode: number;
     stderr: string;
   }> => {
@@ -177,7 +183,7 @@ async function fixture() {
     return {
       ...(JSON.parse(stdout.slice(start + 1)) as {
         bindings: CheckedBinding[];
-        observing?: Record<string, unknown>;
+        events: EventsRead & { wakeJob?: Record<string, unknown> };
       }),
       exitCode,
       stderr,
@@ -255,7 +261,6 @@ describe('tells a missing triggers directory, an empty one and registered bindin
 
   test('a missing directory passes, says so, and stays missing; --require-bindings fails', async () => {
     const { root, archonHome, check } = await fixture();
-    delete process.env.ARCHON_WEBHOOK_SOURCES;
     await rm(join(archonHome, 'triggers'), { recursive: true });
     const before = await listing(root);
 
@@ -299,7 +304,6 @@ describe('tells a missing triggers directory, an empty one and registered bindin
 
   test('with --require-bindings, a broken fire-only file and no `on` binding fail with one line naming both', async () => {
     const { archonHome, config, check } = await fixture();
-    delete process.env.ARCHON_WEBHOOK_SOURCES;
     // Undeclared input `b`: a problem on a fire-only file, which registers no `on` binding.
     await writeFile(
       join(archonHome, 'triggers', 'fire-only.json'),
@@ -316,7 +320,6 @@ describe('tells a missing triggers directory, an empty one and registered bindin
 
   test('a file that does not read is listed under unread with its fix and fails the check, after the whole report', async () => {
     const { archonHome, config, check } = await fixture();
-    delete process.env.ARCHON_WEBHOOK_SOURCES;
     const broken = join(archonHome, 'triggers', 'broken.json');
     await writeFile(broken, '{ not json');
     await writeFile(
@@ -343,7 +346,6 @@ describe('tells a missing triggers directory, an empty one and registered bindin
 
   test('a listed file that cannot be opened is listed under unread too, and the report still prints', async () => {
     const { archonHome, check } = await fixture();
-    delete process.env.ARCHON_WEBHOOK_SOURCES;
     const unopenable = join(archonHome, 'triggers', 'broken.json');
     await mkdir(unopenable);
 
@@ -357,7 +359,6 @@ describe('tells a missing triggers directory, an empty one and registered bindin
 
   test('a top-level key this binary does not read is a warning naming file and key, never a failure', async () => {
     const { archonHome, config, check } = await fixture();
-    delete process.env.ARCHON_WEBHOOK_SOURCES;
     const file = join(archonHome, 'triggers', 'fire-only.json');
     // A misspelled `schedule` leaves a fire-only binding; it must stay visible.
     await writeFile(file, JSON.stringify({ ...config({ a: 1 }, false), schedul: {} }));
@@ -373,7 +374,6 @@ describe('tells a missing triggers directory, an empty one and registered bindin
 
   test('an empty directory passes with zero of each kind; --require-bindings fails', async () => {
     const { check } = await fixture();
-    delete process.env.ARCHON_WEBHOOK_SOURCES;
 
     const checked = await check();
 
@@ -391,7 +391,6 @@ describe('tells a missing triggers directory, an empty one and registered bindin
 
   test('registered bindings without problems pass, with or without --require-bindings', async () => {
     const { root, archonHome, config, check } = await fixture();
-    delete process.env.ARCHON_WEBHOOK_SOURCES;
     const workflows = join(root, 'project', '.archon', 'workflows');
     await writeFile(join(workflows, 'plan.yaml'), PLAN);
     // Three stages, so each kind can be registered a different number of times without two
@@ -443,7 +442,6 @@ describe('tells a missing triggers directory, an empty one and registered bindin
 
   test("a project's missing default branch names the command that changes it", async () => {
     const { root, archonHome, config, check } = await fixture();
-    delete process.env.ARCHON_WEBHOOK_SOURCES;
     const project = join(root, 'project');
     const remote = join(root, 'remote.git');
     const git = (...args: string[]): void => {
@@ -615,60 +613,41 @@ test('reports the outcomes after which a stage a fire-only file starts would sto
   ]);
 });
 
+/** A source plugin that observes, and describes each of its bindings. */
+const OBSERVER = `export default ({ bindings }) => ({
+  receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
+  observe: async () => ({ acceptances: [], unserved: [], failed: [] }),
+  bindings: bindings.map(({ binding: { bindingId, cwd } }) => ({
+    bindingId, event: 'label', workflow: 'stage', cwd, delivered: false, reads: [{ kind: 'wait' }],
+  })),
+});\n`;
+
+/** An owned source that observes, with one binding; returns the binding's file. */
+async function observingSource(root: string): Promise<string> {
+  const module = join(root, 'source.mjs');
+  await writeFile(module, OBSERVER);
+  const files = await writeEventFiles([
+    {
+      sourceInstanceId: 'github',
+      module,
+      config: {},
+      observe: { everySeconds: 60 },
+      bindings: [{ binding: { bindingId: 'order', cwd: join(root, 'project') } }],
+    },
+  ]);
+  return files.order ?? '';
+}
+
+/** The pid of a process that has ended, as a record of an earlier waker holds. */
+const endedPid = (): number => Bun.spawnSync([process.execPath, '--version']).pid;
+
 test('names the observing sources nothing watches with the fix, and the watcher once installed', async () => {
   const { root, check, schedules } = await fixture();
-  const plugin = join(root, 'source.mjs');
-  await writeFile(
-    plugin,
-    `export default () => ({
-  receive: async () => ({ kind: 'ignored' }),
-  observedLabels: { reads: [{ bindingId: 'order', repo: { host: 'github.com', path: 'acme/app' }, label: 'factory', labellers: ['Wirasm'] }] },
-  observedOpenedIssues: {
-    reads: [{ bindingId: 'triage', repo: { host: 'github.com', path: 'acme/app' } }],
-    unserved: [{ bindingId: 'closing', reason: 'only an opened issue is observed' }],
-  },
-  unservedBindings: [{ bindingId: 'comments', reason: 'a comment.changed event is not observed' }],
-  observe: async () => ({ events: [] }),
-});
-`
-  );
-  const sources = join(root, 'sources.json');
-  await writeFile(
-    sources,
-    JSON.stringify({
-      version: 1,
-      sources: [
-        { sourceInstanceId: 'github', module: plugin, config: {}, observe: { everySeconds: 60 } },
-      ],
-    })
-  );
-  delete process.env.ARCHON_WEBHOOK_SOURCES;
-  expect((await check()).observing).toBeUndefined();
-  process.env.ARCHON_WEBHOOK_SOURCES = sources;
-  const observed = [
-    {
-      source: 'github',
-      everySeconds: 60,
-      // Who can start the binding by adding the label, as its selector admits.
-      labels: [
-        {
-          bindingId: 'order',
-          repo: { host: 'github.com', path: 'acme/app' },
-          label: 'factory',
-          labellers: ['Wirasm'],
-        },
-      ],
-      openedIssues: [{ bindingId: 'triage', repo: { host: 'github.com', path: 'acme/app' } }],
-      unservedBindings: [
-        { bindingId: 'closing', reason: 'only an opened issue is observed' },
-        { bindingId: 'comments', reason: 'a comment.changed event is not observed' },
-      ],
-    },
-  ];
+  expect((await check()).events.wakeJob).toBeUndefined();
+  await observingSource(root);
 
   const unwatched = await check();
-  expect(unwatched.observing).toEqual({
-    sources: observed,
+  expect(unwatched.events.wakeJob).toEqual({
     watcher: { installed: false, registered: false },
     unwatched: true,
     fix: expect.stringContaining('Run archon workflow wake schedule install.'),
@@ -678,8 +657,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
 
   await installNativeSchedule(workflowWakeScheduleConfig(), schedules);
   const watched = await check();
-  expect(watched.observing).toEqual({
-    sources: observed,
+  expect(watched.events.wakeJob).toEqual({
     watcher: { installed: true, registered: true },
     unwatched: false,
   });
@@ -690,7 +668,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
   await mkdir(dirname(lastPass), { recursive: true });
   const failed = {
     at: '2026-11-23T21:30:00.000Z',
-    pid: 1,
+    pid: endedPid(),
     ok: false,
     parts: {
       observe: {
@@ -702,8 +680,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
   };
   await writeWakeLastPass(lastPass, failed);
   const failing = await check();
-  expect(failing.observing).toEqual({
-    sources: observed,
+  expect(failing.events.wakeJob).toEqual({
     watcher: { installed: true, registered: true, lastPass: failed },
     unwatched: false,
     problem:
@@ -719,7 +696,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     reason: 'uncaught exception: store closed',
   };
   await writeWakeLastPass(lastPass, { ...failed, ok: true, parts: {}, lastExit });
-  expect((await check()).observing?.problem).toBe(
+  expect((await check()).events.wakeJob?.problem).toBe(
     'The wake watcher runs, but its last pass, at 2026-11-23T21:30:00.000Z, succeeded. A watcher (pid 42) exited with code 1 at 2026-11-23T21:29:00.000Z: uncaught exception: store closed.'
   );
 
@@ -732,48 +709,20 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     error: 'ENOSPC: no space left on device',
   };
   await writeWakeLastPass(lastPass, { ...failed, ok: true, parts: {}, lastRecordFailure });
-  const recovered = (await check()).observing;
+  const recovered = (await check()).events.wakeJob;
   expect(recovered?.problem).toBeUndefined();
   expect(recovered?.watcher).toMatchObject({ lastPass: { lastRecordFailure } });
 
   // A record that exists but fails validation is a problem, not "no pass recorded".
   await writeFile(lastPass, JSON.stringify({ ...failed, ok: 'yes' }));
   const unreadable = await check();
-  expect(unreadable.observing).toEqual({
-    sources: observed,
+  expect(unreadable.events.wakeJob).toEqual({
     watcher: { installed: true, registered: true },
     unwatched: false,
     problem: expect.stringContaining(`its last-pass record ${lastPass} could not be read`),
   });
   expect(unreadable.exitCode).toBe(0);
-
-  // With the sources file only in the job (passed with --sources), check reads the file the
-  // job's watcher recorded.
-  delete process.env.ARCHON_WEBHOOK_SOURCES;
-  await writeWakeLastPass(lastPass, { ...failed, ok: true, parts: {}, sources });
-  expect((await check()).observing).toMatchObject({ sources: observed, unwatched: false });
 });
-
-/** Points `ARCHON_WEBHOOK_SOURCES` at a file with one observing source; returns the file's path. */
-async function observingSource(root: string): Promise<string> {
-  const plugin = join(root, 'source.mjs');
-  await writeFile(
-    plugin,
-    'export default () => ({ receive: async () => ({ kind: "ignored" }), observe: async () => ({ events: [] }) });\n'
-  );
-  const sources = join(root, 'sources.json');
-  await writeFile(
-    sources,
-    JSON.stringify({
-      version: 1,
-      sources: [
-        { sourceInstanceId: 'github', module: plugin, config: {}, observe: { everySeconds: 60 } },
-      ],
-    })
-  );
-  process.env.ARCHON_WEBHOOK_SOURCES = sources;
-  return sources;
-}
 
 test('advises reinstalling an installed wake job the scheduler has not loaded at its own interval', async () => {
   const { root, check, scheduler, schedules } = await fixture();
@@ -782,7 +731,7 @@ test('advises reinstalling an installed wake job the scheduler has not loaded at
   scheduler.unloaded = true;
 
   // A bare install would render another definition than the installed one, which install refuses.
-  expect((await check()).observing).toMatchObject({
+  expect((await check()).events.wakeJob).toMatchObject({
     watcher: { installed: true, registered: false },
     unwatched: true,
     fix: expect.stringContaining(
@@ -804,24 +753,24 @@ test('reports a loaded wake job whose executable is gone as watching nothing, th
   await mkdir(dirname(wakeLastPassPath()), { recursive: true });
   await writeWakeLastPass(wakeLastPassPath(), {
     at: '2026-11-23T21:30:00.000Z',
-    pid: 1,
+    pid: endedPid(),
     ok: true,
     parts: {},
   });
-  expect((await check()).observing).toMatchObject({ unwatched: false });
+  expect((await check()).events.wakeJob).toMatchObject({ unwatched: false });
 
   await rm(executable);
   const gone = await check();
-  expect(gone.observing).toMatchObject({
+  expect(gone.events.wakeJob).toMatchObject({
     watcher: { installed: true, registered: true },
     unwatched: true,
   });
-  expect(gone.observing?.fix).toContain(executable);
-  expect(gone.observing?.fix).toContain(
+  expect(gone.events.wakeJob?.fix).toContain(executable);
+  expect(gone.events.wakeJob?.fix).toContain(
     'archon workflow wake schedule remove, then archon workflow wake schedule install --interval 120'
   );
-  expect(gone.observing?.fix).toContain(
-    'observed only while a watcher that started earlier is still running, or while'
+  expect(gone.events.wakeJob?.fix).toContain(
+    'read only while a watcher that started earlier is still running, or while'
   );
   // A report, not a binding problem: the check still passes.
   expect(gone.exitCode).toBe(0);
@@ -829,21 +778,20 @@ test('reports a loaded wake job whose executable is gone as watching nothing, th
 
 test('sees the wake watcher, and removes it, under another spelling of the home', async () => {
   const { root, archonHome, check, schedules } = await fixture();
-  const sources = await observingSource(root);
+  await observingSource(root);
   const alias = join(root, 'home-link');
   await symlink(archonHome, alias, 'junction');
   process.env.ARCHON_HOME = alias;
   const { path } = await installNativeSchedule(workflowWakeScheduleConfig(120), schedules);
   const jobs = async (): Promise<string[]> => readdir(dirname(path));
-  // The installed job's watcher records its pass, naming the sources file only it was given.
+  // The installed job's watcher records its pass.
   const lastPass = wakeLastPassPath(workflowWakeScheduleTarget());
   await mkdir(dirname(lastPass), { recursive: true });
   await writeWakeLastPass(lastPass, {
     at: '2026-11-23T21:30:00.000Z',
-    pid: 1,
+    pid: endedPid(),
     ok: true,
     parts: {},
-    sources,
   });
 
   process.env.ARCHON_HOME = `${archonHome}${sep}`;
@@ -860,86 +808,149 @@ test('sees the wake watcher, and removes it, under another spelling of the home'
     'archon workflow wake schedule install --interval 120',
   ]);
   expect(await jobs()).toEqual(installed);
-  delete process.env.ARCHON_WEBHOOK_SOURCES;
-  expect((await check()).observing).toMatchObject({ unwatched: false });
+  expect((await check()).events.wakeJob).toMatchObject({ unwatched: false });
   process.env.ARCHON_HOME = archonHome;
   expect(await removeNativeSchedule(workflowWakeScheduleTarget(), schedules)).toBe(true);
   expect(await Bun.file(path).exists()).toBe(false);
 });
 
-test('warns of a settled-check wake on a source that does not observe, and only there', async () => {
-  const { root, check } = await fixture();
-  const sources = join(root, 'sources.json');
-  const observing = join(root, 'observing.mjs');
-  await writeFile(
-    observing,
-    'export default () => ({ receive: async () => ({}), observe: async () => ({}) });\n'
-  );
-  const wake = (bindingId: string, kind: string) => ({
-    bindingId,
-    selector: { kind, actions: [kind === 'checks.settled' ? 'settled' : 'changed'] },
-    wake: { workflow: 'host', wait: 'checks', about: { field: `${kind.split('.')[0]}.revision` } },
-  });
-  await writeFile(
-    sources,
-    JSON.stringify({
-      version: 1,
-      sources: [
-        {
-          sourceInstanceId: 'github',
-          module: join(root, 'not-loaded.mjs'),
-          config: { bindings: [wake('settled', 'checks.settled'), wake('each', 'check.changed')] },
-        },
-        {
-          sourceInstanceId: 'polling',
-          module: observing,
-          observe: { everySeconds: 60 },
-          config: { bindings: [wake('observed', 'checks.settled')] },
-        },
-      ],
-    })
-  );
-  // The watcher's last pass names another file; ARCHON_WEBHOOK_SOURCES comes first.
-  const recorded = join(root, 'recorded-sources.json');
-  await writeFile(
-    recorded,
-    JSON.stringify({
-      version: 1,
-      sources: [
-        {
-          sourceInstanceId: 'recorded',
-          module: join(root, 'not-loaded.mjs'),
-          config: { bindings: [wake('settled', 'checks.settled')] },
-        },
-      ],
-    })
-  );
-  const lastPass = wakeLastPassPath();
-  await mkdir(dirname(lastPass), { recursive: true });
-  await writeWakeLastPass(lastPass, {
-    at: '2026-11-23T21:30:00.000Z',
-    pid: 1,
-    ok: true,
-    parts: {},
-    sources: recorded,
-  });
-  process.env.ARCHON_WEBHOOK_SOURCES = sources;
-  try {
-    const checked = (await check()) as unknown as {
-      unobservedWakes?: unknown;
-      observing?: { sources: { source: string }[] };
-      exitCode: number;
-    };
-    // Only the settled wake on the source that does not observe; a report, so the check
-    // still passes.
-    expect(checked.unobservedWakes).toEqual([
-      { source: 'github', bindingId: 'settled', reason: expect.stringContaining('observe') },
-    ]);
-    expect(checked.observing?.sources.map(source => source.source)).toEqual(['polling']);
-    expect(checked.exitCode).toBe(0);
-  } finally {
-    delete process.env.ARCHON_WEBHOOK_SOURCES;
+describe('trigger check on the event files', () => {
+  /** What `check` says now, giving a running watcher `settleMs` to read a changed file. */
+  async function checkEvents(schedules: NativeScheduleOptions, settleMs = 0) {
+    let exitCode = 0;
+    const host = await hostForTest();
+    const { stderr } = await captureStreams(async () => {
+      exitCode = await checkTriggers(host, schedules, { requireBindings: false, settleMs });
+    });
+    return { exitCode, stderr };
   }
+
+  /** A watcher in this process over the owned files, recording what it runs on each pass. */
+  function watcher() {
+    const set = createEventSet({ host: 'wake', bundled: {} });
+    const record = eventWatcherRecorder('watch', []);
+    return { pass: async () => record.pass(await set.refresh(), []), stop: () => record.stop() };
+  }
+
+  test('fails naming a running watcher that runs another set, and how it differs, until it reads the change', async () => {
+    const { root, schedules } = await fixture();
+    const order = await observingSource(root);
+    const watch = watcher();
+    await watch.pass();
+    expect(await checkEvents(schedules)).toMatchObject({ exitCode: 0 });
+
+    const document = JSON.parse(await readFile(order, 'utf8')) as object;
+    await writeFile(order, JSON.stringify({ ...document, settings: { label: 'urgent' } }));
+    const added = join(dirname(order), 'added.json');
+    await writeFile(
+      added,
+      JSON.stringify({
+        version: 1,
+        sourceInstanceId: 'github',
+        binding: { bindingId: 'added', cwd: root },
+      })
+    );
+    const behind = await checkEvents(schedules);
+    expect(behind.exitCode).toBe(1);
+    expect(behind.stderr).toContain(`a wake watch started by hand (pid ${String(process.pid)}`);
+    expect(behind.stderr).toContain(`it read an earlier version of ${order}`);
+    expect(behind.stderr).toContain(`it has not read ${added}`);
+
+    // One that reads the change while the check waits for it is no fault.
+    const pass = setTimeout(() => void watch.pass(), 200);
+    expect(await checkEvents(schedules, 5_000)).toMatchObject({ exitCode: 0 });
+    clearTimeout(pass);
+
+    await rm(added);
+    expect((await checkEvents(schedules)).stderr).toContain(`it still has ${added}, which is gone`);
+    // A watcher that ended runs nothing, whatever it had read.
+    await watch.stop();
+    expect(await checkEvents(schedules)).toMatchObject({ exitCode: 0 });
+  });
+
+  test('says nothing of a watcher on another host that has gone quiet or whose process is gone', async () => {
+    const { root, archonHome, schedules } = await fixture();
+    await observingSource(root);
+    const directory = join(archonHome, 'event-watchers');
+    await mkdir(directory);
+    const record = async (name: string, over: object) =>
+      writeFile(
+        join(directory, `${name}.json`),
+        JSON.stringify({
+          ...{ host: hostname(), pid: endedPid(), instance: name, kind: 'server' },
+          ...{ startedAt: new Date().toISOString(), at: new Date().toISOString() },
+          ...{ files: [], notices: [], bindings: [], ...over },
+        })
+      );
+    await record('gone', {});
+    await record('quiet', { host: 'elsewhere', at: new Date(Date.now() - 600_000).toISOString() });
+    expect(await checkEvents(schedules)).toMatchObject({ exitCode: 0 });
+
+    // One that wrote lately runs there, on none of the files configured here.
+    await record('elsewhere', { host: 'elsewhere' });
+    const behind = await checkEvents(schedules);
+    expect(behind.exitCode).toBe(1);
+    expect(behind.stderr).toContain('archon serve (pid');
+    expect(behind.stderr).toContain('on elsewhere) runs another set');
+  });
+
+  test('names a running waker that keeps no event record as an older Archon', async () => {
+    const { root, schedules } = await fixture();
+    await observingSource(root);
+    await mkdir(dirname(wakeLastPassPath()), { recursive: true });
+    await writeWakeLastPass(wakeLastPassPath(), {
+      ...{ at: new Date().toISOString(), pid: process.pid, ok: true, parts: {} },
+    });
+    const checked = await checkEvents(schedules);
+    expect(checked.exitCode).toBe(1);
+    expect(checked.stderr).toContain(
+      `A waker (pid ${String(process.pid)}) runs an older Archon, which does not read the event files; restart it.`
+    );
+  });
+
+  test('names a file that does not load by file and field, and still reads the others', async () => {
+    const { root, check } = await fixture();
+    const order = await observingSource(root);
+    const broken = join(dirname(order), 'broken.json');
+    await writeFile(
+      broken,
+      JSON.stringify({
+        version: 1,
+        sourceInstanceId: 'github',
+        settings: { labels: ['x'] },
+        binding: { bindingId: 'broken' },
+      })
+    );
+    const checked = await check();
+    expect(checked.exitCode).toBe(1);
+    expect(checked.stderr).toContain(broken);
+    expect(checked.stderr).toContain('settings');
+    const listed = checked.events.projects.flatMap(({ events }) => events);
+    expect(listed.find(({ bindingId }) => bindingId === 'order')).toMatchObject({ fault: null });
+    expect(listed.find(({ bindingId }) => bindingId === 'broken')?.fault?.file).toBe(broken);
+  });
+
+  test('an install that still names the old sources file, by variable or in the wake job, is told to move it', async () => {
+    const { check, schedules } = await fixture();
+    process.env.ARCHON_WEBHOOK_SOURCES = '/srv/sources.json';
+    const named = await check();
+    expect(named.exitCode).toBe(1);
+    expect(named.stderr).toContain('ARCHON_WEBHOOK_SOURCES names this file');
+    expect(named.stderr).toContain('Fix: archon event move.');
+
+    process.env.ARCHON_WEBHOOK_SOURCES = ' ';
+    expect((await check()).exitCode).toBe(0);
+    const job = workflowWakeScheduleConfig();
+    await installNativeSchedule(
+      { ...job, programArguments: [...job.programArguments, '--sources', '/srv/job.json'] },
+      schedules
+    );
+    const passed = await check();
+    expect(passed.exitCode).toBe(1);
+    expect(passed.events.oldSources).toMatchObject([
+      { file: '/srv/job.json', fix: 'archon event move' },
+    ]);
+  });
 });
 
 describe('schedule finds the binding timer however ARCHON_HOME is spelled', () => {

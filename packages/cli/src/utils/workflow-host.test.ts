@@ -50,7 +50,7 @@ mock.module('./engine-fingerprint', () => ({
 }));
 const { loadEngine } = realEngineFingerprint;
 const { createCliWorkflowHost } = await import('./workflow-host');
-const { cliProgramArguments } = await import('./cli-program-arguments');
+const { archonCliInvocation } = await import('@archon/paths/cli-command');
 const { drainFailedItems } = await import('@archon/workflows/drain-failed-items');
 const { unreadableStartRef } = await import('@archon/workflows/attention-item-refs');
 
@@ -146,12 +146,12 @@ describe('a run end on a replaced engine', () => {
     expect(launched.map(launch => launch.program)).toEqual([[file]]);
   });
 
-  test('a source install drains through the runtime and cli.ts it runs', async () => {
+  test('a source install drains through its checkout', async () => {
     // A checkout's commit does not move under this test, so only its argv comes from the load.
     const { programArguments } = loadEngine(process.execPath, false);
     await endRun({ programArguments, changed: () => true });
     expect(launched).toEqual([
-      { program: cliProgramArguments(), command: { kind: 'drain', hostId: 'host' } },
+      { program: archonCliInvocation(), command: { kind: 'drain', hostId: 'host' } },
     ]);
     expect(launched[0]?.program[0]).toBe(process.execPath);
   });

@@ -23,7 +23,7 @@ import { mkdir, cp } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { existsSync } from 'fs';
 import { dirname, join, sep } from 'path';
-import { tmpdir } from 'os';
+import { hostname, tmpdir } from 'os';
 
 // --- Mock logger + telemetry (passthrough real path utilities like loader.test.ts) ---
 export const mockLogger = {
@@ -85,6 +85,7 @@ mock.module('@archon/paths', () => ({
 // --- Mock git (no real repo needed) ---
 export const detectDefaultBranch = mock(async () => 'main');
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeSafeDirectory: mock(async () => undefined),
   fetchBranch: mock(async () => undefined),
   getDefaultBranch: detectDefaultBranch,
@@ -284,6 +285,7 @@ export function makeFakeResolver(childCwd: string): {
         envId: `env-${String(req.childIndex ?? 0)}`,
         baseBranch: 'child-release',
         branchName: `archon/task-${req.parentRun.id.slice(0, 8)}-child-${String(req.childIndex ?? 0)}`,
+        creationWarnings: [],
       };
     },
   };
@@ -323,6 +325,7 @@ export function makeFanResolver(root: string): {
         envId: `env-${req.parentRun.id.slice(0, 8)}-${String(idx)}`,
         baseBranch: 'child-release',
         branchName: `archon/task-${req.parentRun.id.slice(0, 8)}-child-${String(idx)}`,
+        creationWarnings: [],
       };
     },
   };
@@ -353,3 +356,6 @@ nodes:
       if [ "$ARGUMENTS" = "boom" ]; then exit 3; fi
       printf 'ok:%s' "$ARGUMENTS"
 `;
+
+/** The recorded owner of a run whose process has exited: no live process has this pid. */
+export const goneOwner = () => ({ host: hostname(), pid: 2 ** 31 - 1 });

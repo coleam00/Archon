@@ -2,6 +2,7 @@
  * Anonymous PostHog usage metrics. README.md owns the event/property inventory.
  * A random install UUID lives at `${ARCHON_HOME}/telemetry-id`; no user identity,
  * code, prompts, message content, paths, custom workflow names or error text is sent.
+ * The one identifier sent is the public GitHub id of a plugin the operator installs.
  * Run references hash the install UUID and run id, allowing joins without sending ids.
  * Every event disables person profiles and clears the source IP at ingest.
  *
@@ -19,6 +20,7 @@ import {
 import {
   archonSurfaceEventProperties,
   chatTurnEventProperties,
+  pluginInstalledEventProperties,
   TELEMETRY_SCHEMA_VERSION,
   WORKFLOW_TERMINAL_EVENT_TYPE,
   workflowInvokedEventProperties,
@@ -27,6 +29,7 @@ import {
 import type {
   ArchonStartedProperties,
   ChatTurnProperties,
+  PluginInstalledProperties,
   WorkflowInvokedProperties,
   WorkflowTerminalProperties,
 } from './telemetry-events';
@@ -105,6 +108,18 @@ export function captureChatTurn(props: ChatTurnProperties): void {
 export function captureCodebaseRegistered(): void {
   if (isTelemetryDisabled()) return;
   sendEvent('codebase_registered', () => ({ schema_version: TELEMETRY_SCHEMA_VERSION }));
+}
+
+/**
+ * Capture a `plugin_installed` event: one per `archon plugin add` or `update` that
+ * succeeded, naming the plugin. The plugin marketplace counts installs from it.
+ */
+export function capturePluginInstalled(props: PluginInstalledProperties): void {
+  if (isTelemetryDisabled()) return;
+  const properties = pluginInstalledEventProperties(props);
+  if (properties === undefined) return;
+  maybeShowFirstRunNotice();
+  sendEvent('plugin_installed', () => properties);
 }
 
 /**

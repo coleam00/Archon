@@ -13,6 +13,7 @@ import {
 import {
   githubErrorDetail,
   githubRemoteAliases,
+  handleGithubRepoIdentity,
   parseRemote,
   parseSubjectUrl,
   type Fetch,
@@ -21,6 +22,7 @@ import {
 import { handleGithubActorSelf } from './actor';
 import { handleGithubChecksLogs } from './check-logs';
 import { handleGithubChecksCommit, handleGithubChecksState } from './commit-checks';
+import { revalidatingFetch } from './conditional-fetch';
 import { handleGithubWorkItemComments } from './comments';
 import { handleGithubPrFiles, handleGithubRepoFile } from './files';
 import { handleGithubPrMergeState } from './merge-state';
@@ -93,6 +95,7 @@ export const githubPluginMetadata = {
     'attachment.put',
     'actor.self',
     'repo.overview',
+    'repo.identity',
   ],
   display: { name: 'GitHub', icon: Buffer.from(GITHUB_MARK_SVG).toString('base64') },
   mutationConditions: { 'pr.merge': ['head'] },
@@ -111,6 +114,8 @@ export const githubPluginMetadata = {
 export interface GitHubOperationOptions {
   readonly token: string | undefined;
   readonly fetch?: Fetch;
+  /** Where answers to reads are kept to be revalidated; absent, every read is full. */
+  readonly cacheDir?: string;
   /** The wait inside a write's read-back; tests replace it so they do not sleep. */
   readonly sleep?: Sleep;
 }
@@ -146,6 +151,7 @@ const readHandlers: { [Op in ReadOp]: ReadHandler<Op> } = {
   'checks.logs': handleGithubChecksLogs,
   'actor.self': handleGithubActorSelf,
   'repo.overview': handleGithubRepoOverview,
+  'repo.identity': handleGithubRepoIdentity,
 };
 
 type ResolveValue = Extract<
@@ -208,8 +214,10 @@ export async function handleGithubOperation(
     // Keyed by the request's own op, the handler takes that request; TypeScript cannot
     // correlate the table's members with the request union on its own.
     const read = readHandlers[request.op] as ReadHandler<ReadOp>;
+    // Wrapped only here, after writes have returned: the reads inside a write are always full.
+    const readFetch = options.cacheDir ? revalidatingFetch(fetchImpl, options.cacheDir) : fetchImpl;
     // A read that fails temporarily is repeated by the host, which records the repeats.
-    return await read(request, fetchImpl, token);
+    return await read(request, readFetch, token);
   } catch (cause) {
     return failure(request.operationId, githubErrorDetail(cause));
   }

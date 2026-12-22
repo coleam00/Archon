@@ -52,6 +52,7 @@ export function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
     name: 'owner/repo',
     repository_url: 'https://github.com/owner/repo.git',
     default_cwd: '/workspace/owner/repo',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -301,6 +302,7 @@ mock.module('../../db/sessions', () => ({
 
 mock.module('../../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  requestRunStop: mock(async () => undefined),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),

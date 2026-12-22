@@ -23,6 +23,7 @@ import { describeListingConformance } from './store-conformance/listing';
 import { describeMetricRecordsConformance } from './store-conformance/metrics';
 import { describePausesAndWaitsConformance } from './store-conformance/pauses-and-waits';
 import { describeResumeReductionConformance } from './store-conformance/resume-reduction';
+import { describeRunHoldConformance } from './store-conformance/run-holds';
 import { describeRunsAndClaimsConformance } from './store-conformance/runs-and-claims';
 import { describeSourceReleaseConformance } from './store-conformance/source-release';
 import { describeOperatorPauseConformance } from './store-conformance/operator-pause';
@@ -73,6 +74,7 @@ export function describeWorkflowStoreConformance(
     describeRunsAndClaimsConformance(current);
     describeAdmissionConformance(current);
     describeCapacityConformance(current);
+    describeRunHoldConformance(current);
     describeCheckoutConformance(current);
     describeStartReceiptConformance(current);
     describeEventFeedConformance(current);

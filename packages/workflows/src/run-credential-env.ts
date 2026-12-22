@@ -90,7 +90,10 @@ type WorkflowGithubCodebaseRecord = NonNullable<
 /** A codebase id, or the record fields that name its GitHub project (`githubAppProject`). */
 type WorkflowGithubCodebase =
   | string
-  | Pick<WorkflowGithubCodebaseRecord, 'repository_url' | 'kind' | 'name' | 'default_cwd'>;
+  | Pick<
+      WorkflowGithubCodebaseRecord,
+      'repository_url' | 'kind' | 'name' | 'default_cwd' | 'storage_key'
+    >;
 
 /**
  * What an App-mode env gets for the GitHub host when the resolver selects no helper chain
@@ -201,7 +204,10 @@ function appTokenEnv({ token, github }: AppInstallation): Record<string, string>
  * so they agree on a run's project.
  */
 export function githubAppProject(
-  codebase: Pick<WorkflowGithubCodebaseRecord, 'repository_url' | 'kind' | 'name' | 'default_cwd'>,
+  codebase: Pick<
+    WorkflowGithubCodebaseRecord,
+    'repository_url' | 'kind' | 'name' | 'default_cwd' | 'storage_key'
+  >,
   github: GitHubHost = resolveGitHubHost()
 ): GitHubTokenProject | null {
   // The folder key is the project's storage key, so config and storage name it alike.

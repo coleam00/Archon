@@ -42,6 +42,7 @@ export const detailFixture: Detail = {
       at: '2026-10-05T10:01:00Z',
     },
     operator_pause: null,
+    stop_request: null,
     event_wait_ref: null,
     resume_refusal: null,
     outcome: 'failed',

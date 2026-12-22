@@ -51,7 +51,12 @@ export interface GitHubEnvelopeContext {
 }
 
 export type GitHubNormalizationResult =
-  | { status: 'normalized'; envelope: ForgeEventEnvelope }
+  | {
+      status: 'normalized';
+      envelope: ForgeEventEnvelope;
+      /** The branches a check's payload says its commit is on; the event itself names none. */
+      branches: string[];
+    }
   | { status: 'unsupported'; reason: string }
   | { status: 'malformed'; reason: string };
 
@@ -132,6 +137,10 @@ const checkRunSchema = baseSchema.extend({
     started_at: z.iso.datetime({ offset: true }).nullable().optional(),
     completed_at: z.iso.datetime({ offset: true }).nullable().optional(),
     pull_requests: z.array(z.object({ number: z.number().int().positive() })),
+    check_suite: z
+      .object({ head_branch: z.string().min(1).nullable().optional() })
+      .nullable()
+      .optional(),
   }),
 });
 const statusSchema = z.object({
@@ -142,6 +151,7 @@ const statusSchema = z.object({
   state: z.string().min(1),
   created_at: z.iso.datetime({ offset: true }).nullable().optional(),
   updated_at: z.iso.datetime({ offset: true }).nullable().optional(),
+  branches: z.array(z.object({ name: z.string().min(1) })).optional(),
   repository: repositorySchema,
   sender: senderSchema,
 });
@@ -177,7 +187,8 @@ function normalizeEnvelope(
   event: ForgeEvent,
   context: GitHubEnvelopeContext,
   sourceActor: SourceActor | null,
-  occurredAt: string | null
+  occurredAt: string | null,
+  branches: string[] = []
 ): GitHubNormalizationResult {
   const envelope = forgeEventEnvelopeSchema.safeParse({
     schemaVersion: 1,
@@ -191,7 +202,7 @@ function normalizeEnvelope(
     event,
   });
   return envelope.success
-    ? { status: 'normalized', envelope: envelope.data }
+    ? { status: 'normalized', envelope: envelope.data, branches }
     : malformed(envelope.error);
 }
 
@@ -432,7 +443,8 @@ function normalizeCheckRun(
       number: pr.number,
     })),
   };
-  return normalizeEnvelope(event, context, sourceActor, occurredAt);
+  const branch = value.check_run.check_suite?.head_branch;
+  return normalizeEnvelope(event, context, sourceActor, occurredAt, branch ? [branch] : []);
 }
 
 function normalizeStatus(
@@ -466,7 +478,8 @@ function normalizeStatus(
           : 'unknown',
     pullRequests: [],
   };
-  return normalizeEnvelope(event, context, sourceActor, occurredAt);
+  const branches = (value.branches ?? []).map(({ name }) => name);
+  return normalizeEnvelope(event, context, sourceActor, occurredAt, branches);
 }
 
 export function normalizeGitHubWebhook(

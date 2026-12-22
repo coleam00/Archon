@@ -9,10 +9,14 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { githubWebhookSourceConfigSchema } from '@archon/adapters/forge/github/source-config';
+import { basename, dirname, join, relative } from 'node:path';
+import { githubSourceBinding } from '@archon/adapters/forge/github/source-config';
+import { writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
+import { getEventsPath } from '@archon/core/workflows/event-files';
+import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
+import { readOrderBindings } from '@archon/core/workflows/trigger-files';
 import { readAsksSettledBindings, readOnBindings } from '@archon/core/workflows/run-ended';
 
 /** The run-ended bindings that read in `directory`. */
@@ -21,7 +25,7 @@ const runEndedIn = async (directory: string) =>
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { parseArgs } from 'node:util';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { cliArgOptions } from '../args';
 import { runPack } from '../routes/commands';
 import { packCommand, type PackBindingsOptions } from './pack';
@@ -38,6 +42,13 @@ import {
 import { timerConfigPath } from '../triggers/timer-job';
 import { installTimer } from './trigger-schedule';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
+
+/** The binding of a generated event file as the GitHub source plugin runs it. */
+async function acceptedBinding(id: string) {
+  const accepted = githubSourceBinding((await readJson(await fileFor(id))) as ConfiguredBinding);
+  if ('refused' in accepted) throw new Error(JSON.stringify(accepted.refused));
+  return accepted.binding;
+}
 
 const DECLARATION = `bindings:
   sweep:
@@ -212,10 +223,6 @@ async function readJson(name: string): Promise<unknown> {
 }
 
 /** The plugin binding an event binding's file holds. */
-async function bindingOf(id: string): Promise<unknown> {
-  return ((await readJson(await fileFor(id))) as { binding: unknown }).binding;
-}
-
 /** The one written file for a binding id; its name carries a digest of the identity. */
 async function fileFor(id: string): Promise<string> {
   const [file, ...others] = (await readdir(out)).filter(name => name.includes(`-${id}-`));
@@ -358,13 +365,8 @@ describe('archon pack bindings', () => {
       repository: 'github.com/acme/widgets',
       binding: 'opened',
     });
-    const config = githubWebhookSourceConfigSchema.parse({
-      version: 1,
-      webhookSecretEnv: 'WEBHOOK_SECRET',
-      host: 'github.com',
-      bindings: [written.binding],
-    });
-    expect(config.bindings[0]).toMatchObject({
+    const accepted = await acceptedBinding('opened');
+    expect(accepted).toMatchObject({
       bindingId: file.replace(/\.json$/, ''),
       resource: 'fixture:github.com/acme/widgets:opened',
       launch: { workflowName: 'fixture-sweep', inputs: { mode: 'slow' } },
@@ -375,7 +377,7 @@ describe('archon pack bindings', () => {
       },
       inputMapping: { number: { source: 'field', field: 'subject.number' } },
     });
-    expect(config.bindings[0]?.item).toEqual({ field: 'subject.number', prefix: 'issue-' });
+    expect(accepted.item).toEqual({ field: 'subject.number', prefix: 'issue-' });
   });
 
   it('writes an event binding that wakes a wait, with the met wait as an input', async () => {
@@ -394,19 +396,14 @@ describe('archon pack bindings', () => {
 `;
     await writePack(WAKE);
     await packCommand('bindings', ['fixture'], options({ repo: 'github.com/acme/widgets' }));
-    const [binding] = githubWebhookSourceConfigSchema.parse({
-      version: 1,
-      webhookSecretEnv: 'WEBHOOK_SECRET',
-      host: 'github.com',
-      bindings: [await bindingOf('checks-done')],
-    }).bindings;
-    expect(binding?.wake).toEqual({
+    const binding = await acceptedBinding('checks-done');
+    expect(binding.wake).toEqual({
       workflow: 'fixture-plan',
       wait: 'checks',
       about: { field: 'check.revision' },
       input: 'plan',
     });
-    expect(binding?.inputMapping).toEqual({
+    expect(binding.inputMapping).toEqual({
       issue: { source: 'field', field: 'check.revision' },
     });
 
@@ -436,20 +433,15 @@ describe('archon pack bindings', () => {
     const github = () => options({ repo: 'github.com/acme/widgets' });
     await writePack(WAKE);
     await packCommand('bindings', ['fixture'], github());
-    const [binding] = githubWebhookSourceConfigSchema.parse({
-      version: 1,
-      webhookSecretEnv: 'WEBHOOK_SECRET',
-      host: 'github.com',
-      bindings: [await bindingOf('checks-done')],
-    }).bindings;
-    expect(binding?.wake).toEqual({
+    const binding = await acceptedBinding('checks-done');
+    expect(binding.wake).toEqual({
       workflow: 'fixture-plan',
       wait: 'checks',
       about: { field: 'check.revision' },
       inputs: { issue: { input: 'issue' }, plan: { item: 'answers' } },
       checkout: 'waiting-run',
     });
-    expect(binding?.inputMapping).toEqual({});
+    expect(binding.inputMapping).toEqual({});
 
     // The read is of the waiting run, so the started workflow's declaration does not count.
     await writePack(WAKE.replace('issue: { input: issue }', 'mode: { input: mode }'));
@@ -482,13 +474,8 @@ describe('archon pack bindings', () => {
     const github = () => options({ repo: 'github.com/acme/widgets' });
     await writePack(INSPECT);
     await packCommand('bindings', ['fixture'], github());
-    const [binding] = githubWebhookSourceConfigSchema.parse({
-      version: 1,
-      webhookSecretEnv: 'WEBHOOK_SECRET',
-      host: 'github.com',
-      bindings: [await bindingOf('inspect')],
-    }).bindings;
-    expect(binding?.checkout).toBe('pr-head');
+    const binding = await acceptedBinding('inspect');
+    expect(binding.checkout).toBe('pr-head');
 
     await writePack(
       INSPECT.replace('      predicates: [{ field: subject.kind, equals: pr }]\n', '')
@@ -866,6 +853,49 @@ describe('archon pack bindings --apply', () => {
     );
   });
 
+  it('registers every fire-only binding, and one takes orders only while it declares them', async () => {
+    const order = `    item: { field: ref }
+    order:
+      kind: issue
+      item: { field: subject.number, prefix: ticket- }
+      inputs: { link: { event: subject.url } }
+`;
+    const pack = (extra: string) => `bindings:
+  drain:
+    workflow: fixture-sweep
+    resource: drain
+    overlap: queue
+  intake:
+    workflow: fixture-sweep
+    resource: intake
+    overlap: queue
+${extra}`;
+    const apply = async (extra: string) => {
+      await writePack(pack(extra));
+      await packCommand('bindings', ['fixture'], options({ apply: true }));
+      return existsSync(triggers()) ? registered() : [];
+    };
+    const orders = async () => (await readOrderBindings(triggers())).bindings;
+    // Registered, so `event list` can show the command that fires each.
+    const files = await apply('');
+    expect(files).toHaveLength(2);
+    expect(await orders()).toEqual([]);
+    expect(await apply(order)).toEqual(files);
+    const file = files.find(name => name.includes('-intake-'));
+    expect(await orders()).toMatchObject([
+      {
+        file: join(triggers(), file ?? ''),
+        config: {
+          order: { kind: 'issue', accepts: [] },
+          pack: { repository: 'git.example.com/acme/widgets', binding: 'intake' },
+        },
+      },
+    ]);
+    expect(logSpy.mock.calls.flat().join('\n')).toContain('archon item order --url <url>');
+    expect(await apply('')).toEqual(files);
+    expect(await orders()).toEqual([]);
+  });
+
   it('records the host of a file it removes when no earlier command had', async () => {
     const triggerHost = join(root, 'home', 'trigger-host.json');
     await writePack(RUN_ENDED_DECLARATION);
@@ -1037,7 +1067,11 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
    */
   async function tree(dir: string): Promise<Record<string, Buffer>> {
     if (!existsSync(dir)) return {};
-    const names = (await readdir(dir)).sort();
+    const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+    const names = entries
+      .filter(entry => entry.isFile())
+      .map(entry => relative(dir, join(entry.parentPath, entry.name)))
+      .sort();
     return Object.fromEntries(
       await Promise.all(names.map(async name => [name, await readFile(join(dir, name))]))
     );
@@ -1125,24 +1159,17 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     return printed.split('\n').some(entry => entry.trim().replace(/ +/g, ' ') === line);
   }
 
-  /** A sources file whose GitHub source holds `bindingId` second, as the operator copied it. */
-  async function sourcesWith(bindingId: string): Promise<string> {
-    const sources = join(root, 'sources.json');
-    await writeFile(
-      sources,
-      JSON.stringify({
-        version: 1,
-        sources: [
-          {
-            sourceInstanceId: 'github',
-            module: 'archon:github',
-            config: { bindings: [{ bindingId: 'other' }, { bindingId }] },
-          },
-        ],
-      })
-    );
-    process.env.ARCHON_WEBHOOK_SOURCES = sources;
-    return sources;
+  /** Registers `bindingId` in the owned event files; returns its file. */
+  async function registered(bindingId: string): Promise<string> {
+    const files = await writeEventFiles([
+      {
+        sourceInstanceId: 'github',
+        module: 'archon:github',
+        config: {},
+        bindings: [{ binding: { bindingId } }],
+      },
+    ]);
+    return files[bindingId] ?? '';
   }
 
   it('unschedules and removes a dropped timer, reschedules a changed one, and names a dropped event binding, leaving hand-written ones', async () => {
@@ -1162,8 +1189,8 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     const openedId = (
       JSON.parse(await readFile(opened, 'utf8')) as { binding: { bindingId: string } }
     ).binding.bindingId;
-    const sources = await sourcesWith(openedId);
-    const sourcesBytes = await readFile(sources, 'utf8');
+    const owned = await registered(openedId);
+    const events = await tree(getEventsPath());
 
     await writePack(UPDATED);
     const before = { out: await tree(out), definitions: await tree(definitions) };
@@ -1182,7 +1209,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     for (const dropped of [nightly, followUp, opened])
       expect(hasLine(planned, `remove (out) ${basename(dropped)}`)).toBe(true);
     expect(planned).toContain(
-      `event binding dropped: ${openedId} (${opened}) at ${sources} sources[0] ('github') config.bindings[1]`
+      `event binding dropped: ${openedId} (${opened}); it is still registered, remove it: archon event remove ${openedId}`
     );
     expect(planned).toContain('run-as user not checked');
     expect(
@@ -1208,8 +1235,8 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(await intervalFiring(schedules, sweep)).toBe(600);
     expect(await jobFilesFiring(schedules, definitions, handConfig)).toEqual(handJob);
     expect(await readFile(join(out, 'mine.json'), 'utf8')).toBe('{"hand":true}\n');
-    // Archon reads the plugin config and never writes it.
-    expect(await readFile(sources, 'utf8')).toBe(sourcesBytes);
+    // An apply names the dropped event binding and leaves the owned files as they are.
+    expect(await tree(getEventsPath())).toEqual(events);
     expect(applied.out.removed.sort()).toEqual(
       [nightly, followUp, opened].map(file => basename(file)).sort()
     );
@@ -1223,7 +1250,8 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
       {
         bindingId: openedId,
         file: opened,
-        location: `${sources} sources[0] ('github') config.bindings[1]`,
+        registered: [owned],
+        remove: `archon event remove ${openedId}`,
       },
     ]);
   });
@@ -1337,7 +1365,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     const openedId = (
       JSON.parse(await readFile(opened, 'utf8')) as { binding: { bindingId: string } }
     ).binding.bindingId;
-    const sources = await sourcesWith(openedId);
+    const owned = await registered(openedId);
 
     await writePack(
       PACK.replace(
@@ -1350,7 +1378,8 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
       {
         bindingId: openedId,
         file: opened,
-        location: `${sources} sources[0] ('github') config.bindings[1]`,
+        registered: [owned],
+        remove: `archon event remove ${openedId}`,
       },
     ]);
   });
@@ -1752,11 +1781,6 @@ describe('archon pack bindings: --labellers', () => {
         )
       )
     );
-  // An event file holds the plugin's binding under `binding`.
-  const selectorOf = (document: Record<string, unknown> | undefined) =>
-    (document?.binding as { selector?: Record<string, unknown> } | undefined)?.selector;
-  const predicatesOf = (document: Record<string, unknown> | undefined): unknown =>
-    selectorOf(document)?.predicates;
   /** `archon pack bindings fixture …` as the CLI parses and routes it. */
   const cli = async (...flags: string[]): Promise<void> => {
     const args = [
@@ -1786,44 +1810,24 @@ describe('archon pack bindings: --labellers', () => {
     });
   };
 
-  it('adds the actor predicate to every label binding, and changes nothing else', async () => {
+  it("keeps the labellers beside each label binding's generated part, which it leaves unchanged", async () => {
     await writePack(LABELLED);
     await cli('--cwd', cwd);
     const before = await documents();
-    // Without the flag each label selector holds exactly what the pack declares.
-    expect(predicatesOf(before[await fileFor('ordered')])).toEqual([
-      { field: 'label.name', equals: 'factory' },
-      { field: 'label.actor.login', in: ['Wirasm'] },
-    ]);
-    expect(predicatesOf(before[await fileFor('any-label')])).toBeUndefined();
-    expect(predicatesOf(before[await fileFor('relabelled')])).toBeUndefined();
-
     await cli('--cwd', cwd, '--labellers', 'Wirasm, octo,wirasm', '--force');
 
-    const after = await documents();
-    const actor = { field: 'label.actor.login', in: ['Wirasm', 'octo'] };
     const expected = { ...before };
     for (const id of LABEL_BINDINGS) {
       const file = await fileFor(id);
-      const document = before[file] ?? {};
-      expected[file] = {
-        ...document,
-        binding: {
-          ...(document.binding as object),
-          selector: {
-            ...selectorOf(document),
-            predicates: [...((predicatesOf(document) as unknown[] | undefined) ?? []), actor],
-          },
-        },
-      };
+      expected[file] = { ...before[file], settings: { labellers: ['Wirasm', 'octo'] } };
     }
     // Every other file is what the command writes without the flag.
-    expect(after).toEqual(expected);
+    expect(await documents()).toEqual(expected);
     // The pack's own, narrower labeller list stays beside the operator's.
-    expect(predicatesOf(after[await fileFor('ordered')])).toEqual([
+    expect((await acceptedBinding('ordered')).selector.predicates).toEqual([
       { field: 'label.name', equals: 'factory' },
       { field: 'label.actor.login', in: ['Wirasm'] },
-      actor,
+      { field: 'label.actor.login', in: ['Wirasm', 'octo'] },
     ]);
   });
 

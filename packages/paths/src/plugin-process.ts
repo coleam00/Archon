@@ -37,19 +37,25 @@ export async function inspectProcessGroups(
   return members;
 }
 
+/** Wait for every group of `pgids` to leave the listing; returns those still in it after `timeoutMs`. */
+export async function awaitProcessGroupsGone(
+  pgids: readonly number[],
+  timeoutMs: number
+): Promise<number[]> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    const running = [...new Set(await inspectProcessGroups(pgids))];
+    if (running.length === 0 || Date.now() >= deadline) return running;
+    await new Promise<void>(resolve => setTimeout(resolve, 25));
+  }
+}
+
 export async function confirmProcessGroupsGone(
   pgids: readonly number[],
   timeoutMs: number
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    const members = await inspectProcessGroups(pgids);
-    if (members.length === 0) return;
-    if (Date.now() >= deadline) {
-      throw new Error(`Process groups still running: ${[...new Set(members)].join(', ')}`);
-    }
-    await new Promise<void>(resolve => setTimeout(resolve, 25));
-  }
+  const running = await awaitProcessGroupsGone(pgids, timeoutMs);
+  if (running.length > 0) throw new Error(`Process groups still running: ${running.join(', ')}`);
 }
 
 export function validateCommand(command: string): string | undefined {

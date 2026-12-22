@@ -43,11 +43,16 @@ export function heldItemLead(item: RunAttentionQueueItem): string {
       return stalledLines(item)[0] ?? '';
     case 'unreadable':
       return unreadableRunLines(CLI_WORKFLOW_SURFACE, { ...item, runId: item.run.id })[0] ?? '';
+    case 'stopping':
+      return `stopping since ${item.stopRequested.at}; its executor records it cancelled, nobody has to act`;
     case 'owner_lost': {
       // It still holds what it took: its item, and the slot of a resource it runs under.
       const holding = item.item === undefined ? '' : `, holding item ${item.item.key}`;
       if (item.start !== undefined)
         return `admitted but not started, and no process runs it${holding}`;
+      // The executor that would record the cancel is gone: only abandon ends the run.
+      if (item.stopRequested !== undefined)
+        return `stop requested at ${item.stopRequested.at}, but no live owner carries it out${holding}`;
       return item.observedStatus === 'pending'
         ? `never started, and the process that made it is gone${holding}`
         : `${item.observedStatus} but its owner is gone${holding}`;

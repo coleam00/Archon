@@ -22,7 +22,8 @@ import {
  * A host that executes workflows: it can start, resume or pause runs, so this process owes
  * the item tracker's exit pass. `preparesOnly` is a host that prepares starts with the forge
  * credential and hands each admitted run to a detached executor (`startWrittenStarts`). That
- * executor activates the tracker and makes the pass, so this process makes none.
+ * executor activates the tracker and makes the pass, so this process makes none. A command that
+ * only reads a forge with a project's credential takes it too (`createProjectCredentialEnv`).
  */
 export interface CliWorkflowExecution {
   forgeTrustedEnv: NodeJS.ProcessEnv;

@@ -1,12 +1,15 @@
 /**
  * The generated files of `archon pack bindings`, and the steps it prints that register each
- * kind: `trigger add` for a run-ended or asks-settled file and `trigger schedule install` for
- * a timer unless `--apply` did, `trigger fire` to check a timer or start a fire-only file,
- * and the plugin config for an event binding.
+ * kind: `trigger add` for a file the engine reads from the triggers directory (`registeredAs`)
+ * and `trigger schedule install` for a timer unless `--apply` did, `trigger fire` to check a
+ * timer or start a fire-only file, `item order` for one that takes orders, and `event add` for
+ * an event binding.
  */
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import type { PackBindingKind } from '@archon/workflows/schemas/pack-bindings';
 import type { Target } from './pack-target';
+
+const ORDER_COMMAND = 'archon item order --url <url>';
 
 export interface Generated {
   id: string;
@@ -17,8 +20,23 @@ export interface Generated {
   outcome?: string;
   /** The option an asks-settled file starts on; one file per option, when it names any. */
   option?: string;
+  /** Set when a fire-only file takes orders (`order` in the pack's binding). */
+  order?: true;
   /** The logins `--labellers` limited this label binding to, when it did. */
   labellers?: string[];
+}
+
+/**
+ * What `item` is registered in the triggers directory as, or null for a file that is not: the
+ * one rule for which files an apply registers. Nothing starts a `fire` one by itself; it is
+ * there so Archon knows the file its command fires.
+ */
+export function registeredAs({
+  kind,
+  order,
+}: Generated): 'run_ended' | 'asks_settled' | 'order' | 'fire' | null {
+  if (kind === 'run_ended' || kind === 'asks_settled') return kind;
+  return order === true ? 'order' : kind === 'fire' ? 'fire' : null;
 }
 
 /** How to register files the engine reads from the triggers directory. */
@@ -34,8 +52,24 @@ function triggerAddSteps(files: readonly Generated[], heading: string, starts: s
   ];
 }
 
+/** How the fire-only files are registered, unless an apply did, and started. */
+function fireSteps(fires: readonly Generated[], applied: boolean): string[] {
+  if (fires.length === 0) return [];
+  return [
+    '',
+    'Fire-only bindings. Nothing schedules these; a run or an operator starts each with:',
+    ...fires.flatMap(fire => [
+      ...(!applied && registeredAs(fire) === 'fire'
+        ? [`  archon trigger add ${shellWord(fire.path)}`]
+        : []),
+      `  archon trigger fire --binding ${shellWord(fire.path)}`,
+    ]),
+    `${applied ? 'Each is registered' : '`trigger add` registers one'}, so \`archon event list\` shows the command that fires it.`,
+  ];
+}
+
 /**
- * What registers each file. An apply has registered the run-ended and asks-settled ones, and
+ * What registers each file. An apply has registered those the engine reads (`registeredAs`), and
  * its plan has scheduled each timer or printed the command that does.
  */
 export function nextSteps(
@@ -43,19 +77,27 @@ export function nextSteps(
   target: Target,
   applied: boolean
 ): string[] {
+  const orders = generated.filter(g => registeredAs(g) === 'order');
   const lines = applied
-    ? []
+    ? orders.length === 0
+      ? []
+      : [
+          '',
+          'Order bindings. An operator orders an item of the repository with:',
+          `  ${ORDER_COMMAND}`,
+        ]
     : [
         ...triggerAddSteps(
-          generated.filter(g => g.kind === 'run_ended'),
+          generated.filter(g => registeredAs(g) === 'run_ended'),
           'Run-ended bindings',
           'when a run on an item ends with its outcome'
         ),
         ...triggerAddSteps(
-          generated.filter(g => g.kind === 'asks_settled'),
+          generated.filter(g => registeredAs(g) === 'asks_settled'),
           'Asks-settled bindings',
           'when the asks a run left on an item are settled'
         ),
+        ...triggerAddSteps(orders, 'Order bindings', `when an operator runs \`${ORDER_COMMAND}\``),
       ];
   const timers = generated.filter(g => g.kind === 'timer');
   const events = generated.filter(g => g.kind === 'event');
@@ -75,20 +117,18 @@ export function nextSteps(
       );
     }
   }
-  const fires = generated.filter(g => g.kind === 'fire');
-  if (fires.length > 0) {
-    lines.push(
-      '',
-      'Fire-only bindings. Nothing schedules these; a run or an operator starts each with:'
-    );
-    lines.push(...fires.map(fire => `  archon trigger fire --binding ${shellWord(fire.path)}`));
-  }
+  lines.push(
+    ...fireSteps(
+      generated.filter(g => g.kind === 'fire'),
+      applied
+    )
+  );
   if (events.length > 0) {
     lines.push(
       '',
-      `Event bindings. Add each file's "binding" object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names. A server starts them when its install's trigger host is ${target.hostId} (trigger whoami prints it):`
+      `Event bindings. Add each to the install's event source (\`archon event list\` shows it). A running watcher uses it on its next pass; reading needs a GitHub credential and a source that observes (\`archon event source set <id> --every 180\`). A server starts them when its install's trigger host is ${target.hostId} (trigger whoami prints it):`
     );
-    for (const event of events) lines.push(`  ${event.path}`);
+    for (const event of events) lines.push(`  archon event add ${shellWord(event.path)}`);
   }
   return lines;
 }

@@ -260,6 +260,7 @@ ${isolation ? '    isolation: inherit' : ''}
             name: 'folder',
             repository_url: null,
             default_cwd: cwd,
+            storage_key: null,
             kind: 'folder',
           });
         }
@@ -495,6 +496,7 @@ nodes:
           },
           baseBranch: 'child-release',
           branchName: `archon/task-${req.parentRun.id.slice(0, 8)}-child-0`,
+          creationWarnings: [],
         };
       },
     };
@@ -813,6 +815,7 @@ nodes:
           envId: `env-${req.nodeId}`,
           baseBranch: 'child-release',
           branchName: `archon/task-${req.parentRun.id.slice(0, 8)}-${req.nodeId}-child-0`,
+          creationWarnings: [],
         };
       },
     };

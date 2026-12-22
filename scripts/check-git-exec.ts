@@ -12,6 +12,14 @@ import ts from 'typescript';
  * wrapped in `promisify`) or of `Bun.spawn`/`Bun.spawnSync`, whose command is the literal
  * `'git'`, an array starting with it, or a command string starting with `git `. A command held
  * in a variable is not seen; the check guards against the plain call, not against evasion.
+ *
+ * It also refuses the `git worktree` and `git branch` commands that read every worktree's admin
+ * entry anywhere but `runWorktreeCommand`, which owns the wait for an entry another start is
+ * still writing. It looks at any array holding the arguments, not only at an `execFileAsync`
+ * call, so one built in a variable or passed to a runner is seen too.
+ *
+ * `git fetch` reads the entries as well, and `fetchWithRetry` owns its wait. The check refuses
+ * the literal `'fetch'` as an array element or a call argument anywhere else.
  */
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -34,6 +42,25 @@ export const ALLOWED: ReadonlyMap<string, string> = new Map([
     'a probe of the installed git that only tests import',
   ],
 ]);
+
+/** The one file that may spell a command that reads worktree entries. */
+export const WORKTREE_COMMAND_FILE = 'packages/git/src/worktree-command.ts';
+
+/** The one file that may spell a `git fetch`. */
+export const FETCH_FILE = 'packages/git/src/fetch.ts';
+
+/** Files that may fetch without the owner's wait, each with why. */
+export const FETCH_ALLOWED: ReadonlyMap<string, string> = new Map([
+  [
+    'packages/cli/src/commands/plugin-pack.ts',
+    'fetches into a bare repository it has just created, which has no linked worktrees',
+  ],
+]);
+
+/** `git worktree` subcommands that read every entry; `prune` succeeds on a half-written one. */
+const ENTRY_READERS = new Set(['add', 'list', 'lock', 'unlock', 'remove', 'move', 'repair']);
+/** `git branch` options that succeed on a half-written entry; any other is refused. */
+const SAFE_BRANCH_OPTIONS = new Set(['--no-track', '--set-upstream-to', '--show-current']);
 
 const CHILD_PROCESS = new Set(['child_process', 'node:child_process']);
 const STARTERS = new Set(['execFile', 'execFileSync', 'spawn', 'spawnSync', 'exec', 'execSync']);
@@ -92,6 +119,61 @@ function promisifiedStarter(
     : undefined;
 }
 
+/** Whether an array spells a git command that reads every worktree's admin entry. */
+function readsWorktreeEntries(node: ts.ArrayLiteralExpression): boolean {
+  return node.elements.some((element, index) => {
+    const next = node.elements[index + 1];
+    if (!ts.isStringLiteralLike(element) || !next || !ts.isStringLiteralLike(next)) return false;
+    if (element.text === 'worktree') return ENTRY_READERS.has(next.text);
+    return (
+      element.text === 'branch' && next.text.startsWith('-') && !SAFE_BRANCH_OPTIONS.has(next.text)
+    );
+  });
+}
+
+/** The `line: message` of each command in `text` that only `runWorktreeCommand` may run. */
+export function checkWorktreeCommands(file: string, text: string): string[] {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const failures: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isArrayLiteralExpression(node) && readsWorktreeEntries(node)) {
+      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      failures.push(
+        `${file}:${line} runs a git command that reads every worktree's entry; use runWorktreeCommand from @archon/git/worktree-command, which waits out an entry another start is writing`
+      );
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return failures;
+}
+
+/** Whether a node hands on the word `fetch` as a command's argument: in an array or a call. */
+function spellsFetch(node: ts.Node): boolean {
+  if (!ts.isStringLiteralLike(node) || node.text !== 'fetch') return false;
+  return (
+    ts.isArrayLiteralExpression(node.parent) ||
+    (ts.isCallExpression(node.parent) && node.parent.arguments.includes(node))
+  );
+}
+
+/** The `line: message` of each `git fetch` in `text` that only `fetchWithRetry` may run. */
+export function checkFetches(file: string, text: string): string[] {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const failures: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (spellsFetch(node)) {
+      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      failures.push(
+        `${file}:${line} runs git fetch, which reads every worktree's entry; use fetchWithRetry from @archon/git, which waits out an entry another start is writing`
+      );
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return failures;
+}
+
 /** The `line: message` of each place `source` starts git itself. */
 export function checkSource(file: string, text: string): string[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
@@ -122,20 +204,45 @@ export function checkSource(file: string, text: string): string[] {
   return failures;
 }
 
+/**
+ * What `check` finds in `sources` outside the `allowed` files. An allowed file in which it finds
+ * nothing, or that is gone, fails too, so the list stays true.
+ */
+function foundOutside(
+  sources: ReadonlyMap<string, string>,
+  check: (file: string, text: string) => string[],
+  allowed: readonly string[],
+  what: string
+): string[] {
+  const stale = allowed.filter(file => check(file, sources.get(file) ?? '').length === 0);
+  return [
+    ...[...sources].flatMap(([file, text]) => (allowed.includes(file) ? [] : check(file, text))),
+    ...stale.map(file => `${file} no longer ${what} or is gone; update check-git-exec.ts`),
+  ];
+}
+
 export function checkRepository(root = ROOT): string[] {
-  const failures: string[] = [];
-  const files = [...new Bun.Glob('packages/*/src/**/*.ts').scanSync({ cwd: root })]
-    .map(file => file.replaceAll('\\', '/'))
-    .filter(file => !isTestSource(file) && !file.endsWith('.d.ts'));
-  for (const file of files) {
-    const starts = checkSource(file, readFileSync(resolve(root, file), 'utf8'));
-    if (!ALLOWED.has(file)) failures.push(...starts);
-    else if (starts.length === 0)
-      failures.push(`${file} no longer starts git; remove it from ALLOWED in check-git-exec.ts`);
-  }
-  for (const file of ALLOWED.keys())
-    if (!files.includes(file)) failures.push(`${file} is allowed to start git but does not exist`);
-  return failures;
+  const sources = new Map(
+    [...new Bun.Glob('packages/*/src/**/*.ts').scanSync({ cwd: root })]
+      .map(file => file.replaceAll('\\', '/'))
+      .filter(file => !isTestSource(file) && !file.endsWith('.d.ts'))
+      .map(file => [file, readFileSync(resolve(root, file), 'utf8')])
+  );
+  return [
+    ...foundOutside(sources, checkSource, [...ALLOWED.keys()], 'starts git'),
+    ...foundOutside(
+      sources,
+      checkWorktreeCommands,
+      [WORKTREE_COMMAND_FILE],
+      'spells a worktree command'
+    ),
+    ...foundOutside(
+      sources,
+      checkFetches,
+      [FETCH_FILE, ...FETCH_ALLOWED.keys()],
+      'spells a git fetch'
+    ),
+  ];
 }
 
 if (import.meta.main) {

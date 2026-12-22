@@ -623,7 +623,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
           item => 'kind' in item && item.kind === 'stopped'
         );
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       // pr-7 merges at 08:00Z; its first run failed before that, the later ones run now.

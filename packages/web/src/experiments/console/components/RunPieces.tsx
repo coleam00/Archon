@@ -402,11 +402,16 @@ const ACTION_CLASS =
 
 /** Log and Cancel. Cancel asks first and reports a refusal exactly as the run page does. */
 export function RunActions({ run, className }: { run: Run; className: string }): ReactElement {
-  const { busy, error, call } = useRunActions(run);
+  const { busy, error, notice, call } = useRunActions(run);
   return (
     <div className={`flex flex-wrap items-center gap-2 ${className}`}>
       {error !== null ? (
         <span className="whitespace-pre-line font-mono text-console-11 text-error">{error}</span>
+      ) : null}
+      {notice !== null ? (
+        <span role="status" className="font-mono text-console-11 text-text-secondary">
+          {notice}
+        </span>
       ) : null}
       <Link
         to={runDetailPath(run)}
@@ -417,7 +422,7 @@ export function RunActions({ run, className }: { run: Run; className: string }):
         <AlignLeft aria-hidden className="h-3 w-3" />
         Log
       </Link>
-      {run.status === 'running' ? (
+      {run.status === 'running' && run.stopping !== true ? (
         <button
           type="button"
           onClick={event => {

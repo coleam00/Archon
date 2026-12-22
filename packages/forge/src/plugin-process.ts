@@ -48,7 +48,8 @@ const SAFE_ENV = new Set([
 export function pluginProcessEnv(
   env: NodeJS.ProcessEnv,
   token?: string,
-  forge?: PluginMetadata['forge']
+  forge?: PluginMetadata['forge'],
+  readCacheDir?: string
 ): NodeJS.ProcessEnv {
   const clean: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(env)) {
@@ -56,7 +57,18 @@ export function pluginProcessEnv(
   }
   if (forge === 'github' && env.GITHUB_URL !== undefined) clean.GITHUB_URL = env.GITHUB_URL;
   if (token !== undefined) clean.ARCHON_FORGE_TOKEN = token;
+  if (readCacheDir !== undefined) clean.ARCHON_FORGE_CACHE_DIR = readCacheDir;
   return clean;
+}
+
+/**
+ * Print what a plugin that answered wrote to stderr, already masked by `runPluginProcess`. The
+ * answer does not show a degraded plugin, such as one whose read cache cannot be written. It
+ * reaches whoever reads this process's stderr; an installed wake job discards its own.
+ */
+export function relayStderr(plugin: string, stderr: string): void {
+  const text = stderr.trim().slice(0, 1000);
+  if (text !== '') process.stderr.write(`Forge plugin ${plugin}: ${text}\n`);
 }
 
 export async function runPluginProcess(
@@ -69,6 +81,8 @@ export async function runPluginProcess(
     /** The remote address in `stdin`; its credentials are masked in stderr. */
     remote?: string | null;
     forge?: PluginMetadata['forge'];
+    /** Where the plugin may keep answers to reads; see `DispatchOptions.readCacheDir`. */
+    readCacheDir?: string;
     timeoutMs?: number;
     maxOutputBytes?: number;
     signal?: AbortSignal;
@@ -110,7 +124,7 @@ export async function runPluginProcess(
     try {
       child = spawn(argv.command, [...argv.args, ...operationArgs], {
         detached: process.platform !== 'win32',
-        env: pluginProcessEnv(options.env, options.token, options.forge),
+        env: pluginProcessEnv(options.env, options.token, options.forge, options.readCacheDir),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
         timeout: (options.timeoutMs ?? FORGE_PLUGIN_TIMEOUT_MS) + 5_000,

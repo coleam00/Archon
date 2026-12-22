@@ -53,12 +53,12 @@ import {
   removeTempTree,
 } from '@archon/paths/test-utils';
 
-// Loggers take their level when created, and most are created on first use, so every
-// debug and trace line of the paths below is captured.
+// Every debug and trace line of the paths below is captured.
 rootLogger.level = 'trace';
 
 const { startPlatformAdapters } = await import('./platform-adapters');
-const { createProjectForgeReader, projectCredentialEnv } = await import('./services/project-forge');
+const { createProjectForgeReader } = await import('./services/project-forge');
+const { projectCredentialEnv } = await import('@archon/adapters/project-forge-access');
 const { createGitCredentialHandler } = await import(
   '@archon/core/github-auth/git-credential-source'
 );
@@ -429,6 +429,7 @@ function cloneStore(): Parameters<typeof clone.cloneRepository>[0] {
       name: input.name,
       repository_url: input.repository_url ?? null,
       default_cwd: input.default_cwd,
+      storage_key: null,
       default_branch: input.default_branch ?? null,
       ai_assistant_type: 'claude',
       commands: {},
@@ -498,6 +499,7 @@ function widgetCodebase() {
     name: 'acme/widget',
     repository_url: `${webUrl}/acme/widget.git`,
     default_cwd: join(process.env.ARCHON_HOME ?? '', 'widget'),
+    storage_key: null,
   };
 }
 
@@ -670,7 +672,7 @@ const PATHS: TokenPath[] = [
               'acme',
               'widget',
               'main',
-              { name: 'acme/widget', default_cwd: target },
+              { name: 'acme/widget', default_cwd: target, storage_key: null },
               false
             );
             if (mode === 'ok') await ready;

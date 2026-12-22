@@ -399,6 +399,7 @@ describe('GitHub credentials', () => {
       name: 'demo',
       repository_url: repositoryUrl,
       default_cwd: '/tmp',
+      storage_key: null,
       kind: 'repo' as const,
     }));
 
@@ -521,6 +522,7 @@ describe('GitHub credentials', () => {
       name: 'services',
       repository_url: null,
       default_cwd: '/tmp/services',
+      storage_key: null,
       kind: 'folder' as const,
     }));
     const folderRun = async (deps: Partial<WorkflowDeps> = {}) => {
@@ -954,6 +956,7 @@ describe("the run's repository for its exec nodes", () => {
         name: 'project',
         repository_url: 'https://github.com/o/r.git',
         default_cwd: '/tmp',
+        storage_key: null,
         kind: 'repo' as const,
       })),
     });

@@ -3,7 +3,7 @@ import { resolve } from 'path';
 import type { IGitHubAppAuthProvider } from '@archon/core';
 import { repositoryCredentials, setupAppRepository } from '@archon/core/handlers/clone';
 import { findGitHubPatKey, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
-import { ensureProjectStructure, resolveRepoProjectIdentity } from '@archon/paths';
+import { ensureProjectStorage, type ProjectStorageIdentity } from '@archon/paths';
 import {
   addSafeDirectory,
   cloneRepository,
@@ -35,21 +35,12 @@ export function ensureRepoReady(
   owner: string,
   repo: string,
   defaultBranch: string,
-  codebase: { name: string; default_cwd: string },
+  codebase: ProjectStorageIdentity,
   shouldSync: boolean
 ): Promise<void> {
   const key = resolve(codebase.default_cwd);
   const prepare = () =>
-    prepareRepository(
-      webUrl,
-      auth,
-      owner,
-      repo,
-      defaultBranch,
-      codebase.default_cwd,
-      codebase.name,
-      shouldSync
-    );
+    prepareRepository(webUrl, auth, owner, repo, defaultBranch, codebase, shouldSync);
   const previous = repositoryReadiness.get(key) ?? Promise.resolve();
   const pending = previous.then(prepare, prepare).finally(() => {
     if (repositoryReadiness.get(key) === pending) repositoryReadiness.delete(key);
@@ -64,17 +55,17 @@ async function prepareRepository(
   owner: string,
   repo: string,
   defaultBranch: string,
-  repoPath: string,
-  projectName: string,
+  project: ProjectStorageIdentity,
   shouldSync: boolean
 ): Promise<void> {
-  if (await isExistingCheckout(repoPath, owner, repo, projectName)) {
+  const repoPath = project.default_cwd;
+  if (await isExistingCheckout(repoPath, owner, repo, project)) {
     await addSafeDirectory(toRepoPath(repoPath));
     await ensureRepositorySetup(auth, repoPath);
     if (shouldSync) await syncCheckout(repoPath, defaultBranch);
     return;
   }
-  await cloneIntoProject(webUrl, auth, owner, repo, repoPath, projectName);
+  await cloneIntoProject(webUrl, auth, owner, repo, project);
   await ensureRepositorySetup(auth, repoPath);
 }
 
@@ -102,16 +93,14 @@ async function cloneIntoProject(
   auth: ReadinessAuth,
   owner: string,
   repo: string,
-  repoPath: string,
-  projectName: string
+  project: ProjectStorageIdentity
 ): Promise<void> {
+  const repoPath = project.default_cwd;
   getLog().info({ owner, repo, repoPath }, 'github.repo_cloning');
 
   // Create project structure (source/, worktrees/, artifacts/, logs/) before
   // cloning so worktree paths resolve correctly on first webhook clone.
-  const storage = resolveRepoProjectIdentity(projectName, repoPath);
-  if (!storage) throw new Error(`Cannot derive project storage for ${repoPath}`);
-  await ensureProjectStructure(storage.owner, storage.repo);
+  await ensureProjectStorage(project);
 
   // `/clone` decides credentials through the same function, from the URL being cloned.
   const repoUrl = `${webUrl}/${owner}/${repo}.git`;

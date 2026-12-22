@@ -245,9 +245,10 @@ export const WORKFLOW_EVENT_TYPES = [
   // `data.notice` is the composed message; absence means not deprecated OR the run
   // predates this event type.
   'workflow_deprecation_notice',
-  // A notice a node of the run emitted (`workflow notice`): something the run did that
-  // nobody has to act on. `data` is `workflowNoticeDataSchema`: `text`, `labels` and the
-  // emitting `node`; the row's timestamp is when. Never pauses the run.
+  // A notice: something about the run that never pauses it and cannot be answered. A node
+  // emits one (`workflow notice`), and so does the engine, as a run starts (`run-start.ts`)
+  // or a trigger fire is skipped. `data` is `workflowNoticeDataSchema`: `text`, `labels` and
+  // the emitting `node`, null for the engine's; the row's timestamp is when.
   'workflow_notice',
   // The engine sent a stalled session a message, or found its provider cannot take one.
   // `data` is `stallMessageEventDataSchema` (`schemas/workflow-event.ts`).

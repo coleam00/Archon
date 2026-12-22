@@ -28,10 +28,14 @@ import { indexDependencies } from '../graph-plan';
 import type { IncludeCommandContent } from '../compiled-command';
 import { checkNodeReferences, priorRefIds, type DagScope } from './dag-references';
 
+import { parseWholeInputsRef } from '../output-ref';
+import { resumeSubject } from './session-inputs';
+
 /** What a nested `validateDagStructure` call inherits from the scopes around it. */
 export interface DagContext {
   readonly enclosingNodes?: ReadonlyMap<string, AuthoredNode>;
   readonly includeAliases?: ReadonlyMap<string, string>;
+  readonly sessionInputs?: ReadonlySet<string>;
   readonly eligibleResumeSources?: ReadonlyMap<string, AuthoredNode>;
   readonly loopBodyIds?: ReadonlySet<string>;
   readonly commandContents?: ReadonlyMap<string, IncludeCommandContent>;
@@ -90,6 +94,7 @@ export function validateDagStructure(
     enclosingNodes,
     includeAliases,
     eligibleResumeSources,
+    sessionInputs: context.sessionInputs,
     loopBodyIds,
     commandContents,
     transitiveDepsOf: transitiveDepsLookup(nodes),
@@ -238,6 +243,16 @@ function checkSuspensionOrdering(
   return null;
 }
 
+function sessionResumeInputError(
+  nodeId: string,
+  input: string,
+  inputs: ReadonlySet<string> | undefined
+): string | null {
+  return inputs?.has(input) === true
+    ? null
+    : `Node '${nodeId}' context.resume names input '${input}', which is not a session input`;
+}
+
 /**
  * A same-scope source must be transitively upstream within the scope; an enclosing source
  * is proven at group entry, separately from output visibility.
@@ -247,12 +262,14 @@ function checkResumeAncestry(node: AuthoredNode, scope: DagScope): string | null
   if (!isNodeContextResume(node.context)) return null;
   const { nodesById, enclosingNodes, eligibleResumeSources } = scope;
   const sourceId = node.context.resume;
+  const input = parseWholeInputsRef(sourceId);
+  if (input !== undefined) return sessionResumeInputError(node.id, input, scope.sessionInputs);
   const source = nodesById.get(sourceId) ?? eligibleResumeSources?.get(sourceId);
   if (source === undefined && enclosingNodes?.has(sourceId)) {
-    return `Node '${node.id}' context.resume source '${sourceId}' is not an upstream dependency of the loop_group`;
+    return `${resumeSubject(node)} source '${sourceId}' is not an upstream dependency of the loop_group`;
   }
   if (source === undefined) {
-    return `Node '${node.id}' context.resume references unknown node '${sourceId}'`;
+    return `${resumeSubject(node)} references unknown node '${sourceId}'`;
   }
   // An include names the session of the node its workflow returns. Expansion rebinds the
   // reference to that node and validates the flattened graph again, so the node it
@@ -261,10 +278,10 @@ function checkResumeAncestry(node: AuthoredNode, scope: DagScope): string | null
     const alias = scope.includeAliases?.get(sourceId);
     const found =
       alias === undefined ? `'${sourceId}'` : `'${alias}' (include returns '${sourceId}')`;
-    return `Node '${node.id}' context.resume source ${found} is not a session-producing command, prompt, or loop node`;
+    return `${resumeSubject(node)} source ${found} is not a session-producing command, prompt, or loop node`;
   }
   if (nodesById.has(sourceId) && !scope.transitiveDepsOf(node.id).has(sourceId)) {
-    return `Node '${node.id}' context.resume source '${sourceId}' is not an upstream dependency`;
+    return `${resumeSubject(node)} source '${sourceId}' is not an upstream dependency`;
   }
   return null;
 }
@@ -482,6 +499,7 @@ function checkLoopGroupBody(node: AuthoredNode, scope: DagScope): string | null 
     enclosingNodes: scopeNodes,
     includeAliases: scope.includeAliases,
     eligibleResumeSources: eligible,
+    sessionInputs: scope.sessionInputs,
     loopBodyIds: priorRefIds(node.loop_group.nodes, scope),
     commandContents: scope.commandContents,
   });

@@ -8,7 +8,7 @@
  * A move hands the update structured `Command`s, the argv and directory it runs; the update
  * shows every command an operator is told to run through `showOperation`, the one renderer.
  */
-import { powershellString, shellWord } from '@archon/workflows/shell-word';
+import { powershellString, shellWord } from '@archon/paths/shell-word';
 import type { CommandResult } from './update';
 import type { Command, Step, StepStatus } from './update-report';
 
