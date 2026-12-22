@@ -538,13 +538,14 @@ describe('observing open item waits', () => {
   });
 
   test("a wait of a project whose stored path is not absolute is left out, and another project's is still observed", async () => {
-    const configPath = await observingFixture({ acceptances: [] });
-    const sources = await loadWebhookSourcePlugins(configPath, deps({}));
+    const directory = await observingFixture({ acceptances: [] });
+    const sources = await loadTestSourceHost(directory, deps());
     const store = waitStore([
       { id: 'wait-1', runId: 'broken' },
       { id: 'wait-2', runId: 'healthy' },
     ]);
     const observer = createItemWaitObserver({
+      record: unrecorded,
       sources,
       store: {
         ...store,
@@ -556,7 +557,7 @@ describe('observing open item waits', () => {
       },
       forge: forgeReader(),
     });
-    expect(await observer?.pass(new Date())).toMatchObject([{ source: 'source-1', waits: 1 }]);
+    expect(await observer.pass(new Date())).toMatchObject([{ source: 'source-1', waits: 1 }]);
   });
 
   test('the forge is asked only about a commit an open wait names', async () => {

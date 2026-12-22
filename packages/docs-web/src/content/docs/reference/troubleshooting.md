@@ -556,9 +556,11 @@ shows in the attention queue. Two things wait for the repair. While the project 
 worktree or container, isolation listing and cleanup fail for every project. Event waits its
 runs left open are not read by observing sources, which log the repair instead.
 
-`archon project list` marks the row with its `problem`. When the stored path has no directory name of its own, such as `.`, the row
-also has no project key, so its KEY reads `-` (`null` in JSON) and holds, state and metrics
-refuse it too. Moving the project records a key.
+`archon project list` marks the row with its `problem`. Holds and state still take the project,
+but `archon metrics --project` refuses it, because it reads the packs in the checkout. When the
+stored path has no directory name of its own, such as `.`, the row also has no project key, so
+its KEY reads `-` (`null` in JSON), and holds and state refuse it too. Moving the project
+records a key.
 
 Move the project to its actual absolute path:
 
