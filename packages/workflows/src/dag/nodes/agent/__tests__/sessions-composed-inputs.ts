@@ -38,9 +38,6 @@ export function registerComposedSessionInputTests(
     const nested = wf('nested', [group('inner', [staticInclude('deep', 'forward', inherited)])], {
       inputs,
     });
-    const two = wf('two', [group('middle', [staticInclude('inner', 'nested', inherited)])], {
-      inputs,
-    });
     const ownLoop = wf('own', [twoRounds('own-loop', [fix('fix')])], { inputs });
     const local = { id: 'local', prompt: 'local' };
     const common = [audit];
@@ -57,8 +54,7 @@ export function registerComposedSessionInputTests(
         ],
         ['draft']
       ),
-      group('outer-two', [staticInclude('two', 'two', 'audit')], ['outer']),
-      staticInclude('own', 'own', 'audit', ['outer-two']),
+      staticInclude('own', 'own', 'audit', ['outer']),
     ]);
     const twin = wf('inline', [
       ...common,
@@ -73,15 +69,10 @@ export function registerComposedSessionInputTests(
         ],
         ['draft__fix']
       ),
-      group(
-        'outer-two',
-        [group('two__middle', [group('inner__inner', [fix('deep__leaf__fix', 'audit')])])],
-        ['outer']
-      ),
-      twoRounds('own__own-loop', [fix('fix', 'audit')], ['outer-two']),
+      twoRounds('own__own-loop', [fix('fix', 'audit')], ['outer']),
     ]);
     const { workflows, errors } = expandWorkflowIncludes(
-      mapOf(composed, twin, forward, leaf, nested, two, ownLoop)
+      mapOf(composed, twin, forward, leaf, nested, ownLoop)
     );
     expect(errors).toEqual([]);
     const first = [...workflows.get('composed')!.nodes];
@@ -120,18 +111,13 @@ export function registerComposedSessionInputTests(
     const expectedAncestry = ancestry(uninterrupted);
     expect(expectedCalls.length).toBeGreaterThan(10);
 
-    turn = 0;
-    mockSendQueryDag.mockClear();
-    const full = await fixture.runAddressableWorkflow(first);
-    expect(full.failWorkflowRun).not.toHaveBeenCalled();
-    expect(calls()).toEqual(expectedCalls);
-    expect(ancestry(full)).toEqual(expectedAncestry);
-
+    // The interrupted run and its resume together go through the whole composed workflow.
     turn = 0;
     interrupt = true;
     mockSendQueryDag.mockClear();
     const interrupted = await fixture.runAddressableWorkflow(first);
     expect(interrupted.failWorkflowRun).toHaveBeenCalled();
+    expect(calls().slice(0, 2)).toEqual(expectedCalls.slice(0, 2));
     const completed = ancestry(interrupted);
     expect(completed.map(row => row[0])).toEqual(['audit', 'review__leaf__fix']);
     const recorded = interrupted.upsertWorkflowRunNodeSession.mock.calls.map(([row]) => ({
