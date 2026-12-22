@@ -8,7 +8,8 @@
  */
 import { createLogger } from '@archon/paths';
 import { z } from 'zod';
-import { getLostTableRepair } from '../db/connection';
+import type { IDatabase, LostTableRepair } from '../db/adapters/types';
+import { getDatabase, getDatabaseType } from '../db/connection';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
@@ -36,6 +37,17 @@ const databaseRefusals = refusalSet({
   },
 });
 
+function isLostTableRepair(db: IDatabase): db is IDatabase & LostTableRepair {
+  return typeof (db as Partial<LostTableRepair>).recreateMissingTables === 'function';
+}
+
+/** The install's PostgreSQL database, or undefined; opens no other kind of store to find out. */
+function lostTableRepair(): LostTableRepair | undefined {
+  if (getDatabaseType() !== 'postgresql') return undefined;
+  const db = getDatabase();
+  return isLostTableRepair(db) ? db : undefined;
+}
+
 const recreatedMessage = (tables: readonly string[]): string =>
   tables.length === 0
     ? 'No engine table is missing; nothing was changed.'
@@ -54,7 +66,7 @@ const databaseRecreateTables = operationOver<unknown>()(
     }),
     refusals: { set: databaseRefusals, codes: ['store_not_postgresql'] },
     run: async () => {
-      const repair = getLostTableRepair();
+      const repair = lostTableRepair();
       if (!repair)
         return databaseRefusals.refuse({
           code: 'store_not_postgresql',

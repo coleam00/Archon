@@ -522,7 +522,8 @@ fingerprint, so only the first boot converges. When convergence is needed, the v
 is locked exclusively before events DDL, preserving the version/events order of live readers.
 Core DDL, notify-trigger installation and
 fingerprint publication commit in one transaction. A database without the version table or its
-fingerprint column is behind; other fingerprint-read errors abort initialization rather than trigger DDL.
+fingerprint column is behind; other fingerprint-read errors abort initialization rather than
+trigger DDL.
 A role that cannot install the trigger keeps polling and converges on every start; a
 savepoint rolls back trigger installation and leaves the completion fingerprint unpublished.
 Only trigger-install permission errors use this polling fallback. Version-row writes,

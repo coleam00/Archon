@@ -13,13 +13,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'path';
 import { getArchonHome } from '@archon/paths';
 import { runningBuildInsideWorkspaces } from '@archon/paths/source-tree-paths';
-import type {
-  DbNotificationListener,
-  IDatabase,
-  LostTableRepair,
-  SqlDialect,
-  QueryResult,
-} from './adapters/types';
+import type { DbNotificationListener, IDatabase, SqlDialect, QueryResult } from './adapters/types';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
 import { DatabaseAbsentError, DatabaseAlreadyOpenError } from './adapters/read-only';
@@ -168,18 +162,6 @@ export function getDbNotificationListener(): DbNotificationListener | null {
   if (getDatabaseType() !== 'postgresql') return null;
   const db = getDatabase();
   return isDbNotificationListener(db) ? db : null;
-}
-
-/** Type guard: does this database implement the optional lost-table repair? */
-function isLostTableRepair(db: IDatabase): db is IDatabase & LostTableRepair {
-  return typeof (db as Partial<LostTableRepair>).recreateMissingTables === 'function';
-}
-
-/** The active database's lost-table repair, or null when the backend has none (SQLite). */
-export function getLostTableRepair(): LostTableRepair | null {
-  if (getDatabaseType() !== 'postgresql') return null;
-  const db = getDatabase();
-  return isLostTableRepair(db) ? db : null;
 }
 
 /**
