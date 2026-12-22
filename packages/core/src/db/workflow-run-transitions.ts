@@ -75,6 +75,7 @@ import {
   observeRunTerminalArtifacts,
 } from './workflow-terminal-event';
 import { reportRunTerminal } from './workflow-terminal-telemetry';
+import { listResumableRunsForConversation } from './workflow-run-resume';
 import { insertCausedStarts } from './start-receipt-writes';
 import { recordStartLimitReset } from './start-limits';
 import { insertLinkedStarts } from './linked-starts';
@@ -326,7 +327,9 @@ export async function claimPendingWorkflowRun(
  *
  * Used by `/reset` to give the user a real escape hatch: after these are
  * abandoned, the resume lookups find nothing, so the next dispatch starts fresh
- * instead of continuing a stale run.
+ * instead of continuing a stale run. `/reset` probes each run's executor outside
+ * this transaction and passes `assertMayCancel` a check that the locked snapshot
+ * is still the set it probed.
  *
  * The status set is exactly what the two resume lookups can return —
  * listResumableRunsByParentConversation ('failed'/'paused') and
@@ -354,16 +357,11 @@ export async function cancelResumableRunsForConversation(
 ): Promise<WorkflowRun[]> {
   const dialect = getDialect();
   let cancelledRuns: WorkflowRun[];
-  let authorizationRefused = false;
+  let refusedByCaller = false;
   try {
-    const candidateParams: unknown[] = [conversationId, conversationId];
-    const candidates = await getDatabase().query<Pick<WorkflowRun, 'id' | 'output_root'>>(
-      `SELECT id, output_root FROM remote_agent_workflow_runs
-       WHERE (conversation_id = $1 OR parent_conversation_id = $2)
-         AND status IN (${sqlInList(candidateParams, RESUMABLE_WORKFLOW_STATUSES)})`,
-      candidateParams
+    const artifacts = await observeTerminalArtifacts(
+      await listResumableRunsForConversation(conversationId)
     );
-    const artifacts = await observeTerminalArtifacts(candidates.rows);
     cancelledRuns = await getDatabase().withTransaction(async query => {
       const snapshot = await query<WorkflowRunRow>(
         `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
@@ -372,10 +370,12 @@ export async function cancelResumableRunsForConversation(
         [conversationId, conversationId]
       );
       const resumable = snapshot.rows.filter(run => isResumableRunStatus(run.status));
+      // The caller's refusal (authorization, or a snapshot that is not the one it judged)
+      // rolls back and reaches it as is.
       try {
         assertMayCancel?.(resumable.map(run => normalizeWorkflowRun(run)));
       } catch (error) {
-        authorizationRefused = true;
+        refusedByCaller = true;
         throw error;
       }
       if (resumable.length === 0) return [];
@@ -408,7 +408,7 @@ export async function cancelResumableRunsForConversation(
     });
   } catch (error) {
     const err = error as Error;
-    if (authorizationRefused) throw error;
+    if (refusedByCaller) throw error;
     getLog().error({ err, conversationId }, 'db.workflow_run_cancel_resumable_for_conv_failed');
     throw new Error(`Failed to cancel resumable runs for conversation: ${err.message}`);
   }

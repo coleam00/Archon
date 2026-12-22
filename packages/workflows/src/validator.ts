@@ -158,6 +158,7 @@ function unsetModelScope(): WorkflowModelScope {
     provider: undefined,
     model: undefined,
     preset: undefined,
+    presetRef: undefined,
     tier: undefined,
     effort: undefined,
     providerOrigin: 'unset',

@@ -281,14 +281,6 @@ function scenarios(
         return () => hand({ parent_run_id: parent.id });
       },
     },
-    {
-      name: 'run-limit report (getRunLimit; not an admission)',
-      statements: 15,
-      prepare: async () => {
-        await setRunLimit(1000);
-        return () => store.getRunLimit();
-      },
-    },
   ];
 }
 

@@ -5195,7 +5195,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it */
+    /** End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it; a run that failed with an unknown outcome stays listed and keeps it failed until it is resumed or abandoned */
     post: {
       parameters: {
         query?: never;
@@ -9269,12 +9269,13 @@ export interface paths {
     };
     /**
      * List the models a provider connection offers
-     * @description Asks the provider which models the selected scope's connection offers: `install` uses the provider's own login and the server env, `user` uses only the install's chosen stored credentials. It can start the provider process. A lookup that fails answers `failed` with a reason, never an empty list.
+     * @description Asks the provider which models the selected scope's connection offers: `install` uses the provider's own login and the server env, `user` uses only the install's chosen stored credentials. It can start the provider process. The answer is kept for a few minutes and shared with run start; `fresh=true` asks the provider again. A lookup that fails answers `failed` with a reason, never an empty list. For a provider with reasoning control, each model carries `effortLevels`: the levels it may be saved with.
      */
     get: {
       parameters: {
         query: {
           scope: components['schemas']['ModelCatalogScope'];
+          fresh?: 'true' | 'false';
         };
         header?: never;
         path: {
@@ -10312,6 +10313,7 @@ export interface components {
       | 'run_budget_refused'
       | 'workflow_parse_warnings'
       | 'credential_check_inconclusive'
+      | 'model_effort_check_inconclusive'
       | 'run_credential_sources'
       | 'workflow_cleanup_warning'
       | 'workflow_deprecation_notice'
@@ -22678,6 +22680,16 @@ export interface components {
       id: string;
       label: string;
       reasoningLevels?: string[];
+      effortLevels?: (
+        | 'minimal'
+        | 'low'
+        | 'medium'
+        | 'high'
+        | 'xhigh'
+        | 'max'
+        | 'ultra'
+        | 'persistent'
+      )[];
     };
     /** @enum {string} */
     ModelCatalogScope: 'install' | 'user';

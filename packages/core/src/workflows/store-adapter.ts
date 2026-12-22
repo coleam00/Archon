@@ -114,6 +114,7 @@ import { tokenReachFor } from '../github-auth/token-reach';
 import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
 import { deliverRunCredentials, selectRunCredential } from '../credentials/run-credentials';
+import { listRunModels } from '../services/provider-models';
 
 function sqlCursor(order: string | number): WorkflowEventCursor {
   return `sql:${String(order)}` as WorkflowEventCursor;
@@ -489,6 +490,7 @@ export function createWorkflowStore(): IWorkflowStore {
     replaceStartBindingIntent: resourceStarts.replaceStartBindingIntent,
     returnQueuedStartToPreparation: resourceStarts.returnQueuedStartToPreparation,
     cancelResumableRunsForConversation: workflowDb.cancelResumableRunsForConversation,
+    listResumableRunsForConversation: workflowDb.listResumableRunsForConversation,
     deleteWorkflowNodeSessions: workflowNodeSessionDb.deleteWorkflowNodeSessions,
     listWorkflowRuns: workflowDb.listDashboardRuns,
     findOpenWorkRuns: workflowDb.findOpenWorkRuns,
@@ -746,6 +748,9 @@ export function createWorkflowDeps(
     sealRunConfig: sealWorkflowRunConfig,
     unsealRunConfig: unsealWorkflowRunConfig,
     readRecordedProviderDefaults: readRecordedRunDefaults,
+    // Outside the database-only block: a file store's native runs still list with the
+    // install's own login.
+    listRunModels,
     // App mode: resolve fresh installation tokens for subprocess env. PAT mode:
     // undefined → engine falls back to env inheritance, preserving legacy
     // behaviour for solo installs.

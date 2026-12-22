@@ -20,10 +20,9 @@ import { loadAdmissionConfig, type AdmissionConfig } from '../config/concurrency
 /**
  * The run limit, how many run trees count against it and the queued starts only it holds now
  * (`readRunLimitWaiting`); null when no limit is set. Read from the decision the drain admits
- * from, so a start reported waiting is one the next drain holds. On PostgreSQL it is read
- * under `lockAdmission`. On SQLite it is a read-only snapshot that does not wait on another
- * connection's writer lock: it skips the slot locks and dead-holder releases admission takes.
- * It still queues behind this process's earlier database calls (`SqliteAdapter.serialize`).
+ * from, in one read-only snapshot (`readAdmissionReport`), so a start reported waiting is one
+ * the next drain would hold as of that snapshot; an admission still in flight can make it
+ * momentarily stale.
  */
 export async function getRunLimit(): Promise<RunLimitState | null> {
   const config = await loadAdmissionConfig();
@@ -37,25 +36,18 @@ export async function listUsageLimitedStarts(): Promise<UsageLimitedStart[]> {
 }
 
 /**
- * A report read from the admission decision: under `lockAdmission` on PostgreSQL, a read-only
- * snapshot on SQLite (see `getRunLimit`).
+ * A report read from the admission decision in a read-only transaction: it takes no
+ * `lockAdmission` or slot lock, waits on no writer, and leaves dead holders in place for
+ * admission to release. On SQLite it still queues behind this process's earlier database calls
+ * (`SqliteAdapter.serialize`).
  */
 function readAdmissionReport<T>(
-  read: (
-    query: TransactionQuery,
-    facts: AdmissionFacts,
-    options: { readOnly?: boolean }
-  ) => Promise<T>,
+  read: (query: TransactionQuery, facts: AdmissionFacts, options: { readOnly: true }) => Promise<T>,
   config: AdmissionConfig
 ): Promise<T> {
-  const db = getDatabase();
-  if (db.dialect === 'sqlite')
-    return db.withTransaction(
-      async query => read(query, await readAdmissionFacts(query, config), { readOnly: true }),
-      { readOnly: true }
-    );
-  return db.withTransaction(async query =>
-    read(query, await readAdmissionFacts(query, config), {})
+  return getDatabase().withTransaction(
+    async query => read(query, await readAdmissionFacts(query, config), { readOnly: true }),
+    { readOnly: true }
   );
 }
 

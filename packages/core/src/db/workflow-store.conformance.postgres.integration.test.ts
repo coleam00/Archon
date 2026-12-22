@@ -63,6 +63,8 @@ import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeRefusalStandingConformance } from './refused-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
 import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
+import { describeSqlAdmissionReportConformance } from './admission-reports.conformance';
+import { ADMISSION_LOCK_KEY } from './resource-slots';
 import { describeEngineResumeCheckoutConformance } from '../workflows/engine-resume-checkout.conformance';
 import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
 import {
@@ -103,9 +105,33 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
       }
     };
+    // Admission's lock, held in a transaction on a connection of its own.
+    const holdAdmission = async () => {
+      const holder = new Pool({ connectionString: url.toString(), max: 1 });
+      const client = await holder.connect();
+      await client.query('BEGIN');
+      await client.query(`SELECT pg_advisory_xact_lock(${ADMISSION_LOCK_KEY})`);
+      return {
+        held: async () =>
+          (
+            await db.query<{ held: boolean }>(
+              `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
+                   AND objid = ${ADMISSION_LOCK_KEY} AND pid <> pg_backend_pid()) AS held`
+            )
+          ).rows[0]?.held === true,
+        release: async () => {
+          try {
+            await client.query('ROLLBACK');
+          } finally {
+            client.release();
+            await endPgPool(holder);
+          }
+        },
+      };
+    };
     try {
       const harness = await makeSqlConformanceHarness(db, postgresDialect, 'postgresql', close);
-      return { ...harness, db, url: url.toString() };
+      return { ...harness, db, url: url.toString(), holdAdmission };
     } catch (error) {
       await close();
       throw error;
@@ -561,6 +587,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlLaunchRecordConformance(makeHarness);
   describeSqlChildItemRefusalConformance(makeHarness);
   describeSqlAdmissionOrderConformance(makeHarness);
+  describeSqlAdmissionReportConformance(makeHarness);
   describeEngineResumeCheckoutConformance(makeHarness);
   // Each claim locks the rows it selects, so a resume committed while it waits leaves the
   // row failing the claim's guards and nothing is claimed.

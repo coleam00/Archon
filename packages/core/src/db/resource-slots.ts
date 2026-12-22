@@ -78,6 +78,7 @@ export type ResourceSlotHolder =
 // the live-run indexes; here it would steer Postgres off the key onto them.
 const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
 
+/** The advisory lock `lockAdmission` takes on PostgreSQL. */
 export const ADMISSION_LOCK_KEY = 1797;
 
 /**
@@ -582,8 +583,9 @@ async function readLiveAdmissionRuns(query: TransactionQuery): Promise<LiveAdmis
 }
 
 /**
- * The install-wide facts every slot of one admission decides with, read once per transaction
- * under `lockAdmission`, which this takes: the concurrency config, the active worktrees a start
+ * The install-wide facts every slot of one admission decides with, read once per transaction:
+ * under `lockAdmission` by an admission, or in a read-only snapshot by a report. They are the
+ * concurrency config, the active worktrees a start
  * can name by branch, the items with priority, the live runs and the slots they hold, the items
  * they hold (`itemHolders`), the holds, and the live usage limits. A start a hold keeps is out
  * of its slot's queue (`resourceStartOccupancy`).
@@ -605,7 +607,6 @@ export async function readAdmissionFacts(
   query: TransactionQuery,
   config: AdmissionConfig
 ): Promise<AdmissionFacts> {
-  await lockAdmission(query);
   const live = await readLiveAdmissionRuns(query);
   const itemRuns: ItemRunRow[] = live.flatMap(run =>
     run.item_id !== null && run.parent_run_id === null
@@ -635,8 +636,9 @@ export async function readAdmissionFacts(
  * What a run-start slot holds, read under its lock (`lockResourceSlot`) beside the
  * transaction's `facts`: live holders, capacity waiters, the checkouts live admitted runs
  * hold, and the queued start requests in queue order (`queueOrderSql`). The queued rows are
- * locked too, so a concurrent withdrawal cannot race their admission. The checkouts of
- * `sharers` are left out: the start works beside those runs.
+ * locked too, so a concurrent withdrawal cannot race their admission; `readOnly` locks none, for
+ * a report read in a read-only transaction. The checkouts of `sharers` are left out: the start
+ * works beside those runs.
  */
 export async function resourceStartOccupancy(
   query: TransactionQuery,
@@ -652,7 +654,7 @@ export async function resourceStartOccupancy(
      SELECT r.id, r.host_id, r.resource_key, r.status, r.launch, r.item_id
        FROM remote_agent_resource_start_requests r
       WHERE r.resource_key = $1 AND r.status = 'queued'
-      ORDER BY ${queueOrderSql('r')}${getDialect().rowLock()}`,
+      ORDER BY ${queueOrderSql('r')}${options.readOnly ? '' : getDialect().rowLock()}`,
     [resource]
   );
   const foreignMember = (run: LiveAdmissionRun): boolean =>

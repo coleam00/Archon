@@ -23,13 +23,12 @@ import {
   itemMappingSchema,
   resourceStartBindingIntentSchema,
 } from '@archon/workflows/schemas/resource-start';
+import { eventDerivedIntentMask } from '@archon/workflows/schemas/event-derived-intent';
 
 export const githubSourceBindingSchema = resourceStartBindingIntentSchema
   .omit({
     bindingRevision: true,
-    eventInputs: true,
-    checkoutFrom: true,
-    checkoutPr: true,
+    ...eventDerivedIntentMask,
     itemKey: true,
     wake: true,
     // Only an asks-settled binding grants a limit one more start.

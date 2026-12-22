@@ -333,7 +333,7 @@ jobs:
           docker compose version
 
       - name: Validate
-        run: bun run validate --only installer,script-tests
+        run: bun run validate --only installer,auth-service-tests,script-tests
 
   # The root scripts shard on Windows.
   test-scripts-windows:

@@ -3,7 +3,11 @@ import { providerRegistry } from '@archon/providers';
 import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import { beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
-import type { CredentialStatus, ProviderDefaultsMap } from '@archon/provider-contract';
+import type {
+  CredentialStatus,
+  ProviderDefaultsMap,
+  ProviderModelCatalog,
+} from '@archon/provider-contract';
 import type {
   ClaudeProviderDefaults,
   CodexProviderDefaults,
@@ -20,6 +24,7 @@ import {
   type InconclusiveCredentialCheck,
   WorkflowCredentialPreflightError,
 } from './run-preflight';
+import { RunModelPresetValidationError } from './model-validation';
 
 beforeAll(() => {
   registerBuiltinProviders();
@@ -186,7 +191,7 @@ describe('run credential preflight', () => {
       )
     );
     const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
-    expect(await assertRunCredentials(deps, prepared, { cwd: '/p' })).toEqual([
+    expect((await assertRunCredentials(deps, prepared, { cwd: '/p' })).credentials).toEqual([
       {
         provider: 'claude',
         vendor: 'anthropic',
@@ -234,7 +239,9 @@ describe('run credential preflight', () => {
       const workflow = makeTestResolvedWorkflow({ name: 'ai' });
       const { deps, checkCredential } = fixture(status);
       const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
-      expect(await assertRunCredentials(deps, prepared, { cwd: '/p' })).toEqual(inconclusive);
+      expect((await assertRunCredentials(deps, prepared, { cwd: '/p' })).credentials).toEqual(
+        inconclusive
+      );
       expect(checkCredential).toHaveBeenCalledTimes(1);
     }
   );
@@ -264,7 +271,7 @@ describe('run credential preflight', () => {
     const { deps, checkCredential } = fixture();
     checkCredential.mockRejectedValue(new Error('probe unavailable'));
     const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
-    expect(await assertRunCredentials(deps, prepared, { cwd: '/p' })).toEqual([
+    expect((await assertRunCredentials(deps, prepared, { cwd: '/p' })).credentials).toEqual([
       {
         provider: 'claude',
         vendor: 'anthropic',
@@ -293,7 +300,8 @@ describe('run credential preflight', () => {
         const { deps, checkCredential } = fixture();
         checkCredential.mockImplementation(({ signal }) => probe(signal));
         const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
-        const [check, ...rest] = await assertRunCredentials(deps, prepared, { cwd: '/p' });
+        const [check, ...rest] = (await assertRunCredentials(deps, prepared, { cwd: '/p' }))
+          .credentials;
         expect(rest).toEqual([]);
         expect(check?.evidence).toStartWith('native authentication check timed out after 60s');
         expect(timeout).toHaveBeenCalledWith(60_000);
@@ -966,7 +974,10 @@ test('a host without a stored-credential port leaves a project run to native aut
   const { selectRunCredential: _absent, ...host } = deps;
   const ai = makeTestResolvedWorkflow({ name: 'ai', provider: 'claude' });
   const prepared = await prepareRunAiConfiguration(host, ai, '/p', { codebaseId: 'cb' });
-  await expect(assertRunCredentials(host, prepared, { cwd: '/p' })).resolves.toEqual([]);
+  await expect(assertRunCredentials(host, prepared, { cwd: '/p' })).resolves.toEqual({
+    credentials: [],
+    modelListings: [],
+  });
   expect(checkCredential).toHaveBeenCalledTimes(1);
   expect(prepared.credentialSources).toEqual([
     { provider: 'claude', vendor: 'anthropic', source: 'native' },
@@ -1263,4 +1274,139 @@ test('before its container exists, preflight refuses a stored credential but def
     'credential cannot be used: revoked'
   );
   expect(checkCredential).not.toHaveBeenCalled();
+});
+
+describe('model effort preflight', () => {
+  const listing: ProviderModelCatalog = {
+    state: 'models',
+    models: [{ id: 'm', label: 'M', reasoningLevels: ['low', 'high'] }],
+  };
+  const tierWorkflow = makeTestResolvedWorkflow({
+    name: 'tiered',
+    nodes: [{ id: 'ai', prompt: 'run', model: 'large' }],
+  });
+
+  function effortFixture(model = 'm', catalog: ProviderModelCatalog = listing) {
+    const { deps } = fixture();
+    deps.loadConfig.mockResolvedValue({
+      ...config,
+      tiers: { large: { provider: 'claude', model, effort: 'max' } },
+    });
+    const listRunModels = mock(
+      async (_provider: string, _credentials: readonly { vendor: string; name: string }[]) =>
+        catalog
+    );
+    return { deps: { ...deps, listRunModels }, listRunModels };
+  }
+
+  test('refuses a tier whose effort the listed model does not offer, naming all of it', async () => {
+    const { deps } = effortFixture();
+    const prepared = await prepareRunAiConfiguration(deps, tierWorkflow, '/p');
+    const refusal = assertRunCredentials(deps, prepared, { cwd: '/p' });
+    await expect(refusal).rejects.toBeInstanceOf(RunModelPresetValidationError);
+    const error = (await refusal.catch(e => e)) as RunModelPresetValidationError;
+    expect(error.issue).toEqual({
+      kind: 'effort-not-offered',
+      binding: { kind: 'tier', name: 'large' },
+      provider: 'claude',
+      model: 'm',
+      effort: 'max',
+      offered: ['low', 'high'],
+      field: 'effort',
+    });
+    expect(error.message).toBe(
+      "Tier 'large' sets effort 'max' on claude model 'm', which the model does not offer. Offered: low, high. Change the effort or the model in Settings or with `archon ai tier set`."
+    );
+  });
+
+  test("a loop body that inherits its group's tier is blamed on that tier", async () => {
+    const { deps } = effortFixture();
+    const workflow = makeTestResolvedWorkflow({
+      name: 'looped',
+      nodes: [
+        {
+          id: 'group',
+          model: 'large',
+          loop_group: {
+            max_iterations: 2,
+            until_bash: 'true',
+            nodes: [{ id: 'body', prompt: 'b' }],
+          },
+        },
+      ],
+    });
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
+    const error = (await assertRunCredentials(deps, prepared, { cwd: '/p' }).catch(
+      e => e
+    )) as RunModelPresetValidationError;
+    expect(error.issue).toMatchObject({ binding: { kind: 'tier', name: 'large' }, model: 'm' });
+  });
+
+  test('a node effort is blamed on the node', async () => {
+    const { deps } = effortFixture();
+    const workflow = makeTestResolvedWorkflow({
+      name: 'node-effort',
+      nodes: [{ id: 'ai', prompt: 'run', model: 'large', effort: 'minimal' }],
+    });
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
+    const error = (await assertRunCredentials(deps, prepared, { cwd: '/p' }).catch(
+      e => e
+    )) as RunModelPresetValidationError;
+    expect(error.issue).toMatchObject({
+      binding: { kind: 'node', nodeId: 'ai' },
+      effort: 'minimal',
+    });
+  });
+
+  test('a failed listing starts the run and is returned to record; unsupported records nothing', async () => {
+    const failed = effortFixture('m', { state: 'failed', reason: 'discovery is down' });
+    const prepared = await prepareRunAiConfiguration(failed.deps, tierWorkflow, '/p');
+    expect(
+      (await assertRunCredentials(failed.deps, prepared, { cwd: '/p' })).modelListings
+    ).toEqual([{ provider: 'claude', reason: 'discovery is down' }]);
+    const unsupported = effortFixture('m', { state: 'unsupported' });
+    expect(
+      await assertRunCredentials(
+        unsupported.deps,
+        await prepareRunAiConfiguration(unsupported.deps, tierWorkflow, '/p'),
+        { cwd: '/p' }
+      )
+    ).toEqual({ credentials: [], modelListings: [] });
+  });
+
+  test('a model the listing does not name is not refused', async () => {
+    const { deps } = effortFixture('manual-model-id');
+    const prepared = await prepareRunAiConfiguration(deps, tierWorkflow, '/p');
+    await expect(assertRunCredentials(deps, prepared, { cwd: '/p' })).resolves.toEqual({
+      credentials: [],
+      modelListings: [],
+    });
+  });
+
+  test('the listing judged is the one for the credential the run spends', async () => {
+    const native = effortFixture('m', { state: 'unsupported' });
+    await assertRunCredentials(
+      native.deps,
+      await prepareRunAiConfiguration(native.deps, tierWorkflow, '/p'),
+      { cwd: '/p' }
+    );
+    expect(native.listRunModels).toHaveBeenCalledWith('claude', []);
+
+    const project = effortFixture('m', { state: 'unsupported' });
+    project.deps.selectRunCredential.mockResolvedValue({
+      state: 'stored',
+      name: 'team',
+      scope: 'project',
+      kind: 'api_key',
+      getStatus: async () => ({ state: 'usable', source: 'archon' }),
+    });
+    await assertRunCredentials(
+      project.deps,
+      await prepareRunAiConfiguration(project.deps, tierWorkflow, '/p', { codebaseId: 'cb' }),
+      { cwd: '/p' }
+    );
+    expect(project.listRunModels).toHaveBeenCalledWith('claude', [
+      { vendor: 'anthropic', name: 'team' },
+    ]);
+  });
 });

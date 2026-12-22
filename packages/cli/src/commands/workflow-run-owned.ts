@@ -40,10 +40,10 @@ export async function workflowDryRunCommand(
   workflowName: string,
   userMessage: string,
   options: WorkflowRunOptions
-): Promise<void> {
+): Promise<number> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const host = await createCliWorkflowHost();
-  await previewRun({
+  return await previewRun({
     host,
     cwd,
     workflowName,
@@ -58,22 +58,22 @@ export async function workflowDryRunCommand(
  * the checkout's uncommitted changes on top, composed for the length of the dry run, unless
  * the checkout is a folder project or in no repository, or its workflow pins itself in place.
  */
-async function previewRun(request: OwnedRunRequest): Promise<void> {
+async function previewRun(request: OwnedRunRequest): Promise<number> {
   const { host, cwd, userMessage, options, workflowName } = request;
-  const preview = async (previewRoot: string | undefined): Promise<'done' | 'in-place'> => {
-    const { workflow } = await selectRunWorkflow({ ...request, previewRoot });
-    if (previewRoot !== undefined && workflow.worktree?.enabled === false) return 'in-place';
-    await runDryRun(host, workflow, cwd, userMessage, options, previewRoot);
-    return 'done';
+  const previewInPlace = async (): Promise<number> => {
+    const { workflow } = await selectRunWorkflow({ ...request, previewRoot: undefined });
+    return await runDryRun(host, workflow, cwd, userMessage, options);
+  };
+  const previewComposed = async (root: string): Promise<number | 'in-place'> => {
+    const { workflow } = await selectRunWorkflow({ ...request, previewRoot: root });
+    if (workflow.worktree?.enabled === false) return 'in-place';
+    return await runDryRun(host, workflow, cwd, userMessage, options, root);
   };
   const layered = await dryRunDefinitions(host, cwd);
-  if (layered === undefined) {
-    await preview(undefined);
-    return;
-  }
-  let outcome: 'done' | 'in-place';
+  if (layered === undefined) return await previewInPlace();
+  let outcome: number | 'in-place';
   try {
-    outcome = await withLayeredDefinitions(layered, composed => preview(composed.root));
+    outcome = await withLayeredDefinitions(layered, composed => previewComposed(composed.root));
   } catch (error) {
     if (
       !(error instanceof DefinitionSourceError) ||
@@ -82,7 +82,7 @@ async function previewRun(request: OwnedRunRequest): Promise<void> {
       throw error;
     outcome = 'in-place';
   }
-  if (outcome === 'in-place') await preview(undefined);
+  return outcome === 'in-place' ? await previewInPlace() : outcome;
 }
 
 /**

@@ -221,6 +221,8 @@ export function createTransactionView(
   getCodebase: IWorkflowStore['getCodebase'],
   artifacts: TerminalArtifacts
 ): TransactionView {
+  const resetTargets = (conversationId: string): WorkflowRun[] =>
+    newestFirst([...runs.values()].filter(run => isConversationResetTarget(run, conversationId)));
   const row = (id: string): WorkflowRun => {
     const run = runs.get(id);
     if (!run) throw new Error(`Run missing: ${id}`);
@@ -576,10 +578,9 @@ export function createTransactionView(
       }
       return { runIds };
     },
+    listResumableRunsForConversation: async id => structuredClone(resetTargets(id)),
     cancelResumableRunsForConversation: async (id, assertMayCancel) => {
-      const targets = newestFirst(
-        [...runs.values()].filter(run => isConversationResetTarget(run, id))
-      );
+      const targets = resetTargets(id);
       const prior = structuredClone(targets);
       assertMayCancel?.(structuredClone(prior));
       terminalBatch(

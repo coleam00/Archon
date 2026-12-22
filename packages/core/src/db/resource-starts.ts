@@ -325,6 +325,7 @@ export async function drainResourceStarts(options: {
   const config = await loadAdmissionConfig();
   return getDatabase().withTransaction(async query => {
     nameTransaction(query, 'admission.drain');
+    await lockAdmission(query);
     const facts = await readAdmissionFacts(query, config);
     const { capacity } = await lockResourceSlotForAdmission(query, facts.config, options.resource);
     const slot = await resourceStartOccupancy(query, facts, options.resource, capacity);

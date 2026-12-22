@@ -196,7 +196,7 @@ worktree:
 
 ```
 
-The `tiers:` block above is no longer hand-edit-only -- you can also set the `small`/`medium`/`large` presets from the console **AI Settings** -> **Model Tiers** panel, or from the CLI with [`archon ai tier set`](/reference/cli/#ai). Storing named provider API keys and subscriptions, and choosing which one the install or a project spends, is covered in [Named credentials and AI Settings](/getting-started/ai-assistants/#named-credentials-and-ai-settings).
+The `tiers:` block above is no longer hand-edit-only -- you can also set the `small`/`medium`/`large` presets from the console **AI Settings** -> **Model Tiers** panel, or from the CLI with [`archon ai tier set`](/reference/cli/#ai). Storing named provider API keys and subscriptions, and choosing which one the install or a project spends, is covered in [Named credentials and AI Settings](/getting-started/ai-assistants/#named-credentials-and-ai-settings). A tier or alias `effort` must be a level on the effort ladder; run start also refuses one the provider's model listing says the bound model does not offer, and a model the listing does not name, or a listing that cannot be read, is not refused (see [model fields in AI Settings](/getting-started/ai-assistants/#named-credentials-and-ai-settings)).
 
 These files are persistent layers. For one invocation, use repeatable [`workflow run --model <name>=<spec>`](/reference/cli/#workflow-run), [`workflow run --config <path>`](/reference/cli/#per-run-config-files), or the run API's inline `config`, `tiers`, and `aliases` fields. Each run layer is sparse and sits above user, repository, global, and built-in values without editing a persistent config file.
 
@@ -912,7 +912,7 @@ Signup uses email + password (no email verification by default). **Signup postur
 | `AUTH_PASSWORD_HASH` | Bcrypt hash for form-based auth password (escape `$` as `$$` in Compose) | -- |
 | `COOKIE_SECRET` | 64-hex-char secret for auth session cookies | -- |
 | `AUTH_SERVICE_PORT` | Port for the auth service container | `9000` |
-| `COOKIE_MAX_AGE` | Auth cookie lifetime in seconds | `86400` |
+| `COOKIE_MAX_AGE` | Form login session lifetime in seconds, enforced by the auth service | `86400` |
 
 ### Telemetry
 

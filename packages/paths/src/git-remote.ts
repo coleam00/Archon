@@ -144,8 +144,13 @@ function splitLogin(address: string): { scheme: string; login: string; rest: str
     : /^[a-z]:[\\/]/i.test(address) || !/^[^/\\]*:/.test(address);
   if (isPath) return null;
   const [, scheme, body] = url ?? [address, '', address];
-  // A URL's password may hold an unescaped `/`, so its login runs to the last `@`.
-  const login = (url ? /^.*@/s : /^(?:[^/:]*|[^/]*)@/).exec(body)?.[0] ?? '';
+  // A `/` can sit in a URL's login only after its password's `:`, since a password may
+  // hold one unescaped: then the login runs to the last `@`. Otherwise it ends at the
+  // last `@` before the first `/`, where a URL parser ends it, so `host/one@v2.git` has
+  // none, and neither has `https://tok/en@host`, whose host git reads as `tok`.
+  // `host:443/path@x` still reads as a login and is over-masked, on purpose: from the
+  // text it cannot be told from an all-digit password with a `/`, `user:1234/5@host`.
+  const login = (url ? /^(?=[^/]*:).*@|^[^/]*@/s : /^(?:[^/:]*|[^/]*)@/).exec(body)?.[0] ?? '';
   return { scheme, login, rest: body.slice(login.length) };
 }
 
@@ -186,9 +191,17 @@ function secretParts(address: string): string[] {
       return part;
     }
   });
+  // A part the masked address still prints, such as an owner login that is also a path
+  // segment (`org@dev.azure.com/org/...`), is public: masking it elsewhere protects nothing.
+  const shown = maskRemoteCredentials(address);
   return [...new Set([...parts, ...decoded])]
-    .filter(part => part !== '')
+    .filter(part => part !== '' && shown.search(asWord(part)) === -1)
     .sort((a, b) => b.length - a.length);
+}
+
+/** `part` where it stands as a word: not inside a longer run of word characters. */
+function asWord(part: string): RegExp {
+  return new RegExp(`(?<!\\w)${escapeRegExp(part)}(?!\\w)`, 'g');
 }
 
 /**
@@ -207,7 +220,8 @@ export function mayHoldRemoteCredential(text: string): boolean {
 /**
  * `text`, such as a failed command and its output, with every remote address in it
  * masked by {@link maskRemoteCredentials}. `addresses` are ones the caller knows: their
- * secret parts are masked wherever they stand as a word, also outside the address.
+ * secret parts are masked wherever they stand as a word, also outside the address,
+ * unless the masked address prints them anyway.
  */
 export function maskRemoteCredentialsInText(
   text: string,
@@ -217,7 +231,7 @@ export function maskRemoteCredentialsInText(
   for (const address of addresses) {
     masked = masked.replaceAll(address, () => maskRemoteCredentials(address));
     for (const part of secretParts(address)) {
-      masked = masked.replace(new RegExp(`(?<!\\w)${escapeRegExp(part)}(?!\\w)`, 'g'), '***');
+      masked = masked.replace(asWord(part), '***');
     }
   }
   // The lookbehinds start a match only where a word starts, so a long line stays cheap.

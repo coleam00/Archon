@@ -8,7 +8,7 @@ function route(positionals: string[], values: Record<string, unknown>) {
   const commands = {
     cliContinueResumedRun: mock(async () => undefined),
     workflowTryCommand: mock(async () => 0),
-    workflowDryRunCommand: mock(async () => undefined),
+    workflowDryRunCommand: mock(async () => 0),
   };
   const context = {
     positionals: ['workflow', ...positionals],
@@ -81,6 +81,12 @@ describe('workflow dry-run', () => {
         inputs: ['diff=D1'],
       })
     );
+  });
+
+  test("exits with the dry run's own code, so a failed trace exits 1", async () => {
+    const { context, commands } = route(['dry-run', 'probe'], {});
+    commands.workflowDryRunCommand.mockResolvedValueOnce(1);
+    expect(await runWorkflowDryRun(context)).toBe(1);
   });
 
   test.each([[['dry-run']], [['dry-run', 'probe', 'extra']]])(
