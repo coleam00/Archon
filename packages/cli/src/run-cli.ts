@@ -669,7 +669,7 @@ async function dispatchGatedCommand(
     case 'serve':
       return await routes.runServe(ctx);
     case 'doctor':
-      return await routes.runDoctor();
+      return await routes.runDoctor(ctx);
     case 'auth':
       return await routes.runAuth(ctx);
     case 'ai':

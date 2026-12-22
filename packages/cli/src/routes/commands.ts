@@ -7,6 +7,8 @@ import { realpathSync } from 'fs';
 import { resolve } from 'path';
 import { BUNDLED_IS_BINARY, BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
+import { publishArchonCliCommand } from '@archon/paths/cli-command';
+import { stripCwdEnv } from '@archon/paths/strip-cwd-env';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
@@ -553,11 +555,25 @@ export async function runServe({ values }: CliRouteContext): Promise<number> {
   return await serveCommand({ port: servePort, downloadOnly, noWake });
 }
 
-export async function runDoctor(): Promise<number> {
+/** Rebuild process.env for `cwd` from the inherited env; keys the boot stripped stay stripped. */
+async function useEnvOf(cwd: string, inheritedEnv: NodeJS.ProcessEnv): Promise<void> {
+  const { loadCliEnv } = await import('../load-cli-env');
+  for (const key of Object.keys(process.env)) Reflect.deleteProperty(process.env, key);
+  Object.assign(process.env, inheritedEnv);
+  stripCwdEnv(cwd);
+  await loadCliEnv(cwd);
+  publishArchonCliCommand();
+}
+
+export async function runDoctor({ cwd, json, inheritedEnv }: CliRouteContext): Promise<number> {
+  if (!(await isPathDirectory(cwd))) {
+    return await fail(json, `Error: Directory does not exist: ${cwd}`);
+  }
+  if (cwd !== process.cwd()) await useEnvOf(cwd, inheritedEnv);
   const { doctorCommand } = await loadRoute(() => import('../commands/doctor'), {
     database: true,
   });
-  return await doctorCommand();
+  return await doctorCommand(undefined, cwd);
 }
 
 export async function runAuth({ subcommand, json }: CliRouteContext): Promise<number> {
