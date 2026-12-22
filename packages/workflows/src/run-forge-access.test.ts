@@ -139,12 +139,13 @@ describe('assertRunForgeAccess', () => {
   });
 
   test('a remote configured through an included git config file is asked like any other', async () => {
-    const included = join(
-      trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-access-'))),
-      'remotes.cfg'
+    // Git resolves a relative include path against the including file's directory, so the
+    // config text never holds a filesystem path (a Windows path's backslashes are escapes).
+    const dir = checkout({}, '[include]\n\tpath = remotes.cfg\n');
+    writeFileSync(
+      join(dir, '.git', 'remotes.cfg'),
+      '[remote "origin"]\n\turl = git@github.com:o/r.git\n'
     );
-    writeFileSync(included, '[remote "origin"]\n\turl = git@github.com:o/r.git\n');
-    const dir = checkout({}, `[include]\n\tpath = ${included}\n`);
     const check = mock<ForgeCheck>(async () => undefined);
     await assertFor(dir, check);
     expect(check.mock.calls.map(([request]) => request)).toEqual([
