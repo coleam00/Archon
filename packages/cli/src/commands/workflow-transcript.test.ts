@@ -91,6 +91,7 @@ describe('workflowLogsCommand', () => {
       kind: 'repo',
       name: 'acme/widget',
       default_cwd: '/repo',
+      storage_key: null,
     });
     (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockResolvedValueOnce([
       { id: run('completed').id },
@@ -121,6 +122,7 @@ describe('workflowLogsCommand', () => {
       kind: 'repo',
       name: 'acme/widget',
       default_cwd: '/home/u/widget',
+      storage_key: null,
     });
 
     expect(await workflowLogsCommand(createTestWorkflowHost(), run('completed').id, false)).toBe(0);

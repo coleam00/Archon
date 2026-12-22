@@ -842,14 +842,14 @@ export interface IWorkflowStore
   // Per-codebase env vars for workflow node injection
   getCodebaseEnvVars(codebaseId: string): Promise<Record<string, string>>;
 
-  // Codebase lookup (for path resolution)
+  // Codebase lookup (for path resolution, through `ProjectStorageIdentity` in `@archon/paths`)
   getCodebase(id: string): Promise<{
     id: string;
     name: string;
     repository_url: string | null;
     default_cwd: string;
-    /** Project kind — 'folder' routes path resolution to _folder/<slug>/ storage. */
     kind: 'repo' | 'folder';
+    storage_key: string | null;
   } | null>;
 
   // Per-node provider sessions persisted across workflow re-runs (opt-in via

@@ -280,7 +280,7 @@ mock.module('@archon/paths', () => ({
   resolveProjectStorageKey: resolveProjectStorageKeyFake,
   resolveRunStorageRoot: (
     run: { output_root?: string | null },
-    codebase: { kind?: string | null; name: string; default_cwd: string } | null
+    codebase: realStorage.ProjectStorageIdentity | null
   ): string | null => {
     if (
       run.output_root &&
@@ -334,12 +334,15 @@ type MockCodebase = {
   name: string;
   kind?: 'repo' | 'folder';
   default_cwd: string;
+  storage_key: string | null;
   default_branch?: string | null;
 };
 export const mockGetCodebase = mock(async (_id: string) => null as null | MockCodebase);
 
 export const mockListCodebases = mock(
-  async (): Promise<unknown[]> => [{ name: 'project', default_cwd: '/tmp/project' }]
+  async (): Promise<unknown[]> => [
+    { name: 'project', default_cwd: '/tmp/project', storage_key: null },
+  ]
 );
 mock.module('@archon/core/db/codebases', () => ({
   listCodebases: mockListCodebases,

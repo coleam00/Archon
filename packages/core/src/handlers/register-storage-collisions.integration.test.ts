@@ -633,7 +633,7 @@ describe('project storage collisions', () => {
     for (const project of projects) {
       const projectRoot = await storageRoot(project.id);
       expect(project.default_cwd).toBe(join(projectRoot, 'source'));
-      expect(getWorktreeBase(toRepoPath(project.default_cwd), project.name).base).toBe(
+      expect(getWorktreeBase(toRepoPath(project.default_cwd), project).base).toBe(
         join(projectRoot, 'worktrees')
       );
     }

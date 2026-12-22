@@ -438,12 +438,17 @@ function itemFactLines(read: WindowItem): string[] {
 /**
  * The item read as lines a terminal prints, each section saying `none` when empty.
  * `served` are the hosts this install drains (`installHosts`), which decide what a waiting
- * start is told admits it.
+ * start is told admits it. `projectName` is the project's current name; a project no longer
+ * registered has only its key.
  */
-export function itemReadLines(read: ItemRead | WindowItem, served: ReadonlySet<string>): string[] {
+export function itemReadLines(
+  read: ItemRead | WindowItem,
+  served: ReadonlySet<string>,
+  projectName: string = read.item.projectKey
+): string[] {
   const title = read.item.title == null ? '' : `: ${read.item.title}`;
   const lines = [
-    `Item ${read.item.key} (${read.item.projectKey})${title}`,
+    `Item ${read.item.key} (${projectName})${title}`,
     ...itemFactLines(read),
     ...('spend' in read ? spendLines(read.spend, 'item') : []),
   ];

@@ -140,7 +140,7 @@ describe('missing registered project directory', () => {
       const error = await provider
         .create({
           codebaseId: 'cb-missing',
-          codebaseName: CODEBASE_NAME,
+          project: { name: CODEBASE_NAME, storage_key: null },
           canonicalRepoPath: toRepoPath(repoPath),
           workflowType: 'issue',
           identifier: '1778',
@@ -165,7 +165,7 @@ describe('missing registered project directory', () => {
     const error = await provider
       .create({
         codebaseId: 'cb-missing',
-        codebaseName: CODEBASE_NAME,
+        project: { name: CODEBASE_NAME, storage_key: null },
         canonicalRepoPath: toRepoPath(repoPath),
         workflowType: 'issue',
         identifier: '1778',
@@ -263,7 +263,7 @@ describe('WorktreeProvider against real git', () => {
     provider = new WorktreeProvider();
     request = {
       codebaseId: 'cb-1',
-      codebaseName: CODEBASE_NAME,
+      project: { name: CODEBASE_NAME, storage_key: null },
       canonicalRepoPath: toRepoPath(repoPath),
       workflowType: 'task',
       identifier: 'login',
@@ -922,7 +922,7 @@ describe('WorktreeProvider against real git', () => {
       const cut = (identifier: string, token: string, branch?: string) =>
         provider.create({
           codebaseId: request.codebaseId,
-          codebaseName: CODEBASE_NAME,
+          project: { name: CODEBASE_NAME, storage_key: null },
           canonicalRepoPath: toRepoPath(repoPath),
           workflowType: 'task',
           identifier,
@@ -959,7 +959,7 @@ describe('WorktreeProvider against real git', () => {
     await git(root, 'clone', '-q', remote, clone);
     const base = {
       codebaseId: request.codebaseId,
-      codebaseName: CODEBASE_NAME,
+      project: { name: CODEBASE_NAME, storage_key: null },
       canonicalRepoPath: toRepoPath(clone),
       workflowType: 'issue' as const,
       baseBranch: toBranchName('main'),
@@ -988,7 +988,7 @@ describe('WorktreeProvider against real git', () => {
           ['1', '2'].map(n =>
             provider.create({
               codebaseId: request.codebaseId,
-              codebaseName: CODEBASE_NAME,
+              project: { name: CODEBASE_NAME, storage_key: null },
               canonicalRepoPath: toRepoPath(clone),
               workflowType: 'issue',
               identifier: `${String(round)}${n}`,

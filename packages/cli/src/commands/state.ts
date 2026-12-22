@@ -6,7 +6,9 @@ import {
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import type { CliCommandHost } from '../utils/command-host';
+import { projectRefOf } from '@archon/core/operations/attention-queue';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
+import { ambiguousProjectNameMessage } from '@archon/core/services/project-reference';
 import {
   stateDocumentNameSchema,
   stateNamePrefixSchema,
@@ -39,7 +41,7 @@ export interface StateCommandOptions {
   ifRevision?: string;
   limit?: string;
   prefix?: string;
-  /** Workspace-relative project key (`owner/repo`); outside a run only. */
+  /** A project's id, name or key (`owner/repo`); outside a run only. */
   project?: string;
   install?: boolean;
   raw?: boolean;
@@ -173,6 +175,23 @@ async function resolveOperatorProjectKey(
   return projectKeyForCodebase(codebase, repoRoot ?? cwd);
 }
 
+/**
+ * The project key `--project` addresses: the registered project it names, resolved as every
+ * other `--project` is, or the text itself as a key. A removed project's documents and an
+ * unregistered directory's (`@cwd/...`) have no registration to resolve.
+ */
+async function resolveNamedProjectKey(host: StateHost, spec: string): Promise<string> {
+  const lookup = await projectRefOf(host.records.codebases, spec);
+  switch (lookup.kind) {
+    case 'found':
+      return lookup.project.key;
+    case 'ambiguous':
+      throw new StateProjectResolutionError(ambiguousProjectNameMessage(spec, lookup.candidates));
+    case 'not_found':
+      return stateProjectKeySchema.parse(spec);
+  }
+}
+
 async function resolveStateContext(
   host: StateHost,
   options: StateCommandOptions,
@@ -191,7 +210,8 @@ async function resolveStateContext(
     ));
   } else {
     if (env.ARCHON_NODE_EXECUTION) throw new Error('ARCHON_NODE_EXECUTION requires WORKFLOW_ID');
-    if (options.project !== undefined) projectKey = stateProjectKeySchema.parse(options.project);
+    if (options.project !== undefined)
+      projectKey = await resolveNamedProjectKey(host, options.project);
     else if (!options.install) projectKey = await resolveOperatorProjectKey(host, options);
     writer = { kind: 'surface', via: 'cli' };
   }

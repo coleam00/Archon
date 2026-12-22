@@ -30,7 +30,8 @@ use `_folder/my-app-2`. New managed projects with nested namespaces receive a
 safe two-part name: `org/team/subteam/project` starts at `org/team-subteam-project`,
 with a suffix if needed. That allocated identity scopes their checkout, storage,
 and worktrees together. Local repositories with bare names retain the `_local/<basename>`
-layout below. Existing projects keep their names and storage.
+layout below. Existing projects keep their names and storage. The identity is recorded with
+the project, so [renaming](/reference/cli/#project-rename) it moves none of these folders.
 
 ```
 ~/.archon/                          # ARCHON_HOME

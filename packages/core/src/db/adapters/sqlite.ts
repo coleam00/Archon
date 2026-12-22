@@ -519,6 +519,7 @@ export class SqliteAdapter implements IDatabase {
         default_branch TEXT,
         ai_assistant_type TEXT DEFAULT 'claude',
         kind TEXT NOT NULL DEFAULT 'repo' CHECK (kind IN ('repo', 'folder')),
+        storage_key TEXT,
         commands TEXT DEFAULT '{}',
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now'))

@@ -8,7 +8,6 @@
  * (`readHoldCover`), so an admission and a hold write are ordered: none commits after a hold
  * that keeps it, and a start a hold turned back is pending again before the withdrawal commits.
  */
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   describeHoldTarget,
   holdScopeFlags,
@@ -25,6 +24,7 @@ import {
 } from '@archon/workflows/schemas/hold';
 import type { HoldWithdrawal } from '@archon/workflows/resource-start-store';
 import { HoldRefusedError } from '@archon/workflows/store';
+import { codebaseProjectKey } from './codebase-project-key';
 import { getDatabase } from './connection';
 import { nameTransaction } from './adapters/transaction-notes';
 import { ensureItemInProject } from './items';
@@ -185,16 +185,6 @@ export async function readHoldCover(query: TransactionQuery): Promise<HoldCover>
     keeping: async start =>
       holds.holds.length === 0 ? [] : keepingHolds(holds, await chain(start)),
   };
-}
-
-async function codebaseProjectKey(query: TransactionQuery, codebaseId: string) {
-  const codebase = (
-    await query<{ kind: string | null; name: string; default_cwd: string }>(
-      'SELECT kind, name, default_cwd FROM remote_agent_codebases WHERE id = $1',
-      [codebaseId]
-    )
-  ).rows[0];
-  return codebase ? projectKeyForCodebase(codebase, codebase.default_cwd) : null;
 }
 
 /**

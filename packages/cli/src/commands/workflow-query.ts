@@ -378,7 +378,7 @@ async function readItemCommand(
     return 0;
   }
   const served = await drainedHosts(host.deps.store);
-  console.log(`\n${itemReadLines(read, served).join('\n')}\n`);
+  console.log(`\n${itemReadLines(read, served, project.name).join('\n')}\n`);
   return 0;
 }
 
@@ -408,7 +408,9 @@ async function readItemOfRunCommand(
     return 0;
   }
   const served = await drainedHosts(host.deps.store);
-  console.log(`\n${itemReadLines(read, served).join('\n')}\n`);
+  const run = await host.deps.store.getWorkflowRun(runId);
+  const codebase = run?.codebase_id ? await host.deps.store.getCodebase(run.codebase_id) : null;
+  console.log(`\n${itemReadLines(read, served, codebase?.name).join('\n')}\n`);
   return 0;
 }
 

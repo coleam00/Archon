@@ -1,5 +1,4 @@
 /** Items: the durable thing runs are about. A row holds a key, its project and nothing else. */
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import {
   assertItemKey,
@@ -9,6 +8,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { RUN_DISPATCH_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
+import { codebaseProjectKey } from './codebase-project-key';
 import type { TransactionQuery } from './resource-slots';
 import {
   normalizeWorkflowRun,
@@ -64,19 +64,6 @@ export async function ensureItemInProject(
   );
   if (!found.rows[0]) throw new Error(`Item '${key}' was not written`);
   return found.rows[0].id;
-}
-
-/** The engine's project key of a registered codebase; null when there is none. */
-async function codebaseProjectKey(
-  query: TransactionQuery,
-  codebaseId: string | undefined
-): Promise<string | null> {
-  const codebases = await query<{ kind: string | null; name: string; default_cwd: string }>(
-    'SELECT kind, name, default_cwd FROM remote_agent_codebases WHERE id = $1',
-    [codebaseId ?? null]
-  );
-  const codebase = codebases.rows[0];
-  return codebase ? projectKeyForCodebase(codebase, codebase.default_cwd) : null;
 }
 
 /**

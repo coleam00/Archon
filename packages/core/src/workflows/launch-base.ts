@@ -90,7 +90,7 @@ async function launchItem(
  */
 export async function remoteReadEnv(
   deps: WorkflowGithubDeps,
-  codebase: Pick<Codebase, 'repository_url' | 'kind' | 'name' | 'default_cwd'>,
+  codebase: Pick<Codebase, 'repository_url' | 'kind' | 'name' | 'default_cwd' | 'storage_key'>,
   userId: string | undefined
 ): Promise<NodeJS.ProcessEnv> {
   const { envVars } = await resolveWorkflowGithubEnvironment(

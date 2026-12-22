@@ -95,6 +95,7 @@ export function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
     name: 'test-repo',
     repository_url: 'https://github.com/test/repo.git',
     default_cwd: '/workspace/repo',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',

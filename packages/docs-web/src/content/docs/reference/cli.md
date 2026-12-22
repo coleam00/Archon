@@ -4595,7 +4595,7 @@ archon project list          # ID, KIND, NAME, KEY and PATH per project
 archon project list --json   # { "ok": true, "projects": [ { id, name, kind, key, path, baseBranch, problem?: { kind, message } } ] }
 ```
 
-Each row is the one [`project add`](#project-add) returns. `id` and `name` are what every command that names a project takes; `key` is the project key, which the hold, attention and state commands take too. `path` is its checkout, and `baseBranch` the base branch [`project set`](#project-set) pinned, or null to follow the remote default. A refusal that names no registered project (`unknown_project`) points to this command. The list is read-only; register a project with [`project add`](#project-add), rename it with [`project rename`](#project-rename), move it with [`project move`](#project-move), change its base branch with [`project set`](#project-set), and remove it with [`project remove`](#project-remove).
+Each row is the one [`project add`](#project-add) returns. `id` and `name` are what every command that names a project takes; `key` is the project key, which names the project's storage folder and which the hold, attention and state commands take too. It is fixed when the project is registered, so after a [rename](#project-rename) it differs from `name`. `path` is its checkout, and `baseBranch` the base branch [`project set`](#project-set) pinned, or null to follow the remote default. A refusal that names no registered project (`unknown_project`) points to this command. The list is read-only; register a project with [`project add`](#project-add), rename it with [`project rename`](#project-rename), move it with [`project move`](#project-move), change its base branch with [`project set`](#project-set), and remove it with [`project remove`](#project-remove).
 
 ### `project add`
 
@@ -4612,7 +4612,16 @@ archon project add --path . --json                     # { "ok": true, "project"
 
 ### `project rename`
 
-`archon project rename --project <id|name> --name <name>` renames a registered project. It refuses a name another project already has (`name_taken`), and a name that would move the project's worktrees, state, logs or artifacts (`storage_would_move`): a folder project's storage is named after the project, so a folder project keeps its name. `POST /api/project/rename` is the same operation.
+`archon project rename --project <id|name> --name <name>` renames a registered project. It refuses a name another project already has, in any letter case (`name_taken`). The name is a label: only it changes. The project keeps its ID, its key (`archon project list`), its storage folder, its worktrees, and its items, runs, holds, state documents and credential defaults, for a repository and a folder project alike. A command that takes a project key still takes the same key, and a hold or an item's project printed by key still shows it. `POST /api/project/rename` is the same operation.
+
+A project registered later under the freed name gets a name and storage of its own, such as `widget-2`. When another project is renamed to the freed name, that text is the name of one project and the key of the other: a command that takes a key refuses it as ambiguous and lists both IDs. A rename does not change the recorded remote URL.
+
+**Older versions on the same database.** Upgrade every Archon process that uses the database, the CLI and the server alike, before you rename a project. An older version finds the renamed project by its ID and its new name, but still computes storage from the name:
+
+- work it starts for the project goes to another storage folder and project key, those of the new name;
+- it can register a project under the freed name in the renamed project's storage folder.
+
+The first applies after a [`project move`](#project-move) too, when a project registered by a plain name moves to a directory with another name.
 
 ```bash
 archon project rename --project widget --name widget-api --json   # { "ok": true, "project": { "id", "name" } }
@@ -4620,7 +4629,7 @@ archon project rename --project widget --name widget-api --json   # { "ok": true
 
 ### `project move`
 
-`archon project move --project <id|name> --path <path>` moves a registered project to another checkout path, keeping its ID, kind and history. The path is canonicalized as registration canonicalizes it and must exist; a relative path resolves against `--cwd`. A repository project lands on the root of the git repository the path is in, and a folder project on the path itself. It refuses a path in no git repository for a repository project (`not_a_repository`), a checkout another project holds (`path_held`), and a path that would move the project's worktrees, state, logs or artifacts (`storage_would_move`). A project registered by a plain name keeps its storage under its checkout's directory name, so a move keeps that name; to change it, remove the project and register it again. A path the project already has changes nothing (`moved: false`). It also repairs a project an older version stored with a relative path. `POST /api/project/move` is the same operation.
+`archon project move --project <id|name> --path <path>` moves a registered project to another checkout path, keeping its ID, kind and history. The path is canonicalized as registration canonicalizes it and must exist; a relative path resolves against `--cwd`. A repository project lands on the root of the git repository the path is in, and a folder project on the path itself. It refuses a path in no git repository for a repository project (`not_a_repository`), a checkout another project holds (`path_held`), and a path that would move the project's worktrees (`storage_would_move`), which happens when either checkout's `.archon/config.yaml` keeps them inside the checkout with `worktree.path`. The project keeps its key and storage folder, also when the new directory has another name. A path the project already has changes nothing (`moved: false`). It also repairs a project an older version stored with a relative path. `POST /api/project/move` is the same operation.
 
 ```bash
 archon project move --project widget --path ~/src/widget
@@ -4671,7 +4680,7 @@ archon project remove --project <project-id> --force --json   # { "ok": true, "r
 | `registration_refused` | `project add` and `project move`: registration refused the URL, the path, or the checkout there, such as a missing directory, `--folder` on a repository registration, or a second clone of a registered remote |
 | `kind_detection_failed` | `project add` and `project move`: Git could not say whether the path is a repository (is git installed and the path readable?); nothing is changed |
 | `name_taken` | `project rename`: another project has the name |
-| `storage_would_move` | `project rename` or `project move`: the name or path would move the project's storage or worktrees |
+| `storage_would_move` | `project move`: the path would move the project's worktrees |
 | `base_branch_invalid` | A folder project has no base branch, or the name is not a valid branch name |
 | `base_branch_not_found` | The project's reachable remote does not advertise the branch, or, with no remote, the repository has no local branch of that name |
 | `checkouts_held` | Nothing removed: a run of the project is not terminal, wherever it works; a waiting start, or open asks or waits, hold one of its worktrees; or a run works in its managed clone. `--force` removes it anyway |
@@ -4702,7 +4711,7 @@ archon state list --prefix review/
 archon state list --prefix review/ --values
 archon state delete review/123 --if-revision 3
 archon state get notes --install --raw
-archon state list --project acme/widgets
+archon state list --project acme/widgets   # a project's id, name or key
 # inside a run: claim the document in the same write, and give it back with the outcome
 printf '{"stage":"building"}' | archon state put work/7 --if-revision 4 --lease
 printf '{"stage":"done"}' | archon state put work/7 --if-revision 5 --release-lease
@@ -4711,6 +4720,11 @@ printf '{"ops":[{"op":"append","path":"/log","value":"built"}]}' | archon state 
 # inside a run: take the first document that is still claimable
 printf '[{"name":"work/7","ifRevision":4},{"name":"work/9","ifRevision":2}]' | archon state claim
 ```
+
+Outside a run, `--project` takes a registered project by its project id, project name or
+project key, and refuses text two projects answer to. Text that names no registered project
+is used as a key, which reaches the documents of a removed project or of an unregistered
+directory (`@cwd/<basename>-<digest>`).
 
 Every command writes JSON and names the scope it used: `{kind: "project", key}` or
 `{kind: "install"}`. `get` returns `{scope, name, revision, value, lease}`; an absent document
@@ -5079,7 +5093,7 @@ Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdr
 | `--as <name>` | The name a `set` or `allow` records as who set it |
 | `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet }`; `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, failures, undrainedHosts }`; `withdraw` gives `{ withdrawn: "hold", hold, setByOther, allows, ... }` or `{ withdrawn: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `failures` and `undrainedHosts`; `list` gives `{ holds, allows }`. Every hold, wherever it appears, carries `setId`, which names that set of it (null for an install hold an older version set); `hold list` without `--json` prints it as `set <id>` |
 
-A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (a name or project key two projects share, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold and no allow, or with `--set-id`, its hold is not that set), and `input_invalid` (a `set` or `withdraw` with neither `--project` nor `--install`, or with both, an `--item` without `--project`, an item key over 200 characters, an `allow` without `--project`, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. `hold set`, `hold withdraw` and `hold allow` with no flags are a usage error instead: each exits 1 and prints what is missing followed by the command's usage. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`, or `--install`.
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (text two projects answer to, as a name or as a project key, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold and no allow, or with `--set-id`, its hold is not that set), and `input_invalid` (a `set` or `withdraw` with neither `--project` nor `--install`, or with both, an `--item` without `--project`, an item key over 200 characters, an `allow` without `--project`, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. `hold set`, `hold withdraw` and `hold allow` with no flags are a usage error instead: each exits 1 and prints what is missing followed by the command's usage. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`, or `--install`.
 
 Each hold is `{ id, target, setBy, setAt, reason, setId }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey }` or `{ scope: "item", item }`. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. `setId` names the set in place, and `hold withdraw --set-id` takes it to withdraw only that set; it is null for an install hold an older version set. Setting a hold again keeps the first one and says who set it.
 

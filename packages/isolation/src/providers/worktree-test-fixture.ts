@@ -18,6 +18,7 @@ export const TEST_ARCHON_HOME = '/test/.archon';
 const {
   isPathInside,
   parseOwnerRepo,
+  resolveProjectStorageKey,
   resolveRepoProjectIdentity,
   getArchonHome,
   getProjectWorktreesPath,
@@ -41,6 +42,7 @@ mock.module('@archon/paths', () => ({
     join(TEST_ARCHON_HOME, relative(getArchonHome(), getProjectWorktreesPath(owner, repo))),
   isDocker: () => false,
   parseOwnerRepo,
+  resolveProjectStorageKey,
   resolveRepoProjectIdentity,
 }));
 
@@ -125,6 +127,7 @@ export const syncResult = (
 export const REPO = git.toRepoPath('/workspace/repo');
 export const issueRequest: IsolationRequest = {
   codebaseId: 'cb-123',
+  project: { name: 'repo', storage_key: null },
   canonicalRepoPath: REPO,
   workflowType: 'issue',
   identifier: '42',
@@ -146,6 +149,7 @@ export const prRequest = (
   extra: Partial<PRIsolationRequest> = {}
 ): PRIsolationRequest => ({
   codebaseId: 'cb-123',
+  project: { name: 'repo', storage_key: null },
   canonicalRepoPath: REPO,
   workflowType: 'pr',
   identifier: '42',

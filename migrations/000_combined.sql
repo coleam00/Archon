@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_codebases (
   default_branch VARCHAR(255),
   ai_assistant_type VARCHAR(20) DEFAULT 'claude',
   kind VARCHAR(10) NOT NULL DEFAULT 'repo' CHECK (kind IN ('repo', 'folder')),
+  storage_key TEXT,
   allow_env_keys BOOLEAN NOT NULL DEFAULT FALSE,
   commands JSONB DEFAULT '{}'::jsonb,
   created_at TIMESTAMP DEFAULT NOW(),
@@ -321,6 +322,11 @@ ALTER TABLE remote_agent_codebases
 -- that run in place with named artifact/log storage under _folder/<slug>/.
 ALTER TABLE remote_agent_codebases
   ADD COLUMN IF NOT EXISTS kind VARCHAR(10) NOT NULL DEFAULT 'repo';
+
+-- A project's recorded storage identity (owner/repo, _local/<dir>, _folder/<slug>).
+-- No backfill: NULL means it is derived from the project's name and path.
+ALTER TABLE remote_agent_codebases
+  ADD COLUMN IF NOT EXISTS storage_key TEXT;
 
 -- User identity foreign keys (nullable on the four primary tables).
 -- All FKs use ON DELETE SET NULL so future user deletion never cascades destructively.

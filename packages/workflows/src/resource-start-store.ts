@@ -10,7 +10,7 @@ export {
   type CheckoutHolders,
   type ReusableCheckout,
 } from './checkout-keys';
-import { createLogger } from '@archon/paths';
+import { createLogger, type ProjectStorageIdentity } from '@archon/paths';
 import {
   AdmissionMetadataError,
   DEFAULT_RESOURCE_CAPACITY,
@@ -211,7 +211,7 @@ export interface RefusedStart {
   restartOf: string | null;
   /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
   retryable: boolean;
-  codebase: { id: string; name: string; default_cwd: string } | null;
+  codebase: (ProjectStorageIdentity & { id: string }) | null;
   item: WorkflowItem | null;
 }
 
@@ -229,7 +229,7 @@ export interface PreparingStart {
   preparer: ProcessOwner | null;
   workflow: string | null;
   itemKey: string | null;
-  codebase: { id: string; name: string; default_cwd: string } | null;
+  codebase: (ProjectStorageIdentity & { id: string }) | null;
   item: WorkflowItem | null;
   claimedAt: string;
 }

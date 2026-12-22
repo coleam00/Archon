@@ -54,6 +54,7 @@ const codebases: Record<string, ProjectCodebase> = {
     repository_url: 'https://github.com/acme/archon.git',
     name: 'archon',
     default_cwd: '/w',
+    storage_key: null,
   },
   lab: {
     id: 'lab',
@@ -61,6 +62,7 @@ const codebases: Record<string, ProjectCodebase> = {
     repository_url: 'https://gitlab.example/group/lab.git',
     name: 'lab',
     default_cwd: '/w',
+    storage_key: null,
   },
   unclaimed: {
     id: 'unclaimed',
@@ -68,8 +70,16 @@ const codebases: Record<string, ProjectCodebase> = {
     repository_url: 'https://forge.other/a/b.git',
     name: 'unclaimed',
     default_cwd: '/w',
+    storage_key: null,
   },
-  folder: { id: 'folder', kind: 'folder', repository_url: null, name: 'folder', default_cwd: '/w' },
+  folder: {
+    id: 'folder',
+    kind: 'folder',
+    repository_url: null,
+    name: 'folder',
+    default_cwd: '/w',
+    storage_key: null,
+  },
 };
 
 function overviewOf(host: string, path: string, facts: Partial<RepoOverview> = {}): RepoOverview {
@@ -597,6 +607,7 @@ describe('the credential of a project forge read', () => {
     id: host,
     name: host,
     default_cwd: '/w',
+    storage_key: null,
     kind: 'repo',
     repository_url: `https://${host}/acme/archon.git`,
   });

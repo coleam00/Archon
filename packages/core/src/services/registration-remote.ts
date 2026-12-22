@@ -2,7 +2,7 @@ import { existsSync, type Stats } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { execFileAsync, getDefaultRemote, isWorktreePath, toRepoPath } from '@archon/git';
-import { createLogger, getProjectSourcePath, parseOwnerRepo } from '@archon/paths';
+import { createLogger, getManagedSourcePath } from '@archon/paths';
 import { loadRepoConfig } from '../config/config-loader';
 import { quoteCommandArg } from '../utils/command-args';
 import { isSameDefaultCwd, moveProjectRemedy } from '../utils/codebase-path';
@@ -11,6 +11,7 @@ import {
   remoteIdentity,
   resolveRegistrationUrl,
   storageRoot,
+  type NewProject,
   type ProjectIdentity,
 } from './project-registration-identity';
 
@@ -207,11 +208,10 @@ async function inspectPath(path: string): Promise<Stats | null> {
  * differs from the saved one.
  */
 export async function resolveSavedCheckout(
-  project: Pick<Codebase, 'name' | 'default_cwd'>,
+  project: Pick<Codebase, 'kind' | 'name' | 'default_cwd' | 'storage_key'>,
   remoteUrl: string
 ): Promise<string> {
-  const identity = parseOwnerRepo(project.name);
-  const managedSource = identity && getProjectSourcePath(identity.owner, identity.repo);
+  const managedSource = getManagedSourcePath(project);
   const saved = project.default_cwd;
   if (managedSource !== null && resolve(saved) === resolve(managedSource)) {
     await assertSavedCheckoutRemote(saved, remoteUrl, managedSource);
@@ -234,7 +234,7 @@ export async function resolveSavedCheckout(
   return managedSource;
 }
 
-async function readableRemoteIdentity(project: ProjectIdentity): Promise<string | null> {
+async function readableRemoteIdentity(project: NewProject): Promise<string | null> {
   if (project.kind === 'folder') return null;
   try {
     // Older chat registrations omitted repository_url even for remote-backed repos. Git
@@ -268,7 +268,7 @@ type RemoteOwnerCandidate = ProjectIdentity & Pick<Codebase, 'id' | 'created_at'
 
 /** Remote identities already read for registered projects; see {@link readRemoteIdentities}. */
 export type RemoteIdentities = ReadonlyMap<string, string | null>;
-export type RemoteIdentityReader = (project: ProjectIdentity) => Promise<string | null>;
+export type RemoteIdentityReader = (project: NewProject) => Promise<string | null>;
 
 /** Every stored field an identity derives from, so a row changed after its read is read again. */
 function identityKey(project: RemoteOwnerCandidate): string {
@@ -374,7 +374,7 @@ export function remoteOwnedError(
 }
 
 export async function assertProjectRegistrationAvailable(
-  project: ProjectIdentity,
+  project: NewProject,
   registered: readonly RemoteOwnerCandidate[],
   known?: RemoteIdentities,
   read?: RemoteIdentityReader
@@ -418,7 +418,7 @@ export async function assertProjectRegistrationAvailable(
     }
   }
   const name = project.name.toLowerCase();
-  const root = storageRoot(project).toLowerCase();
+  const root = storageRoot({ ...project, storage_key: null }).toLowerCase();
   const conflict = registered.find(
     existing =>
       existing === sameCheckout ||

@@ -291,6 +291,7 @@ describe('a managed container an ended run left behind', () => {
       name: 'widgets',
       repository_url: null,
       default_cwd: join(getArchonWorkspacesPath(), 'widgets'),
+      storage_key: null,
       kind: 'folder',
     }),
   };

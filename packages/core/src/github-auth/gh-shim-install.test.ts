@@ -80,6 +80,7 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
             name: 'acme/demo',
             repository_url: repositoryUrl,
             default_cwd: root,
+            storage_key: null,
             kind: 'repo' as const,
           }),
         },

@@ -8,7 +8,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
-import { captureCodebaseRegistered, isPathInside } from '@archon/paths';
+import { captureCodebaseRegistered, deriveStorageKey, isPathInside } from '@archon/paths';
 import {
   createFileWorkflowStore,
   commit,
@@ -60,6 +60,8 @@ import { createEndedOffBranch } from './ended-checkout';
 const worktreeReferenceSchema = ownedWorktreeSchema.pick({ envId: true }).loose();
 const codebasesSchema = z.array(
   codebaseRowSchema.extend({
+    // Absent in a store an older version wrote.
+    storage_key: codebaseRowSchema.shape.storage_key.default(null),
     created_at: z.coerce.date(),
     updated_at: z.coerce.date(),
     envVars: z.record(z.string(), z.string()).default({}),
@@ -177,6 +179,7 @@ export async function createFileWorkflowHost(
           default_branch: input.default_branch ?? null,
           ai_assistant_type: input.ai_assistant_type ?? null,
           kind: input.kind ?? 'repo',
+          storage_key: deriveStorageKey(input),
           commands: {},
           envVars: {},
           created_at: new Date(),

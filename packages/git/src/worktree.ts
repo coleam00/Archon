@@ -8,7 +8,9 @@ import {
   getProjectWorktreesPath,
   isInsideArchonWorkspaces,
   parseOwnerRepo,
+  resolveProjectStorageKey,
   resolveRepoProjectIdentity,
+  type ProjectStorageIdentity,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { isMissingPathError } from '@archon/paths/missing-path';
@@ -53,46 +55,41 @@ export interface WorktreeBaseOverride {
   repoLocal?: string;
 }
 
+/** What a project's worktree base resolves from, besides its repository path. */
+export type WorktreeProject = Pick<ProjectStorageIdentity, 'name' | 'storage_key'>;
+
 /**
  * Resolve the `{ owner, repo }` identity used to scope archon-managed worktrees.
  *
  * Precedence:
- *   1. Explicit `codebaseName` in strict `owner/repo` format (from the database /
- *      web UI), validated by the shared `parseOwnerRepo()`
+ *   1. The project's own storage identity: its recorded `storage_key`, or a name in
+ *      strict `owner/repo` format (`resolveProjectStorageKey()` in `@archon/paths`)
  *   2. Path segments when `repoPath` is already under `~/.archon/workspaces/owner/repo/`
  *   3. The shared project-identity fallback: `_local/<basename(repoPath)>`
- *      (`resolveRepoProjectIdentity()` in `@archon/paths`)
  *
- * Identity decisions are delegated to `@archon/paths` so the worktree base
- * always agrees with the storage identity that registration writes to disk and
- * that log/artifact path resolution uses (#2227, #2132).
+ * 2 and 3 serve only rows an older version wrote without a recorded key: their
+ * worktrees are already under that base.
  */
 function resolveOwnerRepo(
   repoPath: RepoPath,
-  codebaseName?: string
+  project: WorktreeProject
 ): { owner: string; repo: string } {
-  if (codebaseName) {
-    // Reject names containing ':' or '@' — they would become path segments and
-    // break docker-compose short-form volume specs (HOST:CONTAINER:OPT) (#1583).
-    const parsed = parseOwnerRepo(codebaseName);
-    if (parsed) return parsed;
-    // A bare name is how a repository with no remote is registered, so only a name
-    // that tried to be `owner/repo` (or carries ':' / '@') is worth a warning.
-    if (/[/:@]/.test(codebaseName))
-      getLog().warn({ codebaseName }, 'worktree.invalid_codebase_name_format');
+  if (project.storage_key !== null || parseOwnerRepo(project.name)) {
+    const key = resolveProjectStorageKey({ ...project, default_cwd: repoPath }, repoPath);
+    if (key.kind === 'repo') return key;
   }
+  // A bare name is how a repository with no remote is registered, so only a name
+  // that tried to be `owner/repo` (or carries ':' / '@', which would break
+  // docker-compose short-form volume specs, #1583) is worth a warning.
+  if (/[/:@]/.test(project.name))
+    getLog().warn({ codebaseName: project.name }, 'worktree.invalid_codebase_name_format');
   if (isInsideArchonWorkspaces(repoPath)) {
     const parts = relative(resolve(getArchonWorkspacesPath()), resolve(repoPath)).split(/[/\\]/);
     if (parts.length >= 2) {
       return { owner: parts[0], repo: parts[1] };
     }
   }
-  // Fallback: the shared storage-identity resolver — the same
-  // `_local/<basename>` identity that registration creates on disk and that
-  // the workflow executor uses for logs/artifacts, so all project paths agree.
-  // The name (if any) was already rejected above, so this resolves purely from
-  // the path.
-  const identity = resolveRepoProjectIdentity(codebaseName ?? '', repoPath);
+  const identity = resolveRepoProjectIdentity(project.name, repoPath);
   if (!identity) {
     throw new Error(
       `Cannot derive a project identity from path "${repoPath}": basename is empty or a dot segment`
@@ -115,13 +112,13 @@ function resolveOwnerRepo(
  */
 export function getWorktreeBase(
   repoPath: RepoPath,
-  codebaseName?: string,
+  project: WorktreeProject,
   override?: WorktreeBaseOverride
 ): { base: string; layout: WorktreeLayout } {
   if (override?.repoLocal) {
     return { base: join(repoPath, override.repoLocal), layout: 'repo-local' };
   }
-  const { owner, repo } = resolveOwnerRepo(repoPath, codebaseName);
+  const { owner, repo } = resolveOwnerRepo(repoPath, project);
   return {
     base: getProjectWorktreesPath(owner, repo),
     layout: 'workspace-scoped',

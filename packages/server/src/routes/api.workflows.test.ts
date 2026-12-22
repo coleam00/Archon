@@ -158,6 +158,7 @@ function codebaseAt(dir: string): Codebase {
     name: dir,
     repository_url: null,
     default_cwd: realpathSync(dir),
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: null,
     kind: 'repo',

@@ -263,7 +263,7 @@ describe('a new checkout', () => {
   test('creates worktree under project-scoped path for locally-registered repo', async () => {
     const env = await provider.create({
       codebaseId: 'cb-local',
-      codebaseName: 'Widinglabs/sasha-demo',
+      project: { name: 'Widinglabs/sasha-demo', storage_key: null },
       canonicalRepoPath: git.toRepoPath('/Users/rasmus/Projects/sasha-demo'), // not under workspaces
       workflowType: 'task',
       identifier: 'fix-issue-42',

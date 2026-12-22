@@ -75,7 +75,8 @@ export const projectDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<name>',
-          description: 'Its new name; refused when another project has it',
+          description:
+            'Its new name, refused when another project has it; the project keeps its key and storage',
         },
       },
     },

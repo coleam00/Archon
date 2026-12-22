@@ -9,7 +9,7 @@ import type { worktreeConfigSchema } from './worktree-config';
  */
 
 import { isDeepStrictEqual } from 'node:util';
-import type { RepoPath, BranchName } from '@archon/git';
+import type { RepoPath, BranchName, WorktreeProject } from '@archon/git';
 import type { ExecutionContext } from '@archon/provider-contract';
 import type { ProcessOwner } from '@archon/paths/process-owner';
 import type {
@@ -38,12 +38,8 @@ interface IsolationRequestBase {
   /** Database ID for the codebase */
   codebaseId: string;
 
-  /**
-   * Codebase name in "owner/repo" format.
-   * When present, used to resolve the project-scoped worktree path directly,
-   * even for locally-registered repos whose path doesn't start with workspacesPath.
-   */
-  codebaseName?: string;
+  /** The project's name and recorded storage identity, which places its worktrees. */
+  project: WorktreeProject;
 
   /**
    * Absolute, resolved filesystem path to a registered repository checkout.
