@@ -87,6 +87,17 @@ export class WriteBackDriftError extends Error {
 }
 
 /**
+ * An apply that failed once its writable helper had started: the live root may already hold
+ * part of the diff, so nothing may retry it or discard the overlay it came from.
+ */
+export class WriteBackApplyUncertainError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'WriteBackApplyUncertainError';
+  }
+}
+
+/**
  * Result of `applyChanges()` — what actually landed on the live root. Reported
  * in the completion message and the `writeback_applied` event. `warnings` carries
  * per-file issues (e.g. an opaque-directory replace overlay-native can't express)

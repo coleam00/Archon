@@ -46,7 +46,10 @@ import type {
   OverlayChangeSummary,
   WriteBackApplySummary,
 } from '@archon/workflows/container-context';
-import { WriteBackDriftError } from '@archon/workflows/container-context';
+import {
+  WriteBackApplyUncertainError,
+  WriteBackDriftError,
+} from '@archon/workflows/container-context';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readdir, readlink, rm } from 'node:fs/promises';
@@ -325,6 +328,28 @@ export async function applyOverlayChanges(
   expectedReviewDigest?: string
 ): Promise<WriteBackApplySummary> {
   await assertReviewedLiveState(docker, target, expectedReviewDigest);
+  // From here the writable helper may already have touched the live root, so no failure is
+  // provably empty: each one says the attempt may have written, and the caller must neither
+  // retry it nor discard the overlay that holds the rest of the diff.
+  try {
+    return await applyReviewedOverlayChanges(docker, target, owner);
+  } catch (err) {
+    if (err instanceof WriteBackApplyUncertainError) throw err;
+    throw new WriteBackApplyUncertainError(
+      `Write-back apply failed after it started writing (inspect and reconcile manually): ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+      { cause: err }
+    );
+  }
+}
+
+/** The apply itself, once the reviewed state has been checked. */
+async function applyReviewedOverlayChanges(
+  docker: DockerRunner,
+  target: OverlayHelperTarget,
+  owner: HostIdentity | undefined
+): Promise<WriteBackApplySummary> {
   const mode = 'apply';
   let stdout: string;
   let stderr: string;
@@ -359,7 +384,7 @@ export async function applyOverlayChanges(
         ? processError.stdout
         : '';
     const completed = parseRecords(partial).filter(r => COMPLETED_TAGS.has(r.tag)).length;
-    throw new Error(
+    throw new WriteBackApplyUncertainError(
       `Write-back apply failed partway (${completed} path(s) confirmed completed on the live ` +
         `root; the failing path may already have changed; inspect and reconcile manually): ${detail}`,
       { cause: err }
