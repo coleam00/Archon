@@ -45,7 +45,7 @@ import { locateYamlError, parseYaml } from './loader/yaml';
 import { resolveNamedSchemas, type PackParseContext } from './pack-schemas';
 import { isValidWorkflowName, WORKFLOW_NAME_RULE } from './command-validation';
 import { sessionInputNames } from './workflow-inputs';
-import { sessionValueError } from './loader/session-inputs';
+import { sessionValueError, unusedSessionInputWarnings } from './loader/session-inputs';
 
 export { parseYaml } from './loader/yaml';
 
@@ -109,8 +109,12 @@ function parseWorkflowHeader(
 }
 
 /** The first graph-level error in the parsed nodes: structure, output formats, prose completion. */
-function nodeGraphError(dagNodes: readonly AuthoredNode[], filename: string): string | null {
-  const structureError = validateDagStructure(dagNodes);
+function nodeGraphError(
+  dagNodes: readonly AuthoredNode[],
+  filename: string,
+  sessionInputs: ReadonlySet<string>
+): string | null {
+  const structureError = validateDagStructure(dagNodes, { sessionInputs });
   if (structureError) {
     getLog().debug({ filename, structureError }, 'dag_structure_invalid');
     return structureError;
@@ -204,9 +208,10 @@ function parseWorkflowDocument(
   if ('error' in inputs) return reject(inputs.error);
   const sessionInputs = sessionInputNames(inputs.value);
   const graphError =
-    sessionValueError(dagNodes, sessionInputs) ?? nodeGraphError(dagNodes, filename);
+    sessionValueError(dagNodes, sessionInputs) ?? nodeGraphError(dagNodes, filename, sessionInputs);
   if (graphError !== null) return reject(graphError);
 
+  parseWarnings.push(...unusedSessionInputWarnings(header.name, dagNodes, sessionInputs));
   collectConditionalJoinWarnings(dagNodes, parseWarnings);
 
   const fields = parseWorkflowFields(
