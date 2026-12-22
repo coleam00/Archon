@@ -124,9 +124,12 @@ metadata:
   or after 5 seconds. The consent page names the client by the name its document declares,
   with the host it was fetched from, for example "Allow ChatGPT (chatgpt.com)?".
 - **Dynamic client registration** (`registration_endpoint`,
-  `<public URL>/api/auth/oauth2/register`), for clients that still use it. A registered client
-  that goes unused for 30 days (no live access or refresh token) is removed, with its consents
-  and tokens, and must register again. Anyone who reaches the public URL can register a client
+  `<public URL>/api/auth/oauth2/register`), for clients that still use it. A client registers
+  without a secret (`token_endpoint_auth_method` `none`, also what it gets when it names no
+  method) or with a signed key (`private_key_jwt`). Archon issues no client secrets: a request
+  for one is refused with 400 `invalid_client_metadata`. A registered client that goes unused
+  for 30 days (no live access or refresh token) is removed, with its consents and tokens, and
+  must register again. Anyone who reaches the public URL can register a client
   under any name, so the consent page asks "Allow an unverified client?", quotes the name as the
   client's own claim, and shows the host you are sent back to if you allow it. Once a client has
   expired, sign-in ends on an error page reading `invalid_client` and "client not found": remove

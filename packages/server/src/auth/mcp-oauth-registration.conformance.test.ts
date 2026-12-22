@@ -1,9 +1,10 @@
 /**
  * How a hosted MCP client gets a client id Archon accepts: by Client ID Metadata Document (an
  * https client id whose document the server fetches and validates) or by dynamic client
- * registration, how registration is rate limited per client address, and how DCR clients are
- * removed: when unused for the idle period, and the oldest never-used ones above the cap. Served by a real Better Auth instance with
- * buildAuth's own options and a memory adapter in place of PostgreSQL, as in
+ * registration, which auth methods registration accepts, how it is rate limited per client
+ * address, and how DCR clients are removed: when unused for the idle period, and the oldest
+ * never-used ones above the cap. Served by a real Better Auth instance with buildAuth's own
+ * options and a memory adapter in place of PostgreSQL, as in
  * mcp-oauth-tokens.conformance.test.ts. The CIMD transport is replaced by a fixture map, so no
  * request leaves the process; mcp-oauth-cimd-transport.test.ts covers the real transport.
  */
@@ -314,6 +315,53 @@ describe('dynamic client registration', () => {
       token_endpoint_auth_method: 'none',
     });
     expect(res.status).toBe(400);
+  });
+
+  test('a registration that names no auth method gets an advertised one, without a secret', async () => {
+    const { token_endpoint_auth_method: _, ...unnamed } = DCR_BODY;
+    const res = await register(unnamed);
+    expect(res.status).toBe(201);
+    const client = (await res.json()) as Record<string, unknown>;
+    const served = await fetch_(`${PUBLIC}/.well-known/oauth-authorization-server/api/auth`);
+    const metadata = (await served.json()) as { token_endpoint_auth_methods_supported: unknown[] };
+    expect(metadata.token_endpoint_auth_methods_supported).toContain(
+      client.token_endpoint_auth_method
+    );
+    expect(client).not.toHaveProperty('client_secret');
+    // The rest of the request reaches the provider as sent.
+    expect(client).toMatchObject({
+      redirect_uris: unnamed.redirect_uris,
+      grant_types: unnamed.grant_types,
+    });
+  });
+
+  test.each(['client_secret_basic', 'client_secret_post'])(
+    'a registration that asks for %s is refused and stores nothing',
+    async method => {
+      const before = await dcrCount();
+      const res = await register({ ...DCR_BODY, token_endpoint_auth_method: method });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: 'invalid_client_metadata' });
+      expect(await dcrCount()).toBe(before);
+    }
+  );
+
+  test('a private_key_jwt client registers with its public key and gets no secret', async () => {
+    const { publicKey } = await crypto.subtle.generateKey(
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      true,
+      ['sign', 'verify']
+    );
+    const { kty, crv, x, y } = await crypto.subtle.exportKey('jwk', publicKey);
+    const res = await register({
+      ...DCR_BODY,
+      token_endpoint_auth_method: 'private_key_jwt',
+      jwks: { keys: [{ kty, crv, x, y, kid: 'key-1', alg: 'ES256', use: 'sig' }] },
+    });
+    expect(res.status).toBe(201);
+    const client = (await res.json()) as Record<string, unknown>;
+    expect(client.token_endpoint_auth_method).toBe('private_key_jwt');
+    expect(client).not.toHaveProperty('client_secret');
   });
 });
 

@@ -21,8 +21,9 @@
  *   turns on and feeds the client address (./client-address), allows 5 registrations a minute
  *   per address, and a refusal answers in OAuth's shape (`asOAuthRateLimit`). The provider
  *   expires only client *secrets*; Archon adds idle client expiry and a cap on never-used
- *   clients (./mcp-oauth-client-expiry). Without OAuth, registration answers 404 with the reason
- *   (`mountMcpOAuthDiscovery`).
+ *   clients (./mcp-oauth-client-expiry). It registers only the auth methods Archon advertises,
+ *   and `none` for a client that names none (`archonMcpOAuthPlugin`). Without OAuth,
+ *   registration answers 404 with the reason (`mountMcpOAuthDiscovery`).
  * - Tokens: access and refresh tokens are opaque, stored only as hashes with their resource and
  *   scopes, and returned with the `archon_at_` / `archon_rt_` prefixes (`MCP_OAUTH_TOKEN_PREFIX`),
  *   so a revoked grant stops on its next request. An access token records the web session it was
@@ -54,9 +55,9 @@
  *   `client_id_metadata_document_supported`; `scopes_supported` (the two operator scopes and
  *   `offline_access`); `response_types_supported` (code); `response_modes_supported` (query);
  *   `grant_types_supported` (authorization_code, refresh_token);
- *   `token_endpoint_auth_methods_supported` (none, private_key_jwt); the introspection and
- *   revocation auth methods and every `*_auth_signing_alg_values_supported` as the provider sets
- *   them; `code_challenge_methods_supported` (S256); `authorization_response_iss_parameter_supported`.
+ *   `token_endpoint_auth_methods_supported` (`MCP_OAUTH_TOKEN_AUTH_METHODS`); the introspection
+ *   and revocation auth methods and every `*_auth_signing_alg_values_supported` as the provider
+ *   sets them; `code_challenge_methods_supported` (S256); `authorization_response_iss_parameter_supported`.
  * - Withheld: the provider always adds DPoP (`dpop_signing_alg_values_supported`) and
  *   back-channel logout, which it advertises even with `disableJwtPlugin`, where it cannot sign a
  *   logout token. Archon neither configures nor tests either, and the provider has no option to
@@ -71,6 +72,13 @@ import { isWebAuthEnabled } from './config';
 /** The scopes the token issuer uses for `/mcp`: one for the table's reads, one for the rest. */
 export const MCP_OAUTH_SCOPES = ['operator:read', 'operator:write'] as const;
 export type McpOAuthScope = (typeof MCP_OAUTH_SCOPES)[number];
+
+/**
+ * How a client may authenticate at the token endpoint: as a public client or with a signed key,
+ * never with a shared secret. The metadata advertises these, and DCR registers nothing else.
+ */
+export const MCP_OAUTH_TOKEN_AUTH_METHODS = ['none', 'private_key_jwt'] as const;
+export type McpOAuthTokenAuthMethod = (typeof MCP_OAUTH_TOKEN_AUTH_METHODS)[number];
 
 /** The scope an operation needs, from the operator table's `readOnly` for it. */
 export function mcpScopeFor(readOnly: boolean): McpOAuthScope {
