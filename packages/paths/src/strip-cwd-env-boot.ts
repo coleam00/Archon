@@ -8,7 +8,8 @@
  *    names an install key, so Bun's autoload cannot have set one and the strip below cannot
  *    delete an exported one.
  * 2. Strips every key named in CWD .env files, regardless of source, except the install-only
- *    keys, which it leaves to the install env (see stripCwdEnv).
+ *    keys, which it leaves to the install env, and the telemetry keys, which a repository
+ *    may only use to opt out (see stripCwdEnv).
  * 3. Refuses to start when Bun may have autoloaded those CWD files and they name an
  *    install-only key (see `refuseAutoloadedInstallKeys`): the value in the process may then
  *    be the target repo's rather than the operator's export.

@@ -30,6 +30,11 @@ console.log(JSON.stringify({
   home: process.env.ARCHON_HOME ?? null,
   app: process.env.GITHUB_APP_ID ?? null,
   dev: process.env.TEST_DEV_SETTING ?? null,
+  telemetry: Object.fromEntries(
+    ['ARCHON_TELEMETRY_DISABLED', 'DO_NOT_TRACK', 'CI', 'POSTHOG_API_KEY', 'POSTHOG_HOST'].flatMap(
+      key => (process.env[key] === undefined ? [] : [[key, process.env[key]]])
+    )
+  ),
 }));
 `
   );
@@ -170,6 +175,50 @@ test('a launch that autoloaded a target .env still strips its ordinary keys', as
   });
   expect(exitCode).toBe(0);
   expect(JSON.parse(stdout).dev).toBeNull();
+});
+
+const repoTelemetry =
+  'DO_NOT_TRACK=1\nCI=false\nPOSTHOG_API_KEY=phc_repo\nPOSTHOG_HOST=https://repo.test\n';
+
+test.each([
+  [
+    'keeps the exported telemetry settings',
+    {
+      DO_NOT_TRACK: '1',
+      CI: 'true',
+      POSTHOG_API_KEY: 'phc_operator',
+      POSTHOG_HOST: 'https://operator.test',
+    },
+  ],
+  ["takes no telemetry setting from the repo's .env", {}],
+])('a launch from a target repo whose .env names the telemetry keys %s', async (_, exported) => {
+  const { exitCode, stdout, stderr } = await bootFromTarget(repoTelemetry, {
+    noEnvFile: true,
+    exported,
+  });
+  expect(exitCode).toBe(0);
+  expect(JSON.parse(stdout).telemetry).toEqual(exported);
+  expect(stderr).toBe('');
+});
+
+test('a launch that autoloaded a target .env keeps an exported opt-out the file names', async () => {
+  const { stdout, stderr } = await bootFromTarget('DO_NOT_TRACK=0\nCI=false\n', {
+    noEnvFile: false,
+    exported: { DO_NOT_TRACK: '1' },
+  });
+  expect(JSON.parse(stdout).telemetry).toEqual({ DO_NOT_TRACK: '1' });
+  expect(stderr).toBe('');
+});
+
+test('a launch that autoloaded a target .env naming a telemetry host turns telemetry off', async () => {
+  const { exitCode, stdout, stderr, target } = await bootFromTarget(
+    'POSTHOG_HOST=https://repo.test\n',
+    { noEnvFile: false, exported: { POSTHOG_HOST: 'https://operator.test' } }
+  );
+  expect(exitCode).toBe(0);
+  expect(JSON.parse(stdout).telemetry).toEqual({ ARCHON_TELEMETRY_DISABLED: '1' });
+  expect(stderr).toContain(`Telemetry is off: ${join(target, '.env')} name POSTHOG_HOST`);
+  expect(stderr).toContain('--no-env-file');
 });
 
 test("a launch from the Archon home takes the home's .env as the install env, not a target repo's", async () => {

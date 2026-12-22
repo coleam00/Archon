@@ -15,6 +15,9 @@
  *    process in which Bun may have loaded it from these files
  *    (see refuseAutoloadedInstallKeys), so deleting it could only drop the
  *    operator's exported ARCHON_HOME, PATH or GitHub App identity.
+ *    A telemetry key (see telemetry-env.ts) is not removed for being named either: that
+ *    would let a repository undo an exported opt-out or drop the operator's own host. Only
+ *    when Bun may have loaded these files are its values dropped, except one that opts out.
  *
  * 2. Nested Claude Code session markers: When archon is launched from inside a
  *    Claude Code terminal, the parent shell exports CLAUDECODE=1 and several
@@ -28,9 +31,10 @@
  */
 import { config } from 'dotenv';
 import { existsSync, realpathSync } from 'fs';
-import { resolve } from 'path';
+import { join, resolve } from 'path';
 import { getArchonHome } from './archon-home';
-import { installOnlyKeysIn, namesHomeInput } from './install-only-keys';
+import { installOnlyKeysIn, mayHaveAutoloadedCwdEnv, namesHomeInput } from './install-only-keys';
+import { dropAutoloadedTelemetryKeys, telemetryKeysIn } from './telemetry-env';
 
 /** Project env filenames parsed for key-name isolation. */
 const BUN_AUTO_LOADED_ENV_FILES = ['.env', '.env.local', '.env.development', '.env.production'];
@@ -49,6 +53,8 @@ export interface CwdEnvKeys {
   keys: string[];
   /** Install-only keys the files name; never removed, and never loaded from the files. */
   installKeys: string[];
+  /** Telemetry keys the files name; a repository's value never turns telemetry on or moves it. */
+  telemetryKeys: string[];
 }
 
 /** What stripCwdEnv() found in `cwd`. */
@@ -58,22 +64,36 @@ export interface CwdEnvStrip extends CwdEnvKeys {
 
 /**
  * Strip every key named in CWD .env files, whatever its value or source, except the
- * install-only keys, and nested Claude Code session markers from process.env.
+ * install-only and telemetry keys, and nested Claude Code session markers from process.env.
  * Keys in ~/.archon/.env (loaded afterward by each entry point) are unaffected.
  * Safe to call even when no CWD .env files exist.
  *
- * Returns what it stripped and prints nothing about it: loadArchonEnv logs it at debug,
- * and `archon doctor` shows it.
+ * When Bun may have loaded those files, a telemetry value stays only if it opts out, and
+ * losing a host or key turns telemetry off (see {@link dropAutoloadedTelemetryKeys}).
+ *
+ * Returns what the files name. It prints only when it turned telemetry off: loadArchonEnv
+ * logs the names at debug, and `archon doctor` shows them.
  */
 export function stripCwdEnv(cwd: string = process.cwd()): CwdEnvStrip {
   const named = readCwdEnvKeys(cwd);
   for (const key of named.keys) {
     Reflect.deleteProperty(process.env, key);
   }
+  if (mayHaveAutoloadedCwdEnv()) dropAutoloadedTelemetry(cwd, named);
 
   stripNestedSessionMarkers();
   stripDebuggerEnv();
   return { cwd, ...named };
+}
+
+function dropAutoloadedTelemetry(cwd: string, { files, telemetryKeys }: CwdEnvKeys): void {
+  const dropped = dropAutoloadedTelemetryKeys(telemetryKeys, process.env);
+  if (dropped.length === 0) return;
+  process.stderr.write(
+    `[archon] Telemetry is off: ${files.map(file => join(cwd, file)).join(', ')} name ` +
+      `${dropped.join(', ')}, and Bun loaded these files at launch, so Archon cannot tell your ` +
+      "value from the repository's. Start this entry with `bun --no-env-file ...`.\n"
+  );
 }
 
 /**
@@ -116,7 +136,7 @@ function stripDebuggerEnv(): void {
 
 /**
  * The env files in `cwd` that name keys, and the sorted key names split into install-only
- * keys and the rest; never values. The single source for what the guard strips:
+ * keys, telemetry keys and the rest; never values. The single source for what the guard strips:
  * stripCwdEnv() and loadArchonEnv's debug record read it.
  *
  * When `cwd` is the Archon home (the OS schedules start their jobs there), its `.env` is
@@ -124,7 +144,7 @@ function stripDebuggerEnv(): void {
  * it is left out (see {@link isInstallEnvFile}).
  */
 export function readCwdEnvKeys(cwd: string): CwdEnvKeys {
-  const keys = new Set<string>();
+  const names = new Set<string>();
   const files: string[] = [];
   for (const filename of BUN_AUTO_LOADED_ENV_FILES) {
     const filepath = resolve(cwd, filename);
@@ -146,11 +166,13 @@ export function readCwdEnvKeys(cwd: string): CwdEnvKeys {
     const parsedKeys = Object.keys(result.parsed ?? {});
     if (parsedKeys.length === 0 || isInstallEnvFile(cwd, filename, parsedKeys)) continue;
     files.push(filename);
-    for (const key of parsedKeys) keys.add(key);
+    for (const key of parsedKeys) names.add(key);
   }
-  const all = [...keys].sort();
+  const all = [...names].sort();
   const installKeys = installOnlyKeysIn(all);
-  return { files, keys: all.filter(key => !installKeys.includes(key)), installKeys };
+  const telemetryKeys = telemetryKeysIn(all);
+  const keys = all.filter(key => !installKeys.includes(key) && !telemetryKeys.includes(key));
+  return { files, keys, installKeys, telemetryKeys };
 }
 
 /**

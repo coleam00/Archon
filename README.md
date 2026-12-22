@@ -204,7 +204,7 @@ Workflow runs and direct-chat turns both report optional `cache_read_tokens`, `c
 
 **What's *not* collected:** your code, prompts, messages, custom workflow names, workflow descriptions, git remotes, file paths, usernames, tokens, AI output, error message text, your IP address, your geographic location. None of it.
 
-**Opt out:** set any of these in your environment:
+**Opt out:** set any of these in your environment or `~/.archon/.env`:
 
 ```bash
 ARCHON_TELEMETRY_DISABLED=1
@@ -214,11 +214,13 @@ POSTHOG_API_KEY=off   # off | 0 | false | disabled | "" all disable
 
 CI environments (`CI=true`) are auto-disabled: forks running fixtures in GitHub Actions, CircleCI, etc. do not send events.
 
+A repository can turn telemetry off for commands run in it, through its `.archon/.env`. It can never turn telemetry back on for you, or change where events go.
+
 **Check the current state:** run `archon telemetry status` to see whether telemetry is enabled, why (if not), the install UUID, and the active host. Run `archon telemetry reset` to rotate the install UUID. `archon doctor` also surfaces the current state in its check list.
 
 Shutdown gives pending telemetry a 75 ms flush window, then cancels outstanding requests. Slow or unreachable ingestion can lose events; it does not hold up command exit. Far from the ingest host (for example, about 250 ms TLS handshake from Europe to the default US host), events from short commands like `--help` are usually dropped; longer commands flush in the background while they run.
 
-Self-host PostHog or use a different project by setting `POSTHOG_API_KEY` and `POSTHOG_HOST`.
+Self-host PostHog or use a different project by setting `POSTHOG_API_KEY` and `POSTHOG_HOST` in your environment or `~/.archon/.env`. A repository's `.archon/.env` cannot set them.
 
 ## Contributing
 

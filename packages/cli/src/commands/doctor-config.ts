@@ -103,13 +103,19 @@ export function checkChatConfig(env: NodeJS.ProcessEnv): Promise<CheckResult> {
 }
 
 /**
- * Name the target repo env keys this process stripped at boot, and the install-only keys
- * those files name, which Archon leaves to the install env. This is where an operator reads
+ * Name the target repo env keys this process stripped at boot, and the install-only and
+ * telemetry keys those files name, which Archon leaves to the operator. This is where an operator reads
  * what the env-leak guard does; commands stay silent about it.
  */
-export function checkCwdEnvIsolation({ cwd, files, keys, installKeys }: CwdEnvStrip): CheckResult {
+export function checkCwdEnvIsolation({
+  cwd,
+  files,
+  keys,
+  installKeys,
+  telemetryKeys,
+}: CwdEnvStrip): CheckResult {
   const label = 'Target repo .env';
-  if (keys.length === 0 && installKeys.length === 0) {
+  if (files.length === 0) {
     return { label, status: 'skip', message: `no .env keys in ${cwd}` };
   }
   const paths = files.map(file => join(cwd, file)).join(', ');
@@ -125,6 +131,12 @@ export function checkCwdEnvIsolation({ cwd, files, keys, installKeys }: CwdEnvSt
     sentences.push(
       `${installKeys.join(', ')} named in ${paths} only the install env sets; ` +
         "Archon never loads the repo's value"
+    );
+  }
+  if (telemetryKeys.length > 0) {
+    sentences.push(
+      `${telemetryKeys.join(', ')} named in ${paths} cannot turn telemetry on or choose where ` +
+        'it goes; your own settings decide'
     );
   }
   return { label, status: 'pass', message: sentences.join('. ') };
