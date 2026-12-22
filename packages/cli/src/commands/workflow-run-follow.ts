@@ -11,6 +11,7 @@
  */
 import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
@@ -29,7 +30,6 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import { cliProgramArguments } from '../utils/cli-program-arguments';
 import { detachedChildEnv } from '../utils/detached-run-control';
 import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
@@ -178,7 +178,7 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
     if (due && !woken.has(key)) {
       woken.add(key);
       await spawnDetachedCli(
-        [...cliProgramArguments(), 'workflow', 'wake'],
+        [...archonCliInvocation(), 'workflow', 'wake'],
         cwd,
         detachedChildEnv(false),
         join(getArchonHome(), 'logs', `follow-wake-${run.id}.log`)
