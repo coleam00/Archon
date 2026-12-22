@@ -513,9 +513,24 @@ one of three states:
 - **Behind.** Anything else. The open converges.
 
 Archon cannot always tell a lost table from one an upgrade adds. The first start of a different
-build recreates a lost table, empty and without saying so. So does a start after
+build recreates a lost table without saying so. So does a start after
 `remote_agent_schema_version`, which holds the fingerprint, is itself lost, and every start of a
-role that cannot install the triggers (below). Run `archon doctor` before an upgrade.
+role that cannot install the triggers (below). Such a start also runs the upgrade's copies from
+older tables, so these lost tables come back with rows:
+
+- **`remote_agent_credential_adoptions`**: the keys in `remote_agent_user_provider_keys` are
+  adopted again. A credential you removed can come back in `remote_agent_credentials`, and can
+  become its vendor's install default.
+- **`remote_agent_item_run_configs`**: each item gets the run config its latest run started with,
+  if that run recorded one. It may differ from the config the item carried.
+- **`remote_agent_workflow_event_sequence`** and **`remote_agent_schema_version`**: only their one
+  bookkeeping row.
+
+Every other lost table comes back empty. That includes `remote_agent_credentials` and
+`remote_agent_credential_defaults`, unless the adoption record was lost with them. New events and
+queued starts are numbered as after
+[`archon home recreate-tables`](/reference/cli/#home-recreate-tables), which copies no credentials
+or run configs. Run `archon doctor` before an upgrade.
 
 Waiting boots take no table locks before acquiring the advisory lock, then recheck the
 fingerprint, so only the first boot converges. When convergence is needed, the version table
