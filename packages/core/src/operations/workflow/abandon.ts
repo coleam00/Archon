@@ -1,10 +1,6 @@
 import { hostname } from 'node:os';
 import { releaseRunScratch } from '@archon/workflows/run-scratch';
-import {
-  isLiveRunStatus,
-  isResumableRunStatus,
-  isTerminalRunStatus,
-} from '@archon/workflows/schemas/run-status';
+import { isTerminalRunStatus } from '@archon/workflows/schemas/run-status';
 import { readExecutionOwner, readOwnedWorktree } from '@archon/workflows/schemas/workflow-run';
 import type {
   ExecutionOwnerRecord,
@@ -56,7 +52,8 @@ export function describeReleasedWorktrees(released: readonly ReleasedWorktree[] 
  *   abandon was recording.
  * `not_stopped`: a live owner answered, or its endpoint could not be asked, and abandon
  *   could not stop it; or the run's executor answers, or cannot be asked, at another run's
- *   endpoint (`runExecutor`), which abandon does not stop.
+ *   endpoint (`runExecutor`), which abandon does not stop; or, for `/reset` only, a run it
+ *   would cancel has a pending or running sub-run, or its sub-runs could not all be read.
  *
  * The message states the reason and what the operator can do; surfaces show it as is.
  */
@@ -495,8 +492,7 @@ async function assertNoLiveDescendant(ctx: OperationContext, runs: WorkflowRun[]
   for (const run of runs) {
     const tree = await collectAbandonmentTree(ctx, run);
     for (const row of tree.runs) {
-      if (row.id === run.id || named.has(row.id)) continue;
-      if (!isLiveRunStatus(row.status) || isResumableRunStatus(row.status)) continue;
+      if (row.id === run.id || named.has(row.id) || !isCancellableRun(row)) continue;
       named.add(row.id);
       refusals.push(
         `Run ${run.id} (${run.status}) has sub-run ${row.id} still ${row.status}; reset never stops a running run. Abandon run ${run.id} to stop its whole tree (archon workflow abandon --run ${run.id}), or wait for sub-run ${row.id} to end, then retry /reset.`
