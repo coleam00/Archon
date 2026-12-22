@@ -31,4 +31,5 @@ export const QUEUED_START = {
     holders: [{ runId: 'holder', workflowName: 'plan' }],
     queued: [],
   },
+  holds: [],
 } satisfies QueuedStart;

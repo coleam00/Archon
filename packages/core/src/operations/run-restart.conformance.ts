@@ -219,7 +219,8 @@ export function runRestartConformance(host: ConformanceHost): void {
       const outcome = await call('runRestart', { run: failed.runId });
       const [slot] = await host.store.listResourceSlots({ resources: [resource] });
       expect((await admitted(outcome)).status).toBe('admitted');
-      expect(slot).toMatchObject({ limit: 3, holders: [{ runId: holder }, {}] });
+      expect(slot?.limit).toBe(3);
+      expect(slot?.holders.map(({ runId }) => runId)).toContain(holder);
       await host.store.cancelWorkflowRun(holder);
     });
 

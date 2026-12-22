@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { RunCancelRefusal } from '@archon/core/operations/run-operations';
 import { QUEUED_START } from '../test-support/queued-start-fixture';
-import { type QueuedStart, queuedStartLines } from './queued-start-text';
+import { type QueuedStart, queuedStartJson, queuedStartLines } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { operationTextStore } from '../test-support/operation-text-store';
 
@@ -62,10 +62,21 @@ test('a stopping cancel warns of the sub-runs it could not cancel, as a stop doe
 const newRunId = QUEUED_START.request.id;
 
 /** What a restart and a start that admission queued print, over the start as it reads now. */
-async function queuedTexts({ request, slot }: QueuedStart): Promise<string[]> {
+async function queuedTexts({ request, slot, holds }: QueuedStart): Promise<string[]> {
   const store = operationTextStore({
     getResourceStartRequest: async () => request,
     listResourceSlots: async () => (slot === null ? [] : [slot]),
+    listHeldStarts: async () => [
+      {
+        kind: 'queued',
+        holds: [...holds],
+        requestId: request.id,
+        hostId: request.hostId,
+        resource: request.resource,
+        workflow: 'plan',
+        queuedAt: '2026-12-22T10:00:00.000Z',
+      },
+    ],
   });
   const start = {
     receiptId: 'receipt',
@@ -119,10 +130,37 @@ test('a queued start that a drain took meanwhile is no longer called queued', as
   }
 });
 
+test('a queued start a hold keeps names the hold and its withdrawal, with its slot free or full', async () => {
+  const hold = {
+    id: 'install',
+    target: { scope: 'install' as const },
+    setBy: 'cli',
+    setAt: '2026-12-22T10:00:00.000Z',
+    reason: 'maintenance',
+    setId: 'set-1',
+  };
+  const request = { ...QUEUED_START.request, blockerRunStatus: 'completed' as const };
+  const free = { ...QUEUED_START.slot, holders: [] };
+  for (const slot of [free, QUEUED_START.slot])
+    for (const text of await queuedTexts({ request, slot, holds: [hold] })) {
+      expect(text).toContain(
+        'Held by the hold on the install (set by cli at 2026-12-22T10:00:00.000Z: maintenance). ' +
+          'Withdraw only this hold with: archon hold withdraw --install --set-id set-1'
+      );
+      expect(text).not.toContain('decides it again');
+      expect(text.includes('1 of 1 held by')).toBe(slot !== free);
+    }
+  expect(queuedStartJson({ request, slot: free, holds: [hold] }).holds).toEqual([hold]);
+});
+
 test('a queued start says what it queued behind only while no holder of its slot is that', () => {
   const free = { ...QUEUED_START.slot, holders: [] };
   const text = (request: Partial<QueuedStart['request']>, slot: QueuedStart['slot'] = free) =>
-    queuedStartLines({ request: { ...QUEUED_START.request, ...request }, slot }).join('\n');
+    queuedStartLines({
+      request: { ...QUEUED_START.request, ...request },
+      slot,
+      holds: [],
+    }).join('\n');
   // A checkout, item or run-limit blocker holds no slot here, so it is not called a holder.
   expect(text({})).toContain('It queued behind run holder, which is running.');
   expect(text({})).not.toContain('held by');

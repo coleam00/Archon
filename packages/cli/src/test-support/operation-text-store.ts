@@ -9,5 +9,6 @@ export const operationTextStore = (
   getProjectByKey: async () => null,
   getResourceStartRequest: async () => null,
   listResourceSlots: async () => [],
+  listHeldStarts: async () => [],
   ...reads,
 });

@@ -1,31 +1,38 @@
 /**
  * How the CLI describes one queued start: a run id whose run does not exist yet. `workflow
  * restart`, `workflow run` and `workflow get` all read it here, so they say the same. What
- * holds the resource is read from the slot now; the blocker the request recorded when it
+ * holds the resource, and which holds keep the start, are read now; the blocker the request recorded when it
  * queued is never refreshed, so it is only what the start queued behind.
  */
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
+import { describeHold, type Hold } from '@archon/workflows/schemas/hold';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
+import { withdrawHoldCommand } from './hold-operation-text';
 
-/** The store reads that find a queued start and what holds its resource. */
-export type QueuedStartRead = 'getResourceStartRequest' | 'listResourceSlots';
+/** The store reads that find a queued start and what it waits for. */
+export type QueuedStartRead = 'getResourceStartRequest' | 'listResourceSlots' | 'listHeldStarts';
 
 export interface QueuedStart {
   request: ResourceStartRequestInspection;
   /** Null when the store lists no such slot, as for the engine's own `start:` slots. */
   slot: ResourceSlotInspection | null;
+  /** The holds that keep it out of every drain while they stand; empty when none does. */
+  holds: readonly Hold[];
 }
 
-/** The queued start `request` with its resource's slot as admission sees it now. */
+/** The queued start `request` with its resource's slot and its holds, as admission sees them now. */
 export async function readQueuedStart(
-  store: Pick<IWorkflowStore, 'listResourceSlots'>,
+  store: Pick<IWorkflowStore, 'listResourceSlots' | 'listHeldStarts'>,
   request: ResourceStartRequestInspection
 ): Promise<QueuedStart> {
   const [slot] = await store.listResourceSlots({ resources: [request.resource] });
-  return { request, slot: slot ?? null };
+  const held = (await store.listHeldStarts()).find(
+    start => start.kind === 'queued' && start.requestId === request.id
+  );
+  return { request, slot: slot ?? null, holds: held?.holds ?? [] };
 }
 
 const named = (id: string, workflow: string | null): string =>
@@ -57,9 +64,21 @@ function queuedBehindLines({ request, slot }: QueuedStart): string[] {
   return [`It queued behind run ${blocker.id}, which is ${blockerRunStatus}.`];
 }
 
+/** The holds that keep it, whatever its slot has free: a drain passes it over until none does. */
+function heldLines({ holds }: QueuedStart): string[] {
+  if (holds.length === 0) return [];
+  return [
+    ...holds.map(
+      hold =>
+        `Held by ${describeHold(hold)}. Withdraw only this hold with: ${withdrawHoldCommand(hold)}`
+    ),
+    'It waits until no hold keeps it.',
+  ];
+}
+
 export function queuedStartLines(queued: QueuedStart): string[] {
   const { request } = queued;
-  const waits = [...fullSlotLines(queued), ...queuedBehindLines(queued)];
+  const waits = [...fullSlotLines(queued), ...queuedBehindLines(queued), ...heldLines(queued)];
   return [
     `Workflow run ${named(request.id, request.launch.run.workflow_name)} is queued and has not started.`,
     ...(waits.length > 0
@@ -67,12 +86,12 @@ export function queuedStartLines(queued: QueuedStart): string[] {
       : [
           `What it queued behind no longer holds it; the next drain of host ${request.hostId} decides it again.`,
         ]),
-    `Withdraw it: ${withdrawCommand(request.id)}`,
+    `Withdraw this start: ${withdrawCommand(request.id)}`,
   ];
 }
 
 /** The queued start as `workflow get --json` prints it. */
-export function queuedStartJson({ request, slot }: QueuedStart) {
+export function queuedStartJson({ request, slot, holds }: QueuedStart) {
   return {
     id: request.id,
     status: 'queued' as const,
@@ -95,5 +114,6 @@ export function queuedStartJson({ request, slot }: QueuedStart) {
       request.blocker === null
         ? null
         : { ...request.blocker, run_status: request.blockerRunStatus },
+    holds,
   };
 }

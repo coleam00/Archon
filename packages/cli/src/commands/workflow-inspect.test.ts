@@ -1406,6 +1406,7 @@ describe('workflowGetCommand', () => {
         ...request,
       });
       host.deps.store.listResourceSlots = async () => [QUEUED_START.slot];
+      host.deps.store.listHeldStarts = async () => [];
       return { host, getWorkflowRun };
     }
 
@@ -1429,6 +1430,7 @@ describe('workflowGetCommand', () => {
           holders: [{ run_id: 'holder', workflow_name: 'plan' }],
         },
         blocker: { kind: 'run', id: 'holder', run_status: 'running' },
+        holds: [],
       });
     });
 
