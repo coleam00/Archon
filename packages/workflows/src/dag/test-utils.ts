@@ -18,9 +18,8 @@ import { substituteNodeOutputRefs as substituteNodeOutputRefsInScopes } from './
 import { resolveWorkflow } from '../graph-plan';
 import { readNodeArtifacts } from '../artifacts-index';
 import type {
+  AuthoredNode,
   AgentNode,
-  DagNode,
-  IncludeDirective,
   NodeOutput,
   WorkflowRun,
   WorkflowDefinition,
@@ -476,7 +475,7 @@ export const minimalConfig: WorkflowConfig = {
  */
 export type TestWorkflowDefinition = Omit<WorkflowDefinition, 'description' | 'nodes'> & {
   description?: string;
-  nodes: readonly (DagNode | IncludeDirective)[];
+  nodes: readonly AuthoredNode[];
 };
 
 export type DagOptionsOverrides = Omit<Partial<ExecuteDagWorkflowOptions>, 'workflow'> &

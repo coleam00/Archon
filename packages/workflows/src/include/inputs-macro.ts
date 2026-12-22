@@ -1,10 +1,5 @@
-import type { DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
-import {
-  inputEnvKey,
-  isBindingDirectiveShape,
-  isIncludeDirective,
-  isLoopGroupNode,
-} from '../schemas';
+import type { AuthoredDagNode, DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
+import { inputEnvKey, isBindingDirectiveShape, isLoopGroupNode } from '../schemas';
 import { canonicalValueText, INPUTS_REF, parseWholeInputsRef, type JsonValue } from '../output-ref';
 import { resolveDeclaredInputs, sessionInputNames } from '../workflow-inputs';
 import { parseWhenExpression } from '../when-atom';
@@ -58,7 +53,7 @@ export function applyInputsMacro(
   );
   // A text surface the directive cannot reach: it is substituted now, the directive later.
   const refuseDirective =
-    (owner: DagNode, where: string) =>
+    (owner: AuthoredDagNode, where: string) =>
     (name: string): string => {
       throw new IncludeExpansionError(
         `Node '${includeNode.id}': input '${name}' is a binding directive, which resolves at run time, but included node '${owner.id}' reads it in '${where}', which is substituted at load. Read it in a command or script node's 'with:', a bash or script node's ${inputEnvKey(name)}, or an AI node's prompt.`
@@ -127,7 +122,7 @@ export function applyInputsMacro(
     }
     if (isLoopGroupNode(target)) {
       for (const body of target.loop_group.nodes) {
-        if (!isIncludeDirective(body)) substituteBoundaries(body);
+        substituteBoundaries(body);
       }
     }
   };
@@ -152,7 +147,7 @@ export function applyInputsMacro(
     return value;
   });
   // Prompts that read a directive input, by owner: attached as composed bindings below.
-  const promptDirectives = new Map<DagNode, Set<string>>();
+  const promptDirectives = new Map<AuthoredDagNode, Set<string>>();
   const textMapped = mapNodeTemplateSlots(valueMapped, slot => {
     if (slot.surface === 'binding_from' || slot.name === 'binding.if_skipped') return slot.value;
     if (

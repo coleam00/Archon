@@ -22,6 +22,7 @@ import {
 } from '../../../node-execution';
 import { serializeNodeStateRecord } from '../../../node-record-serialization';
 import { executeDagWorkflow } from '../../../dag-executor';
+import { makeTestResolvedNode } from '../../../test-utils';
 import type { WorkflowDefinition, ResolvedWorkflow, WorkflowWaitContext } from '../../../schemas';
 import {
   dagNodeSchema,
@@ -33,7 +34,7 @@ import type { IWorkflowStore, PersistedNodeOutput } from '../../../store';
 import type { AttentionAnswer } from '../../../schemas/run-wait';
 
 function seedIncompleteGroup(store: MockWorkflowStore, runId: string): void {
-  const node = dagNodeSchema.parse({
+  const node = makeTestResolvedNode({
     id: 'grp',
     loop_group: {
       max_iterations: 2,

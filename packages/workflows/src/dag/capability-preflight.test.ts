@@ -5,13 +5,7 @@ import { tmpdir } from 'os';
 import { mkdir, mkdtemp, writeFile } from 'fs/promises';
 import { providerRegistry, getProviderCapabilities } from '@archon/providers';
 import { removeTempTree } from '@archon/paths/test-utils';
-import type {
-  DagNode,
-  AgentNode,
-  LoopGroupNode,
-  IncludeDirective,
-  ResolvedWorkflow,
-} from '../schemas';
+import type { AuthoredNode, DagNode, AgentNode, LoopGroupNode, ResolvedWorkflow } from '../schemas';
 import { dagNodeSchema } from '../schemas';
 import { makeTestResolvedWorkflow, runStart } from '../test-utils';
 import { parseWorkflow } from '../loader';
@@ -1029,7 +1023,7 @@ nodes:
 });
 
 describe('providerInvocation', () => {
-  type Kind = (DagNode | IncludeDirective)['kind'];
+  type Kind = AuthoredNode['kind'];
   // One authored node per kind; the Record type makes a new kind a compile error here too.
   const authored: Record<Kind, unknown> = {
     agent: { id: 'agent', prompt: 'work' },

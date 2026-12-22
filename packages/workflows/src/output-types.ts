@@ -19,7 +19,7 @@ import {
   UnsupportedSchemaError,
   type SchemaLiteral,
 } from './output-types/schema-to-ts';
-import type { DagNode, IncludeDirective, WorkflowLoadError } from './schemas';
+import type { AuthoredDagNode, AuthoredNode, WorkflowLoadError } from './schemas';
 import { isIncludeDirective, isLoopGroupNode, isOutputFormatEnforced, isWaitNode } from './schemas';
 import type { WorkflowDefinition } from './schemas/workflow';
 import { parseWorkflow } from './loader';
@@ -99,7 +99,7 @@ function nodeTypes(workflowName: string, id: string, schema: unknown): NodeTypes
 }
 
 /** Whether the author declared this node's output: a wait's schema is the engine's own. */
-function declaresOutput(node: DagNode): boolean {
+function declaresOutput(node: AuthoredDagNode): boolean {
   return node.output_format !== undefined && isOutputFormatEnforced(node) && !isWaitNode(node);
 }
 
@@ -110,7 +110,7 @@ function declaresOutput(node: DagNode): boolean {
  */
 function declaredOutputs(workflow: WorkflowDefinition): NodeTypes[] {
   const found: NodeTypes[] = [];
-  const visit = (nodes: readonly (DagNode | IncludeDirective)[]): void => {
+  const visit = (nodes: readonly AuthoredNode[]): void => {
     for (const node of nodes) {
       if (isIncludeDirective(node)) continue;
       if (declaresOutput(node)) {

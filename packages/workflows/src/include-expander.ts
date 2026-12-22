@@ -38,6 +38,7 @@
  * the composed fan-out suspension proof (`suspension.ts`).
  */
 import type {
+  AuthoredNode,
   WorkflowDefinition,
   WorkflowLoadError,
   DagNode,
@@ -45,7 +46,7 @@ import type {
   WorkflowRequirement,
   ResolvedWorkflow,
   ComposeFanOutNode,
-  LoopGroupNode,
+  AuthoredLoopGroupNode,
 } from './schemas';
 import { validateTypedOutputOrder } from './loader/typed-output-order';
 import { findWorkflowLoadError } from './schemas/workflow';
@@ -316,7 +317,7 @@ function missingTargetError(
  */
 function expandNodeList(
   expansion: IncludeExpansion,
-  nodes: (DagNode | IncludeDirective)[],
+  nodes: readonly AuthoredNode[],
   workflowName: string,
   stack: string[],
   declarationScope = ''
@@ -465,7 +466,7 @@ function expandIncludeDirective(
 function expandLoopGroupBody(
   expansion: IncludeExpansion,
   list: NodeListExpansion,
-  node: LoopGroupNode,
+  node: AuthoredLoopGroupNode,
   workflowName: string,
   stack: string[],
   declarationScope: string

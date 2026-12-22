@@ -469,6 +469,7 @@ describe('a failure whose outcome is unknown', () => {
               loop_group: {
                 until_bash: 'false',
                 max_iterations: 2,
+                fresh_context: false,
                 nodes: [write, { id: 'check', kind: 'exec', runtime: 'bun', script: 'check' }],
               },
             },
@@ -870,6 +871,7 @@ describe('a failure whose outcome is unknown', () => {
           loop_group: {
             until_bash: 'false',
             max_iterations: 3,
+            fresh_context: false,
             nodes: [
               { id: 'write', kind: 'exec', runtime: 'sh', script: 'exit 1', ...write },
               {
@@ -928,6 +930,7 @@ describe('a failure whose outcome is unknown', () => {
             loop_group: {
               until_bash: 'false',
               max_iterations: 3,
+              fresh_context: false,
               nodes: [
                 { id: 'write', kind: 'exec', runtime: 'sh', script: 'exit 1' },
                 { id: 'other', kind: 'exec', runtime: 'sh', script: 'exit 1' },
@@ -966,6 +969,7 @@ describe('a failure whose outcome is unknown', () => {
           loop_group: {
             until_bash: 'false',
             max_iterations: 3,
+            fresh_context: false,
             nodes: [
               {
                 id: 'write',
@@ -1029,6 +1033,7 @@ describe('a failure whose outcome is unknown', () => {
           loop_group: {
             until_bash: 'false',
             max_iterations: 2,
+            fresh_context: false,
             nodes: [
               {
                 id: 'plan',
@@ -1090,6 +1095,7 @@ describe('a failure whose outcome is unknown', () => {
         loop_group: {
           until_bash: 'false',
           max_iterations: 1,
+          fresh_context: false,
           nodes: [{ id: 'step', kind: 'exec', runtime: 'sh', script: 'exit 1' }],
         },
       },

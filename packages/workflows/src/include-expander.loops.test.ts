@@ -1,6 +1,5 @@
 import { describe, test, expect } from 'bun:test';
 import { expandWorkflowIncludes } from './include-expander';
-import { resolvedBodyNodes } from './graph-plan';
 import type { WorkflowDefinition } from './schemas';
 import {
   wf,
@@ -233,7 +232,7 @@ describe('named loop owner ancestry after composition', () => {
     expect(errors).toEqual([]);
     const group = workflows.get('parent')?.nodes.find(n => n.id === 'delivery__corrections');
     if (group?.kind !== 'loop_group') throw new Error('missing expanded group');
-    expect(resolvedBodyNodes(group.loop_group)[0]?.context).toEqual({
+    expect(group.loop_group.nodes[0]?.context).toEqual({
       resume: 'delivery__implement',
     });
     expect(group.depends_on).toEqual(['delivery__implement']);
