@@ -551,8 +551,12 @@ selects it, and isolation cleanup stop before using the path. The error names th
 and gives a recovery command. Changing the invocation directory does not repair the
 registration.
 
-Commands that name another project are not affected. `archon project list` marks the row with
-its `problem`. When the stored path has no directory name of its own, such as `.`, the row
+Commands that name another project are not affected, and what the project's runs left still
+shows in the attention queue. Two things wait for the repair. While the project has an active
+worktree or container, isolation listing and cleanup fail for every project. Event waits its
+runs left open are not read by observing sources, which log the repair instead.
+
+`archon project list` marks the row with its `problem`. When the stored path has no directory name of its own, such as `.`, the row
 also has no project key, so its KEY reads `-` (`null` in JSON) and holds, state and metrics
 refuse it too. Moving the project records a key.
 
