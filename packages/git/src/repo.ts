@@ -6,6 +6,7 @@ import { readdir } from 'fs/promises';
 import { join } from 'path';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
+import { GIT_CLONE_TIMEOUT_MS, GIT_FETCH_TIMEOUT_MS } from './git-timeouts';
 import { waitOutGitLocks } from './lock-wait';
 import { getCurrentBranchStrict, getDefaultBranch } from './branch';
 import { isMaskedRemote, maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
@@ -29,16 +30,18 @@ function getLog(): ReturnType<typeof createLogger> {
 /**
  * Fetch is repeatable, but Git has no distinct ref-contention exit status.
  * Bound recovery for exited subprocess failures without guessing their cause
- * from stderr. Known failures and spawn/termination errors propagate immediately.
+ * from stderr. Known failures and spawn/termination errors propagate immediately. Each
+ * attempt runs under `timeout`, {@link GIT_FETCH_TIMEOUT_MS} when the caller names none.
  */
 export async function fetchWithRetry(
   repoPath: RepoPath,
   fetchArgs: string[],
-  options: { timeout: number; env?: NodeJS.ProcessEnv }
+  options: { timeout?: number; env?: NodeJS.ProcessEnv } = {}
 ): Promise<void> {
+  const { timeout = GIT_FETCH_TIMEOUT_MS, env } = options;
   for (let attempt = 0; ; attempt++) {
     try {
-      await execFileAsync('git', ['-C', repoPath, 'fetch', ...fetchArgs], options);
+      await execFileAsync('git', ['-C', repoPath, 'fetch', ...fetchArgs], { timeout, env });
       return;
     } catch (error) {
       if (
@@ -64,7 +67,7 @@ export async function fetchBranch(
   repoPath: RepoPath,
   remote: string,
   branch: BranchName,
-  options: { timeout: number; env?: NodeJS.ProcessEnv }
+  options: { timeout?: number; env?: NodeJS.ProcessEnv } = {}
 ): Promise<void> {
   try {
     // Name the destination: a bare branch updates `<remote>/<branch>` only when the remote's
@@ -539,7 +542,7 @@ export async function cloneRepository(
     // GIT_TERMINAL_PROMPT=0 turns any missing-creds scenario into an
     // immediate, readable error instead of a hung stdin credential prompt.
     await execFileAsync('git', args, {
-      timeout: 120000,
+      timeout: GIT_CLONE_TIMEOUT_MS,
       env,
     });
     return { ok: true, value: undefined };
