@@ -345,7 +345,7 @@ test('CHECK-6 CHECK-14 INTEG-1 discovers the same graph as its hand-inlined twin
         },
         {}
       );
-      expect(env.INPUTS_IMPLEMENTOR).toBeUndefined();
+      expect(env.env.INPUTS_IMPLEMENTOR).toBeUndefined();
       if (isLoopGroupNode(node))
         noSessionValues(node.loop_group.nodes.filter(node => !isIncludeDirective(node)));
     }
