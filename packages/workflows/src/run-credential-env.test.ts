@@ -33,9 +33,12 @@ describe('gh shim activation', () => {
   function githubDeps(
     perUser?: { token: string | undefined },
     repositoryUrl = 'https://github.com/acme/demo'
-  ): Parameters<typeof resolveWorkflowGithubEnvironment>[0] & {
-    githubApp: { installCliShim: ReturnType<typeof mock> };
-  } {
+  ) {
+    const app = {
+      resolveInstallationToken: mock(async () => 'ghs_dispatch'),
+      installCliShim: mock(() => '/archon/bin/gh-shim'),
+      installCredentialHelper: () => '/archon/bin/git-credential-archon',
+    };
     return {
       store: {
         getCodebase: mock(async () => ({
@@ -47,14 +50,10 @@ describe('gh shim activation', () => {
           kind: 'repo' as const,
         })),
       },
-      githubApp: {
-        resolveInstallationToken: mock(async () => 'ghs_dispatch'),
-        installCliShim: mock(() => '/archon/bin/gh-shim'),
-        installCredentialHelper: () => '/archon/bin/git-credential-archon',
-      },
+      githubApp: () => app,
       isPerUserGitHubEnabled: () => perUser !== undefined,
       getUserGithubToken: mock(async () => perUser?.token),
-    };
+    } satisfies Parameters<typeof resolveWorkflowGithubEnvironment>[0];
   }
 
   it.skipIf(process.platform === 'win32')(
@@ -108,7 +107,7 @@ describe('gh shim activation', () => {
         GH_ENTERPRISE_TOKEN: 'ghs_dispatch',
         GITHUB_ENTERPRISE_TOKEN: 'ghs_dispatch',
       });
-      expect(enterprise.githubApp.resolveInstallationToken).toHaveBeenCalledWith('acme', 'demo');
+      expect(enterprise.githubApp().resolveInstallationToken).toHaveBeenCalledWith('acme', 'demo');
 
       // A github.com repository is not the App's host here, so it gets no App token.
       const dotcom = githubDeps();
@@ -120,7 +119,7 @@ describe('gh shim activation', () => {
         { unselectedGitHubGit: 'inherit' }
       );
       expect(inherited.envVars).toEqual({});
-      expect(dotcom.githubApp.resolveInstallationToken).not.toHaveBeenCalled();
+      expect(dotcom.githubApp().resolveInstallationToken).not.toHaveBeenCalled();
     } finally {
       if (previous === undefined) delete process.env.GITHUB_URL;
       else process.env.GITHUB_URL = previous;
@@ -141,7 +140,7 @@ describe('gh shim activation', () => {
           { unselectedGitHubGit: 'inherit' }
         )
       ).rejects.toThrow('serves no git credential source (ARCHON_GIT_CREDENTIAL_PORT is unset)');
-      expect(deps.githubApp.installCliShim).not.toHaveBeenCalled();
+      expect(deps.githubApp().installCliShim).not.toHaveBeenCalled();
     }
   );
 
@@ -162,7 +161,7 @@ describe('gh shim activation', () => {
       expect(environment.envVars?.GH_TOKEN).toBe(expected);
       expect(environment.envVars).not.toHaveProperty('PATH');
       expect(environment.envVars).not.toHaveProperty('ARCHON_GITHUB_APP_REPO');
-      expect(deps.githubApp.installCliShim).not.toHaveBeenCalled();
+      expect(deps.githubApp().installCliShim).not.toHaveBeenCalled();
     });
   }
 
@@ -211,7 +210,7 @@ describe('gh shim activation', () => {
       const refused = (await resolve(deps, 'refuse')).envVars?.GIT_CONFIG_PARAMETERS;
       expect(refused).toStartWith("'user.name=Project' ");
       expect(refused).toEqual(archonHelper);
-      expect(deps.githubApp.resolveInstallationToken).not.toHaveBeenCalled();
+      expect(deps.githubApp().resolveInstallationToken).not.toHaveBeenCalled();
     });
 
     it('a folder project is always selected: even when inheriting it gets Archon’s helper', async () => {
@@ -230,7 +229,7 @@ describe('gh shim activation', () => {
       };
       for (const mode of modes)
         expect((await resolve(deps, mode)).envVars?.GIT_CONFIG_PARAMETERS).toEqual(archonHelper);
-      expect(deps.githubApp.resolveInstallationToken).not.toHaveBeenCalled();
+      expect(deps.githubApp().resolveInstallationToken).not.toHaveBeenCalled();
     });
 
     it("a connected user's chain is the same in both modes", async () => {
