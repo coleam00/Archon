@@ -6,7 +6,6 @@
  * would. Apart from the other item commands because each start cuts a real worktree.
  */
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +18,7 @@ import { route, runRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
 import * as workflowScope from '../workflow-scope';
 import { operatorOperationCommand } from './operator-operations';
+import { readArchonDb } from '../test-support/archon-db';
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
@@ -32,7 +32,6 @@ const savedEnv = Object.fromEntries(Object.keys(callerEnv).map(key => [key, proc
 let root = '';
 let projectRoot = '';
 let archonHome = '';
-let database = '';
 
 /** One command in-process; its exit code, stdout (console and JSON lines) and stderr. */
 function invoke(command: (host: WorkflowHost) => Promise<number | void>): Promise<CommandOutput> {
@@ -61,12 +60,7 @@ function succeeded(result: CommandOutput): unknown {
 }
 
 function rows<T>(sql: string): T[] {
-  const db = new Database(database, { readonly: true });
-  try {
-    return db.query<T, []>(sql).all();
-  } finally {
-    db.close();
-  }
+  return readArchonDb(archonHome, db => db.query<T, []>(sql).all());
 }
 
 // The project is registered as `archon project add` does.
@@ -75,7 +69,6 @@ beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-item-landing-base-')));
   projectRoot = join(root, 'project');
   archonHome = join(root, 'home');
-  database = join(archonHome, 'archon.db');
   mkdirSync(join(projectRoot, '.archon', 'workflows'), { recursive: true });
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
   const registered = await invoke(async host => {

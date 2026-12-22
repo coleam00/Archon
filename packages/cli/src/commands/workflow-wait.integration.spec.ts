@@ -15,7 +15,6 @@
  * workflow-wait-in-process.integration.spec.ts.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -33,6 +32,7 @@ import {
   workflowWaitContextSchema,
   type WorkflowWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
+import { archonDbPath, readArchonDb } from '../test-support/archon-db';
 
 const cleanupPaths: string[] = [];
 const activeRunIds = new Set<string>();
@@ -272,67 +272,50 @@ async function launchDetached(fixture: Fixture, workflow: string): Promise<{ run
   return { runId: ack.runId };
 }
 
-/**
- * Read-only handle for inspecting the database while the detached owner process may be
- * writing. Without `busy_timeout` a read that lands mid-write throws SQLITE_BUSY at once.
- */
-function openReadOnly(databasePath: string): Database {
-  const database = new Database(databasePath, { readonly: true });
-  database.run('PRAGMA busy_timeout = 5000');
-  return database;
-}
-
 /** The status of one run, read straight from the database file. */
 function readRunStatus(archonHome: string, runId: string): string | undefined {
-  const databasePath = join(archonHome, 'archon.db');
-  if (!existsSync(databasePath)) return undefined;
-  const database = openReadOnly(databasePath);
-  try {
-    return database
-      .query<{ status: string }, [string]>(
-        `SELECT status FROM remote_agent_workflow_runs
+  if (!existsSync(archonDbPath(archonHome))) return undefined;
+  return readArchonDb(archonHome, database => {
+    try {
+      return database
+        .query<{ status: string }, [string]>(
+          `SELECT status FROM remote_agent_workflow_runs
          WHERE id = ?`
-      )
-      .get(runId)?.status;
-  } catch (error) {
-    // This helper is polled while the detached owner may be committing the pause.
-    // A transient lock means the status is not readable yet; waitFor will try again.
-    if (
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      error.code === 'SQLITE_BUSY'
-    ) {
-      return undefined;
+        )
+        .get(runId)?.status;
+    } catch (error) {
+      // This helper is polled while the detached owner may be committing the pause.
+      // A transient lock means the status is not readable yet; waitFor will try again.
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'SQLITE_BUSY'
+      ) {
+        return undefined;
+      }
+      throw error;
     }
-    throw error;
-  } finally {
-    database.close();
-  }
+  });
 }
 
 /** The id of the latest run of `workflowName`, read straight from the database file. */
 function readRunId(archonHome: string, workflowName: string): string | undefined {
-  const databasePath = join(archonHome, 'archon.db');
-  if (!existsSync(databasePath)) return undefined;
-  const database = openReadOnly(databasePath);
-  try {
+  if (!existsSync(archonDbPath(archonHome))) return undefined;
+  return readArchonDb(archonHome, database => {
     return database
       .query<{ id: string }, [string]>(
         'SELECT id FROM remote_agent_workflow_runs WHERE workflow_name = ? ORDER BY started_at DESC LIMIT 1'
       )
       .get(workflowName)?.id;
-  } finally {
-    database.close();
-  }
+  });
 }
 
 function readEventWait(
   archonHome: string,
   runId: string
 ): Extract<WorkflowWaitContext, { kind: 'event' }> | undefined {
-  const database = openReadOnly(join(archonHome, 'archon.db'));
-  try {
+  return readArchonDb(archonHome, database => {
     const row = database
       .query<{ metadata: string }, [string]>(
         "SELECT metadata FROM remote_agent_workflow_runs WHERE id = ? AND status = 'paused'"
@@ -342,14 +325,11 @@ function readEventWait(
     const metadata = JSON.parse(row.metadata) as { wait?: unknown };
     const wait = workflowWaitContextSchema.parse(metadata.wait);
     return wait.kind === 'event' ? wait : undefined;
-  } finally {
-    database.close();
-  }
+  });
 }
 
 function countNodeCompletions(archonHome: string, runId: string, nodeId: string): number {
-  const database = openReadOnly(join(archonHome, 'archon.db'));
-  try {
+  return readArchonDb(archonHome, database => {
     return (
       database
         .query<{ count: number }, [string, string]>(
@@ -358,9 +338,7 @@ function countNodeCompletions(archonHome: string, runId: string, nodeId: string)
         )
         .get(runId, nodeId)?.count ?? 0
     );
-  } finally {
-    database.close();
-  }
+  });
 }
 
 /**
@@ -383,10 +361,8 @@ function readNodeCompletedOutput(
   runId: string,
   nodeId: string
 ): Record<string, unknown> | undefined {
-  const databasePath = join(archonHome, 'archon.db');
-  if (!existsSync(databasePath)) return undefined;
-  const database = openReadOnly(databasePath);
-  try {
+  if (!existsSync(archonDbPath(archonHome))) return undefined;
+  return readArchonDb(archonHome, database => {
     const row = database
       .query<{ data: string }, [string, string]>(
         `SELECT data FROM remote_agent_workflow_events
@@ -400,9 +376,7 @@ function readNodeCompletedOutput(
     const parsed = typeof output === 'string' ? (JSON.parse(output) as unknown) : output;
     if (typeof parsed !== 'object' || parsed === null) return undefined;
     return parsed as Record<string, unknown>;
-  } finally {
-    database.close();
-  }
+  });
 }
 
 /**

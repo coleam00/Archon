@@ -1,6 +1,5 @@
 // @archon-test-isolated
 import { afterAll, afterEach, beforeAll, describe, expect, test, spyOn } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +12,7 @@ import { captureCli, captureWorkflowCommand } from '../test-support/command';
 import { settle } from '../test-support/in-process-executor';
 import * as gitModule from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
 
 const roots: string[] = [];
 
@@ -107,18 +107,15 @@ describe('a worktree cut in a repository with no remote', () => {
   const env = { ARCHON_HOME: '', DATABASE_URL: '', WORKFLOW_ID: '', ARCHON_NODE_EXECUTION: '' };
 
   const latestRun = (): string => {
-    const db = new Database(join(home, 'archon.db'), { readonly: true });
-    try {
-      const row = db
+    const row = readArchonDb(home, db =>
+      db
         .query<{ id: string }, []>(
           'SELECT id FROM remote_agent_workflow_runs ORDER BY started_at DESC, rowid DESC LIMIT 1'
         )
-        .get();
-      if (!row) throw new Error('No run recorded');
-      return row.id;
-    } finally {
-      db.close();
-    }
+        .get()
+    );
+    if (!row) throw new Error('No run recorded');
+    return row.id;
   };
 
   /** Runs `base` with `flags` and returns the base branch it reported. */
@@ -184,33 +181,34 @@ test('legacy relative registration fails with recovery guidance', async () => {
     '--from',
     'main',
   ]);
-  const db = new Database(join(home, 'archon.db'));
   try {
-    const project = db
-      .query<{ id: string; name: string }, []>('SELECT id, name FROM remote_agent_codebases')
-      .get();
-    if (!project) throw new Error('Missing registration');
-    const env = db
-      .query<{ id: string; working_path: string; branch_name: string }, []>(
-        'SELECT id, working_path, branch_name FROM remote_agent_isolation_environments'
-      )
-      .get();
-    if (!env) throw new Error('Missing isolation environment');
+    const missingPath = join(root, 'missing-worktree');
+    const { project, env } = writeArchonDb(home, db => {
+      const project = db
+        .query<{ id: string; name: string }, []>('SELECT id, name FROM remote_agent_codebases')
+        .get();
+      if (!project) throw new Error('Missing registration');
+      const env = db
+        .query<{ id: string; working_path: string; branch_name: string }, []>(
+          'SELECT id, working_path, branch_name FROM remote_agent_isolation_environments'
+        )
+        .get();
+      if (!env) throw new Error('Missing isolation environment');
+      db.run("UPDATE remote_agent_isolation_environments SET created_at = '2000-01-01 00:00:00'");
+      db.run(
+        `INSERT INTO remote_agent_isolation_environments
+         (id, codebase_id, workflow_type, workflow_id, provider, working_path, branch_name,
+          created_by_platform, created_at)
+         VALUES (?, ?, 'task', 'missing', 'worktree', ?, 'missing', 'cli', '2000-01-01 00:00:00')`,
+        [crypto.randomUUID(), project.id, missingPath]
+      );
+      db.run("UPDATE remote_agent_codebases SET default_cwd = 'projects/some-repo'");
+      return { project, env };
+    });
     const recorded = () => gitCalls;
     expect(recorded().some(call => call.command === 'git' && call.args.at(-1) === 'remote')).toBe(
       true
     );
-    db.run("UPDATE remote_agent_isolation_environments SET created_at = '2000-01-01 00:00:00'");
-    const missingPath = join(root, 'missing-worktree');
-    const ghostId = crypto.randomUUID();
-    db.run(
-      `INSERT INTO remote_agent_isolation_environments
-       (id, codebase_id, workflow_type, workflow_id, provider, working_path, branch_name,
-        created_by_platform, created_at)
-       VALUES (?, ?, 'task', 'missing', 'worktree', ?, 'missing', 'cli', '2000-01-01 00:00:00')`,
-      [ghostId, project.id, missingPath]
-    );
-    db.run("UPDATE remote_agent_codebases SET default_cwd = 'projects/some-repo'");
     gitCalls = [];
     const start = ['workflow', 'run', '--workflow', 'probe', '--project', project.name];
     for (const args of [
@@ -234,19 +232,21 @@ test('legacy relative registration fails with recovery guidance', async () => {
     ).toEqual([]);
     expect(existsSync(env.working_path)).toBe(true);
     expect(git(repo, ['branch', '--list', env.branch_name])).toContain(env.branch_name);
-    expect(
-      db
-        .query<{ status: string }, []>('SELECT status FROM remote_agent_isolation_environments')
-        .all()
-        .every(row => row.status === 'active')
-    ).toBe(true);
-    expect(
-      db.query<{ default_cwd: string }, []>('SELECT default_cwd FROM remote_agent_codebases').get()
-        ?.default_cwd
-    ).toBe('projects/some-repo');
+    readArchonDb(home, db => {
+      expect(
+        db
+          .query<{ status: string }, []>('SELECT status FROM remote_agent_isolation_environments')
+          .all()
+          .every(row => row.status === 'active')
+      ).toBe(true);
+      expect(
+        db
+          .query<{ default_cwd: string }, []>('SELECT default_cwd FROM remote_agent_codebases')
+          .get()?.default_cwd
+      ).toBe('projects/some-repo');
+    });
   } finally {
     recording.mockRestore();
-    db.close();
   }
 });
 

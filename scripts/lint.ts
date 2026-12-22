@@ -17,6 +17,7 @@ export interface LintCheck {
 export const LINT_CHECKS = [
   { id: 'check-test-cleanup-drift', args: ['bun', 'run', 'scripts/check-test-cleanup-drift.ts'] },
   { id: 'check-mock-modules', args: ['bun', 'run', 'scripts/check-mock-modules.ts'] },
+  { id: 'check-cli-spec-sqlite', args: ['bun', 'run', 'scripts/check-cli-spec-sqlite.ts'] },
   { id: 'check-pack-portability', args: ['bun', 'run', 'scripts/check-pack-portability.ts'] },
   {
     id: 'check-workflow-persistence',

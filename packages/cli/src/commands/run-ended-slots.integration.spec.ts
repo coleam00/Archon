@@ -4,7 +4,6 @@
  * starts, and `trigger check` reports the bindings that cannot work: real SQLite, every
  * command and every start it hands off run in this process.
  */
-import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -22,6 +21,7 @@ import {
   RUN_ENDED,
   runOf,
 } from '../test-support/run-ended-fixture';
+import { writeArchonDb } from '../test-support/archon-db';
 
 const track = trackTempRoots();
 
@@ -124,16 +124,12 @@ describe('a run end on a trigger host', () => {
         `SELECT id, status, launch FROM remote_agent_resource_start_requests WHERE host_id = '${HOST}'`
       );
     const setLaunch = (id: string, launch: string): void => {
-      const database = new Database(join(fixture.archonHome, 'archon.db'));
-      try {
-        database.run('PRAGMA busy_timeout = 5000');
+      writeArchonDb(fixture.archonHome, database =>
         database.run('UPDATE remote_agent_resource_start_requests SET launch = ? WHERE id = ?', [
           launch,
           id,
-        ]);
-      } finally {
-        database.close();
-      }
+        ])
+      );
     };
     let queued: { id: string; launch: string } | undefined;
     try {

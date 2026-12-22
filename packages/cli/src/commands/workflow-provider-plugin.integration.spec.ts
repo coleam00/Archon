@@ -6,7 +6,6 @@ import {
   fixtureGit as git,
 } from '../test-support/plugin-fixture';
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
@@ -24,6 +23,7 @@ import { pluginCommand } from './plugin';
 import type { PluginCommandEnvironment } from './plugin-common';
 import { replacePlugin } from './plugin-install';
 import { captureCli } from '../test-support/command';
+import { readArchonDb } from '../test-support/archon-db';
 
 const tempRoot = trackTempRoots();
 const ID = 'owner/repo';
@@ -274,61 +274,62 @@ integration(
     // reply is read from the run's node output below.
     const run = await spawnCli(env, start);
     expect(run.code, run.output).toBe(0);
-    const db = new Database(join(dirname(env.pluginsDir), 'archon.db'), { readonly: true });
-    // The run's detached executor may still hold its write lock after the follow exits; wait
-    // on it as Archon's own store does.
-    db.run('PRAGMA busy_timeout = 5000');
+    const home = dirname(env.pluginsDir);
     const count = (): number =>
-      db.query<{ n: number }, []>('SELECT count(*) as n FROM remote_agent_workflow_runs').get()
-        ?.n ?? 0;
-    try {
-      expect(count()).toBe(1);
-      expect(
-        db
-          .query<{ output: string }, []>(
-            "SELECT json_extract(data, '$.node_output') AS output FROM remote_agent_workflow_events WHERE event_type = 'node_completed' AND step_name = 'echo'"
-          )
-          .get()?.output
-      ).toContain('release-provider-echo');
-      for (const field of ['skills', 'plugins', 'mcp']) {
-        await writeFile(
-          join(workflowDir, 'echo.yaml'),
-          `name: echo\ndescription: Unsupported capability\nprovider: test-provider\nnodes:\n  - id: echo\n    prompt: never-spend\n    ${field}: ${field === 'mcp' ? 'undeclared' : '[undeclared]'}\n`
-        );
-        // The executor fails the run before the node spends; the follow prints why.
-        const rejected = await spawnCli(env, start);
-        expect(rejected.code, rejected.output).toBe(1);
-        expect(rejected.output).toContain(field);
-        expect(rejected.output).toContain('test-provider');
-        expect(rejected.output).toContain('cannot honour what the node names');
-      }
+      readArchonDb(
+        home,
+        db =>
+          db.query<{ n: number }, []>('SELECT count(*) as n FROM remote_agent_workflow_runs').get()
+            ?.n ?? 0
+      );
+    expect(count()).toBe(1);
+    expect(
+      readArchonDb(
+        home,
+        db =>
+          db
+            .query<{ output: string }, []>(
+              "SELECT json_extract(data, '$.node_output') AS output FROM remote_agent_workflow_events WHERE event_type = 'node_completed' AND step_name = 'echo'"
+            )
+            .get()?.output
+      )
+    ).toContain('release-provider-echo');
+    for (const field of ['skills', 'plugins', 'mcp']) {
       await writeFile(
         join(workflowDir, 'echo.yaml'),
-        'name: echo\ndescription: Provider plugin proof\nprovider: test-provider\nnodes:\n  - id: echo\n    prompt: release-provider-echo\n'
+        `name: echo\ndescription: Unsupported capability\nprovider: test-provider\nnodes:\n  - id: echo\n    prompt: never-spend\n    ${field}: ${field === 'mcp' ? 'undeclared' : '[undeclared]'}\n`
       );
-      expect(await pluginCommand('update', [`${ID}@v2`], env)).toBe(0);
-      expect((await readReceipts(env.pluginsDir))[0].tag).toBe('v2');
-      expect((await plugin(env, 'list', [])).out).toContain('owner/repo  provider  v2');
-      const beforeRemoval = count();
-      const beforeWorktrees = await git(env.projectDir, 'worktree', 'list', '--porcelain');
-      expect(await pluginCommand('remove', [ID], env)).toBe(0);
-      expect(await Bun.file(join(env.pluginsDir, executable)).exists()).toBe(false);
-      expect(await loadProviderPlugins(env.pluginsDir)).toEqual([]);
-      // A removed provider is a validate warning and a start refusal: no run is written.
-      for (const [args, refused] of [
-        [['validate', 'workflows', 'echo', '--cwd', env.projectDir], false],
-        [start, true],
-      ] as const) {
-        const removed = await spawnCli(env, args);
-        expect(removed.code === 0, removed.output).toBe(!refused);
-        expect(removed.output).toContain('test-provider');
-        expect(removed.output.toLowerCase()).toContain('unknown provider');
-      }
-      expect(count()).toBe(beforeRemoval);
-      expect(await git(env.projectDir, 'worktree', 'list', '--porcelain')).toBe(beforeWorktrees);
-    } finally {
-      db.close();
+      // The executor fails the run before the node spends; the follow prints why.
+      const rejected = await spawnCli(env, start);
+      expect(rejected.code, rejected.output).toBe(1);
+      expect(rejected.output).toContain(field);
+      expect(rejected.output).toContain('test-provider');
+      expect(rejected.output).toContain('cannot honour what the node names');
     }
+    await writeFile(
+      join(workflowDir, 'echo.yaml'),
+      'name: echo\ndescription: Provider plugin proof\nprovider: test-provider\nnodes:\n  - id: echo\n    prompt: release-provider-echo\n'
+    );
+    expect(await pluginCommand('update', [`${ID}@v2`], env)).toBe(0);
+    expect((await readReceipts(env.pluginsDir))[0].tag).toBe('v2');
+    expect((await plugin(env, 'list', [])).out).toContain('owner/repo  provider  v2');
+    const beforeRemoval = count();
+    const beforeWorktrees = await git(env.projectDir, 'worktree', 'list', '--porcelain');
+    expect(await pluginCommand('remove', [ID], env)).toBe(0);
+    expect(await Bun.file(join(env.pluginsDir, executable)).exists()).toBe(false);
+    expect(await loadProviderPlugins(env.pluginsDir)).toEqual([]);
+    // A removed provider is a validate warning and a start refusal: no run is written.
+    for (const [args, refused] of [
+      [['validate', 'workflows', 'echo', '--cwd', env.projectDir], false],
+      [start, true],
+    ] as const) {
+      const removed = await spawnCli(env, args);
+      expect(removed.code === 0, removed.output).toBe(!refused);
+      expect(removed.output).toContain('test-provider');
+      expect(removed.output.toLowerCase()).toContain('unknown provider');
+    }
+    expect(count()).toBe(beforeRemoval);
+    expect(await git(env.projectDir, 'worktree', 'list', '--porcelain')).toBe(beforeWorktrees);
   },
   120_000
 );
