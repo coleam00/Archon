@@ -11408,6 +11408,12 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
@@ -11416,7 +11422,7 @@ export interface components {
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
       /**
-       * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
+       * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
        */
       owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
@@ -11448,7 +11454,7 @@ export interface components {
       }[];
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
-      /** @description An operator cancelled the running run and its executor has not stopped it yet. Read it only while the run is running. */
+      /** @description The stored record of a cancel, which an ended run may keep. Read `stop_request` to know whether the run is stopping. */
       stop_requested?: {
         /** Format: date-time */
         at: string;
@@ -12175,7 +12181,7 @@ export interface components {
         by: string | null;
       };
     };
-    /** @description A running run that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead. */
+    /** @description A run, running or paused, that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. Any question it had is withdrawn. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead. */
     AttentionQueueStoppingItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -21352,7 +21358,7 @@ export interface components {
       }[];
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
-      /** @description An operator cancelled the running run and its executor has not stopped it yet. Read it only while the run is running. */
+      /** @description The stored record of a cancel, which an ended run may keep. Read `stop_request` to know whether the run is stopping. */
       stop_requested?: {
         /** Format: date-time */
         at: string;
@@ -21491,6 +21497,12 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
@@ -21499,7 +21511,7 @@ export interface components {
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
       /**
-       * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
+       * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
        */
       owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
@@ -21635,6 +21647,12 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+      } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
       } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
@@ -21836,7 +21854,7 @@ export interface components {
         parent_platform_id?: string;
         conversation_platform_id: string | null;
         /**
-         * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
+         * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
          * @enum {string|null}
          */
         owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
@@ -22590,6 +22608,12 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+      } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
       } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;

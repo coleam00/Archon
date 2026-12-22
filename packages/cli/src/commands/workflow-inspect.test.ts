@@ -1035,6 +1035,36 @@ describe('workflowGetCommand', () => {
     expect(text).not.toContain('Usage:');
   });
 
+  it('shows a paused run asked to stop as stopping, without its question', async () => {
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackStoreRoot);
+    const run = await store.createWorkflowRun({ workflow_name: 'gated', user_message: '' });
+    await store.claimPendingWorkflowRun(run.id, '/tmp/usage-fixture');
+    await store.pauseWorkflowRunForWait(
+      run.id,
+      {
+        owner: 'node',
+        nodeId: 'gate',
+        kind: 'attention',
+        form: 'approval',
+        pauseId: 'gate-1',
+        waitingSince: '2026-12-07T03:00:00.000Z',
+        message: 'Ship it?',
+      },
+      { kind: 'started', stepName: 'gate' }
+    );
+    await store.requestRunStop(run.id, { at: '2026-12-07T04:00:00.000Z', by: null });
+    const host = createTestWorkflowHost();
+    host.deps.store = store;
+    consoleSpy.mockClear();
+    expect(await workflowGetCommand(host, run.id)).toBe(0);
+    const text = consoleSpy.mock.calls
+      .map(([chunk]: readonly unknown[]) => String(chunk))
+      .join('\n');
+    expect(text).toContain('paused, stopping since 2026-12-07T04:00:00.000Z');
+    expect(text).not.toMatch(/Ship it\?|Wait:|Occurrence:|workflow answer/);
+  });
+
   it('reports creation age and JSON creation time after an actual store resume', async () => {
     const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
     const store = await createScratchWorkflowStore(trackStoreRoot);

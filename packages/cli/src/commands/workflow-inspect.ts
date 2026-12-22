@@ -1,4 +1,4 @@
-import { runStatusText } from '@archon/workflows/schemas/run-stop-request';
+import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { formatAge, formatDuration } from '@archon/paths/duration';
 import type { RunThroughput } from '@archon/workflows/throughput';
 import { printRunThroughput } from './workflow-throughput';
@@ -593,6 +593,8 @@ function printRunPauseLines(run: WorkflowRun, limit: LimitFailure | undefined): 
 
 /** The waits the shared attention lines do not describe: event, time, and an attention wait's occurrence or answer. */
 function printWaitLines(run: WorkflowRun): void {
+  // The wait of a run asked to stop is withdrawn.
+  if (runStopRequest(run) !== undefined) return;
   const waitMeta = run.metadata.wait;
   if (run.status !== 'paused' || !isWorkflowWaitContext(waitMeta)) return;
   switch (waitMeta.kind) {

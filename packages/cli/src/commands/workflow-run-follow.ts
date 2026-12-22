@@ -22,6 +22,7 @@ import {
   preflightRefusalText,
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
+import { runStatusText } from '@archon/workflows/schemas/run-stop-request';
 import { pausedUsageLimitWait } from '@archon/workflows/schemas/run-wait';
 import {
   readRunStopReason,
@@ -209,7 +210,7 @@ function endOf(run: WorkflowRun): { line: string | undefined; code: number } {
   return {
     line:
       attention === null
-        ? `Workflow run ${run.id} is ${run.status}.`
+        ? `Workflow run ${run.id} is ${runStatusText(run)}.`
         : formatWaitOutcome(run.id, { kind: 'attention', attention }),
     code: 0,
   };

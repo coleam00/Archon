@@ -3,7 +3,8 @@
  * sub-run below it. It is recorded on the run; the executor that owns the run stops its nodes,
  * ends what they left running (holding the run when that cannot be confirmed gone), and records
  * `cancelled` itself. Until then the run keeps its status, so admission keeps counting it, and
- * surfaces show a running one stopping.
+ * surfaces show it stopping: also a paused run, whose gate paused the row while a node beside
+ * it still ran.
  */
 import { z } from 'zod';
 import type { WorkflowRun } from './workflow-run';
@@ -27,8 +28,8 @@ export function readRunStopRequest(
 }
 
 /**
- * A run's status as a surface shows it: `running, stopping since <at>` while a stop request
- * waits for its executor, else the status itself.
+ * A run's status as a surface shows it: `running, stopping since <at>` or `paused, stopping
+ * since <at>` while a stop request waits for its executor, else the status itself.
  */
 export function runStatusText(
   run: Pick<WorkflowRun, 'status'> & { metadata?: Record<string, unknown> }
@@ -37,9 +38,14 @@ export function runStatusText(
   return stop === undefined ? run.status : `${run.status}, stopping since ${stop.at}`;
 }
 
-/** The stop request a running run carries: it is stopping. Undefined otherwise. */
+/**
+ * The stop request an unfinished run carries: it is stopping. The one answer to whether a run
+ * was asked to stop. Undefined for an ended run, which may keep the record.
+ */
 export function runStopRequest(
   run: Pick<WorkflowRun, 'status'> & { metadata?: Record<string, unknown> }
 ): RunStopRequest | undefined {
-  return run.status === 'running' ? readRunStopRequest(run.metadata) : undefined;
+  return run.status === 'running' || run.status === 'paused'
+    ? readRunStopRequest(run.metadata)
+    : undefined;
 }

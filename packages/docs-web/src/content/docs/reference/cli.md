@@ -2906,7 +2906,7 @@ on `code`, never on `message`:
 | `run_deleted` | The run behind the item was deleted, so nobody may act on it |
 | `item_closed` | The item is no longer open; `closedAs` (`answered`, `withdrawn`, `replaced`, `met`) says how, when the store records it |
 | `item_moved` | The pause the ref named is over; `movedTo` is the ref of what its run asks now |
-| `takes_no_answer` | The item is open but no answer moves it (a stall, an overdue wait, a stop, or a start no run holds, such as a refused start); `item` is the item, with what does. The text prints the item's lines |
+| `takes_no_answer` | The item is open but no answer moves it (a stall, an overdue wait, a stopped item, a run asked to stop, or a start no run holds, such as a refused start); `item` is the item, with what does. The text prints the item's lines |
 | `not_withdrawable` | Only an ask, or the waits a completed run left, can be withdrawn |
 | `not_event_wait` | Only an event wait takes a [signal](#workflow-signal); the ref names another pause or item |
 | `not_labelable` | Only an open `wait: attention` pause a run holds takes labels, not an ask a completed run left |
@@ -3053,7 +3053,7 @@ The command records the request and returns at once. The process that executes t
 
 A paused run keeps its checkout and worktree, the results of the nodes it finished, its resource slot and its hold on its item, so no other run of its workflow starts on that item meanwhile. It asks nothing, appears in no attention queue, and nothing continues it on its own, also after a restart. `workflow get` and the item read show who paused it, through which surface, and when.
 
-End the pause with [`workflow resume`](#workflow-resume), which starts the next node with the earlier nodes' output, or with [`workflow abandon`](#workflow-abandon). `workflow cancel` refuses a paused run.
+End the pause with [`workflow resume`](#workflow-resume), which starts the next node with the earlier nodes' output, or with [`workflow abandon`](#workflow-abandon). [`workflow cancel`](#workflow-cancel) refuses a paused run only when no process answers for it.
 
 A second pause of a run that already has one pending changes nothing and reports the first request, provided its owner still answers; otherwise it is refused like the first. A request that a wait overtakes ends when that pause is resumed; pause the run again if you still want it paused.
 
@@ -3085,7 +3085,7 @@ A usage error, such as no input at all, exits `1`.
 
 ### `workflow resume`
 
-Resume a run: a failed or paused run, or a run its killed process left `running`. Nodes that completed in the earlier attempt are skipped. A failed run, or one its killed process left `running`, in which no node completed runs again from its first node, under the same run id, in the same checkout and with the inputs, source and configuration it started with. A run [paused by an operator](#workflow-pause) continues at the next node, as if it had not stopped. Resume never picks a run for you; find the id with `archon workflow runs` (`--item <key>` narrows it to one item).
+Resume a run: a failed or paused run, or a run its killed process left `running`. Nodes that completed in the earlier attempt are skipped. A failed run, or one its killed process left `running`, in which no node completed runs again from its first node, under the same run id, in the same checkout and with the inputs, source and configuration it started with. A run [paused by an operator](#workflow-pause) continues at the next node, as if it had not stopped. A paused run [asked to stop](#workflow-cancel) resumes only once its process is gone: the resume clears the stop request, and a question nobody answered is asked again. Resume never picks a run for you; find the id with `archon workflow runs` (`--item <key>` narrows it to one item).
 
 ```bash
 archon workflow resume --run <run-id> [--json]
@@ -3313,10 +3313,12 @@ surface (this command, the Web UI's Cancel action,
   process may still execute, and answers `stopping`. Each executor sees the request at its next
   status check, stops what its nodes left running and records its run `cancelled` itself, a
   parent after its sub-runs. Until then the run keeps its status, slots and checkout, and
-  `workflow status`, `workflow get` and `workflow attention` show a running one as
-  `running, stopping since <time>`. A stop request whose run no process owns any more shows in
+  `workflow status` and `workflow get` show it as `running, stopping since <time>` or
+  `paused, stopping since <time>`, and `workflow attention` lists it as stopping. A paused run's
+  question is withdrawn: an answer to it is refused with the command that works, and no timer,
+  event, reset or finished sub-run continues the run. A stop request whose run no process owns any more shows in
   `workflow attention` with `abandon` as the next action; abandoning a sub-run that never ends
-  lets its parent end. Resuming a run clears its stop request.
+  lets its parent end. An explicit [resume](#workflow-resume) clears the stop request.
 - **No process executes the run**, as for most paused runs, **or one cannot be asked or
   stopped:** cancel fails and leaves the run unchanged. When no owner answers, it prints what
   the run recorded (host, pid, last activity) and the `abandon` command.

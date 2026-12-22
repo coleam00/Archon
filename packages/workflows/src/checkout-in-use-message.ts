@@ -6,6 +6,7 @@ import { eventWaitRef, signalWaitCommand } from './run-queue-items';
 import type { WorkflowRun } from './schemas';
 import { pendingWorkflowWaitDeadline, runAttention } from './schemas';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
+import { runStatusText, runStopRequest } from './schemas/run-stop-request';
 
 /** Spell a workflow action the way the surface rendering the message accepts it. */
 export function formatRunCommand(
@@ -79,7 +80,11 @@ function pausedCheckoutState(
   const attention = runAttention(activeWorkflow);
   const wait = pendingWorkflowWaitDeadline(activeWorkflow);
   const pause = operatorPause(activeWorkflow);
-  if (pause !== null) {
+  if (runStopRequest(activeWorkflow) !== undefined) {
+    // Its executor ends it; any question or wait left on the row is withdrawn.
+    stateLine = `${runStatusText(activeWorkflow)} (run \`${shortId}\`)`;
+    actionLines = `• Inspect it: \`${formatRunCommand(platform, 'get', activeWorkflow.id)}\`\n`;
+  } else if (pause !== null) {
     // An operator pause asks nothing; a wait left on the row is history.
     stateLine = `${describeOperatorPause(pause)} (run \`${shortId}\`)`;
     actionLines = `• Resume it: \`${spellRunCommand(platform, 'resume', activeWorkflow.id)}\`\n`;

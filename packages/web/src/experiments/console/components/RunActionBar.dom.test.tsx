@@ -341,9 +341,7 @@ test('a run asked to stop reads stopping and offers neither Pause nor Cancel', a
     codebase_id: null,
     status: 'running',
     started_at: '2026-12-07T10:00:00.000Z',
-    metadata: {
-      stop_requested: { at: '2026-12-07T10:05:00.000Z', by: null },
-    },
+    stop_request: { at: '2026-12-07T10:05:00.000Z', by: null },
   });
   expect(runStatusLabel(stopping)).toBe('Running · stopping');
   const mounted = await mount(
@@ -353,4 +351,43 @@ test('a run asked to stop reads stopping and offers neither Pause nor Cancel', a
   );
   unmount = mounted.unmount;
   expect(buttonsOf(mounted.container)).toEqual([]);
+});
+
+test('a paused run asked to stop offers only Abandon, and only once its owner is gone', async () => {
+  const stopping = (owner_observation: 'reachable' | 'unreachable') =>
+    toRun({
+      id: 'paused-run',
+      workflow_name: 'deliver',
+      codebase_id: null,
+      status: 'paused',
+      started_at: '2026-12-07T10:00:00.000Z',
+      stop_request: { at: '2026-12-07T10:05:00.000Z', by: null },
+      owner_observation,
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'gate',
+          kind: 'attention',
+          form: 'approval',
+          pauseId: 'gate-1',
+          waitingSince: '2026-12-07T10:01:00.000Z',
+          message: 'ok?',
+        },
+      },
+    });
+  for (const [owner, label, buttons] of [
+    ['reachable', 'Paused · stopping', []],
+    ['unreachable', 'Paused · owner not answering', ['Abandon']],
+  ] as const) {
+    const run = stopping(owner);
+    expect(run.wait).toBeNull();
+    expect(runStatusLabel(run)).toBe(label);
+    const mounted = await mount(
+      <MemoryRouter>
+        <RunActionBar run={run} />
+      </MemoryRouter>
+    );
+    expect(buttonsOf(mounted.container)).toEqual([...buttons]);
+    await mounted.unmount();
+  }
 });
