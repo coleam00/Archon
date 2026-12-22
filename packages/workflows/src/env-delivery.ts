@@ -70,7 +70,10 @@ export interface EnvDeliveryTarget {
   readonly nodeId: string;
   /** The node's own body, scanned for literal reads of an oversized key. */
   readonly source: ExecInputSource;
-  /** Each input and binding key to its declared name. These keys, with the user-controlled variables, are the run values. */
+  /**
+   * Each input and binding key to its declared name. These keys and the user-controlled
+   * variables are the run values.
+   */
   readonly names: ReadonlyMap<string, string>;
   /** This invocation's `$NODE_SCRATCH_DIR`; a delivered file lives and dies with it. */
   readonly scratchDir: string | undefined;
