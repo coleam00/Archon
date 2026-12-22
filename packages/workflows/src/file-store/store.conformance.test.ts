@@ -1,5 +1,5 @@
 import { afterEach, spyOn } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -7,6 +7,7 @@ import { CONFORMANCE_CODEBASE_ID, describeWorkflowStoreConformance } from '../st
 import * as telemetry from '../run-terminal-telemetry';
 import { createFileWorkflowStore } from './store';
 import { commit } from './commit';
+import { pathFor } from './admission-documents';
 import { skipFsyncInThisFile } from './test-utils';
 
 skipFsyncInThisFile();
@@ -57,6 +58,7 @@ describeWorkflowStoreConformance('files', async () => {
         run.metadata.wait = structuredClone(wait);
         return { result: undefined, changes: { runs: [{ run }] } };
       }),
+    damageStartBinding: receiptId => writeFile(join(root, pathFor('receipts', receiptId)), '{'),
     terminalReports: () => [...reports],
     close: async () => {},
   };

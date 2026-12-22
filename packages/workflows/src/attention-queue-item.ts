@@ -488,11 +488,11 @@ const drainFailedItemSchema = z
     /**
      * A host whose last drain failed (`recordHostDrain`). `starts` are the starts waiting on
      * it, at least one: binding starts not yet prepared (what a run end on a replaced engine
-     * leaves) and queued requests. They wait for the next drain or wake pass. `cause` is the
-     * failure as the drain reported it. A host with a queued request whose launch does not
-     * read is listed as that request's `unreadable_start` instead, which carries this failure.
-     * `drainWith` drains the host again once the cause is fixed. `pausedAt` is when the host
-     * started failing.
+     * leaves, or one whose stored row does not read, with `workflow` null) and queued
+     * requests. They wait for the next drain or wake pass. `cause` is the failure as the drain
+     * reported it. A host with a queued request whose launch does not read is listed as that
+     * request's `unreadable_start` instead, which carries this failure. `drainWith` drains the
+     * host again once the cause is fixed. `pausedAt` is when the host started failing.
      */
     host: z.object({ hostId: z.string(), cause: z.string(), failedAt: z.string().datetime() }),
     starts: z.array(drainFailedStartSchema).min(1),

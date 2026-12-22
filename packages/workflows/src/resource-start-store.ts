@@ -556,9 +556,12 @@ export type QueuedResourceStartInspection =
   | ResourceStartRequestInspection
   | { id: string; resource?: string; receiptId?: string; error: unknown };
 
-/** A stored start receipt that could not be read or validated. Its bindings and their hosts are unknown. */
+/** A stored receipt, or one binding row of it, that does not read. `receiptId` and `bindingId` are
+ * set when the store can tell: the SQL store reads each row on its own; a file-store document cannot. */
 export interface DamagedStartReceipt {
   document: string;
+  receiptId?: string;
+  bindingId?: string;
   error: Error;
 }
 
@@ -676,8 +679,8 @@ export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
   >;
   /**
    * Damaged receipts are reported as entries beside the bindings; `limit` counts bindings only.
-   * `receiptIds` selects only those receipts' bindings, before the limit applies, and reports
-   * no damaged entries: a caller starting known receipts must not lose them behind a backlog.
+   * `receiptIds` selects only those receipts' bindings, before the limit applies, and only the
+   * damage the store can tie to one of them: a caller never loses its starts behind a backlog.
    */
   listPendingStartBindings(options: {
     hostId: string;

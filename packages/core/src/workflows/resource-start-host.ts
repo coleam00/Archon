@@ -458,7 +458,7 @@ async function preparePendingBinding(
   pass: FollowPass,
   binding: PendingStartBindingInspection
 ): Promise<void> {
-  if ('document' in binding) return void failures.push({ error: binding.error });
+  if ('document' in binding) return void failures.push(binding);
   if (!binding.intent) return;
   const { receiptId, bindingId } = binding;
   if (await skipHeldBinding(host, pass.holds, pass.reads.projectKeyOf, receiptId, binding.intent))
