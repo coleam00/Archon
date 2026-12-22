@@ -12,7 +12,8 @@ const transportPath = join(import.meta.dir, '../../paths/src/telemetry-transport
 // The CLI's own 75 ms exit flush drops the batch on purpose when ingestion is
 // slow, so a loaded host would see nothing. The CLI children here assert
 // delivery, not that deadline: their flush waits for the host's answer, and
-// this budget only bounds a broken host. The deadline is the next test's job.
+// this budget only bounds a broken host. The deadline itself is bounded by
+// 'exit flush returns at the 75 ms deadline ...' in packages/paths/src/telemetry.test.ts.
 const FLUSH_BUDGET_MS = 10_000;
 
 function childEnv(host: string): NodeJS.ProcessEnv {
