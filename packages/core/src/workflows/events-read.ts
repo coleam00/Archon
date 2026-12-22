@@ -150,8 +150,10 @@ const distinct = (reports: readonly TriggerFileReport[]): TriggerFileReport[] =>
 ];
 
 /**
- * The faults watchers recorded that still hold: of a file whose content is the one the watcher
- * read, from a watcher that runs, or from the last one-shot wake, which has no other.
+ * The faults watchers recorded that still hold: from a watcher that runs, or from the last
+ * one-shot wake, which has no other, of a file whose content is the one the watcher read. A
+ * binding's fault can lie in how it fits its source, so it holds only while its source's file
+ * is the one that was read as well.
  */
 function recordedFaults(
   watchers: readonly RecordedEventWatcher[],
@@ -160,13 +162,33 @@ function recordedFaults(
   const now = new Map(
     [...files.sources, ...files.bindings].map(({ file, digest }) => [file, digest])
   );
-  return watchers.flatMap(({ watcher }) =>
-    eventWatcherStanding(watcher) === 'running' || watcher.kind === 'once'
-      ? watcher.files.flatMap(({ file, seen, fault }) =>
-          fault !== undefined && now.get(file) === seen ? [fault] : []
-        )
-      : []
+  const sourcesNaming = (id: string | undefined): string[] =>
+    files.sources.flatMap(({ file, value }) =>
+      eventFileIds(value).sourceInstanceId === id ? [file] : []
+    );
+  const sourcesOf = new Map(
+    files.bindings.map(({ file, value }) => {
+      const named = sourcesNaming(eventFileIds(value).sourceInstanceId);
+      // A source file that does not read names no id, so it may be this binding's.
+      return [file, named.length > 0 ? named : sourcesNaming(undefined)];
+    })
   );
+  return watchers.flatMap(({ watcher }) => {
+    if (eventWatcherStanding(watcher) !== 'running' && watcher.kind !== 'once') return [];
+    const read = new Map(watcher.files.map(({ file, seen }) => [file, seen]));
+    const unchanged = (file: string): boolean => read.get(file) === now.get(file);
+    return watcher.files.flatMap(({ file, fault }) => {
+      // A source file's own fault needs no other file. A binding left with no source has a
+      // fault of its own now (`eventFileFaults`).
+      const sources = sourcesOf.get(file) ?? [file];
+      return fault !== undefined &&
+        unchanged(file) &&
+        sources.length > 0 &&
+        sources.every(unchanged)
+        ? [fault]
+        : [];
+    });
+  });
 }
 
 /** What running watchers say still names the old sources file. */

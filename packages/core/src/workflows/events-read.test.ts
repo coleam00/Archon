@@ -69,6 +69,49 @@ test('names a file that does not read, and one only a running watcher found its 
   expect(await eventSourceReports({})).toEqual([]);
 });
 
+test("a one-shot wake's fault on a binding holds until its file or its source's changes", async () => {
+  const module = join(home, 'rings.ts');
+  // Its deliveries only say what to read, so its source must observe.
+  await writeFile(
+    module,
+    `export default ({ bindings }) => ({
+      receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
+      observe: async () => ({ acceptances: [], unserved: [], failed: [] }),
+      ...(bindings.length > 0 && { bells: { remoteAliases: {} } }),
+      bindings: bindings.map(({ binding: { bindingId } }) => ({
+        bindingId, event: 'label', workflow: 'w', cwd: '/p', delivered: false,
+        reads: [{ kind: 'label', repo: { host: 'forge.test', path: 'acme/app' }, label: 'go' }],
+      })),
+    });\n`
+  );
+  const observe = { everySeconds: 60 };
+  const { label } = await writeEventFiles([
+    { sourceInstanceId: 's', module, config: {}, bindings: [{ binding: { bindingId: 'label' } }] },
+    { sourceInstanceId: 'other', module, config: {}, observe },
+  ]);
+  const wake = eventWatcherRecorder('once', []);
+  await wake.pass(await createEventSet({ host: 'wake', bundled: {} }).refresh(), []);
+  await wake.stop();
+  const held = [{ file: label, reason: expect.stringContaining('must observe as well') }];
+  expect(await eventSourceReports({})).toMatchObject(held);
+
+  const change = async (id: string, text: (document: object) => string) => {
+    const file = join(home, 'events', 'sources', `${id}.json`);
+    const before = await readFile(file, 'utf8');
+    await writeFile(file, text(JSON.parse(before) as object));
+    return () => writeFile(file, before);
+  };
+  await change('other', document => JSON.stringify({ ...document, config: { changed: true } }));
+  expect(await eventSourceReports({})).toMatchObject(held);
+  // Even one that no longer says whose source it is.
+  const restore = await change('other', () => '{');
+  expect(await eventSourceReports({})).toContainEqual(expect.objectContaining(held[0] ?? {}));
+  await restore();
+
+  await change('s', document => JSON.stringify({ ...document, observe }));
+  expect(await eventSourceReports({})).toEqual([]);
+});
+
 test('names the move command while the environment, a running watcher or an older one names the old file', async () => {
   const fix = 'archon event move';
   expect(await eventSourceReports({ ARCHON_WEBHOOK_SOURCES: ' ' })).toEqual([]);
