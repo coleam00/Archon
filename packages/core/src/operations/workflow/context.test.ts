@@ -175,6 +175,11 @@ describe('starter, admin and operator can act through core', () => {
             ...store,
             getWorkflowRun: async () => run,
             cancelWorkflowRun: write,
+            // Cancel only asks a run a live process executes to stop.
+            requestRunStop: async (_id, requested) => {
+              await write();
+              return requested;
+            },
             answerAttentionWait: async () => {
               await write();
               return { answered: true };

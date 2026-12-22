@@ -45,6 +45,7 @@ import {
 import {
   classifyExistingChildren,
   fanOutItemInput,
+  fanOutLiveOrphanMessage,
   findAmbiguousChild,
   findFanOutChildRuns,
   hashFanOutItem,
@@ -290,17 +291,22 @@ export async function executeFanOutWorkflowNode(
     return failResult(msg, 'unknown');
   };
 
-  // End a child whose item is gone, stamping WHY (C2/I4) so the cancel is attributable AND,
-  // unlike a user's out-of-band cancel, recoverable on resume. A running child is asked to
-  // stop and its own executor records it: only that process knows when its nodes have stopped.
+  // End a child whose item is gone and whose executor has exited, stamping WHY (C2/I4) so the
+  // cancel is attributable AND, unlike a user's out-of-band cancel, recoverable on resume.
   const endOrphan = async (childId: string): Promise<void> => {
-    const reason = 'fan_out_orphan';
-    const request = { at: new Date().toISOString(), by: null, reason } as const;
-    if ((await deps.store.requestRunStop(childId, request)) !== undefined) return;
-    await requireTerminalStatusWrite(deps.store.cancelFanOutRun(childId, reason), {
+    await requireTerminalStatusWrite(deps.store.cancelFanOutRun(childId, 'fan_out_orphan'), {
       workflowRunId: childId,
       site: 'dag.fan_out_cancel',
     });
+  };
+
+  // A child a process may still execute is not this node's to end: fail, naming it.
+  const failOnChild = async (child: WorkflowRun, message: string): Promise<NodeExecutionResult> => {
+    await notify(
+      `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${message} ` +
+        `Abandon: \`${spellRunCommand(platform, 'abandon', child.id)}\``
+    );
+    return failResult(message, 'unknown', undefined, undefined, { blockedOnChildRunId: child.id });
   };
 
   // 1. Resolve the item list and the static `with:` inputs.
@@ -317,9 +323,9 @@ export async function executeFanOutWorkflowNode(
   }
 
   // 3. Re-entry: index this node's existing children by child_index.
-  let existingByIndex: Map<number, WorkflowRun>;
+  let indexed: Awaited<ReturnType<typeof indexExistingChildren>>;
   try {
-    existingByIndex = await indexExistingChildren(
+    indexed = await indexExistingChildren(
       deps.store,
       parentRun.id,
       node,
@@ -333,6 +339,9 @@ export async function executeFanOutWorkflowNode(
     // end-of-run digest.
     return failChildLookup(err);
   }
+  const { existingByIndex, liveOrphan } = indexed;
+  if (liveOrphan !== undefined)
+    return failOnChild(liveOrphan, fanOutLiveOrphanMessage(node, liveOrphan));
 
   // 4. Classify the existing children (#4044 D3). The node's own latest lifecycle record
   //    tells a CONTINUATION — this node paused on its children, and one of them finished —
@@ -352,15 +361,7 @@ export async function executeFanOutWorkflowNode(
   const ambiguous = continuing
     ? undefined
     : findAmbiguousChild(existingByIndex, parentRun.id, node);
-  if (ambiguous !== undefined) {
-    await notify(
-      `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${ambiguous.message} ` +
-        `Abandon: \`${spellRunCommand(platform, 'abandon', ambiguous.child.id)}\``
-    );
-    return failResult(ambiguous.message, 'unknown', undefined, undefined, {
-      blockedOnChildRunId: ambiguous.child.id,
-    });
-  }
+  if (ambiguous !== undefined) return failOnChild(ambiguous.child, ambiguous.message);
   const state = classifyExistingChildren(existingByIndex, continuing);
 
   if (ctx.priorCompletedNodes !== undefined && existingByIndex.size === 0) {

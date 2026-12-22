@@ -3776,9 +3776,11 @@ when the child declares named `inputs:` or when its `command:` bodies need named
   run). When the parent's process died while the child was running, the child is left
   `running`: resuming the parent pauses it blocked on that child and names
   `archon workflow resume --run <childRunId>`, which continues the child and then the parent.
-- **Cancel cascade.** Abandoning the parent attempts to cancel discovered descendants except completed
-  and cancelled runs, within the [500-parent expansion bound](#max_parallel-bounds-concurrency-not-count).
-  A running descendant that a process still executes gets a stop request: its executor stops at the next status check, within
+- **Cancel cascade.** Abandoning the parent ends every descendant except completed and cancelled
+  runs. It first stops the process of each one that still has one, a descendant paused at a gate
+  included, and refuses without changing anything when it cannot
+  ([`workflow abandon`](/reference/cli/#workflow-abandon)). Cancelling a parent the server
+  executes asks its descendants to stop instead: each executor stops at the next status check, within
   ~10s, ends what its nodes left running and records itself `cancelled`. A running
   host `bash:` or `script:` node of a run that `archon serve` executes is ended as described
   under [Bash and script node timeouts](#bash-and-script-node-timeouts), and cancelling a
@@ -4017,11 +4019,8 @@ Consequences worth planning for:
 - A child that pauses keeps its slot until it finishes, so unanswered children can hold
   the whole window and later items wait. Paused children use no process or provider, so
   a wider window starts more children before they pause and can run their post-answer work concurrently.
-- Abandoning the parent expands at most 500 parents (`MAX_CASCADE_RUNS`), considering
-  every discovered child for cancellation even in a wide fan-out. One final aggregate
-  lookup checks beneath the remaining queue, excluding completed and cancelled leaves. Deeper subtrees may remain
-  unvisited; a warning means those descendants need individual inspection. This bounds
-  lookup rounds, not cancellation count or total work. A run-tree-wide budget ceiling is tracked in
+- Abandoning the parent stops and cancels every unfinished child, however many there are. A
+  run-tree-wide budget ceiling is tracked in
   [#1961](https://github.com/coleam00/Archon/issues/1961).
 
 #### Join semantics
@@ -4265,9 +4264,8 @@ what makes a parent resume cheap and predictable:
 Because the key is the index, the `items` list changing between attempts matters:
 
 - **The list got shorter**: a child whose index no longer exists is logged and, if it has not
-  ended, cancelled as an orphan. A running one gets a stop request, and its own executor
-  records it `cancelled`; if that process is gone, `workflow attention` lists it with `abandon`
-  as the next action. It is never silently dropped.
+  ended, cancelled as an orphan. When a process may still be running it, the node fails instead
+  and names the child: abandon that run, then resume the parent. It is never silently dropped.
 - **An item at some index changed** (a non-deterministic producer): resume still re-keys by
   index and warns (`workflow.fan_out_item_content_changed`) that a child's item is not the
   one it was spawned with. In the normal case this can't happen: the producer's output is

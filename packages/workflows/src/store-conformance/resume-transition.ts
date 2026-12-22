@@ -52,11 +52,10 @@ export function describeResumeTransitionConformance(getHarness: () => WorkflowSt
     expect(await owner()).toEqual(currentExecutionOwner());
 
     await store.updateWorkflowRun(run.id, { metadata: gone });
-    // Its parent asked it to stop first; the re-driven child must not stop for that again.
+    // A cancel asked it to stop as it ended; the re-driven child must not stop for that again.
     await store.requestRunStop(run.id, {
       at: new Date().toISOString(),
       by: null,
-      reason: 'fan_out_orphan',
     });
     await store.cancelFanOutRun(run.id, 'fan_out_orphan');
     await store.recoverCancelledFanOutRun(run.id);

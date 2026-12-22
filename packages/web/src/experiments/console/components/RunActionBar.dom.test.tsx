@@ -342,7 +342,7 @@ test('a run asked to stop reads stopping and offers neither Pause nor Cancel', a
     status: 'running',
     started_at: '2026-12-07T10:00:00.000Z',
     metadata: {
-      stop_requested: { at: '2026-12-07T10:05:00.000Z', by: null, reason: 'operator' },
+      stop_requested: { at: '2026-12-07T10:05:00.000Z', by: null },
     },
   });
   expect(runStatusLabel(stopping)).toBe('Running · stopping');

@@ -3231,7 +3231,6 @@ declare module 'archon:script' {
       readonly stopRequested?: {
         readonly at: string;
         readonly by: string | null;
-        readonly reason: 'operator' | 'fan_out_orphan';
       };
     } | {
       readonly kind: 'stopping';
@@ -3270,7 +3269,6 @@ declare module 'archon:script' {
       readonly stopRequested: {
         readonly at: string;
         readonly by: string | null;
-        readonly reason: 'operator' | 'fan_out_orphan';
       };
     } | {
       readonly kind: 'overdue_wait';
@@ -4627,7 +4625,6 @@ declare module 'archon:script' {
         readonly stopRequested?: {
           readonly at: string;
           readonly by: string | null;
-          readonly reason: 'operator' | 'fan_out_orphan';
         };
       } | {
         readonly kind: 'stopping';
@@ -4666,7 +4663,6 @@ declare module 'archon:script' {
         readonly stopRequested: {
           readonly at: string;
           readonly by: string | null;
-          readonly reason: 'operator' | 'fan_out_orphan';
         };
       } | {
         readonly kind: 'overdue_wait';

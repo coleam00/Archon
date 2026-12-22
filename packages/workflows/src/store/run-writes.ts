@@ -19,7 +19,7 @@ import type { WorkflowRun } from '../schemas/workflow-run';
 import type { WorkflowRunStatus } from '../schemas/run-status';
 import {
   STOP_REQUEST_METADATA_KEY,
-  runStopRequest,
+  readRunStopRequest,
   type RunStopRequest,
 } from '../schemas/run-stop-request';
 import type { WorkflowRunFailureOptions } from '../workflow-run-failure';
@@ -253,16 +253,17 @@ export function operatorPauseRequestWrite(
 }
 
 /**
- * What every store's `requestRunStop` does to `run`, decided under its lock: nothing when the
- * run is not running, nothing but report the pending request when one is, otherwise write
- * `requested` as the run's request.
+ * What every store's `requestRunStop` does to `run`, decided under its lock: nothing when no
+ * executor can be running its nodes, nothing but report the pending request when one is,
+ * otherwise write `requested` as the run's request. A paused run counts: a gate pauses the row
+ * while the nodes beside it still run, and the caller asked the run's process, not its row.
  */
 export function runStopRequestWrite(
   run: Pick<WorkflowRun, 'status' | 'metadata'>,
   requested: RunStopRequest
 ): { request: RunStopRequest; metadata?: Record<string, unknown> } | undefined {
-  if (run.status !== 'running') return undefined;
-  const pending = runStopRequest(run);
+  if (run.status !== 'running' && run.status !== 'paused') return undefined;
+  const pending = readRunStopRequest(run.metadata);
   if (pending !== undefined) return { request: pending };
   return { request: requested, metadata: { [STOP_REQUEST_METADATA_KEY]: requested } };
 }

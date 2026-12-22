@@ -60,11 +60,6 @@ function recordingStore(): { store: InMemoryStore; order: string[]; holds: Hold[
     order.push('cancelled');
     return cancel(...args);
   };
-  const cancelFanOut = store.cancelFanOutRun;
-  store.cancelFanOutRun = async (...args) => {
-    order.push('cancelled');
-    return cancelFanOut(...args);
-  };
   store.failWorkflowRun = async (...args) => {
     order.push('failed');
     return fail(...args);
@@ -189,7 +184,7 @@ describe.skipIf(process.platform === 'win32')("a run's end and its nodes' leftov
 
   // The holder leaves the node's process group but keeps its output, so killing the node's tree
   // does not end it. A run's owner records its trees, as `archon serve` and the CLI do.
-  it.each(['timeout', 'cancel', 'orphaned'] as const)(
+  it.each(['timeout', 'cancel'] as const)(
     'holds a run whose node was killed by its end (%s) while a process outside its tree holds its output',
     async mode => {
       const { store, order, holds } = recordingStore();
@@ -205,7 +200,6 @@ describe.skipIf(process.platform === 'win32')("a run's end and its nodes' leftov
           await store.requestRunStop(started?.id ?? '', {
             at: new Date().toISOString(),
             by: null,
-            reason: mode === 'cancel' ? 'operator' : 'fan_out_orphan',
           });
         }
         const { result } = await running;
@@ -216,10 +210,6 @@ describe.skipIf(process.platform === 'win32')("a run's end and its nodes' leftov
         expect(alive(holder)).toBe(true);
         expect(order.slice(0, 2)).toEqual(['held', mode === 'timeout' ? 'failed' : 'cancelled']);
         expect(holds[0]?.reason).toMatch(/of node start still holds the node's output/);
-        const [ended] = store.runs.values();
-        expect(ended?.metadata.cancelled_reason).toBe(
-          mode === 'orphaned' ? 'fan_out_orphan' : undefined
-        );
       } finally {
         trees.release();
       }

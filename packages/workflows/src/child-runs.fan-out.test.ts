@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import {
   makeProvider,
+  goneOwner,
   makeDeps,
   makePlatform,
   makeFanResolver,
@@ -837,7 +838,8 @@ nodes:
       user_message: 'from the 1:1 era',
       parent_run_id: parentRun.id,
       working_path: join(cwd, 'legacy'),
-      metadata: { parent_node_id: 'work' }, // no child_index
+      // No child_index, and the process that ran it has exited.
+      metadata: { parent_node_id: 'work', execution_owner: goneOwner() },
     });
     await store.updateWorkflowRun(legacy.id, { status: 'paused' });
 

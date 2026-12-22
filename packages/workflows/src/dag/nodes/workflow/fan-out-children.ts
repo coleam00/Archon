@@ -5,6 +5,7 @@ import { readSubrunMetadata, isLiveRunStatus, isTerminalRunStatus } from '../../
 import { FAN_OUT_CANCEL_REASONS } from '../../../store';
 import { canonicalValueText } from '../../../output-ref';
 import { getLog } from '../../log';
+import { noExecutorCanWrite } from '../../../run-scratch';
 import { childOutcomeFromRun, type ChildWorkflowOutcome } from '../../child-run';
 
 /**
@@ -94,6 +95,15 @@ function fanOutAmbiguousChildMessage(
         `wait for it to finish and resume, or abandon run ${child.id} if it is stuck.`;
 }
 
+/** Why a fan-out node fails on a child that lost its item while a process may still execute it. */
+export function fanOutLiveOrphanMessage(node: WorkflowNode, child: WorkflowRun): string {
+  return (
+    `fan_out node '${node.id}': run ${child.id} of '${node.workflow}' (${child.status}) no longer has ` +
+    'an item in the list, and its process may still be running it. ' +
+    `Abandon run ${child.id}, then resume the parent.`
+  );
+}
+
 export async function findFanOutChildRuns(
   store: WorkflowDeps['store'],
   parentRunId: string,
@@ -129,7 +139,8 @@ function warnOnItemDrift(
  * Re-entry: find THIS node's existing children (a parent may run several workflow nodes →
  * filter by parent_node_id) and index them by metadata.child_index. Empty on the first
  * run; carries the ordered instance set on resume. A child that cannot belong to an item
- * is never silently dropped: it is logged, and ended through `endOrphan` while live.
+ * is never silently dropped: it is logged, and ended through `endOrphan` while unfinished.
+ * `liveOrphan` is one whose process may still execute it, so it was not ended.
  */
 export async function indexExistingChildren(
   store: WorkflowDeps['store'],
@@ -138,8 +149,14 @@ export async function indexExistingChildren(
   stepName: string,
   items: readonly unknown[],
   endOrphan: (childId: string) => Promise<void>
-): Promise<Map<number, WorkflowRun>> {
+): Promise<{ existingByIndex: Map<number, WorkflowRun>; liveOrphan?: WorkflowRun }> {
   const existingByIndex = new Map<number, WorkflowRun>();
+  let liveOrphan: WorkflowRun | undefined;
+  const endUnlessLive = async (child: WorkflowRun): Promise<void> => {
+    if (!isLiveRunStatus(child.status)) return;
+    if (noExecutorCanWrite(child)) await endOrphan(child.id);
+    else liveOrphan ??= child;
+  };
   const children = await findFanOutChildRuns(store, parentRunId, stepName);
   for (const child of children) {
     const meta = readSubrunMetadata(child.metadata as Record<string, unknown> | undefined);
@@ -153,7 +170,7 @@ export async function indexExistingChildren(
         { parentRunId, nodeId: node.id, childRunId: child.id, status: child.status },
         'workflow.fan_out_child_missing_index'
       );
-      if (isLiveRunStatus(child.status)) await endOrphan(child.id);
+      await endUnlessLive(child);
       continue;
     }
     // I2: a child_index beyond the (now-shorter) item list — the items producer shrank
@@ -170,7 +187,7 @@ export async function indexExistingChildren(
         },
         'workflow.fan_out_child_index_out_of_range'
       );
-      if (isLiveRunStatus(child.status)) await endOrphan(child.id);
+      await endUnlessLive(child);
       continue;
     }
     // S4: a duplicate child_index (two rows for one index) is anomalous — last write
@@ -184,7 +201,7 @@ export async function indexExistingChildren(
     warnOnItemDrift(child, idx, meta.fanOutItemHash, items[idx], parentRunId, node.id);
     existingByIndex.set(idx, child);
   }
-  return existingByIndex;
+  return { existingByIndex, ...(liveOrphan === undefined ? {} : { liveOrphan }) };
 }
 
 /**

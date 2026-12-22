@@ -6,16 +6,17 @@
  *   (`setRunHold`) before the run's own terminal write commits, so no admission ever sees the
  *   run ended and unheld while its commands may still write its checkout. The hold stays until
  *   an operator who stopped them withdraws it.
- * - Whoever else wants the running run ended (an operator's cancel, an abandon of a run above
- *   it, a fan-out that no longer has its item) records a stop request on it (`runStopRequest`)
- *   and nothing more. The executor's own reads of its run's status see it as `cancelled`, so
+ * - An operator's cancel of the run, or of a run above it, records a stop request on it
+ *   (`runStopRequest`) and nothing more. The executor's own reads of its run's status see it as `cancelled`, so
  *   every check that stops for a cancelled run stops for it, and the executor records
  *   `cancelled` once its nodes have unwound (`recordRequestedStop`). Every other reader,
- *   admission among them, still reads the run `running` until then.
+ *   admission among them, still reads the run's own status until then. A sub-run that paused
+ *   and left the process has no executor to do so, so its parent's does (`endIdleSubruns`).
  */
 import { createLogger } from '@archon/paths';
 import type { WorkflowDeps } from './deps';
 import { holdUnconfirmed } from './run-hold';
+import { noExecutorCanWrite } from './run-scratch';
 import { readRunStopRequest } from './schemas/run-stop-request';
 import { isTerminalRunStatus } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
@@ -38,14 +39,37 @@ async function holdRun(
   await holdUnconfirmed(store, run ?? { id: runId, working_path: null }, unconfirmed);
 }
 
+/**
+ * Record `cancelled` for each sub-run under a run asked to stop that carries the request too and
+ * has no executor left to honour it: it paused, and its process went on with the parent. Whether
+ * one is left is asked of the process (`noExecutorCanWrite`), so a sub-run another process
+ * executes is left to that process.
+ */
+async function endIdleSubruns(store: IWorkflowStore, runId: string): Promise<void> {
+  const run = await store.getWorkflowRun(runId);
+  if (!run || readRunStopRequest(run.metadata) === undefined) return;
+  const ids = new Set([runId]);
+  for (const id of ids)
+    for (const child of await store.findChildRuns(id)) {
+      if (ids.has(child.id)) continue;
+      ids.add(child.id);
+      if (
+        readRunStopRequest(child.metadata) !== undefined &&
+        !isTerminalRunStatus(child.status) &&
+        noExecutorCanWrite(child)
+      )
+        await store.cancelWorkflowRun(child.id, { cancel_reason: 'operator' });
+    }
+}
+
 export interface OwnRun {
   deps: WorkflowDeps;
   /** The run this execution owns, once admission names it; a write before then started no node. */
   own(runId: string): void;
   /**
    * When the execution ends, whoever wrote the run's status: record a stop that was
-   * requested, unless the execution `handedOff` the run to a successor (that successor's to
-   * stop), then end the run's trees for an end no terminal write of this execution made (a
+   * requested, on this run and on its idle sub-runs, unless the execution `handedOff` the run
+   * to a successor (that successor's to stop), then end the run's trees for an end no terminal write of this execution made (a
    * pause, or a status another writer set). A stop that cannot be recorded leaves the run
    * running with its request, and a hold that cannot be written leaves it unfenced, so each is
    * logged as an error for the operator; the execution's own outcome stands.
@@ -68,11 +92,7 @@ export function withOwnRun(callerDeps: WorkflowDeps): OwnRun {
   };
   const overrides: Pick<
     IWorkflowStore,
-    | 'completeWorkflowRun'
-    | 'failWorkflowRun'
-    | 'cancelWorkflowRun'
-    | 'cancelFanOutRun'
-    | 'getWorkflowRunStatus'
+    'completeWorkflowRun' | 'failWorkflowRun' | 'cancelWorkflowRun' | 'getWorkflowRunStatus'
   > = {
     completeWorkflowRun: async (...args) => {
       await ending(args[0]);
@@ -86,14 +106,11 @@ export function withOwnRun(callerDeps: WorkflowDeps): OwnRun {
       await ending(args[0]);
       return store.cancelWorkflowRun(...args);
     },
-    cancelFanOutRun: async (...args) => {
-      await ending(args[0]);
-      return store.cancelFanOutRun(...args);
-    },
     getWorkflowRunStatus: async id => {
       const status = await store.getWorkflowRunStatus(id);
-      if (id !== owned || status !== 'running') return status;
-      // Only a running run can carry a request, so every other status reads in one query.
+      // This process executes the run, so a paused row (a gate beside a node that still runs)
+      // can carry a request too.
+      if (id !== owned || (status !== 'running' && status !== 'paused')) return status;
       const run = await store.getWorkflowRun(id);
       return run && readRunStopRequest(run.metadata) !== undefined ? 'cancelled' : status;
     },
@@ -105,10 +122,7 @@ export function withOwnRun(callerDeps: WorkflowDeps): OwnRun {
     const requested = run && readRunStopRequest(run.metadata);
     // A pause that won the race with the request is stopped too.
     if (!requested || isTerminalRunStatus(run.status)) return;
-    if (requested.reason === 'operator')
-      await deps.store.cancelWorkflowRun(owned, { cancel_reason: 'operator' });
-    // Tagged, so the parent's resume re-drives the child when its item returns.
-    else await deps.store.cancelFanOutRun(owned, requested.reason);
+    await deps.store.cancelWorkflowRun(owned, { cancel_reason: 'operator' });
   };
   return {
     deps,
@@ -120,7 +134,10 @@ export function withOwnRun(callerDeps: WorkflowDeps): OwnRun {
       if (owned === undefined) return;
       const workflowRunId = owned;
       try {
-        if (!handedOff) await recordRequestedStop();
+        if (!handedOff) {
+          await recordRequestedStop();
+          await endIdleSubruns(store, workflowRunId);
+        }
       } catch (err) {
         getLog().error(
           {

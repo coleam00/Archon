@@ -1,10 +1,9 @@
 /**
- * A request to stop a running run, from anyone but the executor that owns it: an operator's
- * cancel (`archon workflow cancel`) or abandon of a run above it, or the parent whose fan-out
- * no longer has its item. It is recorded on the running run; the executor that owns the run
- * stops its nodes, ends what they left running (holding the run when that cannot be confirmed
- * gone), and records `cancelled` itself. Until then the run stays `running`, so admission keeps
- * counting it, and surfaces show it stopping.
+ * An operator's request (`archon workflow cancel`) to stop a run a live process executes, or a
+ * sub-run below it. It is recorded on the run; the executor that owns the run stops its nodes,
+ * ends what they left running (holding the run when that cannot be confirmed gone), and records
+ * `cancelled` itself. Until then the run keeps its status, so admission keeps counting it, and
+ * surfaces show a running one stopping.
  */
 import { z } from 'zod';
 import type { WorkflowRun } from './workflow-run';
@@ -14,10 +13,8 @@ export const STOP_REQUEST_METADATA_KEY = 'stop_requested';
 /** Persisted under `STOP_REQUEST_METADATA_KEY`; any resume clears it (`resumeTransition`). */
 export const runStopRequestSchema = z.object({
   at: z.string().datetime(),
-  /** Who asked, as the cancel or abandon recorded them; null when nobody said, or the engine did. */
+  /** Who asked, as the cancel recorded them; null when nobody said. */
   by: z.string().nullable(),
-  /** `fan_out_orphan`: the sub-run's item left its parent's `fan_out:` list. */
-  reason: z.enum(['operator', 'fan_out_orphan']),
 });
 export type RunStopRequest = z.infer<typeof runStopRequestSchema>;
 

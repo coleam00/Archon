@@ -758,10 +758,10 @@ export interface IWorkflowStore
    */
   pauseWorkflowRunForOperator(id: string, claimId: string | null): Promise<{ paused: boolean }>;
   /**
-   * Record an operator's stop request on a running run (`runStopRequestWrite`), checked and
-   * written atomically: a request already pending is returned unchanged. Undefined when the
-   * run is missing or not running. The run stays `running` until its executor records the
-   * cancel (`runStopRequest`).
+   * Record an operator's stop request on a run a live process executes (`runStopRequestWrite`),
+   * checked and written atomically: a request already pending is returned unchanged. Undefined
+   * when the run is missing, or neither running nor paused. The run keeps its status until its
+   * executor records the cancel.
    */
   requestRunStop(id: string, requested: RunStopRequest): Promise<RunStopRequest | undefined>;
   /**

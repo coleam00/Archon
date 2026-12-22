@@ -67,7 +67,7 @@ for (const ownerKind of ['local', 'root', 'remote-root'] as const) {
       for (const run of [parent, child, grandchild]) {
         const now = await store.getWorkflowRun(run.id);
         expect(now?.status).toBe('running');
-        expect(now && runStopRequest(now)).toMatchObject({ reason: 'operator' });
+        expect(now && runStopRequest(now)).toMatchObject({ by: null });
         const events = await store.listWorkflowEvents(run.id);
         expect(events.some(event => event.event_type === 'workflow_cancelled')).toBe(false);
       }

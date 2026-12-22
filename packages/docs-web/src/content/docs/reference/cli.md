@@ -3205,7 +3205,7 @@ surface (this command, the Web UI's Cancel action,
   database.
 - **A running run whose executor answers for it** (a run the server started, cancelled
   from that server, or one whose executor answers for another run of its tree): cancel
-  records a stop request on the run and on each of its running sub-runs, and answers
+  records a stop request on the run and on each sub-run a process may still execute, and answers
   `stopping`. The run stays `running` until its executor sees the request at its next
   status check. The executor then stops what its nodes left running and records the run
   `cancelled` itself, so `workflow status`, `workflow get` and `workflow attention` show the
@@ -3253,7 +3253,7 @@ Under `--json` a cancel prints `{ "ok": true, "runs": [...] }`, one entry per ru
 cancelled or asked to stop, in start order: `{ "runId", "workflowName", "stop", "pid"?,
 "cleanupWarnings", "cascadeFailures"?, "blockedParentRunId"? }`. `stop` is `pending` for a
 run withdrawn before it started (no process was stopped), `stopping` for a run that, with
-its running sub-runs, carries a stop request its executor honours at its next status check
+the sub-runs still executed, carries a stop request its executor honours at its next status check
 (the run reads `cancelled` once it has), and `stopped` for a run whose live owner process
 `pid` was stopped first. Only `stopped` carries `pid` and `blockedParentRunId`. `stopping`
 and `stopped` carry `cascadeFailures` when some of the run's unfinished sub-runs could not
@@ -3301,12 +3301,15 @@ continue the parent it was blocking, at any depth. Cancel, resume, pause and
 [`workflow wait`](#workflow-wait) find that process by one rule: an ancestor's endpoint, or
 a finished sub-run's, answers for the run when both record the same process (or the
 ancestor records none). When no owner answers for the run itself but one answers by that
-rule, cancel records a stop request on the run and on each of its running sub-runs, and
-records its other unfinished sub-runs `cancelled`. Each executor stops its run at its next
-status check and records it `cancelled` itself; the process is not stopped, because it was
-started for another run and may serve others. A running sub-run that another process continues
-apart from its parent (a durable wait that `wake` resumes) gets the request too, so it starts
-no further node. Sub-runs that could not be asked or cancelled are counted in
+rule, cancel records a stop request on the run and on its unfinished sub-runs. Each executor
+stops its run at its next status check and records it `cancelled` itself; the process is not
+stopped, because it was started for another run and may serve others. Whether a sub-run is
+still executed is asked of its process, never read from its status: a gate pauses a sub-run
+while the nodes beside it still run. Only a sub-run that is not running and that no process
+answers for is recorded `cancelled` at once. A sub-run that runs in a detached process of its
+own (one resumed on its own) is stopped and recorded `cancelled` before the request, since it
+works on the run's slots.
+Sub-runs that could not be asked or cancelled are counted in
 `cascadeFailures`. When the endpoint that
 would answer cannot be asked, cancel refuses `not_stopped` and names that run. When nothing
 answers, cancel refuses and points at abandon, as for any other running run. A sub-run resumed on its own (after a
@@ -3315,9 +3318,9 @@ any other run's. Only a `pending` or `running` run can be
 cancelled; abandon a paused or failed run instead.
 
 After termination is confirmed, `cancel` records cancellation through the same run-tree
-operation as `abandon`. Cancelling a parent therefore attempts descendant cancellation within the
-[500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count)
-and can report the same cascade failures or blocked parent described below.
+operation as `abandon`. Cancelling a parent therefore stops every unfinished sub-run first, is
+refused as `not_stopped` when one cannot be stopped, and can report the same cascade failures or
+blocked parent described below.
 
 On Windows a detached owner runs in a Job Object that every process it starts inherits, so
 cancel and abandon stop and confirm the whole tree even when an intermediate process has
@@ -3379,12 +3382,14 @@ finished sub-run whose process continues its parent.
   that process has exited. An endpoint that cannot be asked is refused the same way.
   A failed or cancelled sub-run is refused the same way while its root's or parent's
   process answers: that process may still continue the parent from the sub-run's outcome.
-- **A sub-run below it is still executed by another process** (one resumed on its own): abandon
-  holds the run first, since the sub-run works on its slots, then records a stop request on the
-  sub-run, as cancel does, and names it in `cleanupWarnings`. The sub-run's own process stops its
-  nodes and records it `cancelled`. Once it has, withdraw the hold with
-  `archon hold withdraw --run <run-id>`, and abandon the run again to remove its checkout. A
-  running sub-run whose process is gone is recorded `cancelled` at once.
+- **It has unfinished sub-runs:** abandon treats each as abandoning that sub-run would, whatever
+  its status: a sub-run reads `paused` at a gate while the nodes beside it still run. It asks
+  the process of every one first, then stops them all, and only then records the run and its
+  sub-runs `cancelled`. When one cannot be stopped or proven gone from here, or the sub-runs
+  cannot all be read, abandon refuses (`not_stopped`) before it stops anything, and names the
+  sub-run and the command to run on it. A sub-run whose stop left a process it could not confirm
+  gone is held, and so is the run, because the sub-run works on its slots; a clean stop holds
+  nothing.
 - **Nothing answers for the run's executor:** abandon records `cancelled` and prints what the run recorded:
   the host and pid of the process that last executed it, and its last activity. If that
   host is not this one, or the owner ran as another user on this host, it says so:
@@ -3449,7 +3454,7 @@ message. The codes are cancel's for the same states:
 | `no_run`, `several_runs` | The item has no pending, running or paused run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may abandon it. |
 | `not_running` | The run is completed, or cancelled with no worktree left to release (its isolation record says destroyed and the checkout is gone), or it changed while abandon recorded it. |
-| `not_stopped` | A live owner answered but could not be stopped, or the run's executor answers, or cannot be asked, at another run of its tree. |
+| `not_stopped` | A live owner answered but could not be stopped, or the run's executor answers, or cannot be asked, at another run of its tree. The same goes for each unfinished sub-run; the message names it. |
 | `some_refused` | With `--all`: `abandoned` lists the runs abandoned, `refused` each other with its refusal. |
 | `input_invalid` | The input names neither one run nor one item. |
 
@@ -3487,13 +3492,13 @@ another host or as another user, or one under a descendant that could not be acc
 for is also kept.
 
 The run is cancelled even when removal fails; the failure is reported as a cleanup
-warning. Retry `workflow abandon --run <run-id>` on that cancelled run to retry removal
-without repeating cancellation; unresolved sub-run ownership still retains the checkout.
+warning. Retry `workflow abandon --run <run-id>` on that cancelled run to retry removal. The
+retry also ends any sub-run still unfinished; unresolved sub-run ownership still retains the checkout.
 
 Managed container reclamation behaves as it does for [`workflow cancel`](#workflow-cancel). Its
 warnings are in the run's `cleanupWarnings` array.
 
-**Sub-run trees:** abandoning a parent that spawned `workflow:` sub-runs attempts to cancel discovered descendants except completed and cancelled runs, within the [500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count). Completed and cancelled runs are left alone, but the walk still inspects beneath them. These are database transitions, not process termination; an in-flight host command can continue until it returns. The command reports cascade failures for failed child cancellations, failed lookups, or unresolved subtrees beyond the bound, so you know descendants may still be alive. Conversely, abandoning a **child** that its parent is paused-and-blocked on strands that parent (nothing re-fires the auto-resume hook); the command surfaces the blocked parent's run id so you can `resume` it (which fails the sub-run node cleanly) or abandon it too.
+**Sub-run trees:** abandoning a parent that spawned `workflow:` sub-runs cancels every sub-run below it, at any depth, except completed and cancelled runs. Those are left alone, but the walk still looks beneath them. The command reports a cascade failure for each stopped sub-run it could not record `cancelled`. Conversely, abandoning a **child** that its parent is paused-and-blocked on strands that parent (nothing re-fires the auto-resume hook); the command surfaces the blocked parent's run id so you can `resume` it (which fails the sub-run node cleanly) or abandon it too.
 
 ### `workflow end-turn`
 

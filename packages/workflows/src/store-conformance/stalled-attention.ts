@@ -80,7 +80,7 @@ export function describeStalledAttentionConformance(getHarness: () => WorkflowSt
       const run = await running(store);
       await store.setToolCallAttention(run.id, 'stream', [stalledCall('stream')]);
       const quiet = await running(store);
-      const request = { at: '2026-12-07T04:00:00.000Z', by: null, reason: 'operator' as const };
+      const request = { at: '2026-12-07T04:00:00.000Z', by: null };
       for (const { id } of [run, quiet]) await store.requestRunStop(id, request);
       const ids = [run.id, quiet.id];
       const owners = (...gone: string[]) =>

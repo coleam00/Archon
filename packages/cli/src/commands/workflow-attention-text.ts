@@ -84,9 +84,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
     case 'unreadable':
       return unreadableRunLines(CLI_WORKFLOW_SURFACE, { ...item, runId: run.id });
     case 'stopping':
-      return [
-        `running, stopping since ${item.stopRequested.at}; its executor records it cancelled, nobody has to act`,
-      ];
+      return [heldItemLead(item)];
     case 'owner_lost': {
       const lead = heldItemLead(item);
       if (item.start !== undefined)
@@ -94,10 +92,9 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
           lead,
           `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
         ];
-      // The executor that would record the cancel is gone: only abandon ends the run.
       if (item.stopRequested !== undefined)
         return [
-          `stop requested at ${item.stopRequested.at}, but no live owner carries it out${holding}`,
+          lead,
           `end it once its processes are gone: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
         ];
       // A pending sub-run never started, so there is nothing to resume.

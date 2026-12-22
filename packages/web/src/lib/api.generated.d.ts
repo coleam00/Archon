@@ -11256,8 +11256,6 @@ export interface components {
         /** Format: date-time */
         at: string;
         by: string | null;
-        /** @enum {string} */
-        reason: 'operator' | 'fan_out_orphan';
       };
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
       start_wait?: components['schemas']['StartWait'];
@@ -11976,8 +11974,6 @@ export interface components {
         /** Format: date-time */
         at: string;
         by: string | null;
-        /** @enum {string} */
-        reason: 'operator' | 'fan_out_orphan';
       };
     };
     /** @description A running run that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead. */
@@ -12026,8 +12022,6 @@ export interface components {
         /** Format: date-time */
         at: string;
         by: string | null;
-        /** @enum {string} */
-        reason: 'operator' | 'fan_out_orphan';
       };
     };
     /** @description An item whose waits a completed run left are still open past their deadline. The awaited event, another run of the waiting workflow on the item, or a withdrawal (`attentionWithdraw`) closes it. */
@@ -16576,6 +16570,7 @@ export interface components {
               | 'stalled'
               | 'unreadable'
               | 'owner_lost'
+              | 'stopping'
               | 'overdue_wait'
               | 'stopped'
               | 'run_failed'
@@ -16657,6 +16652,11 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
                 };
             /** @enum {string} */
             on: 'hold';
@@ -20862,8 +20862,6 @@ export interface components {
         /** Format: date-time */
         at: string;
         by: string | null;
-        /** @enum {string} */
-        reason: 'operator' | 'fan_out_orphan';
       };
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
       start_wait?: components['schemas']['StartWait'];

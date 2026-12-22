@@ -21,7 +21,7 @@ import { describeHold, type Hold } from '@archon/workflows/schemas/hold';
 import type { RunStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import type { RunActor } from '../run-authorization';
 import { getLog, releaseRunResources, type OperationContext } from './context';
-import { probeRunExecutor } from './run-executor-probe';
+import { executorRefusal, probeRunExecutor } from './run-executor-probe';
 
 /**
  * Whether a run is a `workflow:` sub-run. Deleting the parent clears `parent_run_id`, but
@@ -32,9 +32,6 @@ export function isSubrun(run: Pick<WorkflowRun, 'parent_run_id' | 'metadata'>): 
     run.parent_run_id !== null || Object.hasOwn(run.metadata, SUBRUN_METADATA_KEYS.parentNodeId)
   );
 }
-
-/** Maximum parent expansions in the abandon tree walks. */
-export const MAX_CASCADE_RUNS = 500;
 
 /**
  * What abandon found at the run's live-owner endpoint before it recorded `cancelled`.
@@ -59,6 +56,8 @@ export type AbandonOwnerOutcome =
       thisHost: string;
       /** The user abandon ran as; its endpoint directory is scoped to this uid on POSIX. */
       thisUid: number | undefined;
+      /** Set when a sub-run of the run is held: it works on the run's slots. */
+      hold?: Hold;
     };
 
 /**
@@ -144,7 +143,7 @@ export interface AbandonWorkflowResult {
   /** Whether this call won the state transition to `cancelled`. */
   cancelled: boolean;
   /**
-   * Number of sub-run descendants the cascade failed to cancel (best-effort walk;
+   * Number of sub-run descendants that could not be recorded cancelled (best-effort;
    * failures are also logged). Non-zero means part of the tree may still be alive.
    */
   cascadeFailures: number;
@@ -161,8 +160,6 @@ export interface AbandonWorkflowResult {
 }
 
 export interface AbandonAttemptResult extends AbandonWorkflowResult {
-  /** Descendants asked to stop: they still run, and may write their checkout, until they end. */
-  stoppingDescendants: WorkflowRun[];
   cancelledDescendants: WorkflowRun[];
 }
 
@@ -208,140 +205,49 @@ function ownerNotStopped(runId: string, error: DetachedRunOwnerUnavailableError)
 }
 
 /**
- * Cascade-cancel the `workflow:` sub-run tree under `rootId` (#2121 Phase 2 / D7).
- * A child sub-run shares the parent's conversation and runs in-process, so
- * abandoning the parent walks descendants up to the expansion cap (a child
- * may itself spawn grandchildren). Best-effort — a per-run failure is logged, never
- * thrown, so the parent abandon always succeeds; the failure COUNT is returned so
- * callers can tell the user part of the tree may still be alive. A running descendant is
- * asked to stop (`requestRunStop`) and its executor records its cancel; the others are
- * cancelled here. With `abandoning`, so is a running descendant whose executor is gone: the
- * operator called the whole tree dead, and nothing would carry out the request.
+ * Ask the executors of `root`'s unfinished sub-runs to stop them. Whether a sub-run is live is
+ * asked of its process, never of its status: a gate pauses its row while the nodes beside it
+ * still run. One that is not running and has no executor is recorded cancelled here. A running
+ * one with no executor keeps the request: only abandon calls it dead. Best-effort: a sub-run
+ * that could not be asked, and a run whose sub-runs could not be read, is logged and counted.
  */
-export async function cascadeCancelChildren(
+export async function requestSubrunStops(
   ctx: OperationContext,
-  rootId: string,
-  stop: RunStopRequest,
-  { abandoning }: { abandoning: boolean }
-): Promise<{
-  failures: number;
-  /** Asked to stop: their executors still run them and record them cancelled. */
-  stoppingRuns: WorkflowRun[];
-  cancelledRuns: WorkflowRun[];
-  cancelledDescendants: WorkflowRun[];
-}> {
-  const queue: string[] = [rootId];
-  const seen = new Set<string>([rootId]);
-  let processed = 0;
-  const stoppingRuns: WorkflowRun[] = [];
-  const cancelledRuns: WorkflowRun[] = [];
-  const cancelledDescendants: WorkflowRun[] = [];
-  let failures = 0;
-  while (queue.length > 0 && processed < MAX_CASCADE_RUNS) {
-    const parentId = queue.shift();
-    if (parentId === undefined) break;
-    processed++;
-    let children: WorkflowRun[];
+  root: WorkflowRun,
+  stop: RunStopRequest
+): Promise<{ failures: number }> {
+  const { runs, unread } = await collectRunTree(ctx, root);
+  let failures = unread.length;
+  for (const child of unfinishedSubruns(root, runs)) {
     try {
-      children = await ctx.store.findChildRuns(parentId);
+      const idle =
+        child.status !== 'running' && (await probeRunExecutor(ctx, child)).kind === 'absent';
+      if (!idle && (await ctx.store.requestRunStop(child.id, stop)) !== undefined) continue;
     } catch (err) {
-      getLog().warn({ err, parentId }, 'operations.workflow_abandon_cascade_lookup_failed');
+      getLog().warn({ err, childId: child.id }, 'operations.workflow_subrun_stop_request_failed');
       failures++;
       continue;
     }
-    const batch = await cancelUnseenChildren(ctx, children, seen, queue, stop, abandoning);
-    stoppingRuns.push(...batch.stopping);
-    cancelledRuns.push(...batch.cancelled);
-    cancelledDescendants.push(...batch.cancelledDescendants);
-    failures += batch.failures;
+    // Idle, or the request was not taken: the row is pending or failed, so no node of it runs.
+    if ((await recordSubrunCancelled(ctx, child)).kind === 'failed') failures++;
   }
-  // Queued runs were already considered for cancellation; only their children
-  // remain unvisited. Probe after cancellation so a wide leaf level is all-clear.
-  if (queue.length > 0) {
-    try {
-      const { total } = await ctx.store.listWorkflowRuns({
-        parentRunIds: queue,
-        excludeLeafStatuses: [...CANCELLATION_NOOP_WORKFLOW_STATUSES],
-        limit: 0,
-      });
-      if (total > 0) {
-        getLog().warn(
-          { rootId, cap: MAX_CASCADE_RUNS, unreached: total, pendingParents: queue.length },
-          'operations.workflow_abandon_cascade_truncated'
-        );
-        failures += total;
-      }
-    } catch (err) {
-      getLog().warn(
-        { err, rootId, pendingParents: queue.length },
-        'operations.workflow_abandon_cascade_lookup_failed'
-      );
-      failures++;
-    }
-  }
-  return { failures, stoppingRuns, cancelledRuns, cancelledDescendants };
-}
-
-/** Cancel each child not yet seen and queue it for the walk, terminal or not. */
-async function cancelUnseenChildren(
-  ctx: OperationContext,
-  children: readonly WorkflowRun[],
-  seen: Set<string>,
-  queue: string[],
-  stop: RunStopRequest,
-  abandoning: boolean
-): Promise<{
-  stopping: WorkflowRun[];
-  cancelled: WorkflowRun[];
-  cancelledDescendants: WorkflowRun[];
-  failures: number;
-}> {
-  const stopping: WorkflowRun[] = [];
-  const cancelled: WorkflowRun[] = [];
-  const cancelledDescendants: WorkflowRun[] = [];
-  let failures = 0;
-  for (const child of children) {
-    if (seen.has(child.id)) continue;
-    seen.add(child.id);
-    queue.push(child.id); // traverse deeper even under an already-terminal child
-    if (child.status === 'cancelled') {
-      cancelledDescendants.push(child);
-      continue;
-    }
-    if (CANCELLATION_NOOP_WORKFLOW_STATUSES.includes(child.status)) continue;
-    const outcome = await cancelCascadeChild(ctx, child, stop, abandoning);
-    if (outcome.kind === 'cancelled') {
-      cancelledDescendants.push(outcome.run);
-      if (outcome.won) cancelled.push(outcome.run);
-    } else if (outcome.kind === 'stopping') stopping.push(child);
-    else if (outcome.kind === 'failed') failures++;
-  }
-  return { stopping, cancelled, cancelledDescendants, failures };
+  return { failures };
 }
 
 /**
- * Cancel one cascade child. A lost cancel whose re-read shows the child already
+ * Record one stopped sub-run `cancelled`. A lost cancel whose re-read shows the child already
  * settled (completed or cancelled meanwhile) is not a failure.
  */
-async function cancelCascadeChild(
+async function recordSubrunCancelled(
   ctx: OperationContext,
-  child: WorkflowRun,
-  stop: RunStopRequest,
-  abandoning: boolean
+  child: WorkflowRun
 ): Promise<
-  | { kind: 'cancelled'; run: WorkflowRun; won: boolean }
-  | { kind: 'completed' | 'failed' | 'stopping' }
+  { kind: 'cancelled'; run: WorkflowRun; won: boolean } | { kind: 'completed' | 'failed' }
 > {
   const childId = child.id;
   try {
-    // Only its executor knows when a running run's nodes have stopped, so it records the end.
-    const executed =
-      child.status === 'running' &&
-      !(abandoning && (await probeRunExecutor(ctx, child)).kind === 'absent');
-    if (executed && (await ctx.store.requestRunStop(childId, stop)) !== undefined)
-      return { kind: 'stopping' };
-    const result = await cancelByOperator(ctx, childId);
-    if (result.cancelled) return { kind: 'cancelled', run: child, won: true };
+    if ((await cancelByOperator(ctx, childId)).cancelled)
+      return { kind: 'cancelled', run: child, won: true };
     const current = await ctx.store.getWorkflowRun(childId);
     if (current?.status === 'cancelled') return { kind: 'cancelled', run: current, won: false };
     if (current && CANCELLATION_NOOP_WORKFLOW_STATUSES.includes(current.status))
@@ -404,27 +310,26 @@ export async function reclaimCancelledRunContainer(
 }
 
 /**
- * Record the run `cancelled` by its operator, with its unfinished sub-runs. When the stop of
- * its owner left process trees unconfirmed, the run is already held (`stopLiveOwner`), so its
- * slots and checkout stay occupied and nothing of the run tree's scratch or resources is
- * released (`nothingCanWrite`): its commands may still write there. A sub-run another live
- * process executes is asked to stop instead (`cascadeCancelChildren`). It works on the run's
- * slots and may use its checkout, so the run is held for it before it is recorded.
+ * Record the run `cancelled` by its operator, with its unfinished sub-runs. The caller has
+ * stopped the owners of all of them (`stopRunTree`): when that left process trees unconfirmed
+ * the runs are already held, so their slots and checkout stay occupied and nothing of the run
+ * tree's scratch or resources is released (`nothingCanWrite`): its commands may still write
+ * there. A run already cancelled has only its sub-runs left to record.
  */
 export async function cancelRunAndCleanup(
   ctx: OperationContext,
   run: WorkflowRun,
-  owner: AbandonOwnerOutcome,
-  actor: RunActor
+  { owner, runs }: StoppedRunTree
 ): Promise<AbandonAttemptResult> {
-  const hold = await holdUnconfirmed(ctx.store, run, await executedSubruns(ctx, run.id));
-  let cancelled: boolean;
+  const alreadyCancelled = run.status === 'cancelled';
+  let cancelled = false;
   try {
-    ({ cancelled } = await cancelByOperator(
-      ctx,
-      run.id,
-      owner.kind === 'stopped' ? owner.unconfirmed : []
-    ));
+    if (!alreadyCancelled)
+      ({ cancelled } = await cancelByOperator(
+        ctx,
+        run.id,
+        owner.kind === 'stopped' ? owner.unconfirmed : []
+      ));
   } catch (error) {
     const err = error as Error;
     getLog().error(
@@ -434,87 +339,66 @@ export async function cancelRunAndCleanup(
     throw new Error(`Failed to abandon workflow run ${run.id}: ${err.message}`);
   }
 
-  const imageWarnings: string[] = [];
-  let cascadeFailures = 0;
-  let cancelledDescendants: WorkflowRun[] = [];
-  let stoppingDescendants: WorkflowRun[] = [];
-  if (cancelled) {
-    const cascade = await cascadeCancelChildren(ctx, run.id, operatorStopRequest(actor), {
-      abandoning: true,
-    });
-    cascadeFailures = cascade.failures;
-    stoppingDescendants = cascade.stoppingRuns;
-    cancelledDescendants = cascade.cancelledDescendants;
-    for (const child of cascade.cancelledRuns) {
-      await releaseRunScratch(ctx.store, child);
-      imageWarnings.push(...(await releaseRunResources(ctx, child.id)));
-    }
-  }
+  const cascade =
+    cancelled || alreadyCancelled
+      ? await recordSubrunsCancelled(ctx, run, runs)
+      : { failures: 0, cancelledDescendants: [], warnings: [] };
   const blockedParentRunId = cancelled ? await findParentBlockedOn(ctx, run) : null;
 
   // Reclaim only when our cancel won the CAS. A miss means another lifecycle
   // owner now controls the run and its environment.
   const cleanupWarnings = [
-    ...imageWarnings,
-    ...(hold ? [`Set ${describeHold(hold)}`] : holdLines(owner)),
-    ...stoppingDescendants.map(
-      ({ id }) =>
-        `Sub-run ${id} is still executed by its own process. It was asked to stop, and is recorded cancelled once its nodes have stopped.`
-    ),
+    ...cascade.warnings,
+    ...holdLines(owner),
     ...(cancelled ? await reclaimCancelledRunContainer(ctx, run) : []),
   ];
   return {
     run,
     cancelled,
-    cancelledDescendants,
-    stoppingDescendants,
-    cascadeFailures,
+    cancelledDescendants: cascade.cancelledDescendants,
+    cascadeFailures: cascade.failures,
     blockedParentRunId,
     ...(cleanupWarnings.length > 0 ? { cleanupWarnings } : {}),
   };
 }
 
-/** One line per running sub-run under `rootId` that a process still executes, or may. */
-async function executedSubruns(ctx: OperationContext, rootId: string): Promise<string[]> {
-  const lines: string[] = [];
-  const ids = new Set([rootId]);
-  let expanded = 0;
-  for (const id of ids) {
-    if (expanded++ === MAX_CASCADE_RUNS) break;
-    // An unreadable level is reported by the cascade, which counts it as a failure.
-    const children = await ctx.store.findChildRuns(id).catch((): WorkflowRun[] => []);
-    for (const child of children) {
-      if (ids.has(child.id)) continue;
-      ids.add(child.id);
-      if (child.status !== 'running') continue;
-      const executor = await probeRunExecutor(ctx, child).catch(() => undefined);
-      if (executor?.kind !== 'absent')
-        lines.push(`sub-run ${child.id}, which its own process still executes`);
-    }
+/** Record the stopped sub-runs of `root` cancelled, and release what each of them used. */
+async function recordSubrunsCancelled(
+  ctx: OperationContext,
+  root: WorkflowRun,
+  runs: readonly WorkflowRun[]
+): Promise<{ failures: number; cancelledDescendants: WorkflowRun[]; warnings: string[] }> {
+  const cancelledDescendants = runs.filter(row => row.id !== root.id && row.status === 'cancelled');
+  const warnings: string[] = [];
+  let failures = 0;
+  for (const child of unfinishedSubruns(root, runs)) {
+    const outcome = await recordSubrunCancelled(ctx, child);
+    if (outcome.kind === 'failed') failures++;
+    if (outcome.kind !== 'cancelled') continue;
+    cancelledDescendants.push(outcome.run);
+    if (!outcome.won) continue;
+    await releaseRunScratch(ctx.store, child);
+    warnings.push(...(await releaseRunResources(ctx, child.id)));
   }
-  return lines;
+  return { failures, cancelledDescendants, warnings };
 }
 
-/** The hold the owner's stop set, as a cleanup warning names it. */
+/** The hold the stop set, as a cleanup warning names it. */
 export function holdLines(owner: AbandonOwnerOutcome): string[] {
-  return owner.kind === 'stopped' && owner.hold ? [`Set ${describeHold(owner.hold)}`] : [];
+  return owner.hold ? [`Set ${describeHold(owner.hold)}`] : [];
 }
 
-/**
- * Stop the run's live owner through the shared stop path, or report that none answered. A
- * process tree the stop could not confirm gone holds the run here, before any caller records
- * it ended or releases what it used.
- * `not_stopped` means an owner answered but could not be stopped, or the endpoint could
- * not be asked; nothing about the run has changed. Cancel and abandon each translate it
- * into their own error; cancel carries its `next`.
- */
-export async function stopLiveOwner(
+/** What a run's own endpoint said to a stop: a lease that has stopped nothing yet, or no owner. */
+type OwnerLease =
+  | { kind: 'leased'; target: DetachedRunStopTarget }
+  | Extract<AbandonOwnerOutcome, { kind: 'no_owner_answered' }>;
+
+async function leaseOwner(
   ctx: OperationContext,
   run: WorkflowRun
-): Promise<AbandonOwnerOutcome | OwnerNotStopped> {
-  let target: DetachedRunStopTarget;
+): Promise<OwnerLease | OwnerNotStopped> {
   try {
-    target = await ctx.requestDetachedRunStop(run.id);
+    return { kind: 'leased', target: await ctx.requestDetachedRunStop(run.id) };
   } catch (error) {
     if (!(error instanceof DetachedRunOwnerUnavailableError)) throw error;
     if (error.reason === 'unreachable') {
@@ -529,9 +413,16 @@ export async function stopLiveOwner(
     }
     return ownerNotStopped(run.id, error);
   }
-  let unconfirmed: string[];
+}
+
+/** Stop the owner `target` leases. What it left is not held yet: the caller does that. */
+async function stopLeasedOwner(
+  run: WorkflowRun,
+  target: DetachedRunStopTarget
+): Promise<Extract<AbandonOwnerOutcome, { kind: 'stopped' }> | OwnerNotStopped> {
   try {
-    unconfirmed = (await target.stop()).warnings;
+    const { warnings } = await target.stop();
+    return { kind: 'stopped', pid: target.pid, unconfirmed: warnings };
   } catch (error) {
     return {
       kind: 'not_stopped',
@@ -541,8 +432,212 @@ export async function stopLiveOwner(
         "check that the run's owner and the processes it started are still this run's before you act on them.",
     };
   }
-  const hold = await holdUnconfirmed(ctx.store, run, unconfirmed);
-  return { kind: 'stopped', pid: target.pid, unconfirmed, ...(hold ? { hold } : {}) };
+}
+
+/** Hold `run` for what stopping its owner could not confirm gone, before anyone records it. */
+async function withHold(
+  ctx: OperationContext,
+  run: WorkflowRun,
+  outcome: AbandonOwnerOutcome
+): Promise<AbandonOwnerOutcome> {
+  const hold = await holdUnconfirmed(
+    ctx.store,
+    run,
+    outcome.kind === 'stopped' ? outcome.unconfirmed : []
+  );
+  return hold ? { ...outcome, hold } : outcome;
+}
+
+/**
+ * Stop the run's live owner through the shared stop path, or report that none answered. A
+ * process tree the stop could not confirm gone holds the run here, before any caller records
+ * it ended or releases what it used.
+ * `not_stopped` means an owner answered but could not be stopped, or the endpoint could
+ * not be asked; nothing about the run has changed.
+ */
+export async function stopLiveOwner(
+  ctx: OperationContext,
+  run: WorkflowRun
+): Promise<AbandonOwnerOutcome | OwnerNotStopped> {
+  const lease = await leaseOwner(ctx, run);
+  if (lease.kind !== 'leased') return lease;
+  const outcome = await stopLeasedOwner(run, lease.target);
+  return outcome.kind === 'stopped' ? withHold(ctx, run, outcome) : outcome;
+}
+
+/** A stopped run tree: every live owner is stopped, and its run held if that is unconfirmed. */
+export interface StoppedRunTree {
+  kind: 'tree_stopped';
+  /** Every run of the tree, the root first, as read before the stop. */
+  runs: readonly WorkflowRun[];
+  owner: AbandonOwnerOutcome;
+  /** What each run of the tree that was asked answered, by run id; the root's is `owner`. */
+  outcomes: ReadonlyMap<string, AbandonOwnerOutcome>;
+}
+
+/**
+ * Stop the live owners of `root` and of every unfinished sub-run under it, whatever their rows
+ * say: a paused run may still be executed. Nothing is stopped until every one of them gave a
+ * lease or was proven gone, so a refusal changes nothing; and nothing is recorded here, so the
+ * caller records the tree only once all of it has stopped. A sub-run that cannot be stopped or
+ * proven gone from here refuses the whole tree and is named with the command to run on it.
+ * `onOwnerless` runs when no owner answered for the root, before its sub-runs are asked: it
+ * throws to refuse, returns a result that ends the call, or undefined to stop the sub-runs.
+ */
+export async function stopRunTree<R = never>(
+  ctx: OperationContext,
+  root: WorkflowRun,
+  onOwnerless: (
+    owner: Extract<AbandonOwnerOutcome, { kind: 'no_owner_answered' }>
+  ) => Promise<R | undefined>
+): Promise<StoppedRunTree | OwnerNotStopped | R> {
+  const leases: OwnerLeases = new Map();
+  let runs: readonly WorkflowRun[] | undefined;
+  try {
+    const lease = await leaseOwner(ctx, root);
+    if (lease.kind === 'not_stopped') return lease;
+    const ended = lease.kind === 'leased' ? undefined : await onOwnerless(lease);
+    if (ended !== undefined) return ended;
+    leases.set(root.id, { run: root, lease });
+    const subruns = await leaseSubruns(ctx, root, leases);
+    if (subruns.kind === 'not_stopped') return subruns;
+    ({ runs } = subruns);
+  } finally {
+    // Refused or failed before every one answered: let each owner go on.
+    if (runs === undefined)
+      for (const { lease } of leases.values()) if (lease.kind === 'leased') lease.target.release();
+  }
+  const outcomes = await stopLeasedOwners(ctx, root, leases);
+  if (!(outcomes instanceof Map)) return outcomes;
+  const owner = outcomes.get(root.id);
+  if (owner === undefined) throw new Error(`The stop of run ${root.id} has no outcome`);
+  return { kind: 'tree_stopped', runs, owner, outcomes };
+}
+
+/** What each run of a tree answered to a stop, by run id, the root first. */
+type OwnerLeases = Map<string, { run: WorkflowRun; lease: OwnerLease }>;
+
+/** Add a lease, or the proof that nobody owns it, for every unfinished sub-run of `root`. */
+async function leaseSubruns(
+  ctx: OperationContext,
+  root: WorkflowRun,
+  leases: OwnerLeases
+): Promise<{ kind: 'leased'; runs: readonly WorkflowRun[] } | OwnerNotStopped> {
+  const { runs, unread } = await collectRunTree(ctx, root);
+  if (unread[0] !== undefined) return unreadSubruns(root, unread[0]);
+  const ownerless: WorkflowRun[] = [];
+  for (const run of unfinishedSubruns(root, runs)) {
+    const lease = await leaseOwner(ctx, run);
+    if (lease.kind === 'not_stopped') return subrunNotStopped(root, run, lease.message);
+    if (lease.kind === 'no_owner_answered') ownerless.push(run);
+    leases.set(run.id, { run, lease });
+  }
+  const asked = new Set(leases.keys());
+  for (const run of ownerless) {
+    const executor = await probeRunExecutor(ctx, run, { except: asked });
+    if (executor.kind !== 'absent')
+      return subrunNotStopped(root, run, executorRefusal(run, executor));
+  }
+  return { kind: 'leased', runs };
+}
+
+/** Stop every leased owner, and hold each run for what its stop could not confirm gone. */
+async function stopLeasedOwners(
+  ctx: OperationContext,
+  root: WorkflowRun,
+  leases: OwnerLeases
+): Promise<Map<string, AbandonOwnerOutcome> | OwnerNotStopped> {
+  const stopped = await Promise.all(
+    [...leases.values()].map(async ({ run, lease }) => ({
+      run,
+      outcome: lease.kind === 'leased' ? await stopLeasedOwner(run, lease.target) : lease,
+    }))
+  );
+  // Deepest first, so a held sub-run holds the runs above it: they are admitted to its slots.
+  const outcomes = new Map<string, AbandonOwnerOutcome>();
+  let refusal: OwnerNotStopped | undefined;
+  for (const { run, outcome } of stopped.reverse()) {
+    if (outcome.kind === 'not_stopped')
+      refusal = run.id === root.id ? outcome : subrunNotStopped(root, run, outcome.message);
+    else outcomes.set(run.id, await withHold(ctx, run, outcome));
+  }
+  return refusal ?? outcomes;
+}
+
+/** The sub-runs of `runs` a stop of `root` ends too. */
+function unfinishedSubruns(root: WorkflowRun, runs: readonly WorkflowRun[]): WorkflowRun[] {
+  return runs.filter(
+    run => run.id !== root.id && !CANCELLATION_NOOP_WORKFLOW_STATUSES.includes(run.status)
+  );
+}
+
+/**
+ * Cancel each unfinished sub-run of `root` that a process of its own executes, as cancelling
+ * that sub-run directly does. It works on `root`'s slots, so this comes before `root` is asked
+ * to stop. The others stop with `root`'s executor (`requestSubrunStops`).
+ */
+export async function cancelDetachedSubruns(
+  ctx: OperationContext,
+  root: WorkflowRun
+): Promise<WorkflowRun[]> {
+  const cancelled: WorkflowRun[] = [];
+  for (const run of unfinishedSubruns(root, (await collectRunTree(ctx, root)).runs).reverse()) {
+    const owner = await stopLiveOwner(ctx, run);
+    if (owner.kind !== 'stopped') continue;
+    if (!(await cancelByOperator(ctx, run.id, owner.unconfirmed)).cancelled) continue;
+    cancelled.push(run);
+    await releaseRunScratch(ctx.store, run);
+    await releaseRunResources(ctx, run.id);
+  }
+  return cancelled;
+}
+
+/** The refusal of a stop of `root` for its sub-run `run`, with the command that ends that one. */
+function subrunNotStopped(root: WorkflowRun, run: WorkflowRun, why: string): OwnerNotStopped {
+  return {
+    kind: 'not_stopped',
+    message:
+      `Run ${root.id} was not changed, because its sub-run ${run.id} (${run.status}) could not be ` +
+      `stopped from here. ${why} Once sub-run ${run.id} has stopped, end it with ` +
+      `archon workflow abandon --run ${run.id}, then try run ${root.id} again.`,
+  };
+}
+
+function unreadSubruns(root: WorkflowRun, unread: string): OwnerNotStopped {
+  return {
+    kind: 'not_stopped',
+    message:
+      `Run ${root.id} was not changed, because the sub-runs of run ${unread} could not be read, ` +
+      `so they could not be stopped. Try again. If that fails again, run ` +
+      `archon workflow abandon --run ${unread} first.`,
+  };
+}
+
+/**
+ * `root` and every run under it, parents before children. `unread` names each run whose
+ * sub-runs could not be read.
+ */
+export async function collectRunTree(
+  ctx: OperationContext,
+  root: WorkflowRun
+): Promise<{ runs: WorkflowRun[]; unread: string[] }> {
+  const runs = [root];
+  const seen = new Set([root.id]);
+  const unread: string[] = [];
+  // Grows while it is walked.
+  for (const run of runs) {
+    try {
+      for (const child of await ctx.store.findChildRuns(run.id)) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        runs.push(child);
+      }
+    } catch (err) {
+      getLog().warn({ err, runId: run.id }, 'operations.workflow_run_tree_lookup_failed');
+      unread.push(run.id);
+    }
+  }
+  return { runs, unread };
 }
 
 /** The top of `runId`'s `parent_run_id` chain; undefined when no ancestor row remains. */
@@ -565,9 +660,9 @@ export function cancelByOperator(
   });
 }
 
-/** The stop request an operator's cancel or abandon leaves on a run its executor must end. */
+/** The stop request an operator's cancel leaves on a run its executor must end. */
 export function operatorStopRequest(actor: RunActor): RunStopRequest {
-  return { at: new Date().toISOString(), by: actorName(actor), reason: 'operator' };
+  return { at: new Date().toISOString(), by: actorName(actor) };
 }
 
 /** Who a stop request records as asking: a user's id, or the name an operator declared. */
@@ -579,10 +674,9 @@ function actorName(actor: RunActor): string | null {
 export async function recordAbandoned(
   ctx: OperationContext,
   run: WorkflowRun,
-  owner: AbandonOwnerOutcome,
-  actor: RunActor
+  tree: StoppedRunTree
 ): Promise<AbandonWorkflowResult> {
-  const result = await cancelRunAndCleanup(ctx, run, owner, actor);
+  const result = await cancelRunAndCleanup(ctx, run, tree);
   return {
     run: result.run,
     cancelled: result.cancelled,
