@@ -30,7 +30,6 @@ import {
   ProjectRegistrationError,
   assertCheckoutRemote,
   assertSavedCheckoutRemote,
-  findRemoteOwner,
   effectiveRegistrationUrl,
   isCheckoutMissing,
   registrationRemotes,
@@ -42,12 +41,7 @@ import {
   findCodebaseForCheckoutPath,
   repositoryRegistrationPath,
 } from '../services/codebase-checkout-resolver';
-import { assertAbsoluteDefaultCwd } from '../utils/codebase-path';
-import {
-  allocateProjectName,
-  type NewProject,
-  type RemoteAliases,
-} from '../services/project-registration-identity';
+import { allocateProjectName, type NewProject } from '../services/project-registration-identity';
 import { installRemoteAliases } from '../services/remote-aliases';
 import {
   expandTilde,
@@ -131,20 +125,6 @@ async function claimProjectName(
   project: NewProject
 ): Promise<string> {
   return allocateProjectName(project, await codebases.listCodebaseClaims());
-}
-
-async function findRegisteredRemote(
-  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>,
-  remoteUrl: string,
-  remoteAliases: RemoteAliases
-): Promise<Codebase | null> {
-  const owner = await findRemoteOwner(
-    await codebases.listCodebaseClaims(),
-    remoteUrl,
-    remoteAliases
-  );
-  if (owner) assertAbsoluteDefaultCwd(owner.default_cwd, owner.name);
-  return owner;
 }
 
 /** Registration and `setProjectBaseBranch` refuse an invalid branch name, or one missing where
@@ -401,9 +381,8 @@ export async function cloneRepository(
   const appSource = appRepository(repoUrl, options);
   const derived = deriveRepoCloneTarget(repoUrl);
   const { workingUrl } = derived;
-  const remoteAliases = await installRemoteAliases();
   const findRegistered = (): Promise<Codebase | null> =>
-    findRegisteredRemote(codebases, workingUrl, remoteAliases);
+    codebases.findCodebaseByRepoUrl(workingUrl);
   const existing = await findRegistered();
   if (existing) return reuseRegisteredCheckout(codebases, existing, workingUrl, options, appSource);
 
@@ -651,12 +630,11 @@ async function unclaimedRegistrationRemote(
   // assertCheckoutRemote takes any remote as proof of ownership, and after
   // `git worktree remove` Git keeps no other link to a row an older version stored at a
   // linked worktree. A live clone owning only an unselected remote registers separately.
-  const remoteAliases = await installRemoteAliases();
   let selectedUrl: string | null = null;
   for (const remote of selected ? [selected, ...names.filter(n => n !== selected)] : names) {
     const url = await effectiveRegistrationUrl(registeredPath, remote);
     if (remote === selected) selectedUrl = url;
-    const owner = url && (await findRegisteredRemote(codebases, url, remoteAliases));
+    const owner = url && (await codebases.findCodebaseByRepoUrl(url));
     if (!owner) continue;
     const missing = await isCheckoutMissing(owner.default_cwd);
     if (remote === selected || !selected || missing) {
