@@ -215,7 +215,7 @@ POSTHOG_API_KEY=off   # off | 0 | false | disabled | "" all disable
 
 CI environments (`CI=true`) are auto-disabled: forks running fixtures in GitHub Actions, CircleCI, etc. do not send events.
 
-A repository can turn telemetry off for work inside it. It can never turn telemetry on for you or choose where events go, through its env files or its `.archon/config.yaml`; see [telemetry settings](https://archon.diy/reference/configuration/#telemetry).
+A repository can turn telemetry off for work inside it. The telemetry variables in its env files or its `.archon/config.yaml` can never turn telemetry on for you or choose where events go; see [telemetry settings](https://archon.diy/reference/configuration/#telemetry).
 
 **Check the current state:** run `archon telemetry status` to see whether telemetry is enabled, why (if not), the install UUID, and the active host. Run `archon telemetry reset` to rotate the install UUID. `archon doctor` also surfaces the current state in its check list.
 

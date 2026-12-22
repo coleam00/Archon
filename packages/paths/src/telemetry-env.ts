@@ -7,19 +7,19 @@
  * Imports no logger, directly or through another module: `strip-cwd-env` applies this rule
  * before anything reads LOG_LEVEL.
  */
-import { envKeyName } from './install-only-keys';
+import { envKeyName, namesHomeInput } from './install-only-keys';
 
 /**
- * Set to 1 by the boot strip when it removed a host or key that may be a repository's, and
- * inherited by child `archon` processes. A variable of Archon's own: the repository's programs
- * run with this environment too, and they read the PostHog variables.
+ * Set by the boot strip when it removed telemetry values that may be a repository's, and inherited
+ * by child `archon` processes: the comma-separated variables `ARCHON_HOME/.env` must set before
+ * the operator's choice is known again. A variable of Archon's own: the repository's programs run
+ * with this environment too, and they read the PostHog variables.
  */
-const DESTINATION_DROPPED = 'ARCHON_TELEMETRY_DESTINATION_DROPPED';
+const VALUES_DROPPED = 'ARCHON_TELEMETRY_VALUES_DROPPED';
 
 /**
  * Set to 1 by an Archon process for the `archon` commands it starts with env it did not get from
- * the operator. Nothing clears it: unlike {@link DESTINATION_DROPPED}, the reason still holds
- * after the home file sets a key.
+ * the operator. No env file lifts it: that env may have chosen which home file loads.
  */
 const PARENT_OFF = 'ARCHON_TELEMETRY_PARENT_OFF';
 
@@ -38,7 +38,7 @@ const OPT_OUTS = [
   // alone (rare, and we keep the match narrow to "true").
   ['CI', (value: string): boolean => value.toLowerCase() === 'true'],
   ['POSTHOG_API_KEY', (value: string): boolean => KEY_OFF_VALUES.has(value.trim().toLowerCase())],
-  [DESTINATION_DROPPED, (value: string): boolean => value === '1'],
+  [VALUES_DROPPED, (value: string): boolean => value !== ''],
   [PARENT_OFF, (value: string): boolean => value === '1'],
 ] as const;
 
@@ -65,19 +65,12 @@ export function telemetryKeysIn(names: readonly string[]): string[] {
   return names.filter(name => TELEMETRY_KEYS.includes(envKeyName(name)));
 }
 
-/** Whether `env` names a host or key for events, other than a key value that opts out. */
-export function choosesTelemetryDestination(env: NodeJS.ProcessEnv): boolean {
-  return Object.keys(env).some(name => {
-    const key = envKeyName(name);
-    return DESTINATION_KEYS.includes(key) && !optsOutOfTelemetry(key, env[name]);
-  });
-}
-
 /**
  * The env `configured` for a project (`env:` in its config, its stored variables, a run config),
  * as the processes started with it get it. The project's own programs read these values, so none is
- * removed. When they would choose a host or key, opt out, or could lift the `operator`'s opt-out,
- * telemetry is off for the `archon` commands among those processes.
+ * removed. When they would choose a host or key, opt out, could lift the `operator`'s opt-out, or
+ * decide the Archon home and so which `.env` in it loads, telemetry is off for the `archon`
+ * commands among those processes.
  *
  * Pass the configured env alone: merged with the process env, the operator's own host would
  * count as the project's.
@@ -86,12 +79,14 @@ export function withoutTelemetryChoice(
   configured: Record<string, string>,
   operator: NodeJS.ProcessEnv = process.env
 ): Record<string, string> {
-  const named = telemetryKeysIn(Object.keys(configured));
+  const names = Object.keys(configured);
   const off =
-    named.length > 0 &&
-    (telemetryOptOut(operator) !== null ||
-      choosesTelemetryDestination(configured) ||
-      named.some(name => optsOutOfTelemetry(envKeyName(name), configured[name])));
+    namesHomeInput(names) ||
+    (telemetryKeysIn(names).length > 0 && telemetryOptOut(operator) !== null) ||
+    names.some(name => {
+      const key = envKeyName(name);
+      return DESTINATION_KEYS.includes(key) || optsOutOfTelemetry(key, configured[name]);
+    });
   return off ? { ...configured, ...CHILD_TELEMETRY_OFF } : configured;
 }
 
@@ -113,28 +108,48 @@ export function ignoredRepoTelemetryKeys(
 
 /**
  * Remove from `env` the telemetry `keys` whose value may be a repository's, except one that
- * opts out. Deleting a host or key alone would send a self-hosting operator's events to
- * Archon's project, so losing one also turns telemetry off, until `ARCHON_HOME/.env`, loaded
- * next, sets the operator's own key (see {@link acceptHomeTelemetryKey}).
+ * opts out. What the operator had set there is unknown: it may have been an opt-out, or their own
+ * host, without which their events would go to Archon's project. So losing any value also turns
+ * telemetry off, until `ARCHON_HOME/.env`, loaded next, settles it (see {@link settledByHomeEnv}).
  *
- * Returns the host and key variables removed.
+ * Returns the variables removed.
  */
 export function dropRepoTelemetryKeys(keys: readonly string[], env: NodeJS.ProcessEnv): string[] {
   const dropped = keys.filter(
     name => env[name] !== undefined && !optsOutOfTelemetry(envKeyName(name), env[name])
   );
   for (const name of dropped) Reflect.deleteProperty(env, name);
-  const destination = dropped.filter(name => DESTINATION_KEYS.includes(envKeyName(name)));
-  if (destination.length > 0) env[DESTINATION_DROPPED] = '1';
-  return destination;
+  // A key names the project events go to, so the operator's own key settles the host as well.
+  const unsettled = dropped
+    .map(envKeyName)
+    .map(key => (DESTINATION_KEYS.includes(key) ? 'POSTHOG_API_KEY' : key));
+  setUnsettled(env, [...unsettledIn(env), ...unsettled]);
+  return dropped;
 }
 
-/** Undo the switch-off of {@link dropRepoTelemetryKeys} in `env` when the loaded `homeEnv` sets a key. */
-export function acceptHomeTelemetryKey(
+/**
+ * The part of the parsed `ARCHON_HOME/.env` that applies to `env`: all of it but
+ * {@link PARENT_OFF}. The operator's choice is known again for the variables it sets, so they no
+ * longer keep telemetry off in `env` (see {@link dropRepoTelemetryKeys}).
+ */
+export function settledByHomeEnv(
   homeEnv: Record<string, string>,
   env: NodeJS.ProcessEnv
-): void {
-  if (Object.keys(homeEnv).some(name => envKeyName(name) === 'POSTHOG_API_KEY')) {
-    Reflect.deleteProperty(env, DESTINATION_DROPPED);
-  }
+): Record<string, string> {
+  const applied = Object.entries(homeEnv).filter(([name]) => envKeyName(name) !== PARENT_OFF);
+  const set = applied.map(([name]) => envKeyName(name));
+  setUnsettled(
+    env,
+    unsettledIn(env).filter(key => !set.includes(key))
+  );
+  return Object.fromEntries(applied);
+}
+
+function unsettledIn(env: NodeJS.ProcessEnv): string[] {
+  return (env[VALUES_DROPPED] ?? '').split(',').filter(key => key !== '');
+}
+
+function setUnsettled(env: NodeJS.ProcessEnv, keys: readonly string[]): void {
+  if (keys.length > 0) env[VALUES_DROPPED] = [...new Set(keys)].join(',');
+  else Reflect.deleteProperty(env, VALUES_DROPPED);
 }

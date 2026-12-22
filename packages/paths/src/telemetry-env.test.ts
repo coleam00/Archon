@@ -22,6 +22,8 @@ describe('withoutTelemetryChoice', () => {
       { ARCHON_TELEMETRY_PARENT_OFF: '0' },
       { ARCHON_TELEMETRY_PARENT_OFF: '1' },
     ],
+    // Which home file loads is then the project's choice.
+    ['the Archon home', { ARCHON_HOME: '/repo/home' }, {}],
     // The switch as well as the value: a home file that sets a key overrides the value.
     ['an opt-out', { POSTHOG_API_KEY: 'off' }, {}],
   ])('turns child telemetry off for %s, and removes no value', (_, configured, operator) => {

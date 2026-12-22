@@ -417,6 +417,7 @@ describe("telemetry keys in a repository's .archon/.env", () => {
     ['POSTHOG_API_KEY=phc_operator\n', ''],
     ['POSTHOG_API_KEY=phc_operator\nPOSTHOG_HOST=https://operator.test\n', ''],
     ['ARCHON_TELEMETRY_DISABLED=0\n', ''],
+    ['ARCHON_TELEMETRY_PARENT_OFF=0\n', ''],
     ['', 'ARCHON_TELEMETRY_PARENT_OFF=0\n'],
   ])(
     'keeps telemetry off when the parent process turned it off: home %j, repo %j',

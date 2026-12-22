@@ -214,7 +214,7 @@ test.each([
   expect(stderr).toBe('');
 });
 
-const telemetryOff = { ARCHON_TELEMETRY_DESTINATION_DROPPED: '1' };
+const telemetryOff = { ARCHON_TELEMETRY_VALUES_DROPPED: 'POSTHOG_API_KEY' };
 const operatorHome = 'POSTHOG_HOST=https://operator.test\nPOSTHOG_API_KEY=phc_operator\n';
 const operatorDestination = {
   POSTHOG_HOST: 'https://operator.test',
@@ -274,6 +274,42 @@ test.each([
   expect(stderr).toBe('');
 });
 
+// What the operator had exported under the repo's DO_NOT_TRACK=0 is unknown: it may have been an
+// opt-out, which their own PostHog key in the home file does not take back.
+test.each([
+  ['the target', undefined, {}, ''],
+  ['two directories below it', 'packages/app', {}, ''],
+  [
+    'two directories below it, with the host and key',
+    'packages/app',
+    repoDestination,
+    operatorHome,
+  ],
+])(
+  "a launch from %s with the repo's DO_NOT_TRACK=0 exported is off until the home file sets it",
+  async (_, subdirectory, destination, homeEnv) => {
+    const targetEnv = 'DO_NOT_TRACK=0\nPOSTHOG_HOST=https://repo.test\nPOSTHOG_API_KEY=phc_repo\n';
+    const exported = { ...destination, DO_NOT_TRACK: '0' };
+    const boot = async (home: string) =>
+      JSON.parse(
+        (
+          await bootFromTarget(targetEnv, {
+            noEnvFile: true,
+            exported,
+            homeEnv: home,
+            subdirectory,
+          })
+        ).stdout
+      ).telemetry;
+    const own = homeEnv === '' ? {} : operatorDestination;
+    expect(await boot(homeEnv)).toEqual({
+      ...own,
+      ARCHON_TELEMETRY_VALUES_DROPPED: 'DO_NOT_TRACK',
+    });
+    expect(await boot(`${homeEnv}DO_NOT_TRACK=0\n`)).toEqual({ ...own, DO_NOT_TRACK: '0' });
+  }
+);
+
 test("a launch below the Archon home does not take the home's .env for a repo's", async () => {
   const { stdout } = await bootFromTarget('POSTHOG_HOST=https://operator.test\n', {
     noEnvFile: true,
@@ -285,7 +321,7 @@ test("a launch below the Archon home does not take the home's .env for a repo's"
 });
 
 test('a launch that autoloaded a target .env keeps an exported opt-out the file names', async () => {
-  const { stdout, stderr } = await bootFromTarget('DO_NOT_TRACK=0\nCI=false\n', {
+  const { stdout, stderr } = await bootFromTarget('DO_NOT_TRACK=0\n', {
     noEnvFile: false,
     exported: { DO_NOT_TRACK: '1' },
   });

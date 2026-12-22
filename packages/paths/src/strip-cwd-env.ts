@@ -36,11 +36,7 @@ import { existsSync, realpathSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { getArchonHome } from './archon-home';
 import { installOnlyKeysIn, mayHaveAutoloadedCwdEnv, namesHomeInput } from './install-only-keys';
-import {
-  choosesTelemetryDestination,
-  dropRepoTelemetryKeys,
-  telemetryKeysIn,
-} from './telemetry-env';
+import { dropRepoTelemetryKeys, telemetryKeysIn } from './telemetry-env';
 
 /** Project env filenames parsed for key-name isolation. */
 const BUN_AUTO_LOADED_ENV_FILES = ['.env', '.env.local', '.env.development', '.env.production'];
@@ -75,11 +71,11 @@ export interface CwdEnvStrip extends CwdEnvKeys {
  * Safe to call even when no CWD .env files exist.
  *
  * A telemetry value that may come from these files, or from the same files in a directory above,
- * stays only if it opts out, and losing a host or key turns telemetry off (see
+ * stays only if it opts out, and losing one turns telemetry off (see
  * {@link dropRepoTelemetryKeys}).
  *
  * Returns the names in the files, never values: loadArchonEnv logs them at debug, and
- * `archon doctor` shows them. It prints only when Bun may have loaded a telemetry host or key.
+ * `archon doctor` shows them. It prints only when Bun may have loaded a telemetry value that does not opt out.
  */
 export function stripCwdEnv(cwd: string = process.cwd()): CwdEnvStrip {
   const envFiles = readCwdEnvFiles(cwd);
@@ -107,8 +103,8 @@ function dropAutoloadedTelemetry(cwd: string, named: CwdEnvKeys): void {
   const dropped = dropRepoTelemetryKeys(named.telemetryKeys, process.env);
   if (dropped.length === 0) return;
   process.stderr.write(
-    '[archon] Telemetry is off unless ARCHON_HOME/.env (~/.archon/.env by default) sets ' +
-      `POSTHOG_API_KEY: ${named.files.map(file => join(cwd, file)).join(', ')} name ` +
+    '[archon] Telemetry is off unless ARCHON_HOME/.env (~/.archon/.env by default) sets your ' +
+      `own value, which for a host is POSTHOG_API_KEY: ${named.files.map(file => join(cwd, file)).join(', ')} name ` +
       `${dropped.join(', ')}, and Bun loaded these files at launch, so Archon cannot tell your ` +
       "value from the repository's. Start this entry with `bun --no-env-file ...`.\n"
   );
@@ -117,10 +113,11 @@ function dropAutoloadedTelemetry(cwd: string, named: CwdEnvKeys): void {
 /**
  * Drop the exported telemetry values that may come from the env files in `cwd` or in any
  * directory above it, up to the filesystem root: the file can sit above the repository's own root.
- * Only a host or key can send events elsewhere, so without one nothing above `cwd` is read.
+ * Without a telemetry variable in the environment there is nothing to compare, and nothing above
+ * `cwd` is read.
  */
 function dropExportedTelemetry(cwd: string, cwdFiles: CwdEnvFile[]): void {
-  if (!choosesTelemetryDestination(process.env)) return;
+  if (telemetryKeysIn(Object.keys(process.env)).length === 0) return;
   const envFiles = [...cwdFiles, ...directoriesAbove(cwd).flatMap(readCwdEnvFiles)];
   const suspect = cwdEnvKeys(envFiles).telemetryKeys.filter(key =>
     envFiles.some(({ parsed }) => mayBeFileValue(parsed[key], process.env[key]))

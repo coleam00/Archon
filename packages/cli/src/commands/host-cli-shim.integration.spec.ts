@@ -13,8 +13,9 @@ const agentShellCli = join(import.meta.dir, 'fixtures', 'workflow-cli-with-agent
 // reaches that home through the carried ARCHON_INSTALL_HOME, by the shim and by the raw argv.
 // The run's config env blanks ARCHON_HOME, which would name a second home ($HOME/.archon):
 // every node still gets the engine's home, not one the run env resolves.
-// The project's config env names a PostHog host and lifts the opt-out: the archon a node runs
-// has telemetry off for that reason, and a script node still reads the project's host.
+// The project's config env also names a PostHog host and lifts the opt-out: the archon a node
+// runs has telemetry off, and a script node still reads the project's host. Which configured
+// variables turn it off is telemetry-env.test.ts's.
 test.skipIf(process.platform === 'win32')(
   "agent and bash nodes reach the run's engine and home, not an archon earlier on PATH, and take no telemetry host from the project",
   async () => {
