@@ -41,14 +41,14 @@ describe('packaged workflow resource qualification (#2527)', () => {
     const loop = workflow.nodes[1] as { loop: { command: string } };
     const group = workflow.nodes[2];
     if (group?.kind !== 'loop_group') throw new Error('Expected the group');
-    const [childCommand, childScript] = group.loop_group.nodes as readonly {
-      source?: { name: string };
-      script?: string;
-    }[];
+    const [childCommand, childScript] = group.loop_group.nodes;
+    if (childCommand?.kind !== 'agent' || childCommand.source.kind !== 'command')
+      throw new Error('Expected the command node');
+    if (childScript?.kind !== 'exec') throw new Error('Expected the script node');
     expect(parsePackagedResourceReference(command.source.name)?.name).toBe('review');
     expect(parsePackagedResourceReference(loop.loop.command)?.name).toBe('iterate');
-    expect(parsePackagedResourceReference(childCommand.source?.name ?? '')?.name).toBe('child');
-    expect(parsePackagedResourceReference(childScript.script ?? '')?.name).toBe('transform');
+    expect(parsePackagedResourceReference(childCommand.source.name)?.name).toBe('child');
+    expect(parsePackagedResourceReference(childScript.script)?.name).toBe('transform');
   });
 
   it('leaves inline scripts unchanged', () => {
