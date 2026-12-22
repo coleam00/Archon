@@ -4,6 +4,7 @@
  */
 
 import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
+import { SHORT_LOCK_WAIT_MS, waitOutGitLocks } from '@archon/git/lock-wait';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { canonicalPath } from '@archon/paths/canonical-path';
@@ -31,7 +32,10 @@ import {
   setupAttemptOf,
 } from './shared';
 
-/** `git worktree add` itself failed, as opposed to the checks and cleanup around it. */
+/**
+ * `git worktree add`, or the `git branch` that makes its new branch, itself failed, as
+ * opposed to the checks and cleanup around it.
+ */
 export class WorktreeAddError extends Error {
   constructor(cause: Error) {
     super(cause.message, { cause });
@@ -48,6 +52,11 @@ export class WorktreeAddError extends Error {
  * race git documents `--lock` as closing, and the one #3448 is about. Every
  * `git worktree add` this provider issues goes through here so no creation
  * path can reopen it.
+ *
+ * An add reads every other worktree's admin entry and fails on one a concurrent add is
+ * still writing, so this waits that out (`addOnceReadable`). The add is therefore
+ * repeated: `args` must name an existing branch or a commit, never `-b`, whose branch
+ * outlives a failed attempt.
  */
 export async function addLockedWorktree(
   repoPath: string,
@@ -73,19 +82,52 @@ export async function addLockedWorktree(
     worktreePath,
     setupLockReason,
     async () => {
-      try {
-        await execFileAsync(
-          'git',
-          ['-C', repoPath, 'worktree', 'add', '--lock', '--reason', setupLockReason, ...args],
-          { timeout: GIT_TREE_TIMEOUT_MS }
-        );
-      } catch (error) {
-        throw new WorktreeAddError(error instanceof Error ? error : new Error(String(error)));
-      }
+      await addOnceReadable(repoPath, worktreePath, [
+        '--lock',
+        '--reason',
+        setupLockReason,
+        ...args,
+      ]);
       if (addedSafeDirectory) await markSafeDirectoryGrant(worktreePath);
     },
     { allowMissingIndex: !hookExists }
   );
+}
+
+/**
+ * Run `git worktree add`, again while git refuses and has left nothing at the path. Once
+ * something is there, the add got past reading other entries: a post-checkout hook failed,
+ * or the path is another start's, and neither is a wait.
+ */
+async function addOnceReadable(
+  repoPath: string,
+  worktreePath: string,
+  args: string[]
+): Promise<void> {
+  try {
+    await waitOutGitLocks(
+      async () => {
+        try {
+          await execFileAsync('git', ['-C', repoPath, 'worktree', 'add', ...args], {
+            timeout: GIT_TREE_TIMEOUT_MS,
+          });
+        } catch (error) {
+          // A path that cannot be read counts as taken; the rollback reports why.
+          if (await pathExists(worktreePath).catch(() => true)) throw asAddError(error);
+          throw error;
+        }
+      },
+      { event: 'worktree_add', path: repoPath },
+      SHORT_LOCK_WAIT_MS
+    );
+  } catch (error) {
+    throw asAddError(error);
+  }
+}
+
+export function asAddError(error: unknown): WorktreeAddError {
+  if (error instanceof WorktreeAddError) return error;
+  return new WorktreeAddError(error instanceof Error ? error : new Error(String(error)));
 }
 
 /**

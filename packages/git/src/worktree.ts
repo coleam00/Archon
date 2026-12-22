@@ -15,7 +15,7 @@ import { isMissingPathError } from '@archon/paths/missing-path';
 import { readIndexHiding, readRemovalWork, removalWorkReason } from './branch';
 import { execFileAsync } from './exec';
 import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
-import { waitOutGitLocks } from './lock-wait';
+import { SHORT_LOCK_WAIT_MS, waitOutGitLocks } from './lock-wait';
 import type { RepoPath, BranchName, WorktreePath, WorktreeInfo } from './types';
 import { toRepoPath, toBranchName, toWorktreePath } from './types';
 
@@ -166,14 +166,6 @@ export async function worktreeExists(worktreePath: WorktreePath): Promise<boolea
   }
 }
 
-/**
- * How long a worktree list waits out another `git worktree add` on the same clone.
- * That add writes its admin entry's files one at a time, and a list that reads the
- * entry in between exits nonzero. Git completes the entry within milliseconds, while a
- * failure that never clears should still be reported quickly.
- */
-const WORKTREE_LIST_WAIT_MS = 1_000;
-
 /** Git's porcelain worktree listing for `repoPath`, read once no other writer is mid-entry. */
 async function readWorktreeListing(repoPath: RepoPath): Promise<string> {
   const { stdout } = await waitOutGitLocks(
@@ -182,7 +174,7 @@ async function readWorktreeListing(repoPath: RepoPath): Promise<string> {
         timeout: 10000,
       }),
     { event: 'worktree_list', path: repoPath },
-    WORKTREE_LIST_WAIT_MS
+    SHORT_LOCK_WAIT_MS
   );
   return stdout;
 }

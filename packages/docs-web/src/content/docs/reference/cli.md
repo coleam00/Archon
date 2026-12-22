@@ -912,7 +912,7 @@ The layer is sparse: omitted settings keep their normal lower-layer values. In `
 #### Base branch precedence
 
 "Base branch" means two things, and by default one flag sets both: the **cut-from**
-(what `git worktree add` branches off) and the **PR target** (`$BASE_BRANCH`, which
+(the commit a new worktree's branch starts at) and the **PR target** (`$BASE_BRANCH`, which
 bash nodes pass to `gh pr create --base`). Five sources can supply it, highest first:
 
 | Precedence | Source | Scope |
@@ -971,7 +971,7 @@ archon workflow run --workflow archon-implement --project my-app \
   --from origin/release/2.0 --base dev --message "Backport the fix"
 ```
 
-`--from` is handed to `git worktree add` verbatim, so a remote ref such as
+`--from` accepts anything git resolves to a commit, so a remote ref such as
 `origin/release/2.0` works. Note the sync-before-create step refreshes the
 `--base` branch, not the `--from` start point, so pass a remote ref when the local
 copy of the start point may be stale.
