@@ -682,7 +682,7 @@ archon workflow test .archon/workflows/my-team   # a workflow folder or pack, by
 archon workflow test build-change --json
 ```
 
-Without a target, it checks the fixtures of the project's workflows and your home workflows. On a source install it also checks those of the packs Archon ships, unless bundled workflows are turned off.
+Without a target, it checks the fixtures of the project's workflows and your home workflows. On a Docker or source install it also checks those of the packs Archon ships, unless bundled workflows are turned off.
 
 A relative path resolves from the invoking directory before the repository root. Every key in a fixture other than the two reserved keys is a node stub, exactly what `workflow dry-run --stubs` accepts. The reserved keys are:
 
