@@ -4,6 +4,11 @@
  * That covers its env files, the env configured for a project, and values exported from its root
  * env files. The operator decides the rest, through the process environment and `ARCHON_HOME/.env`.
  *
+ * A provider's own project settings are outside this rule. Claude Code applies the `env` of a
+ * repository's `.claude/settings.json` after Archon starts it, over anything Archon passes in the
+ * process environment. Only the `ARCHON_HOME/.env` that a nested `archon` loads overrides it, unless
+ * that block also moves the home.
+ *
  * Imports no logger, directly or through another module: `strip-cwd-env` applies this rule
  * before anything reads LOG_LEVEL.
  */
