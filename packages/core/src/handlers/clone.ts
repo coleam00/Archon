@@ -719,7 +719,6 @@ async function createRegisteredProjectStorage(name: string, localPath: string): 
   if (!identity)
     throw new ProjectRegistrationError(`Cannot derive project storage for ${localPath}`);
   const { owner: projOwner, repo: projRepo } = identity;
-  await ensureProjectStructure(projOwner, projRepo).catch(refuseOccupiedSource);
   await createProjectSourceSymlink(projOwner, projRepo, localPath).catch(refuseOccupiedSource);
   getLog().info(
     { owner: projOwner, repo: projRepo, path: getProjectSourcePath(projOwner, projRepo) },
