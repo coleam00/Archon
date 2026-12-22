@@ -232,6 +232,27 @@ describe('readCompletionBlockers', () => {
     ]);
   });
 
+  it("refuses a branch on the remote base whose worktree's HEAD is not, unless the worktree is gone", async () => {
+    mockGetUniqueCommitCount.mockResolvedValue(1);
+    mockIsPatchEquivalent.mockImplementation(async (_path, rev) => rev !== 'HEAD');
+    remoteBranchGone();
+    expect(await readCompletionBlockers(env)).toEqual({
+      blockers: [
+        {
+          reason: 'remote_branch_missing',
+          message:
+            'no origin/feature-branch on the remote (deleted or never pushed) and content not found on origin/dev',
+        },
+      ],
+      notes: [],
+    });
+    expect(mockIsPatchEquivalent).toHaveBeenCalledWith('/test/worktree', 'HEAD', 'origin/dev', {
+      throwOnExpectedError: true,
+    });
+    mockWorktreeExists.mockResolvedValue(false);
+    expect(await reasons()).toEqual([]);
+  });
+
   it('refuses a branch with no remote branch when the remote base cannot be read', async () => {
     mockGetUniqueCommitCount.mockResolvedValueOnce(1);
     mockIsPatchEquivalent.mockRejectedValueOnce(new Error('unknown revision origin/dev'));

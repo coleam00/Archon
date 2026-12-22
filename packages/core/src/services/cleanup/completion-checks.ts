@@ -147,18 +147,20 @@ async function checkMissingRemoteBranch(
 ): Promise<void> {
   const branch = env.branch_name;
   try {
+    const repoPath = toRepoPath(env.codebase_default_cwd);
+    const worktreePath = toWorktreePath(env.working_path);
     const configuredBase = (await loadRepoConfig(env.codebase_default_cwd)).worktree?.baseBranch;
     const baseBranch = configuredBase
       ? toBranchName(configuredBase)
-      : await getDefaultBranch(toRepoPath(env.codebase_default_cwd), remote);
+      : await getDefaultBranch(repoPath, remote);
     const remoteBaseRef = `${remote}/${baseBranch}`;
+    const strict = { throwOnExpectedError: true };
+    // Both tips `countUniqueCommits` counts must be on the base: a detached HEAD can hold
+    // commits the branch does not.
     if (
-      await isPatchEquivalent(
-        toRepoPath(env.codebase_default_cwd),
-        toBranchName(branch),
-        remoteBaseRef,
-        { throwOnExpectedError: true }
-      )
+      (await isPatchEquivalent(repoPath, toBranchName(branch), remoteBaseRef, strict)) &&
+      (!(await worktreeExists(worktreePath)) ||
+        (await isPatchEquivalent(worktreePath, 'HEAD', remoteBaseRef, strict)))
     ) {
       check.notes.push(
         `no ${remote}/${branch} on the remote; content is already on ` +
