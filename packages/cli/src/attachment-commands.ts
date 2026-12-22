@@ -24,6 +24,16 @@ export const attachmentCommands = {
     },
   },
   plugin: {
+    search: {
+      args: '[words]',
+      description: 'Find plugins listed on archon.diy/plugins',
+      scopedFlags: [
+        {
+          spec: '--kind <kind>',
+          description: 'Only workflow-pack, provider, forge or chat plugins',
+        },
+      ],
+    },
     add: {
       args: '<owner/repo[/path][@tag]>',
       description:

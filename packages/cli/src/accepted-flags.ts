@@ -62,6 +62,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'pack graph': ['workflow-source'],
   plugin: [],
   'plugin list': ['updates'],
+  'plugin search': ['kind'],
   project: [],
   provider: [],
   script: ['out', 'check'],

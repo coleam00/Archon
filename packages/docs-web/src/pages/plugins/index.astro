@@ -60,9 +60,11 @@ const kinds = kindsIn(plugins);
     <p class="empty" id="plugin-none" hidden>No plugin matches.</p>
 
     <section class="shelf" id="manage">
-      <h2 class="shelf-title">Manage what you installed</h2>
+      <h2 class="shelf-title">Find and manage plugins</h2>
       <dl class="facts">
+        <dt>Search from the terminal</dt><dd><code>archon plugin search &lt;words&gt;</code></dd>
         <dt>See what is installed</dt><dd><code>archon plugin list</code></dd>
+        <dt>See available updates</dt><dd><code>archon plugin list --updates</code></dd>
         <dt>Move to the latest version</dt><dd><code>archon plugin update &lt;id&gt;</code></dd>
         <dt>Pin a version</dt><dd><code>archon plugin update &lt;id&gt;@&lt;tag&gt;</code></dd>
         <dt>Change a workflow pack</dt><dd><code>archon plugin copy &lt;id&gt;</code> <span class="fineprint">makes it your project's own copy</span></dd>

@@ -14,6 +14,8 @@ export interface PluginEnvironment {
   /** Replaced only by tests, which serve a GitHub fixture from local HTTP and a file URL. */
   githubUrl?: string;
   rawUrl?: string;
+  /** Replaced only by tests, like the two above. */
+  catalogUrl?: string;
 }
 
 /** What `archon plugin` needs beyond an install. */
