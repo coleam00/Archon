@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import {
   assertRunForgeAccess,
   ForgeRequirementError,
@@ -16,12 +16,27 @@ import type { WorkflowPackMember } from './schemas/pack-settings';
 
 const trackTempRoot = trackTempRoots();
 
-function checkout(remotes: Record<string, string>): string {
-  const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-access-')));
-  Bun.spawnSync(['git', 'init', '-q', dir]);
-  for (const [name, url] of Object.entries(remotes)) {
-    Bun.spawnSync(['git', '-C', dir, 'remote', 'add', name, url]);
+// One real `git init` per file; each checkout copies it and writes its remotes as config
+// text. Git itself runs only where the engine reads the checkout, which is what these
+// tests prove, so a slow git under load costs the file that one bounded, checked call.
+// The template outlives each test, so it is removed after all of them, not tracked.
+let template: string;
+beforeAll(() => {
+  template = mkdtempSync(join(tmpdir(), 'forge-access-template-'));
+  const init = Bun.spawnSync(['git', 'init', '-q', template], { timeout: 10_000 });
+  if (init.exitCode !== 0) {
+    throw new Error(`git init failed (exit ${init.exitCode}): ${init.stderr.toString()}`);
   }
+});
+afterAll(() => removeTempTree(template));
+
+function checkout(remotes: Record<string, string>, extraConfig = ''): string {
+  const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-access-')));
+  cpSync(template, dir, { recursive: true });
+  const sections = Object.entries(remotes).map(
+    ([name, url]) => `[remote "${name}"]\n\turl = ${url}\n`
+  );
+  appendFileSync(join(dir, '.git', 'config'), sections.join('') + extraConfig);
   return dir;
 }
 
@@ -124,10 +139,12 @@ describe('assertRunForgeAccess', () => {
   });
 
   test('a remote configured through an included git config file is asked like any other', async () => {
-    const dir = checkout({});
-    const included = join(dir, 'remotes.cfg');
-    Bun.spawnSync(['git', 'config', '-f', included, 'remote.origin.url', 'git@github.com:o/r.git']);
-    Bun.spawnSync(['git', '-C', dir, 'config', 'include.path', included]);
+    const included = join(
+      trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-access-'))),
+      'remotes.cfg'
+    );
+    writeFileSync(included, '[remote "origin"]\n\turl = git@github.com:o/r.git\n');
+    const dir = checkout({}, `[include]\n\tpath = ${included}\n`);
     const check = mock<ForgeCheck>(async () => undefined);
     await assertFor(dir, check);
     expect(check.mock.calls.map(([request]) => request)).toEqual([
@@ -136,8 +153,7 @@ describe('assertRunForgeAccess', () => {
   });
 
   test('a remote is asked by the URL git fetches, after its insteadOf rewrite', async () => {
-    const dir = checkout({ origin: 'gh:o/r.git' });
-    Bun.spawnSync(['git', '-C', dir, 'config', 'url.git@github.com:.insteadOf', 'gh:']);
+    const dir = checkout({ origin: 'gh:o/r.git' }, '[url "git@github.com:"]\n\tinsteadOf = gh:\n');
     const check = mock<ForgeCheck>(async () => undefined);
     await assertFor(dir, check);
     expect(check.mock.calls.map(([request]) => request)).toEqual([
