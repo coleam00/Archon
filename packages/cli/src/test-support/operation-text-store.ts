@@ -10,5 +10,6 @@ export const operationTextStore = (
   getResourceStartRequest: async () => null,
   listResourceSlots: async () => [],
   listHeldStarts: async () => [],
+  listHolds: async () => ({ holds: [], allows: [] }),
   ...reads,
 });

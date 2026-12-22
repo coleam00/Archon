@@ -62,10 +62,11 @@ test('a stopping cancel warns of the sub-runs it could not cancel, as a stop doe
 const newRunId = QUEUED_START.request.id;
 
 /** What a restart and a start that admission queued print, over the start as it reads now. */
-async function queuedTexts({ request, slot, holds }: QueuedStart): Promise<string[]> {
+async function queuedTexts({ request, slot, holds, runHolds }: QueuedStart): Promise<string[]> {
   const store = operationTextStore({
     getResourceStartRequest: async () => request,
     listResourceSlots: async () => (slot === null ? [] : [slot]),
+    listHolds: async () => ({ holds: [...holds, ...runHolds], allows: [] }),
     listHeldStarts: async () => [
       {
         kind: 'queued',
@@ -142,15 +143,14 @@ test('a queued start a hold keeps names the hold and its withdrawal, with its sl
   const request = { ...QUEUED_START.request, blockerRunStatus: 'completed' as const };
   const free = { ...QUEUED_START.slot, holders: [] };
   for (const slot of [free, QUEUED_START.slot])
-    for (const text of await queuedTexts({ request, slot, holds: [hold] })) {
+    for (const text of await queuedTexts({ request, slot, holds: [hold], runHolds: [] })) {
       expect(text).toContain(
         'Held by the hold on the install (set by cli at 2026-12-22T10:00:00.000Z: maintenance). ' +
           'Withdraw only this hold with: archon hold withdraw --install --set-id set-1'
       );
-      expect(text).not.toContain('decides it again');
       expect(text.includes('1 of 1 held by')).toBe(slot !== free);
     }
-  expect(queuedStartJson({ request, slot: free, holds: [hold] }).holds).toEqual([hold]);
+  expect(queuedStartJson({ ...QUEUED_START, holds: [hold] }).holds).toEqual([hold]);
 });
 
 test('a queued start says what it queued behind only while no holder of its slot is that', () => {
@@ -160,6 +160,7 @@ test('a queued start says what it queued behind only while no holder of its slot
       request: { ...QUEUED_START.request, ...request },
       slot,
       holds: [],
+      runHolds: [],
     }).join('\n');
   // A checkout, item or run-limit blocker holds no slot here, so it is not called a holder.
   expect(text({})).toContain('It queued behind run holder, which is running.');
@@ -170,7 +171,29 @@ test('a queued start says what it queued behind only while no holder of its slot
     'It queued behind queued start ahead.'
   );
   expect(text({}, QUEUED_START.slot)).not.toContain('It queued behind');
-  const ended = text({ blockerRunStatus: 'completed' });
-  expect(ended).not.toContain('holder');
-  expect(ended).toContain('the next drain of host host decides it again');
+});
+
+test('a start queued behind an ended run names the run hold that keeps what the run occupied', async () => {
+  const runHold = {
+    id: 'run-hold',
+    target: { scope: 'run' as const, runId: 'holder' },
+    setBy: 'engine',
+    setAt: '2026-12-22T10:00:00.000Z',
+    reason: 'pid 7 was left running',
+    setId: 'set-1',
+  };
+  const other = { ...runHold, id: 'other', target: { scope: 'run' as const, runId: 'elsewhere' } };
+  const queued = {
+    request: { ...QUEUED_START.request, blockerRunStatus: 'failed' as const },
+    slot: { ...QUEUED_START.slot, holders: [] },
+    holds: [],
+    runHolds: [runHold, other],
+  };
+  for (const text of await queuedTexts(queued)) {
+    expect(text).toContain('It queued behind run holder, which is failed.');
+    expect(text).toContain('pid 7 was left running');
+    expect(text).toContain('archon hold withdraw --run holder --set-id set-1');
+    expect(text).not.toContain('elsewhere');
+  }
+  expect(queuedStartJson({ ...queued, runHolds: [runHold] }).run_holds).toEqual([runHold]);
 });

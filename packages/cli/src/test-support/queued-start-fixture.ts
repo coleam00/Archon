@@ -32,4 +32,5 @@ export const QUEUED_START = {
     queued: [],
   },
   holds: [],
+  runHolds: [],
 } satisfies QueuedStart;

@@ -1291,7 +1291,7 @@ The listing shows short 8-character run ids. `workflow run --adopt` and `--super
 
 Show detail for a single run by ID, regardless of status (unlike `status`, which is active-only). Use it to inspect both how execution progressed and, when declared, the workflow author's verdict. Exits non-zero when the run is not found.
 
-A start that is still [queued](#workflow-run) has a run id but no run yet. `workflow get` with its full id then says so and exits `0`: what holds its resource now, with the limit; the run or start it queued behind when that is something else, such as a checkout, an item or the [run limit](/reference/configuration/#run-limit); each [hold](#hold) that keeps it, with the command that withdraws the hold; and the command that withdraws the start. A drain passes over a held start even when its resource has room. Once a drain admits it, the same command shows the run. `--verbose`, `--events` and `--throughput` add nothing, as there is no history. `--json` prints:
+A start that is still [queued](#workflow-run) has a run id but no run yet. `workflow get` with its full id then says so and exits `0`: what holds its resource now, with the limit; the run or start it queued behind when that is something else, such as a checkout, an item or the [run limit](/reference/configuration/#run-limit); each [hold](#hold) that keeps it, and each [run hold](#run-holds) on a run it names, with the command that withdraws the hold; and the command that withdraws the start. A drain passes over a held start even when its resource has room. Once a drain admits it, the same command shows the run. `--verbose`, `--events` and `--throughput` add nothing, as there is no history. `--json` prints:
 
 ```json
 {
@@ -1307,11 +1307,12 @@ A start that is still [queued](#workflow-run) has a run id but no run yet. `work
     "holders": [{ "run_id": "<holder-id>", "workflow_name": "plan" }]
   },
   "blocker": { "kind": "run", "id": "<holder-id>", "run_status": "running" },
-  "holds": []
+  "holds": [],
+  "run_holds": []
 }
 ```
 
-`slot` is the resource as [`capacity list`](#capacity) reads it, or `null` for a start on no named resource. `blocker` is what the start queued behind when it was recorded, a `run` or a `request` (another queued start), and is not updated after that; `run_status` is that run's status now. `holds` are the holds that keep the start now, each as `hold list --json` gives it, and empty when none does. An id whose start was withdrawn or skipped is still `not_found`, with a `message` that says which.
+`slot` is the resource as [`capacity list`](#capacity) reads it, or `null` for a start on no named resource. `blocker` is what the start queued behind when it was recorded, a `run` or a `request` (another queued start), and is not updated after that; `run_status` is that run's status now. `holds` are the install, project and item holds that keep the start now. `run_holds` are the run holds on the `blocker` run and, when the resource is full, on its holders: such a run has ended, and the hold keeps its slots and checkout occupied. Each hold reads as `hold list --json` gives it. Something neither names, such as a provider's usage limit, can keep the start too. An id whose start was withdrawn or skipped is still `not_found`, with a `message` that says which.
 
 ```bash
 archon workflow get <run-id>

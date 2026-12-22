@@ -1431,6 +1431,7 @@ describe('workflowGetCommand', () => {
         },
         blocker: { kind: 'run', id: 'holder', run_status: 'running' },
         holds: [],
+        run_holds: [],
       });
     });
 
