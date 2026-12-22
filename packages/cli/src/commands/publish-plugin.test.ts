@@ -34,6 +34,9 @@ mock.module('node:fs/promises', () => ({
   },
 }));
 const { publishPlugin } = await import('./publish-plugin');
+/** What a file that stays held adds to its original error. */
+const heldFor10s =
+  '. The file stayed unavailable for 10 s; another process probably holds it. Close whatever uses it and retry.';
 const isBackup = (path: string): boolean => /[a-f0-9]{12}\.partial$/.test(path);
 const trackRoot = trackTempRoots();
 const platform = Object.getOwnPropertyDescriptor(process, 'platform');
@@ -267,8 +270,9 @@ test('a failed update names a backup that stays locked instead of leaving it sil
   expect(String(error)).toContain('previous install restored');
   const leftovers = (await real.readdir(data.root)).filter(isBackup);
   expect(leftovers).toHaveLength(1);
+  const backup = join(data.root, leftovers[0] ?? '');
   expect(String(error)).toContain(
-    `Remove leftover backups: ${join(data.root, leftovers[0] ?? '')}`
+    `Remove leftover backups: ${backup} (EBUSY: resource busy or locked, rm '${backup}'${heldFor10s})`
   );
   expect(await Bun.file(data.target).text()).toBe('old binary');
   expect(await Bun.file(data.receiptFile).text()).toBe('old receipt');
@@ -292,7 +296,7 @@ test('a staged executable that is never released fails by name after 10 s and re
   const clock = virtualClock();
   busy = (op, target) => op === 'rename' && target === data.target;
   await expect(publishPlugin(data, clock)).rejects.toThrow(
-    `previous install restored: ${data.receiptFile}. EBUSY: resource busy or locked, rename '${data.stagedBinary}'`
+    `previous install restored: ${data.receiptFile}. EBUSY: resource busy or locked, rename '${data.stagedBinary}' -> '${data.target}'${heldFor10s}`
   );
   expect(clock.now()).toBe(10_000);
   expect(await Bun.file(data.receiptFile).text()).toBe('old receipt');
@@ -311,7 +315,13 @@ test.each(['rename', 'rm'])('off Windows a handle code from %s fails at once', a
     attempts++;
     return true;
   };
-  await expect(publishPlugin(data, clock)).rejects.toThrow('previous install restored');
+  const error = await publishPlugin(data, clock).then(
+    () => undefined,
+    (error: unknown) => error
+  );
+  expect(String(error)).toContain('previous install restored');
+  expect(String(error)).toContain('EBUSY: resource busy or locked');
+  expect(String(error)).not.toContain('another process');
   expect(attempts).toBe(1);
   expect(clock.now()).toBe(0);
   expect(await Bun.file(data.receiptFile).text()).toBe('old receipt');

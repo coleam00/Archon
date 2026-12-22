@@ -3,10 +3,11 @@
  * process holds a handle that denies delete sharing, or the file was unlinked
  * while open and stays delete-pending until the last handle closes. An operation
  * on a file other processes or callers share retries those codes until the call's
- * deadline, 2 s unless the caller names one, then rethrows the original error. The
- * bound is elapsed time, not attempts, because a loaded runner makes each attempt
- * slower. The retry never changes what the operation decides. Off Windows the codes
- * mean what they say, so the first error is rethrown at once.
+ * deadline, 2 s unless the caller names one, then rethrows the original error, or the
+ * one the caller makes from it. The bound is elapsed time, not attempts, because a
+ * loaded runner makes each attempt slower. The retry never changes what the operation
+ * decides. Off Windows the codes mean what they say, so the first error is rethrown at
+ * once.
  */
 import { createLogger } from './logger';
 
@@ -30,10 +31,16 @@ const systemClock: HandleRetryClock = {
 
 export interface HandleRetryOptions {
   /**
-   * How long a handle error is retried before the original error is rethrown, 2 s by
-   * default. A caller whose file is held for longer names its own.
+   * How long a handle error is retried, 2 s by default. A caller whose file is held for
+   * longer names its own.
    */
   deadlineMs?: number;
+  /**
+   * Makes the error thrown when the deadline passes, for a caller that can tell its
+   * operator what to do about the held file. Called for nothing else, so an error that
+   * was never retried stays as it is. Absent: the original error is thrown.
+   */
+  onExhausted?: (error: Error) => Error;
   clock?: HandleRetryClock;
 }
 
@@ -88,7 +95,7 @@ class HandleRetry {
   constructor(
     private readonly operation: string,
     private readonly path: string,
-    options: HandleRetryOptions
+    private readonly options: HandleRetryOptions
   ) {
     this.clock = options.clock ?? systemClock;
     this.deadlineMs = options.deadlineMs ?? defaultDeadlineMs;
@@ -103,8 +110,11 @@ class HandleRetry {
 
   /** Throws `error` unless it is a Windows handle error still inside the deadline. */
   failed(error: unknown): void {
-    const code = handleCodes.find(candidate => hasCode(error, candidate));
-    if (process.platform !== 'win32' || !code) throw error;
+    if (process.platform !== 'win32' || !(error instanceof Error) || !('code' in error)) {
+      throw error;
+    }
+    const code = handleCodes.find(candidate => candidate === error.code);
+    if (!code) throw error;
     const elapsedMs = this.clock.now() - this.startedAt;
     if (elapsedMs >= this.deadlineMs) {
       const { operation, path, codes } = this;
@@ -118,12 +128,8 @@ class HandleRetry {
         },
         'fs.windows_handle_retry_exhausted'
       );
-      throw error;
+      throw this.options.onExhausted?.(error) ?? error;
     }
     this.codes.push(code);
   }
-}
-
-function hasCode(error: unknown, code: string): boolean {
-  return error instanceof Error && 'code' in error && error.code === code;
 }
