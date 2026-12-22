@@ -23,12 +23,6 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { EMBEDDED_BUN_SCRIPT_FLAG } from '@archon/paths/cli-command';
 
-async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Uint8Array));
-  return Buffer.concat(chunks).toString('utf8');
-}
-
 /**
  * A script from stdin is an in-memory module named `[stdin]` in the working directory, as
  * under `bun -`: `import.meta.path`, `.dir` and `.url` match, and its imports resolve from the
@@ -59,17 +53,15 @@ export async function runEmbeddedScript(args: readonly string[]): Promise<void> 
     console.error(`usage: archon ${EMBEDDED_BUN_SCRIPT_FLAG} <preload file> <script file | ->`);
     process.exit(2);
   }
-  try {
-    const fromStdin = source === '-';
-    // `bun run` reports a script by its real path.
-    const script = fromStdin ? stdinModule(await readStdin()) : realpathSync(resolve(source));
-    // Typed read-only, but Bun's setter changes which module `import.meta.main` names.
-    Object.assign(Bun, { main: script });
-    process.argv = [process.argv[0], fromStdin ? '-' : script];
-    await import(pathToFileURL(preload).href);
-    await import(fromStdin ? script : pathToFileURL(script).href);
-  } catch (error) {
-    console.error(error);
-    process.exit(1);
-  }
+  const fromStdin = source === '-';
+  // `bun run` reports a script by its real path. Stdin is read through `Bun.stdin`, not
+  // `process.stdin`: the script then gets a `process.stdin` that has yet to end, as under `bun -`.
+  const script = fromStdin ? stdinModule(await Bun.stdin.text()) : realpathSync(resolve(source));
+  // Typed read-only, but Bun's setter changes which module `import.meta.main` names.
+  Object.assign(Bun, { main: script });
+  process.argv = [process.argv[0], fromStdin ? '-' : script];
+  // An error is left to Bun, which offers it to the script's own `uncaughtException` handler
+  // before it prints it and exits 1.
+  await import(pathToFileURL(preload).href);
+  await import(fromStdin ? script : pathToFileURL(script).href);
 }

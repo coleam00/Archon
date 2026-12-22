@@ -173,6 +173,17 @@ test('statements with no import or export in a stdin script still run, and TypeS
   expect(result.stdout.trim()).toBe('42 function');
 });
 
+test('a stdin script finds stdin empty and still sees it end, as under bun -', () => {
+  const ended = run('-', {
+    input: "process.stdin.on('end', () => console.log('ended'));\nprocess.stdin.resume();",
+  });
+  expect(ended.stdout.trim()).toBe('ended');
+  const streamed = run('-', {
+    input: 'console.log(JSON.stringify(await new Response(Bun.stdin.stream()).text()));',
+  });
+  expect(streamed.stdout.trim()).toBe('""');
+});
+
 test('a stdin script writes no file, whether it finishes or calls process.exit', () => {
   const tmp = tempRoot();
   expect(run('-', { tmp, input: 'process.exit(5);' }).status).toBe(5);
@@ -203,6 +214,18 @@ test('a failing script exits 1 with its error, and process.exitCode is kept', ()
   expect(bad.stderr).toContain('boom');
   expect(run(script(dir, 'code.ts', 'process.exitCode = 3;')).status).toBe(3);
   expect(run('-', { input: 'throw new Error("inline boom");' }).status).toBe(1);
+});
+
+test("an error the script throws reaches the script's own uncaughtException handler", () => {
+  const source =
+    "process.on('uncaughtException', () => console.log('handled'));\nthrow new Error('x');";
+  for (const result of [
+    run('-', { input: source }),
+    run(script(tempRoot(), 'handled.ts', source)),
+  ]) {
+    expect(result.stdout.trim()).toBe('handled');
+    expect(result.status).toBe(0);
+  }
 });
 
 test('work the script left pending still finishes, and an exit code set early is kept', () => {

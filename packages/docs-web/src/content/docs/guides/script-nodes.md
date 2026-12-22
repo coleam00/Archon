@@ -58,6 +58,16 @@ nodes:
 The file `.archon/scripts/fetch-github-pages.ts` is loaded and executed with
 `bun --no-env-file run <path>` (a compiled Archon runs it on its own Bun, with no `bun` on PATH).
 
+On a compiled Archon, a bun step differs from one run by `bun` in these ways:
+
+- `process.execPath` is the Archon executable, so `child_process.fork()` and
+  `spawn(process.execPath, …)` start Archon, not Bun. Spawn `bun` by name if the
+  script needs a Bun child process; that needs `bun` on PATH.
+- The project's `bunfig.toml` is not loaded.
+- An inline script cannot use `module` or `exports`. `require` works, and a named
+  CommonJS script is unaffected.
+- Packages are not auto-installed; see [Dependencies](#dependencies-uv-only).
+
 ## How It Works
 
 1. **Substitute variables.** Non-user-controlled [workflow variables](/reference/variables/)
