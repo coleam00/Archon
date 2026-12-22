@@ -14,6 +14,7 @@ import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
 import type { RefusedStartQueueItem } from './attention-queue';
 import { usageLimitName } from './attention-queue-item';
+import { endItemCommand } from './item-end-command';
 import { limitCredentialLines } from './credential-switch';
 import type { LimitFailure } from './node-record-reader';
 import { stoppedItemRef } from './attention-item-refs';
@@ -404,15 +405,6 @@ function stopCauseLines(item: StoppedItem): string[] {
 }
 
 /**
- * The command that ends an item, naming its project and key, so it works from any directory
- * and ends no other project's item of the same key. Every surface that offers the end takes it
- * from here.
- */
-export function endItemCommand(item: { projectKey: string; key: string }): string {
-  return `archon item end --project ${shellWord(item.projectKey)} --item ${shellWord(item.key)} --reason <why> --as <name>`;
-}
-
-/**
  * What a stopped item says: the stage, the outcome it ended in and its summary, and the
  * commands that read the item and move it, each working from any directory: the item is
  * read through its run, and a start or an end names the item's project. A new step or
@@ -443,7 +435,7 @@ function stoppedLines(item: StoppedItem): string[] {
   );
   lines.push(
     `run a step on it, which closes this (a workflow that observes the item does not): ${start}`,
-    `or end the item, which closes this: ${endItemCommand(item.item)}`
+    `or end the item, which closes this: ${endItemCommand(item.item, item.project)}`
   );
   return lines;
 }
@@ -552,7 +544,9 @@ function failedLines(
     ...failed,
     ...(resumeAfterFix ? [resumeAfterFixLine(runId), `or ${again}`] : [again]),
     `or with other inputs: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
-    ...(item.item ? [`or end the item, which closes this: ${endItemCommand(item.item)}`] : []),
+    ...(item.item
+      ? [`or end the item, which closes this: ${endItemCommand(item.item, item.project)}`]
+      : []),
     show,
     readItem,
   ];
@@ -771,7 +765,7 @@ function endedLeavesLine(item: RefusedStartQueueItem): string[] {
   return item.item === undefined
     ? []
     : [
-        `or, when nothing more will happen on item ${item.item.key}, end it, which takes this out of attention until work opens the item: ${endItemCommand(item.item)}`,
+        `or, when nothing more will happen on item ${item.item.key}, end it, which takes this out of attention until work opens the item: ${endItemCommand(item.item, item.project)}`,
       ];
 }
 

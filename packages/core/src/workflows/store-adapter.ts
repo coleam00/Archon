@@ -82,6 +82,7 @@ import {
   listWorkflowRunNodeSessions,
   upsertWorkflowRunNodeSession,
 } from '../db/workflow-run-node-sessions';
+import { getProjectByKey } from '../db/codebase-project-key';
 import * as codebaseDb from '../db/codebases';
 import type { Codebase } from '../schemas/codebase';
 import * as isolationEnvironmentsDb from '../db/isolation-environments';
@@ -628,6 +629,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listUsageHistories: workflowEventDb.listUsageHistories,
     listProviderEvents: workflowEventDb.listProviderEvents,
     getCodebase: codebaseDb.getCodebase,
+    getProjectByKey,
     getCodebaseEnvVars: envVarDb.getCodebaseEnvVars,
     listWorkflowNodeSessions: workflowNodeSessionDb.listWorkflowNodeSessions,
     upsertWorkflowNodeSession: workflowNodeSessionDb.upsertWorkflowNodeSession,

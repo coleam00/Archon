@@ -458,6 +458,7 @@ mock.module('@archon/core/workflows/store-adapter', () => ({
             kind: 'repo',
             name: 'acme/factory',
             default_cwd: '/nonexistent/acme/factory',
+            storage_key: null,
             repository_url: 'https://github.com/acme/factory',
           }
         : null,

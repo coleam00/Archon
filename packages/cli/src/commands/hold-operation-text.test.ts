@@ -1,7 +1,11 @@
 import { expect, test } from 'bun:test';
 import { HOLD_OPERATION_TEXT } from './hold-operation-text';
 
-const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
+const store = {
+  getWorkflowRun: async () => null,
+  listQueuedStartsOffHosts: async () => [],
+  getProjectByKey: async () => null,
+};
 const hold = {
   id: 'install',
   target: { scope: 'install' as const },
@@ -43,6 +47,8 @@ test('hold list names the project of each item hold so equal item keys read apar
     target: {
       scope: 'item' as const,
       item: { id: `item-${String(index)}`, projectKey, key: 'WO-1', title: null },
+      // Only the second project is still registered, under a new name.
+      project: index === 0 ? null : { id: 'cb-beta', name: 'renamed' },
     },
     setBy: 'operator',
     setAt: '2026-12-14T00:00:00.000Z',
@@ -53,7 +59,13 @@ test('hold list names the project of each item hold so equal item keys read apar
   const text = await HOLD_OPERATION_TEXT['holdList'].text({ holds, allows: [] }, store);
 
   expect(text).toContain('the hold on item WO-1 in project alpha');
-  expect(text).toContain('the hold on item WO-1 in project beta');
+  expect(text).toContain('the hold on item WO-1 in project renamed');
+
+  const renamed = holds.at(1);
+  if (!renamed) throw new Error('No hold');
+  expect(
+    await HOLD_OPERATION_TEXT['holdSet'].text({ hold: renamed, alreadySet: false }, store)
+  ).toContain('archon hold withdraw --project cb-beta --item WO-1');
 });
 
 test('hold list names each set id, which hold withdraw --set-id takes', async () => {

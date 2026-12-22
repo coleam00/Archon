@@ -211,7 +211,7 @@ function itemOpenRefusal({ binding, item, project }: Order, open: OpenItem): Ref
   const { cwd } = binding.config.binding.launch;
   return {
     code: 'item_open',
-    message: itemOpenMessage({ item, project: project.name, cwd }, open),
+    message: itemOpenMessage({ item, project, cwd }, open),
     item,
     standing: open.read?.standing ?? null,
     ...(open.waiting === undefined ? {} : { receiptId: open.waiting }),

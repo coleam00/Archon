@@ -30,7 +30,9 @@ import { text, isCancel, cancel } from '@clack/prompts';
 import { readSecret } from './ai-secret';
 import { writeJsonLine } from '../utils/stdout';
 import { createLogger } from '@archon/paths';
+import { getProjectByKey } from '@archon/core/db/codebase-project-key';
 import { credentialUseCommand } from '@archon/workflows/credential-switch';
+import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import {
   listDefaults,
   credentialNameError,
@@ -171,7 +173,10 @@ export async function aiLogoutCommand(
     );
     for (const entry of dangling) {
       const scope = entry.projectKey === null ? 'install' : 'project';
-      const where = entry.projectKey === null ? 'the install' : `project ${entry.projectKey}`;
+      const where =
+        entry.projectKey === null
+          ? 'the install'
+          : `project ${projectLabel(entry.projectKey, await getProjectByKey(entry.projectKey))}`;
       console.log(
         `  ${where} still names it as its default, so its ${vendor} runs refuse. Set another: ${credentialUseCommand(vendor, scope)}`
       );

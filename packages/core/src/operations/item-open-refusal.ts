@@ -8,8 +8,8 @@
  */
 import { waitItemRef } from '@archon/workflows/attention-item-refs';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
-import { endItemCommand } from '@archon/workflows/attention-text';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { endItemCommand } from '@archon/workflows/item-end-command';
 import type { WindowItem } from '@archon/workflows/item-read';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import { LIVE_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
@@ -31,7 +31,7 @@ export interface OpenItem {
 /** The item an order names, the project it is in and a checkout of that project. */
 interface OrderedItem {
   item: { projectKey: string; key: string };
-  project: string;
+  project: { id: string; name: string };
   cwd: string;
 }
 
@@ -56,19 +56,19 @@ function endCloses(question: AttentionQueueItem): boolean {
 /** An item attention lists a question for; `live` is its run that has not ended, if any. */
 function listedHold(
   { standing, questions }: NonNullable<OpenItem['read']>,
-  projectKey: string,
+  project: OrderedItem['project'],
   live: string | undefined
 ): Hold {
   const at = onCli(
     `it is ${standing.state}, and attention lists it`,
-    `archon workflow attention --project ${shellWord(projectKey)}`
+    `archon workflow attention --project ${project.id}`
   );
   const settle = 'settle what attention lists for it';
   if (live !== undefined) return { at, first: `${settle} and let run ${live} finish` };
   return questions.every(endCloses) ? { at } : { at, first: settle };
 }
 
-function holdOn({ read, waiting }: OpenItem, { item, cwd }: OrderedItem): Hold {
+function holdOn({ read, waiting }: OpenItem, { item, project, cwd }: OrderedItem): Hold {
   if (waiting !== undefined)
     return {
       at: onCli(
@@ -82,7 +82,7 @@ function holdOn({ read, waiting }: OpenItem, { item, cwd }: OrderedItem): Hold {
   const live = read?.runs.find(
     run => run.id === runId && LIVE_WORKFLOW_STATUSES.includes(run.status)
   );
-  if (read && read.questions.length > 0) return listedHold(read, item.projectKey, live?.id);
+  if (read && read.questions.length > 0) return listedHold(read, project, live?.id);
   if (live) {
     // Only an abandon ends a paused run.
     const [stop, verb] =
@@ -117,9 +117,9 @@ function holdOn({ read, waiting }: OpenItem, { item, cwd }: OrderedItem): Hold {
 }
 
 /** What closes the item once nothing is live on it: its open parts, or an end when it has none. */
-function closing({ read }: OpenItem, item: OrderedItem['item']): string {
+function closing({ read }: OpenItem, { item, project }: OrderedItem): string {
   const end = (of: OrderedItem['item']): string =>
-    onCli(operatorDeclarations.itemEnd.name, endItemCommand(of));
+    onCli(operatorDeclarations.itemEnd.name, endItemCommand(of, { codebaseId: project.id }));
   const order = read?.workOrder ?? null;
   if (order === null || order.state === 'done') return `end it with ${end(item)}`;
   const open = order.members.filter(({ state }) => state === 'open' || state === 'unknown');
@@ -133,8 +133,8 @@ function closing({ read }: OpenItem, item: OrderedItem['item']): string {
 /** Why the order of `ordered` is refused, and what to do before ordering it again. */
 export function itemOpenMessage(ordered: OrderedItem, open: OpenItem): string {
   const { at, first } = holdOn(open, ordered);
-  const close = closing(open, ordered.item);
+  const close = closing(open, ordered);
   const steps =
     first === undefined ? close : `${first}. Then, if the item is still in work, ${close}`;
-  return `Item '${ordered.item.key}' in project ${ordered.project} is already in work: ${at}. To order it again, first ${steps}.`;
+  return `Item '${ordered.item.key}' in project ${ordered.project.name} is already in work: ${at}. To order it again, first ${steps}.`;
 }

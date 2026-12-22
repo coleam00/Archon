@@ -15,6 +15,7 @@ const createCodebase = mock<typeof CodebaseDb.createCodebase>(async (input, opti
     name: input.name,
     repository_url: input.repository_url ?? null,
     default_cwd: input.default_cwd,
+    storage_key: null,
     default_branch: input.default_branch ?? null,
     ai_assistant_type: 'claude',
     kind: 'repo',

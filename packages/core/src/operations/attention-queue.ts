@@ -350,34 +350,32 @@ export function projectRefForCodebase(codebase: Codebase): RegisteredProjectRef 
   };
 }
 
-/** What a project spec names: a project, several codebases sharing the name, or nothing. */
+/** What a project spec names: a project, several codebases it could mean, or nothing. */
 export type ProjectSpecLookup =
   | { kind: 'found'; project: RegisteredProjectRef }
   | { kind: 'ambiguous'; candidates: readonly Codebase[] }
   | { kind: 'not_found' };
 
 /**
- * What `--project <id|name|key>` names: a registered codebase by id, then by name, then by its
- * own project key (which differs from its name for a folder or `_local` project, and is what
- * Archon prints back as `--project`). A name or key two codebases share is ambiguous rather
- * than guessed. A key no codebase has is not found, even where it is an unregistered
- * directory's project: a mistyped key would otherwise read as a project with nothing in it.
- * Such a directory's runs are reached without a project, or from the directory itself
- * ({@link attentionProjectForCwd}).
+ * What `--project <id|name|key>` names: a registered codebase by id, then by name or by its
+ * own project key (which differs from its name for a folder, `_local` or renamed project, and
+ * is what Archon prints back as `--project`). Text that several codebases answer to, as a name
+ * or as a key, is ambiguous rather than guessed. A key no codebase has is not found, even
+ * where it is an unregistered directory's project: a mistyped key would otherwise read as a
+ * project with nothing in it. Such a directory's runs are reached without a project, or from
+ * the directory itself ({@link attentionProjectForCwd}).
  */
 export async function projectRefOf(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
   spec: string
 ): Promise<ProjectSpecLookup> {
   const registered = await codebases.listCodebases();
-  const reference = resolveProjectReference(registered, spec);
-  if (reference.kind === 'found')
-    return { kind: 'found', project: projectRefForCodebase(reference.project) };
-  if (reference.kind === 'ambiguous') return reference;
-  const byKey = registered.filter(codebase => projectRefForCodebase(codebase).key === spec);
-  if (byKey.length > 1) return { kind: 'ambiguous', candidates: byKey };
-  const [keyed] = byKey;
-  return keyed ? { kind: 'found', project: projectRefForCodebase(keyed) } : { kind: 'not_found' };
+  const reference = resolveProjectReference(registered, spec, codebase =>
+    projectKeyForCodebase(codebase, codebase.default_cwd)
+  );
+  return reference.kind === 'found'
+    ? { kind: 'found', project: projectRefForCodebase(reference.project) }
+    : reference;
 }
 
 /**

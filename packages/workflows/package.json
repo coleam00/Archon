@@ -67,6 +67,7 @@
     "./item-list": "./src/item-list.ts",
     "./item-standing": "./src/item-standing.ts",
     "./item-end": "./src/item-end.ts",
+    "./item-end-command": "./src/item-end-command.ts",
     "./item-landing": "./src/item-landing.ts",
     "./item-merge-record": "./src/item-merge-record.ts",
     "./item-merge-observe": "./src/item-merge-observe.ts",

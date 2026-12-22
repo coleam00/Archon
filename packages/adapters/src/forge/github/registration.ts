@@ -2,7 +2,11 @@ import { access, readdir } from 'fs/promises';
 import { join } from 'path';
 import { resolveSavedCheckout } from '@archon/core/services/registration-remote';
 import * as codebaseDb from '@archon/core/db/codebases';
-import { getCommandFolderSearchPaths, getProjectSourcePath } from '@archon/paths';
+import {
+  getCommandFolderSearchPaths,
+  getProjectSourcePath,
+  type ProjectStorageIdentity,
+} from '@archon/paths';
 import { getLog } from './log';
 
 /**
@@ -15,7 +19,7 @@ export async function getOrCreateCodebaseForRepo(
   owner: string,
   repo: string
 ): Promise<{
-  codebase: { id: string; name: string; default_cwd: string };
+  codebase: ProjectStorageIdentity & { id: string };
   repoPath: string;
   isNew: boolean;
 }> {

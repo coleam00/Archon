@@ -113,6 +113,7 @@ function inspectionOf(runs: StubRun[], events: Map<string, number> = new Map()) 
   const inspection: StoreInspection = {
     kind: 'sqlite',
     store: {
+      getProjectByKey: async () => null,
       listRunFilesRetention: async days => {
         const past = runs.filter(run => run.ended > days);
         return {

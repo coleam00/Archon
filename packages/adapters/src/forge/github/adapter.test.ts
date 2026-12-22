@@ -104,12 +104,16 @@ mock.module('@archon/core/db/conversations', () => ({
 
 const mockUpdateCodebase = mock(async () => {});
 const mockFindCodebaseByRepoUrl = mock(
-  async (): Promise<Pick<Codebase, 'id' | 'repository_url' | 'default_cwd' | 'name'> | null> => null
+  async (): Promise<Pick<
+    Codebase,
+    'id' | 'repository_url' | 'default_cwd' | 'name' | 'storage_key'
+  > | null> => null
 );
 const mockCreateCodebase = mock(async () => ({
   id: 'codebase-test',
   name: 'testuser/testrepo',
   default_cwd: '/tmp/test',
+  storage_key: null,
 }));
 
 mock.module('@archon/core/db/codebases', () => ({
@@ -766,6 +770,7 @@ describe('GitHubAdapter', () => {
         id: 'saved-project',
         name: 'testuser/testrepo-2',
         default_cwd: path,
+        storage_key: null,
         repository_url: 'https://github.com/testuser/testrepo',
       });
       mockGetOrCreateConversation.mockResolvedValueOnce({
@@ -797,6 +802,7 @@ describe('GitHubAdapter', () => {
         id: 'allocated',
         name: 'testuser/testrepo-2',
         default_cwd: path,
+        storage_key: null,
       });
       const prepare = spyOn(readiness, 'ensureRepoReady').mockResolvedValue(undefined);
       try {

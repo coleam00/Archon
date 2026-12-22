@@ -52,6 +52,7 @@ export function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
     name: 'owner/repo',
     repository_url: 'https://github.com/owner/repo.git',
     default_cwd: '/workspace/owner/repo',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',

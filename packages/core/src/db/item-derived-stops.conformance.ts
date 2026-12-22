@@ -30,7 +30,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
     try {
       const deps = itemDeps(harness);
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const reads = (runId: string) => standingAndStops(harness, runId);
@@ -175,7 +175,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
       const deps = itemDeps(harness);
       const reads = (runId: string) => standingAndStops(harness, runId);
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const cancelOnItem = async (key: string) => {
@@ -328,7 +328,7 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
         return id;
       };
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const itemId = async (key: string) =>

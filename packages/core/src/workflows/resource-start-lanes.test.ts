@@ -22,7 +22,7 @@ const isolation = await import('@archon/isolation');
 const track = trackTempRoots();
 
 const HANDOFF = { runId: 'build-run', branch: 'archon/task-build', commit: 'c'.repeat(40) };
-const REPO = { kind: 'repo', name: 'acme/widgets' } as Codebase;
+const REPO = { kind: 'repo', name: 'acme/widgets', storage_key: null } as Codebase;
 const workflow = (fields: Partial<ResolvedWorkflow>) =>
   ({ name: 'stage', ...fields }) as ResolvedWorkflow;
 

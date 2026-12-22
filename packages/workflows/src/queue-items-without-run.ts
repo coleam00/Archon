@@ -37,6 +37,7 @@ import { refusalReasonText, stopCause } from './attention-text';
 import { limitFields } from './attention-queue-item';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
 import {
+  itemProject,
   queueItemOf,
   runProject,
   withPriority,
@@ -76,16 +77,20 @@ import type { StoredItemAsk } from './schemas/item-ask';
 import { waitSetDeadline, waitSets, type StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
 import { WAKE_SCHEDULE_INSTALL_COMMAND } from './wake-schedule-commands';
-import { stateProjectKeySchema } from './state-document-store';
 import { describeUnknownOutcomes, type LiveUnknownOutcome } from './store';
 import type { DagUsageEventRow, IWorkflowStore, WorkflowStoreKind } from './store';
 import type { PreparingStart } from './resource-start-store';
 
+/** What placing an ask or a wait a run left on its item reads. */
+type LeftOnItemReads =
+  | 'getItem'
+  | 'getItemPriority'
+  | 'getWorkflowRun'
+  | 'getCodebase'
+  | 'getProjectByKey';
+
 /** The store reads an ask's queue item needs. */
-export type AskItemStore = Pick<
-  IWorkflowStore,
-  'listOpenItemAsks' | 'getItem' | 'getItemPriority' | 'getWorkflowRun' | 'getCodebase'
->;
+export type AskItemStore = Pick<IWorkflowStore, 'listOpenItemAsks' | LeftOnItemReads>;
 
 /**
  * The end that holds on item `itemId`, or null when none or an unreadable one, read once per
@@ -105,7 +110,7 @@ function holdingEndOn(store: ItemEndStore): (itemId: string) => Promise<ItemEnd 
 /**
  * The queue item an ask is: a `select` question with the reserved `other` option, held by
  * no run. Its project is the run's that left it, by the rule every item uses, or, once
- * that run is gone, the item's own project key.
+ * that run is gone, the item's (`itemProject`).
  */
 export async function askQueueItem(
   store: Omit<AskItemStore, 'listOpenItemAsks'>,
@@ -115,11 +120,7 @@ export async function askQueueItem(
   const { item, priority } = await queueItemOf(store, ask.itemId);
   const run = await store.getWorkflowRun(ask.runId);
   const project =
-    run !== null
-      ? await runProject({ store }, run, codebases)
-      : item !== null && stateProjectKeySchema.safeParse(item.projectKey).success
-        ? projectRef(item.projectKey, null)
-        : null;
+    run === null ? await itemProject(store, item) : await runProject({ store }, run, codebases);
   return {
     kind: 'ask',
     ref: askItemRef(ask.id),
@@ -175,10 +176,7 @@ export async function openAskItems(
 }
 
 /** The store reads an overdue wait's queue item needs. */
-export type WaitItemStore = Pick<
-  IWorkflowStore,
-  'listOpenItemWaits' | 'getItem' | 'getItemPriority' | 'getWorkflowRun' | 'getCodebase'
->;
+export type WaitItemStore = Pick<IWorkflowStore, 'listOpenItemWaits' | LeftOnItemReads>;
 
 /**
  * The queue item a set of open waits is, held by no run, with its project found as an
@@ -193,11 +191,7 @@ export async function waitQueueItem(
   const { item, priority } = await queueItemOf(store, first.itemId);
   const run = await store.getWorkflowRun(first.runId);
   const project =
-    run !== null
-      ? await runProject({ store }, run, codebases)
-      : item !== null && stateProjectKeySchema.safeParse(item.projectKey).success
-        ? projectRef(item.projectKey, null)
-        : null;
+    run === null ? await itemProject(store, item) : await runProject({ store }, run, codebases);
   return {
     kind: 'overdue_wait',
     ref: waitItemRef(first.runId),
@@ -560,7 +554,7 @@ export async function preparationLostItems(
 /** The store reads an unreadable queued request's queue item needs. */
 export type UnreadableStartItemStore = Pick<
   IWorkflowStore,
-  'listUnreadableQueuedStarts' | 'getItem' | 'getItemPriority'
+  'listUnreadableQueuedStarts' | 'getItem' | 'getItemPriority' | 'getProjectByKey'
 >;
 
 /**
@@ -581,7 +575,7 @@ export async function unreadableStartItems(
     items.push({
       kind: 'unreadable_start',
       ref: unreadableStartRef(start.requestId),
-      project: item === null ? null : projectRef(item.projectKey, null),
+      project: await itemProject(store, item),
       ...(item === null ? {} : { item }),
       priority,
       revision: 1,
@@ -604,7 +598,7 @@ export async function unreadableStartItems(
 /** The store reads a usage-limited start's queue item needs. */
 export type UsageLimitedStartItemStore = Pick<
   IWorkflowStore,
-  'listUsageLimitedStarts' | 'getItem' | 'getItemPriority' | 'getCodebase'
+  'listUsageLimitedStarts' | 'getItem' | 'getItemPriority' | 'getCodebase' | 'getProjectByKey'
 >;
 
 /**
@@ -625,7 +619,7 @@ export async function usageLimitedStartItems(
       ref: usageLimitedStartRef(start.requestId),
       project:
         item !== null
-          ? projectRef(item.projectKey, null)
+          ? await itemProject(store, item)
           : codebase === null
             ? null
             : projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase),

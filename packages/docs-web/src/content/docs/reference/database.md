@@ -221,6 +221,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Commands stored as JSONB: `{command_name: {path, description}}`
   - Optional explicit AI assistant choice; `NULL` follows project configuration for new conversations
   - Default working directory
+  - `storage_key` is the project key, recorded at registration and kept by a rename or a move. It names the project's storage folder and scopes its items, holds, state documents and credential defaults. NULL on a project an older version registered, whose key is derived from its name and directory until it is renamed or moved
   - `kind` (`'repo'` | `'folder'`, default `'repo'`) discriminates repo projects with Archon-managed git from folder projects (which run in place without managed git machinery, whether or not the directory has git)
   - Optional explicit base branch; `NULL` resolves the remote default when needed. Existing stored values remain explicit.
 

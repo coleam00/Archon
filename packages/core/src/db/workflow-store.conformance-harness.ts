@@ -479,7 +479,7 @@ export function describeSqlStatusReadConformance(
       expect((await run(CONFORMANCE_CODEBASE_ID)).item_id).toBeNull();
 
       const project = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const listed = await store.getItemRuns(project, 'a');
@@ -503,7 +503,7 @@ export function describeSqlStatusReadConformance(
       );
       expect(items.rows.map(row => row.item).sort()).toEqual([
         `a in ${project}`,
-        `a in ${projectKeyForCodebase({ name: 'other', default_cwd: '/other' }, '')}`,
+        `a in ${projectKeyForCodebase({ name: 'other', default_cwd: '/other', storage_key: null }, '')}`,
         `b in ${project}`,
         `c in ${project}`,
       ]);
@@ -757,7 +757,7 @@ export function describeSqlStatusReadConformance(
           id,
         ]);
       const project = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const read = await store.getItemRuns(project, 'tree');
@@ -778,7 +778,7 @@ export function describeSqlStatusReadConformance(
     try {
       const { db, store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const byCli = {
@@ -870,7 +870,7 @@ export function describeSqlStatusReadConformance(
     try {
       const { db, store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
@@ -900,7 +900,7 @@ export function describeSqlStatusReadConformance(
     try {
       const { store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const at = async (key: string, workflow: string, started: string, parent?: string) => {
@@ -951,7 +951,7 @@ export function describeSqlStatusReadConformance(
     try {
       const { store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const report = {

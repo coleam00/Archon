@@ -42,6 +42,7 @@ export {
 export type {
   WorktreeLayout,
   WorktreeBaseOverride,
+  WorktreeProject,
   GitCheckoutIdentity,
   WorktreeLock,
 } from './worktree';

@@ -23,6 +23,7 @@ export type WorkflowStoreReadMethod =
   | 'getItemPriority'
   | 'getItemRunConfig'
   | 'getItemRuns'
+  | 'getProjectByKey'
   | 'getResourceStartRequest'
   | 'getRunLimit'
   | 'getStartReceipt'

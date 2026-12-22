@@ -63,6 +63,7 @@ export interface AttentionItemDeps {
       Pick<
         IWorkflowStore,
         | 'getItemAsk'
+        | 'getProjectByKey'
         | 'answerItemAsk'
         | 'withdrawItemAsk'
         | 'withdrawItemWaits'

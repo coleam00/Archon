@@ -23,7 +23,7 @@ export function describeItemLinkConformance(
     try {
       const { store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const titled = await store.recordItemTitle({ projectKey, key: 'whole', title: 'First' });
@@ -54,7 +54,7 @@ export function describeItemLinkConformance(
     try {
       const { db, store } = harness;
       const projectKey = projectKeyForCodebase(
-        { name: 'conformance', default_cwd: '/conformance' },
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
         ''
       );
       const byCli = {

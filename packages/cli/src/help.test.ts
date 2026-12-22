@@ -256,7 +256,7 @@ describe('the refusal of an order for an item in work', () => {
   type Read = NonNullable<OpenItem['read']>;
   const ordered = {
     item: { projectKey: 'acme/gadgets', key: 'ticket-1' },
-    project: 'gadgets',
+    project: { id: 'cb-1', name: 'gadgets' },
     cwd: '/work/gadgets',
   };
   const read = (state: Read['standing']['state'], facts: Partial<Read> = {}): OpenItem => ({
@@ -273,8 +273,8 @@ describe('the refusal of an order for an item in work', () => {
   });
   const run = (status: string) => ({ runs: [{ id: 'r1', status }] }) as Partial<Read>;
   const asked = (question: object) => ({ questions: [question] }) as Partial<Read>;
-  const attention = 'archon workflow attention --project acme/gadgets';
-  const end = 'archon item end --project acme/gadgets --item ticket-1 --reason <why> --as <name>';
+  const attention = 'archon workflow attention --project cb-1';
+  const end = 'archon item end --project cb-1 --item ticket-1 --reason <why> --as <name>';
 
   /** Each state, the commands its refusal prints in order, and whether it can be ended at once. */
   const cases: [string, OpenItem, string[], boolean][] = [

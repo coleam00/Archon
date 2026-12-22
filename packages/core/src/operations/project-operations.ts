@@ -109,7 +109,7 @@ export const projectRefusalSchema = z.union([
   z.object({ code: z.literal('kind_detection_failed'), message: z.string() }),
   /** Another project already has the name. */
   z.object({ code: z.literal('name_taken'), message: z.string() }),
-  /** The new name or path would move the project's storage (worktrees, state, logs, artifacts). */
+  /** The new path would move the project's worktrees or storage (`moveCodebase`). */
   z.object({ code: z.literal('storage_would_move'), message: z.string() }),
   /** A folder project has no base branch, or the name is not a valid branch name. */
   z.object({ code: z.literal('base_branch_invalid'), message: z.string() }),
@@ -147,9 +147,9 @@ export const projectRefusals = refusalSet({
       'Only the operator or an admin may register, rename, move, change or remove a project',
     unknown: 'No registered project has this ID or name',
     invalid:
-      'The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused',
+      'The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused',
     conflict:
-      'The project is kept: another project has the new name or holds the new path, or the new name or path would move its storage; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved',
+      'The project is kept: another project has the new name or holds the new path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved',
     failed:
       'The operator must act: Git could not say whether the path to register is a repository, and nothing was registered; or part of a removal was done, or could not be done, because Git refused to remove a worktree or the managed clone stayed after the registration was deleted. The refusal says what was already removed',
   },
@@ -471,13 +471,16 @@ export const renameProjectInputSchema = z.strictObject({
 
 export const renameProjectResultSchema = z.object({ project: targetProjectSchema });
 
-/** Rename a project through `renameCodebase`, which refuses a taken name or a storage move. */
+/**
+ * Rename a project through `renameCodebase`, which refuses a taken name. Only the name changes:
+ * the project keeps its key, storage and history.
+ */
 const projectRename = operation(operatorDeclarations.projectRename, {
   input: renameProjectInputSchema,
   result: renameProjectResultSchema,
   refusals: {
     set: projectRefusals,
-    codes: ['unknown_project', 'project_ambiguous', 'name_taken', 'storage_would_move'],
+    codes: ['unknown_project', 'project_ambiguous', 'name_taken'],
   },
   run: async ({ projects }, input) => {
     const found = await findProject(projects.codebases, input.project);
@@ -488,8 +491,6 @@ const projectRename = operation(operatorDeclarations.projectRename, {
     } catch (error) {
       if (error instanceof CodebaseNameTakenError)
         return refuse({ code: 'name_taken', message: error.message });
-      if (error instanceof CodebaseStorageIdentityChangeError)
-        return refuse({ code: 'storage_would_move', message: error.message });
       // Removed after it was found.
       if (error instanceof CodebaseNotFoundError)
         return refuse(unknownProjectRefusal(input.project, { byKey: false }));
@@ -519,8 +520,8 @@ export const moveProjectResultSchema = z.object({
 /**
  * Move a project to another checkout path, keeping its kind. Where the path lands, and which
  * project already holds it, is registration's decision (`decideLocalProject`), so a move never
- * puts a second project on a checkout; the write (`moveCodebase`) refuses a move of its storage
- * or worktrees. It also repairs a row an older version stored with a relative path.
+ * puts a second project on a checkout; the write (`moveCodebase`) keeps its storage and refuses
+ * a move of its worktrees. It also repairs a row an older version stored with a relative path.
  */
 const projectMove = operation(operatorDeclarations.projectMove, {
   input: moveProjectInputSchema,

@@ -14,7 +14,7 @@ import {
 import { parseGitRemote } from '@archon/paths/git-remote';
 import type { Codebase } from '../schemas/codebase';
 
-export type ProjectIdentity = Pick<Codebase, 'kind' | 'name' | 'default_cwd'> &
+export type ProjectIdentity = Pick<Codebase, 'kind' | 'name' | 'default_cwd' | 'storage_key'> &
   Partial<Pick<Codebase, 'repository_url'>>;
 
 export function storageRoot(project: ProjectIdentity): string {
@@ -153,7 +153,7 @@ async function readableGitMetadata(cwd: string): Promise<string[]> {
 }
 
 /**
- * The `n`th candidate name for a project. A repo's storage root comes from an
+ * The `n`th candidate name for a project. A new repo's storage root comes from an
  * `owner/repo` name, or from its folder name when the name is bare, so a repo
  * suffix is written as a safe `owner/repo` pair (bare names under `_local`) for
  * the root to move with it.
@@ -165,8 +165,11 @@ function candidateName(kind: Codebase['kind'], derived: string, n: number): stri
   return `${owner}/${toSafeNameSegment(repo)}-${n}`;
 }
 
+/** A project not registered yet: registration records its storage identity. */
+export type NewProject = Omit<ProjectIdentity, 'storage_key'>;
+
 export function allocateProjectName(
-  project: ProjectIdentity,
+  project: NewProject,
   registered: readonly ProjectIdentity[]
 ): string {
   // Workspace storage may live on a case-insensitive filesystem.
@@ -176,7 +179,7 @@ export function allocateProjectName(
     const name = candidateName(project.kind, project.name, n);
     if (
       !names.has(name.toLowerCase()) &&
-      !roots.has(storageRoot({ ...project, name }).toLowerCase())
+      !roots.has(storageRoot({ ...project, name, storage_key: null }).toLowerCase())
     )
       return name;
   }

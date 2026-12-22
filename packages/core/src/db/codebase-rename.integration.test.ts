@@ -30,8 +30,6 @@ test('SQLite renames a project and refuses a taken name', async () => {
   expect((await codebases.renameCodebase(qes.id, 'qes')).name).toBe('qes');
 });
 
-// Owner/repo names set the storage path, so a case change to one is refused as a
-// storage move. These names store under the checkout basename, as the rename allows.
 test('SQLite refuses a name another project uses in a different case', async () => {
   const codebases = await import('./codebases');
   const taken = await codebases.createCodebase({

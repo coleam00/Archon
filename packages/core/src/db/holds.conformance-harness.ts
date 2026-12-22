@@ -31,7 +31,7 @@ async function project(db: IDatabase, name: string) {
   ]);
   return {
     id,
-    key: projectKeyForCodebase({ name, default_cwd: cwd }, cwd),
+    key: projectKeyForCodebase({ name, default_cwd: cwd, storage_key: null }, cwd),
     launch: resourceStartFixtures(id, CONFORMANCE_CONVERSATION_ID).launch,
   };
 }

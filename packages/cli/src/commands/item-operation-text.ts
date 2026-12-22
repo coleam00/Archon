@@ -48,7 +48,7 @@ function awaitedText(wait: Exclude<ItemWaitsOn, { on: 'attention' }>): string {
       return `event '${wait.event}' about ${waitAboutText(wait.about)}${subject}, ${wait.overdue ? 'overdue since' : 'due'} ${minute(wait.deadline)}`;
     }
     case 'item':
-      return `item ${wait.item.key} (${wait.item.projectKey}), which is open`;
+      return `item ${wait.item.key}, which is open`;
     case 'start':
       return startText(wait);
     case 'hold':

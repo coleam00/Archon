@@ -22,6 +22,7 @@ import {
   type HoldTarget,
   type SetTarget,
 } from '@archon/workflows/schemas/hold';
+import type { RegisteredProject } from '@archon/workflows/schemas/registered-project';
 import { itemKeySchema } from '@archon/workflows/schemas/workflow-run';
 import { HoldRefusedError, type IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
@@ -127,14 +128,13 @@ const installField = z
 
 /** A target that only resolves by its project: a refusal, or the target. */
 type Resolved<T> =
-  | { ok: true; target: T }
+  | { ok: true; target: T; project: RegisteredProject | null }
   | RefusedOutcome<Extract<HoldRefusal, { code: 'unknown_project' | 'project_ambiguous' }>>;
 
 /**
  * The project and item an operator named, as the target the store writes. `project` resolves
  * exactly as an item operation's does (`resolveTargetProject`): a registered project's id, its
- * name, or its project key, which is how a hold names its project (`project <key>`) and how
- * the commands a hold prints spell it. A name or key two projects share is refused as
+ * name, or its project key, which is what a hold stores. A name or key two projects share is refused as
  * ambiguous, and a key no codebase is registered as is refused. An item key the store does
  * not know yet is not refused: a set or allow creates it, so an item can be held before its
  * work arrives.
@@ -146,9 +146,10 @@ async function projectTarget(
 ): Promise<Resolved<AllowTarget>> {
   const resolved = await resolveTargetProject(deps.holds.codebases, project);
   if (!resolved.ok) return refuse(resolved.refusal);
-  const projectKey = resolved.project.key;
+  const { key: projectKey, codebaseId: id, name } = resolved.project;
   return {
     ok: true,
+    project: { id, name },
     target:
       item === undefined
         ? { scope: 'project', projectKey }
@@ -161,7 +162,7 @@ type HoldScopeInput = { project?: string; item?: string; install?: true };
 
 /** The whole install only when `install` says so; nothing is install-wide by a missing project. */
 async function holdTarget(deps: HoldDeps, input: HoldScopeInput): Promise<Resolved<SetTarget>> {
-  if (input.install === true) return { ok: true, target: { scope: 'install' } };
+  if (input.install === true) return { ok: true, target: { scope: 'install' }, project: null };
   // The input schema refuses neither; this keeps the type honest.
   if (input.project === undefined) throw new Error('A hold names project or install');
   return projectTarget(deps, input.project, input.item);
@@ -172,7 +173,8 @@ async function withdrawTarget(
   deps: HoldDeps,
   input: HoldScopeInput & { run?: string }
 ): Promise<Resolved<HoldTarget>> {
-  if (input.run !== undefined) return { ok: true, target: { scope: 'run', runId: input.run } };
+  if (input.run !== undefined)
+    return { ok: true, target: { scope: 'run', runId: input.run }, project: null };
   return holdTarget(deps, input);
 }
 
@@ -395,8 +397,8 @@ const holdWithdraw = operation(operatorDeclarations.holdWithdraw, {
         code: 'nothing_to_withdraw',
         message:
           input.setId === undefined
-            ? `Nothing is held or allowed on ${describeHoldTarget(resolved.target)}.`
-            : `No hold on ${describeHoldTarget(resolved.target)} is the set ${input.setId}; nothing was withdrawn.`,
+            ? `Nothing is held or allowed on ${describeHoldTarget(resolved.target, resolved.project)}.`
+            : `No hold on ${describeHoldTarget(resolved.target, resolved.project)} is the set ${input.setId}; nothing was withdrawn.`,
       });
     const after = await startOpened(deps, before);
     return {

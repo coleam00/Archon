@@ -106,10 +106,10 @@ import { getArchonVersion } from './version';
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
 export type OperationFlags = Record<string, unknown>;
 
-/** What an operation's text reads beside its result: the store, to say how to act next. */
+/** What an operation's text reads beside its result: the store, to name a project and say how to act next. */
 export type OperationTextStore = Pick<
   IWorkflowStore,
-  'getWorkflowRun' | 'listQueuedStartsOffHosts'
+  'getWorkflowRun' | 'listQueuedStartsOffHosts' | 'getProjectByKey'
 >;
 
 /** How one operation reads as CLI text, without `--json`. */

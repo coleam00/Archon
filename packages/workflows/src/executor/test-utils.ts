@@ -361,6 +361,7 @@ export const repoCodebase = {
   name: 'acme/widget',
   repository_url: 'https://github.com/acme/widget',
   default_cwd: '/repos/widget',
+  storage_key: null,
   kind: 'repo' as const,
 };
 

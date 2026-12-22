@@ -36,6 +36,7 @@ function makeManagedCodebase(overrides: Partial<Codebase> = {}): Codebase {
     id: 'cb-1',
     name: 'owner/repo',
     default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+    storage_key: null,
     repository_url: null,
     default_branch: 'main',
     ai_assistant_type: 'claude',

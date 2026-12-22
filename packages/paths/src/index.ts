@@ -34,6 +34,9 @@ export {
   getProjectWorktreesPath,
   sanitizeScopeSegment,
   resolveProjectStorageKey,
+  ensureProjectStorage,
+  storageKeyToRecord,
+  getManagedSourcePath,
   getProjectStoragePaths,
   getStoragePathsForRoot,
   slugifyFolderName,
@@ -45,7 +48,11 @@ export {
   projectKeyForStorageRoot,
   projectKeyForCodebase,
 } from './project-paths';
-export type { ProjectStorageKey, ProjectStoragePaths } from './project-paths';
+export type {
+  ProjectStorageIdentity,
+  ProjectStorageKey,
+  ProjectStoragePaths,
+} from './project-paths';
 // Run and artifact paths
 export {
   getScopeArtifactsPath,

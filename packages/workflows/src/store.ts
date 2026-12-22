@@ -49,6 +49,7 @@ import type {
 } from './store/event-types';
 import type { IRunResumeStore } from './store/resume-store';
 import type { IConversationResetStore } from './store/conversation-reset-store';
+import type { IProjectStore } from './store/projects';
 import type { IUsageHistoryStore } from './store/resume-snapshot';
 import type { StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
@@ -73,6 +74,7 @@ export * from './store/continuation-cursors';
 export * from './store/errors';
 export * from './store/event-feed';
 export * from './store/event-types';
+export * from './store/projects';
 export * from './store/resume-snapshot';
 export * from './store/run-writes';
 export * from './store/stopped-items';
@@ -175,6 +177,7 @@ export interface IWorkflowStore
   extends IRunTreeStore,
     IRunResumeStore,
     IConversationResetStore,
+    IProjectStore,
     ICheckoutPathStore,
     IMetricRecordStore,
     IWorkflowRunNodeSessionStore,
@@ -846,19 +849,6 @@ export interface IWorkflowStore
    * `attemptId`. Throws on storage error.
    */
   listProviderEvents(runId: string, query?: ProviderEventQuery): Promise<ProviderEventRecord[]>;
-
-  // Per-codebase env vars for workflow node injection
-  getCodebaseEnvVars(codebaseId: string): Promise<Record<string, string>>;
-
-  // Codebase lookup (for path resolution)
-  getCodebase(id: string): Promise<{
-    id: string;
-    name: string;
-    repository_url: string | null;
-    default_cwd: string;
-    /** Project kind — 'folder' routes path resolution to _folder/<slug>/ storage. */
-    kind: 'repo' | 'folder';
-  } | null>;
 
   // Per-node provider sessions persisted across workflow re-runs (opt-in via
   // `persist_session: true` on a node, `persist_sessions: true` at workflow root, or

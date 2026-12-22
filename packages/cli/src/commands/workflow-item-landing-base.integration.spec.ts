@@ -39,6 +39,7 @@ const savedEnv = Object.fromEntries(Object.keys(callerEnv).map(key => [key, proc
 let root = '';
 let projectRoot = '';
 let archonHome = '';
+let projectId = '';
 
 /** One command in-process; its exit code, stdout (console and JSON lines) and stderr. */
 function invoke(command: (host: WorkflowHost) => Promise<number | void>): Promise<CommandOutput> {
@@ -81,6 +82,7 @@ beforeAll(async () => {
   const registered = await invoke(async host => {
     const added = await registerLocalProject(host.records.codebases, { path: projectRoot });
     if (added.status !== 'registered') throw new Error('project add refused');
+    projectId = added.result.codebaseId;
   });
   expect(registered.exitCode, registered.stderr).toBe(0);
 });
@@ -201,11 +203,8 @@ test('a hand start on an item is cut from its landing branch unless --base names
   const refused = await start(['--item', 'lonely']);
   expect(refused.exitCode).not.toBe(0);
   expect(refused.stderr).toContain("'feat/missing' is not on remote 'origin'");
-  // Built by the same function, so a project key that needs quoting matches; the core test
-  // proves the quoting survives a shell.
-  const createCommand = landingCreateCommand(lonely.projectKey, 'lonely', 'feat/missing');
-  expect(createCommand).toContain('archon landing record --project ');
-  expect(createCommand).toContain('--item lonely --branch feat/missing --from <start-point>');
+  // It names the project by id, which no other project's name can make ambiguous.
+  const createCommand = landingCreateCommand(projectId, 'lonely', 'feat/missing');
   expect(refused.stderr).toContain(createCommand);
   expect(worktrees()).toBe(before);
   expect(readFileSync(out, 'utf8')).toBe('untouched');

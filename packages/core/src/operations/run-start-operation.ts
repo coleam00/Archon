@@ -9,6 +9,8 @@
  */
 import { parseRunModelAssignments } from '@archon/workflows/model-validation';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
+import type { ProjectRef } from '@archon/workflows/project-ref';
+import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import {
   checkoutPrSchema,
@@ -76,6 +78,7 @@ export interface RunStartDeps extends RunTargetDeps {
       | 'getWorkflowRun'
       | 'findWorkflowRunsByIdPrefix'
       | 'getItem'
+      | 'getProjectByKey'
     >;
     codebases: Pick<WorkflowHost['records']['codebases'], 'getCodebase'>;
     isolation: Pick<WorkflowHost['records']['isolation'], 'findLatestByCodebaseAndWorkingPath'>;
@@ -355,16 +358,18 @@ async function startItem(
   store: RunStartDeps['runStart']['store'],
   named: string | undefined,
   continued: WorkflowRun | undefined,
-  projectKey: string
+  project: ProjectRef
 ): Promise<{ ok: true; key: string | undefined } | { ok: false; message: string }> {
   if (named !== undefined || continued?.item_id == null) return { ok: true, key: named };
   const item = await store.getItem(continued.item_id);
   if (item === null) return { ok: true, key: undefined };
-  if (item.projectKey !== projectKey)
+  if (item.projectKey !== project.key) {
+    const itemProject = await store.getProjectByKey(item.projectKey);
     return {
       ok: false,
-      message: `Run ${continued.id} is on item '${item.key}' in project '${item.projectKey}', but this start runs in project '${projectKey}'. An item belongs to one project, so name the start's own item.`,
+      message: `Run ${continued.id} is on item '${item.key}' in project '${projectLabel(item.projectKey, itemProject)}', but this start runs in project '${project.name}'. An item belongs to one project, so name the start's own item.`,
     };
+  }
   return { ok: true, key: item.key };
 }
 
@@ -471,7 +476,7 @@ async function resolveStart(
   if (!runAs.ok) return runAs;
   const conversation = await startConversation(runStart, input.conversation, actor);
   if (!conversation.ok) return conversation;
-  const item = await startItem(runStart.store, input.item, declared?.run, target.project.key);
+  const item = await startItem(runStart.store, input.item, declared?.run, target.project);
   if (!item.ok)
     return { ok: false, refusal: { code: 'continuation_refused', message: item.message } };
   const fromRun = await configRun(runStart.store, input.configFromRun, codebase.id);

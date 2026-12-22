@@ -457,9 +457,9 @@ If this checkout replaces a moved or retired checkout, move the project to it wi
 
 A legacy GitLab project whose registered name has more than two segments (for example `group/subgroup/api`) derives its storage root from the basename of its registered checkout path, rather than from its name. Its root is `$ARCHON_HOME/workspaces/_local/<checkout-basename>` (`ARCHON_HOME` defaults to `~/.archon`). This also applies when the saved checkout is an old worktree: a path ending in `worktrees/old-api` uses `_local/old-api`.
 
-Restoring the original checkout at its saved path preserves that storage root. Archon refuses automatic repair when it cannot preserve the root.
+Restoring the original checkout at its saved path preserves that storage root too. Archon refuses automatic repair when it cannot preserve the root.
 
-A move (`archon project move`, or `projectMove`) is refused with `storage_would_move` when the new checkout's basename would select another storage root, so a project cannot lose sight of its state that way. To move the checkout, keep its directory name; to change the name, remove the project and register it again, which starts it with new storage.
+A move (`archon project move`, or `projectMove`) and a rename (`archon project rename`) both keep that root: they record it with the project, which from then on no longer derives it from its path.
 
 ## Chat Says the Working Directory No Longer Exists
 

@@ -13,6 +13,7 @@ import {
 import type { StoreInspection } from '@archon/core/services/cleanup/store-inspection';
 import type { RetentionKeptReason } from '@archon/core/services/cleanup/reports';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
+import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import { writeJsonLine } from '../utils/stdout';
 import { KEPT_REASONS, UNLOCATED_REASONS, formatBytes } from './run-cleanup-operation-text';
 
@@ -70,7 +71,7 @@ function render(report: HomeReport): void {
         ? `, ${String(project.eligibleRuns)} run(s) the next pass clears whole`
         : '';
     console.log(
-      `${project.key}: ${formatBytes(project.total)}, ${project.events.toLocaleString('en-US')} event rows${runs}`
+      `${projectLabel(project.key, project.project)}: ${formatBytes(project.total)}, ${project.events.toLocaleString('en-US')} event rows${runs}`
     );
     for (const line of table(project.categories)) console.log(line);
     linked(project.outside);

@@ -43,6 +43,7 @@ describe('gh shim activation', () => {
           name: 'demo',
           repository_url: repositoryUrl,
           default_cwd: '/tmp',
+          storage_key: null,
           kind: 'repo' as const,
         })),
       },
@@ -222,6 +223,7 @@ describe('gh shim activation', () => {
             name: 'services',
             repository_url: null,
             default_cwd: '/tmp/services',
+            storage_key: null,
             kind: 'folder' as const,
           })),
         },
@@ -251,9 +253,19 @@ describe('gh shim activation', () => {
 
 describe('githubAppProject', () => {
   it('names a folder project by its storage slug and a repository project by owner/repo', () => {
-    const base = { default_cwd: '/w' };
+    const base = { default_cwd: '/w', storage_key: null };
     expect(
       githubAppProject({ ...base, kind: 'folder', name: 'My Services', repository_url: null })
+    ).toEqual({ kind: 'folder', slug: 'my-services' });
+    // A rename changes the name, not the slug `githubApp.tokenRepositories` is keyed by.
+    expect(
+      githubAppProject({
+        ...base,
+        kind: 'folder',
+        name: 'Renamed',
+        repository_url: null,
+        storage_key: '_folder/my-services',
+      })
     ).toEqual({ kind: 'folder', slug: 'my-services' });
     expect(
       githubAppProject({

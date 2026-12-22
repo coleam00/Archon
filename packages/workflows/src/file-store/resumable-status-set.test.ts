@@ -40,6 +40,7 @@ const makeStore = async () =>
             name: 'conformance',
             repository_url: null,
             default_cwd: '/conformance',
+            storage_key: null,
             kind: 'repo',
           }
         : null,

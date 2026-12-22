@@ -110,7 +110,7 @@ function getLog(): ReturnType<typeof createLogger> {
  */
 export function createCodebaseChildResolver(
   isolation: IIsolationStore,
-  codebase: Pick<Codebase, 'id' | 'name' | 'default_cwd' | 'kind'>,
+  codebase: Pick<Codebase, 'id' | 'name' | 'default_cwd' | 'kind' | 'storage_key'>,
   surface: {
     /**
      * Base-branch fallback for new child worktrees (the codebase's `default_branch`).
@@ -166,7 +166,7 @@ export function createCodebaseChildResolver(
             identifier,
             baseBranch: surface.baseBranch ? git.toBranchName(surface.baseBranch) : undefined,
             codebaseId: codebase.id,
-            codebaseName: codebase.name,
+            project: codebase,
             canonicalRepoPath: git.toRepoPath(codebase.default_cwd),
             // The parent run's recorded config, as its setup environment is the parent's.
             configRoot: runProjectConfigRoot(req.parentRun.metadata, codebase.default_cwd),

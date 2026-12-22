@@ -47,10 +47,10 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     moveProjectRemedy(project.name)
   );
   expect((await codebases.getCodebase(project.id))?.default_cwd).toBe(absolutePath);
-  await db.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
-    'projects/repo',
-    project.id,
-  ]);
+  await db.query(
+    'UPDATE remote_agent_codebases SET default_cwd = $1, storage_key = NULL WHERE id = $2',
+    ['projects/repo', project.id]
+  );
   for (const read of [
     () => codebases.getCodebase(project.id),
     () => codebases.findCodebaseByRepoUrl('https://example.test/repo'),

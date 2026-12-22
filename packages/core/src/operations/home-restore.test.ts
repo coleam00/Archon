@@ -82,7 +82,8 @@ async function restored(path: string): Promise<RestoreHomeResult> {
 }
 
 /** The key of the test's one project, folder project `restore` at the home. */
-const projectKey = () => projectKeyForCodebase({ name: 'restore', default_cwd: home }, home);
+const projectKey = () =>
+  projectKeyForCodebase({ name: 'restore', default_cwd: home, storage_key: null }, home);
 
 /** A run in the store, ended unless `live`, on item `item` of project `restore` when given. */
 async function addRun(live = false, item?: string): Promise<string> {
