@@ -10,12 +10,18 @@
  * `.env` of its own. `-` reads the script from stdin, as `bun -` does.
  *
  * The script is imported, so Bun loads it as it loads any module (ES module or CommonJS, by
- * its own rules). It is made the main module by setting `Bun.main`: Bun then answers
- * `import.meta.main` itself, in every spelling, and no source text is rewritten.
+ * its own rules). Imports resolve from the project's `node_modules`, package.json `imports` and
+ * tsconfig `paths` as under `bun` (the CLI build autoloads package.json and tsconfig.json),
+ * but a compiled Bun cannot auto-install a package that is not installed: that works only on
+ * source and container runs, which spawn `bun`.
+ *
+ * The script is made the main module by setting `Bun.main`: Bun then answers `import.meta.main`
+ * itself, in every spelling, and no source text is rewritten.
  */
 import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { EMBEDDED_BUN_SCRIPT_FLAG } from '@archon/paths/cli-command';
 
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -50,7 +56,7 @@ function stdinModule(code: string): string {
 export async function runEmbeddedScript(args: readonly string[]): Promise<void> {
   const [preload, source] = args;
   if (!preload || !source) {
-    console.error('usage: archon --internal-run-bun-script <preload file> <script file | ->');
+    console.error(`usage: archon ${EMBEDDED_BUN_SCRIPT_FLAG} <preload file> <script file | ->`);
     process.exit(2);
   }
   try {

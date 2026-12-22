@@ -177,11 +177,16 @@ for target_pair in "${TARGETS[@]}"; do
     # directory unless told not to. Providers run in the target repository, so
     # autoloading would undo strip-cwd-env.ts and hand the repository's keys to
     # them; source mode passes --no-env-file for the same reason.
+    # Only the CLI runs script steps (a compiled `archon serve` runs them through it, on
+    # its own Bun), so only it reads the project's package.json and tsconfig.json at run
+    # time: a step's `node_modules` imports, `imports` map and `paths` aliases resolve as
+    # they do under `bun`.
+    build_flags=(--compile --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig)
+    if [ "$entry" = 'packages/cli/src/entry.ts' ]; then
+      build_flags+=(--compile-autoload-package-json --compile-autoload-tsconfig)
+    fi
     bun build \
-      --compile \
-      --minify \
-      --no-compile-autoload-dotenv \
-      --no-compile-autoload-bunfig \
+      "${build_flags[@]}" \
       --target="$target" \
       --outfile="$output" \
       "$entry"

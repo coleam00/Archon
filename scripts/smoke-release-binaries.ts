@@ -14,7 +14,8 @@
  *   Slack chat plugin  packages/chat-slack/src/test/smoke.ts
  *   archon serve       scripts/smoke-serve.ts
  *   script steps       scripts/smoke-script-steps.ts: inline and named `runtime: bun` steps run
- *                      with no bun on the PATH
+ *                      with no bun on the PATH and import a node_modules package, a tsconfig
+ *                      alias and a package.json imports entry
  *   provider plugins   each mode of packages/core/src/test/provider-plugin-smoke.ts: initialize,
  *                      Claude Code missing and installed (not on Windows), Pi Bedrock, Pi
  *                      OAuth, Pi OAuth doctor, Pi image

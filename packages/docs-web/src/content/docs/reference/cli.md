@@ -51,7 +51,7 @@ archon doctor
 
 The Forge config check fails when the `forge:` block of `~/.archon/config.yaml` is not valid, with the error every use of the forge gives. The Chat config check fails when the server would refuse a [`chat.plugins`](/reference/configuration/#run-a-chat-plugin-from-a-command) entry before starting it. Both name the plugins the config runs from a command. They start no plugin and contact no forge or chat platform.
 
-The Script runtimes check warns when a discovered workflow has a `bun` or `uv` script node, including in a loop group or a composed fan-out body, and that runtime is not found on the PATH a run from the current directory gets on this host: the project's `env:` over Archon's own environment, looked up as the run looks it up before it spawns. A run's checkout can be a worktree, so a relative PATH entry is resolved against the current directory. It warns once per missing runtime, names how many workflows need it and how to install it, and does not change the exit code. Workflows from installed plugins count.
+The Script runtimes check warns when a discovered workflow has a `bun` or `uv` script node, including in a loop group or a composed fan-out body, and that runtime is not found on the PATH a run from the current directory gets on this host: the project's `env:` over Archon's own environment, looked up as the run looks it up before it spawns. A run's checkout can be a worktree, so a relative PATH entry is resolved against the current directory. It warns once per missing runtime, names how many workflows need it and how to install it, and does not change the exit code. A compiled Archon runs `bun` steps on its own Bun, so it never warns that `bun` is missing. Workflows from installed plugins count.
 
 Doctor does not check forge access for the bundled SDLC pack. The engine checks it when a run of a pack workflow starts, and [`archon forge check`](/reference/forge/#check-forge-access-before-a-run-spends) answers the same question without starting one. See [Use the forge path in the SDLC pack](/reference/forge/#use-the-forge-path-in-the-sdlc-pack).
 
@@ -3766,7 +3766,7 @@ archon validate commands my-command       # Validate a single command
 
 Checks: file exists, non-empty, valid name.
 
-Without a name, it also validates the scripts in `.archon/scripts/` and warns when a script's `bun` or `uv` runtime is not found on the PATH a run gets (the project's `env:` over Archon's environment), as `validate workflows` and `doctor` check it.
+Without a name, it also validates the scripts in `.archon/scripts/` and warns when a script's `bun` or `uv` runtime is not found on the PATH a run gets (the project's `env:` over Archon's environment), as `validate workflows` and `doctor` check it. A compiled Archon runs `bun` scripts on its own Bun, so it does not warn about `bun`.
 
 Like `validate workflows`, it does not create a missing `~/.archon/config.yaml`, and a `config.yaml` that cannot be parsed or validated fails it with the error a run would give.
 

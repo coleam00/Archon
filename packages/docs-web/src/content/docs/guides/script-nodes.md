@@ -56,7 +56,7 @@ nodes:
 ```
 
 The file `.archon/scripts/fetch-github-pages.ts` is loaded and executed with
-`bun --no-env-file run <path>`.
+`bun --no-env-file run <path>` (a compiled Archon runs it on its own Bun, with no `bun` on PATH).
 
 ## How It Works
 
@@ -75,6 +75,7 @@ The file `.archon/scripts/fetch-github-pages.ts` is loaded and executed with
    below), it's treated as inline code. Otherwise it's treated as a named-script
    reference.
 3. **Dispatch.**
+   - A compiled Archon runs both `bun` forms on its own Bun instead of spawning `bun`.
    - `runtime: bun` + inline → `bun --no-env-file --preload=<file> -` (code on stdin)
    - `runtime: bun` + named  → `bun --no-env-file run --preload=<file> <path>`
    - `runtime: uv` + inline  → `uv run --no-project --isolated --project <run dir> [--with dep ...] python -c '<code>'`
@@ -394,9 +395,12 @@ a per-run ephemeral environment:
 ```
 
 - **Version pinning** — any PEP 508 specifier works (`pkg==1.2.3`, `pkg>=2,<3`).
-- **Bun ignores `deps`** — Bun auto-installs imported packages on first run, so
-  the validator emits a warning if you set `deps` with `runtime: bun`. Remove
-  the field, or switch to `uv` if you need explicit dependency management.
+- **Bun ignores `deps`** — on a source or container run, Bun auto-installs
+  imported packages on first run, so the validator emits a warning if you set
+  `deps` with `runtime: bun`. Remove the field, or switch to `uv` if you need
+  explicit dependency management. A compiled Archon runs bun steps on its own
+  Bun, which cannot auto-install: a package a script imports must be installed
+  in the project's `node_modules`.
 - **No persistent environment** — each run is isolated; there is no `requirements.txt`
   or lockfile to maintain.
 - **The target repository's uv project does not apply** — a uv node runs outside
