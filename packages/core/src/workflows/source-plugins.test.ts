@@ -957,9 +957,9 @@ async function overdueObserver(waits: Partial<StoredItemWait>[], readPastDeadlin
   const observer = createItemWaitObserver({
     sources: {
       ...sources,
-      observe: (sourceInstanceId, passed, reader) => {
+      observe: (sourceInstanceId, passed, reader, pinnedRead) => {
         observed.push([...passed]);
-        return sources.observe(sourceInstanceId, passed, reader);
+        return sources.observe(sourceInstanceId, passed, reader, pinnedRead);
       },
     },
     store: waitStore(waits),

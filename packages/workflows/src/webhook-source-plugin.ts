@@ -55,9 +55,8 @@ export interface ObservedItemWait {
   /** The run that left the wait. */
   runId: string;
   /**
-   * The repository URL of the project of the run that left the wait, when it has one. A
-   * plugin may instead read a repository its binding pins; the engine admits that read when
-   * the project's checkout has a remote there, as a fork clone has at its upstream.
+   * The repository URL of the project of the run that left the wait, when it has one. For a
+   * binding that pins a repository, `pinnedRead` says where the wait is read instead.
    */
   remote: string | null;
   /**
@@ -67,6 +66,30 @@ export interface ObservedItemWait {
    */
   pastDeadline?: true;
 }
+
+/**
+ * Where a wait is read for a binding that pins a repository:
+ * - `read`: at `remote`. The wait's project owns the repository: its registered URL, or a
+ *   remote of its checkout, points there, as a fork clone's `upstream` does.
+ * - `other-project`: nowhere. The binding is for another project and cannot wake this wait.
+ * - `unserved`: nowhere, because no remote of the binding's own launch checkout points at the
+ *   repository it pins, or that checkout's remotes cannot be read.
+ * - `failed`: unknown, because the remotes of the wait's project checkout cannot be read.
+ */
+export type PinnedRead =
+  | { kind: 'read'; remote: string }
+  | { kind: 'other-project' }
+  | { kind: 'unserved' | 'failed'; reason: string };
+
+/**
+ * Asks the engine for a `PinnedRead`; `cwd` is the binding's `launch.cwd`. The engine
+ * holds the forge reads to the same answer.
+ */
+export type PinnedReadOf = (input: {
+  wait: ObservedItemWait;
+  repo: { host: string; path: string };
+  cwd: string;
+}) => Promise<PinnedRead>;
 
 export const observedLabelReadSchema = z
   .object({
@@ -146,7 +169,7 @@ export const unservedBindingsSchema = z.array(unservedBindingSchema);
  * key of an item a wait is on; the open items of a repository with a label a declared read
  * names; and when a label was added to an issue or pull request that list returned in the
  * same call, as the kind it was listed as. A wait names a commit, branch or pull request in
- * its `remote`, and in each repository its project's checkout has a remote at.
+ * the repositories its project owns, the ones `pinnedRead` answers `read` for.
  */
 export interface SourceForgeReader {
   commitChecks(input: { remote: string; revision: string }): Promise<CommitChecksObservation>;
@@ -269,6 +292,7 @@ export interface WebhookSourcePlugin {
     labels: readonly (ObservedLabelRead & { seenSince: string | null })[];
     openedIssues?: readonly (ObservedOpenedIssueRead & { since: string })[];
     forge: SourceForgeReader;
+    pinnedRead: PinnedReadOf;
   }): Promise<SourceObservationInput>;
 }
 
