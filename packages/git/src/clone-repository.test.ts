@@ -445,6 +445,19 @@ describe('git utilities', () => {
         "fatal: unable to access 'https://example.test/no space/not found/': Could not resolve host: example.test\n",
         'git clone failed',
       ],
+      // Captured from git 2.54.0: a refused SSH connection, a missing file:// repository, a refused SSH key.
+      [
+        "Cloning into '/tmp/target'...\nssh: connect to host 127.0.0.1 port 1: Connection refused\r\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n",
+        'git clone failed',
+      ],
+      [
+        "Cloning into '/tmp/target'...\nfatal: '/nonexistent/repo.git' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n",
+        'git clone failed',
+      ],
+      [
+        "Cloning into '/tmp/target'...\ngit@github.com: Permission denied (publickey).\r\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n",
+        'git clone failed',
+      ],
     ])('keeps other clone failures unclassified: %s', async (stderr, message) => {
       execSpy.mockRejectedValue(Object.assign(new Error(message), { code: 128, stderr }));
 
