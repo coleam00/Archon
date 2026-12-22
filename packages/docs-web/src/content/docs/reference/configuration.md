@@ -805,7 +805,6 @@ Environment variables override all other configuration. They are organized by ca
 | `ARCHON_INSTALL_HOME` | The install's home, read only when `ARCHON_HOME` is empty or unset. Archon sets it, with `ARCHON_HOME` empty, for workflow agent nodes and chat turns (see [durable state documents](/reference/workflow-language/#durable-state-documents)); you do not set it yourself. | unset |
 | `PORT` | HTTP server listen port | `3090` (auto-allocated in worktrees) |
 | `LOG_LEVEL` | Logging verbosity (`fatal`, `error`, `warn`, `info`, `debug`, `trace`). Read from the environment or from `~/.archon/.env` or `.archon/.env`. CLI commands other than `archon serve` log at `warn` unless `--verbose` or `LOG_LEVEL=debug`/`trace` is set (a quieter `LOG_LEVEL` such as `error` is kept); see [CLI logs](/reference/cli/#logs). At `debug` or `trace`, each DAG run compares the usage totals it writes to the run with the sum of its node events, and logs `dag.run_usage_reconciliation_mismatch` with both figures when they differ. | `info` |
-| `BOT_DISPLAY_NAME` | Bot name shown in batch-mode "starting" messages | `Archon` |
 | `DEFAULT_AI_ASSISTANT` | Fallback AI assistant when no config file sets the assistant. Overridden by `defaultAssistant` in global config or `assistant` in repo config. Must match a registered provider id. | Only registered provider, otherwise unset |
 | `MAX_CONCURRENT_CONVERSATIONS` | Maximum concurrent AI conversations | `10` |
 | `SESSION_RETENTION_DAYS` | Delete inactive sessions older than N days. Must be a positive integer; invalid values stop startup. | `30` |
@@ -855,6 +854,7 @@ These variables configure the `chat-slack` plugin. In Docker, a nonempty `SLACK_
 | `WEBHOOK_SECRET` | HMAC SHA-256 secret for GitHub webhook signature verification | -- |
 | `GITHUB_ALLOWED_USERS` | Comma-separated GitHub usernames for whitelist (case-insensitive) | Open access |
 | `GITHUB_BOT_MENTION` | @mention name the bot responds to in issues/PRs | Falls back to `BOT_DISPLAY_NAME` |
+| `BOT_DISPLAY_NAME` | The @mention the GitHub bot answers to when `GITHUB_BOT_MENTION` is not set. It is not shown as a name anywhere. | Falls back to `botName` in the global config (`Archon`) |
 
 ### Per-user GitHub identity (App mode, optional)
 
