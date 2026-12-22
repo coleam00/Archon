@@ -11,6 +11,7 @@ function raw(
   return {
     codebase_id: null,
     started_at: '2026-06-05T10:00:00Z',
+    operator_actions: { pause: false },
     ...over,
   };
 }

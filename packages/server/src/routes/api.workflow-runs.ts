@@ -118,7 +118,9 @@ type KnownPath = z.infer<typeof workflowRunDetailSchema>['run']['known_paths'][n
 async function readRunRoot(run: Pick<WorkflowRun, 'id' | 'parent_run_id'>) {
   if (!run.parent_run_id) return null;
   const root = (await workflowDb.getRunAncestry(run.id)).at(-1);
-  return root === undefined ? null : { id: root.id, codebase_id: root.codebase_id };
+  return root === undefined || root.parent_run_id !== null
+    ? null
+    : { id: root.id, codebase_id: root.codebase_id };
 }
 
 /**

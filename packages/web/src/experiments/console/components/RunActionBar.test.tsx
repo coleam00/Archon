@@ -317,7 +317,7 @@ test('a sub-run labels the immediate parent when the root is unavailable', () =>
   expect(link?.textContent).toMatch(/^Open parent run /);
 });
 
-test('renders the pause action the server projects, even when the run has a parent', () => {
+test('does not offer Pause from a sub-run even when a malformed payload allows it', () => {
   const run = toRun({
     id: 'sub-run',
     workflow_name: 'implement',
@@ -333,7 +333,7 @@ test('renders the pause action the server projects, even when the run has a pare
       <RunActionBar run={run} />
     </MemoryRouter>
   );
-  expect([...document.body.querySelectorAll('button')].map(button => button.textContent)).toContain(
+  expect([...document.body.querySelectorAll('button')].map(button => button.textContent)).not.toContain(
     'Pause'
   );
   expect(document.body.querySelector('a')).toBeNull();

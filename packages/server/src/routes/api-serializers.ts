@@ -114,7 +114,7 @@ function toApiRunActions(
   row: Pick<WorkflowRun, 'status' | 'parent_run_id' | 'metadata'>
 ): ApiWorkflowRun['operator_actions'] {
   return {
-    pause: row.status === 'running' && row.parent_run_id === null && operatorPause(row) === null,
+    pause: row.status === 'running' && row.parent_run_id === null,
   };
 }
 
