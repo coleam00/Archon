@@ -25,9 +25,10 @@ import {
   type WakeRetentionResult,
 } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { archonEnvFiles } from '@archon/paths/env-loader';
 import { currentProcessOwner } from '@archon/paths/process-owner';
-import { cliProgramArguments, installationOf } from '../utils/cli-program-arguments';
+import { installationOf } from '../utils/cli-program-arguments';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { drainFailureReasons } from '@archon/core/operations/queued-start-drain';
 import { workflowWakeScheduleTarget } from './wake-schedule';
@@ -130,7 +131,7 @@ export async function followedWakeJob(
     identity,
     lastPass: wakeLastPassPath(target),
     key,
-    installation: installationOf(cliProgramArguments()),
+    installation: installationOf(archonCliInvocation()),
     revision,
   };
 }

@@ -36,6 +36,7 @@ import {
   refusalStartsAgainText,
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
+import { runStopRequest } from './schemas/run-stop-request';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import {
   isRemovedPauseReason,
@@ -90,8 +91,6 @@ export function childBlockLines(block: {
           `\`${command('attention')}\` in its project, or \`${command('attention --project <project>')}\` from anywhere`,
       ];
 }
-
-/** Text on one line, so one fact stays one line of the block. */
 
 type Ask = Extract<AttentionQueueItem, { kind: 'ask' }>;
 /** The queue item of one kind. */
@@ -629,7 +628,7 @@ const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text
 
 /**
  * What a run needs from outside and how to answer it, one line each, with commands spelled
- * for `surface`. Empty when it needs nothing. A stall's next steps are CLI-spelled on every
+ * for `surface`. Empty when it needs nothing, as a run asked to stop does. A stall's next steps are CLI-spelled on every
  * surface: `logs` exists only in the CLI, and chat reaches `end-turn` only as a tool.
  *
  * An operator pause is read from the run because `runAttention` reports none for it. A run an
@@ -641,6 +640,7 @@ export function runAttentionLines(
   run: RunAttentionInput,
   limit?: LimitFailure
 ): string[] {
+  if (runStopRequest(run) !== undefined) return [];
   const resume = `\`${spellRunCommand(surface, 'resume', run.id)}\``;
   const pause = operatorPause(run);
   if (pause?.state === 'paused')

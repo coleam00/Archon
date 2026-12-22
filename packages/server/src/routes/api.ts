@@ -18,11 +18,8 @@ import type { WebAdapter } from '../adapters/web';
 import { dagNodeSseEventSchema } from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
 import type { AttentionRouter } from '../services/attention-router';
-import {
-  createProjectForgeReader,
-  hostForgeAccess,
-  projectCredentialEnv,
-} from '../services/project-forge';
+import { createProjectForgeReader } from '../services/project-forge';
+import { hostForgeAccess, projectCredentialEnv } from '@archon/adapters/project-forge-access';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
 import { serverForgeOptions } from '../services/forge-options';

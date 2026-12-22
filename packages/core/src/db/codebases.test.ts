@@ -533,14 +533,14 @@ describe('codebases', () => {
         .mockResolvedValueOnce(createQueryResult([], 1))
         .mockResolvedValueOnce(createQueryResult([{ ...mockCodebase, name: 'user/repo' }]));
 
-      expect((await renameCodebase(mockCodebase.id, 'user/repo')).name).toBe('user/repo');
+      expect((await renameCodebase(mockCodebase.id, 'user/repo')).project.name).toBe('user/repo');
 
       expect(mockQuery.mock.calls.slice(0, 3)).toEqual([
         ['SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [expect.any(String)]],
         ['SELECT * FROM remote_agent_codebases'],
         [
-          'UPDATE remote_agent_codebases SET name = $1, storage_key = COALESCE(storage_key, $2), updated_at = NOW() WHERE id = $3',
-          ['user/repo', '_local/test-project', mockCodebase.id],
+          'UPDATE remote_agent_codebases SET name = $1, repository_url = $2, storage_key = COALESCE(storage_key, $3), updated_at = NOW() WHERE id = $4',
+          ['user/repo', mockCodebase.repository_url, '_local/test-project', mockCodebase.id],
         ],
       ]);
     });
@@ -551,7 +551,9 @@ describe('codebases', () => {
         .mockResolvedValueOnce(createQueryResult([mockCodebase]))
         .mockResolvedValueOnce(createQueryResult([mockCodebase]));
 
-      expect(await renameCodebase(mockCodebase.id, mockCodebase.name)).toEqual(mockCodebase);
+      expect((await renameCodebase(mockCodebase.id, mockCodebase.name)).project).toEqual(
+        mockCodebase
+      );
       expect(mockQuery.mock.calls.some(([sql]) => String(sql).startsWith('UPDATE'))).toBe(false);
     });
 

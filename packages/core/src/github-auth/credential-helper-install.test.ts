@@ -239,7 +239,7 @@ describe('installCredentialHelper', () => {
     const result = await installCredentialHelper('/tmp/some-worktree');
     expect(result.kind).toBe('failed');
     if (result.kind !== 'failed') throw new Error('unreachable');
-    expect(result.error.message).toContain('Failed to remove credentials from remote.origin.url');
+    expect(result.error.message).toContain('Failed to rewrite remote.origin.url');
   });
 
   for (const key of ['remote.origin.url', 'remote.origin.pushurl']) {

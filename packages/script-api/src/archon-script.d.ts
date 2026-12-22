@@ -946,6 +946,25 @@ declare module 'archon:script' {
         }>;
       };
     };
+    'repo.identity': {
+      readonly request: {
+        readonly repo: {
+          readonly host: string;
+          readonly path: string;
+          readonly hostClaim?: true;
+          readonly claimHost?: string;
+        };
+      };
+      readonly result: {
+        readonly repo: {
+          readonly host: string;
+          readonly path: string;
+          readonly hostClaim?: true;
+          readonly claimHost?: string;
+        };
+        readonly current_path: string;
+      };
+    };
     'pr.merge': {
       readonly request: {
         readonly ref: {

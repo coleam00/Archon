@@ -18,7 +18,6 @@ import type {
   WorkflowRunStatus,
 } from './schemas';
 import { isChildBlockReleased, readChildBlock } from './schemas';
-import { readRunStopRequest } from './schemas/run-stop-request';
 import { checkoutUse, continuablePauseCursor } from './store';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 
@@ -133,15 +132,15 @@ export async function maybeResumeParentRun(
 
 /**
  * True when `run` is paused blocked on sub-runs that, as the store reads them now, release
- * it (`isChildBlockReleased`). False for any other run, and for one asked to stop: a resume
- * would clear that request.
+ * it (`isChildBlockReleased`). False for any other run, and for one asked to stop, which
+ * `readChildBlock` reads as not blocked: a resume would clear that request.
  */
 export async function isChildBlockReleasedNow(
   deps: WorkflowDeps,
   run: WorkflowRun
 ): Promise<boolean> {
   const block = readChildBlock(run);
-  if (block === undefined || readRunStopRequest(run.metadata) !== undefined) return false;
+  if (block === undefined) return false;
   const statusById = new Map(
     (await deps.store.findChildRuns(run.id)).map(child => [child.id, child.status])
   );

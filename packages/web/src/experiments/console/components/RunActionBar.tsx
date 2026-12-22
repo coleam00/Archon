@@ -17,9 +17,11 @@ interface RunActionBarProps {
   run: Run;
 }
 
-function offersRunningAbandon(run: Run, cancelOffersAbandon: boolean): boolean {
+/** Abandon of a run that needs its process: a running one, or a paused one asked to stop. */
+function offersOwnerlessAbandon(run: Run, cancelOffersAbandon: boolean): boolean {
   return (
-    run.status === 'running' && (cancelOffersAbandon || run.ownerObservation === 'unreachable')
+    (run.status === 'running' || run.stopping === true) &&
+    (cancelOffersAbandon || run.ownerObservation === 'unreachable')
   );
 }
 
@@ -29,7 +31,8 @@ function offersRunningAbandon(run: Run, cancelOffersAbandon: boolean): boolean {
  *               once cancel was refused because no live owner answered or it could not
  *               be stopped. Abandon is then how the operator releases a run whose
  *               process is gone.
- *   paused    → Abandon for attention and provider-limit waits; Resume too for a
+ *   paused    → once asked to stop, only Abandon when the server reports the owner unreachable;
+ *               Abandon for attention and provider-limit waits; Resume too for a
  *               provider-limit wait (it continues by itself, Resume tries sooner);
  *               AttentionAnswerPanel answers attention waits
  *   failed    → Resume · Abandon · Re-run; no Resume for a run whose record the server
@@ -43,7 +46,8 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
 
   const abandonableWait =
     run.attention?.kind === 'attention' || run.attention?.kind === 'usage_limit';
-  if (run.status === 'paused' && !abandonableWait) return null;
+  const ownerlessAbandon = offersOwnerlessAbandon(run, cancelOffersAbandon);
+  if (run.status === 'paused' && !abandonableWait && !ownerlessAbandon) return null;
   // An attention wait is answered in its own panel; only one paused before answers
   // existed still continues with a bare resume.
   const canResume = offersResume(run) && resumeRefused?.closed !== true;
@@ -61,7 +65,7 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
           <CancelButton busy={busy} onClick={() => void call('cancel')} />
         ) : null}
 
-        {offersRunningAbandon(run, cancelOffersAbandon) ? (
+        {ownerlessAbandon ? (
           <AbandonButton busy={busy} onClick={() => void call('abandon')} />
         ) : null}
 

@@ -826,7 +826,7 @@ Commands:
   project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
                              Register a project before its first run: clone --url, or register --path in place
                              (--folder for a directory to run in place, with or without git)
-  project rename --project <id|name> --name <name> [--data-file <path|->] [--json]
+  project rename --project <id|name> --name <name> [--repository <owner/repo>] [--data-file <path|->] [--json]
                              Rename a project; refused when another project has the name
   project move --project <id|name> --path <path> [--data-file <path|->] [--json]
                              Move a project to another checkout path; refused on a held checkout or a storage move

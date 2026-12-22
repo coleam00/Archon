@@ -18,6 +18,7 @@ import {
 } from '@archon/core/workflows/wake-last-pass';
 import { sourcesArgument } from '@archon/core/workflows/old-event-sources';
 import { getArchonHome } from '@archon/paths';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import {
   archonCommand,
   WAKE_SCHEDULE_INSTALL_COMMAND,
@@ -25,11 +26,7 @@ import {
   wakeScheduleInstallArgs,
 } from '@archon/workflows/wake-schedule-commands';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
-import {
-  cliProgramArguments,
-  installationOf,
-  scheduledCliProgramArguments,
-} from '../utils/cli-program-arguments';
+import { installationOf, scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { parseIntervalSeconds } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
@@ -160,7 +157,7 @@ export async function installWakeJob(
   if (
     legacy &&
     (legacy.key === undefined || sourcesArgument(legacy.programArguments) !== undefined) &&
-    installationOf(legacy.programArguments) === installationOf(cliProgramArguments())
+    installationOf(legacy.programArguments) === installationOf(archonCliInvocation())
   ) {
     const intervalSeconds = await rewriteWakeJob(config, legacy, installed.status, scheduler);
     return {
@@ -353,7 +350,7 @@ export function describeWakeJobHealth(
 
 async function status(config: NativeScheduleConfig): Promise<Outcome> {
   const read = await readWakeJob(config);
-  const installation = installationOf(cliProgramArguments());
+  const installation = installationOf(archonCliInvocation());
   const passesHere = wakeJobPassesOn(read, installation, engineFingerprint()) ?? null;
   const job = read.installed ? { ...read, passesHere } : read;
   if (!job.installed) return { result: { installed: false }, text: NOT_INSTALLED };

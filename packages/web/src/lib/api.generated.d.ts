@@ -2612,7 +2612,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectListResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2672,7 +2672,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectAddResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2736,7 +2736,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Rename a registered project */
+    /** Rename a registered project; with repository, also follow a repository its forge renamed or transferred, which rewrites the git remotes of its checkout */
     post: {
       parameters: {
         query?: never;
@@ -2759,7 +2759,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRenameResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2786,7 +2786,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name or holds the new path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /** @description The project is kept: another project has the new name or holds the new repository or path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2862,7 +2862,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectMoveResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2889,7 +2889,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name or holds the new path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /** @description The project is kept: another project has the new name or holds the new repository or path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2967,7 +2967,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectSetResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3061,7 +3061,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRemoveResult'];
           };
         };
-        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: several projects have the name, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, the project cannot follow the repository given for a rename, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3088,7 +3088,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name or holds the new path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /** @description The project is kept: another project has the new name or holds the new repository or path, or the new path would move its worktrees; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -11473,6 +11473,12 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
@@ -11481,7 +11487,7 @@ export interface components {
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
       /**
-       * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
+       * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
        */
       owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
@@ -11513,7 +11519,7 @@ export interface components {
       }[];
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
-      /** @description An operator cancelled the running run and its executor has not stopped it yet. Read it only while the run is running. */
+      /** @description The stored record of a cancel, which an ended run may keep. Read `stop_request` to know whether the run is stopping. */
       stop_requested?: {
         /** Format: date-time */
         at: string;
@@ -12241,7 +12247,7 @@ export interface components {
         by: string | null;
       };
     };
-    /** @description A running run that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead. */
+    /** @description A run, running or paused, that was asked to stop (`runCancel`, or `runAbandon` of a run above it), until its executor has stopped it and records it cancelled. Any question it had is withdrawn. It asks nothing of anyone and closes by itself; when its executor is gone it is an `owner_lost` item instead. */
     AttentionQueueStoppingItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -13675,6 +13681,16 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'remote_held';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'follow_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'storage_would_move';
           message: string;
         }
@@ -13731,10 +13747,13 @@ export interface components {
         id: string;
         name: string;
       };
+      repository?: string;
+      remotes?: string[];
     };
     ProjectRenameInput: {
       project: string;
       name: string;
+      repository?: string;
     };
     ProjectMoveResult: {
       project: {
@@ -21758,7 +21777,7 @@ export interface components {
       }[];
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
-      /** @description An operator cancelled the running run and its executor has not stopped it yet. Read it only while the run is running. */
+      /** @description The stored record of a cancel, which an ended run may keep. Read `stop_request` to know whether the run is stopping. */
       stop_requested?: {
         /** Format: date-time */
         at: string;
@@ -21897,6 +21916,12 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+      } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
@@ -21905,7 +21930,7 @@ export interface components {
        */
       resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
       /**
-       * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
+       * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
        */
       owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
@@ -22041,6 +22066,12 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+      } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
       } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
@@ -22242,7 +22273,7 @@ export interface components {
         parent_platform_id?: string;
         conversation_platform_id: string | null;
         /**
-         * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
+         * @description What this server observes about the run's execution owner while its state needs one (running, paused after it was asked to stop, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
          * @enum {string|null}
          */
         owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
@@ -22996,6 +23027,12 @@ export interface components {
         };
         /** Format: date-time */
         pausedAt: string | null;
+      } | null;
+      /** @description Set while the run is stopping: it was asked to stop (`runCancel`, or `runAbandon` of a run above it) and its executor has not recorded it cancelled yet, with when and who asked. A stopping run may read running or paused; it asks nothing and takes no answer. Null otherwise. Derived from the run row; a resume ends it. */
+      stop_request: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
       } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;

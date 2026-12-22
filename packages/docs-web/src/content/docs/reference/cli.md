@@ -43,7 +43,7 @@ After you pick the default assistant, the wizard offers an optional default chat
 
 ### `doctor`
 
-Verify your Archon setup. Runs a checklist of common failure points: installed provider versions and unavailable-plugin reasons, diagnostics for each provider in use, the configured assistant's native login, database reachability and any missing engine tables, how Archon was installed (a source checkout, Homebrew, the quick installer or Docker, which decides how it is [updated](#update)), workspace writability, bundled defaults, the project a run from this directory would use (a folder project with its contained repos, or a repository not registered yet), the target repo `.env` keys kept out of runs, the script runtimes discovered workflows need, whether each stored tier, alias and `assistants.<provider>.modelReasoningEffort` sets an effort its model offers, telemetry state, AI credentials connected in Archon, adapter token pings (Slack, best-effort), and whether `ARCHON_PUBLIC_URL` is set, valid, and answers `/mcp` with Archon's own `Bearer` challenge (see [Public URL for hosted AI clients](/deployment/public-url/)). Doctor exits 1 when any check fails and 0 when every check passes or is skipped. A warning does not change the exit code; the summary line counts warnings instead of reporting that all checks passed. Adapter pings report `skip` on network errors, so a flaky connection does not fail the run. `archon setup` offers to run doctor when it finishes.
+Verify your Archon setup. Runs a checklist of common failure points: installed provider versions and unavailable-plugin reasons, diagnostics for each provider in use, the configured assistant's native login, database reachability and any missing engine tables, how Archon was installed (a source checkout, Homebrew, the quick installer or Docker, which decides how it is [updated](#update)), workspace writability, bundled defaults, the project a run from this directory would use (a folder project with its contained repos, or a repository not registered yet), whether a registered project's repository was renamed or transferred, the target repo `.env` keys kept out of runs, the script runtimes discovered workflows need, whether each stored tier, alias and `assistants.<provider>.modelReasoningEffort` sets an effort its model offers, telemetry state, AI credentials connected in Archon, adapter token pings (Slack, best-effort), and whether `ARCHON_PUBLIC_URL` is set, valid, and answers `/mcp` with Archon's own `Bearer` challenge (see [Public URL for hosted AI clients](/deployment/public-url/)). Doctor exits 1 when any check fails and 0 when every check passes or is skipped. A warning does not change the exit code; the summary line counts warnings instead of reporting that all checks passed. Adapter pings report `skip` on network errors, so a flaky connection does not fail the run. `archon setup` offers to run doctor when it finishes.
 
 ```bash
 archon doctor
@@ -52,6 +52,8 @@ archon doctor
 The Forge config check fails when the `forge:` block of `~/.archon/config.yaml` is not valid, with the error every use of the forge gives. The Chat config check fails when the server would refuse a [`chat.plugins`](/reference/configuration/#run-a-chat-plugin-from-a-command) entry before starting it. Both name the plugins the config runs from a command. They start no plugin and contact no forge or chat platform.
 
 The Script runtimes check warns when a discovered workflow has a `bun` or `uv` script node, including in a loop group or a composed fan-out body, and that runtime is not found on the PATH a run from the current directory gets on this host: the project's `env:` over Archon's own environment, looked up as the run looks it up before it spawns. A run's checkout can be a worktree, so a relative PATH entry is resolved against the current directory. It warns once per missing runtime, names how many workflows need it and how to install it, and does not change the exit code. Workflows from installed plugins count.
+
+The Project repositories check asks each project's forge, through its plugin and with the project's credential, where the recorded remote leads now. It warns when the forge answers with another repository, and prints the [`project rename`](#project-rename) command that makes the project follow it, or names the project that blocks it. It changes nothing itself, and a difference in letter case alone is no move. What it could not ask is one skipped row with the reason for each project: no plugin or no [`repo.identity`](/reference/forge/) for the forge, a missing or refused credential, a repository that is deleted or not visible to the credential, or no answer in time. Folder projects and projects with no recorded remote are left out. See [A repository was renamed or transferred](/reference/troubleshooting/#a-repository-was-renamed-or-transferred).
 
 Doctor does not check forge access for the bundled SDLC pack. The engine checks it when a run of a pack workflow starts, and [`archon forge check`](/reference/forge/#check-forge-access-before-a-run-spends) answers the same question without starting one. See [Use the forge path in the SDLC pack](/reference/forge/#use-the-forge-path-in-the-sdlc-pack).
 
@@ -829,7 +831,7 @@ archon workflow run --workflow archon-ship --project my-app \
 
 `--project` names a registered project by id, name or key (`archon project list` shows them); register one with [`project add`](#project-add). The run works in that project's registered checkout, not in the directory the command runs in. A relative `--config` or `--input-file` path resolves from the directory the command runs in (or `--cwd`): the CLI reads the file and the start carries its content. The start runs as the CLI's user, `ARCHON_USER_ID`, else `$USER`; with neither set, it is refused.
 
-**What it does.** The start is recorded for this install's trigger host, which admits it, queues it or refuses it, as it does every start. The CLI then drains that host, so an admitted run starts at once in a detached background executor, and the command follows it: it prints the run's transcript as text, as [`workflow logs <run-id> --follow --format text`](#workflow-logs) does, until the run ends or waits for an operator. A run paused on a time, event or usage-limit wait, or on its child runs, has not ended, and following goes on. For a usage-limit wait the command prints, on stderr, what [`workflow get`](#workflow-get) says of it: which credential ran out and how to switch it, when the failure recorded one. When such a wait comes due, the follower starts one detached [`workflow wake`](#workflow-wake) pass, so the run continues on a machine with no wake job.
+**What it does.** The start is recorded for this install's trigger host, which admits it, queues it or refuses it, as it does every start. The CLI then drains that host, so an admitted run starts at once in a detached background executor, and the command follows it: it prints the run's transcript as text, as [`workflow logs <run-id> --follow --format text`](#workflow-logs) does, until the run ends or waits for an operator. A run paused on a time, event or usage-limit wait, or on its child runs, has not ended, and following goes on; nor has a paused run [asked to stop](#workflow-cancel), which is followed until it is recorded `cancelled`. For a usage-limit wait the command prints, on stderr, what [`workflow get`](#workflow-get) says of it: which credential ran out and how to switch it, when the failure recorded one. When such a wait comes due, the follower starts one detached [`workflow wake`](#workflow-wake) pass, so the run continues on a machine with no wake job.
 
 | Exit | When |
 |------|------|
@@ -2911,7 +2913,7 @@ on `code`, never on `message`:
 | `run_deleted` | The run behind the item was deleted, so nobody may act on it |
 | `item_closed` | The item is no longer open; `closedAs` (`answered`, `withdrawn`, `replaced`, `met`) says how, when the store records it |
 | `item_moved` | The pause the ref named is over; `movedTo` is the ref of what its run asks now |
-| `takes_no_answer` | The item is open but no answer moves it (a stall, an overdue wait, a stop, or a start no run holds, such as a refused start); `item` is the item, with what does. The text prints the item's lines |
+| `takes_no_answer` | The item is open but no answer moves it (a stall, an overdue wait, a stopped item, a run asked to stop, or a start no run holds, such as a refused start); `item` is the item, with what does. The text prints the item's lines |
 | `not_withdrawable` | Only an ask, or the waits a completed run left, can be withdrawn |
 | `not_event_wait` | Only an event wait takes a [signal](#workflow-signal); the ref names another pause or item |
 | `not_labelable` | Only an open `wait: attention` pause a run holds takes labels, not an ask a completed run left |
@@ -3058,7 +3060,7 @@ The command records the request and returns at once. The process that executes t
 
 A paused run keeps its checkout and worktree, the results of the nodes it finished, its resource slot and its hold on its item, so no other run of its workflow starts on that item meanwhile. It asks nothing, appears in no attention queue, and nothing continues it on its own, also after a restart. `workflow get` and the item read show who paused it, through which surface, and when.
 
-End the pause with [`workflow resume`](#workflow-resume), which starts the next node with the earlier nodes' output, or with [`workflow abandon`](#workflow-abandon). `workflow cancel` refuses a paused run.
+End the pause with [`workflow resume`](#workflow-resume), which starts the next node with the earlier nodes' output, or with [`workflow abandon`](#workflow-abandon). [`workflow cancel`](#workflow-cancel) refuses a paused run only when no process answers for it.
 
 A second pause of a run that already has one pending changes nothing and reports the first request, provided its owner still answers; otherwise it is refused like the first. A request that a wait overtakes ends when that pause is resumed; pause the run again if you still want it paused.
 
@@ -3090,7 +3092,7 @@ A usage error, such as no input at all, exits `1`.
 
 ### `workflow resume`
 
-Resume a run: a failed or paused run, or a run its killed process left `running`. Nodes that completed in the earlier attempt are skipped. A failed run, or one its killed process left `running`, in which no node completed runs again from its first node, under the same run id, in the same checkout and with the inputs, source and configuration it started with. A run [paused by an operator](#workflow-pause) continues at the next node, as if it had not stopped. Resume never picks a run for you; find the id with `archon workflow runs` (`--item <key>` narrows it to one item).
+Resume a run: a failed or paused run, or a run its killed process left `running`. Nodes that completed in the earlier attempt are skipped. A failed run, or one its killed process left `running`, in which no node completed runs again from its first node, under the same run id, in the same checkout and with the inputs, source and configuration it started with. A run [paused by an operator](#workflow-pause) continues at the next node, as if it had not stopped. A paused run [asked to stop](#workflow-cancel) resumes only once its process is gone: the resume clears the stop request, and a question nobody answered is asked again. Resume never picks a run for you; find the id with `archon workflow runs` (`--item <key>` narrows it to one item).
 
 ```bash
 archon workflow resume --run <run-id> [--json]
@@ -3318,10 +3320,12 @@ surface (this command, the Web UI's Cancel action,
   process may still execute, and answers `stopping`. Each executor sees the request at its next
   status check, stops what its nodes left running and records its run `cancelled` itself, a
   parent after its sub-runs. Until then the run keeps its status, slots and checkout, and
-  `workflow status`, `workflow get` and `workflow attention` show a running one as
-  `running, stopping since <time>`. A stop request whose run no process owns any more shows in
+  `workflow status` and `workflow get` show it as `running, stopping since <time>` or
+  `paused, stopping since <time>`, and `workflow attention` lists it as stopping. A paused run's
+  question is withdrawn: an answer to it is refused with the command that works, and no timer,
+  event, reset or finished sub-run continues the run. A stop request whose run no process owns any more shows in
   `workflow attention` with `abandon` as the next action; abandoning a sub-run that never ends
-  lets its parent end. Resuming a run clears its stop request.
+  lets its parent end. An explicit [resume](#workflow-resume) clears the stop request.
 - **No process executes the run**, as for most paused runs, **or one cannot be asked or
   stopped:** cancel fails and leaves the run unchanged. When no owner answers, it prints what
   the run recorded (host, pid, last activity) and the `abandon` command.
@@ -4664,7 +4668,14 @@ archon project add --path . --json                     # { "ok": true, "project"
 
 `archon project rename --project <id|name> --name <name>` renames a registered project. It refuses a name another project already has, in any letter case (`name_taken`). The name is a label: only it changes. The project keeps its ID, its key (`archon project list`), its storage folder, its worktrees, and its items, runs, holds, state documents and credential defaults, for a repository and a folder project alike. A command that takes a project key still takes the same key, and JSON output still gives it. Text shows the current name, and the commands Archon prints name the project by its ID, so they still work when another project takes the freed name. `POST /api/project/rename` is the same operation.
 
-A project registered later under the freed name gets a name and storage of its own, such as `widget-2`. When another project is renamed to the freed name, that text is the name of one project and the key of the other: a command that takes a key refuses it as ambiguous and lists both IDs. A rename does not change the recorded remote URL.
+A project registered later under the freed name gets a name and storage of its own, such as `widget-2`. When another project is renamed to the freed name, that text is the name of one project and the key of the other: a command that takes a key refuses it as ambiguous and lists both IDs.
+
+`--repository <owner/repo>` also makes the project follow a repository its forge renamed or transferred. It takes the path the repository has now, on the same forge host, and changes two more things:
+
+- the project's recorded remote;
+- in the project's checkout, the URL and push URL of each git remote that points at the old repository. Their transport, host, port and login stay as they are, and remotes that point elsewhere are not touched.
+
+The result adds `repository` and `remotes`, the names of the git remotes it changed. While it works, the checkout has an extra git remote, `archon-previous`, that holds the old address, so the project's runs are never refused. An interrupted command can leave it: run the same command again, which finishes the change and removes it. Without `--repository` a rename changes neither the recorded remote nor a git remote. [`archon doctor`](#doctor) reports a moved repository with the full command; see [A repository was renamed or transferred](/reference/troubleshooting/#a-repository-was-renamed-or-transferred).
 
 **Older versions on the same database.** Upgrade every Archon process that uses the database, the CLI and the server alike, before you rename a project. An older version finds the renamed project by its ID and its new name, but still computes storage from the name:
 
@@ -4675,6 +4686,7 @@ The first applies after a [`project move`](#project-move) too, when a project re
 
 ```bash
 archon project rename --project widget --name widget-api --json   # { "ok": true, "project": { "id", "name" } }
+archon project rename --project widget --name acme/widget --repository acme/widget   # the repository is now acme/widget
 ```
 
 ### `project move`
@@ -4715,7 +4727,7 @@ archon project remove --project acme/widget
 archon project remove --project <project-id> --force --json   # { "ok": true, "removed": { "id", "name" } }
 ```
 
-`project rename`, `project move`, `project set` and `project remove` match the project by ID, then by exact name. `--data-file <path|->` reads the operation's JSON input instead of the flags, from a file or, for `-`, from stdin: `{ "path": "<dir>", "folder": true }` or `{ "url": "<url>" }` for `project add`, `{ "project": "<id|name>", "name": "<name>" }` for `project rename`, `{ "project": "<id|name>", "path": "<dir>" }` for `project move`, `{ "project": "<id|name>", "baseBranch": "<name>" }` or `{ "project": "<id|name>", "clearBaseBranch": true }` for `project set`, and `{ "project": "<id|name>", "force": true }` for `project remove`; see [Operator operation input](#operator-operation-input) for how its keys relate to the flags.
+`project rename`, `project move`, `project set` and `project remove` match the project by ID, then by exact name. `--data-file <path|->` reads the operation's JSON input instead of the flags, from a file or, for `-`, from stdin: `{ "path": "<dir>", "folder": true }` or `{ "url": "<url>" }` for `project add`, `{ "project": "<id|name>", "name": "<name>" }` (and optionally `"repository": "<owner/repo>"`) for `project rename`, `{ "project": "<id|name>", "path": "<dir>" }` for `project move`, `{ "project": "<id|name>", "baseBranch": "<name>" }` or `{ "project": "<id|name>", "clearBaseBranch": true }` for `project set`, and `{ "project": "<id|name>", "force": true }` for `project remove`; see [Operator operation input](#operator-operation-input) for how its keys relate to the flags.
 
 `--json` prints `{ ok: true, ...result }`. A refusal exits `2` and prints `{ ok: false, refusal: { code, message, ... } }`; scripts branch on `code`, never on `message`:
 
@@ -4730,6 +4742,8 @@ archon project remove --project <project-id> --force --json   # { "ok": true, "r
 | `registration_refused` | `project add` and `project move`: registration refused the URL, the path, or the checkout there, such as a missing directory, `--folder` on a repository registration, or a second clone of a registered remote |
 | `kind_detection_failed` | `project add` and `project move`: Git could not say whether the path is a repository (is git installed and the path readable?); nothing is changed |
 | `name_taken` | `project rename`: another project has the name |
+| `remote_held` | `project rename --repository`: another project already holds that repository; nothing is changed |
+| `follow_refused` | `project rename --repository`: the project cannot follow it, and nothing is changed: a folder project, a project with no recorded remote, a checkout that is missing or whose remotes do not match the project, or a path the recorded remote cannot take. The message says which |
 | `storage_would_move` | `project move`: the path would move the project's worktrees |
 | `base_branch_invalid` | A folder project has no base branch, or the name is not a valid branch name |
 | `base_branch_not_found` | The project's reachable remote does not advertise the branch, or, with no remote, the repository has no local branch of that name |

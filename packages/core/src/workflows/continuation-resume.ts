@@ -53,9 +53,9 @@ import type {
 import {
   RESUMABLE_WORKFLOW_STATUSES,
   answeredPauseContinuation,
+  continuableSourceRelease,
   isContainerRun,
   isScheduledWorkflowResume,
-  readSourceRelease,
   pendingWorkflowWaitDeadline,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
@@ -257,7 +257,7 @@ function notContinuable(run: WorkflowRun): ResumeRefusal {
 }
 
 function continuationCursor(run: WorkflowRun): WorkflowResumeCursor | undefined {
-  const release = run.status === 'paused' ? readSourceRelease(run.metadata) : undefined;
+  const release = continuableSourceRelease(run);
   if (release) return { kind: 'source', ...release };
   const wait = pendingWorkflowWaitDeadline(run);
   if (wait) return deadlineWaitCursor(wait);
