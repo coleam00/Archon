@@ -234,11 +234,9 @@ export function refusalRedelivers(refusal: { reason: string } | null | undefined
 
 /**
  * The refusal a rejected preparation records on its binding, the same in every store: its
- * reason and the detail that goes with it. Undefined for a failure that is prepared again
- * (`retryable`) and for a rejection that names no reason.
+ * reason and the detail that goes with it. Undefined for a rejection that names no reason.
  */
 export function rejectedPreparationRefusal(input: {
-  retryable: boolean;
   refusal?: BindingRefusalReason;
   fileSetting?: BindingRefusal['fileSetting'];
   checkoutHeld?: BindingRefusal['checkoutHeld'];
@@ -246,8 +244,8 @@ export function rejectedPreparationRefusal(input: {
   problem?: string;
   inputs?: string[];
 }): BindingRefusal | undefined {
-  const { retryable, refusal, fileSetting, checkoutHeld, binding, problem, inputs } = input;
-  if (retryable || refusal === undefined) return undefined;
+  const { refusal, fileSetting, checkoutHeld, binding, problem, inputs } = input;
+  if (refusal === undefined) return undefined;
   return {
     reason: refusal,
     ...(fileSetting === undefined ? {} : { fileSetting }),

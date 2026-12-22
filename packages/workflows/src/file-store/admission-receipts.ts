@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import {
+  CLAIMABLE_START_BINDING_STATUSES,
   sourceReceiptAcceptanceSchema,
   startBindingInspectionSchema,
 } from '../schemas/resource-start';
@@ -246,7 +247,7 @@ export function createReceiptOperations(
             .filter(
               ({ binding }) =>
                 binding.hostId === options.hostId &&
-                (binding.status === 'pending' || binding.status === 'failed')
+                CLAIMABLE_START_BINDING_STATUSES.includes(binding.status)
             )
             .sort(
               (a, b) =>
@@ -254,7 +255,7 @@ export function createReceiptOperations(
                 compareCodeUnits(a.binding.bindingId, b.binding.bindingId)
             )
             .slice(0, options.limit ?? 100)
-            // A pending or failed binding was never refused, so nothing retried it.
+            // A claimable binding was never refused, so nothing retried it.
             .map(({ binding }) => inspectBinding(tx, binding, new Map()))
         );
         return [...damaged, ...bindings];
@@ -262,7 +263,7 @@ export function createReceiptOperations(
     claimStartBindingPreparation: input =>
       write(async tx => {
         const item = await tx.binding(input);
-        if (!item || (item.status !== 'pending' && item.status !== 'failed')) return false;
+        if (!item || !CLAIMABLE_START_BINDING_STATUSES.includes(item.status)) return false;
         item.status = 'preparing';
         item.ownerId = input.ownerId;
         return true;
@@ -289,7 +290,7 @@ export function createReceiptOperations(
       write(async tx => {
         const item = await tx.owned(input);
         if (!item) return false;
-        item.status = input.retryable ? 'failed' : 'rejected';
+        item.status = 'rejected';
         item.error = input.error;
         item.forgeRefusal = input.forgeRefusal ?? null;
         item.refusal = rejectedPreparationRefusal(input);

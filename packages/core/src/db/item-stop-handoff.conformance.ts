@@ -96,7 +96,6 @@ function startControls({ store }: Harness, receiptId: string) {
       await store.claimStartBindingPreparation(identity);
       await store.failStartBindingPreparation({
         ...identity,
-        retryable: false,
         error: 'the next stage no longer starts',
       });
     },

@@ -10,7 +10,10 @@
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import {
+  CLAIMABLE_START_BINDING_STATUSES,
+  OWED_START_BINDING_STATUSES,
   RUN_ENDED_SOURCE_ACTOR,
+  startBindingPreparationStatusSchema,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
   type SourceReceiptInput,
@@ -25,6 +28,7 @@ import { ask, deleteByAge, itemDeps, type Harness } from './item-asks.conformanc
 import { createOnItem } from './item-stops.conformance';
 import { checks, HEAD } from './item-waits.conformance';
 import { dropRetriedRefusal } from './item-stops';
+import { runEndStageOwed } from './item-tracker';
 import { listStoredRefusedStarts } from './refused-starts';
 import {
   CONFORMANCE_CODEBASE_ID,
@@ -416,7 +420,6 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       const identity = await claimed('s', {}, { source: RUN_ENDED_SOURCE_ACTOR, id: ended });
       const failed = await store.failStartBindingPreparation({
         ...identity,
-        retryable: false,
         error: 'launch_preparation_failed',
         refusal: 'no_default_provider',
       });
@@ -476,7 +479,6 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
           const identity = await claimed(key, {}, cause);
           await store.failStartBindingPreparation({
             ...identity,
-            retryable: false,
             error: 'launch_preparation_failed',
             refusal: 'no_default_provider',
           });
@@ -528,7 +530,6 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         const identity = await claimed('s', {}, source);
         await store.failStartBindingPreparation({
           ...identity,
-          retryable: false,
           error: 'launch_preparation_failed',
           refusal: 'no_default_provider',
         });
@@ -560,7 +561,6 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       await expect(
         store.failStartBindingPreparation({
           ...identity,
-          retryable: false,
           error: 'launch_preparation_failed',
           refusal: 'no_default_provider',
         })
@@ -709,6 +709,54 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       expect((await start('gr', once, null, { refused: next.receiptId })).result?.status).toBe(
         'refused'
       );
+    } finally {
+      await harness.close();
+    }
+  });
+  test('a run-ended stage is owed exactly while its binding is in a status the owner can still act on', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      for (const status of startBindingPreparationStatusSchema.options) {
+        const runId = randomUUID();
+        const identity = { receiptId: randomUUID(), bindingId: 'binding', ownerId: 'owner' };
+        await store.acceptStartReceipt({
+          receipt: {
+            id: identity.receiptId,
+            sourceInstanceId: 'source',
+            deliveryId: runId,
+            contentDigest: identity.receiptId,
+            receivedAt: new Date().toISOString(),
+            occurredAt: null,
+            sourceActor: { source: RUN_ENDED_SOURCE_ACTOR, id: runId },
+          },
+          outcome: 'matched',
+          bindings: [
+            {
+              bindingId: identity.bindingId,
+              bindingRevision: null,
+              hostId: 'host',
+              runAsUserId: 'operator',
+              resource: 'resource',
+              overlap: 'queue',
+              launch: { cwd: '/c', workflowName: 'w', inputs: {}, isolation: { kind: 'in-place' } },
+            },
+          ],
+        });
+        // Set as a row is found, `failed` included: an older binary wrote it.
+        await harness.db.query(
+          'UPDATE remote_agent_start_receipt_bindings SET preparation_status = $1 WHERE receipt_id = $2',
+          [status, identity.receiptId]
+        );
+        expect({ status, owed: await runEndStageOwed([runId]) }).toEqual({
+          status,
+          owed: OWED_START_BINDING_STATUSES.includes(status),
+        });
+        expect({ status, claimed: await store.claimStartBindingPreparation(identity) }).toEqual({
+          status,
+          claimed: CLAIMABLE_START_BINDING_STATUSES.includes(status),
+        });
+      }
     } finally {
       await harness.close();
     }

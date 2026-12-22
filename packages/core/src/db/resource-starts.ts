@@ -42,6 +42,7 @@ import type {
   ResourceStartIntent,
 } from '@archon/workflows/schemas/resource-start';
 import {
+  CLAIMABLE_START_BINDING_STATUSES,
   sourceReceiptInputSchema,
   preparedWorkflowLaunchSchema,
   readResourceStartOrigin,
@@ -606,10 +607,12 @@ export async function claimStartBindingPreparation(input: {
   ownerId: string;
 }): Promise<boolean> {
   // The claiming process is recorded beside the owner id, so a reader can prove it gone.
+  const { receiptId, bindingId, ownerId } = input;
+  const params: unknown[] = [receiptId, bindingId, ownerId, JSON.stringify(currentProcessOwner)];
   const result = await getDatabase().query(
     `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'preparing', preparation_owner = $3, preparation_process = $4, updated_at = ${getDialect().now()}
-      WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status IN ('pending','failed')`,
-    [input.receiptId, input.bindingId, input.ownerId, JSON.stringify(currentProcessOwner)]
+      WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status IN (${sqlInList(params, CLAIMABLE_START_BINDING_STATUSES)})`,
+    params
   );
   return result.rowCount === 1;
 }

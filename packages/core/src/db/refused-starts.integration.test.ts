@@ -197,7 +197,6 @@ test('a run-caused stop names each refusal by its own standing: one held refusal
   await store().failStartBindingPreparation({
     ...report,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'no_default_provider',
   });
   const source = attentionQueueSource(store(), {
@@ -263,7 +262,6 @@ test('refusalStanding, the stop list and the item read agree on a refusal before
   await store().failStartBindingPreparation({
     ...report,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'no_default_provider',
   });
   const source = attentionQueueSource(store(), {
@@ -391,7 +389,6 @@ test('an item with an open part reads resting only when attention lists no stop 
   await store().failStartBindingPreparation({
     ...report,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'no_default_provider',
   });
   expect(await readers()).toEqual({ listed: ['refused'], standing: 'stopped' });
@@ -467,7 +464,6 @@ test('a start refused in preparation names its reason and detail, and leaves att
   await store().failStartBindingPreparation({
     ...failed,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'file_setting_missing',
     fileSetting,
   });
@@ -527,7 +523,6 @@ test('a linked start refused before launch also stops its own item, naming the r
   await store().failStartBindingPreparation({
     ...linked,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'no_default_provider',
   });
 
@@ -580,7 +575,6 @@ test('a linked refusal outlives the causing stop, keeps no cause once that run i
   await store().failStartBindingPreparation({
     ...linked,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'no_default_provider',
   });
   const listed = (causedBy?: unknown) =>
@@ -633,7 +627,6 @@ test('a linked refusal with no stored intent is placed in its causing run projec
   await store().failStartBindingPreparation({
     ...linked,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'checkout_refused',
   });
   // An older binary recorded a hand-off refusal with no intent, so no checkout to place it by.
@@ -674,7 +667,6 @@ test('a corrupt stored intent rolls back, while a schema fault still records the
     store().failStartBindingPreparation({
       ...failed,
       error: 'launch_preparation_failed',
-      retryable: false,
       refusal: 'launch_preparation_failed',
     });
   const status = async () => {
@@ -707,7 +699,6 @@ test('a start a run caused is shown on that run, and a source rejection with no 
   await store().failStartBindingPreparation({
     ...caused,
     error: 'launch_preparation_failed',
-    retryable: false,
     refusal: 'launch_preparation_failed',
   });
   const receiptId = crypto.randomUUID();
@@ -800,7 +791,6 @@ test('a start on no item is listed once per binding as its newest refusal, until
     await store().failStartBindingPreparation({
       ...start,
       error: 'launch_preparation_failed',
-      retryable: false,
       refusal: 'item_missing',
     });
     // Receipts of one binding are ordered by when they were received.

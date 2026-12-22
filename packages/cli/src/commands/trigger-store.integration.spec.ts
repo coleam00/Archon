@@ -168,10 +168,6 @@ test('admission preserves FIFO, skips overlap, deduplicates receipts and fences 
   expect(await store.resetStartBindingPreparation({ ...owner, ownerId: 'loser' })).toBe(false);
   expect(await store.resetStartBindingPreparation(owner)).toBe(true);
   expect(await store.claimStartBindingPreparation(owner)).toBe(true);
-  expect(
-    await store.failStartBindingPreparation({ ...owner, error: 'retry', retryable: true })
-  ).toBe(true);
-  expect(await store.claimStartBindingPreparation(owner)).toBe(true);
   const prepared = launch(codebase.id);
   expect(await store.completeStartBindingPreparation({ ...owner, launch: prepared })).toEqual({
     status: 'queued',
@@ -469,7 +465,6 @@ test('trigger list shows a refused binding with its forge refusal and omits the 
   expect(
     await host.deps.store.failStartBindingPreparation({
       ...identity,
-      retryable: false,
       error: 'launch_preparation_failed',
       forgeRefusal,
     })
@@ -522,7 +517,6 @@ test('trigger list shows the typed refusal a database store recorded beside its 
     expect(
       await host.deps.store.failStartBindingPreparation({
         ...identity,
-        retryable: false,
         error: 'launch_preparation_failed',
         refusal: 'no_default_provider',
       })
@@ -719,7 +713,6 @@ test("fire fails when another process's preparation of its binding fails", async
     await store.claimStartBindingPreparation(identity);
     await store.failStartBindingPreparation({
       ...identity,
-      retryable: false,
       error: 'launch_preparation_failed',
     });
     return accepted;
