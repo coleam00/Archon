@@ -161,6 +161,7 @@ async function recordGroupResult(
       costPartial: result.costPartial,
       tokens: result.tokens,
       tokensUnknown: result.tokensUnknown,
+      sessionExports: result.sessionExports,
       diagnostics: {
         loopIterations: result.loopIterations,
         ...(result.maxIterations !== undefined ? { maxIterations: result.maxIterations } : {}),
@@ -228,13 +229,17 @@ async function executeLoopGroupBody(
   };
   const result = await runGroupBody(run);
   if (result.state !== 'completed') return result;
-  const dropped = await publishGroupExports(
+  const { dropped, carried } = await publishGroupExports(
     run.ctx,
     run.node,
     run.resume.bodySessionCursors,
     run.execution.invocation.id
   );
-  return dropped.length > 0 ? { ...result, sessionDroppedBranches: dropped } : result;
+  return {
+    ...result,
+    ...(dropped.length > 0 ? { sessionDroppedBranches: dropped } : {}),
+    ...(carried !== undefined ? { sessionExports: carried } : {}),
+  };
 }
 
 async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {

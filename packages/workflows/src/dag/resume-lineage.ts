@@ -15,6 +15,7 @@
 import type {
   DagNode,
   LoopGroupNode,
+  NamedSessionRecord,
   NodeContext,
   SessionCursor,
   SessionLineageEntry,
@@ -292,12 +293,6 @@ export function resolveResumeLineage(
   entry: ResumeLineage | undefined
 ): ResumeFork {
   return forkOf(lineageAt(nodes, nodeId, sourceId, leftSession, entry), sourceId);
-}
-
-/** What a named session records on its cursor. */
-export interface NamedSessionRecord {
-  lineage: SessionLineageEntry[];
-  resolves?: string[];
 }
 
 /** The sessions of every branch reaching a node that it does not continue, whole. */
