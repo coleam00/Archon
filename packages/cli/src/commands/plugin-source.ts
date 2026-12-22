@@ -131,8 +131,9 @@ async function fetchManifest(
   let raw: unknown;
   try {
     raw = await response.json();
-  } catch {
-    throw new Error(`${url} is not valid JSON`);
+  } catch (error) {
+    // Not only bad JSON: the timeout can also fire while the body is being read.
+    throw new Error(`Could not read ${url}: ${(error as Error).message}`, { cause: error });
   }
   const parsed = pluginManifestSchema.safeParse(raw);
   if (!parsed.success) {
