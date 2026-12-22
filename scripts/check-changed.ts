@@ -64,6 +64,7 @@ export interface ScopedChange {
   packages: Map<string, string>;
   rootScripts: boolean;
   pack: boolean;
+  authServiceTests: boolean;
   /** Files CI's classifier treats as prose or inert: nothing checks them. */
   unchecked: string[];
 }
@@ -101,7 +102,14 @@ export function loadGraph(root = REPO_ROOT): WorkspaceGraph {
 type FileScope =
   | { kind: 'unchecked' }
   | { kind: 'everything'; because: string }
-  | { kind: 'checked'; packages: string[]; reason: string; rootScripts: boolean; pack: boolean };
+  | {
+      kind: 'checked';
+      packages: string[];
+      reason: string;
+      rootScripts: boolean;
+      pack: boolean;
+      authServiceTests?: boolean;
+    };
 
 /**
  * The changed files outside `packages/` that a workspace package ships, each to the packages that
@@ -186,10 +194,12 @@ function classify(file: string, graph: WorkspaceGraph, inputs: ClassifierInputs)
     return { kind: 'checked', packages: [], reason: '', rootScripts: true, pack: true };
   }
   const shipped = inputs.shipped.get(file);
-  if (shipped !== undefined && shipped.size > 0) {
+  const authServiceTests = file.startsWith('auth-service/');
+  if (authServiceTests || shipped?.size) {
     return {
       kind: 'checked',
-      packages: [...shipped],
+      packages: [...(shipped ?? [])],
+      authServiceTests,
       reason: 'imported',
       rootScripts: false,
       pack: false,
@@ -231,6 +241,7 @@ export function changeScope(
     packages: new Map(),
     rootScripts: false,
     pack: shouldRunPackTests(files, inputs.packRunner),
+    authServiceTests: false,
     unchecked: [],
   };
   for (const file of files) {
@@ -243,6 +254,7 @@ export function changeScope(
       }
       scope.rootScripts ||= fileScope.rootScripts;
       scope.pack ||= fileScope.pack;
+      scope.authServiceTests ||= fileScope.authServiceTests === true;
     }
   }
   if (because.length > 0) return { kind: 'everything', because };
@@ -440,8 +452,15 @@ function validateSteps(id: string, label: string, extra: readonly string[] = [])
   return check.commands.map(args => command(label, [...args, ...extra]));
 }
 
+// The sidecar is a standalone Node project, outside the root test runner's workspace plan.
+export function authServiceCheck(scope: ChangeScope): 'auth-service-tests' | undefined {
+  return scope.kind === 'everything' || scope.authServiceTests ? 'auth-service-tests' : undefined;
+}
+
 function steps(scope: ChangeScope, lint: LintPlan, base: string): Step[] {
+  const sidecar = authServiceCheck(scope);
   const tail = [
+    ...(sidecar ? validateSteps(sidecar, sidecar) : []),
     ...lint.steps
       .filter(step => step.run !== 'skipped')
       .map(step =>
@@ -452,7 +471,7 @@ function steps(scope: ChangeScope, lint: LintPlan, base: string): Step[] {
   if (scope.kind === 'everything') {
     return [
       ...validateSteps('type-check', 'type-check (every project)'),
-      // The root test runner owns the whole plan, so there is no list of test checks to repeat.
+      // The root test runner owns the workspace and root project tests.
       command('tests (every package and root project)', ['bun', 'run', 'test']),
       ...tail,
     ];
@@ -490,6 +509,7 @@ async function main(argv: readonly string[]): Promise<number> {
   });
   const lint = lintPlan(scope, files, graph, lintInputs(REPO_ROOT, files));
   printScope(scope, graph, lint);
+  console.log(`auth-service-tests: ${authServiceCheck(scope) ? 'checked' : 'skipped'}`);
   console.log(LEFT_TO_CI);
   if (list) return 0;
 

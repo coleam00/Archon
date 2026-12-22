@@ -8,6 +8,7 @@ import {
   ROOT,
   type WorkspaceGraph,
   type ScopedChange,
+  authServiceCheck,
   changeScope,
   changedFiles,
   lintInputs,
@@ -66,6 +67,22 @@ describe('changeScope', () => {
     expect(scope.rootScripts).toBe(true);
   });
 
+  test('auth-service code selects its own tests and no workspace or root tests', () => {
+    const scope = scoped(['auth-service/server.js', 'auth-service/bun.lock']);
+    expect(authServiceCheck(scope)).toBe('auth-service-tests');
+    expect(scope.packages.size).toBe(0);
+    expect(scope.rootScripts || scope.pack).toBe(false);
+  });
+
+  test('auth-service checks compose with package changes but skip prose', () => {
+    const mixed = scoped(['auth-service/test.js', 'packages/leaf/src/index.ts']);
+    expect(authServiceCheck(mixed)).toBe('auth-service-tests');
+    expect([...mixed.packages.keys()]).toEqual(['@x/leaf']);
+    const prose = scoped(['auth-service/README.md', 'packages/leaf/src/index.ts']);
+    expect(authServiceCheck(prose)).toBeUndefined();
+    expect(prose.unchecked).toEqual(['auth-service/README.md']);
+  });
+
   test('a root script no package reads checks root scripts only', () => {
     const scope = scoped(['scripts/lens-yield.ts']);
     expect(scope.packages.size).toBe(0);
@@ -111,7 +128,9 @@ describe('changeScope', () => {
   });
 
   test('the lockfile checks everything', () => {
-    expect(changeScope(['bun.lock'], graph, inputs).kind).toBe('everything');
+    const scope = changeScope(['bun.lock'], graph, inputs);
+    expect(scope.kind).toBe('everything');
+    expect(authServiceCheck(scope)).toBe('auth-service-tests');
   });
 
   test('an unmapped root file checks everything and names the file', () => {
@@ -182,6 +201,7 @@ describe('scopedTypeChecks', () => {
     kind: 'scoped',
     packages: new Map(),
     rootScripts,
+    authServiceTests: false,
     pack,
     unchecked: [],
   });
