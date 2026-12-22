@@ -645,6 +645,14 @@ export async function readAllArtifacts(artifactsDir: string) {
   return Object.values(artifactsByType).flat();
 }
 
+/**
+ * A run value whose `KEY=value` environment string, NUL included, is `bytesOver` bytes past
+ * the 131,072-byte inline limit. At 0 it is exactly at the limit and still goes inline.
+ */
+export function valueAtEnvLimit(key: string, bytesOver = 0): string {
+  return 'x'.repeat(131_072 - `${key}=`.length - 1 + bytesOver);
+}
+
 export function makeWorkflowRun(
   id = 'dag-test-run-id',
   overrides?: Partial<WorkflowRun>
