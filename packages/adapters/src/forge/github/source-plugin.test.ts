@@ -524,6 +524,31 @@ describe('GitHub source plugin', () => {
     });
   });
 
+  test("a wake names the event's repository, also when the selector names none", async () => {
+    const recorded = recorder();
+    const github = await adapter(
+      config([
+        binding({
+          bindingId: 'reviewed',
+          selector: { kind: 'review.changed', actions: ['submitted'] },
+          inputMapping: {},
+          wake: { workflow: 'host', wait: 'review', about: { field: 'review.commit' } },
+        }),
+      ]),
+      recorded.intake
+    );
+    const forked = reviewPayload(34, 'c0ffee').replace('"owner/repo"', '"fork/repo"');
+    await github.receiveWebhook(forked, sign(forked), 'delivery-fork', 'pull_request_review');
+    // Whether it meets a wait in the binding's project is the engine's to decide.
+    expect(recorded.calls[0]?.bindings[0]?.wake).toEqual({
+      workflowName: 'host',
+      wait: 'review',
+      about: 'c0ffee',
+      subject: { kind: 'pr', number: 34 },
+      repo: { host: 'github.com', path: 'fork/repo' },
+    });
+  });
+
   test('a binding with wake reads a field its event has', () => {
     const wake = { workflow: 'host', wait: 'checks', about: { field: 'check.revision' as const } };
     expect(refusals([binding({ wake: { ...wake, about: { field: 'review.commit' } } })])).toEqual([
@@ -1254,6 +1279,7 @@ describe('GitHub source plugin observing a wait about a branch', () => {
           workflowName: 'land',
           wait: 'branch-green',
           about: { branch: 'dev' },
+          repo: { host: 'github.com', path: 'owner/repo' },
           observedItemKey: item,
         },
         inputs: { head },

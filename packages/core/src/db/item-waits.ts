@@ -242,6 +242,11 @@ export interface PreparedWake {
   /** The project its launch is in, or null when none is registered there. */
   projectKey: string | null;
   /**
+   * The project that owns the repository the wake names (`wake.repo`), or null when none
+   * does; absent when the wake names no repository.
+   */
+  repoProjectKey?: string | null;
+  /**
    * Per run that left a matching open wait, each carried `{ input }` that run's workflow
    * does not declare. A run absent here, or one with no problems, is not refused for them.
    */
@@ -299,10 +304,11 @@ function waitScope(
   const items = [itemKey, observedItemKey].filter(key => key !== undefined);
   for (const key of items) clauses.push(`i.key = ${param(key)}`);
   const forSubject = subject === undefined ? '' : ` for ${subject.kind} ${String(subject.number)}`;
+  const inRepo = wake.repo === undefined ? '' : ` in ${wake.repo.host}/${wake.repo.path}`;
   return {
     sql: clauses.map(clause => ` AND ${clause}`).join(''),
     params,
-    named: `wait '${wake.wait}' about '${waitAboutText(wake.about)}' from '${wake.workflowName}'${items.map(key => ` on item '${key}'`).join('')}${forSubject}`,
+    named: `wait '${wake.wait}' about '${waitAboutText(wake.about)}' from '${wake.workflowName}'${items.map(key => ` on item '${key}'`).join('')}${forSubject}${inRepo}`,
   };
 }
 
@@ -343,8 +349,10 @@ async function carriedFromWaitingRun(
  * The binding a wake makes once resolved against the open waits, or why it starts nothing.
  * A match is an open wait of the binding's workflow and name whose `about` is exactly the
  * event's, in the same form (a branch meets only a branch), on an item of the binding's
- * project, within `waitScope`. A wait about any other value (the commit the change has moved
- * past), or on another subject at the same commit, is not one. The match closes its whole set as met, guarded on the set still being open, so of
+ * project, within `waitScope`. When the wake names the event's repository, that project must
+ * own it: a pull request's number and commit say nothing of which repository it is in. A wait
+ * about any other value (the commit the change has moved past), or on another subject at the
+ * same commit, is not one. The match closes its whole set as met, guarded on the set still being open, so of
  * two deliveries for one wait only the first starts. A wake with `inputs` or `checkout` is
  * mapped from the run that left the matched wait first (`wakeStart`), unless the check made
  * before the transaction found carried inputs that run's workflow does not declare; a refusal
@@ -354,7 +362,7 @@ async function resolveWake(
   query: TransactionQuery,
   receiptId: string,
   binding: ResourceStartBindingIntent & { wake: NonNullable<ResourceStartBindingIntent['wake']> },
-  { projectKey, inputProblems }: PreparedWake,
+  { projectKey, repoProjectKey, inputProblems }: PreparedWake,
   wakeStart: WakeStart | undefined
 ): Promise<{ binding: ResourceStartBindingIntent } | { evaluated: Evaluated }> {
   const { wake, ...rest } = binding;
@@ -387,6 +395,11 @@ async function resolveWake(
   if (projectKey === null)
     return rejected(
       `launch.cwd '${binding.launch.cwd}' is in no registered project, so no ${named} can be on its items`
+    );
+  if (repoProjectKey !== undefined && repoProjectKey !== projectKey)
+    return notStarted(
+      'unmatched',
+      `no open ${named}: that repository is ${repoProjectKey === null ? 'in no registered project' : `in project '${repoProjectKey}'`}, not in the project of launch.cwd '${binding.launch.cwd}'`
     );
   const lock = getDatabaseType() === 'postgresql' ? ' FOR UPDATE OF w' : '';
   const about = waitAboutColumns(wake.about);

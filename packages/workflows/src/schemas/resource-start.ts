@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { repoRefSchema } from '@archon/forge';
 import { isJsonPointer } from '../json-pointer';
 import { jsonValueSchema } from '../output-ref';
 import {
@@ -359,6 +360,7 @@ export const bindingWakeSchema = z
     wait: z.string().min(1),
     about: itemWaitAboutSchema,
     subject: itemWaitSubjectSchema.optional(),
+    repo: repoRefSchema.optional(),
     /** The item an observation of the wait is for, apart from any item the binding maps. */
     observedItemKey: z.string().min(1).optional(),
     input: z.string().min(1).optional(),
@@ -450,19 +452,19 @@ export const resourceStartBindingIntentSchema = z
     checkoutPr: checkoutPrSchema.optional(),
     /**
      * A source plugin's binding that wakes waiting work: the open wait `wait` a run of
-     * `workflowName` left, on an item of the project this binding launches in, whose `about`
-     * is exactly this `about`, in the same form (a branch meets only a branch), and whose
-     * `subject` is the event's: an event about another subject at the same commit, or one that
-     * names none (a check), meets no wait that names one. With `itemKey`, the item the event
-     * names, only a wait on that item matches, and that one also when it names no subject.
-     * With `observedItemKey`, only the wait on the item an observation was for matches. The
-     * store resolves the wake when it accepts the receipt, in the same transaction: a match closes the set
-     * as met and the binding starts on the wait's item, with the met wait as event input
-     * `input` when set; anything else is recorded as not started, with why. `inputs` maps
-     * event inputs from the run that left the met wait (its own inputs) and from the item's
-     * answers, and `checkout: "waiting-run"` sets `checkoutFrom` to the checkout that run
-     * recorded when it completed; a value or checkout that cannot be read refuses the start
-     * and leaves the wait open. It never reaches the `intent` column.
+     * `workflowName` left, on an item of the project this binding launches in, whose `about` is
+     * exactly this `about`, in the same form (a branch meets only a branch), and whose `subject` is
+     * the event's: an event about another subject at the same commit, or one that names none (a
+     * check), meets no wait that names one. With `repo`, the event's repository, that project must
+     * be the one registered for it. With `itemKey`, the item the event names, only a wait on that
+     * item matches, and that one also when it names no subject. With `observedItemKey`, only the
+     * wait on the item an observation was for matches. The store resolves the wake when it accepts
+     * the receipt, in the same transaction: a match closes the set as met and the binding starts on
+     * the wait's item, with the met wait as event input `input` when set; anything else is recorded
+     * as not started, with why. `inputs` maps event inputs from the run that left the met wait (its
+     * own inputs) and from the item's answers, and `checkout: "waiting-run"` sets `checkoutFrom` to
+     * the checkout that run recorded when it completed; a value or checkout that cannot be read
+     * refuses the start and leaves the wait open. It never reaches the `intent` column.
      */
     wake: bindingWakeSchema.optional(),
     /**

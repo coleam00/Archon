@@ -96,6 +96,7 @@ export function wakeReceipt(
     item?: string;
     subject?: ItemWaitSubject;
     observedItem?: string;
+    repo?: { host: string; path: string };
   } = {}
 ): SourceReceiptAcceptance {
   const binding: ResourceStartBindingIntent = {
@@ -118,6 +119,7 @@ export function wakeReceipt(
       wait: options.wait ?? 'checks',
       about,
       ...(options.subject === undefined ? {} : { subject: options.subject }),
+      ...(options.repo === undefined ? {} : { repo: options.repo }),
       ...(options.observedItem === undefined ? {} : { observedItemKey: options.observedItem }),
       input: 'waited',
     },
@@ -719,6 +721,53 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect(await readReceipt(harness, id)).toMatchObject({
         outcome: 'matched',
         bindings: [{ itemKey: 'issue-12', waited: { runId: waiting, subject: pr34 } }],
+      });
+      expect(await harness.store.listOpenItemWaits()).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("a review of the pull request a wait names, in a repository other than the wait's project's, does not wake it", async () => {
+    const harness = await makeHarness();
+    try {
+      await harness.db.query(
+        'UPDATE remote_agent_codebases SET repository_url = $1 WHERE id = $2',
+        ['https://github.com/owner/repo.git', CONFORMANCE_CODEBASE_ID]
+      );
+      const pr34 = { kind: 'pr', number: 34 } as const;
+      await completeWithWaits(
+        harness,
+        [{ event: 'review', about: HEAD, subject: pr34, within_minutes: 60 }],
+        { item: 'issue-12' }
+      );
+      const project = await projectKey(harness);
+      // The same pull request number at the same commit, in a fork.
+      const fork = await accept(
+        wakeReceipt(HEAD, {
+          wait: 'review',
+          subject: pr34,
+          repo: { host: 'github.com', path: 'fork/repo' },
+        }),
+        project
+      );
+      const forked = await readReceipt(harness, fork);
+      expect(forked.outcome).toBe('unmatched');
+      expect(forked.reason).toContain('in github.com/fork/repo');
+      expect(forked.reason).toContain('in no registered project');
+      expect(await harness.store.listOpenItemWaits()).toHaveLength(1);
+      // The project's own repository, spelled as its webhooks do (github.com paths ignore case).
+      const own = await accept(
+        wakeReceipt(HEAD, {
+          wait: 'review',
+          subject: pr34,
+          repo: { host: 'github.com', path: 'Owner/Repo' },
+        }),
+        project
+      );
+      expect(await readReceipt(harness, own)).toMatchObject({
+        outcome: 'matched',
+        bindings: [{ itemKey: 'issue-12' }],
       });
       expect(await harness.store.listOpenItemWaits()).toEqual([]);
     } finally {

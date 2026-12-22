@@ -7,6 +7,8 @@ import {
   startCause,
 } from '@archon/workflows/schemas/resource-start';
 import { splitEventDerived } from '@archon/workflows/schemas/event-derived-intent';
+import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { findCodebaseByRepoUrl } from './codebases';
 import { getDatabase } from './connection';
 import { ACT_COLUMNS, actColumns } from './item-act';
 import { giveItemPriority } from './item-priorities';
@@ -18,7 +20,8 @@ import type { TransactionQuery as Query } from './resource-slots';
 
 /**
  * Record a receipt. A binding that wakes a wait is resolved against the open waits in the
- * same transaction (`resolveWakes`), with its launch's project from `projectKeyOf`, and,
+ * same transaction (`resolveWakes`), with its launch's project from `projectKeyOf`, the
+ * project that owns the event's repository when the wake names one, and,
  * for one that carries `{ input }` reads, the problems `wakes.inputProblems` finds for each
  * run it could wake, both read first.
  * The resolution runs only after this transaction has claimed the delivery by writing the
@@ -49,6 +52,7 @@ export async function acceptStartReceipt(
         inputProblems.set(waiting.runId, await wakes.inputProblems({ ...binding, wake }, waiting));
     prepared.set(binding.bindingId, {
       projectKey: await projectKeyOf(binding.launch.cwd),
+      ...(wake.repo && { repoProjectKey: await repoProjectKeyOf(wake.repo) }),
       inputProblems,
     });
   }
@@ -88,6 +92,16 @@ export async function acceptStartReceipt(
     }
     return accepted;
   });
+}
+
+/**
+ * The key of the registered project that owns repository `repo`, or null when none does: the
+ * owner a forge event about the repository routes to, so a spelling of its remote (SSH or
+ * HTTPS, `.git`, a github.com path's case) compares as registration compares it.
+ */
+async function repoProjectKeyOf(repo: { host: string; path: string }): Promise<string | null> {
+  const codebase = await findCodebaseByRepoUrl(`https://${repo.host}/${repo.path}`);
+  return codebase && projectKeyForCodebase(codebase, codebase.default_cwd);
 }
 
 /**
