@@ -50,7 +50,7 @@ if (mode === 'environment') {
     })
   );
 } else if (mode === 'echo-head') {
-  // A reply whose head holds a workflow input's value and which echoes the forge token.
+  // A reply whose head holds the value of a secret-named env key and which echoes the forge token.
   process.stdout.write(
     JSON.stringify({ head: 'abc-feature', token: process.env.ARCHON_FORGE_TOKEN ?? null })
   );

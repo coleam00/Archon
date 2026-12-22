@@ -1,3 +1,4 @@
+import { INPUT_ENV_PREFIX } from '@archon/paths/credential-redaction';
 import type { DagNode, ExecNode, WorkflowDefinition } from './schemas';
 import { inputEnvKey, isExecNode, isIncludeDirective } from './schemas';
 import { EXEC_NODE_ENVIRONMENT_NAMES } from './exec-environment';
@@ -7,8 +8,6 @@ import { INPUTS_REF } from './output-ref';
 import { isInlineScript } from './executor-shared';
 import type { TemplateSlot } from './template-walker';
 import { visitNodeTemplateSlots } from './template-walker';
-
-const INPUT_ENV_PREFIX = inputEnvKey('');
 
 export interface ExecInputValidationTarget {
   readonly node: ExecNode;

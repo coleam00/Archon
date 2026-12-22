@@ -2,6 +2,7 @@
  * Named inputs a node passes on: the `with:` value grammar of command and script nodes,
  * and the input-name rules every `with:` map and `$INPUTS.<name>` reference shares.
  */
+import { INPUT_ENV_PREFIX } from '@archon/paths/credential-redaction';
 import { z } from 'zod';
 import { INPUT_NAME_SOURCE, jsonValueSchema, type JsonValue } from '../output-ref';
 
@@ -125,12 +126,12 @@ export const INPUT_NAME_PATTERN = new RegExp(`^${INPUT_NAME_SOURCE}$`);
 
 /**
  * Env-var key an input name is delivered under to bash/script sub-run nodes (#2470):
- * `INPUTS_` + UPPER_SNAKE(name) (hyphens → underscores, uppercased). Because `-` and
+ * {@link INPUT_ENV_PREFIX} + UPPER_SNAKE(name) (hyphens → underscores, uppercased). Because `-` and
  * `_` both fold to `_`, two distinct names (`foo-bar`, `foo_bar`) can collide on one
  * env key — the loader rejects that at load time (all names for one workflow are
  * visible there). Bash/script bodies read `$INPUTS_<UPPER_SNAKE>`; `$INPUTS.<name>`
  * text is only substituted into non-shell (AI/prompt) surfaces.
  */
 export function inputEnvKey(name: string): string {
-  return `INPUTS_${name.replace(/-/g, '_').toUpperCase()}`;
+  return `${INPUT_ENV_PREFIX}${name.replace(/-/g, '_').toUpperCase()}`;
 }
