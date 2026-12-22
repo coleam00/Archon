@@ -42,7 +42,7 @@ import type { RunPhase } from './executor-shared';
 import { runWithAdoptedRunDir, runWithRunRepository } from './workflow-variables';
 import { withContainerArtifactsRoot } from './artifact-writes';
 import { withContainerRelease } from './dag/container-gate';
-import { withRunProcessTreeEnd } from './run-tree-end';
+import { withOwnRun, type OwnRun } from './own-run';
 import { announceRunStart } from './run-start';
 import { WorkflowExecutionHandoffError } from './engine-port';
 import {
@@ -307,13 +307,13 @@ export async function executeWorkflow(
   const container = withContainerRelease(callerDeps, opts.container, opts.preCreatedRun?.id);
   const { releaseContainerIfEnded } = container;
   // Outermost, so its writes reach the container release through the store it delegates to.
-  const treeEnd = withRunProcessTreeEnd(container.deps);
-  const { deps } = treeEnd;
+  const ownRun = withOwnRun(container.deps);
+  const { deps } = ownRun;
   // The claim this process holds: handed over `running` by a resume, or won at admission.
   let held: HeldClaim | undefined;
   const recordClaim: RecordClaim = claim => {
     held = claim;
-    treeEnd.own(claim.runId);
+    ownRun.own(claim.runId);
     opts.onExecutionClaimed?.(claim.claim);
   };
   const handedOver = opts.preCreatedRun;
@@ -413,6 +413,8 @@ export async function executeWorkflow(
         )
       )
     );
+    // Before the outcome is read, so a stopped sub-run's parent sees it ended.
+    await ownRun.recordRequestedStop();
     return await settleRunOutcome(
       deps,
       platform,
@@ -425,6 +427,8 @@ export async function executeWorkflow(
   } catch (error) {
     exit.executionStopped ||= error instanceof WorkflowExecutionHandoffError;
     if (exit.executionStopped) throw error;
+    // A run an operator stopped ends cancelled, whatever its unwinding threw.
+    await ownRun.recordRequestedStop();
     return await recordUnhandledRunFailure(
       deps,
       platform,
@@ -441,8 +445,9 @@ export async function executeWorkflow(
     // exit path (success, thrown error, or backstop failure).
     keepAwake.release();
     leaveRunExecution();
-    // Before the backstop: a run left running is held before it is failed.
-    await endRunTreesAtExit(treeEnd, workflowRun.id);
+    // Before the backstop: a run left running is held before it is failed, and a stop an
+    // operator requested ends it cancelled, not failed.
+    await endOwnRunAtExit(ownRun, workflowRun.id);
     if (!exit.terminalStatusWriteFailed) {
       if (!exit.executionStopped) await failRunLeftRunning(deps, workflowRun.id);
       await releaseContainerIfEnded?.();
@@ -731,15 +736,27 @@ async function observeMergeAfterEnd(
 /**
  * End what the run's nodes left running when its execution ends, whoever wrote its status: a
  * pause, or a status another writer set, has no terminal write of this execution to do it.
- * A hold that cannot be written leaves the run unfenced, so it is logged as an error for the
- * operator; the execution's own outcome stands.
+ * Then record a stop an operator requested. A hold that cannot be written leaves the run
+ * unfenced, and a stop that cannot be recorded leaves it running with its request, so each is
+ * logged as an error for the operator; the execution's own outcome stands.
  */
-async function endRunTreesAtExit(
-  treeEnd: ReturnType<typeof withRunProcessTreeEnd>,
-  runId: string
-): Promise<void> {
+async function endOwnRunAtExit(ownRun: OwnRun, runId: string): Promise<void> {
   try {
-    await treeEnd.endAtExit();
+    await ownRun.recordRequestedStop();
+  } catch (err) {
+    getLog().error(
+      {
+        workflowRunId: runId,
+        err,
+        recovery:
+          'The run stays running with its stop request. Once its process is gone, abandon it ' +
+          '(archon workflow abandon --run <run-id>).',
+      },
+      'executor.requested_stop_unrecorded'
+    );
+  }
+  try {
+    await ownRun.endAtExit();
   } catch (err) {
     getLog().error(
       {

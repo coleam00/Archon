@@ -63,11 +63,14 @@ function cancelledLines(run: RunCancelled): string[] {
         'It was cancelled before its workflow started; no process was stopped.',
         ...warnings,
       ];
-    case 'cooperative':
+    case 'stopping':
       return [
-        `Cancelled workflow run: ${run.runId}`,
+        `Stopping workflow run: ${run.runId}`,
         ...head,
-        "It and its unfinished sub-runs stop at their executors' next status check.",
+        "It and its running sub-runs stop at their executors' next status check; each executor " +
+          'then ends what its nodes left running and records its run cancelled. Until then the run ' +
+          'reads running, stopping, and keeps its checkout. A run whose commands cannot be ' +
+          `confirmed stopped is held (archon hold list). Follow it with: archon workflow get ${run.runId}`,
         ...warnings,
         ...runTreeCancellationWarnings(run.cascadeFailures ?? 0, null),
       ];

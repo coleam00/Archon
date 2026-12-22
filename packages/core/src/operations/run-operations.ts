@@ -147,9 +147,9 @@ type RunCancelRunRefusal = z.infer<typeof runCancelRunRefusalSchema>;
 
 /**
  * A run cancel stopped. `stop` is how: `pending`, recorded `cancelled` before its workflow
- * started, so no process was stopped; `cooperative`, its executor stops at its next status
- * check; `stopped`, its live owner process `pid` was stopped before the run was recorded
- * `cancelled`.
+ * started, so no process was stopped; `stopping`, its executor stops at its next status check
+ * and records `cancelled` itself, the run reading `running` with its stop request until then;
+ * `stopped`, its live owner process `pid` was stopped before the run was recorded `cancelled`.
  */
 const runCancelledFields = {
   runId: z.string(),
@@ -160,8 +160,8 @@ export const runCancelledSchema = z.discriminatedUnion('stop', [
   z.object({ ...runCancelledFields, stop: z.literal('pending') }),
   z.object({
     ...runCancelledFields,
-    stop: z.literal('cooperative'),
-    /** Sub-runs the cancel could not cancel; they may still be running. */
+    stop: z.literal('stopping'),
+    /** Sub-runs the cancel could not stop or cancel; they may keep running. */
     cascadeFailures: z.number().optional(),
   }),
   z.object({
@@ -219,12 +219,12 @@ function cancelled(run: WorkflowRun, result: CancelWorkflowResult): RunCancelled
   const base = {
     runId: run.id,
     workflowName: run.workflow_name,
-    cleanupWarnings: result.cleanupWarnings ?? [],
+    cleanupWarnings: result.kind === 'stopping' ? [] : (result.cleanupWarnings ?? []),
   };
   if (result.kind === 'pending') return { ...base, stop: 'pending' };
   const cascadeFailures =
     result.cascadeFailures > 0 ? { cascadeFailures: result.cascadeFailures } : {};
-  if (result.kind === 'cooperative') return { ...base, stop: 'cooperative', ...cascadeFailures };
+  if (result.kind === 'stopping') return { ...base, stop: 'stopping', ...cascadeFailures };
   return {
     ...base,
     stop: 'stopped',
@@ -242,14 +242,6 @@ async function cancelOne(
 ): Promise<RunOutcome<RunCancelled, RunCancelRunRefusal>> {
   try {
     const result = await deps.operations.cancelWorkflow(run.id, actor);
-    if (result.kind === 'cooperative' && !result.cancelled)
-      return {
-        ok: false,
-        refusal: {
-          code: 'not_running',
-          message: `Run ${run.id} finished before cancel; nothing to cancel.`,
-        },
-      };
     return { ok: true, run: cancelled(run, result) };
   } catch (error) {
     if (error instanceof RunActionForbiddenError)

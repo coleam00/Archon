@@ -21,6 +21,8 @@ import {
   mockReleaseRunResources,
   mockCancelWorkflowRun,
   mockFindChildRuns,
+  mockRequestRunStop,
+  mockSetRunHold,
   noOwnerAnswers,
   mockRequestDetachedRunStop,
   makePausedRun,
@@ -34,13 +36,15 @@ import {
 } from './test-harness';
 
 const trackTempRoot = trackTempRoots();
-// Cooperative cancellation reports possible host-command leftovers only on POSIX hosts.
-const posix = process.platform === 'win32' ? test.skip : test;
 
-function expectHostCommandWarnings(cleanupWarnings: string[] | undefined): void {
-  expect(mockCancelWorkflowRun.mock.calls[0]?.[1]?.warnings).toEqual(cleanupWarnings);
-  if (process.platform === 'win32') expect(cleanupWarnings).toBeUndefined();
-  else expect(cleanupWarnings?.join(' ')).toContain('Cooperative cancellation cannot rule out');
+/** The stop request cancel recorded on `runId`, its executor's to carry out. */
+function expectStopRequested(runId: string): void {
+  expect(mockRequestRunStop).toHaveBeenCalledWith(runId, {
+    at: expect.any(String),
+    by: null,
+    reason: 'operator',
+  });
+  expect(mockCancelWorkflowRun.mock.calls.map(([id]) => id)).not.toContain(runId);
 }
 
 describe('cancelWorkflow', () => {
@@ -54,6 +58,9 @@ describe('cancelWorkflow', () => {
     mockFindChildRuns.mockImplementation(() => Promise.resolve([]));
     mockRequestDetachedRunStop.mockClear();
     mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
+    mockRequestRunStop.mockClear();
+    mockRequestRunStop.mockImplementation(async (_id, requested) => requested);
+    mockSetRunHold.mockClear();
   });
 
   async function refusal(runId = 'run-1'): Promise<InstanceType<typeof CancelRefusedError>> {
@@ -65,7 +72,7 @@ describe('cancelWorkflow', () => {
     return error as InstanceType<typeof CancelRefusedError>;
   }
 
-  test('cancels cooperatively a run this process executes, without a stop request', async () => {
+  test('asks the executor of a run this process executes to stop it, stopping no process', async () => {
     // A real endpoint published by this process: the server's own runs look like this.
     const runId = `cancel-in-process-${crypto.randomUUID()}`;
     const owner = await startRunLiveOwner(runId);
@@ -74,9 +81,9 @@ describe('cancelWorkflow', () => {
 
       const result = await cancelWorkflow(runId, operator);
 
-      expect(result).toMatchObject({ kind: 'cooperative', cancelled: true });
+      expect(result).toMatchObject({ kind: 'stopping', cascadeFailures: 0 });
       expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
-      expectHostCommandWarnings(result.cleanupWarnings);
+      expectStopRequested(runId);
     } finally {
       await owner.close();
     }
@@ -101,94 +108,51 @@ describe('cancelWorkflow', () => {
     return run;
   }
 
-  test('cancels a sub-run cooperatively when its root is executed by this process', async () => {
+  test('asks a sub-run to stop when its root is executed by this process', async () => {
     const rootRunId = `cancel-root-${crypto.randomUUID()}`;
     const rootOwner = await startRunLiveOwner(rootRunId);
     try {
-      nestedSubRun(rootRunId);
+      const run = nestedSubRun(rootRunId);
 
       const result = await cancelWorkflow('run-1', operator);
 
-      expect(result).toMatchObject({ kind: 'cooperative', cancelled: true });
+      expect(result).toMatchObject({ kind: 'stopping' });
       expect(mockRequestDetachedRunStop).toHaveBeenCalledWith('run-1');
-      expectHostCommandWarnings(result.cleanupWarnings);
+      expectStopRequested(run.id);
     } finally {
       await rootOwner.close();
     }
   });
 
-  test("cancels a sub-run cooperatively when its root's owner in another process answers", async () => {
+  test("asks a sub-run to stop when its root's owner in another process answers", async () => {
     const rootRunId = `cancel-root-${crypto.randomUUID()}`;
     // Something listening at the root's endpoint that this process did not publish.
     const listener = createServer(socket => socket.destroy());
     await new Promise<void>(resolve => listener.listen(runLiveOwnerPath(rootRunId), resolve));
     try {
-      nestedSubRun(rootRunId);
+      const run = nestedSubRun(rootRunId);
 
       const result = await cancelWorkflow('run-1', operator);
 
-      expect(result).toMatchObject({ kind: 'cooperative', cancelled: true });
-      expectHostCommandWarnings(result.cleanupWarnings);
+      expect(result).toMatchObject({ kind: 'stopping' });
+      expectStopRequested(run.id);
     } finally {
       await new Promise(resolve => listener.close(resolve));
     }
   });
 
-  posix('omits result warnings when cancellation loses the race', async () => {
-    const id = `cancel-child-${crypto.randomUUID()}`;
+  test('refuses a run that ended before its stop was requested', async () => {
+    const id = `cancel-ended-${crypto.randomUUID()}`;
     const owner = await startRunLiveOwner(id);
-    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ id, status: 'running' }));
-    mockFindChildRuns.mockResolvedValueOnce([
-      makePausedRun({ id: 'child', parent_run_id: id, status: 'completed' }),
-    ]);
-    mockCancelWorkflowRun.mockResolvedValueOnce({ cancelled: false });
+    mockGetWorkflowRun
+      .mockResolvedValueOnce(makePausedRun({ id, status: 'running' }))
+      .mockResolvedValueOnce(makePausedRun({ id, status: 'completed' }));
+    mockRequestRunStop.mockResolvedValueOnce(undefined);
     try {
-      const result = await cancelWorkflow(id, operator);
-      expect(result).toMatchObject({ kind: 'cooperative', cancelled: false });
-      expect(result.cleanupWarnings).toBeUndefined();
-      expect(mockCancelWorkflowRun.mock.calls[0]?.[1]?.warnings?.join(' ')).toContain(
-        'untracked background work'
-      );
-    } finally {
-      await owner.close();
-    }
-  });
-
-  posix('reports every known host checkout without relying on command history', async () => {
-    const id = `cancel-checkouts-${crypto.randomUUID()}`;
-    const owner = await startRunLiveOwner(id);
-    const parent = makePausedRun({ id, status: 'running', working_path: '/parent' });
-    const child = makePausedRun({ id: 'child', parent_run_id: id, working_path: '/child' });
-    const grandchild = makePausedRun({
-      id: 'grandchild',
-      parent_run_id: child.id,
-      working_path: '/grandchild',
-    });
-    mockGetWorkflowRun.mockResolvedValueOnce(parent);
-    mockFindChildRuns.mockImplementation(async runId =>
-      runId === id ? [child] : runId === child.id ? [grandchild] : []
-    );
-    try {
-      const result = await cancelWorkflow(id, operator);
-      for (const run of [parent, child, grandchild]) {
-        expect(result.cleanupWarnings).toContainEqual(
-          expect.stringContaining(`Run ${run.id} checkout ${JSON.stringify(run.working_path)}`)
-        );
-      }
-      expect(mockCancelWorkflowRun.mock.calls[0]?.[1]?.warnings).toEqual(result.cleanupWarnings);
-    } finally {
-      await owner.close();
-    }
-  });
-
-  test('a completed container command produces no host cleanup warning', async () => {
-    const id = `cancel-container-${crypto.randomUUID()}`;
-    const owner = await startRunLiveOwner(id);
-    mockGetWorkflowRun.mockResolvedValueOnce(
-      makePausedRun({ id, status: 'running', metadata: { isolation: 'container' } })
-    );
-    try {
-      expect((await cancelWorkflow(id, operator)).cleanupWarnings).toBeUndefined();
+      const error = await refusal(id);
+      expect(error.reason).toBe('not_running');
+      expect(error.message).toBe(`Run ${id} is now completed; nothing to cancel.`);
+      expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
     } finally {
       await owner.close();
     }
@@ -245,28 +209,32 @@ describe('cancelWorkflow', () => {
       return { parent, child, next };
     }
 
-    test('cancels it and its unfinished sub-runs cooperatively while that process answers, stopping nothing', async () => {
+    test('asks it and its running sub-runs to stop while that process answers, stopping nothing', async () => {
       const { parent, child, next } = topLevel();
       const live = await startRunLiveOwner(child.id);
       try {
         const result = await cancelWorkflow(parent.id, operator);
 
-        expect(result).toMatchObject({ kind: 'cooperative', cancelled: true, cascadeFailures: 0 });
-        expect(mockCancelWorkflowRun.mock.calls.map(([id]) => id)).toEqual([parent.id, next.id]);
+        expect(result).toMatchObject({ kind: 'stopping', cascadeFailures: 0 });
+        expect(mockRequestRunStop.mock.calls.map(([id]) => id)).toEqual([parent.id, next.id]);
+        expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
         expect(mockRequestDetachedRunStop.mock.calls).toEqual([[parent.id]]);
       } finally {
         await live.close();
       }
     });
 
-    test('warns of a sub-run it could not cancel', async () => {
+    test('warns of a sub-run it could neither stop nor cancel', async () => {
       const { parent, child, next } = topLevel();
+      mockRequestRunStop.mockImplementation(async (id, requested) =>
+        id === next.id ? undefined : requested
+      );
       mockCancelWorkflowRun.mockImplementation(async id => ({ cancelled: id !== next.id }));
       const live = await startRunLiveOwner(child.id);
       try {
         const result = await cancelWorkflow(parent.id, operator);
 
-        expect(result).toMatchObject({ kind: 'cooperative', cancelled: true, cascadeFailures: 1 });
+        expect(result).toMatchObject({ kind: 'stopping', cascadeFailures: 1 });
       } finally {
         await live.close();
       }
@@ -289,7 +257,8 @@ describe('cancelWorkflow', () => {
       try {
         const result = await cancelWorkflow(parent.id, operator);
 
-        expect(result).toMatchObject({ kind: 'cooperative', cancelled: true });
+        expect(result).toMatchObject({ kind: 'stopping' });
+        expectStopRequested(parent.id);
         expect(mockRequestDetachedRunStop.mock.calls).toEqual([[parent.id]]);
       } finally {
         await live.close();
@@ -404,31 +373,43 @@ describe('cancelWorkflow', () => {
     expect(result).toMatchObject({ kind: 'stopped', pid: 42 });
   });
 
-  // The stopped owner's nodes can no longer write, so its scratch goes; an output holder
-  // that outlived the stop still could.
+  // The stopped owner's nodes can no longer write, so its scratch goes; a process group the
+  // stop could not confirm gone still could, so the run is held before it is recorded cancelled.
   test.each([
     [[], false],
-    [['An output holder is still running.'], true],
-  ] as const)('a stop with warnings %p keeps the run’s scratch: %p', async (warnings, kept) => {
-    const root = trackTempRoot(join(getArchonWorkspacesPath(), '_cwd', `cancel-${randomUUID()}`));
-    const { run, checkout } = makeRunWithScratch(root, { status: 'running' });
-    mockGetWorkflowRun.mockResolvedValueOnce(run);
-    mockRequestDetachedRunStop.mockImplementationOnce(() =>
-      Promise.resolve({
-        pid: 42,
-        stop: async () => ({ warnings: [...warnings] }),
-        release: () => undefined,
-      })
-    );
+    [['node process group 4242 (survivors 4243)'], true],
+  ] as const)(
+    'a stop leaving %p unconfirmed holds the run and keeps its scratch: %p',
+    async (warnings, kept) => {
+      const root = trackTempRoot(join(getArchonWorkspacesPath(), '_cwd', `cancel-${randomUUID()}`));
+      const { run, checkout } = makeRunWithScratch(root, { status: 'running' });
+      mockGetWorkflowRun.mockResolvedValueOnce(run);
+      mockRequestDetachedRunStop.mockImplementationOnce(() =>
+        Promise.resolve({
+          pid: 42,
+          stop: async () => ({ warnings: [...warnings] }),
+          release: () => undefined,
+        })
+      );
 
-    mockReleaseRunResources.mockClear();
-    if (!kept) mockReleaseRunResources.mockRejectedValueOnce(new Error('image removal denied'));
-    const result = await cancelWorkflow(run.id, operator);
-    if (!kept) expect(result.cleanupWarnings?.join(' ')).toContain('image removal denied');
+      mockReleaseRunResources.mockClear();
+      if (!kept) mockReleaseRunResources.mockRejectedValueOnce(new Error('image removal denied'));
+      const result = await cancelWorkflow(run.id, operator);
+      const reported = result.kind === 'stopping' ? [] : (result.cleanupWarnings ?? []);
+      if (!kept) expect(reported.join(' ')).toContain('image removal denied');
 
-    expect(mockReleaseRunResources.mock.calls).toEqual(kept ? [] : [[run.id]]);
-    expect(existsSync(checkout)).toBe(kept);
-  });
+      expect(mockReleaseRunResources.mock.calls).toEqual(kept ? [] : [[run.id]]);
+      expect(existsSync(checkout)).toBe(kept);
+      expect(mockSetRunHold.mock.calls.map(([id]) => id)).toEqual(kept ? [run.id] : []);
+      if (kept) {
+        expect(mockSetRunHold.mock.calls[0]?.[1]).toContain('node process group 4242');
+        expect(mockSetRunHold.mock.invocationCallOrder[0]).toBeLessThan(
+          mockCancelWorkflowRun.mock.invocationCallOrder[0] ?? 0
+        );
+        expect(reported.join(' ')).toContain(`archon hold withdraw --run ${run.id}`);
+      }
+    }
+  );
 
   test('refuses when no owner answers, showing the recorded owner facts', async () => {
     mockGetWorkflowRun.mockResolvedValueOnce(

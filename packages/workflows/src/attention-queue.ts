@@ -8,6 +8,7 @@
  * is where those come from. Labels are data. The queue filters them by exact match and
  * sorts them as plain strings, and nothing here depends on who is asking.
  */
+import { runStopRequest, type RunStopRequest } from './schemas/run-stop-request';
 import {
   isAttentionDegraded,
   scopeAttentionDegraded,
@@ -312,6 +313,12 @@ export async function attentionQueueItemsForRun(
   return attention === undefined ? [] : itemsFor(source, run, attention, codebases, isOwnerLost);
 }
 
+/** A stop an operator requested that `run`'s gone executor never carried out. */
+function stopRequestOf(run: WorkflowRun): { stopRequested?: RunStopRequest } {
+  const stop = runStopRequest(run);
+  return stop === undefined ? {} : { stopRequested: stop };
+}
+
 /** The `owner_lost` item of `run`, whose owner `lost` proves gone. */
 async function ownerLostItem(
   source: AttentionQueueSource,
@@ -339,6 +346,7 @@ async function ownerLostItem(
     run: heldRun(run, sources),
     observedStatus: run.status,
     ...lost,
+    ...stopRequestOf(run),
   };
 }
 

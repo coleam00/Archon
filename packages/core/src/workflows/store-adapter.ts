@@ -582,6 +582,7 @@ export function createWorkflowStore(): IWorkflowStore {
     releaseRunForUnreadableSource: workflowDb.releaseRunForUnreadableSource,
     pauseWorkflowRunForOperator: workflowDb.pauseWorkflowRunForOperator,
     requestOperatorPause: workflowDb.requestOperatorPause,
+    requestRunStop: workflowDb.requestRunStop,
     answerAttentionWait: workflowDb.answerAttentionWait,
     labelAttentionWait: workflowDb.labelAttentionWait,
     listAttentionQueueRows: () => workflowDb.listAttentionQueueRows(),

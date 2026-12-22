@@ -47,12 +47,13 @@ export const runActionResultSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('resumed'), resumed: z.boolean(), waitingForCapacity, refusal }),
   z.object({ kind: z.literal('pending'), cleanupWarnings: z.array(z.string()).optional() }),
+  /**
+   * The run's executor was asked to stop it: it stops at its next status check and records
+   * the run cancelled itself. Until then the run reads running, with its stop request.
+   */
   z.object({
-    kind: z.literal('cooperative'),
-    cancelled: z.boolean(),
-    cleanupWarnings: z.array(z.string()).optional(),
-    /** Optional so a host from before cooperative cancel cascaded still conforms. */
-    cascadeFailures: z.number().int().nonnegative().optional(),
+    kind: z.literal('stopping'),
+    cascadeFailures: z.number().int().nonnegative(),
   }),
   z.object({
     kind: z.literal('stopped'),

@@ -38,6 +38,18 @@ export const mockListWorkflowRuns = mock<IWorkflowStore['listWorkflowRuns']>(() 
 export const mockCancelWorkflowRun = mock<IWorkflowStore['cancelWorkflowRun']>(() =>
   Promise.resolve({ cancelled: true })
 );
+/** Records the request as pending, as a store does for a running run. */
+export const mockRequestRunStop = mock<IWorkflowStore['requestRunStop']>(async (_id, requested) =>
+  Promise.resolve(requested)
+);
+export const mockSetRunHold = mock<IWorkflowStore['setRunHold']>(async (runId, reason) => ({
+  id: 'hold-set',
+  target: { scope: 'run', runId },
+  setBy: 'engine',
+  setAt: '2026-12-22T00:00:00.000Z',
+  reason,
+  setId: 'hold-set',
+}));
 export const mockCancelResumableRunsForConversation = mock<
   IWorkflowStore['cancelResumableRunsForConversation']
 >(() => Promise.resolve([]));
@@ -139,6 +151,8 @@ export const store: WorkflowOperationsDeps['store'] = {
   requestOperatorPause: async () => {
     throw new Error('Unexpected requestOperatorPause');
   },
+  requestRunStop: mockRequestRunStop,
+  setRunHold: mockSetRunHold,
   cancelResumableRunsForConversation: mockCancelResumableRunsForConversation,
   listResumableRunsForConversation: mockListResumableRunsForConversation,
   findChildRuns: mockFindChildRuns,

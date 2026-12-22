@@ -33,7 +33,7 @@ function stopPid(pid: number): void {
 for (const kind of ['bash', 'script'] as const) {
   for (const duringCancel of [false, true]) {
     posix(
-      `cooperative cancellation reports ${kind} background work ${duringCancel ? 'completing during' : 'completed before'} cancellation`,
+      `a cancel stops ${kind} background work ${duringCancel ? 'completing during' : 'completed before'} it, confirms it gone and holds nothing`,
       async () => {
         registerBuiltinProviders();
         const dir = roots(await mkdtemp(join(tmpdir(), 'archon-cooperative-')));
@@ -98,28 +98,28 @@ for (const kind of ['bash', 'script'] as const) {
             )
           ).toBe(!duringCancel);
           if (duringCancel) {
+            // The node finishes its job while the cancel walks the tree, after the stop request
+            // is recorded: the run starts no further node, and its end still stops the job.
             const findChildren = host.deps.store.findChildRuns.bind(host.deps.store);
             host.deps.store.findChildRuns = async id => {
               await writeFile(release, '');
-              await until(() => existsSync(active));
               return findChildren(id);
             };
           }
           const result = await host.operations.cancelWorkflow(run.id, { kind: 'operator' });
-          expect(result).toMatchObject({ kind: 'cooperative', cancelled: true });
-          expect(result.cleanupWarnings?.join('\n')).toContain('untracked background work');
-          expect(result.cleanupWarnings?.join('\n')).toContain('lsof');
+          expect(result).toMatchObject({ kind: 'stopping', cascadeFailures: 0 });
+          await execution;
+          // The executor recorded the cancel once the job its node left was stopped and gone.
+          expect((await host.deps.store.getWorkflowRun(run.id))?.status).toBe('cancelled');
           const events = await host.deps.store.listWorkflowEvents(run.id);
           expect(
             events.findIndex(
               event => event.event_type === 'node_completed' && event.step_name === 'completed'
             )
           ).toBeLessThan(events.findIndex(event => event.event_type === 'workflow_cancelled'));
-          expect(
-            events.find(event => event.event_type === 'workflow_cancelled')?.data.warnings
-          ).toEqual(result.cleanupWarnings);
-          process.kill(Number(readFileSync(background, 'utf8')), 0);
-          await execution;
+          expect(() => process.kill(Number(readFileSync(background, 'utf8')), 0)).toThrow();
+          if (duringCancel) expect(existsSync(active)).toBe(false);
+          expect((await host.deps.store.listHolds()).holds).toEqual([]);
         } finally {
           await writeFile(release, '');
           await trees.end();
@@ -139,75 +139,73 @@ for (const kind of ['bash', 'script'] as const) {
 
 // The product review's case: cancel reached a parent whose sub-run was mid-node. Only the
 // parent was recorded cancelled, so the sub-run went on to start its next node.
-posix(
-  'cooperative cancel of a parent cancels its running sub-run, which starts no further node',
-  async () => {
-    registerBuiltinProviders();
-    const dir = roots(await mkdtemp(join(tmpdir(), 'archon-cooperative-tree-')));
-    const started = join(dir, 'setup-started');
-    const release = join(dir, 'release');
-    const next = join(dir, 'next-started');
-    await mkdir(join(dir, '.archon', 'workflows'), { recursive: true });
-    await writeFile(
-      join(dir, '.archon/workflows/child.yaml'),
-      [
-        'name: child',
-        'description: works, then goes on to a next node',
-        'nodes:',
-        '  - id: setup',
-        `    bash: "touch '${started}'; while [ ! -f '${release}' ]; do sleep 0.02; done"`,
-        '  - id: next',
-        '    depends_on: [setup]',
-        `    bash: "touch '${next}'"`,
-        '',
-      ].join('\n')
-    );
-    const host = await createFileWorkflowHost(join(dir, 'store'));
-    const engine = new InProcessWorkflowEngine({
-      ...host.deps,
-      loadConfig: async () => ({
-        assistant: 'claude',
-        baseBranch: 'main',
-        assistants: { claude: {}, codex: {} },
-        commands: {},
-        defaults: { loadDefaultCommands: false, loadDefaultWorkflows: false },
-      }),
-    });
-    const execution = engine.submit({
-      platform: {
-        sendMessage: async () => {},
-        getPlatformType: () => 'test',
-        getStreamingMode: () => 'batch',
-      },
-      conversationId: 'cooperative-tree',
-      origin: { conversationId: 'cooperative-tree' },
-      cwd: dir,
-      userMessage: 'test tree cancellation',
-      workflow: makeTestResolvedWorkflow({
-        name: 'parent',
-        nodes: [{ id: 'kids', workflow: 'child' }],
-      }),
-    });
-    let owner: Awaited<ReturnType<typeof startRunLiveOwner>> | undefined;
-    try {
-      await until(() => existsSync(started));
-      const runs = (await host.deps.store.listWorkflowRuns()).runs;
-      const parent = runs.find(run => run.workflow_name === 'parent');
-      const child = runs.find(run => run.workflow_name === 'child');
-      if (!parent || !child) throw new Error('No parent and child run');
-      owner = await startRunLiveOwner(parent.id);
+posix('a cancel of a parent stops its running sub-run, which starts no further node', async () => {
+  registerBuiltinProviders();
+  const dir = roots(await mkdtemp(join(tmpdir(), 'archon-cooperative-tree-')));
+  const started = join(dir, 'setup-started');
+  const release = join(dir, 'release');
+  const next = join(dir, 'next-started');
+  await mkdir(join(dir, '.archon', 'workflows'), { recursive: true });
+  await writeFile(
+    join(dir, '.archon/workflows/child.yaml'),
+    [
+      'name: child',
+      'description: works, then goes on to a next node',
+      'nodes:',
+      '  - id: setup',
+      `    bash: "touch '${started}'; while [ ! -f '${release}' ]; do sleep 0.02; done"`,
+      '  - id: next',
+      '    depends_on: [setup]',
+      `    bash: "touch '${next}'"`,
+      '',
+    ].join('\n')
+  );
+  const host = await createFileWorkflowHost(join(dir, 'store'));
+  const engine = new InProcessWorkflowEngine({
+    ...host.deps,
+    loadConfig: async () => ({
+      assistant: 'claude',
+      baseBranch: 'main',
+      assistants: { claude: {}, codex: {} },
+      commands: {},
+      defaults: { loadDefaultCommands: false, loadDefaultWorkflows: false },
+    }),
+  });
+  const execution = engine.submit({
+    platform: {
+      sendMessage: async () => {},
+      getPlatformType: () => 'test',
+      getStreamingMode: () => 'batch',
+    },
+    conversationId: 'cooperative-tree',
+    origin: { conversationId: 'cooperative-tree' },
+    cwd: dir,
+    userMessage: 'test tree cancellation',
+    workflow: makeTestResolvedWorkflow({
+      name: 'parent',
+      nodes: [{ id: 'kids', workflow: 'child' }],
+    }),
+  });
+  let owner: Awaited<ReturnType<typeof startRunLiveOwner>> | undefined;
+  try {
+    await until(() => existsSync(started));
+    const runs = (await host.deps.store.listWorkflowRuns()).runs;
+    const parent = runs.find(run => run.workflow_name === 'parent');
+    const child = runs.find(run => run.workflow_name === 'child');
+    if (!parent || !child) throw new Error('No parent and child run');
+    owner = await startRunLiveOwner(parent.id);
 
-      const result = await host.operations.cancelWorkflow(parent.id, { kind: 'operator' });
-      expect(result).toMatchObject({ kind: 'cooperative', cancelled: true });
-      await writeFile(release, '');
-      await execution;
+    const result = await host.operations.cancelWorkflow(parent.id, { kind: 'operator' });
+    expect(result).toMatchObject({ kind: 'stopping', cascadeFailures: 0 });
+    await writeFile(release, '');
+    await execution;
 
-      expect((await host.deps.store.getWorkflowRun(child.id))?.status).toBe('cancelled');
-      expect(existsSync(next)).toBe(false);
-    } finally {
-      await writeFile(release, '');
-      await execution;
-      await owner?.close();
-    }
+    expect((await host.deps.store.getWorkflowRun(parent.id))?.status).toBe('cancelled');
+    expect((await host.deps.store.getWorkflowRun(child.id))?.status).toBe('cancelled');
+    expect(existsSync(next)).toBe(false);
+  } finally {
+    await writeFile(release, '');
+    await execution;
+    await owner?.close();
   }
-);
+});

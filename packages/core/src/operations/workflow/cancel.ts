@@ -1,7 +1,7 @@
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { releaseRunScratch } from '@archon/workflows/run-scratch';
-import { COMPLETED_HOST_COMMAND_WARNING } from '@archon/workflows/host-command-cleanup';
 import { isContainerRun } from '@archon/workflows/schemas/workflow-run';
+import type { RunStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { readStartWait } from '@archon/workflows/schemas/start-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunActor } from '../run-authorization';
@@ -13,7 +13,6 @@ import {
 import { releaseRunResources, type OperationContext } from './context';
 import { probeRunExecutor, unprovenExecutorRefusal } from './run-executor-probe';
 import {
-  cancelByOperator,
   cascadeCancelChildren,
   abandonOwnerFacts,
   describeAbandonOwner,
@@ -57,26 +56,26 @@ export class CancelRefusedError extends Error {
 }
 
 /**
- * `cooperative`: the run and its unfinished sub-runs are recorded `cancelled`, and each
- * executor stops at its next status check. Either this
- * process executes the run, or the run has no live owner of its own and its executor
- * answers at another run's endpoint (`runExecutor`): a sub-run inside its root's process,
- * or a parent a finished sub-run's process continues. That process is not stopped: it
- * was started for another run. `cancelled` is false when the run finished first.
- * `stopped`: another live process owned the run; its process was stopped, with any output-holder warnings reported
- * before the run was recorded `cancelled`.
+ * `stopping`: the run and its running sub-runs carry a stop request (`runStopRequest`), and
+ * their other unfinished sub-runs are recorded `cancelled`. Each executor stops at its next
+ * status check, ends what its nodes left running (holding the run when that cannot be
+ * confirmed gone), and records `cancelled` itself; until then the run stays `running` and
+ * keeps its slots and checkout. Either this process executes the run, or the run has no live
+ * owner of its own and its executor answers at another run's endpoint (`runExecutor`): a
+ * sub-run inside its root's process, or a parent a finished sub-run's process continues. That
+ * process is not stopped: it was started for another run.
+ * `stopped`: another live process owned the run; its process was stopped before the run was
+ * recorded `cancelled`, with any output-holder warnings reported.
  * `pending`: the run had not started its workflow and no process was starting it; this
  * call recorded it `cancelled`, so its start never runs. No process is stopped and no
  * checkout is reclaimed.
  */
 export type CancelWorkflowResult =
   | {
-      kind: 'cooperative';
+      kind: 'stopping';
       run: WorkflowRun;
-      cancelled: boolean;
-      /** Unfinished sub-runs the cascade could not cancel; they may still be running. */
+      /** Unfinished sub-runs the cascade could not stop or cancel; they may keep running. */
       cascadeFailures: number;
-      cleanupWarnings?: string[];
     }
   | { kind: 'pending'; run: WorkflowRun; cleanupWarnings?: string[] }
   | ({ kind: 'stopped'; pid: number } & Omit<AbandonWorkflowResult, 'cancelled'>);
@@ -146,13 +145,13 @@ export async function cancelWorkflow(
   }
   if (run.status === 'pending') return cancelPendingRun(ctx, run);
 
-  if (ctx.isRunOwnedByThisProcess(run.id)) return cooperativeCancel(ctx, run);
+  if (ctx.isRunOwnedByThisProcess(run.id)) return requestStop(ctx, run, actor);
 
   const containerEnvId = await confirmedRunContainer(ctx, run);
   const owner = await stopLiveOwner(ctx, run);
   if (owner.kind === 'not_stopped')
     throw new CancelRefusedError('not_stopped', owner.message, owner.next);
-  if (owner.kind === 'no_owner_answered') return cancelWithoutOwner(ctx, run, owner);
+  if (owner.kind === 'no_owner_answered') return cancelWithoutOwner(ctx, run, owner, actor);
 
   if (containerEnvId) {
     try {
@@ -168,7 +167,7 @@ export async function cancelWorkflow(
     }
   }
 
-  const { cancelled, ...recorded } = await recordAbandoned(ctx, run, owner.cleanupWarnings);
+  const { cancelled, ...recorded } = await recordAbandoned(ctx, run, owner.unconfirmed);
   if (!cancelled) {
     const latest = await ctx.store.getWorkflowRun(run.id);
     throw new Error(
@@ -177,8 +176,8 @@ export async function cancelWorkflow(
     );
   }
   const cleanupWarnings = [...(recorded.cleanupWarnings ?? [])];
-  // An output holder the stop left running may still write scratch.
-  if (!owner.cleanupWarnings?.length) {
+  // What the stop left running, which the run is held for, may still write scratch.
+  if (owner.unconfirmed.length === 0) {
     await releaseRunScratch(run);
     cleanupWarnings.push(...(await releaseRunResources(ctx, run.id)));
   }
@@ -279,10 +278,11 @@ async function cancelPendingRun(
 async function cancelWithoutOwner(
   ctx: OperationContext,
   run: WorkflowRun,
-  owner: Extract<AbandonOwnerOutcome, { kind: 'no_owner_answered' }>
+  owner: Extract<AbandonOwnerOutcome, { kind: 'no_owner_answered' }>,
+  actor: RunActor
 ): Promise<CancelWorkflowResult> {
   const executor = await probeRunExecutor(ctx, run, { except: run.id });
-  if (executor.kind === 'answers') return cooperativeCancel(ctx, run);
+  if (executor.kind === 'answers') return requestStop(ctx, run, actor);
   if (executor.kind === 'unproven')
     throw new CancelRefusedError(
       'not_stopped',
@@ -301,41 +301,35 @@ async function cancelWithoutOwner(
 }
 
 /**
- * Record the run `cancelled` and its unfinished sub-runs with it, as a stop does
- * (`cascadeCancelChildren`): each executor, in this process or another, stops at its next
- * status check. A sub-run is cancelled with its parent because it may be continued apart
- * from it (a durable wait `wake` resumes); cancelling only the parent would leave it running
- * under a run reported cancelled.
+ * Ask the run's executor to stop it, and its running sub-runs' executors to stop them
+ * (`cascadeCancelChildren` with the request): a sub-run is stopped with its parent because it
+ * may be continued apart from it (a durable wait `wake` resumes). Each executor, in this
+ * process or another, stops at its next status check and records `cancelled` itself. A run
+ * that is no longer running is refused: it ended, or paused, before the request.
  */
-async function cooperativeCancel(
+async function requestStop(
   ctx: OperationContext,
-  run: WorkflowRun
+  run: WorkflowRun,
+  actor: RunActor
 ): Promise<CancelWorkflowResult> {
-  const warnings = process.platform !== 'win32' ? await hostCommandWarnings(ctx, run) : [];
-  const { cancelled } = await cancelByOperator(ctx, run.id, warnings);
-  if (!cancelled) return { kind: 'cooperative', run, cancelled, cascadeFailures: 0 };
-  const { failures } = await cascadeCancelChildren(ctx, run.id);
-  return {
-    kind: 'cooperative',
-    run,
-    cancelled,
-    cascadeFailures: failures,
-    ...(warnings.length ? { cleanupWarnings: warnings } : {}),
+  const request: RunStopRequest = {
+    at: new Date().toISOString(),
+    by: actorName(actor),
+    reason: 'operator',
   };
-}
-
-async function hostCommandWarnings(ctx: OperationContext, run: WorkflowRun): Promise<string[]> {
-  const warnings: string[] = [];
-  if (!isContainerRun(run)) {
-    // History reads cannot exclude commands admitted before the cancellation commits.
-    warnings.push(
-      `Run ${run.id} checkout ${JSON.stringify(run.working_path)}: ${COMPLETED_HOST_COMMAND_WARNING} ` +
-        'Cooperative cancellation cannot rule out host commands starting during cancellation, ' +
-        'including in new descendant runs. Inspect descendant checkouts too.'
+  if ((await ctx.store.requestRunStop(run.id, request)) === undefined) {
+    const latest = await ctx.store.getWorkflowRun(run.id);
+    throw new CancelRefusedError(
+      'not_running',
+      `Run ${run.id} is now ${latest?.status ?? 'gone'}; nothing to cancel.`
     );
   }
-  for (const child of await ctx.store.findChildRuns(run.id)) {
-    warnings.push(...(await hostCommandWarnings(ctx, child)));
-  }
-  return warnings;
+  const { failures } = await cascadeCancelChildren(ctx, run.id, request);
+  return { kind: 'stopping', run, cascadeFailures: failures };
+}
+
+/** Who a stop request records as asking: a user's id, or the name an operator declared. */
+function actorName(actor: RunActor): string | null {
+  if (actor.kind === 'user') return actor.userId;
+  return actor.kind === 'operator' ? (actor.declared ?? null) : null;
 }

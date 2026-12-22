@@ -54,6 +54,7 @@ import {
   sourceReleasedEvent,
   operatorPauseRequestWrite,
   operatorPauseWrite,
+  runStopRequestWrite,
 } from '../store';
 import { EXECUTION_OWNER_METADATA_KEY } from '../schemas/run-metadata';
 import { START_WAIT_METADATA_KEY } from '../schemas/start-wait';
@@ -681,6 +682,13 @@ export function createTransactionView(
       const run = runs.get(id);
       if (!run) return undefined;
       const write = operatorPauseRequestWrite(run, requested);
+      if (write?.metadata) run.metadata = mergeRunMetadata(run.metadata, write.metadata);
+      return write?.request;
+    },
+    requestRunStop: async (id, requested) => {
+      const run = runs.get(id);
+      if (!run) return undefined;
+      const write = runStopRequestWrite(run, requested);
       if (write?.metadata) run.metadata = mergeRunMetadata(run.metadata, write.metadata);
       return write?.request;
     },

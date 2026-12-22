@@ -17,6 +17,11 @@ import {
 } from '../schemas/operator-pause';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import type { WorkflowRunStatus } from '../schemas/run-status';
+import {
+  STOP_REQUEST_METADATA_KEY,
+  runStopRequest,
+  type RunStopRequest,
+} from '../schemas/run-stop-request';
 import type { WorkflowRunFailureOptions } from '../workflow-run-failure';
 import {
   SOURCE_RELEASE_METADATA_KEY,
@@ -244,6 +249,21 @@ export function operatorPauseRequestWrite(
     request: { requested, alreadyRequested: false },
     metadata: { [OPERATOR_PAUSE_METADATA_KEY]: record },
   };
+}
+
+/**
+ * What every store's `requestRunStop` does to `run`, decided under its lock: nothing when the
+ * run is not running, nothing but report the pending request when one is, otherwise write
+ * `requested` as the run's request.
+ */
+export function runStopRequestWrite(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>,
+  requested: RunStopRequest
+): { request: RunStopRequest; metadata?: Record<string, unknown> } | undefined {
+  if (run.status !== 'running') return undefined;
+  const pending = runStopRequest(run);
+  if (pending !== undefined) return { request: pending };
+  return { request: requested, metadata: { [STOP_REQUEST_METADATA_KEY]: requested } };
 }
 
 /**

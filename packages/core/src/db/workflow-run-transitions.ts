@@ -22,6 +22,7 @@ import {
   sourceReleasedEvent,
   operatorPauseRequestWrite,
   operatorPauseWrite,
+  runStopRequestWrite,
   PendingClaimRefusedError,
   RunLimitError,
   type FanOutCancelReason,
@@ -32,6 +33,7 @@ import {
   type CheckoutUse,
 } from '@archon/workflows/store';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/schemas/run-ai-configuration';
+import type { RunStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { PAUSE_CAUSE_METADATA_KEY } from '@archon/workflows/schemas/pause-cause';
 import { CHANGE_SIZE_METADATA_KEY } from '@archon/workflows/schemas/change-size';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
@@ -763,6 +765,34 @@ export async function requestOperatorPause(
     const err = error as Error;
     getLog().error({ err, workflowRunId: id }, 'db.workflow_run_operator_pause_request_failed');
     throw new Error(`Failed to record an operator's pause request: ${err.message}`);
+  }
+}
+
+/** Record an operator's stop request on a running run (see `IWorkflowStore`). */
+export async function requestRunStop(
+  id: string,
+  requested: RunStopRequest
+): Promise<RunStopRequest | undefined> {
+  const dialect = getDialect();
+  try {
+    return await getDatabase().withTransaction(async query => {
+      const row = await lockedRunRow(query, id);
+      const write =
+        row && runStopRequestWrite({ status: row.status, metadata: row.metadata }, requested);
+      if (write?.metadata) {
+        await query(
+          `UPDATE remote_agent_workflow_runs
+           SET metadata = ${dialect.jsonMerge('metadata', 2)}
+           WHERE id = $1 AND status = 'running'`,
+          [id, JSON.stringify(write.metadata)]
+        );
+      }
+      return write?.request;
+    });
+  } catch (error) {
+    const err = error as Error;
+    getLog().error({ err, workflowRunId: id }, 'db.workflow_run_stop_request_failed');
+    throw new Error(`Failed to record an operator's stop request: ${err.message}`);
   }
 }
 

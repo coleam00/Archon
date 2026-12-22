@@ -2,6 +2,7 @@
  * The attention queue item's schema: one variant per kind, each named for the API, and the
  * union every reader and surface parses. `./attention-queue` derives items and re-exports it.
  */
+import { runStopRequestSchema } from './schemas/run-stop-request';
 import { z } from 'zod';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
 import { itemWaitAboutSchema } from './schemas/item-wait';
@@ -232,6 +233,11 @@ const ownerLostItemSchema = z
      * host `archon trigger execute <requestId> --host <hostId>` runs it once with.
      */
     start: z.object({ requestId: z.string(), hostId: z.string() }).optional(),
+    /**
+     * Set when an operator asked the running run to stop (`runCancel`): its executor, which
+     * records the cancel, is gone, so only abandon (`runAbandon`) ends it.
+     */
+    stopRequested: runStopRequestSchema.optional(),
   })
   .meta({
     id: 'AttentionQueueOwnerLostItem',

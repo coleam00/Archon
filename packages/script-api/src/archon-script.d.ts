@@ -2929,6 +2929,9 @@ declare module 'archon:script' {
           readonly key: string;
           readonly title?: string | null;
         };
+      } | {
+        readonly scope: 'run';
+        readonly runId: string;
       };
       readonly setBy: string;
       readonly setAt: string;
@@ -4274,6 +4277,9 @@ declare module 'archon:script' {
             readonly key: string;
             readonly title?: string | null;
           };
+        } | {
+          readonly scope: 'run';
+          readonly runId: string;
         };
         readonly setBy: string;
         readonly setAt: string;

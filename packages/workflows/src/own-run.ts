@@ -1,0 +1,100 @@
+/**
+ * The executor's deps for the run one execution owns, wrapped around the caller's:
+ *
+ * - The end of the execution ends what the run's host nodes left running in this process
+ *   (`endRunProcessTrees`). What cannot be confirmed gone is fenced by a run hold
+ *   (`setRunHold`) before the run's own terminal write commits, so no admission ever sees the
+ *   run ended and unheld while its commands may still write its checkout. The hold stays until
+ *   an operator who stopped them withdraws it.
+ * - An operator's cancel is a stop request on the running run (`runStopRequest`). The
+ *   executor's own reads of its run's status see it as `cancelled`, so every check that stops
+ *   for a cancelled run stops for it, and the executor records `cancelled` once its nodes have
+ *   unwound (`recordRequestedStop`). Every other reader, admission among them, still reads
+ *   the run `running` until then.
+ */
+import type { WorkflowDeps } from './deps';
+import { runHoldReason } from './schemas/hold';
+import { readRunStopRequest } from './schemas/run-stop-request';
+import { isTerminalRunStatus } from './schemas/workflow-run';
+import type { IWorkflowStore } from './store';
+import { endRunProcessTrees } from './subprocess';
+
+/** End the run's trees here and, when any is not confirmed gone, hold the run. */
+async function endRunHere(store: IWorkflowStore, runId: string): Promise<void> {
+  const unconfirmed = await endRunProcessTrees(runId);
+  if (unconfirmed.length === 0) return;
+  const run = await store.getWorkflowRun(runId);
+  await store.setRunHold(runId, runHoldReason(runId, run?.working_path ?? null, unconfirmed));
+}
+
+export interface OwnRun {
+  deps: WorkflowDeps;
+  /** The run this execution owns, once admission names it; a write before then started no node. */
+  own(runId: string): void;
+  /**
+   * End the run's trees for an end no terminal write of this execution made: a pause, or a
+   * status another writer set (an abandon, a fan-out cancel).
+   */
+  endAtExit(): Promise<void>;
+  /** Record `cancelled` for a stop an operator requested, once the run's nodes have unwound. */
+  recordRequestedStop(): Promise<void>;
+}
+
+/**
+ * Wrap `callerDeps` for one execution. Each terminal write of the run's own row ends its trees
+ * first (`endRunHere`). A child run's writes and reads pass straight through: its own
+ * execution owns it.
+ */
+export function withOwnRun(callerDeps: WorkflowDeps): OwnRun {
+  let owned: string | undefined;
+  const { store } = callerDeps;
+  const ending = async (id: string): Promise<void> => {
+    if (id === owned) await endRunHere(store, id);
+  };
+  const overrides: Pick<
+    IWorkflowStore,
+    'completeWorkflowRun' | 'failWorkflowRun' | 'cancelWorkflowRun' | 'getWorkflowRunStatus'
+  > = {
+    completeWorkflowRun: async (...args) => {
+      await ending(args[0]);
+      return store.completeWorkflowRun(...args);
+    },
+    failWorkflowRun: async (...args) => {
+      await ending(args[0]);
+      return store.failWorkflowRun(...args);
+    },
+    cancelWorkflowRun: async (...args) => {
+      await ending(args[0]);
+      return store.cancelWorkflowRun(...args);
+    },
+    getWorkflowRunStatus: async id => {
+      if (id !== owned) return store.getWorkflowRunStatus(id);
+      const run = await store.getWorkflowRun(id);
+      if (run === null) return null;
+      return run.status === 'running' && readRunStopRequest(run.metadata) !== undefined
+        ? 'cancelled'
+        : run.status;
+    },
+  };
+  // Delegating to the store keeps every other method, a test double's prototype ones too.
+  const deps: WorkflowDeps = {
+    ...callerDeps,
+    store: Object.assign(Object.create(store) as IWorkflowStore, overrides),
+  };
+  return {
+    deps,
+    own: runId => {
+      owned = runId;
+    },
+    endAtExit: async () => {
+      if (owned !== undefined) await endRunHere(store, owned);
+    },
+    recordRequestedStop: async () => {
+      if (owned === undefined) return;
+      const run = await store.getWorkflowRun(owned);
+      // A pause that won the race with the request is a stop too: the operator asked for one.
+      if (!run || isTerminalRunStatus(run.status) || !readRunStopRequest(run.metadata)) return;
+      await deps.store.cancelWorkflowRun(owned, { cancel_reason: 'operator' });
+    },
+  };
+}

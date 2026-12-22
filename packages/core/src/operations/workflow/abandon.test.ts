@@ -495,11 +495,13 @@ describe('abandonWorkflow', () => {
     mockReclaimContainerEnv.mockRejectedValueOnce(new Error('fixture reclamation failure'));
     const result = await abandonWorkflow('run-1', operator);
     expect(result.cleanupWarnings).toHaveLength(2);
-    expect(result.cleanupWarnings?.[0]).toBe('Owner cleanup warning');
+    // The run is held for what the stop left, and the hold's reason carries the evidence.
+    expect(result.cleanupWarnings?.[0]).toContain('Owner cleanup warning');
+    expect(result.cleanupWarnings?.[0]).toContain('archon hold withdraw --run run-1');
     expect(result.cleanupWarnings?.[1]).toContain('env-9');
     expect(result.owner).toMatchObject({
       kind: 'stopped',
-      cleanupWarnings: ['Owner cleanup warning'],
+      unconfirmed: ['Owner cleanup warning'],
     });
     expect(mockCancelWorkflowRun).toHaveBeenCalledWith('run-1', {
       cancel_reason: 'operator',
@@ -530,7 +532,7 @@ describe('abandonWorkflow', () => {
 
     expect(order).toEqual(['stop', 'cancel']);
     expect(cancelled).toBe(true);
-    expect(owner).toEqual({ kind: 'stopped', pid: 42 });
+    expect(owner).toEqual({ kind: 'stopped', pid: 42, unconfirmed: [] });
   });
 
   test('records cancelled with the recorded owner facts when no owner answers', async () => {
@@ -1464,7 +1466,7 @@ describe('abandon owned worktrees', () => {
     expect(mockCancelWorkflowRun.mock.calls.map(call => call[0])).toEqual([root.id, child.id]);
     expect(mockRequestDetachedRunStop.mock.calls).toEqual([[root.id], [child.id]]);
     expect(reclaim).not.toHaveBeenCalled();
-    expect(result.cleanupWarnings).toContain('Held root output');
+    expect(result.cleanupWarnings?.join('\n')).toContain('Held root output');
   });
 
   test.each([false, true])(
@@ -2135,7 +2137,9 @@ describe('abandon owned worktrees', () => {
         mode === 'reset'
           ? await operations.abandonResumableRunsForConversation('conv-1', operator)
           : await operations.abandonWorkflow('run-1', operator);
-      expect(result.cleanupWarnings).toContain('Output is still held; inspect checkout');
+      expect(result.cleanupWarnings?.join('\n')).toContain(
+        'Output is still held; inspect checkout'
+      );
       if (mode !== 'root') {
         expect(mockPersistWorkflowEvent).toHaveBeenCalledWith({
           workflow_run_id:

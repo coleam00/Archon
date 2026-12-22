@@ -102,6 +102,12 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
           `admitted but not started, and no process runs it${holding}`,
           `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
         ];
+      // The executor that would record the cancel is gone: only abandon ends the run.
+      if (item.stopRequested !== undefined)
+        return [
+          `stop requested at ${item.stopRequested.at}, but no live owner carries it out${holding}`,
+          `end it once its processes are gone: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
+        ];
       // A pending sub-run never started, so there is nothing to resume.
       if (item.observedStatus === 'pending')
         return [

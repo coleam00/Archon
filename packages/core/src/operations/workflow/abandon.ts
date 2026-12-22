@@ -130,14 +130,11 @@ export async function abandonWorkflow(
   const owner = await stopLiveOwner(ctx, run);
   if (owner.kind === 'not_stopped') throw new AbandonRefusedError('not_stopped', owner.message);
   if (owner.kind === 'no_owner_answered') await assertNoExecutorElsewhere(ctx, run);
-  const result = await recordAbandonment(
-    ctx,
-    run,
-    owner.kind === 'stopped' ? owner.cleanupWarnings : undefined
-  );
+  const unconfirmed = owner.kind === 'stopped' ? owner.unconfirmed : [];
+  const result = await recordAbandonment(ctx, run, unconfirmed);
   const { warnings, releasedWorktrees } = await releaseAbandonedWorktrees(ctx, run, result, owner);
-  // An output holder the stop left running may still write scratch.
-  if (result.cancelled && !(owner.kind === 'stopped' && owner.cleanupWarnings?.length)) {
+  // What the stop left running, which the run is held for, may still write scratch.
+  if (result.cancelled && unconfirmed.length === 0) {
     await releaseRunScratch(run);
     warnings.push(...(await releaseRunResources(ctx, run.id)));
   }
@@ -194,17 +191,17 @@ function executorRefusal(
 async function recordAbandonment(
   ctx: OperationContext,
   run: WorkflowRun,
-  stopWarnings: string[] = []
+  unconfirmed: string[]
 ): Promise<AbandonAttemptResult> {
   // A cancelled run reaches here only with a worktree not yet released: the retry finishes a
   // worktree release that an earlier abandonment reported as failed.
   if (run.status === 'cancelled') {
-    const persistenceWarnings = await persistCleanupWarnings(ctx, run, stopWarnings);
+    const persistenceWarnings = await persistCleanupWarnings(ctx, run, unconfirmed);
     const tree = await collectAbandonmentTree(ctx, run);
     return {
       run,
       cancelled: false,
-      cleanupWarnings: [...stopWarnings, ...persistenceWarnings],
+      cleanupWarnings: [...unconfirmed, ...persistenceWarnings],
       cancelledDescendants: tree.runs.filter(
         row => row.id !== run.id && row.status === 'cancelled'
       ),
@@ -212,7 +209,7 @@ async function recordAbandonment(
       blockedParentRunId: null,
     };
   }
-  const result = await cancelRunAndCleanup(ctx, run, stopWarnings);
+  const result = await cancelRunAndCleanup(ctx, run, unconfirmed);
   if (!result.cancelled)
     throw new AbandonRefusedError(
       'not_running',
@@ -315,7 +312,7 @@ async function checkWorktreeOwner(
     return retainUnresolvedSubrunCheckout(row, root);
   if (root?.id === row.id)
     return {
-      safe: !(rootOutcome?.kind === 'stopped' && rootOutcome.cleanupWarnings?.length),
+      safe: !(rootOutcome?.kind === 'stopped' && rootOutcome.unconfirmed.length > 0),
       warnings: [],
     };
   return checkOwnerStopForRelease(ctx, row);
@@ -341,7 +338,7 @@ async function checkOwnerStopForRelease(
     return { safe: false, warnings: [`Retained checkout for run ${row.id}: ${outcome.message}`] };
   if (isSubrun(row) && outcome.kind === 'no_owner_answered')
     return retainUnresolvedSubrunCheckout(row, row);
-  const warnings = outcome.kind === 'stopped' ? (outcome.cleanupWarnings ?? []) : [];
+  const warnings = outcome.kind === 'stopped' ? outcome.unconfirmed : [];
   return {
     safe: warnings.length === 0,
     warnings,

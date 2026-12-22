@@ -7066,7 +7066,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install (with setId, only that set of the hold; without it, whoever set it), then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
+    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install, or the engine's hold on an ended run (run) whose host commands were not confirmed stopped, once they have stopped (with setId, only that set of the hold; without it, whoever set it), then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;
@@ -7167,7 +7167,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Every hold on the install, a project or an item, and every allow through one */
+    /** Every hold on the install, a project or an item, every allow through one, and every hold the engine set on an ended run whose host commands were not confirmed stopped */
     get: {
       parameters: {
         query?: never;
@@ -13848,7 +13848,7 @@ export interface components {
             workflowName: string;
             cleanupWarnings: string[];
             /** @enum {string} */
-            stop: 'cooperative';
+            stop: 'stopping';
             cascadeFailures?: number;
           }
         | {
@@ -13968,7 +13968,7 @@ export interface components {
                 workflowName: string;
                 cleanupWarnings: string[];
                 /** @enum {string} */
-                stop: 'cooperative';
+                stop: 'stopping';
                 cascadeFailures?: number;
               }
             | {
@@ -14538,6 +14538,11 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
                 };
             setBy: string;
             /** Format: date-time */
@@ -14707,6 +14712,11 @@ export interface components {
                             key: string;
                             title?: string | null;
                           };
+                        }
+                      | {
+                          /** @enum {string} */
+                          scope: 'run';
+                          runId: string;
                         };
                     setBy: string;
                     /** Format: date-time */
@@ -17528,6 +17538,11 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
             };
         setBy: string;
         /** Format: date-time */
@@ -17640,6 +17655,11 @@ export interface components {
                   key: string;
                   title?: string | null;
                 };
+              }
+            | {
+                /** @enum {string} */
+                scope: 'run';
+                runId: string;
               };
           setBy: string;
           /** Format: date-time */
@@ -17674,6 +17694,11 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'run';
+                    runId: string;
                   };
               setBy: string;
               /** Format: date-time */
@@ -17713,6 +17738,11 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'run';
+                    runId: string;
                   };
               setBy: string;
               /** Format: date-time */
@@ -17766,6 +17796,11 @@ export interface components {
                     key: string;
                     title?: string | null;
                   };
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'run';
+                  runId: string;
                 };
             setBy: string;
             /** Format: date-time */
@@ -17816,6 +17851,11 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'run';
+                    runId: string;
                   };
               setBy: string;
               /** Format: date-time */
@@ -17849,6 +17889,11 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'run';
+                        runId: string;
                       };
                   setBy: string;
                   /** Format: date-time */
@@ -17888,6 +17933,11 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'run';
+                        runId: string;
                       };
                   setBy: string;
                   /** Format: date-time */
@@ -17955,6 +18005,11 @@ export interface components {
                       key: string;
                       title?: string | null;
                     };
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'run';
+                    runId: string;
                   };
               setBy: string;
               /** Format: date-time */
@@ -17988,6 +18043,11 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'run';
+                        runId: string;
                       };
                   setBy: string;
                   /** Format: date-time */
@@ -18027,6 +18087,11 @@ export interface components {
                           key: string;
                           title?: string | null;
                         };
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'run';
+                        runId: string;
                       };
                   setBy: string;
                   /** Format: date-time */
@@ -18058,6 +18123,8 @@ export interface components {
        * @enum {boolean}
        */
       install?: true;
+      /** @description The ended run whose hold to withdraw, once what its commands left running has stopped */
+      run?: string;
       /** @description Withdraw only the scope's hold, and only while its setId is this one */
       setId?: string;
     };
@@ -18083,6 +18150,11 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
             };
         setBy: string;
         /** Format: date-time */
@@ -18132,6 +18204,11 @@ export interface components {
                   key: string;
                   title?: string | null;
                 };
+              }
+            | {
+                /** @enum {string} */
+                scope: 'run';
+                runId: string;
               };
           setBy: string;
           /** Format: date-time */
@@ -18704,6 +18781,11 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
             };
         setBy: string;
         /** Format: date-time */
@@ -19609,6 +19691,11 @@ export interface components {
                 key: string;
                 title?: string | null;
               };
+            }
+          | {
+              /** @enum {string} */
+              scope: 'run';
+              runId: string;
             };
         setBy: string;
         /** Format: date-time */

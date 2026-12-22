@@ -160,6 +160,23 @@ export function holdScopeFlags(target: HoldScope | HoldTarget): string {
   return `--project ${item.projectKey} --item ${item.key}`;
 }
 
+/**
+ * The reason a run hold records (`setRunHold`): the run, its checkout, every process tree that
+ * was not confirmed gone, and the command that withdraws it once they are stopped.
+ */
+export function runHoldReason(
+  runId: string,
+  workingPath: string | null,
+  unconfirmed: readonly string[]
+): string {
+  const where = workingPath === null ? '' : ` in ${workingPath}`;
+  return (
+    `Run ${runId} ended without its host commands confirmed stopped${where}: ` +
+    `${unconfirmed.join('; ')}. Its resource slots and checkout stay occupied. ` +
+    `Stop those processes, then withdraw this hold: archon hold withdraw ${holdScopeFlags({ scope: 'run', runId })}`
+  );
+}
+
 /** `the hold on project sasha (set by x at t: reason)`. */
 export function describeHold(hold: Hold): string {
   const reason = hold.reason === null ? '' : `: ${hold.reason}`;

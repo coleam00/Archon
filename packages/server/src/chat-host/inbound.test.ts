@@ -301,17 +301,7 @@ test('starter cancel succeeds; another member is forbidden; admins can act', asy
       await action({ runId: started.id, action: 'cancel', sender: { platformUserId: 'starter' } })
     ).toEqual({
       status: 'done',
-      result: {
-        kind: 'cooperative',
-        cancelled: true,
-        // Cooperative cancellation reports possible host-command leftovers only on POSIX hosts;
-        // the result always carries the list.
-        cleanupWarnings:
-          process.platform === 'win32'
-            ? []
-            : [expect.stringContaining('untracked background work')],
-        cascadeFailures: 0,
-      },
+      result: { kind: 'stopping', cascadeFailures: 0 },
     });
   } finally {
     await owner.close();
