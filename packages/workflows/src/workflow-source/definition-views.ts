@@ -21,7 +21,6 @@
  * checkout with `core.fileMode` off does not track the bit, so its files carry no mode and
  * compare without it, as `git status` there does.
  */
-import { spawn } from 'child_process';
 import {
   chmod,
   copyFile,
@@ -36,6 +35,7 @@ import {
 } from 'fs/promises';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'path';
 import { execFileAsync } from '@archon/git';
+import { execFileBytes } from '@archon/git/exec';
 
 export type ViewEntry =
   | {
@@ -66,11 +66,18 @@ export class DefinitionViewError extends Error {
 /** How many links one path may pass through before it is left as a link. */
 const MAX_LINK_HOPS = 8;
 
-async function git(cwd: string, args: string[], input?: string): Promise<string> {
-  const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
+/** Every git read here: bounded, and with optional locks off so it never writes the index. */
+function gitOptions(): { timeout: number; maxBuffer: number; env: NodeJS.ProcessEnv } {
+  return {
     timeout: 60_000,
     maxBuffer: 256 * 1024 * 1024,
     env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+  };
+}
+
+async function git(cwd: string, args: string[], input?: string): Promise<string> {
+  const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
+    ...gitOptions(),
     ...(input !== undefined ? { input } : {}),
   });
   return stdout;
@@ -105,42 +112,26 @@ async function lsTree(
 }
 
 /** The bytes of each blob in `repo`, through one `git cat-file --batch`. */
-export function readBlobs(repo: string, oids: readonly string[]): Promise<Map<string, Buffer>> {
-  if (oids.length === 0) return Promise.resolve(new Map());
-  return new Promise((done, fail) => {
-    const child = spawn('git', ['-C', repo, 'cat-file', '--batch'], {
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
-    child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
-    child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
-    child.on('error', fail);
-    child.on('close', code => {
-      if (code !== 0) {
-        fail(new Error(`git cat-file failed: ${Buffer.concat(err).toString('utf8')}`));
-        return;
-      }
-      const data = Buffer.concat(out);
-      const blobs = new Map<string, Buffer>();
-      let at = 0;
-      while (at < data.length) {
-        const end = data.indexOf(0x0a, at);
-        const [oid, type, size] = data.subarray(at, end).toString('utf8').split(' ');
-        if (type === 'missing' || size === undefined) {
-          fail(new Error(`git object ${oid} is missing`));
-          return;
-        }
-        const start = end + 1;
-        blobs.set(oid, data.subarray(start, start + Number(size)));
-        at = start + Number(size) + 1;
-      }
-      done(blobs);
-    });
-    child.stdin.end(`${oids.join('\n')}\n`);
+export async function readBlobs(
+  repo: string,
+  oids: readonly string[]
+): Promise<Map<string, Buffer>> {
+  if (oids.length === 0) return new Map();
+  const { stdout: data } = await execFileBytes('git', ['-C', repo, 'cat-file', '--batch'], {
+    ...gitOptions(),
+    input: `${oids.join('\n')}\n`,
   });
+  const blobs = new Map<string, Buffer>();
+  let at = 0;
+  while (at < data.length) {
+    const end = data.indexOf(0x0a, at);
+    const [oid, type, size] = data.subarray(at, end).toString('utf8').split(' ');
+    if (type === 'missing' || size === undefined) throw new Error(`git object ${oid} is missing`);
+    const start = end + 1;
+    blobs.set(oid, data.subarray(start, start + Number(size)));
+    at = start + Number(size) + 1;
+  }
+  return blobs;
 }
 
 /** Whether `path` lies inside `root` (both absolute). */

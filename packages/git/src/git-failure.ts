@@ -5,11 +5,12 @@
  * credential-helper-env.ts.
  */
 import { realpath, stat } from 'node:fs/promises';
-import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { isMissingPathError } from '@archon/paths/missing-path';
 import { GitFailure, type GitFailureKind } from './errors';
+import type { GitDeadline } from './git-deadline';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 
@@ -23,6 +24,24 @@ export interface GitRunOptions {
   env?: NodeJS.ProcessEnv;
   windowsHide?: boolean;
   killSignal?: NodeJS.Signals;
+}
+
+/**
+ * The directory a git call runs in: its `-C` options before the subcommand, taken in turn
+ * from `cwd` as git takes them, else `cwd`. Undefined when the call names neither and so runs
+ * in the process's own directory.
+ */
+export function gitCallDirectory(args: readonly string[], cwd?: string): string | undefined {
+  let dir = cwd;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '-C') {
+      const next = args[++i];
+      dir = dir === undefined ? next : resolve(dir, next);
+    } else if (arg === '-c') i++;
+    else if (!arg.startsWith('-')) break;
+  }
+  return dir;
 }
 
 async function isMissingPath(path: string): Promise<boolean> {
@@ -81,7 +100,8 @@ async function hasRepositoryMarkerAt(path: string): Promise<boolean> {
 async function classifyGitFailure(
   cause: unknown,
   args: readonly string[],
-  options: GitRunOptions
+  options: GitRunOptions,
+  deadline: GitDeadline
 ): Promise<GitFailureKind> {
   let kind: GitFailureKind = 'unclassified';
   if (
@@ -93,10 +113,14 @@ async function classifyGitFailure(
     options.timeout
   )
     kind = 'timeout';
-  const path = args[0] === '-C' ? args[1] : options.cwd;
+  const path = gitCallDirectory(args, options.cwd);
   const env = options.env ?? process.env;
+  // The inspection runs under what is left of the call's deadline; with nothing left the
+  // evidence stays unclassified.
+  const left = Math.floor(deadline.at - performance.now());
   if (
     path &&
+    left > 0 &&
     cause instanceof Error &&
     'code' in cause &&
     (cause.code === 128 || cause.code === 'ENOENT') &&
@@ -112,6 +136,7 @@ async function classifyGitFailure(
         await promisifiedExecFile('git', ['-C', path, 'config', '--list', '--name-only'], {
           windowsHide: true,
           ...options,
+          timeout: left,
         });
         kind = 'not_repository';
       }
@@ -137,18 +162,38 @@ function maskGitFailure(cause: unknown, args: readonly string[]): void {
   }
 }
 
-/** The masked, classified {@link GitFailure} for a git process that failed with `cause`. */
+/**
+ * The masked, classified {@link GitFailure} for a git process that failed with `cause`, part
+ * of a call running under `deadline`.
+ */
 export async function toGitFailure(
   cause: unknown,
   args: readonly string[],
-  options: GitRunOptions
+  options: GitRunOptions,
+  deadline: GitDeadline
 ): Promise<GitFailure> {
   maskGitFailure(cause, args);
   const detail = cause instanceof Error ? cause.message : String(cause);
-  const kind = await classifyGitFailure(cause, args, options);
-  // A killed process's message is only "Command failed: <command>", which reads as a git
-  // error; say that it was stopped for running past its bound.
-  const message =
-    kind === 'timeout' ? `${detail}\ntimed out after ${String(options.timeout)} ms` : detail;
-  return new GitFailure(kind, message, cause);
+  const kind = await classifyGitFailure(cause, args, options, deadline);
+  return new GitFailure(
+    kind,
+    kind === 'timeout' ? `${detail}\n${timeoutReport(args, options, deadline)}` : detail,
+    cause
+  );
+}
+
+/**
+ * A killed process's message is only "Command failed: <command>", which reads as a git error:
+ * say it was stopped at the call's bound (not the slice left for this process), and name the
+ * checkout when the command line does not.
+ */
+function timeoutReport(
+  args: readonly string[],
+  options: GitRunOptions,
+  deadline: GitDeadline
+): string {
+  const report = `timed out after ${String(deadline.bound)} ms`;
+  return gitCallDirectory(args) === undefined && options.cwd
+    ? `${report} in ${options.cwd}`
+    : report;
 }

@@ -64,7 +64,8 @@ export const CREATION_MARKER = 'archon-creation-id';
 export const SAFE_DIRECTORY_MARKER = 'archon-safe-directory';
 
 /**
- * Ceiling for a single git subprocess in worktree operations (create/fetch/checkout/remove/branch-delete).
+ * Ceiling for a single git subprocess in worktree operations (create/checkout/remove/branch-delete);
+ * fetches run under `fetchWithRetry`'s default, `GIT_FETCH_TIMEOUT_MS`.
  * Generous enough for repos with heavy post-checkout hooks (lint/install) while still catching genuine
  * hangs (e.g. credential prompts in non-TTY, stalled network fetches). See #1119, #1029.
  */

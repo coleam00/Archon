@@ -250,7 +250,7 @@ export async function fetchPrHead(
   head: PrHeadFetch
 ): Promise<void> {
   if (await commitOf(repoPath, head.commit)) return;
-  await fetchWithRetry(repoPath, [remote, head.ref], { timeout: GIT_OPERATION_TIMEOUT_MS });
+  await fetchWithRetry(repoPath, [remote, head.ref]);
   if (await commitOf(repoPath, head.commit)) return;
   throw new IsolationFailure(
     'pr_head_missing',
@@ -495,7 +495,6 @@ async function catchUpWithRemote(
   const localRefName = `refs/heads/${branchName}`;
   const remoteRefName = `refs/remotes/${remote}/${branchName}`;
   await fetchWithRetry(toRepoPath(repoPath), [remote, `+${localRefName}:${remoteRefName}`], {
-    timeout: GIT_OPERATION_TIMEOUT_MS,
     env,
   });
   if (!localExists) return 'remote';
@@ -518,9 +517,7 @@ async function catchUpWithRemote(
   // A local-repo fetch without `+` only fast-forwards, and git refuses it for a
   // branch checked out in another worktree, so it cannot discard or move work
   // that changed after the commit count.
-  await fetchWithRetry(toRepoPath(repoPath), ['.', `${remoteRefName}:${localRefName}`], {
-    timeout: GIT_OPERATION_TIMEOUT_MS,
-  });
+  await fetchWithRetry(toRepoPath(repoPath), ['.', `${remoteRefName}:${localRefName}`]);
   return 'fast_forwarded';
 }
 

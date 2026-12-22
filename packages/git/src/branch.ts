@@ -211,7 +211,10 @@ export async function hasUncommittedChanges(
   workingPath: RepoPath | WorktreePath
 ): Promise<boolean> {
   try {
-    const { stdout } = await execFileAsync('git', ['-C', workingPath, 'status', '--porcelain']);
+    // A status walks the whole tree, so it gets the bound `readRemovalStatus` reads under.
+    const { stdout } = await execFileAsync('git', ['-C', workingPath, 'status', '--porcelain'], {
+      timeout: 5 * 60 * 1000,
+    });
     return stdout.trim().length > 0;
   } catch (error) {
     const err = error as Error & { code?: string };

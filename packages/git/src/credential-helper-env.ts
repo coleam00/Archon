@@ -7,16 +7,11 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { getArchonHome } from '@archon/paths';
 import { GIT_CREDENTIAL_PORT_ENV, carriesRunGitHubIdentity } from '@archon/paths/github-token-env';
-import { type GitRunOptions, toGitFailure } from './git-failure';
+import { type GitDeadline, timeLeft } from './git-deadline';
+import { type GitRunOptions, gitCallDirectory, toGitFailure } from './git-failure';
 import { resolveGitHubHost } from './github-host';
 
 const execFileAsync = promisify(execFile);
-
-/**
- * The bound on the helper probe when the caller set none: it reads local config only, and a
- * git call without a bound of its own must still not hang here.
- */
-const ENGINE_GIT_PROBE_TIMEOUT_MS = 10_000;
 
 /** One `key=value` entry as git writes it into GIT_CONFIG_PARAMETERS: single-quoted. */
 export function gitConfigParameter(key: string, value: string): string {
@@ -101,22 +96,10 @@ export function archonCredentialHelperPath(): string {
  */
 const checkoutsWithArchonHelper = new Set<string>();
 
-/** The `-C` directory of a git argument list, if any comes before the subcommand. */
-function gitDirectory(args: readonly string[]): string | undefined {
-  let dir: string | undefined;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === '-C') dir = args[++i];
-    else if (arg === '-c') i++;
-    else if (!arg.startsWith('-')) break;
-  }
-  return dir;
-}
-
 async function checkoutHasArchonHelper(
   dir: string,
   env: NodeJS.ProcessEnv,
-  timeout: number
+  deadline: GitDeadline
 ): Promise<boolean> {
   const helperKey = `credential.${resolveGitHubHost(env).webUrl}.helper`;
   // Exactly what `installCredentialHelper` registers in a checkout.
@@ -126,15 +109,12 @@ async function checkoutHasArchonHelper(
   // The checkout's config files only: a call's own GIT_CONFIG_PARAMETERS that names the
   // helper (a run's env) already resets the list itself. `-C` names the checkout in a failure.
   const args = ['-C', dir, 'config', '--get-all', helperKey];
-  const options: GitRunOptions = {
-    env: { ...env, GIT_CONFIG_PARAMETERS: '' },
-    timeout,
-    windowsHide: true,
-  };
+  const probe: GitRunOptions = { env: { ...env, GIT_CONFIG_PARAMETERS: '' }, windowsHide: true };
+  const options: GitRunOptions = { ...probe, timeout: await timeLeft(deadline, args, probe) };
   const configured = await execFileAsync('git', args, options).then(
     ({ stdout }) => stdout.split(/\r?\n/).includes(command),
     async (cause: unknown) => {
-      const failure = await toGitFailure(cause, args, options);
+      const failure = await toGitFailure(cause, args, options, deadline);
       // "No" runs the engine's git with the operator's own helpers, so only git's definite
       // answers give it: exit 1 (the key is unset) or no repository there. Anything else,
       // a timeout included, fails the call that asked.
@@ -158,23 +138,19 @@ async function checkoutHasArchonHelper(
  * and the engine's App credential must not answer in their place. Per call, so the
  * processes Archon starts inherit nothing from it.
  *
- * Reading the checkout's config is bounded by the caller's `timeout` (or
- * `ENGINE_GIT_PROBE_TIMEOUT_MS` when it sets none). A probe that fails other than with
- * git's "not set" or "no repository" throws a masked `GitFailure` naming the command
- * and the checkout, never a quiet switch to the operator's helpers.
+ * Reading the checkout's config runs under the call's `deadline`, which the command then
+ * shares: the probe and the command together end within the call's one bound. A probe that
+ * fails other than with git's "not set" or "no repository" throws a masked `GitFailure`
+ * naming the command and the checkout, never a quiet switch to the operator's helpers.
  */
 export async function engineGitEnv(
   args: readonly string[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number }
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; deadline: GitDeadline }
 ): Promise<NodeJS.ProcessEnv> {
   const env = options.env ?? process.env;
   if (!env.ARCHON_GIT_CREDENTIAL || !env[GIT_CREDENTIAL_PORT_ENV] || carriesRunGitHubIdentity(env))
     return env;
-  const dir = gitDirectory(args);
-  const checkout = resolve(options.cwd ?? process.cwd(), dir ?? '.');
-  if (
-    !(await checkoutHasArchonHelper(checkout, env, options.timeout ?? ENGINE_GIT_PROBE_TIMEOUT_MS))
-  )
-    return env;
+  const checkout = resolve(gitCallDirectory(args, options.cwd) ?? '.');
+  if (!(await checkoutHasArchonHelper(checkout, env, options.deadline))) return env;
   return { ...env, ...archonCredentialHelperEnv(archonCredentialHelperPath(), env) };
 }

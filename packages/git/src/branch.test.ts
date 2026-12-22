@@ -51,12 +51,13 @@ describe('git utilities', () => {
     ] as const)('%s', async (_name, stdout, expected) => {
       execSpy.mockResolvedValue(output(stdout));
       expect(await git.hasUncommittedChanges(repo('/workspace/repo'))).toBe(expected);
-      expect(execSpy).toHaveBeenCalledWith('git', [
-        '-C',
-        '/workspace/repo',
-        'status',
-        '--porcelain',
-      ]);
+      expect(execSpy).toHaveBeenCalledWith(
+        'git',
+        ['-C', '/workspace/repo', 'status', '--porcelain'],
+        {
+          timeout: 5 * 60 * 1000,
+        }
+      );
     });
 
     test('returns false for structured repository absence', async () => {

@@ -21,8 +21,10 @@ export async function withBranchLaunchSource<T>(
     const archive = join(root, 'source.tar');
     const snapshot = join(root, 'checkout');
     await mkdir(snapshot);
+    // An archive writes the whole tree, beyond the default bound for local reads.
     await execFileAsync('git', ['archive', '--format=tar', `--output=${archive}`, commit], {
       cwd: repo,
+      timeout: 5 * 60 * 1000,
     });
     await execFileAsync('tar', ['-xf', archive, '-C', snapshot]);
     return await prepare(snapshot);

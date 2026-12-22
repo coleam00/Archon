@@ -1,11 +1,16 @@
 import { execFile } from 'child_process';
 import { engineGitEnv } from './credential-helper-env';
+import { gitDeadline, timeLeft } from './git-deadline';
 import { type GitRunOptions, toGitFailure } from './git-failure';
 import { existsSync } from 'fs';
 import { mkdir as fsMkdir } from 'fs/promises';
 import { promisify } from 'util';
 
 const promisifiedExecFile = promisify(execFile);
+
+/** The execFile options a call may pass, and its stdin `input`. */
+type RunFileOptions = GitRunOptions & { input?: string };
+type Output<E extends 'utf8' | 'buffer'> = E extends 'buffer' ? Buffer : string;
 
 /**
  * Common Git-Bash install locations on Windows, scanned in order when
@@ -86,37 +91,69 @@ export function resolveBashPath(): string {
  *
  * It is a DEFAULT rather than a hard-coded true so a caller that genuinely needs a
  * visible console (an interactive prompt) can still opt out by passing false.
+ *
+ * Every engine git process starts here (`scripts/check-git-exec.ts` refuses one started
+ * elsewhere), so this is where a git call gets its bound: the caller's `timeout`, else
+ * `GIT_TIMEOUT_MS` (see git-timeouts.ts). Running past it fails as a `GitFailure` of kind
+ * `timeout` that names the command, the checkout and the bound.
  */
-export async function execFileAsync(
+export function execFileAsync(
   cmd: string,
   args: string[],
-  options?: GitRunOptions & { input?: string }
+  options?: RunFileOptions
 ): Promise<{ stdout: string; stderr: string }> {
-  const { input, ...callerOptions } = options ?? {};
-  const execOptions =
-    cmd === 'git'
-      ? { ...callerOptions, env: await engineGitEnv(args, callerOptions) }
-      : callerOptions;
-  const pending = promisifiedExecFile(cmd, args, { windowsHide: true, ...execOptions });
+  return runFile(cmd, args, options ?? {}, 'utf8');
+}
+
+/**
+ * {@link execFileAsync} for output that is not text (blobs, NUL-separated paths): stdout and
+ * stderr come back as bytes. A failure is the same `GitFailure`, with git's stderr as text;
+ * its `cause` keeps stdout as bytes.
+ */
+export function execFileBytes(
+  cmd: string,
+  args: string[],
+  options?: RunFileOptions
+): Promise<{ stdout: Buffer; stderr: Buffer }> {
+  return runFile(cmd, args, options ?? {}, 'buffer');
+}
+
+async function runFile<E extends 'utf8' | 'buffer'>(
+  cmd: string,
+  args: string[],
+  options: RunFileOptions,
+  encoding: E
+): Promise<{ stdout: Output<E>; stderr: Output<E> }> {
+  const { input, ...callerOptions } = options;
+  // A git call always runs under a deadline: the caller's bound, else the default. The
+  // credential-helper probe, the command and the inspection of its failure share it.
+  const deadline = cmd === 'git' ? gitDeadline(callerOptions.timeout) : undefined;
+  const execOptions = deadline
+    ? {
+        ...callerOptions,
+        env: await engineGitEnv(args, { ...callerOptions, deadline }),
+        timeout: await timeLeft(deadline, args, callerOptions),
+      }
+    : callerOptions;
+  const pending = promisifiedExecFile(cmd, args, { windowsHide: true, ...execOptions, encoding });
   let inputError: Error | undefined;
   if (input !== undefined) {
     pending.child.stdin?.on('error', error => {
       inputError = error;
     });
-    pending.child.stdin?.end(input, 'utf8');
+    pending.child.stdin?.end(input);
   }
   const result = await pending.catch(async (cause: unknown) => {
     if (cause instanceof TypeError || cause instanceof RangeError) throw cause;
-    if (cmd !== 'git') throw cause;
-    throw await toGitFailure(cause, args, execOptions);
+    if (!deadline) throw cause;
+    // A byte-mode failure still reports git's stderr as text; stdout stays bytes on the cause.
+    if (cause instanceof Error && 'stderr' in cause && Buffer.isBuffer(cause.stderr))
+      cause.stderr = cause.stderr.toString('utf8');
+    throw await toGitFailure(cause, args, execOptions, deadline);
   });
   if (inputError) throw Object.assign(inputError, { stdout: result.stdout, stderr: result.stderr });
-  // An options object (never `undefined`) selects execFile's string overload, so both
-  // fields are already utf8 strings.
-  return {
-    stdout: result.stdout ?? '',
-    stderr: result.stderr ?? '',
-  };
+  // The explicit `encoding` makes execFile return exactly this type for both fields.
+  return { stdout: result.stdout as Output<E>, stderr: result.stderr as Output<E> };
 }
 
 /** Wrapper around fs.mkdir for test mockability */

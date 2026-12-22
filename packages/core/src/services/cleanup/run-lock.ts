@@ -17,6 +17,7 @@ import {
   worktreeExists,
 } from '@archon/git';
 import type { RepoPath } from '@archon/git';
+import { GIT_FETCH_TIMEOUT_MS } from '@archon/git/git-timeouts';
 import { isConversationCheckout, readCheckoutHolders } from '../../db/isolation-env-users';
 import { loadRepoConfig } from '../../config/config-loader';
 import { retainsWorkspace } from '../../platforms/registry';
@@ -194,7 +195,7 @@ async function fetchAndListTips(repo: RepoPath): Promise<string[]> {
   if (!remote) return [];
   // `--no-prune` overrides a configured fetch.prune or remote.<name>.prune: cleanup never deletes refs.
   await execFileAsync('git', ['-C', repo, 'fetch', '--quiet', '--no-prune', '--', remote], {
-    timeout: 5 * 60 * 1000,
+    timeout: GIT_FETCH_TIMEOUT_MS,
   });
   return listAdvertisedTips(repo, remote);
 }
