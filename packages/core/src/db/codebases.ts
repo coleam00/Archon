@@ -9,6 +9,7 @@ import {
 import { ACTIVE_CONTAINER_ENVIRONMENT_PREDICATE } from './isolation-environment-predicates';
 import { assertAbsoluteDefaultCwd, defaultCwdKey, isSameDefaultCwd } from './codebase-path';
 export { InvalidCodebaseDefaultCwdError } from './codebase-path';
+import type { TransactionQuery } from './resource-slots';
 import { pool, getDatabase, getDatabaseType, getDialect } from './connection';
 import {
   codebaseUpdateFields,
@@ -104,11 +105,7 @@ async function insertCodebase(
   let placed = false;
   const result = await getDatabase().withTransaction(async query => {
     // Share the rename lock: a concurrent rename must not take the new registration's name.
-    if (getDatabaseType() === 'postgresql') {
-      await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-        CODEBASE_IDENTITY_LOCK,
-      ]);
-    }
+    await lockCodebaseIdentities(query);
     const registered = await query<Codebase>('SELECT * FROM remote_agent_codebases');
     let project = { ...data, kind: data.kind ?? 'repo' };
     if (managed) {
@@ -173,11 +170,7 @@ export async function removeUnregisteredCheckout(
   await removeCheckoutUnlessRegistered(path, remove, detachIfUnregistered =>
     getDatabase().withTransaction(async query => {
       // SQLite holds its write lock from BEGIN, before filesystem ownership is checked.
-      if (getDatabaseType() === 'postgresql') {
-        await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-          CODEBASE_IDENTITY_LOCK,
-        ]);
-      }
+      await lockCodebaseIdentities(query);
       await detachIfUnregistered(
         async () => (await query<Codebase>('SELECT * FROM remote_agent_codebases')).rows
       );
@@ -324,29 +317,51 @@ export async function updateCodebase(
 /**
  * Move a project to another checkout path, keeping its ID, kind and history: the one write of
  * `default_cwd` for an operator's move (`projectMove`). It reads the raw row, so it also re-roots
- * a row an older version stored with a relative path. The project keeps its storage identity, and
- * a row that has none records it here. Refused, with nothing written, when the replacement would
- * still move its worktrees. Where the path lands and who holds it is the caller's decision
- * (`decideLocalProject`).
+ * a row an older version stored with a relative path. The project keeps its storage identity,
+ * and a row that has none records it here; a row with no key of its own (a path such as `.`)
+ * gets one no other project holds, so the repair never makes two projects share storage.
+ * Refused, with nothing written, when the replacement would still move its worktrees. Where the
+ * path lands and who holds it is the caller's decision (`decideLocalProject`).
  */
 export async function moveCodebase(id: string, defaultCwd: string): Promise<void> {
   const result = await pool.query<Codebase>('SELECT * FROM remote_agent_codebases WHERE id = $1', [
     id,
   ]);
-  const current = result.rows[0];
-  if (!current) throw new CodebaseNotFoundError(id);
-  assertAbsoluteDefaultCwd(defaultCwd, current.name);
-  // A path such as `.` names no storage to record, so its move compares unequal and is refused.
-  const storageKey = storageKeyToRecord(current);
-  const moved = await projectLocationMove({ ...current, storage_key: storageKey }, defaultCwd);
-  if (moved) throw new CodebaseStorageIdentityChangeError(current.name, defaultCwd, moved);
-  // COALESCE: a concurrent rename may have recorded the same identity since the read.
-  const updated = await pool.query(
-    `UPDATE remote_agent_codebases SET default_cwd = $1, storage_key = COALESCE(storage_key, $2), updated_at = ${getDialect().now()} WHERE id = $3`,
-    [defaultCwd, storageKey, id]
+  const read = result.rows[0];
+  if (!read) throw new CodebaseNotFoundError(id);
+  assertAbsoluteDefaultCwd(defaultCwd, read.name);
+  // It runs git and reads config, so it stays outside the transaction: SQLite holds its write
+  // lock from BEGIN.
+  const moved = await projectLocationMove(
+    { ...read, storage_key: storageKeyToRecord(read) },
+    defaultCwd
   );
-  if ((updated.rowCount ?? 0) === 0) throw new CodebaseNotFoundError(id);
-  getLog().info({ codebaseId: id, from: current.default_cwd, to: defaultCwd }, 'db.codebase_moved');
+  if (moved) throw new CodebaseStorageIdentityChangeError(read.name, defaultCwd, moved);
+  const from = await getDatabase().withTransaction(async query => {
+    await lockCodebaseIdentities(query);
+    const { rows } = await query<Codebase>('SELECT * FROM remote_agent_codebases');
+    const current = rows.find(row => row.id === id);
+    if (!current) throw new CodebaseNotFoundError(id);
+    const storageKey =
+      storageKeyToRecord(current) ??
+      freeStorageKey(
+        { ...current, default_cwd: defaultCwd },
+        rows.filter(row => row.id !== id)
+      );
+    // COALESCE: an older binary's move takes no lock, so it may record an identity after the read.
+    await query(
+      `UPDATE remote_agent_codebases SET default_cwd = $1, storage_key = COALESCE(storage_key, $2), updated_at = ${getDialect().now()} WHERE id = $3`,
+      [defaultCwd, storageKey, id]
+    );
+    return current.default_cwd;
+  });
+  getLog().info({ codebaseId: id, from, to: defaultCwd }, 'db.codebase_moved');
+}
+
+/** The storage identity registration would give `project` beside `others`. Its name is unchanged. */
+function freeStorageKey(project: Codebase, others: readonly Codebase[]): string | null {
+  const name = allocateProjectName(project, others);
+  return storageKeyToRecord({ ...project, name, storage_key: null });
 }
 
 export class CodebaseNameTakenError extends Error {
@@ -375,6 +390,15 @@ export class CodebaseStorageIdentityChangeError extends Error {
 
 // Retain the shipped rename lock key so registrations serialize with older binaries' renames too.
 const CODEBASE_IDENTITY_LOCK = JSON.stringify(['codebase-rename']);
+
+/**
+ * Serialize this transaction with every other that reads or writes project names and storage
+ * identities. SQLite needs nothing: it holds its write lock from BEGIN.
+ */
+async function lockCodebaseIdentities(query: TransactionQuery): Promise<void> {
+  if (getDatabaseType() !== 'postgresql') return;
+  await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [CODEBASE_IDENTITY_LOCK]);
+}
 
 export interface RenamedCodebase {
   project: Codebase;
@@ -418,11 +442,7 @@ export async function renameCodebase(
   const remotes = new Set<string>();
   let release = false;
   const previous = await getDatabase().withTransaction(async query => {
-    if (getDatabaseType() === 'postgresql') {
-      await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-        CODEBASE_IDENTITY_LOCK,
-      ]);
-    }
+    await lockCodebaseIdentities(query);
     const { rows } = await query<Codebase>('SELECT * FROM remote_agent_codebases');
     const row = rows.find(codebase => codebase.id === id);
     if (!row) throw new CodebaseNotFoundError(id);
@@ -488,19 +508,15 @@ async function releaseFollowed(id: string, cwd: string): Promise<void> {
 }
 
 /**
- * Every row as stored, including one whose stored path no longer validates.
- * Name, storage and remote-ownership scans read these, so an unreadable project
- * fails only lookups that resolve to it.
+ * Every row as stored, for finding a project. It includes a row whose stored path cannot be
+ * used, so one such project never stops a lookup of another. Before using a row's `default_cwd`,
+ * read the row with `getCodebase` or check it with `assertAbsoluteDefaultCwd`.
  */
 export async function listCodebaseClaims(): Promise<readonly Codebase[]> {
   const result = await pool.query<Codebase>(
     'SELECT * FROM remote_agent_codebases ORDER BY name ASC'
   );
   return result.rows;
-}
-
-export async function listCodebases(): Promise<readonly Codebase[]> {
-  return (await listCodebaseClaims()).map(validateCodebase);
 }
 
 /**

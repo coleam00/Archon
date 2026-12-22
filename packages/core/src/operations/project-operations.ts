@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { ConfiguredBaseBranchNotFoundError } from '@archon/git';
 import { expandTilde } from '@archon/paths';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { projectKeyForCodebase, storageKeyToRecord } from '@archon/paths/archon-paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { z } from 'zod';
 import { cloneRepository, ProjectRegistrationError, type CloneOptions } from '../handlers/clone';
@@ -172,7 +172,8 @@ type Found =
 
 /**
  * The row `selector` (ID or name) names, by the install-wide rule, as stored: its path may be
- * one an older version stored relative, which only a move reads and repairs.
+ * one an older version stored relative. A move repairs it, and a removal needs no checkout
+ * unless the project has worktrees (`deleteProject`).
  */
 async function findClaim(
   codebases: ProjectOperationDeps['projects']['codebases'],
@@ -298,7 +299,7 @@ const projectRemove = operation(operatorDeclarations.projectRemove, {
     codes: ['unknown_project', 'project_ambiguous', ...REMOVAL_CODES],
   },
   run: async ({ projects }, input) => {
-    const found = await findProject(projects.codebases, input.project);
+    const found = await findClaim(projects.codebases, input.project);
     if (!found.ok) return found;
     const { project } = found;
     try {
@@ -368,6 +369,8 @@ function projectRow(codebase: Codebase): z.infer<typeof projectRowSchema> {
 
 /** A listed project: its row, and what is wrong with it when the stored row cannot be used as is. */
 const projectListRowSchema = projectRowSchema.extend({
+  /** Null for a project with no key of its own (a stored path such as `.`); its `projectMove` records one. */
+  key: projectRowSchema.shape.key.nullable(),
   /** Present only when the row's checkout cannot be used: what is wrong, and the `projectMove` that repairs it. */
   problem: storedCheckoutProblemSchema.optional(),
 });
@@ -390,7 +393,11 @@ const projectList = operation(operatorDeclarations.projectList, {
         (await projects.codebases.listCodebaseClaims()).map(async claim => {
           const problem = await storedCheckoutProblem(claim.default_cwd, claim.name);
           // A clean row carries no `problem` key, so it reads exactly as `projectAdd` returns it.
-          return problem ? { ...projectRow(claim), problem } : projectRow(claim);
+          return {
+            ...projectRow(claim),
+            key: storageKeyToRecord(claim),
+            ...(problem ? { problem } : {}),
+          };
         })
       ),
     },

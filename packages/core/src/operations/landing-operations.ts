@@ -19,8 +19,8 @@ import {
   LandingBranchCreateError,
   type CreatedLandingBranch,
 } from '../workflows/item-landing';
-import type { ProjectRef } from '@archon/workflows/project-ref';
-import { projectRefForCodebase } from './attention-queue';
+import type { IWorkflowHostStore } from '../workflows/host-store';
+import type { RegisteredProjectRef } from './attention-queue';
 import { itemAct } from './item-act';
 import {
   inputInvalidRefusalSchema,
@@ -40,6 +40,8 @@ import {
 } from './run-target';
 
 export type LandingDeps = RunTargetDeps & {
+  /** Creating a branch uses the project's checkout, so its row is read with the path validated. */
+  runTargets: { codebases: Pick<IWorkflowHostStore['codebases'], 'getCodebase'> };
   landings: { store: Pick<IWorkflowStore, 'recordItemLanding' | 'getWorkflowRun'> };
 };
 
@@ -89,21 +91,18 @@ type CreateRefusal = RefusedOutcome<{
 
 /**
  * Create `branch` on the remote of `project`'s checkout from `from`, or the refusal saying
- * why not. The checkout is found by project key: a project named by its key resolves with no
- * codebase id.
+ * why not.
  */
 async function createBranch(
   deps: LandingDeps,
-  project: ProjectRef,
+  project: RegisteredProjectRef,
   branch: string,
   from: string
 ): Promise<{ ok: true; create: CreatedLandingBranch } | CreateRefusal> {
   // The file store cannot record a landing, so refuse before the push changes the remote.
   if ((await loadStoreSelection()) === 'files') throw new FileStoreUnsupportedError('items');
-  const codebase = (await deps.runTargets.codebases.listCodebases()).find(
-    candidate => projectRefForCodebase(candidate).key === project.key
-  );
-  if (codebase === undefined)
+  const codebase = await deps.runTargets.codebases.getCodebase(project.codebaseId);
+  if (codebase === null)
     return landingRecordRefusals.refuse({
       code: 'create_failed',
       message: `Project ${project.name} has no registered checkout to create '${branch}' in. Nothing was created or recorded.`,

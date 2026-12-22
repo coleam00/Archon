@@ -57,7 +57,7 @@ export type HoldDeps = QueuedStartDrainDeps & {
       IWorkflowStore,
       'setHold' | 'allowHold' | 'withdrawHold' | 'listHolds' | 'listHeldStarts'
     >;
-    codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>;
+    codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims'>;
   };
 };
 

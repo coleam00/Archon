@@ -11,7 +11,7 @@ import { listItemPacks } from '@archon/core/db/items';
 import * as isolationEnvDb from '@archon/core/db/isolation-environments';
 import { remoteIdentity } from '@archon/core/services/project-registration-identity';
 import { inspectLocalProject } from '@archon/core/handlers/register-local-project';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { storageKeyToRecord } from '@archon/paths/archon-paths';
 import {
   apiError,
   getLog,
@@ -198,13 +198,13 @@ export function registerCodebaseRoutes(
         itemPacks = null;
       }
       return c.json(
-        deduped.map(cb => ({
-          ...toApiCodebase(cb),
-          item_packs:
-            itemPacks === null
-              ? null
-              : (itemPacks.get(projectKeyForCodebase(cb, cb.default_cwd)) ?? []),
-        }))
+        deduped.map(cb => {
+          const key = storageKeyToRecord(cb);
+          return {
+            ...toApiCodebase(cb),
+            item_packs: itemPacks === null ? null : ((key && itemPacks.get(key)) ?? []),
+          };
+        })
       );
     } catch (error) {
       getLog().error({ err: error }, 'list_codebases_failed');
