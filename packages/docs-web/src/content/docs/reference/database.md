@@ -126,8 +126,8 @@ A build running from inside an Archon home's `workspaces/` directory, such as a 
 Every Archon process on a machine shares one SQLite file, and SQLite lets one writer at a
 time hold its lock. A write transaction takes that lock when it begins (`BEGIN IMMEDIATE`),
 so it never has to roll back because another process wrote between its reads and its
-writes. The run-limit status read is the exception: it runs as a read-only snapshot that
-does not wait on another connection's writer lock. When another process holds the lock past
+writes. The reports of the run limit, usage-limited starts and holds are the exception:
+each runs as a read-only snapshot that does not wait on another connection's writer lock. When another process holds the lock past
 the 5-second busy timeout, a statement or a write transaction's `BEGIN` keeps waiting
 instead of failing: it retries with a growing pause of up to 2 seconds between attempts.
 There is no deadline, so a run whose write is waiting stays alive until the lock clears.
@@ -167,6 +167,8 @@ DATABASE_URL=postgresql://user:password@host:5432/dbname
 **No manual migration step is required.** On startup, the Postgres adapter applies the bundled `migrations/000_combined.sql` inside an advisory-lock transaction. The SQL is idempotent (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`), so both fresh installs and version upgrades converge automatically — including new tables and columns added in later releases. A process that finds the schema already current skips this step; see [Schema initialization and upgrades](#schema-initialization-and-upgrades).
 
 When PostgreSQL picks a statement or transaction as a deadlock victim or fails it for serialization (SQLSTATE `40P01` or `40001`), the adapter reruns it, up to four attempts in all, with a short growing pause between attempts, and logs `db.postgres_query_retry` or `db.postgres_transaction_retry` at warn level. A transaction reruns from its start. Other errors fail right away.
+
+Admission (claims, starts, resumes and hold changes) takes an install-wide advisory lock for its decision. The reports of the run limit, usage-limited starts and holds take no such lock: each reads one `REPEATABLE READ READ ONLY` snapshot, so the web UI never waits on admission. A report can be momentarily stale against an admission that has not committed yet.
 
 Schema initialization is serialized rather than retried; the former
 `db.postgres_schema_init_retry` event is no longer emitted. A schema failure logs

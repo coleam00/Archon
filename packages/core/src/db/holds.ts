@@ -405,10 +405,9 @@ export async function withdrawHold(
   });
 }
 
-/** A read of the holds outside admission: on SQLite it takes no writer lock. */
+/** A read of the holds outside admission, from one read-only snapshot that waits on no writer. */
 export function readHoldsNow<T>(read: (query: TransactionQuery) => Promise<T>): Promise<T> {
-  const db = getDatabase();
-  return db.withTransaction(read, db.dialect === 'sqlite' ? { readOnly: true } : undefined);
+  return getDatabase().withTransaction(read, { readOnly: true });
 }
 
 export function listHolds(): Promise<Holds> {
