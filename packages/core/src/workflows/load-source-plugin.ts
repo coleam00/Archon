@@ -1,4 +1,5 @@
 /** Loads one configured source's plugin with its bindings, and refuses one its file does not fit. */
+import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -50,6 +51,21 @@ export async function importSourceModule(
   }
 }
 
+/**
+ * All of a source file that its plugin is chosen and made with. `observe` is the engine's own
+ * and is never handed to a plugin, so changing it cannot change what a plugin refuses.
+ */
+function pluginSource({ module, sourceInstanceId, config }: EventSourceEntry) {
+  return { module, sourceInstanceId, config };
+}
+
+/** Tells whether a source file still gives its plugin what it gave before. */
+export function pluginSourceDigest(source: EventSourceEntry): string {
+  return createHash('sha256')
+    .update(JSON.stringify(pluginSource(source)))
+    .digest('hex');
+}
+
 /** A binding that cannot run, and why. */
 export interface RefusedBinding {
   bindingId: string;
@@ -96,16 +112,15 @@ export async function loadSourcePlugin(
   bindings: readonly ConfiguredBinding[],
   options: { bundled: BundledSourcePlugins; observingOnly: boolean }
 ): Promise<LoadedPlugin> {
+  const { module, ...handed } = pluginSource(source);
   const factory = (
-    (await importSourceModule(source.module, options.bundled)) as {
+    (await importSourceModule(module, options.bundled)) as {
       default?: unknown;
     }
   ).default;
-  if (typeof factory !== 'function')
-    throw new Error(`module: ${source.module} has no default factory`);
+  if (typeof factory !== 'function') throw new Error(`module: ${module} has no default factory`);
   const input: Parameters<WebhookSourcePluginFactory>[0] = {
-    sourceInstanceId: source.sourceInstanceId,
-    config: source.config,
+    ...handed,
     bindings,
     ...(options.observingOnly && { observingOnly: true as const }),
   };
@@ -115,8 +130,7 @@ export async function loadSourcePlugin(
   } catch (error) {
     throw new Error(problemsText(error, 'config'), { cause: error });
   }
-  if (!isWebhookSourcePlugin(plugin))
-    throw new Error(`module: ${source.module} returned no receiver`);
+  if (!isWebhookSourcePlugin(plugin)) throw new Error(`module: ${module} returned no receiver`);
   if (source.observe !== undefined && typeof plugin.observe !== 'function')
     throw new Error('observe: its plugin cannot observe');
   const loaded = loadedPlugin(plugin);

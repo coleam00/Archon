@@ -17,17 +17,20 @@ import {
   type EventBindingEntry,
   type EventBindingFile,
   type EventFile,
+  type EventFileFault,
   eventFileFault,
   type EventFiles,
   type EventSourceEntry,
   type EventSourceFile,
   getEventsPath,
   readEventFiles,
+  type RestedOnFile,
 } from './event-files';
 import {
   type BundledSourcePlugins,
   type LoadedPlugin,
   loadSourcePlugin,
+  pluginSourceDigest,
   type RefusedBinding,
 } from './load-source-plugin';
 
@@ -57,11 +60,10 @@ export interface LoadedSource extends LoadedPlugin {
 export type EventFileState = 'loaded' | 'last_good' | 'not_loaded' | 'unused';
 
 /** One owned file as this process last read it. `seen` is its digest, whether or not it loaded. */
-export interface SeenEventFile {
+export interface SeenEventFile extends Partial<EventFileFault> {
   file: string;
   seen: string;
   state: EventFileState;
-  fault?: TriggerFileReport;
 }
 
 /** The set a process runs. It never changes: `refresh` makes another. */
@@ -94,6 +96,13 @@ interface Chosen<Entry> {
 }
 interface ChosenSource extends Chosen<EventSourceEntry> {
   bindings: Chosen<EventBindingEntry>[];
+}
+
+/** A version its source or its plugin refuses, and why. */
+interface Refusal {
+  version: Chosen<unknown>;
+  reason: string;
+  restsOn?: RestedOnFile[];
 }
 
 const versionOf = ({ entry, bindings }: ChosenSource): string =>
@@ -181,7 +190,7 @@ export function createEventSet(options: {
   /** The source loaded, unless it cannot, with each version it or its plugin refuses and why. */
   const tryLoad = async (
     source: ChosenSource
-  ): Promise<{ loaded?: LoadedSource; refusals: [Chosen<unknown>, string][] }> => {
+  ): Promise<{ loaded?: LoadedSource; refusals: Refusal[] }> => {
     try {
       const loaded = await load(source);
       // Its bindings ran while it observed, so its own change is what they cannot run with.
@@ -193,33 +202,52 @@ export function createEventSet(options: {
       )
         return {
           loaded,
-          refusals: [[source, `observe: is missing. ${dropped.map(refusalText).join('; ')}`]],
+          refusals: [
+            {
+              version: source,
+              reason: `observe: is missing. ${dropped.map(refusalText).join('; ')}`,
+            },
+          ],
         };
+      // A last good source is not what its file holds, so its digest would match nothing there.
+      const madeFrom =
+        source.from === 'new'
+          ? [{ file: source.file, seen: pluginSourceDigest(source.entry) }]
+          : undefined;
       return {
         loaded,
-        refusals: loaded.refused.flatMap(({ bindingId, problems }) =>
+        refusals: loaded.refused.flatMap(({ bindingId, problems, needsObserve }) =>
           source.bindings
             .filter(({ entry }) => entry.binding.bindingId === bindingId)
-            .map((binding): [Chosen<unknown>, string] => [binding, bindingProblemsText(problems)])
+            .map(version => ({
+              version,
+              reason: bindingProblemsText(problems),
+              restsOn: needsObserve ? undefined : madeFrom,
+            }))
         ),
       };
     } catch (error) {
-      return { refusals: [[source, problemsText(error)]] };
+      return { refusals: [{ version: source, reason: problemsText(error) }] };
     }
   };
 
   const build = async (files: EventFiles): Promise<{ next: EventSetSnapshot; retry: boolean }> => {
     const all: EventFile[] = [...files.sources, ...files.bindings];
     const byPath = new Map(all.map(file => [file.file, file]));
-    const faults = new Map(all.flatMap(({ file, fault }) => (fault ? [[file, fault]] : [])));
+    const faults = new Map<string, EventFileFault>(
+      all.flatMap(({ file, fault, faultRestsOn }) =>
+        fault ? [[file, { fault, faultRestsOn }]] : []
+      )
+    );
     const exhausted = new Set<string>();
     let retry = false;
     // A version that is refused gives way to the file's last good one, and that one to none,
     // so each file is refused at most twice and the loop ends.
-    const refuse = ({ file, from }: Chosen<unknown>, reason: string): void => {
+    const refuse = ({ version: { file, from }, reason, restsOn }: Refusal): void => {
       const read = byPath.get(file);
       if (from === 'good') exhausted.add(file);
-      else if (read !== undefined) faults.set(file, eventFileFault(read, reason));
+      else if (read !== undefined)
+        faults.set(file, { fault: eventFileFault(read, reason), faultRestsOn: restsOn });
     };
     for (;;) {
       const refusals = { faults, exhausted };
@@ -241,7 +269,7 @@ export function createEventSet(options: {
       for (const source of chosen) tried.push(await tryLoad(source));
       if (tried.some(({ loaded }) => loaded === undefined)) retry = true;
       const refused = tried.flatMap(({ refusals }) => refusals);
-      for (const [version, reason] of refused) refuse(version, reason);
+      for (const refusal of refused) refuse(refusal);
       if (refused.length > 0) continue;
       const sources = tried.flatMap(({ loaded }) =>
         loaded === undefined || (host === 'wake' && loaded.everySeconds === undefined)
@@ -305,7 +333,7 @@ function keepGood<Entry>(
 function seenFiles(
   { sources, bindings }: { sources: EventSourceFile[]; bindings: EventBindingFile[] },
   chosen: readonly ChosenSource[],
-  faults: ReadonlyMap<string, TriggerFileReport>,
+  faults: ReadonlyMap<string, EventFileFault>,
   running: readonly LoadedSource[]
 ): Pick<EventSetSnapshot, 'files' | 'faults'> {
   const runs = new Set(running.map(({ sourceInstanceId }) => sourceInstanceId));
@@ -321,15 +349,12 @@ function seenFiles(
             : 'last_good'
       );
   return {
-    files: [...sources, ...bindings].map(({ file, digest }) => {
-      const fault = faults.get(file);
-      return {
-        file,
-        seen: digest,
-        state: states.get(file) ?? 'not_loaded',
-        ...(fault && { fault }),
-      };
-    }),
-    faults: [...faults.values()],
+    files: [...sources, ...bindings].map(({ file, digest }) => ({
+      file,
+      seen: digest,
+      state: states.get(file) ?? 'not_loaded',
+      ...faults.get(file),
+    })),
+    faults: [...faults.values()].map(({ fault }) => fault),
   };
 }
