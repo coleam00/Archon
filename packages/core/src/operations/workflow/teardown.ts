@@ -1,5 +1,6 @@
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { hostname } from 'node:os';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { releaseRunScratch } from '@archon/workflows/run-scratch';
 import {
   CANCELLATION_NOOP_WORKFLOW_STATUSES,
@@ -654,8 +655,8 @@ function unreadSubruns(root: WorkflowRun, unread: string): OwnerNotStopped {
     kind: 'not_stopped',
     message:
       `Run ${root.id} was not changed, because the sub-runs of run ${unread} could not be read, ` +
-      `so they could not be stopped. Try again. If that fails again, run ` +
-      `archon workflow abandon --run ${unread} first.`,
+      `so they could not be stopped. Try again. If that fails again, abandon run ${unread} first with ` +
+      `runAbandon (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', unread)}\`).`,
   };
 }
 

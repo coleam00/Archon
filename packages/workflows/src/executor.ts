@@ -75,6 +75,7 @@ import {
   type PriorFailedNode,
 } from './store';
 import type { ResumeCause } from './run-resume';
+import { isWorkflowExecutionInterruption } from './execution-interruption';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { enterRunExecution, releaseRunScratch } from './run-scratch';
 import { keepAwake } from './utils/keep-awake';
@@ -428,8 +429,16 @@ export async function executeWorkflow(
   } catch (error) {
     exit.executionStopped ||= error instanceof WorkflowExecutionHandoffError;
     if (exit.executionStopped) throw error;
-    // A run an operator stopped ends cancelled, whatever its unwinding threw.
-    await ownRun.recordRequestedStop();
+    // A run an operator stopped ends cancelled, whatever its unwinding threw. An interruption
+    // leaves the run's state unresolved, so it records nothing, and a stop that cannot be read
+    // or recorded never replaces the error this handles.
+    if (!isWorkflowExecutionInterruption(error))
+      await ownRun.recordRequestedStop().catch((err: unknown) => {
+        getLog().error(
+          { workflowRunId: workflowRun.id, err },
+          'executor.requested_stop_unrecorded'
+        );
+      });
     return await recordUnhandledRunFailure(
       deps,
       platform,

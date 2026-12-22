@@ -47,6 +47,11 @@ interface ScopedRow {
   reason: string | null;
 }
 
+type RunHoldRow = Pick<ScopedRow, 'id' | 'set_by' | 'set_at' | 'reason'> & {
+  scope: 'run';
+  run_id: string;
+};
+
 function scopeOf(row: ScopedRow): Extract<HoldScope, { scope: 'project' | 'item' }> {
   if (row.scope === 'project') return { scope: 'project', projectKey: row.project_key };
   return {
@@ -61,7 +66,7 @@ function scopeOf(row: ScopedRow): Extract<HoldScope, { scope: 'project' | 'item'
 }
 
 const scopedColumns = (alias: string) =>
-  `${alias}.id, ${alias}.scope, ${alias}.project_key, ${alias}.item_id, i.key AS item_key,
+  `CAST(${alias}.id AS TEXT) AS id, ${alias}.scope, ${alias}.project_key, ${alias}.item_id, i.key AS item_key,
    i.title AS item_title, ${alias}.set_by, ${alias}.set_at, ${alias}.reason`;
 
 /**
@@ -81,19 +86,14 @@ export async function readHolds(query: TransactionQuery): Promise<Holds> {
       INSTALL_HOLD_ID,
     ])
   ).rows[0];
-  const scoped = await query<ScopedRow>(
-    `SELECT ${scopedColumns('h')} FROM remote_agent_holds h
+  // One statement: every admission reads the holds under the install-wide lock.
+  const scopedAndRun = await query<ScopedRow | RunHoldRow>(
+    `SELECT ${scopedColumns('h')}, NULL AS run_id FROM remote_agent_holds h
        LEFT JOIN remote_agent_items i ON i.id = h.item_id
-      ORDER BY h.set_at, h.id`
-  );
-  const runHolds = await query<{
-    run_id: string;
-    set_id: string;
-    set_by: string;
-    set_at: string | Date;
-    reason: string;
-  }>(
-    'SELECT run_id, set_id, set_by, set_at, reason FROM remote_agent_run_holds ORDER BY set_at, run_id'
+     UNION ALL
+     SELECT set_id, 'run', NULL, NULL, NULL, NULL, set_by, set_at, reason, CAST(run_id AS TEXT)
+       FROM remote_agent_run_holds
+      ORDER BY set_at, id`
   );
   const holds: Hold[] = [
     ...(install
@@ -108,22 +108,14 @@ export async function readHolds(query: TransactionQuery): Promise<Holds> {
           },
         ]
       : []),
-    // A scoped hold's id is new on each set, so it is its set id.
-    ...scoped.rows.map(row => ({
+    // A scoped or run hold's id is new on each set, so it is its set id.
+    ...scopedAndRun.rows.map(row => ({
       id: String(row.id),
-      target: scopeOf(row),
+      target: row.scope === 'run' ? { scope: row.scope, runId: row.run_id } : scopeOf(row),
       setBy: row.set_by,
       setAt: toIsoTimestamp(row.set_at),
       reason: row.reason,
       setId: String(row.id),
-    })),
-    ...runHolds.rows.map(row => ({
-      id: row.set_id,
-      target: { scope: 'run' as const, runId: String(row.run_id) },
-      setBy: row.set_by,
-      setAt: toIsoTimestamp(row.set_at),
-      reason: row.reason,
-      setId: row.set_id,
     })),
   ];
   const byId = new Map(holds.map(hold => [hold.id, hold]));
@@ -399,7 +391,6 @@ export async function allowHold(input: {
   });
 }
 
-/** See `IResourceStartStore.withdrawHold`. */
 /** A run hold has no allows; only its own row goes, and only while it is the expected set. */
 async function withdrawRunHold(
   query: TransactionQuery,
@@ -416,6 +407,7 @@ async function withdrawRunHold(
   return { withdrawn: 'hold', hold, allows: [] };
 }
 
+/** See `IResourceStartStore.withdrawHold`. */
 export async function withdrawHold(
   target: HoldTarget,
   expected?: { setId: string }

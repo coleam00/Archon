@@ -1,3 +1,4 @@
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { runExecutor, type RunExecutor } from '@archon/workflows/run-attention-resolution';
 import { isTerminalRunStatus } from '@archon/workflows/schemas/run-status';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -84,6 +85,6 @@ export function executorRefusal(
     `Run ${run.id} was not changed. ` +
     (run.status === 'pending'
       ? 'It is about to start: try again once it is running.'
-      : `Cancel it: archon workflow cancel --run ${run.id}. That process then stops it and records it cancelled.`)
+      : `Cancel it with runCancel (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'cancel', run.id)}\`). That process then stops it and records it cancelled.`)
   );
 }
