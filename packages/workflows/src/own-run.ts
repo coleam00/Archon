@@ -27,6 +27,21 @@ async function endRunHere(store: IWorkflowStore, runId: string): Promise<void> {
   await store.setRunHold(runId, runHoldReason(runId, run?.working_path ?? null, unconfirmed));
 }
 
+/**
+ * `store` with `overrides` in place of those methods. Every other member is read from the
+ * store itself and every other method runs with the store as `this`, so a store whose methods
+ * live on its prototype, or keep state on the instance, behaves as it did unwrapped.
+ */
+function overriding(store: IWorkflowStore, overrides: Partial<IWorkflowStore>): IWorkflowStore {
+  return new Proxy(store, {
+    get(target, property) {
+      if (Object.hasOwn(overrides, property)) return Reflect.get(overrides, property);
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
 export interface OwnRun {
   deps: WorkflowDeps;
   /** The run this execution owns, once admission names it; a write before then started no node. */
@@ -68,19 +83,14 @@ export function withOwnRun(callerDeps: WorkflowDeps): OwnRun {
       return store.cancelWorkflowRun(...args);
     },
     getWorkflowRunStatus: async id => {
-      if (id !== owned) return store.getWorkflowRunStatus(id);
+      const status = await store.getWorkflowRunStatus(id);
+      if (id !== owned || status !== 'running') return status;
+      // Only a running run can carry a request, so every other status reads in one query.
       const run = await store.getWorkflowRun(id);
-      if (run === null) return null;
-      return run.status === 'running' && readRunStopRequest(run.metadata) !== undefined
-        ? 'cancelled'
-        : run.status;
+      return run && readRunStopRequest(run.metadata) !== undefined ? 'cancelled' : status;
     },
   };
-  // Delegating to the store keeps every other method, a test double's prototype ones too.
-  const deps: WorkflowDeps = {
-    ...callerDeps,
-    store: Object.assign(Object.create(store) as IWorkflowStore, overrides),
-  };
+  const deps: WorkflowDeps = { ...callerDeps, store: overriding(store, overrides) };
   return {
     deps,
     own: runId => {

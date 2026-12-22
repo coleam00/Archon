@@ -66,7 +66,7 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'holdWithdraw',
-      'Withdraw the hold, or the allows, on the --install, a --project or an --item in it,\nor the hold on a --run whose commands were not confirmed stopped, then drain, so what it kept starts'
+      'Withdraw the hold, or the allows, on the --install, a --project or an --item in it,\nor the hold on an ended --run whose commands were not confirmed stopped,\nthen drain, so what it kept starts'
     ),
     operationEntry(
       'holdList',

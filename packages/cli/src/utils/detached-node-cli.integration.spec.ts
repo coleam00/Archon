@@ -186,7 +186,8 @@ posix(
     );
     const { result } = await run.cancel();
     expect(result.ok).toBe(true);
-    expect(result.cleanupWarnings?.join(' ')).toContain('may have left untracked background work');
+    // Every process of the tree was confirmed gone, so nothing is held.
+    expect(result.cleanupWarnings).toEqual([]);
     for (const role of ['root', 'child', 'grandchild'])
       expect(processHasExited(run.pid(role))).toBe(true);
     expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
@@ -199,7 +200,7 @@ posix(
 );
 
 posix(
-  'escaped-live cancellation ends the root through its keeper, never the holder, and reports it without PIDs',
+  'escaped-live cancellation ends the root through its keeper, never the holder, and holds the run for it without PIDs',
   async () => {
     const run = runs.escapedLive;
     await until(() => existsSync(join(run.dir, 'grandchild')));
@@ -213,11 +214,15 @@ posix(
     expect(warning).toContain("outside the run's process group still holds the node's output");
     expect(warning).toContain('it was not signalled');
     expect(warning).not.toContain(`PID ${String(survivor)}`);
+    // The holder may still write the checkout: the run is held until an operator withdraws it.
+    expect(warning).toContain(`archon hold withdraw --run ${run.runId}`);
+    const [hold] = (await run.store.listHolds()).holds;
+    expect(hold?.target).toEqual({ scope: 'run', runId: run.runId });
     const cancelled = (await run.store.listWorkflowEvents(run.runId)).find(
       event => event.event_type === 'workflow_cancelled'
     );
     expect(cancelled?.data?.cancel_reason).toBe('operator');
-    expect(cancelled?.data?.reason).toBe(warning);
+    expect(String(cancelled?.data?.reason)).toContain("outside the run's process group");
     expect(processHasExited(root)).toBe(true);
     // The keeper signals from inside the root's group; Archon never signals the group id.
     const signals = [...run.ownerSignals(), ...controller];
@@ -228,7 +233,7 @@ posix(
 );
 
 posix(
-  'cancelling after a completed bash node reports possible leftovers without signalling them',
+  'cancelling after a completed bash node stops its leftover through its keeper and holds nothing',
   async () => {
     const run = runs.completed;
     await until(
@@ -244,17 +249,15 @@ posix(
     expect(processHasExited(root)).toBe(true);
     const { result, signals: controller } = await run.cancel();
     expect(result.ok).toBe(true);
-    const warning = result.cleanupWarnings?.join('\n') ?? '';
-    expect(warning).toContain('may have left untracked background work');
-    for (const pid of [root, survivor]) expect(warning).not.toContain(String(pid));
-    expect(processHasExited(survivor)).toBe(false);
+    // The completed node's tree stayed the run's, so the stop reached its leftover too.
+    expect(result.cleanupWarnings).toEqual([]);
+    expect(processHasExited(survivor)).toBe(true);
     expect(processHasExited(run.pid('active'))).toBe(true);
     expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
+    expect((await run.store.listHolds()).holds).toEqual([]);
     const events = await run.store.listWorkflowEvents(run.runId);
     const cancelled = events.find(event => event.event_type === 'workflow_cancelled');
     expect(cancelled?.data?.cancel_reason).toBe('operator');
-    expect(cancelled?.data?.warnings).toEqual(result.cleanupWarnings);
-    expect(cancelled?.data?.reason).toBe(warning);
     expect(events.some(event => event.event_type === 'workflow_failed')).toBe(false);
     const signals = [...run.ownerSignals(), ...controller];
     expect(

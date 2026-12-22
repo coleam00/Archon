@@ -727,11 +727,12 @@ Commands:
   hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Allow a project, or an --item in it, through every broader hold that keeps it,
                              then drain, so what that opens starts
-  hold withdraw [--project <id|name|key>] [--item <key>] [--install] [--set-id <id>] [--data-file <path|->] [--json]
+  hold withdraw [--project <id|name|key>] [--item <key>] [--install] [--run <run-id>] [--set-id <id>] [--data-file <path|->] [--json]
                              Withdraw the hold, or the allows, on the --install, a --project or an --item in it,
+                             or the hold on an ended --run whose commands were not confirmed stopped,
                              then drain, so what it kept starts
   hold list [--data-file <path|->] [--json]
-                             List every hold and every allow through one
+                             List every hold, every allow through one, and the holds on ended runs
   credential use --vendor <vendor> [--name <name>] [--project <id|name|key>] [--clear] [--data-file <path|->] [--json]
                              Set (--name) or --clear the AI credential the install, or a --project, spends for a --vendor
   credential list [--data-file <path|->] [--json]

@@ -413,8 +413,9 @@ export async function executeWorkflow(
         )
       )
     );
-    // Before the outcome is read, so a stopped sub-run's parent sees it ended.
-    await ownRun.recordRequestedStop();
+    // Before the outcome is read, so a stopped sub-run's parent sees it ended. A DAG that
+    // handed the run to a successor (an object result) leaves the stop to that successor.
+    if (typeof dagResult !== 'object') await ownRun.recordRequestedStop();
     return await settleRunOutcome(
       deps,
       platform,
@@ -447,7 +448,7 @@ export async function executeWorkflow(
     leaveRunExecution();
     // Before the backstop: a run left running is held before it is failed, and a stop an
     // operator requested ends it cancelled, not failed.
-    await endOwnRunAtExit(ownRun, workflowRun.id);
+    await endOwnRunAtExit(ownRun, workflowRun.id, exit.executionStopped);
     if (!exit.terminalStatusWriteFailed) {
       if (!exit.executionStopped) await failRunLeftRunning(deps, workflowRun.id);
       await releaseContainerIfEnded?.();
@@ -736,13 +737,15 @@ async function observeMergeAfterEnd(
 /**
  * End what the run's nodes left running when its execution ends, whoever wrote its status: a
  * pause, or a status another writer set, has no terminal write of this execution to do it.
- * Then record a stop an operator requested. A hold that cannot be written leaves the run
+ * First record a stop an operator requested, unless the execution handed the run to a
+ * successor. A hold that cannot be written leaves the run
  * unfenced, and a stop that cannot be recorded leaves it running with its request, so each is
  * logged as an error for the operator; the execution's own outcome stands.
  */
-async function endOwnRunAtExit(ownRun: OwnRun, runId: string): Promise<void> {
+async function endOwnRunAtExit(ownRun: OwnRun, runId: string, handedOff: boolean): Promise<void> {
   try {
-    await ownRun.recordRequestedStop();
+    // A run handed to a successor is that successor's to stop.
+    if (!handedOff) await ownRun.recordRequestedStop();
   } catch (err) {
     getLog().error(
       {
