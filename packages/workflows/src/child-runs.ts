@@ -735,30 +735,21 @@ async function executeChildRun(
   } catch (err) {
     if (isWorkflowExecutionInterruption(err)) throw err;
 
-    // Ordinary setup/read-back failures cancel the child, and the parent reads that outcome.
-    // Lifecycle interruptions escape: compensation cannot establish a terminal outcome.
+    // Ordinary setup/read-back failures fail the child's node. Lifecycle interruptions
+    // escape: compensation cannot establish a terminal outcome.
     //
-    // Wedge guard (symmetric to continueBlockedRun's post-CAS handler): a throw in
-    // executeWorkflow's EARLY setup (config load, getCodebaseEnvVars, token
-    // resolution) fires BEFORE the status→running flip and BEFORE its own catch-all,
-    // stranding the pre-created child at 'pending' (or 'running' on a later window) —
-    // a non-terminal row that holds its checkout. `cancelWorkflowRun` (NOT
-    // failWorkflowRun, whose `WHERE status='running'` would miss the 'pending' case)
-    // flips any non-terminal child to 'cancelled' and no-ops on a child that reached
-    // completed/cancelled on its own.
-    // The row records the child's own reason, unframed: `interpret` names the child when
-    // it reads the outcome, here and when a parent resumes onto the row.
+    // Wedge guard: a throw in executeWorkflow's early setup (config load, token
+    // resolution) fires before the child is claimed and before the executor's own
+    // failure handling, stranding the pre-created child at 'pending', a non-terminal
+    // row that holds its checkout. Fail it here with its own reason, so a resumed parent
+    // re-drives a failed child as it would any other. A child that left 'pending' is
+    // settled or owned by someone else (a read-back failure can follow a pause), so
+    // `pendingOnly` leaves it alone.
     const reason = (err as Error).message;
-    const { cancelled } = await requireTerminalStatusWrite(
-      deps.store.cancelWorkflowRun(start.runId, { cancel_reason: 'precondition_failed', reason }),
-      {
-        workflowRunId: start.runId,
-        site: 'executor.child_setup_cancel',
-      }
+    await requireTerminalStatusWrite(
+      deps.store.failWorkflowRun(start.runId, reason, { pendingOnly: true }),
+      { workflowRunId: start.runId, site: 'executor.child_setup_failed' }
     );
-    // Report what the row now holds, so this pass and a resumed parent read the same.
-    if (cancelled) return { childRunId: start.runId, status: 'cancelled', error: reason };
-    // The child settled on its own first; its row holds its own outcome.
     return failedOutcome(`Sub-run '${childWorkflowName}' errored: ${reason}`, start.runId);
   }
 }

@@ -359,7 +359,9 @@ describe('a child whose setup failed before it started', () => {
     else process.env.ARCHON_HOME = originalArchonHome;
   });
 
-  it('is named once with its own reason, on the first pass and on resume', async () => {
+  // A setup failure is the child breaking, not a deliberate stop: both passes report
+  // it as a failed child, naming it once with its own reason.
+  it('fails the parent as a failed child once, on the first pass and on resume', async () => {
     const write = (name: string, node: string) =>
       writeFile(
         join(cwd, '.archon', 'workflows', `${name}.yaml`),
@@ -371,11 +373,14 @@ describe('a child whose setup failed before it started', () => {
     const parent = workflows.find(({ workflow }) => workflow.name === 'parent')!.workflow;
     const store = new InMemoryStore();
     const deps = makeDeps(store);
-    // The child's setup reads config while its row is still pending, before the executor's
-    // own failure handling can settle it, so the parent's cleanup cancels it.
+    // The child's setup reads config while its row is live: pending on the first pass,
+    // before the executor's own failure handling can settle it, so the parent's cleanup
+    // fails it; running when the resumed parent re-drives it. Parent reads pass.
     const loadConfig = deps.loadConfig;
     deps.loadConfig = (...args) =>
-      [...store.runs.values()].some(run => run.parent_run_id && run.status === 'pending')
+      [...store.runs.values()].some(
+        run => run.parent_run_id && (run.status === 'pending' || run.status === 'running')
+      )
         ? Promise.reject(new Error('config unreadable'))
         : loadConfig(...args);
     const drive = (opts?: Awaited<ReturnType<typeof hydrateResumableRun>>) =>
@@ -385,16 +390,19 @@ describe('a child whose setup failed before it started', () => {
         opts
       );
     const nodeFailures = () =>
-      store.events.filter(e => e.event_type === 'node_failed').map(e => e.data?.error);
+      store.events
+        .filter(e => e.event_type === 'node_failed')
+        .map(e => [e.data?.error, e.data?.failure_kind]);
 
     const parentId = (await drive()).workflowRunId!;
     const child = [...store.runs.values()].find(run => run.parent_run_id === parentId)!;
-    expect(child.status).toBe('cancelled');
+    expect(child.status).toBe('failed');
     expect(child.metadata?.error).toBe('config unreadable');
-    const expected = "Sub-run 'kid' was cancelled: config unreadable";
+    const expected = ["Sub-run 'kid' errored: config unreadable", 'child_failed'];
     expect(nodeFailures()).toEqual([expected]);
 
     await drive(await hydrateResumableRun(deps, (await store.getWorkflowRun(parentId))!));
     expect(nodeFailures()).toEqual([expected, expected]);
+    expect((await store.getWorkflowRun(child.id))?.status).toBe('failed');
   });
 });
