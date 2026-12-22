@@ -47,8 +47,8 @@ function engineEnv(name: string): string {
  * A `with:` binding or workflow input by its declared name, as text; empty when nothing
  * bound it. Pass the name as a string literal: the load-time check that every input a
  * script reads is provided sees only `input('<name>')` written out in the node's own script.
- * A value too large for the environment arrives as a file listed in `ARCHON_ENV_FILES`;
- * this reads it from there, whole.
+ * It reads the file the engine lists in `ARCHON_ENV_FILES`, so the value is whole at every
+ * size, also when it is too large for the environment.
  */
 export function input(name: string): string {
   // The engine's `inputEnvKey` folding, copied because this file imports only built-ins;

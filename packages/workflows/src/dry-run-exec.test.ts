@@ -332,8 +332,27 @@ process.exit(9);`,
     expect(trace('reads')).toMatchObject({ state: 'completed', output: '{"length":200000}' });
     expect(trace('literal')).toMatchObject({ state: 'failed' });
     expect(trace('literal')?.reason).toContain(
-      "Node 'literal' (bash line 1) reads input 'big' (INPUTS_BIG) from the environment, but the value is 200000 bytes"
+      "Node 'literal' (bash line 1) reads input 'big' (INPUTS_BIG) from the environment, but this value is 200000 bytes"
     );
+  });
+
+  // The documented bash read, exactly as the reference and the refusal message give it.
+  test.each([5, 200_000])('a bash node reads a %i-byte input whole from its file', async size => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'file-read',
+        inputs: { plan: { required: true } },
+        nodes: [
+          {
+            id: 'read',
+            bash: 'plan="$(cat "$(jq -r .INPUTS_PLAN <<<"$ARCHON_ENV_FILES")")"\necho "${#plan}"',
+          },
+        ],
+      }),
+      inputs: { plan: 'x'.repeat(size) },
+      execCode: true,
+    });
+    expect(result).toMatchObject({ outcome: 'completed', summary: String(size) });
   });
 
   test.each([

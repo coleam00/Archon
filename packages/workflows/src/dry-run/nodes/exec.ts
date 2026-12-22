@@ -78,6 +78,10 @@ export async function prepareCodeExecution(
     delete env.LOOP_PREV_OUTPUT;
     const keys = JSON.parse(env.ARCHON_RUN_ENV_KEYS ?? '[]') as string[];
     env.ARCHON_RUN_ENV_KEYS = JSON.stringify(keys.filter(key => key !== 'LOOP_PREV_OUTPUT'));
+    const { LOOP_PREV_OUTPUT: _absent, ...files } = JSON.parse(
+      env.ARCHON_ENV_FILES ?? '{}'
+    ) as Record<string, string>;
+    env.ARCHON_ENV_FILES = JSON.stringify(files);
   }
   return {
     env,

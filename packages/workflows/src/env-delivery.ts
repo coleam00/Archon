@@ -1,9 +1,9 @@
 /**
- * How each engine-built env value reaches a shell or script node's process: inline, or,
- * when the value is too large for one environment string, as a file whose path is listed
- * under its key in `ARCHON_ENV_FILES`. `archon:script`'s `input()` reads through that map.
- * A literal read of a delivered key in the node's own body is refused before spawn. Both
- * the run (`buildNodeShellEnvironment`) and the dry run compose their env through it.
+ * How the run's values reach a shell or script node's process: each as a file whose path
+ * `ARCHON_ENV_FILES` lists under its key, and also inline in the environment when it fits in
+ * one environment string. `archon:script`'s `input()` reads through that map. A literal
+ * environment read of a value too large to be inline is refused before spawn. Both the run
+ * (`buildNodeShellEnvironment`) and the dry run compose their env through it.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -15,6 +15,7 @@ import {
 } from './exec-environment';
 import { scanEnvironmentReads, type ExecInputSource } from './exec-input-validation';
 import { currentNodeScratchDir } from './workflow-variables';
+import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
 import type { DagNode } from './schemas';
 import { inputEnvVars, type ShellInputContext } from './dag/references';
 import type { RunLayersContext } from './dag/run-context';
@@ -67,83 +68,97 @@ export async function buildNodeShellEnvironment(
 
 export interface EnvDeliveryTarget {
   readonly nodeId: string;
-  /** The node's own body, scanned for literal reads of a delivered key. */
+  /** The node's own body, scanned for literal reads of an oversized key. */
   readonly source: ExecInputSource;
-  /** Env key to the declared input name behind it; other keys are shown as themselves. */
+  /** Each input and binding key to its declared name. These keys, with the user-controlled variables, are the run values. */
   readonly names: ReadonlyMap<string, string>;
   /** This invocation's `$NODE_SCRATCH_DIR`; a delivered file lives and dies with it. */
   readonly scratchDir: string | undefined;
 }
 
 /**
- * The bag with every oversized value moved to `<scratchDir>/archon-env/<KEY>`, its key
- * set to `''` and `ARCHON_ENV_FILES` set to the JSON map of key to path. Empty rather than
- * deleted, so neither a project env value spread under it nor a Bun child's `.env` loading
- * can put another value back under the key.
+ * Every run value in `bag` (each input and binding `target.names` lists, and the
+ * user-controlled variables) is also written to `<scratchDir>/archon-env/<KEY>`, and
+ * `ARCHON_ENV_FILES` maps each key to its file, so reading the file works at every size. A
+ * value too large for one environment string is left out of the environment: its key is set
+ * to `''`, empty rather than deleted, so neither a project env value spread under it nor a
+ * Bun child's `.env` loading can put another value back under the key.
  *
- * `bag` is the engine-built part of the env only (inputs and the engine's own keys):
- * project env and the host's environment are the operator's configuration and are not
- * measured.
+ * The engine's own keys (paths, ids, manifests) are bounded by construction and stay
+ * inline. `bag` is the engine-built part of the env only: project env and the host's
+ * environment are the operator's configuration and are not measured.
  *
- * @throws before writing anything when the body reads a delivered key literally through
+ * @throws before writing anything when the body reads an oversized key literally through
  *   the environment, or when there is no scratch directory to deliver into; the node fails.
  */
 export async function deliverNodeEnvironment(
   bag: NodeJS.ProcessEnv,
   target: EnvDeliveryTarget
 ): Promise<NodeJS.ProcessEnv> {
-  const oversized = Object.entries(bag).filter(
+  const values = Object.entries(bag).filter(
     (entry): entry is [string, string] =>
-      entry[1] !== undefined && envStringTooLarge(entry[0], entry[1])
+      entry[1] !== undefined && (target.names.has(entry[0]) || USER_CONTROLLED_KEYS.has(entry[0]))
   );
   // The bag already carries the empty map: buildExecNodeEnvironment reserves the key.
-  if (oversized.length === 0) return bag;
+  if (values.length === 0) return bag;
   if (target.scratchDir === undefined)
     throw new Error(
-      `Node '${target.nodeId}': ${oversized.map(([key]) => key).join(', ')} is too large for ` +
-        'the environment, and there is no node scratch directory to deliver it through.'
+      `Node '${target.nodeId}': there is no node scratch directory to deliver its run values through.`
     );
-  const dir = join(target.scratchDir, 'archon-env');
-  const files = Object.fromEntries(oversized.map(([key]) => [key, join(dir, key)]));
-  const reads = scanEnvironmentReads(
-    target.source.text,
-    target.source.runtime,
-    oversized.map(([key]) => key)
+  const oversized = new Set(
+    values.filter(([key, value]) => envStringTooLarge(key, value)).map(([key]) => key)
   );
-  const literal = reads.find(read => read.via === 'env' && files[read.name] !== undefined);
-  if (literal !== undefined) {
-    const value = bag[literal.name] ?? '';
-    throw new Error(
-      literalReadRefusal(target, literal.name, value, files[literal.name] ?? '', literal.line)
-    );
+  if (oversized.size > 0) {
+    const reads = scanEnvironmentReads(target.source.text, target.source.runtime, [...oversized]);
+    const literal = reads.find(read => read.via === 'env' && oversized.has(read.name));
+    if (literal !== undefined)
+      throw new Error(
+        literalReadRefusal(target, literal.name, bag[literal.name] ?? '', literal.line)
+      );
   }
+  const dir = join(target.scratchDir, 'archon-env');
   await mkdir(dir, { recursive: true });
-  const delivered: NodeJS.ProcessEnv = { ...bag, [ENV_FILES_KEY]: JSON.stringify(files) };
-  for (const [key, value] of oversized) {
-    await writeFile(join(dir, key), value, 'utf8');
-    delivered[key] = '';
+  const files: Record<string, string> = {};
+  const delivered: NodeJS.ProcessEnv = { ...bag };
+  for (const [key, value] of values) {
+    const file = join(dir, key);
+    await writeFile(file, value, 'utf8');
+    files[key] = file;
+    if (oversized.has(key)) delivered[key] = '';
   }
+  delivered[ENV_FILES_KEY] = JSON.stringify(files);
   return delivered;
+}
+
+const USER_CONTROLLED_KEYS: ReadonlySet<string> = new Set(
+  USER_CONTROLLED_VARIABLES.flatMap(group => group.names)
+);
+
+/** The read of `key`'s file that works at every size, written in the node's own language. */
+function fileRead(key: string, runtime: ExecInputSource['runtime']): string {
+  if (runtime === 'uv') return `open(json.loads(os.environ['${ENV_FILES_KEY}'])['${key}']).read()`;
+  if (runtime === 'bun')
+    return `readFileSync(JSON.parse(process.env.${ENV_FILES_KEY}).${key}, 'utf8')`;
+  return `"$(cat "$(jq -r .${key} <<<"$${ENV_FILES_KEY}")")"`;
 }
 
 function literalReadRefusal(
   target: EnvDeliveryTarget,
   key: string,
   value: string,
-  file: string,
   line: number
 ): string {
   const name = target.names.get(key);
   const what = name === undefined ? `'${key}'` : `input '${name}' (${key})`;
   const fix =
     name !== undefined && target.source.runtime === 'bun'
-      ? `read it with input('${name}') from 'archon:script'`
-      : `read the file listed under ${key} in $${ENV_FILES_KEY}`;
+      ? `input('${name}') from 'archon:script'`
+      : fileRead(key, target.source.runtime);
   return (
     `Node '${target.nodeId}' (${target.source.label} line ${String(line)}) reads ${what} from ` +
-    `the environment, but the value is ${String(Buffer.byteLength(value, 'utf8'))} bytes and ` +
-    `Linux refuses an environment string over ${String(LINUX_ENV_STRING_LIMIT)} bytes. ` +
-    `The engine delivers it as the file ${file}, listed under ${key} in $${ENV_FILES_KEY}; ` +
-    `${fix}.`
+    `the environment, but this value is ${String(Buffer.byteLength(value, 'utf8'))} bytes, ` +
+    `over the ${String(LINUX_ENV_STRING_LIMIT)} bytes Linux allows for one environment ` +
+    `string, so the engine leaves ${key} empty. Read the file ${ENV_FILES_KEY} lists under ` +
+    `${key} instead, which holds the value at every size: ${fix}.`
   );
 }
