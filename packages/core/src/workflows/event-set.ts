@@ -80,15 +80,11 @@ export interface EventSet {
 
 /**
  * What a process loads the set for: `server` takes deliveries, so it needs every source with
- * its receiving secret; `wake` only observes; `read` runs nothing, and loads every source to
- * say what it is.
+ * its receiving secret; `wake` runs only the sources that observe; `read` runs nothing, and
+ * says what each source is. All three load every source, so they judge a file the same way: a
+ * wake that skipped one by its `observe` would miss that taking it out is the fault.
  */
 export type EventSetHost = 'server' | 'wake' | 'read';
-
-/** Whether a host of this kind runs `source`: the one rule for which files a wake leaves out. */
-function runsSource(host: EventSetHost, source: EventSourceEntry): boolean {
-  return host !== 'wake' || source.observe !== undefined;
-}
 
 /** A file's version chosen to run: the one in the file now, or its last good one. */
 interface Chosen<Entry> {
@@ -242,17 +238,20 @@ export function createEventSet(options: {
         ),
       }));
       const tried = [];
-      for (const source of chosen)
-        if (runsSource(host, source.entry)) tried.push(await tryLoad(source));
+      for (const source of chosen) tried.push(await tryLoad(source));
       if (tried.some(({ loaded }) => loaded === undefined)) retry = true;
       const refused = tried.flatMap(({ refusals }) => refusals);
       for (const [version, reason] of refused) refuse(version, reason);
       if (refused.length > 0) continue;
-      const sources = tried.flatMap(({ loaded }) => (loaded === undefined ? [] : [loaded]));
+      const sources = tried.flatMap(({ loaded }) =>
+        loaded === undefined || (host === 'wake' && loaded.everySeconds === undefined)
+          ? []
+          : [loaded]
+      );
       keepGood(files.sources, chosen, goodSources);
       keepGood(files.bindings, bindings, goodBindings);
       return {
-        next: { sources, ...seenFiles(files, chosen, faults, host) },
+        next: { sources, ...seenFiles(files, chosen, faults, sources) },
         retry,
       };
     }
@@ -307,14 +306,19 @@ function seenFiles(
   { sources, bindings }: { sources: EventSourceFile[]; bindings: EventBindingFile[] },
   chosen: readonly ChosenSource[],
   faults: ReadonlyMap<string, TriggerFileReport>,
-  host: EventSetHost
+  running: readonly LoadedSource[]
 ): Pick<EventSetSnapshot, 'files' | 'faults'> {
+  const runs = new Set(running.map(({ sourceInstanceId }) => sourceInstanceId));
   const states = new Map<string, EventFileState>();
   for (const source of chosen)
     for (const { file, from } of [source, ...source.bindings])
       states.set(
         file,
-        !runsSource(host, source.entry) ? 'unused' : from === 'new' ? 'loaded' : 'last_good'
+        !runs.has(source.entry.sourceInstanceId)
+          ? 'unused'
+          : from === 'new'
+            ? 'loaded'
+            : 'last_good'
       );
   return {
     files: [...sources, ...bindings].map(({ file, digest }) => {

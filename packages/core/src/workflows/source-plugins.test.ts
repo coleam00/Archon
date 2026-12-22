@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { readEventFiles } from './event-files';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { StoredItemWait } from '@archon/workflows/schemas/item-wait';
@@ -774,17 +775,24 @@ describe('observing open item waits', () => {
     expect(conflicting).toMatchObject({ receipts: [], conflicts: 1 });
   });
 
-  test('a host that receives no webhooks loads only the sources that observe', async () => {
+  test('a host that receives no webhooks runs only the sources that observe, and names any that does not load', async () => {
     const directory = await observingFixture({ acceptances: [] });
-    // A webhook-only source whose module this process could never load.
-    await writeEventFiles(
-      [{ sourceInstanceId: 'webhook-only', module: '/missing/source.ts', config: {} }],
-      directory
+    const [module = ''] = (await readEventFiles(directory)).sources.map(
+      ({ entry }) => entry?.module
     );
-    await expect(loadTestSourceHost(directory, deps())).rejects.toThrow('/missing/source.ts');
-    const sources = await loadTestSourceHost(directory, deps(), { host: 'wake' });
-    expect(sources.observing.map(source => source.sourceInstanceId)).toEqual(['source-1']);
-    expect(sources.hasSource('webhook-only')).toBe(false);
+    const add = (sourceInstanceId: string, named: string) =>
+      writeEventFiles([{ sourceInstanceId, module: named, config: {} }], directory);
+    await add('webhook-only', module);
+    const { events, observing, hasSource } = await loadTestSourceHost(directory, deps(), {
+      host: 'wake',
+    });
+    expect(observing.map(source => source.sourceInstanceId)).toEqual(['source-1']);
+    expect(hasSource('webhook-only')).toBe(false);
+
+    await add('missing', '/missing/source.ts');
+    const { sources, faults } = await events.refresh();
+    expect(sources.map(source => source.sourceInstanceId)).toEqual(['source-1']);
+    expect(faults).toMatchObject([{ reason: expect.stringContaining('/missing/source.ts') }]);
   });
 
   test('a source without observe is never observed, and one whose plugin cannot is refused', async () => {

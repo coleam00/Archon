@@ -9,7 +9,11 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unrecorded, writeEventFiles } from '@archon/core/workflows/event-files.test-fixture';
-import { createEventSet, type EventSetSnapshot } from '@archon/core/workflows/event-set';
+import {
+  createEventSet,
+  type EventSetHost,
+  type EventSetSnapshot,
+} from '@archon/core/workflows/event-set';
 import {
   createItemWaitObserver,
   createWebhookSourceHost,
@@ -312,39 +316,66 @@ describe('a source that takes deliveries and does not observe', () => {
         ],
         directory
       );
-    const load = () => createEventSet({ host: 'read', bundled: bundledSourcePlugins, directory });
-    return { directory, add, load };
+    const load = (host: EventSetHost) =>
+      createEventSet({ host, bundled: bundledSourcePlugins, directory });
+    /** Takes `observe` out of the source's file, as an editor does. */
+    const stopObserving = async (): Promise<string> => {
+      const file = join(directory, 'sources', 'github.json');
+      const { observe: _observe, ...rest } = JSON.parse(await readFile(file, 'utf8'));
+      await writeFile(file, JSON.stringify(rest));
+      return file;
+    };
+    return { add, load, stopObserving };
   };
   const running = ({ sources }: EventSetSnapshot) =>
     sources.flatMap(({ descriptions }) => descriptions.map(({ bindingId }) => bindingId));
 
-  test('refuses only the binding a read must start, and keeps its delivered ones', async () => {
+  // A wake runs no source that does not observe, and still says what is wrong with its bindings.
+  test.each([
+    ['read', ['closed']],
+    ['wake', []],
+  ] as const)('refuses only the binding a read must start, on a %s', async (host, kept) => {
     const { add, load } = await install();
     await add([closed]);
-    const set = load();
-    expect(running(await set.refresh())).toEqual(['closed']);
+    const set = load(host);
+    expect(await set.refresh()).toMatchObject({ faults: [] });
+    expect(running(set.current)).toEqual([...kept]);
     const { intake } = await add([onLabel('intake', 'factory')]);
-    for (const next of [await set.refresh(), await load().refresh()]) {
-      expect(running(next)).toEqual(['closed']);
+    for (const next of [await set.refresh(), await load(host).refresh()]) {
+      expect(running(next)).toEqual([...kept]);
       expect(next.faults).toMatchObject([
         { file: intake, reason: expect.stringContaining('event source set github --every 180') },
       ]);
     }
   });
 
-  test('is itself at fault when it stops observing under a binding that runs', async () => {
-    const { directory, add, load } = await install({ everySeconds: 180 });
-    await add([closed, onLabel('intake', 'factory')]);
-    const set = load();
-    await set.refresh();
-    const file = join(directory, 'sources', 'github.json');
-    const { observe: _observe, ...rest } = JSON.parse(await readFile(file, 'utf8'));
-    await writeFile(file, JSON.stringify(rest));
+  test.each(['read', 'wake'] as const)(
+    'is itself at fault on a %s when it stops observing under a binding that needs it, and runs on',
+    async host => {
+      const { add, load, stopObserving } = await install({ everySeconds: 180 });
+      await add([closed, onLabel('intake', 'factory')]);
+      const set = load(host);
+      await set.refresh();
+      const file = await stopObserving();
+      const next = await set.refresh();
+      expect(next.sources).toMatchObject([{ everySeconds: 180 }]);
+      expect(running(next)).toEqual(['closed', 'intake']);
+      expect(next.files.find(seen => seen.file === file)?.state).toBe('last_good');
+      expect(next.faults).toMatchObject([
+        { file, reason: expect.stringContaining("'intake': binding: ") },
+      ]);
+    }
+  );
+
+  test('leaves a wake without fault when no binding needs it to observe', async () => {
+    const { add, load, stopObserving } = await install({ everySeconds: 180 });
+    await add([closed]);
+    const set = load('wake');
+    expect(running(await set.refresh())).toEqual(['closed']);
+    await stopObserving();
     const next = await set.refresh();
-    expect(running(next)).toEqual(['closed', 'intake']);
-    expect(next.faults).toMatchObject([
-      { file, reason: expect.stringContaining("'intake': binding: ") },
-    ]);
+    expect(next).toMatchObject({ sources: [], faults: [] });
+    expect(next.files.map(({ state }) => state)).toEqual(['unused', 'unused']);
   });
 });
 

@@ -146,8 +146,8 @@ export async function wakeObservation(
   ]);
   const { store } = host.deps;
   const sources = createWebhookSourceHost(
-    // Wake receives no webhooks: a source that does not observe is never loaded here, and one
-    // that does needs no webhook secret.
+    // Wake receives no webhooks: it runs only the sources that observe, and needs no webhook
+    // secret.
     createEventSet({ host: 'wake', bundled: bundledSourcePlugins }),
     {
       acceptReceipt: input => store.acceptStartReceipt(input),
