@@ -35,6 +35,7 @@
     "./server-discovery": "./src/server-discovery.ts",
     "./publish-once": "./src/publish-once.ts",
     "./replace-file": "./src/replace-file.ts",
+    "./windows-handles": "./src/windows-handles.ts",
     "./duration": "./src/duration.ts",
     "./rate-limit-backoff": "./src/rate-limit-backoff.ts",
     "./regexp": "./src/regexp.ts",
