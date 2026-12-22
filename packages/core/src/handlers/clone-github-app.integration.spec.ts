@@ -33,7 +33,7 @@ mock.module('../db/codebases', () => ({
   listCodebaseClaims: async () => rows,
   withRegistrationLock: async (work: (registered: readonly Codebase[]) => Promise<unknown>) =>
     work(rows),
-  findCodebaseByRepoUrl: async () => null,
+  findCodebaseByRepoUrl: async () => rows[0] ?? null,
   getCodebaseCommands: async () => ({}),
   updateCodebaseCommands: async () => {},
 }));
