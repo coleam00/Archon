@@ -173,15 +173,25 @@ test('statements with no import or export in a stdin script still run, and TypeS
   expect(result.stdout.trim()).toBe('42 function');
 });
 
-test('a stdin script finds stdin empty and still sees it end, as under bun -', () => {
-  const ended = run('-', {
-    input: "process.stdin.on('end', () => console.log('ended'));\nprocess.stdin.resume();",
-  });
-  expect(ended.stdout.trim()).toBe('ended');
-  const streamed = run('-', {
-    input: 'console.log(JSON.stringify(await new Response(Bun.stdin.stream()).text()));',
-  });
-  expect(streamed.stdout.trim()).toBe('""');
+// Over a pipe, as the engine sends a script. `spawnSync` hands Linux a file instead, which any
+// second read starts over, under `bun -` too.
+test('a script piped to stdin finds stdin empty and still sees it end, as under bun -', async () => {
+  const piped = async (input: string): Promise<string> => {
+    const child = spawn(process.execPath, entryArgs('-'), {
+      cwd: tempRoot(),
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    child.stdin.end(input);
+    let stdout = '';
+    for await (const chunk of child.stdout) stdout += String(chunk);
+    return stdout.trim();
+  };
+  const [ended, streamed] = await Promise.all([
+    piped("process.stdin.on('end', () => console.log('ended'));\nprocess.stdin.resume();"),
+    piped('console.log(JSON.stringify(await new Response(Bun.stdin.stream()).text()));'),
+  ]);
+  expect(ended).toBe('ended');
+  expect(streamed).toBe('""');
 });
 
 test('a stdin script writes no file, whether it finishes or calls process.exit', () => {
