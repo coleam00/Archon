@@ -844,7 +844,7 @@ Ctrl-C stops following and leaves the run running, or paused when it is at a wai
 
 When the completed run's end caused a start that was refused at its [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item) or before launch, the command also prints that refusal, under `Its next stage was refused:`, as the run's record: a limit with how many of its starts were used and `archon trigger inspect <receipt-id>`, and for a start refused before launch the refused workflow, its binding, the reason, its fix, and what its refusal recorded moves it on, [`archon trigger retry --receipt <receipt-id> --binding <binding-id>`](#trigger) once that is fixed or, when retry does not apply, the route that works, with `archon trigger inspect <receipt-id>`; the item is then [`stopped`](/guides/workflow-triggers/#when-nothing-follows-a-run). The exit status stays `0`: the run itself completed. A start that a later drain by another process refuses is recorded on the run too; [`workflow get <run-id>`](#workflow-get) and the item show it.
 
-**Without following.** `--no-follow` returns once the start is admitted or queued and prints it. `--json` does the same and prints `{ "ok": true, "receiptId", "workflowName", "status", "runId", "start" }`: `status` is `admitted`, `queued` or `pending` (not prepared yet), and `runId` is the run once it is admitted or queued. Follow the run with [`workflow logs <run-id> --follow`](#workflow-logs), or wait for its next end or pause with [`workflow wait <run-id>`](#workflow-wait). A run started this way that pauses on a time or event wait continues only through a pass of [`workflow wake`](#workflow-wake): the install's wake job, `archon serve`, or one you run.
+**Without following.** `--no-follow` returns once the start is admitted or queued and prints it. `--json` does the same and prints `{ "ok": true, "receiptId", "workflowName", "status", "runId", "start" }`: `status` is `admitted`, `queued` or `pending` (not prepared yet), and `runId` is the run once it is admitted or queued. A queued start has no run and no logs yet: the text says what it waits for, and [`workflow get <run-id>`](#workflow-get) says so until it is admitted. Follow an admitted run with [`workflow logs <run-id> --follow`](#workflow-logs), or wait for its next end or pause with [`workflow wait <run-id>`](#workflow-wait). A run started this way that pauses on a time or event wait continues only through a pass of [`workflow wake`](#workflow-wake): the install's wake job, `archon serve`, or one you run.
 
 **Queued starts.** When another run holds the run's resource slot, its checkout or its item ([one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item)), the start is queued and admitted once the holder ends; `workflow run` follows it from the queue. `--no-queue` refuses such a start instead and withdraws its queued request (exit `2`, `refused`). `archon workflow runs --item <key>` lists queued starts, and `archon trigger withdraw --request <request-id>` withdraws one. See [Workflows that declare a resource](/guides/workflow-triggers/#workflows-that-declare-a-resource) for where a resource's capacity comes from.
 
@@ -1290,6 +1290,27 @@ The listing shows short 8-character run ids. `workflow run --adopt` and `--super
 ### `workflow get`
 
 Show detail for a single run by ID, regardless of status (unlike `status`, which is active-only). Use it to inspect both how execution progressed and, when declared, the workflow author's verdict. Exits non-zero when the run is not found.
+
+A start that is still [queued](#workflow-run) has a run id but no run yet. `workflow get` with its full id then says so and exits `0`: what holds its resource now, with the limit; the run or start it queued behind when that is something else, such as a checkout, an item or the [run limit](/reference/configuration/#run-limit); and the command that withdraws it. Once a drain admits it, the same command shows the run. `--verbose`, `--events` and `--throughput` add nothing, as there is no history. `--json` prints:
+
+```json
+{
+  "id": "<run-id>",
+  "status": "queued",
+  "workflow_name": "plan",
+  "codebase_id": "<project-id>",
+  "host_id": "<host-id>",
+  "resource": "plan",
+  "slot": {
+    "limit": 1,
+    "source": "start",
+    "holders": [{ "run_id": "<holder-id>", "workflow_name": "plan" }]
+  },
+  "blocker": { "kind": "run", "id": "<holder-id>", "run_status": "running" }
+}
+```
+
+`slot` is the resource as [`capacity list`](#capacity) reads it, or `null` for a start on no named resource. `blocker` is what the start queued behind when it was recorded, a `run` or a `request` (another queued start), and is not updated after that; `run_status` is that run's status now. An id whose start was withdrawn or skipped is still `not_found`, with a `message` that says which.
 
 ```bash
 archon workflow get <run-id>
@@ -3241,8 +3262,9 @@ start](/guides/workflow-triggers/): capacity, [holds](#hold) and checkout. Its r
 the stopped run's own start held, else the workflow's name; a declared `workflow.resource` wins.
 The CLI prepares the start at once and the new run executes in a detached background process;
 there is no foreground form. Follow it with `archon workflow logs <new-run-id> --follow` or
-[`archon workflow wait <new-run-id>`](#workflow-wait). A start that waits for capacity is
-admitted by its host's next drain. [`workflow runs --item <key> --json`](#workflow-runs) lists the
+[`archon workflow wait <new-run-id>`](#workflow-wait). A restart that has to wait is queued: the
+command says what it waits for, and [`archon workflow get <new-run-id>`](#workflow-get) says the
+same until its host's next drain admits it; its logs exist only from then. [`workflow runs --item <key> --json`](#workflow-runs) lists the
 new run with the `cause` `{"kind": "restart", "runId"}`, naming the stopped run.
 
 To start the run with changed inputs or another workflow, use
@@ -5255,7 +5277,7 @@ archon capacity release --attempt <attempt-id> [--json]
 
 Each takes its whole input as JSON with `--data-file <path|->` instead of the flags.
 
-`capacity list` prints one line per resource: how many runs hold it of its limit, where the limit comes from, and how many starts are queued on it. `--json` prints `{ resources }`, each `{ resource, limit, source, holders, queued }`: `source` is `install_config` when [`concurrency.resources.<resource>`](/reference/configuration/#resource-capacity) sets the limit, and `start` when it is the slot's recorded fallback, from its starts (what they declare, or the default). `holders` are the live runs holding a slot, oldest first, each `{ runId, workflowName }`, and `queued` the starts a drain considers, in the order it admits them, each `{ requestId, hostId, workflowName }`. A start a [hold](#hold) keeps is out of the queue while it is held, so it is not in `queued`. A resource the install config names that no start has used yet is listed with its number and nothing held. This is the read admission makes; provider caps are `ai capacity`'s.
+`capacity list` prints one line per resource: how many runs hold it of its limit, where the limit comes from, and how many starts are queued on it. `--json` prints `{ resources }`, each `{ resource, limit, source, holders, queued }`: `source` is `install_config` when [`concurrency.resources.<resource>`](/reference/configuration/#resource-capacity) sets the limit, and `start` when it is the slot's recorded fallback, from its starts (what a binding start last declared, or 1 for a new slot). `holders` are the live runs holding a slot, oldest first, each `{ runId, workflowName }`, and `queued` the starts a drain considers, in the order it admits them, each `{ requestId, hostId, workflowName }`. A start a [hold](#hold) keeps is out of the queue while it is held, so it is not in `queued`. A resource the install config names that no start has used yet is listed with its number and nothing held. This is the read admission makes; provider caps are `ai capacity`'s.
 
 `capacity set` writes `concurrency.resources.<resource>` in the install config, the one place the number lives, keeping the rest of the file and its comments, and then drains every host this install serves, as `hold withdraw` does. A start queued on the resource that now fits starts at once, with no run ending first. Lowering the number ends nothing: running and paused runs keep their slots, and admission only admits less until the holders fall under it. `--json` prints `{ resource, limit, previous, drainedHosts, failures, slot, undrainedHosts }`: `previous` is the number it replaced (null when none was set), and `slot` is the resource read after the drain (null for a resource no start has used yet). `undrainedHosts` names each host with a start still in `slot.queued` that the set neither drained nor failed to drain (empty when `slot` is null); its starts wait for that host's own drain: a server drains its host, and a watch the hosts its trigger files name, on every pass (every 5 seconds). A host whose drain failed is named with the `trigger drain --host` command to retry; the number is set either way, and the command exits 0.
 

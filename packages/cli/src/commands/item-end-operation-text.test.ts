@@ -1,11 +1,10 @@
 import { expect, test } from 'bun:test';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const store = {
-  getWorkflowRun: async () => null,
-  listQueuedStartsOffHosts: async () => [],
+const store = operationTextStore({
   getProjectByKey: async () => ({ id: 'cb-1', name: 'acme/renamed' }),
-};
+});
 const end = {
   kind: 'ended' as const,
   id: 'end-1',

@@ -189,6 +189,40 @@ export function runRestartConformance(host: ConformanceHost): void {
       expect(await statusOf(failed.runId)).toBe('failed');
     });
 
+    test("a restart beside a running holder keeps the limit its resource's slot recorded", async () => {
+      const failed = await failedRun();
+      // The workflow declares no resource, so its restart holds the one named after it.
+      const resource = failed.workflow;
+      const holder = crypto.randomUUID();
+      await host.store.admitResourceStart({
+        resource,
+        capacity: 3,
+        hostId: 'another-host',
+        overlap: 'queue',
+        launch: {
+          version: 2,
+          run: {
+            id: holder,
+            workflow_name: failed.workflow,
+            codebase_id: failed.codebaseId,
+            user_message: '',
+            metadata: {},
+            working_path: join(host.home, 'restart-holder'),
+          },
+          execution: {
+            cwd: join(host.home, 'restart-holder'),
+            conversationId: 'restart-holder',
+            isolation: { kind: 'in-place' },
+          },
+        },
+      });
+      const outcome = await call('runRestart', { run: failed.runId });
+      const [slot] = await host.store.listResourceSlots({ resources: [resource] });
+      expect((await admitted(outcome)).status).toBe('admitted');
+      expect(slot).toMatchObject({ limit: 3, holders: [{ runId: holder }, {}] });
+      await host.store.cancelWorkflowRun(holder);
+    });
+
     test("a run's recorded config is replayed on its restart", async () => {
       const { sealWorkflowRunConfig } = await import('../config/run-config');
       const failed = await failedRun({

@@ -2,10 +2,9 @@
  * The operator operations as CLI commands. Each command parses its input flags, or the
  * operation's JSON input from `--data-file <path|->`, into the operation's input schema, calls
  * the operation every surface calls, and prints its result or its typed refusal. This module
- * owns only the transport: flags (a relative path flag resolved against the working
- * directory), the JSON envelope, and the exit code of a refusal, and
- * the host's own part (`OperationHost`): an input default from where it runs. How a result
- * reads as text is optional per operation; without it, text mode prints the result.
+ * owns only the transport: flags (a relative path flag resolved against the working directory),
+ * the JSON envelope, the exit code of a refusal, and the host's own part (`OperationHost`): an
+ * input default from where it runs. Text is optional per operation; without it, text mode prints the result.
  */
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -83,6 +82,7 @@ import {
 } from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
+import type { QueuedStartRead } from './queued-start-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
@@ -111,7 +111,7 @@ export type OperationFlags = Record<string, unknown>;
 /** What an operation's text reads beside its result: the store, to name a project and say how to act next. */
 export type OperationTextStore = Pick<
   IWorkflowStore,
-  'getWorkflowRun' | 'listQueuedStartsOffHosts' | 'getProjectByKey'
+  'getWorkflowRun' | 'listQueuedStartsOffHosts' | 'getProjectByKey' | QueuedStartRead
 >;
 
 /** How one operation reads as CLI text, without `--json`. */

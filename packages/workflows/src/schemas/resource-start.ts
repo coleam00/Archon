@@ -24,17 +24,8 @@ import { preparedWorkflowLaunchSchema } from './prepared-launch';
 import { eventDerivedIntentMask } from './event-derived-intent';
 import { checkoutHandoffSchema, checkoutPrSchema, type CheckoutHandoff } from './start-checkout';
 import { triggerProvenanceSchema } from './trigger-provenance';
-import {
-  DEFAULT_RESOURCE_CAPACITY,
-  declaredCapacitySchema,
-  notProviderResource,
-  resourceNameSchema,
-} from './resource-name';
-export {
-  DEFAULT_RESOURCE_CAPACITY,
-  PROVIDER_RESOURCE_PREFIX,
-  resourceNameSchema,
-} from './resource-name';
+import { declaredCapacitySchema, notProviderResource, resourceNameSchema } from './resource-name';
+export { PROVIDER_RESOURCE_PREFIX, resourceNameSchema } from './resource-name';
 
 export {
   preparedWorkflowLaunchSchema,
@@ -182,13 +173,6 @@ export function requestingRun(
     : null;
 }
 
-/**
- * How many admitted holders a resource slot allows at once, as a start declares it. It
- * defaults to 1, so a resource means "must not overlap" unless configured otherwise. The
- * install config's `concurrency.resources.<resource>` wins at admission.
- */
-export const resourceSlotCapacitySchema = declaredCapacitySchema.default(DEFAULT_RESOURCE_CAPACITY);
-
 export const resourceStartOverlapSchema = z.enum(['skip', 'queue']);
 export const startBindingPreparationStatusSchema = z.enum([
   'pending',
@@ -220,7 +204,8 @@ export const sourceReceiptOutcomeSchema = z.enum([
 export const resourceStartIntentSchema = z
   .object({
     resource: resourceNameSchema,
-    capacity: resourceSlotCapacitySchema,
+    /** What the start declares; omitted, its slot keeps the one it recorded (`recordedResourceCapacity`). */
+    capacity: declaredCapacitySchema.optional(),
     hostId: z.string().trim().min(1),
     overlap: resourceStartOverlapSchema,
     launch: preparedWorkflowLaunchSchema,
@@ -377,7 +362,7 @@ export const resourceStartBindingIntentSchema = z
     hostId: z.string().min(1),
     runAsUserId: z.string().min(1),
     resource: z.string().min(1).refine(notProviderResource.check, notProviderResource.message),
-    /** Omitted, the start takes its workflow's declared capacity, else 1. */
+    /** Omitted, the start takes its workflow's declared capacity, else declares none. */
     capacity: declaredCapacitySchema.optional(),
     overlap: resourceStartOverlapSchema,
     launch: z
