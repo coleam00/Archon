@@ -164,13 +164,15 @@ function recordedNotices(watchers: readonly RecordedEventWatcher[]): TriggerFile
 
 /**
  * What an operator must see of the install's events, without loading a plugin: the files that
- * do not read, what its watchers recorded, and an old sources file still named.
+ * do not read, what its watchers recorded, and an old sources file still named, by `env` too.
  */
-export async function eventSourceReports(): Promise<TriggerFileReport[]> {
+export async function eventSourceReports(
+  env: NodeJS.ProcessEnv = process.env
+): Promise<TriggerFileReport[]> {
   const [files, watchers, uses] = await Promise.all([
     readEventFiles(),
     readEventWatchers(),
-    oldSourcesUses(),
+    oldSourcesUses(env),
   ]);
   return distinct([
     ...eventFileFaults(files),

@@ -299,6 +299,19 @@ test("an unreadable trigger file wakes a blocked feed on the observer's pass, wi
   expect(recorded).toBe(await observeHostAttention(store));
 });
 
+test("a broken event file wakes a blocked feed on the observer's pass, with no write", async () => {
+  const store = createWorkflowStore();
+  const file = join(home, 'events', 'bindings', 'broken.json');
+  const { waited } = await blockedThen(store, async () => {
+    await mkdir(join(home, 'events', 'bindings'), { recursive: true });
+    await writeFile(file, '{ not json');
+  });
+  expect(waited).toMatchObject({
+    ok: true,
+    result: { outcome: 'changed', items: [{ kind: 'event_sources', files: [{ file }] }] },
+  });
+});
+
 test("an owner gone wakes a blocked feed on the observer's pass, with no write", async () => {
   const store = createWorkflowStore();
   const run = await seedRun(store, 'issue-5');
