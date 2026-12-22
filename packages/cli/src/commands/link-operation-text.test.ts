@@ -1,11 +1,8 @@
 import { expect, test } from 'bun:test';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const store = {
-  getWorkflowRun: async () => null,
-  listQueuedStartsOffHosts: async () => [],
-  getProjectByKey: async () => null,
-};
+const store = operationTextStore();
 const act = {
   at: '2026-12-15T10:00:00.000Z',
   via: 'cli' as const,

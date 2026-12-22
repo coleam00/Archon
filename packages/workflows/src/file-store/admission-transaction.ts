@@ -110,7 +110,7 @@ export interface AdmissionTransaction {
   admitExisting(row: Request, runs: Map<string, WorkflowRun>): Promise<ResourceStartDisposition>;
   admitPending(
     resource: string,
-    capacity: number,
+    declaredCapacity: number | undefined,
     launch: Request['launch']
   ): Promise<StartBlocker | null>;
   binding(input: BindingIdentity): Promise<Binding | undefined>;
@@ -486,7 +486,7 @@ export function createAdmissionTransaction(
   }
   async function admitPending(
     resourceName: string,
-    declaredCapacity: number,
+    declaredCapacity: number | undefined,
     launch: Request['launch']
   ): Promise<StartBlocker | null> {
     const id = launch.run.id;
@@ -502,7 +502,10 @@ export function createAdmissionTransaction(
       resource: {
         slot: {
           ...(await occupancy(resourceName, launch, true)),
-          capacity: admissionCapacity(await resourceCapacity(resourceName), declaredCapacity).limit,
+          capacity: admissionCapacity(
+            await resourceCapacity(resourceName),
+            recordedResourceCapacity(resource.capacity, declaredCapacity)
+          ).limit,
         },
         launch,
         hostId: DIRECT_START_HOST_ID,

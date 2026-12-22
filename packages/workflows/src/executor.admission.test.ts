@@ -1118,7 +1118,6 @@ describe('a start waiting for a full resource', () => {
     expect(pendingRunSlotFull).toHaveBeenCalledTimes(2);
     expect(pendingRunSlotFull).toHaveBeenCalledWith({
       resource: 'pool',
-      capacity: 1,
       runId: run.id,
     });
     // Waiting never ends the run: nothing writes a terminal status while it waits.

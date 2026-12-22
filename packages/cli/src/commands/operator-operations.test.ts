@@ -17,6 +17,7 @@ import { operatorOperations } from '@archon/core/operations/operator-operations'
 import { captureCli, captureCommand } from '../test-support/command';
 import { createCliWorkflowHost } from '../utils/workflow-host';
 import { runOperationCommand, type OperationCommandDeps } from './operator-operations';
+import { operationTextStore } from '../test-support/operation-text-store';
 
 const track = trackTempRoots();
 
@@ -141,11 +142,7 @@ test('an operation whose every input is optional runs with no input', async () =
   const home = track(await mkdtemp(join(tmpdir(), 'archon-capacity-cli-')));
   const table = { capacityList: operatorOperations.capacityList };
   const deps: OperationCommandDeps<typeof table> = {
-    store: {
-      getWorkflowRun: async () => null,
-      listQueuedStartsOffHosts: async () => [],
-      getProjectByKey: async () => null,
-    },
+    store: operationTextStore(),
     drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
     capacity: { store: { listResourceSlots: async () => [] } },
   };

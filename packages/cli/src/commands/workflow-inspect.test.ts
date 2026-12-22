@@ -27,6 +27,8 @@ import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { EngineTablesLostError } from '@archon/core/db/postgres-tables';
 import type { WorkflowEventRow } from '@archon/core/schemas/workflow-event';
+import { QUEUED_START } from '../test-support/queued-start-fixture';
+import { type QueuedStart, queuedStartLines } from './queued-start-text';
 import { workflowGetCommand, workflowStatusCommand } from './workflow-query';
 import { buildNodeSummaries, formatFanOutOutcome } from './workflow-node-summaries';
 import type { TerminalRecord } from '@archon/workflows/schemas/terminal-record';
@@ -1389,6 +1391,71 @@ describe('workflowGetCommand', () => {
       ok: false,
       runId: 'nope',
       error: 'not_found',
+    });
+  });
+
+  describe('an id whose start has no run', () => {
+    const id = QUEUED_START.request.id;
+    /** A host whose store holds no run `id` and answers its start `request`. */
+    function startHost(request: Partial<QueuedStart['request']>) {
+      const host = createTestWorkflowHost();
+      const getWorkflowRun = mock(async (): Promise<WorkflowRun | null> => null);
+      host.deps.store.getWorkflowRun = getWorkflowRun;
+      host.deps.store.getResourceStartRequest = async () => ({
+        ...QUEUED_START.request,
+        ...request,
+      });
+      host.deps.store.listResourceSlots = async () => [QUEUED_START.slot];
+      host.deps.store.listHeldStarts = async () => [];
+      return { host, getWorkflowRun };
+    }
+
+    it('says a queued start waits and what holds its slot, and exits 0', async () => {
+      const { host } = startHost({});
+      expect(await workflowGetCommand(host, id)).toBe(0);
+      expect(consoleSpy.mock.calls.flat().join('\n')).toBe(
+        queuedStartLines(QUEUED_START).join('\n')
+      );
+      expect(await workflowGetCommand(host, id, true)).toBe(0);
+      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
+        id,
+        status: 'queued',
+        workflow_name: 'plan',
+        codebase_id: 'project',
+        host_id: 'host',
+        resource: 'plan-slot',
+        slot: {
+          limit: 1,
+          source: 'start',
+          holders: [{ run_id: 'holder', workflow_name: 'plan' }],
+        },
+        blocker: { kind: 'run', id: 'holder', run_status: 'running' },
+        holds: [],
+        run_holds: [],
+      });
+    });
+
+    it('shows the run a drain admitted between the two reads', async () => {
+      const { host, getWorkflowRun } = startHost({ status: 'admitted' });
+      getWorkflowRun
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ ...mockWorkflowRun, id, codebase_id: null });
+      expect(await workflowGetCommand(host, id, true)).toBe(0);
+      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
+        id,
+        status: mockWorkflowRun.status,
+      });
+    });
+
+    it('stays not_found for a withdrawn start, and says it was withdrawn', async () => {
+      const { host } = startHost({ status: 'withdrawn' });
+      expect(await workflowGetCommand(host, id, true)).toBe(1);
+      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
+        ok: false,
+        runId: id,
+        error: 'not_found',
+        message: 'Its start was withdrawn, so no run exists.',
+      });
     });
   });
 

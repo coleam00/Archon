@@ -1,11 +1,8 @@
 import { expect, test } from 'bun:test';
 import { ITEM_OPERATION_TEXT } from './item-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const store = {
-  getWorkflowRun: async () => null,
-  listQueuedStartsOffHosts: async () => [],
-  getProjectByKey: async () => null,
-};
+const store = operationTextStore();
 const item = { projectKey: 'acme/widgets', key: 'issue-1' };
 const order = { id: 'item-2', projectKey: 'acme/widgets', key: 'order-1', title: null };
 

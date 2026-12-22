@@ -10,11 +10,17 @@ import {
   describeHoldScope,
   holdScopeFlags,
   type HeldStart,
+  type Hold,
   type HoldAllow,
 } from '@archon/workflows/schemas/hold';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { drainFailureAdvice } from '../utils/install-hosts';
 import type { OperationText } from './operator-operations';
+
+/** The command that withdraws this set of a hold, and not one set again since. */
+export function withdrawHoldCommand(hold: Hold): string {
+  return `archon hold withdraw ${holdScopeFlags(hold.target)}${hold.setId === null ? '' : ` --set-id ${hold.setId}`}`;
+}
 
 function allowLine(allow: HoldAllow): string {
   const reason = allow.reason === null ? '' : `: ${allow.reason}`;
@@ -64,7 +70,7 @@ export const HOLD_OPERATION_TEXT: {
       const scope = describeHoldScope(hold.target);
       return alreadySet
         ? `New runs on ${scope} were already held: ${describeHold(hold)}.`
-        : `New runs on ${scope} are held: ${describeHold(hold)}. Running runs continue. Withdraw only this hold with: archon hold withdraw ${holdScopeFlags(hold.target)}${hold.setId === null ? '' : ` --set-id ${hold.setId}`}`;
+        : `New runs on ${scope} are held: ${describeHold(hold)}. Running runs continue. Withdraw only this hold with: ${withdrawHoldCommand(hold)}`;
     },
   },
   holdAllow: {

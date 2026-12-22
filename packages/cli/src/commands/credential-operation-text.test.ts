@@ -1,11 +1,10 @@
 import { expect, test } from 'bun:test';
 import { CREDENTIAL_OPERATION_TEXT } from './credential-operation-text';
+import { operationTextStore } from '../test-support/operation-text-store';
 
-const store = {
-  getWorkflowRun: async () => null,
-  listQueuedStartsOffHosts: async () => [],
+const store = operationTextStore({
   getProjectByKey: async () => ({ id: 'cb-1', name: 'acme/renamed' }),
-};
+});
 const cleared = { vendor: 'anthropic', default: null, previous: 'team' };
 
 test('credential use names a renamed project by its current name', async () => {

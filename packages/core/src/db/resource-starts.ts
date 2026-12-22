@@ -55,6 +55,7 @@ import { nameTransaction } from './adapters/transaction-notes';
 import {
   addResourceSlotHolder,
   configuredAdmissionCapacity,
+  handStartCapacity,
   liveResourceSlotHolders,
   lockAdmission,
   lockResourceSlot,
@@ -242,7 +243,7 @@ export async function admitResourceStart(
 
 export async function admitPendingRun(input: {
   resource: string;
-  capacity: number;
+  capacity?: number;
   launch: PreparedWorkflowLaunch;
 }): Promise<StartBlocker | null> {
   const launch = preparedWorkflowLaunchSchema.parse(input.launch);
@@ -251,8 +252,7 @@ export async function admitPendingRun(input: {
   return getDatabase().withTransaction(async query => {
     nameTransaction(query, 'admission.hand_start');
     await lockAdmission(query);
-    // A hand start is checked against its own number and leaves the slot's recorded one.
-    await lockResourceSlot(query, input.resource);
+    const recorded = await lockResourceSlot(query, input.resource);
     const existing = await query<RequestRow>(
       'SELECT * FROM remote_agent_resource_start_requests WHERE id = $1',
       [id]
@@ -276,7 +276,7 @@ export async function admitPendingRun(input: {
     const itemId = run.rows[0]?.item_id;
     const sharers = topLevel ? undefined : await checkoutSharers(query, id, launch.execution.cwd);
     const facts = await readAdmissionFacts(query, config);
-    const capacity = configuredAdmissionCapacity(facts.config, input.resource, input.capacity);
+    const capacity = handStartCapacity(facts.config, input, recorded.capacity);
     const held = decideStart({
       // A child belongs to a parent that already runs: no hold keeps it out of a slot, as the
       // claim lets it through (`decideClaim`).
