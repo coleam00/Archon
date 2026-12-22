@@ -161,10 +161,9 @@ async function checkTarget(
 
 export async function loadAssistantLoginDeps(
   _env: NodeJS.ProcessEnv,
-  selection: ProviderSelectionResult,
-  cwd: string = process.cwd()
+  selection: ProviderSelectionResult
 ): Promise<AssistantLoginDeps> {
-  const config = await loadMergedConfig(cwd);
+  const config = await loadMergedConfig(process.cwd());
   const assistant = config.assistant;
   if (assistant === undefined) throw new NoDefaultProviderError(providerRegistry);
   const registration = getRegistration(assistant);

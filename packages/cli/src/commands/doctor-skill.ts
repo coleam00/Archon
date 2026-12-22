@@ -67,14 +67,13 @@ export async function checkArchonSkill(
   loadFiles: LoadBundledSkillFiles = loadBundledSkillFiles
 ): Promise<CheckResult> {
   const label = 'Archon skill';
-  const install = `archon skill add ${cwd === process.cwd() ? '.' : `"${cwd}"`}`;
   const { retired, installedRoots, missingRoots } = scanSkillRoots(projectSkillSearchRoots(cwd));
 
   if (retired.length > 0) {
     return {
       label,
       status: 'fail',
-      message: `retired skill root(s) still present. Run \`${install}\` to replace them with ${CURRENT_SKILL_ROOT}.`,
+      message: `retired skill root(s) still present. Run \`archon skill add .\` to replace them with ${CURRENT_SKILL_ROOT}.`,
     };
   }
 
@@ -82,7 +81,7 @@ export async function checkArchonSkill(
     return {
       label,
       status: 'fail',
-      message: `${CURRENT_SKILL_ROOT} is missing from ${missingRoots.join(', ')}. Run \`${install}\` to install the current skill in this project.`,
+      message: `${CURRENT_SKILL_ROOT} is missing from ${missingRoots.join(', ')}. Run \`archon skill add .\` to install the current skill in this project.`,
     };
   }
 
@@ -90,7 +89,7 @@ export async function checkArchonSkill(
     return {
       label,
       status: 'skip',
-      message: `not installed (run \`${install}\` if you use Claude Code or Codex skills)`,
+      message: 'not installed (run `archon skill add .` if you use Claude Code or Codex skills)',
     };
   }
 
@@ -101,7 +100,7 @@ export async function checkArchonSkill(
       return {
         label,
         status: 'fail',
-        message: `${currentRoot} differs from the skill bundled with this Archon build. Run \`${install}\` to update it.`,
+        message: `${currentRoot} differs from the skill bundled with this Archon build. Run \`archon skill add .\` to update it.`,
       };
     }
   }

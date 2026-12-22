@@ -103,9 +103,9 @@ export function checkChatConfig(env: NodeJS.ProcessEnv): Promise<CheckResult> {
 }
 
 /**
- * Name the target repo env keys kept out of runs, and the install-only keys those files
- * name, which Archon leaves to the install env. This is where an operator reads what the
- * env-leak guard does; commands stay silent about it.
+ * Name the target repo env keys this process stripped, and the install-only keys
+ * those files name, which Archon leaves to the install env. This is where an operator reads
+ * what the env-leak guard does; commands stay silent about it.
  */
 export function checkCwdEnvIsolation({ cwd, files, keys, installKeys }: CwdEnvStrip): CheckResult {
   const label = 'Target repo .env';

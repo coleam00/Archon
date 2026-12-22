@@ -1,5 +1,5 @@
 import { expect, mock, spyOn, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -45,7 +45,9 @@ const doctorIn = (cwd: string, inheritedEnv: NodeJS.ProcessEnv = { ...process.en
   runDoctor({ cwd, json: undefined, inheritedEnv } as Parameters<typeof runDoctor>[0]);
 
 test('doctor --cwd runs every directory check on the named directory and fails on a failed diagnostic', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'archon-doctor-dispatch-'));
+  // The process reports its directory by real path once doctor has moved there.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-doctor-dispatch-')));
+  const savedCwd = process.cwd();
   const project = join(root, 'project');
   const savedEnv = { ...process.env };
   const output = spyOn(console, 'log').mockImplementation(() => {});
@@ -60,6 +62,12 @@ test('doctor --cwd runs every directory check on the named directory and fails o
       },
     ],
   }));
+  const checkCredential = mock(async () => ({
+    // Whatever a provider reads from the process directory is the project's.
+    cwd: process.cwd(),
+    state: 'not_checked' as const,
+    source: 'native' as const,
+  }));
   clearRegistry();
   registerProvider({
     id: 'fixture',
@@ -70,7 +78,7 @@ test('doctor --cwd runs every directory check on the named directory and fails o
     parseConfig: raw => raw,
     factory: () => ({
       diagnose,
-      checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      checkCredential,
       listModels: async () => ({ state: 'unsupported' }),
       getType: () => 'fixture',
       getCapabilities: () => descriptor.capabilities,
@@ -110,6 +118,7 @@ test('doctor --cwd runs every directory check on the named directory and fails o
     process.env.SHELL_PROJECT_KEY = 'x';
     expect(await doctorIn(project, inheritedEnv)).toBe(1);
     expect(diagnose).toHaveBeenCalledTimes(1);
+    expect(await checkCredential.mock.results[0]?.value).toMatchObject({ cwd: project });
     const printed = output.mock.calls.flat().join('\n');
     expect(printed).toContain(
       '✗ fixture: Distinctive probe: fixture needs repair Remedy: repair fixture'
@@ -131,6 +140,7 @@ test('doctor --cwd runs every directory check on the named directory and fails o
     output.mockRestore();
     for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key];
     Object.assign(process.env, savedEnv);
+    process.chdir(savedCwd);
     await removeTempTree(root);
   }
 });
@@ -141,7 +151,7 @@ test('doctor --cwd refuses a directory that does not exist before any check', as
   const errors = spyOn(console, 'error').mockImplementation(() => {});
   try {
     expect(await doctorIn(missing)).toBe(1);
-    expect(errors.mock.calls).toEqual([[`Error: Directory does not exist: ${missing}`]]);
+    expect(errors.mock.calls).toEqual([[`Error: Not an existing directory: ${missing}`]]);
     expect(output).not.toHaveBeenCalled();
   } finally {
     output.mockRestore();

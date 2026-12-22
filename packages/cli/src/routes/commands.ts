@@ -555,25 +555,32 @@ export async function runServe({ values }: CliRouteContext): Promise<number> {
   return await serveCommand({ port: servePort, downloadOnly, noWake });
 }
 
-/** Rebuild process.env for `cwd` from the inherited env; keys the boot stripped stay stripped. */
-async function useEnvOf(cwd: string, inheritedEnv: NodeJS.ProcessEnv): Promise<void> {
+/**
+ * Move the process to `cwd` and rebuild process.env from the inherited env, as if the CLI had
+ * started there; keys the boot stripped stay stripped.
+ */
+async function enterDirectory(cwd: string, inheritedEnv: NodeJS.ProcessEnv): Promise<void> {
   const { loadCliEnv } = await import('../load-cli-env');
+  process.chdir(cwd);
   for (const key of Object.keys(process.env)) Reflect.deleteProperty(process.env, key);
   Object.assign(process.env, inheritedEnv);
-  stripCwdEnv(cwd);
-  await loadCliEnv(cwd);
+  stripCwdEnv();
+  await loadCliEnv(process.cwd());
   publishArchonCliCommand();
 }
 
 export async function runDoctor({ cwd, json, inheritedEnv }: CliRouteContext): Promise<number> {
   if (!(await isPathDirectory(cwd))) {
-    return await fail(json, `Error: Directory does not exist: ${cwd}`);
+    return await fail(json, `Error: Not an existing directory: ${cwd}`);
   }
-  if (cwd !== process.cwd()) await useEnvOf(cwd, inheritedEnv);
+  if (cwd !== process.cwd()) {
+    await enterDirectory(cwd, inheritedEnv);
+    console.log(`Checking ${cwd}. Run any command suggested below from there.\n`);
+  }
   const { doctorCommand } = await loadRoute(() => import('../commands/doctor'), {
     database: true,
   });
-  return await doctorCommand(undefined, cwd);
+  return await doctorCommand();
 }
 
 export async function runAuth({ subcommand, json }: CliRouteContext): Promise<number> {

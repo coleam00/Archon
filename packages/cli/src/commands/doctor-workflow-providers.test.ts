@@ -69,6 +69,7 @@ const { doctorCommand } = await import('./doctor');
 const { diagnoseWithSelectedModels } = await import('./setup-ai');
 
 const savedEnv = { ...process.env };
+const savedCwd = process.cwd();
 let root: string;
 let project: string;
 let output: ReturnType<typeof spyOn<Console, 'log'>>;
@@ -81,6 +82,7 @@ beforeEach(async () => {
   process.env.ARCHON_HOME = join(root, 'home');
   process.env.DEFAULT_AI_ASSISTANT = '';
   process.env.LOG_LEVEL = 'silent';
+  process.chdir(project);
   readPrefs = async () => ({});
   diagnosed.length = 0;
   diagnosedWith.clear();
@@ -96,6 +98,7 @@ afterEach(async () => {
   output.mockRestore();
   clearRegistry();
   clearConfigCache();
+  process.chdir(savedCwd);
   for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key];
   Object.assign(process.env, savedEnv);
   await removeTempTree(root);
@@ -191,9 +194,9 @@ function registerPiLikeProvider(nativeDefault?: string) {
 }
 
 async function focusedDoctor() {
-  const checks = await checkWorkflows(project);
+  const checks = await checkWorkflows();
   output.mockClear();
-  const exit = await doctorCommand(undefined, project);
+  const exit = await doctorCommand();
   return { ...checks, exit, printed: output.mock.calls.flat().join('\n') };
 }
 
@@ -404,7 +407,7 @@ test("the CLI user's stored alias is read from the database", async () => {
     const user = await findOrCreateUserByPlatformIdentity('cli', 'doctor-user', 'doctor-user');
     await setUserAliases(user.id, { '@reviewer': { provider: 'codex', model: 'gpt-5.5' } });
     readPrefs = readInstallUserAiPrefs;
-    expect((await checkWorkflows(project)).providers.status).toBe('pass');
+    expect((await checkWorkflows()).providers.status).toBe('pass');
   } finally {
     await closeDatabase();
   }
@@ -595,7 +598,7 @@ test('a broken workflow file does not hide the model a tier binds', async () => 
   // although a tier names one.
   expect([...(selection.models.get('codex') ?? [])]).toEqual(['gpt-5.5']);
   expect(diagnosisFor(selection, 'codex')).toEqual({ unresolved: [] });
-  expect(diagnosedWith.get('codex')).toEqual({ unresolved: [], load: expect.any(Function) });
+  expect(diagnosedWith.get('codex')).toEqual({ unresolved: [] });
   expect(diagnosisFor(selection, 'fixture-pi')).toEqual({
     models: new Set(['x']),
     unresolved: selection.unresolved,
@@ -722,6 +725,7 @@ test("setup's diagnostics check the model doctor resolves in the setup target", 
     `${configText}tiers:\n  large:\n    provider: fixture-pi\n    model: x\n`
   );
   // `archon setup --cwd` targets a repository other than the process directory.
+  process.chdir(root);
   expect(await diagnoseWithSelectedModels(project)('fixture-pi')).toEqual([
     { label: 'fixture-pi (x): backend credentials', status: 'pass', message: 'usable for x' },
   ]);

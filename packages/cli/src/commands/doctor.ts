@@ -8,7 +8,7 @@
 import { readCwdEnvKeys } from '@archon/paths/strip-cwd-env';
 import { cwdEnvStrip } from '@archon/paths/strip-cwd-env-boot';
 import { providerRegistry } from '@archon/providers';
-import { doctorLog, loadMergedConfig, type CheckResult } from './doctor-check';
+import { doctorLog, type CheckResult } from './doctor-check';
 import {
   checkChatConfig,
   checkConfigFiles,
@@ -20,7 +20,7 @@ import {
   checkProviderDiagnostics,
   unusedProviderDiagnostics,
 } from './doctor-providers';
-import { checkAssistantLogin, loadAssistantLoginDeps } from './doctor-assistant-login';
+import { checkAssistantLogin } from './doctor-assistant-login';
 import { checkDatabase } from './doctor-database';
 import { checkFolderProject } from './doctor-folder-project';
 import { checkConnectedProviders } from './doctor-connected-providers';
@@ -38,12 +38,13 @@ import { checkModelEfforts } from './doctor-model-efforts';
 
 type CheckOutcome = Promise<CheckResult | CheckResult[]>;
 
-async function runDefaultChecks(env: NodeJS.ProcessEnv, cwd: string): Promise<CheckOutcome[]> {
-  const workflows = await checkWorkflows(cwd);
-  // The boot strip read only the process directory.
+async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]> {
+  const workflows = await checkWorkflows();
+  // `--cwd` moves the process after the boot strip read the shell's directory.
+  const cwd = process.cwd();
   const envKeys = cwd === cwdEnvStrip.cwd ? cwdEnvStrip : { cwd, ...readCwdEnvKeys(cwd) };
   return [
-    checkConfigFiles(cwd),
+    checkConfigFiles(),
     checkForgeConfig(env),
     checkChatConfig(env),
     Promise.resolve(checkCwdEnvIsolation(envKeys)),
@@ -54,25 +55,22 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv, cwd: string): Promise<Ch
     checkInstalledProviders(undefined, undefined, workflows.allowEmptyProviderInventory),
     // When doctor cannot tell everything that is selected, every provider is diagnosed;
     // diagnosisFor says with which models.
-    ...providerRegistry.list().map(({ id }) =>
-      workflows.selection.unresolved.length > 0 || workflows.selection.models.has(id)
-        ? checkProviderDiagnostics(id, {
-            ...diagnosisFor(workflows.selection, id),
-            load: () => loadMergedConfig(cwd),
-          })
-        : Promise.resolve(unusedProviderDiagnostics(id))
-    ),
+    ...providerRegistry
+      .list()
+      .map(({ id }) =>
+        workflows.selection.unresolved.length > 0 || workflows.selection.models.has(id)
+          ? checkProviderDiagnostics(id, diagnosisFor(workflows.selection, id))
+          : Promise.resolve(unusedProviderDiagnostics(id))
+      ),
     checkGitHubApp(env),
-    checkAssistantLogin(env, workflows.selection, (loginEnv, selection) =>
-      loadAssistantLoginDeps(loginEnv, selection, cwd)
-    ),
+    checkAssistantLogin(env, workflows.selection),
     checkDatabase(),
-    checkFolderProject(cwd),
+    checkFolderProject(),
     checkConnectedProviders(),
     checkInstallKind(),
     checkWorkspaceWritable(),
     checkBundledDefaults(),
-    checkArchonSkill(cwd),
+    checkArchonSkill(),
     checkTelemetry(),
     checkSlack(env),
     checkPublicUrl(env),
@@ -103,14 +101,12 @@ function reportSettled(
 export async function doctorCommand(
   // Injected so tests can drive the exit-code contract and the
   // Promise.allSettled rejection branch with synthetic checks.
-  checks?: (() => CheckOutcome)[],
-  // The directory whose project, config and workflows are checked (`--cwd`).
-  cwd: string = process.cwd()
+  checks?: (() => CheckOutcome)[]
 ): Promise<number> {
   console.log('archon doctor — verifying your setup\n');
   doctorLog().info('doctor.run_started');
 
-  const promises = checks ? checks.map(fn => fn()) : await runDefaultChecks(process.env, cwd);
+  const promises = checks ? checks.map(fn => fn()) : await runDefaultChecks(process.env);
   // Promise.allSettled so one unexpected rejection doesn't skip remaining checks.
   const statuses = (await Promise.allSettled(promises)).flatMap(reportSettled);
   const failures = statuses.filter(status => status === 'fail').length;

@@ -50,7 +50,7 @@ archon doctor
 archon doctor --cwd /path/to/repo
 ```
 
-The checks that depend on a directory (the project a run would use, config files, workflows and the providers they select, script runtimes, the assistant login's config, the target repo `.env` and the Archon skill) read the one `--cwd` names, or the current directory without it. Doctor also loads that directory's `.archon/.env` instead of the current directory's (see [Environment](#environment)). Exported keys that the current directory's `.env` files name stay removed. A `--cwd` that is not an existing directory is refused before any check runs.
+With `--cwd`, doctor runs as if started in that directory: every check reads its project, config, workflows and `.archon/.env`, and commands the report suggests are meant to be run from there. Startup still reads the current directory first: exported keys its `.env` files name are removed, except the install-only ones, and an `.archon/.env` that startup refuses stops the command. A `--cwd` that is not an existing directory is refused before any check runs.
 
 The Forge config check fails when the `forge:` block of `~/.archon/config.yaml` is not valid, with the error every use of the forge gives. The Chat config check fails when the server would refuse a [`chat.plugins`](/reference/configuration/#run-a-chat-plugin-from-a-command) entry before starting it. Both name the plugins the config runs from a command. They start no plugin and contact no forge or chat platform.
 
