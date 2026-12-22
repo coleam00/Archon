@@ -122,9 +122,8 @@ export function countItemStartReceipts(itemKey: string): Promise<number> {
 
 /**
  * Refuses a guarded write (one with `startsSeen`) unless the receipt's item key still has that
- * many receipts. Guarded
- * writes on one key take turns: on PostgreSQL by the lock, whose holder's receipt the count
- * after it sees; on SQLite by the writer lock the transaction already holds.
+ * many receipts. Guarded writes on one key take turns: on PostgreSQL by the lock, whose holder's
+ * receipt the count after it sees; on SQLite by the writer lock the transaction already holds.
  */
 async function assertItemUnmoved(
   query: Query,
