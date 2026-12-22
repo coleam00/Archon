@@ -1481,7 +1481,9 @@ causes, the selected `returns:` value or its explicit unavailability, and an art
 manifest. Historical runs without a record and active resumed runs report `null`.
 
 An event-query failure exits non-zero with `error: "workflow_events_unavailable"` in
-JSON; it does not masquerade as a missing historical record.
+JSON and the cause in `message`, for example the engine tables a PostgreSQL database has
+lost and [how to recreate them](#home-recreate-tables); it does not masquerade as a missing
+historical record.
 
 A completed run's record has `result_commit`: `{ "held": true, "commit": "<sha>" }` when
 the checkout was clean at that commit when the run's `returns:` node completed and when the
