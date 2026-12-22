@@ -22,9 +22,14 @@ describe('git utilities', () => {
         )
         .mockResolvedValueOnce(output());
 
-      expect(await git.getUniqueCommitCount(repo('/workspace/repo'), branch('feature/auth'))).toBe(
-        0
-      );
+      expect(
+        await git.getUniqueCommitCount(
+          repo('/workspace/repo'),
+          branch('feature/auth'),
+          'origin',
+          null
+        )
+      ).toBe(0);
       expect(execSpy).toHaveBeenNthCalledWith(
         1,
         'git',
@@ -61,9 +66,14 @@ describe('git utilities', () => {
         .mockResolvedValueOnce(output('refs/heads/feature/auth\nrefs/heads/dev\n'))
         .mockResolvedValueOnce(output('abc123\ndef456\n\n'));
 
-      expect(await git.getUniqueCommitCount(repo('/workspace/repo'), branch('feature/auth'))).toBe(
-        2
-      );
+      expect(
+        await git.getUniqueCommitCount(
+          repo('/workspace/repo'),
+          branch('feature/auth'),
+          'origin',
+          null
+        )
+      ).toBe(2);
     });
 
     test('excludes the configured remote counterpart but retains other remotes and tags', async () => {
@@ -75,7 +85,12 @@ describe('git utilities', () => {
         )
         .mockResolvedValueOnce(output('abc123\n'));
 
-      await git.getUniqueCommitCount(repo('/workspace/repo'), branch('feature/auth'), 'upstream');
+      await git.getUniqueCommitCount(
+        repo('/workspace/repo'),
+        branch('feature/auth'),
+        'upstream',
+        null
+      );
 
       expect(execSpy).toHaveBeenNthCalledWith(
         2,
@@ -93,6 +108,60 @@ describe('git utilities', () => {
       );
     });
 
+    test('discounts only the local branch when there is no remote', async () => {
+      execSpy
+        .mockResolvedValueOnce(
+          output('refs/heads/feature/auth\nrefs/heads/dev\nrefs/remotes/fork/feature/auth\n')
+        )
+        .mockResolvedValueOnce(output());
+
+      await git.getUniqueCommitCount(repo('/workspace/repo'), branch('feature/auth'), null, null);
+
+      expect(execSpy).toHaveBeenNthCalledWith(
+        2,
+        'git',
+        [
+          '-C',
+          '/workspace/repo',
+          'rev-list',
+          'feature/auth',
+          '--not',
+          'refs/heads/dev',
+          'refs/remotes/fork/feature/auth',
+        ],
+        expect.any(Object)
+      );
+    });
+
+    test("counts the worktree's HEAD with the branch, since a detached one can be ahead", async () => {
+      execSpy
+        .mockResolvedValueOnce(output('refs/heads/feature/auth\nrefs/heads/dev\n'))
+        .mockResolvedValueOnce(output('abc123\n'));
+
+      expect(
+        await git.getUniqueCommitCount(
+          repo('/workspace/repo'),
+          branch('feature/auth'),
+          null,
+          git.toWorktreePath('/workspace/worktree')
+        )
+      ).toBe(1);
+      expect(execSpy).toHaveBeenNthCalledWith(
+        2,
+        'git',
+        [
+          '-C',
+          '/workspace/worktree',
+          'rev-list',
+          'feature/auth',
+          'HEAD',
+          '--not',
+          'refs/heads/dev',
+        ],
+        expect.any(Object)
+      );
+    });
+
     test('checks the full candidate history when no refs survive deletion', async () => {
       execSpy
         .mockResolvedValueOnce(
@@ -100,9 +169,14 @@ describe('git utilities', () => {
         )
         .mockResolvedValueOnce(output('abc123\ndef456\n'));
 
-      expect(await git.getUniqueCommitCount(repo('/workspace/repo'), branch('feature/auth'))).toBe(
-        2
-      );
+      expect(
+        await git.getUniqueCommitCount(
+          repo('/workspace/repo'),
+          branch('feature/auth'),
+          'origin',
+          null
+        )
+      ).toBe(2);
       expect(execSpy).toHaveBeenNthCalledWith(
         2,
         'git',
@@ -115,7 +189,7 @@ describe('git utilities', () => {
       execSpy.mockRejectedValueOnce(new Error('fatal: not a git repository'));
 
       await expect(
-        git.getUniqueCommitCount(repo('/workspace/repo'), branch('feature/auth'))
+        git.getUniqueCommitCount(repo('/workspace/repo'), branch('feature/auth'), 'origin', null)
       ).rejects.toThrow(
         'Failed to count unique commits for feature/auth: fatal: not a git repository'
       );

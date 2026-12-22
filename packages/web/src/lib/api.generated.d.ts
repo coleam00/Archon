@@ -17047,6 +17047,8 @@ export interface components {
               | 'uncommitted_unverified'
               | 'held'
               | 'holder_unverified'
+              | 'remote_ambiguous'
+              | 'remote_unverified'
               | 'open_pull_request'
               | 'pull_request_unverified'
               | 'remote_branch_missing'
