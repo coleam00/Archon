@@ -104,6 +104,14 @@ const bindings = () => [
     selector: { kind: 'checks.settled', actions: ['settled'] },
     wake: { workflow: 'host', wait: 'checks', about: { field: 'checks.revision' } },
   }),
+  binding('each-check', {
+    selector: {
+      kind: 'check.changed',
+      actions: ['changed'],
+      predicates: [{ field: 'check.phase', equals: 'completed' }],
+    },
+    wake: { workflow: 'host', wait: 'check', about: { field: 'check.revision' } },
+  }),
   binding('dev-green', {
     selector: { kind: 'branch.checks.settled', actions: ['settled'] },
     wake: { workflow: 'host', wait: 'dev', about: { field: 'branch.name' } },
@@ -120,6 +128,7 @@ const CHECKS: ItemWait = {
   subject: { kind: 'pr', number: 7 },
   within_minutes: 60,
 };
+const CHECK: ItemWait = { event: 'check', about: HEAD, subject: null, within_minutes: 60 };
 const DEV: ItemWait = {
   event: 'dev',
   about: { branch: 'dev' },
@@ -164,6 +173,8 @@ async function install() {
   const forge = {
     labelled: new Map<number, { id: string; login: string }>(),
     green: false,
+    /** Of six checks on the commit, how many have completed. */
+    completed: 0,
     /** Reads of checks that still answer the state before `green`. */
     lag: 0,
     reads: [] as string[],
@@ -189,6 +200,18 @@ async function install() {
       runsPending: false,
     };
   };
+  const commitUnits = () =>
+    ['1', '2', '3', '4', '5', '6'].map((id, index) => {
+      const done = index < forge.completed;
+      return {
+        unit: { kind: 'check' as const, id, name: `test ${id}` },
+        nativeState: done ? 'completed' : 'in_progress',
+        phase: done ? ('completed' as const) : ('running' as const),
+        nativeResult: done ? 'success' : null,
+        result: done ? ('success' as const) : null,
+        state: done ? ('green' as const) : ('pending' as const),
+      };
+    });
   const refuse = async (): Promise<never> => {
     throw new Error('no such read expected');
   };
@@ -222,7 +245,17 @@ async function install() {
         },
       };
     },
-    commitChecks: refuse,
+    commitChecks: async () => {
+      const units = commitUnits();
+      return {
+        repo,
+        branch: null,
+        revision: HEAD,
+        units,
+        summary: summarizeChecks(units),
+        runsPending: true,
+      };
+    },
     prReviews: refuse,
     issuesOpened: refuse,
   };
@@ -334,10 +367,12 @@ test("who added a label is the forge's label event's to say, not the delivery's 
 test('the last check wakes a pull request wait within 10 seconds, once by event and by poll', async () => {
   const archon = await install();
   await archon.wait(CHECKS);
-  await archon.tick(5);
+  // An earlier check finishes while the last one still runs.
+  await archon.deliver('check_run', checked(1));
+  await archon.tick(10);
   expect(await archon.starts()).toEqual([]);
   archon.forge.green = true;
-  await archon.deliver('check_run', checked(1));
+  await archon.deliver('check_run', checked(2));
   await archon.tick(10);
   expect(await archon.starts()).toEqual(['settled']);
   // The woken stage ends waiting at the same commit: the poll sees the same state again.
@@ -382,6 +417,25 @@ test('a wait that opens after its checks finished is met at once, with no delive
   await archon.wait(CHECKS);
   await archon.tick(1);
   expect(await archon.starts()).toEqual(['settled']);
+});
+
+test('checks that finished before a wait opened wake it once, and a stage that waits again waits for the next one', async () => {
+  const archon = await install();
+  archon.forge.completed = 5;
+  const wakes = async () => {
+    await archon.tick(10);
+    return (await archon.starts()).length;
+  };
+  for (let round = 0; round < 3; round++) {
+    await archon.wait(CHECK);
+    expect(await wakes()).toBe(1);
+  }
+  archon.forge.completed = 6;
+  await archon.deliver('check_run', checked(6));
+  expect(await wakes()).toBe(2);
+  await archon.wait(CHECK);
+  expect(await wakes()).toBe(2);
+  expect(archon.failures).toEqual([]);
 });
 
 test('an event no read serves starts from its delivery, and a copy under any id starts nothing', async () => {

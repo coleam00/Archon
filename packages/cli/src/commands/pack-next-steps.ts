@@ -86,7 +86,7 @@ export function nextSteps(
   if (events.length > 0) {
     lines.push(
       '',
-      `Event bindings. Add each file's "binding" object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names. A server starts them when its install's trigger host is ${target.hostId} (trigger whoami prints it):`
+      `Event bindings. Add each file's "binding" object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names. The source's entry also needs "observe": {"everySeconds": 180}, beside "config": a server that receives its webhooks does not start without it when a read serves a binding, and the process that observes needs a GitHub credential to read with. A server starts them when its install's trigger host is ${target.hostId} (trigger whoami prints it):`
     );
     for (const event of events) lines.push(`  ${event.path}`);
   }

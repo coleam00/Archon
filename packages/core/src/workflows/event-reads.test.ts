@@ -181,6 +181,8 @@ describe('a rung read', () => {
     const wait = forge.open('wait-1');
     await forge.pass();
     forge.ring(commit());
+    await forge.tick(5);
+    // It rings during the follow-up at 6, after which nothing more would be owed.
     let asked: boolean | undefined;
     forge.source.read = async () => {
       forge.source.read = async () => met(wait);
@@ -189,7 +191,7 @@ describe('a rung read', () => {
     };
     await forge.tick(60);
     expect(asked).toBe(false);
-    expect(forge.reads()).toHaveLength(3);
+    expect(forge.reads()).toEqual([0, 3, 6, 9]);
   });
 
   test('covers only what the change names, and leaves the poll where it was', async () => {

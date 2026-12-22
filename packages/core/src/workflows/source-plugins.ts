@@ -322,12 +322,35 @@ export async function loadWebhookSourceEntries(
           ),
         ],
       };
+      const met = new Set<string>();
       const record = async (acceptance: SourceReceiptAcceptance): Promise<void> => {
+        const wait = observedWaitOf(acceptance);
         try {
           const admitted = await admit(sourceInstanceId, acceptance);
           if (admitted.outcome === 'conflict') result.conflicts += 1;
           else result.admitted.push({ receiptId: admitted.receiptId, replay: admitted.replay });
+          if (wait !== undefined && admitted.outcome === 'accepted' && !admitted.replay)
+            met.add(wait);
         } catch (error) {
+          // One read wakes a wait once. The stage it starts sees everything the read showed, so
+          // the read's other events about that wait are recorded as spent. Left unrecorded, each
+          // would wake the same stage when it waits again, which a source that rings reads at
+          // once. A source that only polls still delivers them one poll at a time.
+          if (
+            error instanceof ObservationMetNoWaitError &&
+            plugin.bells !== undefined &&
+            wait !== undefined &&
+            met.has(wait)
+          ) {
+            const reason = 'another event of the same read met its wait';
+            await record({
+              receipt: acceptance.receipt,
+              outcome: 'unmatched',
+              reason,
+              bindings: [],
+            });
+            return;
+          }
           // An observation that met no wait is read again next pass, and recorded once it
           // meets one (`ObservationMetNoWaitError`).
           if (error instanceof ObservationMetNoWaitError)
@@ -367,6 +390,14 @@ export async function loadWebhookSourceEntries(
       return result;
     },
   };
+}
+
+/** The wait an observed acceptance is for, as one key, or undefined for one that is for none. */
+function observedWaitOf({ bindings }: SourceReceiptAcceptance): string | undefined {
+  const wake = bindings[0]?.wake;
+  return wake?.observedItemKey === undefined
+    ? undefined
+    : JSON.stringify([wake.workflowName, wake.wait, wake.about, wake.observedItemKey]);
 }
 
 /** An error's message with its causes', for the operator who reads the pass's report. */
