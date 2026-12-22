@@ -3332,8 +3332,10 @@ surface (this command, the Web UI's Cancel action,
   `workflow attention` with `abandon` as the next action; abandoning a sub-run that never ends
   lets its parent end. An explicit [resume](#workflow-resume) clears the stop request.
 - **No process executes the run**, as for most paused runs, **or one cannot be asked or
-  stopped:** cancel fails and leaves the run unchanged. When no owner answers, it prints what
-  the run recorded (host, pid, last activity) and the `abandon` command.
+  stopped:** cancel fails and leaves the run unchanged. When no process executes the run and
+  none that executes a sub-run must stay, it prints what the run recorded (host, pid, last
+  activity) and the `abandon` command. When a sub-run's process must stay, abandon would be
+  refused too, so cancel names that sub-run and what ends it instead.
 
 ```bash
 archon workflow cancel --run <run-id> [--json]
@@ -3382,10 +3384,10 @@ hint read the same field.
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Cancel each run by `--run`. |
 | `no_run`, `several_runs` | The item has no pending or running run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may cancel it. |
-| `not_running` | The run has ended. A failed one can be abandoned. |
+| `not_running` | The run has ended. A failed one can be abandoned once no process that must stay answers for it, such as one that may still continue its parent; the message says which applies. |
 | `starting` | A live process is starting the pending run. Cancel it again once it is running. |
-| `no_owner_answered` | No owner answered; `next` is `abandon`. |
-| `not_stopped` | The owner, or the run's container, could not be stopped or confirmed. `next` is `abandon` when the container could not be confirmed or the owner's endpoint could not be asked; it is absent when an owner may still be running or the stop failed (try again). |
+| `no_owner_answered` | No process executes the run, and none that executes a sub-run must stay; `next` is `abandon`. |
+| `not_stopped` | The owner, or the run's container, could not be stopped or confirmed, the run's sub-runs could not be read, or no process executes the run while a sub-run's process must stay (the message names that sub-run and what ends it). `next` is `abandon` when the container could not be confirmed or the owner's endpoint could not be asked; it is absent otherwise. |
 | `some_refused` | With `--all`: `cancelled` lists the runs cancelled, `refused` each other with its refusal. |
 | `input_invalid` | The input names neither one run nor one item. |
 
@@ -4660,7 +4662,7 @@ Each row is the one [`project add`](#project-add) returns. `id` and `name` are w
 
 `archon project add --path <dir>` registers a local directory, as every project must be before a run can start in it; `archon project add --url <url>` clones a repository into a managed checkout and registers it. Exactly one of the two is required. A relative `--path`, such as `.`, resolves against `--cwd` or the current directory; there is no default, so pass `--path .` for the current directory. Through `--data-file`, HTTP or chat the path must be absolute or start with `~`. A subdirectory of a git repository registers the repository root, and a linked worktree registers its repository's primary checkout when Git can name it. A directory that is not a git checkout needs `--folder`, which registers the directory itself as a [folder project](/guides/multi-repo-projects/); `--folder` on a git checkout registers it as a folder project too. `--name <name>` names a `--path` project; a clone is named `owner/repo`. `--base-branch <name>` stores the project base branch; a reachable remote must advertise it, and in a repository with no remote it must be a local branch. `POST /api/project/add` is the same operation.
 
-Run again on a registered project with no `--name` or the name it has, it changes nothing and prints `registered: false`, even when the directory is unavailable. It refuses, with exit 2, a missing directory that is not registered and `--folder` on a project registered as a repository (`registration_refused`), a non-git directory without `--folder` (`not_a_repository`), `--base-branch` on a folder or an already registered project, a `--name` other than the name a registered project has (rename it with `archon project rename`), a second clone of a registered remote, and a base branch the remote does not advertise or, with no remote, a base branch the repository does not have. It needs no server and works on either store.
+Run again on a registered project with no `--name` or the name it has, it changes nothing and prints `registered: false`, even when the directory is unavailable. The exception is `--url` on a project whose managed checkout was deleted: it clones the repository into that checkout again, still prints `registered: false`, and returns only once the checkout is complete. The project keeps its ID, artifacts, logs and worktrees. It refuses, with exit 2, a missing directory that is not registered and `--folder` on a project registered as a repository (`registration_refused`), a non-git directory without `--folder` (`not_a_repository`), `--base-branch` on a folder or an already registered project, a `--name` other than the name a registered project has (rename it with `archon project rename`), a second clone of a registered remote, and a base branch the remote does not advertise or, with no remote, a base branch the repository does not have. It needs no server and works on either store.
 
 ```bash
 archon project add --path .                            # register this checkout

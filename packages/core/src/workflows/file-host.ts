@@ -39,7 +39,6 @@ import {
 } from '@archon/isolation/types';
 import { userRowSchema, identityPlatformSchema } from '../schemas/user';
 import { codebaseRowSchema, codebaseUpdateFields, type Codebase } from '../schemas/codebase';
-import { removeCheckoutUnlessRegistered } from '../services/project-registration-identity';
 import {
   findRemoteOwner,
   assertProjectRegistrationAvailable,
@@ -164,13 +163,12 @@ export async function createFileWorkflowHost(
         const rows = await readPublicCodebases();
         return rows.find(row => row.repository_url === url) ?? findRemoteOwner(rows, url);
       },
-      removeUnregisteredCheckout: (path, remove) =>
-        removeCheckoutUnlessRegistered(path, remove, detachIfUnregistered =>
-          commit(root, [], async () => {
-            await detachIfUnregistered(codebases);
-            return { result: undefined, changes: {} };
-          })
-        ),
+      withRegistrationLock: work =>
+        commit(root, [], async () => {
+          // Not `readPublicCodebases`: its recovery takes the lock this holds.
+          const registered = (await codebases()).map(row => codebaseRowSchema.parse(row));
+          return { result: await work(registered), changes: {} };
+        }),
       createCodebase: async (input, options) => {
         assertAbsoluteDefaultCwd(input.default_cwd, input.name);
         const row = {

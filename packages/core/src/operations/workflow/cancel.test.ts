@@ -409,6 +409,39 @@ describe('cancelWorkflow', () => {
     expect(mockRequestRunStop).not.toHaveBeenCalled();
   });
 
+  // #8358: the advice comes from the sub-run's process, which abandon would have to stop too.
+  test.each(['server', 'detached'] as const)(
+    'refuses a paused parent no process executes with what works for its sub-run on a %s process',
+    async host => {
+      const subrun = makePausedRun({ id: 'sub-1', parent_run_id: 'run-1' });
+      mockGetWorkflowRun.mockImplementation(async id =>
+        id === 'run-1' ? makePausedRun() : id === subrun.id ? subrun : null
+      );
+      mockFindChildRuns.mockImplementation(async id => (id === 'run-1' ? [subrun] : []));
+      const stop = mock(async () => ({ warnings: [] }));
+      const release = mock(() => undefined);
+      mockRequestDetachedRunStop.mockImplementation(async id => {
+        if (id !== subrun.id) return noOwnerAnswers();
+        if (host === 'server')
+          throw new DetachedRunOwnerUnavailableError(id, 'a server', 'not_detached');
+        return { pid: 5151, stop, release };
+      });
+
+      const error = await refusal();
+
+      if (host === 'server') {
+        expect(error).toMatchObject({ reason: 'not_stopped', next: undefined });
+        expect(error.message).toContain('archon workflow cancel --run sub-1');
+      } else {
+        expect(error).toMatchObject({ reason: 'no_owner_answered', next: 'abandon' });
+        expect(release).toHaveBeenCalledTimes(1);
+      }
+      expect(stop).not.toHaveBeenCalled();
+      expect(mockRequestRunStop).not.toHaveBeenCalled();
+      expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+    }
+  );
+
   test.each([null, 'root-run'])(
     'stops an owner in another process before recording cancelled (parent %p)',
     async parent => {
@@ -668,14 +701,54 @@ describe('cancelWorkflow', () => {
     expect(error.message).toContain('it was not cancelled');
   });
 
-  test('refuses an ended run without asking for an owner', async () => {
-    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status: 'failed' }));
+  test('refuses a completed run without asking for an owner', async () => {
+    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status: 'completed' }));
 
     const error = await refusal();
 
     expect(error.reason).toBe('not_running');
     expect(error.next).toBeUndefined();
     expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
+    expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  test('sends a failed run no process keeps to abandon', async () => {
+    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status: 'failed' }));
+
+    const error = await refusal();
+
+    expect(error).toMatchObject({ reason: 'not_running', next: undefined });
+    expect(error.message).toEndWith('Abandon it to discard it.');
+  });
+
+  test('does not send a failed sub-run to abandon while its process continues its parent', async () => {
+    const execution_owner = { host: hostname(), pid: 4242, uid: process.getuid?.() };
+    const parent = makePausedRun({
+      id: 'parent-1',
+      status: 'running',
+      metadata: { execution_owner },
+    });
+    const failed = makePausedRun({
+      status: 'failed',
+      parent_run_id: parent.id,
+      metadata: { execution_owner },
+    });
+    mockGetWorkflowRun.mockImplementation(async id => (id === parent.id ? parent : failed));
+    mockFindChildRuns.mockImplementation(async id => (id === parent.id ? [failed] : []));
+    const stop = mock(async () => ({ warnings: [] }));
+    const release = mock(() => undefined);
+    mockRequestDetachedRunStop.mockImplementation(async id =>
+      id === failed.id ? { pid: 4242, stop, release } : noOwnerAnswers()
+    );
+
+    const error = await refusal(failed.id);
+
+    expect(error).toMatchObject({ reason: 'not_running', next: undefined });
+    expect(error.message).not.toContain('Abandon it to discard it');
+    expect(error.message).toContain('Abandon it once that process has exited');
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(stop).not.toHaveBeenCalled();
+    expect(mockRequestRunStop).not.toHaveBeenCalled();
     expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
 

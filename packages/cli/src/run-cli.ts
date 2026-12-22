@@ -172,7 +172,6 @@ async function parseCliArgs(args: string[], operations: CliOperations): Promise<
  * Commands default to warn: info records are engine internals that bury the
  * command's own output, even on stderr. `serve` is the exception: its logs are
  * its output, so they stay at info on stdout, as when the server runs directly.
- * Lazy loggers pick up this level at first creation.
  */
 function applyOutputPolicy(
   values: Record<string, unknown>,

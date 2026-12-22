@@ -66,6 +66,22 @@ test.skipIf(!baseUrl)(
       expect(clones.filter(clone => clone.status === 'fulfilled')).toHaveLength(1);
       expect(place).toHaveBeenCalledTimes(1);
 
+      // Checkout placement relies on this: no two callers are ever inside the lock together.
+      let inside = 0;
+      const together = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          codebases.withRegistrationLock(async registered => {
+            inside++;
+            await Bun.sleep(5);
+            const count = inside;
+            inside--;
+            return { count, registered: registered.length };
+          })
+        )
+      );
+      const rows = (await codebases.listCodebaseClaims()).length;
+      expect(together).toEqual(Array(8).fill({ count: 1, registered: rows }));
+
       // Under READ COMMITTED, a NOT EXISTS check in two concurrent UPDATEs of
       // different rows sees neither rename; repeat to make an unguarded race show.
       for (let round = 0; round < ROUNDS; round++) {

@@ -804,6 +804,8 @@ describe('abandonResumableRunsForConversation', () => {
     beforeEach(() => {
       mockListResumableRunsForConversation.mockReset();
       mockListResumableRunsForConversation.mockResolvedValue([]);
+      mockRequestDetachedRunStop.mockReset();
+      mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
     });
     const refused = async () => {
       const error = await abandonResumableRunsForConversation('conv-1', operator).then(
@@ -840,11 +842,41 @@ describe('abandonResumableRunsForConversation', () => {
       }
     );
 
+    test.each(['server', 'detached'] as const)(
+      'names what works for a running sub-run on a %s process, stopping nothing',
+      async host => {
+        const parent = makePausedRun({ id: 'run-a' });
+        const live = makePausedRun({ id: 'run-b', parent_run_id: 'run-a', status: 'running' });
+        mockListResumableRunsForConversation.mockResolvedValue([parent]);
+        mockGetWorkflowRun.mockImplementation(async id => (id === 'run-a' ? parent : live));
+        mockFindChildRuns.mockImplementation(async id => (id === 'run-a' ? [live] : []));
+        const stop = mock(async () => ({ warnings: [] }));
+        const release = mock(() => undefined);
+        mockRequestDetachedRunStop.mockImplementation(async id => {
+          if (id !== live.id) return noOwnerAnswers();
+          if (host === 'server')
+            throw new DetachedRunOwnerUnavailableError(id, 'a server', 'not_detached');
+          return { pid: 5151, stop, release };
+        });
+
+        const message = await refused();
+
+        const commands = ['cancel --run run-b', 'abandon --run run-a'];
+        const [works, refusedNow] = host === 'server' ? commands : commands.reverse();
+        expect(message).toContain(works);
+        expect(message).not.toContain(refusedNow);
+        expect(release).toHaveBeenCalledTimes(host === 'server' ? 0 : 1);
+        expect(stop).not.toHaveBeenCalled();
+      }
+    );
+
     test('refuses when the sub-runs cannot be read', async () => {
       mockListResumableRunsForConversation.mockResolvedValue([makePausedRun({ id: 'run-a' })]);
       mockFindChildRuns.mockRejectedValue(new Error('db down'));
 
-      expect(await refused()).toContain('The sub-runs of run run-a could not all be read');
+      const message = await refused();
+      expect(message).toContain('the sub-runs of run run-a could not be read (db down)');
+      expect(message).not.toContain('bandon');
     });
 
     test('a running run outside every reset tree neither blocks nor is touched', async () => {
