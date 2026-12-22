@@ -21,6 +21,7 @@ import { joinDeclarations } from './operation-names';
 import { attentionDeclarations } from './operator-declarations/attention';
 import { backupDeclarations } from './operator-declarations/backup';
 import { capacityDeclarations } from './operator-declarations/capacity';
+import { databaseDeclarations } from './operator-declarations/database';
 import { credentialDeclarations } from './operator-declarations/credential';
 import { holdDeclarations } from './operator-declarations/hold';
 import { isolationDeclarations } from './operator-declarations/isolation';
@@ -53,6 +54,7 @@ export const operatorDeclarations = joinDeclarations(
   capacityDeclarations,
   trackerDeclarations,
   backupDeclarations,
+  databaseDeclarations,
   holdDeclarations,
   credentialDeclarations,
   operatorIdentityDeclarations,

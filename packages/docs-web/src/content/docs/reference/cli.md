@@ -330,6 +330,31 @@ Every refusal is decided before anything is written:
 | `disk_insufficient` | The home's volume has less free space (`freeBytes`) than the database and its write-ahead log take (`neededBytes`) |
 | `server_running`, `waker_may_run`, `install_held`, `runs_live`, `store_in_use`, `store_unreadable` | As for [`home restore`](#home-restore): something may still use the store, or it does not open |
 
+### `home recreate-tables`
+
+Recreate the engine tables a PostgreSQL database has lost, empty. Archon never does this on its
+own when it opens the database, because an empty table hides that its rows are gone: commands that
+need a lost table fail and name it, and so does `archon doctor`. To get the rows back, restore the
+database from a backup. Run this when you accept the loss.
+
+```bash
+archon home recreate-tables
+archon home recreate-tables --json
+```
+
+It creates only what is missing and changes nothing when every table exists. The tables' own indexes
+come back with them; foreign keys other tables had on them do not. Unlike an upgrade, it copies
+nothing into the new tables from older ones: a credential you removed stays removed, and an item
+whose run config was lost has none. New events and queued starts continue the earlier numbering.
+Two tables come back with bookkeeping only: the record of adopted per-user keys, which marks every
+stored key as adopted, and the event head. It takes the same locks as the
+first start after an upgrade, so running work may wait for it briefly. `--json` prints
+`{ ok: true, recreated, message }`: the tables' names, and a sentence that says their rows are gone.
+
+On an install that does not use PostgreSQL it exits 2 with the refusal `store_not_postgresql`: a
+SQLite database gets a missing table back, empty, whenever Archon opens it. Over HTTP it is
+`POST /api/database/recreate-tables`.
+
 ### `home backup-schedule`
 
 Install, inspect and remove the OS timer that backs up the install on an interval and keeps
@@ -1456,7 +1481,9 @@ causes, the selected `returns:` value or its explicit unavailability, and an art
 manifest. Historical runs without a record and active resumed runs report `null`.
 
 An event-query failure exits non-zero with `error: "workflow_events_unavailable"` in
-JSON; it does not masquerade as a missing historical record.
+JSON and the cause in `message`, for example the engine tables a PostgreSQL database has
+lost and [how to recreate them](#home-recreate-tables); it does not masquerade as a missing
+historical record.
 
 A completed run's record has `result_commit`: `{ "held": true, "commit": "<sha>" }` when
 the checkout was clean at that commit when the run's `returns:` node completed and when the
