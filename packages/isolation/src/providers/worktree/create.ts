@@ -286,7 +286,8 @@ async function checkOutBranch(
   // A pull request's head is cut as the task's `fromBranch`; bring it here first. Without
   // a remote, `checkWorktreeStart` has already refused a head that is not here.
   const prHead = request.workflowType === 'task' ? request.prHead : undefined;
-  if (prHead && remote.kind === 'remote') await fetchPrHead(repoPath, remote.name, prHead);
+  if (prHead && remote.kind === 'remote')
+    await fetchPrHead(repoPath, remote.name, prHead, request.landing?.remoteEnv);
 
   // A start commit was read when the run's definitions were captured; fetching again
   // here could cut the code from a newer commit than the definitions.
@@ -363,7 +364,7 @@ async function finishWorktreeSetup(
   // without submodules pay nothing. Default-on matches git's own intent
   // with `clone --recurse-submodules` / `submodule.recurse`.
   if (worktreeConfig?.initSubmodules !== false) {
-    await initSubmodules(worktreePath);
+    await initSubmodules(worktreePath, request.landing?.remoteEnv);
   }
 
   const copied = await copyConfiguredFiles(repoPath, worktreePath, worktreeConfig?.copyFiles ?? []);
@@ -762,7 +763,7 @@ async function linkConfiguredFiles(
  * the same as a failed git op. The thrown error is classified by
  * `classifyIsolationError` into an actionable message.
  */
-async function initSubmodules(worktreePath: string): Promise<void> {
+async function initSubmodules(worktreePath: string, env?: NodeJS.ProcessEnv): Promise<void> {
   try {
     await access(join(worktreePath, '.gitmodules'));
   } catch (error) {
@@ -782,9 +783,7 @@ async function initSubmodules(worktreePath: string): Promise<void> {
     await execFileAsync(
       'git',
       ['-C', worktreePath, 'submodule', 'update', '--init', '--recursive'],
-      {
-        timeout: 120000,
-      }
+      { timeout: 120000, env }
     );
     getLog().info({ worktreePath }, 'worktree.submodule_init_completed');
   } catch (error) {
