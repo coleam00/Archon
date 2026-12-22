@@ -128,7 +128,7 @@ async function askProvider(
   request: { env: Record<string, string>; signal: AbortSignal },
   onDelivery: (protectedValues: readonly string[]) => void
 ): Promise<ProviderModelCatalog> {
-  const { assistants } = await loadConfig(undefined, { readOnly: true });
+  const { assistants } = await loadConfig();
   const provider = getAgentProvider(providerId);
   const listing: Parameters<IAgentProvider['listModels']>[0] = {
     ...request,
