@@ -79,6 +79,14 @@ export interface AdmittedRun {
   checkoutExclusive: boolean;
 }
 
+/** The execution claim this process holds on run `runId`, with its token. */
+export interface HeldClaim {
+  runId: string;
+  claim: string | null;
+}
+/** Records a claim this process now holds. */
+export type RecordClaim = (held: HeldClaim) => void;
+
 /**
  * Give this process the run it will execute: create the row, or claim and stamp the one a
  * caller supplied. The store's claim or resume decided its checkout. The caller decides whether to
@@ -94,7 +102,8 @@ export async function admitWorkflowRun(
   userMessage: string,
   origin: WorkflowRunOrigin | undefined,
   opts: ExecuteWorkflowOptions,
-  dispatch: RunDispatch
+  dispatch: RunDispatch,
+  recordClaim: RecordClaim
 ): Promise<RunPhase<AdmittedRun>> {
   const { preCreatedRun, priorCompletedNodes } = opts;
   const execContext = opts.execContext ?? { kind: 'host' };
@@ -136,7 +145,8 @@ export async function admitWorkflowRun(
       workflowRun,
       execContext,
       opts,
-      dispatch
+      dispatch,
+      recordClaim
     );
     if (started.stopped) return started;
     ({ workflowRun, checkoutBaselineSample, checkoutShared } = started.value);
@@ -171,7 +181,8 @@ async function startFreshRun(
   workflowRun: WorkflowRun,
   execContext: NonNullable<ExecuteWorkflowOptions['execContext']>,
   opts: ExecuteWorkflowOptions,
-  dispatch: RunDispatch
+  dispatch: RunDispatch,
+  recordClaim: RecordClaim
 ): Promise<RunPhase<StartedRun>> {
   const notStarted = await refuseRunBeforeClaim(
     deps,
@@ -190,7 +201,8 @@ async function startFreshRun(
     workflow,
     workflowRun,
     execContext,
-    opts
+    opts,
+    recordClaim
   );
   if (claimed.stopped) return claimed;
   let run = workflowRun;
@@ -346,7 +358,8 @@ async function claimPendingRun(
   workflow: ResolvedWorkflow,
   workflowRun: WorkflowRun,
   execContext: NonNullable<ExecuteWorkflowOptions['execContext']>,
-  { onExecutionClaimed, noWait, callerRunId }: ExecuteWorkflowOptions
+  { noWait, callerRunId }: ExecuteWorkflowOptions,
+  recordClaim: RecordClaim
 ): Promise<RunPhase<{ sample: CheckoutSample } & Pick<CheckoutClaimedRun, 'checkoutShared'>>> {
   // Decided before any wait: a run that recorded another checkout can never start here.
   const at = await resolveCheckoutPath(deps.store, cwd, workflowRun.working_path);
@@ -428,7 +441,7 @@ async function claimPendingRun(
       },
     };
   }
-  onExecutionClaimed?.(executionClaim(claimed.metadata));
+  recordClaim({ runId: workflowRun.id, claim: executionClaim(claimed.metadata) });
   workflowRun.status = claimed.status;
   workflowRun.working_path = claimed.working_path;
   workflowRun.started_at = claimed.started_at;

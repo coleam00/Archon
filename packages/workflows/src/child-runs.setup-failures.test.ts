@@ -1,7 +1,8 @@
 // @archon-test-isolated
 import { makeDeps, makePlatform, setForceRenameFailure } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import * as checkout from './checkout-observation';
 import { mkdir, writeFile, readdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
@@ -404,5 +405,43 @@ describe('a child whose setup failed before it started', () => {
     await drive(await hydrateResumableRun(deps, (await store.getWorkflowRun(parentId))!));
     expect(nodeFailures()).toEqual([expected, expected]);
     expect((await store.getWorkflowRun(child.id))?.status).toBe('failed');
+  });
+
+  // Once the child's executor claimed it, the child is that executor's to fail: it must not
+  // stay running with nothing driving it.
+  it('fails a child whose setup throws after its claim with its own error', async () => {
+    const write = (name: string, node: string) =>
+      writeFile(
+        join(cwd, '.archon', 'workflows', `${name}.yaml`),
+        `name: ${name}\ndescription: ${name}\nnodes:\n  - id: work\n    ${node}\n`
+      );
+    await write('kid', `bash: 'echo hi'`);
+    await write('parent', 'workflow: kid');
+    const { workflows } = await discoverWorkflows(cwd, { loadDefaults: false });
+    const parent = workflows.find(({ workflow }) => workflow.name === 'parent')!.workflow;
+    const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    // The checkout sample is taken right after the claim; it throws only for the child.
+    const sample = checkout.sampleCheckout;
+    const spy = spyOn(checkout, 'sampleCheckout').mockImplementation((...args) =>
+      [...store.runs.values()].some(run => run.parent_run_id && run.status === 'running')
+        ? Promise.reject(new Error('checkout unreadable'))
+        : sample(...args)
+    );
+    try {
+      const parentId = (
+        await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
+          conversationId: 'conv-db',
+        })
+      ).workflowRunId!;
+      const child = [...store.runs.values()].find(run => run.parent_run_id === parentId)!;
+      expect(child.status).toBe('failed');
+      expect(child.metadata?.error).toBe('checkout unreadable');
+      expect(
+        store.events.filter(e => e.event_type === 'node_failed').map(e => e.data?.error)
+      ).toEqual(["Sub-run 'kid' errored: checkout unreadable"]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

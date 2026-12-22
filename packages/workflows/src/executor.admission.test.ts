@@ -813,6 +813,76 @@ describe('a refused pending start on a real store', () => {
   });
 });
 
+describe('a start that throws after its claim', () => {
+  /** Starts a run on a real file store and returns its row as the store holds it after. */
+  async function startOnFileStore(
+    preCreate: boolean,
+    deps: (store: IWorkflowStore) => ReturnType<typeof makeDeps> = makeDeps
+  ): Promise<{
+    result: Promise<unknown>;
+    run: () => Promise<WorkflowRun | null>;
+    store: IWorkflowStore;
+  }> {
+    const root = await mkdtemp(join(tmpdir(), 'start-throws-'));
+    roots.push(root);
+    const store = await createFileWorkflowStore({ root });
+    const preCreatedRun = preCreate
+      ? await store.createWorkflowRun({
+          workflow_name: 'test-workflow',
+          user_message: '',
+          working_path: '/tmp',
+        })
+      : undefined;
+    const result = startWorkflow({
+      deps: deps(store),
+      options: preCreatedRun ? { preCreatedRun } : {},
+    });
+    await result.catch(() => undefined);
+    const run = async () =>
+      store.getWorkflowRun(preCreatedRun?.id ?? (await store.listWorkflowRuns()).runs[0]!.id);
+    return { result, run, store };
+  }
+  const roots: string[] = [];
+  afterEach(async () => {
+    for (const root of roots.splice(0)) await removeTempTree(root);
+  });
+
+  const throwAfterClaim = () =>
+    spyOn(checkout, 'sampleCheckout').mockRejectedValue(new Error('checkout unreadable'));
+
+  for (const preCreate of [true, false]) {
+    it(`fails ${preCreate ? 'a pre-created' : 'a self-created'} run with the error`, async () => {
+      const spy = throwAfterClaim();
+      try {
+        const { result, run } = await startOnFileStore(preCreate);
+        await expect(result).rejects.toThrow('checkout unreadable');
+        expect(await run()).toMatchObject({
+          status: 'failed',
+          metadata: { error: 'checkout unreadable' },
+        });
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  }
+
+  // Before its claim this process does not own the row: whoever handed it over still does.
+  it('leaves a run that threw before its claim pending', async () => {
+    const { result, run, store } = await startOnFileStore(true, files => ({
+      ...makeDeps(files),
+      loadConfig: mock(async () => {
+        throw new Error('config unreadable');
+      }),
+    }));
+    await expect(result).rejects.toThrow('config unreadable');
+    const row = await run();
+    expect(row?.status).toBe('pending');
+    expect((await store.listWorkflowEvents(row!.id)).map(e => e.event_type)).not.toContain(
+      'workflow_failed'
+    );
+  });
+});
+
 describe('asks without an item', () => {
   const declaresAsks = makeWorkflow({
     name: 'decide',
