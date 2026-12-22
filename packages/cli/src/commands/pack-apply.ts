@@ -21,7 +21,7 @@
  * replaces come first: a run that ends meanwhile may see an old file beside a new one, never a
  * moment with neither, and a timer's job is gone before its file.
  */
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';

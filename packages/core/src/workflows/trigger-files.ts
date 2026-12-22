@@ -19,7 +19,7 @@ import {
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
 import type { BindingSource, TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 
 /** `ARCHON_HOME/triggers`: where run-ended trigger files are read from. */
 export function getTriggersPath(): string {

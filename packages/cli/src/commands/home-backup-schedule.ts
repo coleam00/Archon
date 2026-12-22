@@ -8,7 +8,7 @@
  * Not `home backup schedule`: `home backup` is an operator operation, which would take the
  * words after it as its own positionals.
  */
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { createHash } from 'node:crypto';
 import { unlink } from 'node:fs/promises';
 import { parseArgs } from 'node:util';

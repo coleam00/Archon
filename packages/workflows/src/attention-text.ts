@@ -48,7 +48,7 @@ import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { CheckoutHeld } from './schemas/checkout-held';
 import type { StoppedLimit, StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
-import { shellWord } from './shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import {
   recoverPreparationCommand,
   retryCommand,
