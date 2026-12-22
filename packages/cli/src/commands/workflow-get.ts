@@ -13,6 +13,7 @@ import type { ResourceStartRequestInspection } from '@archon/workflows/resource-
 import { isFullRunId } from '@archon/core/workflows/run-id';
 import { readRunLimit } from '@archon/workflows/node-record-reader';
 import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
+import { readWorkflowNotices } from '@archon/workflows/workflow-notice';
 import { buildNodeSummaries, listRunEvents } from './workflow-node-summaries';
 import { writeJsonLine } from '../utils/stdout';
 import { requestedBy, type RequestedBy } from '../utils/requested-by';
@@ -85,8 +86,8 @@ async function printRunless(
  * Unlike `status` (active runs only), this resolves one run regardless of
  * status — so an agent can answer "did the review pass?" for a completed/failed
  * run. `--verbose` adds the per-node summary and each loop round; `--json` emits the
- * raw run plus `nodes` and, for a run that looped, `loop_rounds` when verbose
- * (`--events` selects raw event rows instead).
+ * raw run plus its `notices` when it has any, and `nodes` and, for a run that looped,
+ * `loop_rounds` when verbose (`--events` selects raw event rows instead).
  *
  * `runId` may be the short id printed by `workflow runs` (see resolveRunIdArg).
  */
@@ -185,6 +186,7 @@ async function writeWorkflowGetJson(
       transcript_path: transcriptPath,
       terminal_record: terminalRecord,
       ...why,
+      ...noticesField(events),
       ...(leaveBehind ? { leave_behind: leaveBehind } : {}),
     });
     return 0;
@@ -206,6 +208,7 @@ async function writeWorkflowGetJson(
         transcript_path: transcriptPath,
         terminal_record: terminalRecord,
         ...why,
+        ...noticesField(events),
         nodes: buildNodeSummaries(events),
         ...loopRoundsField(run, events),
         // Keys the engine dropped from this run's YAML (#2213). Surfaced as a
@@ -220,6 +223,12 @@ async function writeWorkflowGetJson(
 function loopRoundsField(run: WorkflowRun, events: WorkflowEventRow[]) {
   const rounds = buildLoopRounds(run, events);
   return rounds.length > 0 ? { loop_rounds: rounds } : {};
+}
+
+/** A run with notices carries them, oldest first; one without reads as before. */
+function noticesField(events: WorkflowEventRow[]) {
+  const notices = readWorkflowNotices(events);
+  return notices.length > 0 ? { notices } : {};
 }
 
 async function readGetHistory(

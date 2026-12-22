@@ -496,6 +496,7 @@ nodes:
           },
           baseBranch: 'child-release',
           branchName: `archon/task-${req.parentRun.id.slice(0, 8)}-child-0`,
+          creationWarnings: [],
         };
       },
     };
@@ -814,6 +815,7 @@ nodes:
           envId: `env-${req.nodeId}`,
           baseBranch: 'child-release',
           branchName: `archon/task-${req.parentRun.id.slice(0, 8)}-${req.nodeId}-child-0`,
+          creationWarnings: [],
         };
       },
     };

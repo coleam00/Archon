@@ -20,6 +20,7 @@ import {
   toRepoPath,
   toWorktreePath,
   unlockWorktree,
+  unlockWorktreeCommand,
 } from '@archon/git';
 import type { RepoPath } from '@archon/git';
 import { IsolationFailure, recordCleanupFailure } from '../../errors';
@@ -150,16 +151,16 @@ export async function releaseSetupLock(
   repoPath: RepoPath,
   worktreePath: string
 ): Promise<string | null> {
+  const path = toWorktreePath(worktreePath);
   try {
-    await unlockWorktree(repoPath, toWorktreePath(worktreePath));
+    await unlockWorktree(repoPath, path);
     return null;
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));
     getLog().error({ repoPath, worktreePath, err }, 'isolation.setup_lock_release_failed');
     return (
-      `The worktree at ${worktreePath} is set up but is still marked as unfinished ` +
-      `(${err.message}); run \`git worktree unlock ${worktreePath}\` or a later run will ` +
-      'refuse to reuse it.'
+      "This run's worktree is still locked: a later run will refuse it and cleanup will keep it. " +
+      `Unlock it: \`${unlockWorktreeCommand(path)}\``
     );
   }
 }

@@ -25,7 +25,7 @@ const runEndedIn = async (directory: string) =>
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { parseArgs } from 'node:util';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { cliArgOptions } from '../args';
 import { runPack } from '../routes/commands';
 import { packCommand, type PackBindingsOptions } from './pack';

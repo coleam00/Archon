@@ -13,7 +13,7 @@ import { endItemCommand } from '@archon/workflows/item-end-command';
 import type { WindowItem } from '@archon/workflows/item-read';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import { LIVE_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { operatorDeclarations } from './operator-declarations';
 

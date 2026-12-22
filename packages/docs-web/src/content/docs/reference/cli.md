@@ -1338,6 +1338,10 @@ Each metric is `complete`, `partial`, `unknown` or `not_applicable`. `complete` 
 
 These are stored figures, not an estimate or a certified bill, and they are never repaired: a readable node measurement does not replace a total the run did not record. Provider usage metadata is optional: a missing or malformed value prints `unknown`, and a recorded zero prints `0` (or `$0`). An unknown or malformed token-uncertainty marker makes both token counts unknown. A settled result card a conversation receives prints the same usage lines, and `Usage: unavailable (persisted run unavailable)` when the run's own records cannot be read. A run whose execution hands off omits usage because it has not settled.
 
+Each [notice](/getting-started/operate/#notices-what-the-work-did) the run recorded prints as
+a `Notice:` line, oldest first, and `--json` lists them as `notices`, each `{ at, node, text, labels }`.
+The field is absent for a run with none, and under `--events`, which has their rows.
+
 For a completed run whose end caused a start that was refused at its start limit or before
 launch, it also prints the refusal under `Its next stage was refused:`, as a followed
 `workflow run` does. It prints what the run's end recorded, also after a later step moved
@@ -1667,7 +1671,8 @@ already JSONL and a live stream cannot satisfy the CLI's one-document JSON contr
 `--events` is also limited to `workflow status/get`.
 
 `--format text` reads the same transcript, with the same snapshot and follow behaviour,
-and prints it for a person instead: workflow start, resume, completion and failure; node
+and prints it for a person instead: workflow start, resume, completion and failure; what the
+start had to [tell the operator](/getting-started/operate/#notices-what-the-work-did), as `Notice:`; node
 start, completion with its duration, failure and skip with its cause; and each subprocess's retained output with its exit code. Each node is named
 by its node id, and a command node's start line also names its command.
 

@@ -19,7 +19,7 @@ import { landingSourceText, resolveItemLanding } from '@archon/workflows/item-la
 import type { ResolvedItemLanding } from '@archon/workflows/schemas/item-landing';
 import { projectSelector } from '@archon/workflows/schemas/registered-project';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { loadRepoConfig } from '../config/config-loader';

@@ -210,8 +210,6 @@ interface IsolatedEnvironmentBase {
    * For accurate timestamps, store in database.
    */
   createdAt: Date;
-  /** Non-fatal warnings to surface to the user after successful creation */
-  warnings?: string[];
 }
 
 export interface WorktreeEnvironment<Metadata extends WorktreeMetadata = WorktreeMetadata>
@@ -226,6 +224,11 @@ export type WorktreeCreationEnvironment = WorktreeEnvironment<
 > & {
   /** Transient reporting base; absent when the original base of a reused branch is unknown. */
   resolvedBaseBranch?: string;
+  /**
+   * What the usable worktree still needs from the operator. The run started in it reports
+   * each one as a start notice.
+   */
+  warnings?: string[];
 };
 
 /**

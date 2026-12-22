@@ -35,7 +35,7 @@ import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import { sourcePackFolder } from './workflow-source/source-pack';
 import { isYamlFile, readScopePacks } from './workflow-discovery/pack-layout';
 import { liveFiles } from './workflow-discovery/files';
-import { shellWord } from './shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 
 /** Where a pack's generated types live, relative to the pack directory. */
 export const PACK_OUTPUT_TYPES_FILE = join('.shared', 'outputs.generated.ts');
