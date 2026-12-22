@@ -795,8 +795,8 @@ export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
     intent: ResourceStartBindingIntent;
   }): Promise<boolean>;
   /**
-   * Take a queued request of this receipt's binding out of its queue and put the binding
-   * back to pending, in one write under admission, so it is prepared again. The request is
+   * Take a queued request of this receipt's binding, readable or not, out of its queue and put
+   * the binding back to pending, in one write under admission, to prepare again. The request is
    * kept as withdrawn, no longer one of the binding's requests. Returns the launch it held,
    * whose captured source the caller releases, or null when the request is no longer queued
    * (another process admitted or withdrew it) or its launch does not read.

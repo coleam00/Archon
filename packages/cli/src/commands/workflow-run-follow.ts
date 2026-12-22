@@ -68,14 +68,17 @@ async function queuedAdmission(host: Follow, requestId: string): Promise<Admissi
 }
 
 /**
- * Where a start no drain has prepared stands: admitted, queued (its request id), refused, or
- * undefined while it waits for a drain.
+ * Where a start no drain has prepared stands: admitted, queued (its request id), refused,
+ * unreadable, which no drain prepares, or undefined while it waits for a drain.
  */
 async function receiptAdmission(
   host: Follow,
   receiptId: string
 ): Promise<Admission | { queued: string } | undefined> {
-  const binding = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0];
+  const receipt = await host.deps.store.getStartReceipt(receiptId);
+  const damaged = receipt?.damagedBindings[0];
+  if (damaged) return { ended: `The start does not read: ${damaged.error}` };
+  const binding = receipt?.bindings[0];
   if (binding?.status === 'rejected')
     return { ended: `The start was refused: ${binding.error ?? 'no reason was recorded'}` };
   const disposition = binding?.disposition;

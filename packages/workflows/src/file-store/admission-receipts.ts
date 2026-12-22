@@ -40,6 +40,8 @@ export type AdmissionQuery = <T>(call: (tx: AdmissionTransaction) => Promise<T>)
 
 /** The columns that select a binding for a host's pending list, read apart from its intent. */
 const pendingOn = bindingSchema.pick({ hostId: true, status: true });
+/** What taking a binding's queued request back to preparation reads of it. */
+const queuedOn = bindingSchema.pick({ status: true, requestIds: true });
 
 /**
  * The damaged bindings of `read` that `hostId`'s pending list reports: those its host and status
@@ -361,8 +363,12 @@ export function createReceiptOperations(
     returnQueuedStartToPreparation: input =>
       write(async tx => {
         const row = await tx.request(input.requestId);
-        const item = await tx.binding(input);
-        if (row?.status !== 'queued' || !item?.requestIds.includes(row.id)) return null;
+        const stored = await tx.storedBinding(input);
+        if (row?.status !== 'queued' || !stored) return null;
+        // Only what the write needs, as SQL reads columns: a binding whose intent does not
+        // read leaves the queue too, and is then reported as pending.
+        const item = queuedOn.parse(stored);
+        if (!item.requestIds.includes(row.id)) return null;
         if (item.status !== 'complete')
           throw new Error(
             `Binding '${input.bindingId}' of receipt '${input.receiptId}' is not complete; request '${input.requestId}' stays queued`
@@ -372,9 +378,11 @@ export function createReceiptOperations(
         tx.documents[pathFor('requests', row.id)] = row;
         const slot = await tx.slot(row.resource);
         slot.queue = slot.queue.filter(id => id !== row.id);
-        item.requestIds = item.requestIds.filter(id => id !== row.id);
-        item.status = 'pending';
-        item.ownerId = null;
+        Object.assign(stored, {
+          requestIds: item.requestIds.filter(id => id !== row.id),
+          status: 'pending',
+          ownerId: null,
+        } satisfies Partial<Binding>);
         return row.launch;
       }),
   };

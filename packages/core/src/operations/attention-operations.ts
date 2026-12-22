@@ -291,7 +291,8 @@ export type AnswerAttentionItemInput = z.infer<typeof answerAttentionItemInputSc
  * The process that wrote it may already have prepared it, as the CLI does; a server
  * prepares only the starts on its trigger host, so a start on another host is `pending`
  * until that host drains. `unread` holds the error when the start was written but where it
- * stands could not be read back; the close stands either way.
+ * stands could not be read back, whole or for a binding that does not read, which is then not
+ * in `bindings` and never runs until repaired; the close stands either way.
  */
 export const attentionStartSchema = z.object({
   receiptId: z.string(),
@@ -324,9 +325,11 @@ export const attentionStartSchema = z.object({
 });
 export type AttentionStart = z.infer<typeof attentionStartSchema>;
 
-/** Where each binding of a start stands, as its receipt reads now. */
-export function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bindings'] {
-  return inspected.bindings.map(binding => ({
+/** Where each binding of a start stands, as its receipt reads now, and why one does not read. */
+export function startStanding(
+  inspected: StartReceiptInspection
+): Pick<AttentionStart, 'bindings' | 'unread'> {
+  const bindings = inspected.bindings.map(binding => ({
     bindingId: binding.bindingId,
     hostId: binding.hostId,
     workflow: binding.intent?.launch.workflowName ?? null,
@@ -336,6 +339,10 @@ export function startBindingsOf(inspected: StartReceiptInspection): AttentionSta
     refusal: binding.refusal ?? null,
     disposition: binding.disposition,
   }));
+  const { damagedBindings } = inspected;
+  return damagedBindings.length === 0
+    ? { bindings }
+    : { bindings, unread: damagedBindings.map(({ error }) => error).join('; ') };
 }
 
 /**
@@ -356,7 +363,7 @@ async function startsOf(
       try {
         const inspected = await deps.queue.store.getStartReceipt(accepted.receipt.id);
         if (inspected === null) return { ...start, bindings: [], unread: 'the receipt is gone' };
-        return { ...start, bindings: startBindingsOf(inspected) };
+        return { ...start, ...startStanding(inspected) };
       } catch (error) {
         return { ...start, bindings: [], unread: (error as Error).message };
       }

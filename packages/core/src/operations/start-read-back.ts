@@ -9,7 +9,7 @@ import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { isPreparationStageFailure } from '../workflows/preparation-refusal';
-import { startBindingsOf, type AttentionStart } from './attention-operations';
+import { startStanding, type AttentionStart } from './attention-operations';
 
 /** Why a written start was refused: its recorded refusal, in words and as data. */
 export interface RefusedStart {
@@ -41,7 +41,7 @@ export async function readStartBack(
     receiptId,
     outcome: inspected.outcome,
     ...(inspected.reason === null ? {} : { reason: inspected.reason }),
-    bindings: startBindingsOf(inspected),
+    ...startStanding(inspected),
   };
   const rejected = inspected.bindings.find(binding => binding.status === 'rejected');
   if (rejected === undefined && inspected.outcome === 'matched') return { start, inspected };

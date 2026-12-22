@@ -610,27 +610,34 @@ async function refuseByFile(
  * revision (`startFile`) back to preparation before any is admitted: the request leaves its
  * queue and its binding is pending again, in one write. The pass's own preparation then
  * rebuilds, refuses or holds it; this is never the place an intent is replaced or a start
- * refused. Returns the requests it sent back.
+ * refused. A request whose binding does not read goes back too: its file cannot be checked, so
+ * it is never admitted, and the pass's preparation reports it. One that cannot go back is
+ * reported here, and its resource is added to `failed`, which the pass does not drain. Returns
+ * the requests it sent back.
  */
 async function returnChangedQueuedStarts(
   host: ResourceStartHost,
   pass: FollowPass,
   queued: readonly QueuedResourceStartInspection[],
-  failures: ResourceStartDrainFailure[]
+  failures: ResourceStartDrainFailure[],
+  failed: Set<string>
 ): Promise<Set<string>> {
   const { store } = host.deps;
   const returned = new Set<string>();
   for (const request of queued) {
-    const origin =
-      'error' in request ? undefined : readResourceStartOrigin(request.launch.run.metadata);
+    if ('error' in request) continue;
+    const origin = readResourceStartOrigin(request.launch.run.metadata);
     if (!origin) continue;
+    let damaged = false;
     try {
-      const binding = (await store.getStartReceipt(origin.receiptId))?.bindings.find(
-        entry => entry.bindingId === origin.bindingId
-      );
-      const start =
-        binding?.intent && (await waitingStartOf(host, { ...binding, intent: binding.intent }));
-      if (!start || 'keep' in (await startFile(start, await pass.files(), store))) continue;
+      const receipt = await store.getStartReceipt(origin.receiptId);
+      damaged = receipt?.damagedBindings.some(on => on.bindingId === origin.bindingId) ?? false;
+      if (!damaged) {
+        const binding = receipt?.bindings.find(on => on.bindingId === origin.bindingId);
+        const start =
+          binding?.intent && (await waitingStartOf(host, { ...binding, intent: binding.intent }));
+        if (!start || 'keep' in (await startFile(start, await pass.files(), store))) continue;
+      }
       const launch = await store.returnQueuedStartToPreparation({
         requestId: request.id,
         ...origin,
@@ -641,6 +648,7 @@ async function returnChangedQueuedStarts(
       await releaseQueuedLaunchSource(launch);
     } catch (error) {
       failures.push({ receiptId: origin.receiptId, error });
+      if (damaged && !returned.has(request.id)) failed.add(request.resource);
     }
   }
   return returned;
@@ -713,9 +721,9 @@ async function drainHostPass(host: ResourceStartHost, holds: Holds): Promise<voi
 
   const pass = followPass(host, holds);
   const listed = await host.deps.store.listQueuedResourceStartsForHost(host.hostId);
-  const returned = await returnChangedQueuedStarts(host, pass, listed, failures);
-  const queued = listed.filter(request => !returned.has(request.id));
   const failed = new Set<string>();
+  const returned = await returnChangedQueuedStarts(host, pass, listed, failures, failed);
+  const queued = listed.filter(request => !returned.has(request.id));
   const drain = async (resource: string): Promise<boolean> => {
     let decisions: Awaited<ReturnType<typeof host.deps.store.drainResourceStarts>>;
     try {

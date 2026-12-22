@@ -400,26 +400,30 @@ test('a readable start beside an unreadable sibling of its receipt is prepared, 
   ).toEqual([{ preparation_status: 'pending' }]);
 });
 
+/** A launch no receipt made, and its start on the capacity-1 `pool`. */
+const poolLaunch = (codebaseId: string, name: string): PreparedWorkflowLaunch => ({
+  version: 2,
+  run: {
+    id: crypto.randomUUID(),
+    workflow_name: name,
+    codebase_id: codebaseId,
+    user_message: '',
+    metadata: {},
+  },
+  execution: { cwd: project, conversationId: name, isolation: { kind: 'in-place' } },
+});
+const poolStart = (launch: PreparedWorkflowLaunch) => ({
+  resource: 'pool',
+  capacity: 1,
+  hostId: 'host',
+  overlap: 'queue' as const,
+  launch,
+});
+
 /** Fill the capacity-1 `pool` with a holder, and the release that frees it. */
 async function holdPool({ store, codebaseId }: Setup): Promise<() => Promise<void>> {
-  const holder: PreparedWorkflowLaunch = {
-    version: 2,
-    run: {
-      id: crypto.randomUUID(),
-      workflow_name: 'holder',
-      codebase_id: codebaseId,
-      user_message: '',
-      metadata: {},
-    },
-    execution: { cwd: project, conversationId: 'holder', isolation: { kind: 'in-place' } },
-  };
-  await store.admitResourceStart({
-    resource: 'pool',
-    capacity: 1,
-    hostId: 'host',
-    overlap: 'queue',
-    launch: holder,
-  });
+  const holder = poolLaunch(codebaseId, 'holder');
+  await store.admitResourceStart(poolStart(holder));
   return async () => {
     await store.claimPendingWorkflowRun(holder.run.id);
     await store.completeWorkflowRun(holder.run.id, { duration_ms: 1 });
@@ -442,6 +446,43 @@ async function queueB(
   expect(binding?.disposition?.status).toBe('queued');
   return { receiptId, release, requestId: String(binding?.disposition?.requestId) };
 }
+
+test.each([
+  ['unchanged', async () => undefined],
+  ['removed', () => rm(join(getTriggersPath(), 'stage-b.json'))],
+])(
+  'a queued start whose binding does not read never runs and is reported on every pass, its trigger file %s',
+  async (_case, act) => {
+    const setupped = await setup();
+    const { receiptId, release, requestId } = await queueB(setupped);
+    // Queued behind it on the same resource, and readable: it is not held up.
+    const next = poolLaunch(setupped.codebaseId, 'next');
+    await setupped.store.admitResourceStart(poolStart(next));
+    await getDatabase().query(
+      "UPDATE remote_agent_start_receipt_bindings SET intent = '{' WHERE receipt_id = $1",
+      [receiptId]
+    );
+    await act();
+
+    // While the slot is held, and once it is free.
+    for (const free of [async () => undefined, release]) {
+      await free();
+      const error = await setupped.pass().catch((caught: unknown) => caught);
+      if (!(error instanceof ResourceStartDrainError)) throw new Error('expected drain failure');
+      expect(error.failures).toMatchObject([{ receiptId }]);
+      expect(String(error.failures[0]?.error)).toContain(
+        `Unreadable start binding 'stage-b' of receipt '${receiptId}'`
+      );
+      expect(await setupped.store.listFailedHostDrains()).toMatchObject([{ hostId: 'host' }]);
+    }
+    expect(setupped.started).toEqual([next.run.id]);
+    expect(await stageRuns()).toEqual([]);
+    expect((await setupped.store.getResourceStartRequest(requestId))?.status).toBe('withdrawn');
+    expect((await setupped.store.getStartReceipt(receiptId))?.damagedBindings).toMatchObject([
+      { bindingId: 'stage-b' },
+    ]);
+  }
+);
 
 const stageRuns = async () =>
   (

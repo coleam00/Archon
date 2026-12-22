@@ -138,6 +138,38 @@ test('a binding whose preparer is gone is listed with its recovery, and only the
   expect(row.rows[0]?.preparation_process ?? null).toBeNull();
 });
 
+test('a lost preparation whose binding does not read stays listed with why, until it is recovered', async () => {
+  const store = createWorkflowStore();
+  const source = attentionQueueSource(store, {
+    findLatestByCodebaseAndWorkingPath: async () => null,
+    listActive: async () => [],
+  });
+  const identity = await claimed(store);
+  await setPreparer(identity.receiptId, {
+    host: hostname(),
+    pid: await exitedPid(),
+    instance: 'x',
+  });
+  await getDatabase().query(
+    "UPDATE remote_agent_start_receipt_bindings SET intent = '{' WHERE receipt_id = $1",
+    [identity.receiptId]
+  );
+  expect(await listAttentionQueue(source)).toMatchObject([
+    {
+      kind: 'preparation_lost',
+      ref: `preparing:${identity.receiptId}:build`,
+      start: {
+        ownerId: identity.ownerId,
+        unread: expect.stringContaining(
+          `Unreadable start binding 'build' of receipt '${identity.receiptId}'`
+        ),
+      },
+    },
+  ]);
+  expect(await store.resetStartBindingPreparation(identity)).toBe(true);
+  expect(await listAttentionQueue(source)).toEqual([]);
+});
+
 test('the item read lists a binding being prepared, and stands stopped once its preparer is gone', async () => {
   const store = createWorkflowStore();
   const source = attentionQueueSource(store, {

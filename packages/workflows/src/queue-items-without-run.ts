@@ -523,7 +523,8 @@ export type PreparingItemStore = Pick<
  * `AttentionQueueSource.itemsWithoutRun`. A preparer is gone only when it ran on this host
  * and no process with its pid and instance exists (`isOwnerProvablyGone`); one with no
  * record, or on another host, is unknown and never listed. A binding that left `preparing`
- * or changed owner after the list was read is not listed: its preparer finished.
+ * or changed owner after the list was read is not listed: its preparer finished. One that does
+ * not read cannot be checked again, so it is listed as the list read it, with why (`unread`).
  */
 export async function preparationLostItems(
   store: PreparingItemStore,
@@ -534,10 +535,10 @@ export async function preparationLostItems(
   for (const start of preparing ?? (await store.listPreparingStarts())) {
     if (start.preparer === null || !isOwnerProvablyGone(start.preparer)) continue;
     const { receiptId, bindingId, hostId, workflow, itemKey, ownerId } = start;
-    const binding = (await store.getStartReceipt(receiptId))?.bindings.find(
-      found => found.bindingId === bindingId
-    );
-    if (binding?.status !== 'preparing' || binding.ownerId !== ownerId) continue;
+    const receipt = await store.getStartReceipt(receiptId);
+    const damaged = receipt?.damagedBindings.find(found => found.bindingId === bindingId);
+    const binding = receipt?.bindings.find(found => found.bindingId === bindingId);
+    if (!damaged && (binding?.status !== 'preparing' || binding.ownerId !== ownerId)) continue;
     const { codebase } = start;
     items.push({
       kind: 'preparation_lost',
@@ -551,7 +552,15 @@ export async function preparationLostItems(
       revision: 1,
       labels: {},
       pausedAt: start.claimedAt,
-      start: { receiptId, bindingId, hostId, workflow, itemKey, ownerId },
+      start: {
+        receiptId,
+        bindingId,
+        hostId,
+        workflow,
+        itemKey,
+        ownerId,
+        ...(damaged === undefined ? {} : { unread: damaged.error }),
+      },
     });
   }
   return items;

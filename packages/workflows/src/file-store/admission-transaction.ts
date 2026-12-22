@@ -11,6 +11,7 @@ import {
   readReceiptDocument,
   pathFor,
   type ReceiptDocument,
+  type StoredReceipt,
   type Request,
   type Slot,
   type Receipt,
@@ -104,6 +105,8 @@ export interface AdmissionTransaction {
     launch: Request['launch']
   ): Promise<StartBlocker | null>;
   binding(input: BindingIdentity): Promise<Binding | undefined>;
+  /** `binding` as stored, whether or not it reads; a change through it is written. */
+  storedBinding(input: BindingIdentity): Promise<StoredReceipt['bindings'][number] | undefined>;
   owned(input: PreparationOwner): Promise<Binding | undefined>;
   canClaim(id: string): Promise<boolean>;
   /**
@@ -536,12 +539,19 @@ export function createAdmissionTransaction(
       events.push(...history.slice(-1));
     }
   }
-  async function binding(input: BindingIdentity): Promise<Binding | undefined> {
+  async function storedBinding(
+    input: BindingIdentity
+  ): Promise<StoredReceipt['bindings'][number] | undefined> {
     const row = await receiptDocument(input.receiptId);
-    const item = row?.receipt.bindings.find(item => item.bindingId === input.bindingId);
+    const item = row?.document.bindings.find(item => item.bindingId === input.bindingId);
     // The document, not the readable view: a write keeps a damaged sibling as stored.
     if (row && item) documents[pathFor('receipts', input.receiptId)] = row.document;
     return item;
+  }
+  async function binding(input: BindingIdentity): Promise<Binding | undefined> {
+    const stored = await storedBinding(input);
+    // A readable binding is the same object in the document and in the view.
+    return (await receipt(input.receiptId))?.bindings.find(item => item === stored);
   }
   async function owned(input: PreparationOwner): Promise<Binding | undefined> {
     const item = await binding(input);
@@ -624,6 +634,7 @@ export function createAdmissionTransaction(
     admitExisting,
     admitPending,
     binding,
+    storedBinding,
     owned,
     canClaim,
     resume,

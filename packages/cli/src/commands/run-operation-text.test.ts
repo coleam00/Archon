@@ -55,3 +55,25 @@ test('a cooperative cancel warns of the sub-runs it could not cancel, as a stop 
   );
   expect(text).toContain('2 sub-run(s) could not be cancelled and may still be running');
 });
+
+test('a recorded start or restart that does not read back says why, not that it waits', async () => {
+  const store = {} as Parameters<typeof RUN_OPERATION_TEXT.runStart.text>[1];
+  const start = {
+    receiptId: 'r-1',
+    outcome: 'matched' as const,
+    bindings: [],
+    unread: 'its binding is no JSON',
+  };
+  const recorded = { receiptId: 'r-1', workflowName: 'w', start };
+  const texts = [
+    await RUN_OPERATION_TEXT.runStart.text({ ...recorded, status: 'pending', runId: null }, store),
+    await RUN_OPERATION_TEXT.runRestart.text(
+      { runs: [{ ...recorded, runId: 'run-1', newRunId: null }] },
+      store
+    ),
+  ];
+  for (const text of texts) {
+    expect(text).toContain('where it stands could not be read: its binding is no JSON.');
+    expect(text).not.toContain('waits for its host');
+  }
+});

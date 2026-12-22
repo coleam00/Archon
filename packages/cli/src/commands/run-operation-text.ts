@@ -15,6 +15,7 @@ import type {
   RunResumeRefusal,
   runOperationEntries,
 } from '@archon/core/operations/run-operations';
+import type { AttentionStart } from '@archon/core/operations/attention-operations';
 import type { RunEndTurnRefusal, RunEndTurnRequested } from '@archon/core/operations/end-turn';
 import type {
   RunRestarted,
@@ -153,11 +154,16 @@ function resumedLines(run: RunResumed): string[] {
   ];
 }
 
+/** Why where a recorded start stands could not be read, or undefined when it reads. */
+function unreadText({ unread }: AttentionStart): string | undefined {
+  return unread === undefined ? undefined : `where it stands could not be read: ${unread}.`;
+}
+
 /** A restart starts a new run, detached; it says which, and how to follow it. */
 function restartedLines(run: RunRestarted): string[] {
   if (run.newRunId === null)
     return [
-      `Restart of workflow run ${run.runId} recorded; its start waits for its host to prepare it.`,
+      `Restart of workflow run ${run.runId} recorded; ${unreadText(run.start) ?? 'its start waits for its host to prepare it.'}`,
       `Workflow: ${run.workflowName}`,
       `Inspect it: archon trigger inspect ${run.receiptId}`,
     ];
@@ -173,7 +179,7 @@ function startedLines(start: RunStarted): string[] {
   const head = `Workflow: ${start.workflowName}`;
   if (start.runId === null)
     return [
-      'Start recorded; it waits for its host to prepare it.',
+      `Start recorded; ${unreadText(start.start) ?? 'it waits for its host to prepare it.'}`,
       head,
       `Inspect it: archon trigger inspect ${start.receiptId}`,
     ];
