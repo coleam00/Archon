@@ -339,7 +339,7 @@ config only, and fresh at every pass, so a change applies to the next one.
 - **Which runs.** A run that ended (completed, failed or cancelled) more than `days` days
   ago, counted from when it ended, so a long run keeps its files for the whole window after
   it finishes. A run an older Archon ended without recording the time is counted from its
-  latest start. A run is kept, with all its files, when it has not ended, left asks or waits
+  latest start. A run is kept, with all its files, when it has not ended, a [run hold](/reference/cli/#run-holds) keeps it, it left asks or waits
   open on its item, has a `workflow:` sub-run that has not ended, or is continued from by a
   run that has not ended: the guards the old-run delete (`archon workflow cleanup`) applies. A run with a path that
   is a link Archon does not follow (a run directory linked out of `$ARCHON_HOME/workspaces`,
