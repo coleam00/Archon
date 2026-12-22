@@ -25,10 +25,7 @@ import {
 } from '@archon/core/workflows/event-files';
 import { createEventSet } from '@archon/core/workflows/event-set';
 import { loadSourcePlugin } from '@archon/core/workflows/load-source-plugin';
-import type {
-  ConfiguredBinding,
-  EventBindingSettings,
-} from '@archon/workflows/webhook-source-plugin';
+import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { writeStdout } from '../utils/stdout';
 import { moveEventSources } from './event-move';
 import { parseLabellers } from './pack-target';
@@ -39,7 +36,8 @@ export interface EventOptions {
   source?: string;
   labels?: string[];
   labellers?: string;
-  clear?: string;
+  noLabel?: boolean;
+  noLabellers?: boolean;
   every?: string;
   noObserve?: boolean;
   config?: string;
@@ -56,7 +54,7 @@ export interface EventOutcome {
 const USAGE = [
   'Usage: archon event list [--project <id|name|key>]',
   '       archon event add <file> [--source <id>] [--label <name>] [--labellers <login,...>]',
-  '       archon event set <binding-id> [--source <id>] [--label <name>] [--labellers <login,...>] [--clear <label|labellers>]',
+  '       archon event set <binding-id> [--source <id>] [--label <name> | --no-label] [--labellers <login,...> | --no-labellers]',
   '       archon event remove <binding-id> [--source <id>]',
   '       archon event source add <file>',
   '       archon event source set <id> [--every <seconds> | --no-observe] [--config <file>]',
@@ -165,21 +163,28 @@ function parsed<T>(
   return read.data;
 }
 
-/** The settings the flags name, over `held`, less the ones `--clear` names. */
+/** What the flags choose over `held`: a setting named, one dropped, and the rest as they were. */
 function settingsOf(held: unknown, options: EventOptions): Document | undefined {
-  const { labels = [], labellers, clear } = options;
+  const { labels = [], labellers, noLabel, noLabellers } = options;
   if (labels.length > 1) throw new Error('A binding has one label: pass --label once.');
-  const cleared = clear?.split(',').map(name => name.trim()) ?? [];
-  const known: readonly (keyof EventBindingSettings)[] = ['label', 'labellers'];
-  const unknown = cleared.filter(name => !(known as readonly string[]).includes(name));
-  if (unknown.length > 0)
-    throw new Error(`--clear takes ${known.join(' or ')}, not '${unknown.join(', ')}'.`);
-  const settings: Document = {
-    ...(isDocument(held) ? held : {}),
-    ...(labels[0] === undefined ? {} : { label: labels[0] }),
-    ...(labellers === undefined ? {} : { labellers: parseLabellers(labellers) }),
+  const [label] = labels;
+  if ((label !== undefined && noLabel) || (labellers !== undefined && noLabellers))
+    throw new Error('Set a setting or drop it, not both.');
+  const {
+    label: heldLabel,
+    labellers: heldLabellers,
+    ...rest
+  }: Document = isDocument(held) ? held : {};
+  const settings = {
+    ...rest,
+    label: noLabel ? undefined : (label ?? heldLabel),
+    labellers: noLabellers
+      ? undefined
+      : labellers === undefined
+        ? heldLabellers
+        : parseLabellers(labellers),
   };
-  const kept = Object.entries(settings).filter(([name]) => !cleared.includes(name));
+  const kept = Object.entries(settings).filter(([, value]) => value !== undefined);
   return kept.length === 0 ? undefined : Object.fromEntries(kept);
 }
 
@@ -250,12 +255,11 @@ async function addBinding(path: string, options: EventOptions): Promise<EventOut
 async function setBinding(id: string, options: EventOptions): Promise<EventOutcome> {
   const files = await editableFiles();
   const held = bindingFile(files, id, options.source);
-  if (
-    options.labels === undefined &&
-    options.labellers === undefined &&
-    options.clear === undefined
-  )
-    throw new Error(`Pass what to set: --label, --labellers or --clear.\n${USAGE}`);
+  const { labels, labellers, noLabel, noLabellers } = options;
+  if (labels === undefined && labellers === undefined && !noLabel && !noLabellers)
+    throw new Error(
+      `Pass what to set: --label, --no-label, --labellers or --no-labellers.\n${USAGE}`
+    );
   const { settings: before, ...document } = isDocument(held.value) ? held.value : {};
   const settings = settingsOf(before, options);
   await writeBinding(files, held.file, { ...document, ...(settings && { settings }) });

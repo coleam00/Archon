@@ -12,7 +12,12 @@ import type { StoredItemWait } from '@archon/workflows/schemas/item-wait';
 import type { SourceChange } from '@archon/workflows/webhook-source-plugin';
 import type { SourceBell } from './doorbell';
 import type { SourceReads } from './named-reads';
-import { createItemWaitObserver, type ObservedSourceReport } from './source-plugins';
+import { unrecorded } from './event-files.test-fixture';
+import {
+  createItemWaitObserver,
+  type ObservedSourceReport,
+  type ObservingSource,
+} from './source-plugins';
 
 const trackTempRoot = trackTempRoots();
 const HEAD = 'a'.repeat(40);
@@ -38,22 +43,39 @@ function install(
   const refuse = async (): Promise<never> => {
     throw new Error('no such read expected');
   };
+  const forge: ObservingSource = {
+    sourceInstanceId: 'forge',
+    everySeconds: 180,
+    version: 'v1',
+    plugin: { receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }) },
+    bindings: [],
+    descriptions: [
+      {
+        bindingId: 'host-wait',
+        event: 'checks',
+        workflow: 'host',
+        cwd: '/tmp/repo',
+        reads: [{ kind: 'wait' }],
+        delivered: false,
+        wake: { workflow: 'host', wait: 'checks' },
+      },
+    ],
+    refused: [],
+    labels: options.labels ?? [],
+    openedIssues: [],
+    unservedBindings: [],
+    ...(options.rings === false ? {} : { bells: { remoteAliases: {} } }),
+  };
+  const set = { sources: [forge], files: [], faults: [] };
   const observer = createItemWaitObserver({
+    record: unrecorded,
     sources: {
       hasSource: () => true,
       receive: async () => 'accepted',
-      observing: [
-        {
-          sourceInstanceId: 'forge',
-          everySeconds: 180,
-          labels: options.labels ?? [],
-          openedIssues: [],
-          unservedBindings: [],
-          wakes: [{ workflow: 'host', wait: 'checks' }],
-          pastDeadlineWakes: [],
-          ...(options.rings === false ? {} : { bells: { remoteAliases: {} } }),
-        },
-      ],
+      events: { current: set, refresh: async () => set },
+      get observing() {
+        return [forge];
+      },
       recentBells: async () => {
         queries += 1;
         return [...bells.values()];
@@ -95,7 +117,6 @@ function install(
       issuesOpened: refuse,
     },
   });
-  if (!observer) throw new Error('the source observes');
   const now = () => new Date(START + second * 1000);
   const pass = async () => {
     const made = await observer.pass(now());

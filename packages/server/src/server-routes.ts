@@ -44,7 +44,7 @@ export interface ServerRouteDeps {
   adapters: PlatformAdapters;
   /** Present whenever GitHub App credentials are configured, webhooks or not. */
   githubAppAuthProvider: IGitHubAppAuthProvider | null;
-  webhookSources: WebhookSourcePluginHost;
+  webhookSources: Pick<WebhookSourcePluginHost, 'hasSource' | 'receive'>;
   /** Drain this server's resource-start host: a webhook receipt requests one without waiting. */
   drainQueuedStarts: () => Promise<QueuedStartDrain>;
   /** What the operator operations read on this server (`serverOperatorDeps`). */

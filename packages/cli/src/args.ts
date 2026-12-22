@@ -160,10 +160,11 @@ const commandArgOptions = {
   // plan only; with `--schedule` it also installs the timers the pack added.
   apply: { type: 'boolean' },
   schedule: { type: 'boolean' },
-  // `archon event set --clear <setting>`, `event source set --every <seconds>|--no-observe`,
+  // `archon event set --no-label|--no-labellers`, `event source set --every <seconds>|--no-observe`,
   // and `event move --from <file>`. They also read `--source`, `--label`, `--labellers` and
   // `--config`, declared above.
-  clear: { type: 'string' },
+  'no-label': { type: 'boolean' },
+  'no-labellers': { type: 'boolean' },
   every: { type: 'string' },
   'no-observe': { type: 'boolean' },
   from: { type: 'string' },

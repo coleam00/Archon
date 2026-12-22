@@ -34,7 +34,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'event add': ['source', 'label', 'labellers'],
   'event move': ['from', 'dry-run'],
   'event remove': ['source'],
-  'event set': ['source', 'label', 'labellers', 'clear'],
+  'event set': ['source', 'label', 'labellers', 'no-label', 'no-labellers'],
   'event source': [],
   'event source set': ['every', 'no-observe', 'config'],
   forge: ['data', 'data-file'],

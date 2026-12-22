@@ -27,7 +27,10 @@
 import { createHash } from 'node:crypto';
 import { access, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { githubSourceBinding } from '@archon/adapters/forge/github/source-config';
+import {
+  githubSourceBinding,
+  githubWebhookSourceConfigSchema,
+} from '@archon/adapters/forge/github/source-config';
 import { problemsText } from '@archon/core/workflows/config-problems';
 import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { loadConfig } from '@archon/core/config/config-loader';
@@ -365,17 +368,25 @@ function wakeDocument(
  * Check a generated document against the schema of the loader that will read it, and
  * return the binding a run-ended or asks-settled file holds, as the engine reads it.
  */
-function assertLoadable({ id, kind, path, document }: Generated): OnBinding | undefined {
+function assertLoadable(
+  { id, kind, path, document }: Generated,
+  target: Target
+): OnBinding | undefined {
   const refuse = (reader: string, issues: string): never => {
     throw new Error(`Binding '${id}' does not generate a valid ${reader} (${issues}).`);
   };
   if (kind === 'event') {
     const checked = githubSourceBinding(document as ConfiguredBinding);
-    if ('refused' in checked)
-      refuse(
-        'GitHub source plugin binding',
-        checked.refused.map(({ path, message }) => `${path}: ${message}`).join('; ')
-      );
+    const problems = [
+      ...('refused' in checked
+        ? checked.refused.map(({ path, message }) => `${path}: ${message}`)
+        : []),
+      // The plugin takes a binding on another forge host and never sees an event for it.
+      ...(githubWebhookSourceConfigSchema.shape.host.safeParse(target.repo.host).success
+        ? []
+        : [`the source plugin reads no events from ${target.repo.host}`]),
+    ];
+    if (problems.length > 0) refuse('GitHub source plugin binding', problems.join('; '));
     return undefined;
   }
   const result = triggerConfigSchema.safeParse(document);
@@ -529,7 +540,7 @@ async function generateChecked(
     for (const name of bindingWorkflowNames(binding)) workflowNameFor(pack, id, name);
     assertWakeInputs(id, binding, pack.workflows);
     for (const item of generate(id, binding, pack, target)) {
-      const check = assertLoadable(item);
+      const check = assertLoadable(item, target);
       if (check !== undefined) checks.push({ id, check });
       generated.push(item);
     }

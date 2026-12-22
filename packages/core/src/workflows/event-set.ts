@@ -245,8 +245,9 @@ export function createEventSet(options: {
       files.unlisted.length > 0
         ? { next: { ...current, faults: files.unlisted }, retry: true }
         : await build(files);
+    // Once per fault, by a process that runs the set; a read reports the faults it returns.
     const known = new Set(current.faults.map(({ reason }) => reason));
-    for (const fault of next.faults)
+    for (const fault of host === 'read' ? [] : next.faults)
       if (!known.has(fault.reason)) log.error(fault, 'webhook_source_load_failed');
     current = next;
     built = { key, retry };

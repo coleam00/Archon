@@ -1479,37 +1479,38 @@ The Standard Webhooks source plugin accepts the published [Standard Webhooks](ht
 
 Archon carries this plugin too: name it as `"module": "archon:standard-webhooks"`, as below.
 
-Set `ORDER_SIGNING_SECRET` in the server environment to your sender's signing secret (`whsec_` followed by base64-encoded key bytes). Missing or invalid secrets fail at server startup. The configuration contains only the environment variable name. Set `ARCHON_WEBHOOK_SOURCES` to this configuration's absolute path and `ARCHON_TRIGGER_HOST=orders-host` to execute its bindings. Use `https://your-archon-host/webhooks/sources/orders-production` as the sender's URL.
+Set `ORDER_SIGNING_SECRET` in the server environment to your sender's signing secret (`whsec_` followed by base64-encoded key bytes), and `ARCHON_TRIGGER_HOST=orders-host` to execute the bindings below. The files contain only the environment variable's name. A secret that is missing or invalid is reported by name, in the server's log and by attention, and the source takes no deliveries until it is set and the server restarted. Use `https://your-archon-host/webhooks/sources/orders-production` as the sender's URL.
+
+Write the source to a file and add it with `archon event source add orders-source.json`:
 
 ```json
 {
   "version": 1,
-  "sources": [
-    {
-      "sourceInstanceId": "orders-production",
-      "module": "archon:standard-webhooks",
-      "config": {
-        "version": 1,
-        "signingSecretEnv": "ORDER_SIGNING_SECRET",
-        "bindings": [
-          {
-            "bindingId": "process-order",
-            "hostId": "orders-host",
-            "runAsUserId": "2a568f73-e217-40ca-b17d-a784d19fd43a",
-            "resource": "orders:processing",
-            "overlap": "queue",
-            "launch": {
-              "cwd": "/srv/archon/orders",
-              "workflowName": "process-order",
-              "inputs": {},
-              "isolation": { "kind": "in-place" }
-            },
-            "inputMapping": { "order_id": "/order/id" }
-          }
-        ]
-      }
-    }
-  ]
+  "sourceInstanceId": "orders-production",
+  "module": "archon:standard-webhooks",
+  "config": { "version": 1, "signingSecretEnv": "ORDER_SIGNING_SECRET" }
+}
+```
+
+Then write each binding to a file of its own and add it with `archon event add process-order.json --source orders-production`:
+
+```json
+{
+  "version": 1,
+  "binding": {
+    "bindingId": "process-order",
+    "hostId": "orders-host",
+    "runAsUserId": "2a568f73-e217-40ca-b17d-a784d19fd43a",
+    "resource": "orders:processing",
+    "overlap": "queue",
+    "launch": {
+      "cwd": "/srv/archon/orders",
+      "workflowName": "process-order",
+      "inputs": {},
+      "isolation": { "kind": "in-place" }
+    },
+    "inputMapping": { "order_id": "/order/id" }
+  }
 }
 ```
 

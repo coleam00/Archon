@@ -1,6 +1,7 @@
 /** Owned event files for tests: written as `archon event` writes them, into a scratch directory. */
 import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import {
+  eventFileIds,
   type EventSourceEntry,
   getEventsPath,
   newEventFilePath,
@@ -16,11 +17,15 @@ import {
   type WebhookSourcePluginHost,
 } from './source-plugins';
 
-export interface TestSource extends Omit<EventSourceEntry, 'version'> {
+export interface TestSource extends Omit<EventSourceEntry, 'version' | 'config'> {
+  config: unknown;
   bindings?: readonly ConfiguredBinding[];
 }
 
-/** Writes each source and its bindings as owned files; returns the binding files, by id. */
+/**
+ * Writes each source and its bindings as owned files, over the file that already has the id;
+ * returns the binding files, by id.
+ */
 export async function writeEventFiles(
   sources: readonly TestSource[],
   directory = getEventsPath()
@@ -34,10 +39,12 @@ export async function writeEventFiles(
       doc: object
     ) => {
       const files = await readEventFiles(directory);
-      const path = newEventFilePath(files, kind, {
-        sourceInstanceId,
-        ...(bindingId === undefined ? {} : { bindingId }),
+      const ids = { sourceInstanceId, ...(bindingId === undefined ? {} : { bindingId }) };
+      const held = (kind === 'source' ? files.sources : files.bindings).find(({ value }) => {
+        const own = eventFileIds(value);
+        return own.sourceInstanceId === sourceInstanceId && own.bindingId === bindingId;
       });
+      const path = held?.file ?? newEventFilePath(files, kind, ids);
       await placeEventFile(directory, path, { version: 1, sourceInstanceId, ...doc });
       return path;
     };
