@@ -844,7 +844,7 @@ Ctrl-C stops following and leaves the run running, or paused when it is at a wai
 
 When the completed run's end caused a start that was refused at its [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item) or before launch, the command also prints that refusal, under `Its next stage was refused:`, as the run's record: a limit with how many of its starts were used and `archon trigger inspect <receipt-id>`, and for a start refused before launch the refused workflow, its binding, the reason, its fix, and what its refusal recorded moves it on, [`archon trigger retry --receipt <receipt-id> --binding <binding-id>`](#trigger) once that is fixed or, when retry does not apply, the route that works, with `archon trigger inspect <receipt-id>`; the item is then [`stopped`](/guides/workflow-triggers/#when-nothing-follows-a-run). The exit status stays `0`: the run itself completed. A start that a later drain by another process refuses is recorded on the run too; [`workflow get <run-id>`](#workflow-get) and the item show it.
 
-**Without following.** `--no-follow` returns once the start is admitted or queued and prints it. `--json` does the same and prints `{ "ok": true, "receiptId", "workflowName", "status", "runId", "start" }`: `status` is `admitted`, `queued` or `pending` (not prepared yet), and `runId` is the run once it is admitted or queued. A queued start has no run and no logs yet: the text says what it waits for, and [`workflow get <run-id>`](#workflow-get) says so until it is admitted. Follow an admitted run with [`workflow logs <run-id> --follow`](#workflow-logs), or wait for its next end or pause with [`workflow wait <run-id>`](#workflow-wait). A run started this way that pauses on a time or event wait continues only through a pass of [`workflow wake`](#workflow-wake): the install's wake job, `archon serve`, or one you run.
+**Without following.** `--no-follow` returns once the start is admitted or queued and prints it. `--json` does the same and prints `{ "ok": true, "receiptId", "workflowName", "status", "runId", "start" }`: `status` is `admitted`, `queued` or `pending` (not prepared yet), and `runId` is the run once it is admitted or queued. A queued start has no run and no logs yet: the text says what it waits for, and [`workflow get <run-id>`](#workflow-get) says so until it is admitted. Follow the run with [`workflow logs <run-id> --follow`](#workflow-logs), or wait for its next end or pause with [`workflow wait <run-id>`](#workflow-wait); both first wait for a queued start to be admitted. A run started this way that pauses on a time or event wait continues only through a pass of [`workflow wake`](#workflow-wake): the install's wake job, `archon serve`, or one you run.
 
 **Queued starts.** When another run holds the run's resource slot, its checkout or its item ([one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item)), the start is queued and admitted once the holder ends; `workflow run` follows it from the queue. `--no-queue` refuses such a start instead and withdraws its queued request (exit `2`, `refused`). `archon workflow runs --item <key>` lists queued starts, and `archon trigger withdraw --request <request-id>` withdraws one. See [Workflows that declare a resource](/guides/workflow-triggers/#workflows-that-declare-a-resource) for where a resource's capacity comes from.
 
@@ -1291,7 +1291,7 @@ The listing shows short 8-character run ids. `workflow run --adopt` and `--super
 
 Show detail for a single run by ID, regardless of status (unlike `status`, which is active-only). Use it to inspect both how execution progressed and, when declared, the workflow author's verdict. Exits non-zero when the run is not found.
 
-A start that is still [queued](#workflow-run) has a run id but no run yet. `workflow get` with its full id then says so and exits `0`: what holds its resource now, with the limit; the run or start it queued behind when that is something else, such as a checkout, an item or the [run limit](/reference/configuration/#run-limit); each [hold](#hold) that keeps it, and each [run hold](#run-holds) on a run it names, with the command that withdraws the hold; and the command that withdraws the start. A drain passes over a held start even when its resource has room. Once a drain admits it, the same command shows the run. `--verbose`, `--events` and `--throughput` add nothing, as there is no history. `--json` prints:
+A start that is still [queued](#workflow-run) has a run id but no run yet. `workflow get` with its full id then says so and exits `0`: what holds its resource now, with the limit; the run or start it queued behind when that is something else, such as a checkout, an item or the [run limit](/reference/configuration/#run-limit); each [hold](#hold) that keeps it, and each [run hold](#run-holds) on a run it names, with the command that withdraws the hold; and the command that withdraws the start. A drain passes over a held start even when its resource has room. Once a drain admits it, the same command shows the run. With `--chat-project-id`, a start of that project reads the same, and a start of another project is refused like an unknown id. `--verbose`, `--events` and `--throughput` add nothing, as there is no history. `--json` prints:
 
 ```json
 {
@@ -1634,7 +1634,7 @@ archon workflow artifacts <run-id> review/report.md # print one file's bytes
 archon workflow artifacts <run-id> review/report.md --json
 ```
 
-`<run-id>` accepts the same short ids as `workflow get`: a unique prefix from the project directory, or the full id from any directory.
+`<run-id>` accepts the same short ids as `workflow get`: a unique prefix from the project directory, or the full id from any directory. A start that is still [queued](#workflow-run) has no artifacts: the command says it is queued and exits `1`.
 
 The list is uncapped. Files under the engine's own `.archon` child are counted, not listed. `--json` returns `{ "runId", "artifactsDir", "files", "internalFiles", "unreadable" }`, where `artifactsDir` is the absolute directory and `unreadable` names directories the walk could not read. A run that wrote nothing lists no files and exits `0`. A run whose output location cannot be resolved exits `1` instead, so an empty list always means the run wrote nothing.
 
@@ -1696,6 +1696,11 @@ terminal status, and exits `1` if a terminal run never produced content or if th
 shrinks. Stopping the follower only stops the reader. It never resumes, cancels, or
 otherwise changes the run.
 
+A start that is still [queued](#workflow-run) has no transcript yet. Without `--follow`, the
+command says on stderr that it is queued and what it waits for, and exits `1`. With
+`--follow`, it says the same, waits until the start is admitted, and then follows its run. A
+start withdrawn or skipped meanwhile exits `1`.
+
 Transcripts can contain user prompts, tool inputs, and retained subprocess output. Treat
 access to the local file as access to the run's input and execution data.
 
@@ -1728,6 +1733,10 @@ archon workflow wait <run-id> --json --timeout 900
 
 There is no default timeout. Pass `--timeout <seconds>` when the host needs an upper bound.
 
+A start that is still [queued](#workflow-run) is waited for too: the command waits until a
+drain admits it, then waits on its run. `--timeout` covers both together. While a hold keeps
+the start, the wait lasts until the hold is withdrawn.
+
 `archon workflow wait --item <key>` waits on an [item](#items) instead of one run. It
 watches every run on the item that has not ended at call time, plus every run that starts
 on the item while it waits, and returns when the first of them reports something, as
@@ -1746,8 +1755,8 @@ Exit codes describe the command, not the run:
 | Exit | Meaning |
 | --- | --- |
 | `0` | The run reported something: it finished (`completed`, `failed` or `cancelled`), awaits a response, needs attention, has an overdue tool call while still running, or lost its execution owner. The status is data on stdout. |
-| `3` | The timeout passed with the run still live. The `--json` payload carries `observedStatus`. |
-| `1` | The wait itself failed: unknown run id, unreachable database, or output that could not be delivered. |
+| `3` | The timeout passed with the run still live, or its start still queued. The `--json` payload carries `observedStatus`, which is `queued` for such a start. |
+| `1` | The wait itself failed: unknown run id, a queued start that was withdrawn or skipped (`not_found`, with a `message` that says which), unreachable database, or output that could not be delivered. |
 
 Owner loss is also exit `0`: the wait obtained a typed answer, but Archon did not
 invent a terminal status or change the run. Its JSON result is `owner_lost` with the
@@ -1819,7 +1828,11 @@ When the owner cannot be checked from this host, the line adds `"ownerLiveness":
   "ownerLiveness": "unknown", "recordedOwner": { "host": "build-2", "pid": 4242, "uid": 501 } }
 ```
 
-Until that line the command prints nothing. A run that already has something to report answers on the first read and never prints the line.
+For a queued start, a line with `"observedStatus": "queued"` comes first, whose `start` is the
+document [`workflow get --json`](#workflow-get) prints for it. The line above follows once
+its run is admitted and watched.
+
+Until its first line the command prints nothing. A run that already has something to report answers on the first read and never prints the line.
 
 The run id may be the short prefix printed by `workflow runs`. Once the wait returns,
 inspect the run normally with `workflow get <run-id>`.

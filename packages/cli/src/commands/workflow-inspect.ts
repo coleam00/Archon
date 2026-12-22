@@ -45,6 +45,7 @@ import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
+import { type QueuedStart, queuedStartJson, queuedStartLines } from './queued-start-text';
 import {
   readWorkflowNotices,
   type RecordedWorkflowNotice,
@@ -173,10 +174,15 @@ async function stallMessageStatusLines(
   });
 }
 
+/** What `workflow wait` ends with: the run's own result, or a deadline before the run existed. */
+export type WaitOutcome =
+  | RunWaitResult
+  | { kind: 'deadline'; runId: string; observedStatus: 'queued' };
+
 export async function writeWaitOutcome(
   runId: string,
   resolvedId: string,
-  result: RunWaitResult,
+  result: WaitOutcome,
   json: boolean | undefined
 ): Promise<void> {
   if (json) await writeJsonLine(waitOutcomePayload(runId, resolvedId, result));
@@ -184,7 +190,7 @@ export async function writeWaitOutcome(
 }
 
 /** The `--json` value `workflow wait` prints for one run: `runId` is the id as the caller gave it. */
-export function waitOutcomePayload(runId: string, resolvedId: string, result: RunWaitResult) {
+export function waitOutcomePayload(runId: string, resolvedId: string, result: WaitOutcome) {
   if (result.kind === 'not_found')
     return { ok: false, runId, action: 'wait', error: 'not_found' } as const;
   return {
@@ -200,7 +206,7 @@ export function waitOutcomePayload(runId: string, resolvedId: string, result: Ru
 }
 
 /** One human-readable line naming the run and what it needs. */
-export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): string {
+export function formatWaitOutcome(watchedRunId: string, result: WaitOutcome): string {
   switch (result.kind) {
     case 'deadline':
       return `Timed out waiting on run ${watchedRunId} — still ${result.observedStatus}.`;
@@ -250,7 +256,8 @@ export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): 
 }
 
 /**
- * Say once, on stderr, that the wait is now watching the run.
+ * Say once, on stderr, that the wait is now watching the run. A wait on a queued start says
+ * so first (`announceWaitQueued`), as there is no run to watch yet.
  *
  * Until this line the command is completely silent, and neither a human nor a host
  * can tell an attached wait from one still resolving the id — or from one that died
@@ -274,19 +281,38 @@ export function announceWaitAttached(
   ownerLiveness?: UnknownOwnerLiveness
 ): Promise<void> {
   const recordedOwner = ownerLiveness?.recordedOwner;
+  const text = ownerLiveness ? ` ${describeUnknownOwner(recordedOwner)}` : '';
+  return announceWaiting(watchedRunId, observedStatus, json, text, {
+    ...(ownerLiveness ? { ownerLiveness: ownerLiveness.kind } : {}),
+    ...(recordedOwner ? { recordedOwner } : {}),
+  });
+}
+
+/** Say on stderr that the wait is waiting for a queued start's run, and what the start waits for. */
+export function announceWaitQueued(queued: QueuedStart, json?: boolean): Promise<void> {
+  const text = `\n${queuedStartLines(queued).join('\n')}`;
+  return announceWaiting(queued.request.id, 'queued', json, text, {
+    start: queuedStartJson(queued),
+  });
+}
+
+function announceWaiting(
+  runId: string,
+  observedStatus: WorkflowRunStatus | 'queued',
+  json: boolean | undefined,
+  text: string,
+  fields: Record<string, unknown>
+): Promise<void> {
   const line = json
     ? JSON.stringify({
         ok: true,
         action: 'wait',
-        runId: watchedRunId,
+        runId,
         result: 'waiting',
         observedStatus,
-        ...(ownerLiveness ? { ownerLiveness: ownerLiveness.kind } : {}),
-        ...(recordedOwner ? { recordedOwner } : {}),
+        ...fields,
       })
-    : `Waiting on run ${watchedRunId} — currently ${observedStatus}.${
-        ownerLiveness ? ` ${describeUnknownOwner(recordedOwner)}` : ''
-      }`;
+    : `Waiting on run ${runId} — currently ${observedStatus}.${text}`;
   return writeStderr(`${line}\n`);
 }
 

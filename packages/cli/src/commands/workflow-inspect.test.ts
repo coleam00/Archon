@@ -27,7 +27,7 @@ import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { EngineTablesLostError } from '@archon/core/db/postgres-tables';
 import type { WorkflowEventRow } from '@archon/core/schemas/workflow-event';
-import { QUEUED_START } from '../test-support/queued-start-fixture';
+import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
 import { type QueuedStart, queuedStartLines } from './queued-start-text';
 import { workflowGetCommand, workflowStatusCommand } from './workflow-query';
 import { buildNodeSummaries, formatFanOutOutcome } from './workflow-node-summaries';
@@ -1396,19 +1396,8 @@ describe('workflowGetCommand', () => {
 
   describe('an id whose start has no run', () => {
     const id = QUEUED_START.request.id;
-    /** A host whose store holds no run `id` and answers its start `request`. */
-    function startHost(request: Partial<QueuedStart['request']>) {
-      const host = createTestWorkflowHost();
-      const getWorkflowRun = mock(async (): Promise<WorkflowRun | null> => null);
-      host.deps.store.getWorkflowRun = getWorkflowRun;
-      host.deps.store.getResourceStartRequest = async () => ({
-        ...QUEUED_START.request,
-        ...request,
-      });
-      host.deps.store.listResourceSlots = async () => [QUEUED_START.slot];
-      host.deps.store.listHeldStarts = async () => [];
-      return { host, getWorkflowRun };
-    }
+    const startHost = (request: Partial<QueuedStart['request']>) =>
+      queueStart(createTestWorkflowHost(), request);
 
     it('says a queued start waits and what holds its slot, and exits 0', async () => {
       const { host } = startHost({});
