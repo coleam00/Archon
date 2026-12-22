@@ -278,6 +278,63 @@ test('an unchanged trigger file starts the start as its receipt froze it', async
   });
 });
 
+// A row this binary cannot read: malformed JSON, or a field another binary wrote in a shape
+// this one refuses. An unknown key would not do: a stored intent drops those and still reads.
+for (const damage of ['malformed', 'retyped'] as const) {
+  test(`an unreadable pending start is reported by its receipt and binding, and the others still start: ${damage}`, async () => {
+    const setupped = await setup();
+    await stage(['issue']);
+    await trigger(afterA({ issue: { input: 'issue' } }));
+    const damaged = await endA(setupped, 'Fix the login page');
+    const healthy = await endA(setupped, 'Fix the signup page');
+    const row = await getDatabase().query<{ intent: string }>(
+      'SELECT intent FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1',
+      [damaged]
+    );
+    const intent =
+      damage === 'malformed'
+        ? '{'
+        : JSON.stringify({ ...JSON.parse(row.rows[0]!.intent), overlap: 'future-policy' });
+    await getDatabase().query(
+      'UPDATE remote_agent_start_receipt_bindings SET intent = $2 WHERE receipt_id = $1',
+      [damaged, intent]
+    );
+
+    // A caller naming receipts sees the damage of the ones it named, and only those.
+    const named = (receiptIds: string[]) =>
+      setupped.store.listPendingStartBindings({ hostId: 'host', receiptIds });
+    expect(await named([damaged])).toMatchObject([
+      { receiptId: damaged, error: expect.any(Error) },
+    ]);
+    expect(await named([healthy])).toMatchObject([{ receiptId: healthy, bindingId: 'stage-b' }]);
+
+    for (const _pass of [1, 2]) {
+      const error = await setupped.pass().catch((caught: unknown) => caught);
+      if (!(error instanceof ResourceStartDrainError)) throw new Error('expected drain failure');
+      expect(error.failures).toHaveLength(1);
+      expect(error.failures[0]?.receiptId).toBe(damaged);
+      const message = String(error.failures[0]?.error);
+      expect(message).toContain(damaged);
+      expect(message).toContain("'stage-b'");
+      expect(message).toContain(damage === 'malformed' ? 'JSON' : 'overlap');
+      // Never claimed: it stays pending for an operator to repair or remove.
+      expect(
+        (
+          await getDatabase().query(
+            'SELECT preparation_status FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1',
+            [damaged]
+          )
+        ).rows
+      ).toEqual([{ preparation_status: 'pending' }]);
+    }
+    expect(await startedInputs(setupped, healthy)).toEqual({
+      status: 'admitted',
+      inputs: { issue: 'Fix the signup page' },
+    });
+    expect(setupped.started).toHaveLength(1);
+  });
+}
+
 /** Fill the capacity-1 `pool` with a holder, and the release that frees it. */
 async function holdPool({ store, codebaseId }: Setup): Promise<() => Promise<void>> {
   const holder: PreparedWorkflowLaunch = {

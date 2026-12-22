@@ -4,7 +4,10 @@ import {
   emitWorkflowNotice,
 } from '../workflow-notice';
 import { resourceStartFixtures } from '../resource-start-conformance';
-import { SourceReceiptDigestConflictError } from '../resource-start-store';
+import {
+  SourceReceiptDigestConflictError,
+  type DamagedStartReceipt,
+} from '../resource-start-store';
 import {
   RUN_ENDED_SOURCE_ACTOR,
   type ResourceStartBindingIntent,
@@ -410,6 +413,32 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
         })
       ).toMatchObject([{ receiptId: named.receipt.id }]);
       expect(await store.listPendingStartBindings({ hostId: 'host', receiptIds: [] })).toEqual([]);
+    });
+    test('an unreadable pending binding is reported beside the others and does not count toward the limit', async () => {
+      // Bindings created in the same instant order by id, so the damaged one reads first.
+      const older = acceptance();
+      const newer = { ...acceptance(), receipt: { ...acceptance().receipt, deliveryId: 'newer' } };
+      newer.bindings[0] = { ...binding, bindingId: 'next' };
+      await store.acceptStartReceipt(older);
+      await store.acceptStartReceipt(newer);
+      await harness.damageStartBinding(older.receipt.id, binding.bindingId);
+
+      const listed = await store.listPendingStartBindings({ hostId: 'host', limit: 1 });
+      const damaged = listed.filter((entry): entry is DamagedStartReceipt => 'document' in entry);
+      expect(damaged).toHaveLength(1);
+      expect(damaged[0]?.error).toBeInstanceOf(Error);
+      expect('bindingId' in (damaged[0] ?? {})).toBe(false);
+      // The file store keeps a receipt as one document and cannot name it once it is damaged.
+      const receiptId = damaged[0]?.receiptId;
+      if (receiptId !== undefined) expect(receiptId).toBe(older.receipt.id);
+      expect(listed.filter(entry => !('document' in entry))).toMatchObject([
+        {
+          receiptId: newer.receipt.id,
+          bindingId: 'next',
+          status: 'pending',
+          intent: { bindingId: 'next' },
+        },
+      ]);
     });
     test('preparation failure and reset require the exact current owner', async () => {
       const store = harness.store,

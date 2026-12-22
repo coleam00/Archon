@@ -1,12 +1,14 @@
 /**
  * Decoding a stored start: a binding row's intent (`readStoredIntent`) and a request row's
  * disposition, which admission and the receipt reads share, and the receipt reads themselves
- * (`archon trigger list` and `trigger inspect`).
+ * (`archon trigger list` and `trigger inspect`). The host's pending-binding list decodes each
+ * row on its own, so one unreadable row cannot hide every pending start on the host.
  */
 import { z } from 'zod';
 import { storedBindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import { validateStartReceiptLimit } from '@archon/workflows/resource-start-store';
 import type {
+  PendingStartBindingInspection,
   ResourceStartRequestInspection,
   StartBindingInspection,
   StartReceiptInspection,
@@ -257,18 +259,55 @@ export async function listStartReceipts(
   }));
 }
 
+/**
+ * Each row is decoded on its own, so one unreadable row cannot hide every pending start on the
+ * host: it comes back as a damaged entry naming its receipt and binding, and reading goes on
+ * until `limit` bindings are found, since damaged entries do not count toward it.
+ */
 export async function listPendingStartBindings(options: {
   hostId: string;
   limit?: number;
   receiptIds?: readonly string[];
-}): Promise<StartBindingInspection[]> {
-  const receiptIds = options.receiptIds;
+}): Promise<PendingStartBindingInspection[]> {
+  const { receiptIds, limit = 100 } = options;
   if (receiptIds?.length === 0) return [];
-  const params: unknown[] = [options.hostId, options.limit ?? 100];
-  const receiptFilter = receiptIds ? ` AND b.receipt_id IN (${sqlInList(params, receiptIds)})` : '';
-  const result = await getDatabase().query<Record<string, unknown>>(
-    `SELECT b.*, (${retryingReceiptSql} LIMIT 1) AS retried_by FROM remote_agent_start_receipt_bindings b WHERE b.host_id = $1 AND b.preparation_status IN ('pending','failed')${receiptFilter} ORDER BY b.created_at, b.binding_id LIMIT $2`,
-    params
-  );
-  return result.rows.map(inspectBinding);
+  const listed: PendingStartBindingInspection[] = [];
+  for (let read = 0, bindings = 0; bindings < limit; ) {
+    const params: unknown[] = [options.hostId];
+    const receiptFilter = receiptIds
+      ? ` AND b.receipt_id IN (${sqlInList(params, receiptIds)})`
+      : '';
+    const wanted = limit - bindings;
+    const page = `LIMIT $${String(params.push(wanted))} OFFSET $${String(params.push(read))}`;
+    const { rows } = await getDatabase().query<Record<string, unknown>>(
+      `SELECT b.*, (${retryingReceiptSql} LIMIT 1) AS retried_by FROM remote_agent_start_receipt_bindings b WHERE b.host_id = $1 AND b.preparation_status IN ('pending','failed')${receiptFilter} ORDER BY b.created_at, b.binding_id ${page}`,
+      params
+    );
+    for (const row of rows) {
+      const entry = pendingBinding(row);
+      if (!('document' in entry)) bindings += 1;
+      listed.push(entry);
+    }
+    read += rows.length;
+    if (rows.length < wanted) break;
+  }
+  return listed;
+}
+
+function pendingBinding(row: Record<string, unknown>): PendingStartBindingInspection {
+  try {
+    return inspectBinding(row);
+  } catch (cause) {
+    const receiptId = String(row.receipt_id);
+    const bindingId = String(row.binding_id);
+    // The parse error's text goes in the message: drain reports render only `message`.
+    return {
+      document: `remote_agent_start_receipt_bindings(${receiptId}, ${bindingId})`,
+      receiptId,
+      error: new Error(
+        `Unreadable start binding '${bindingId}' of receipt '${receiptId}': ${cause instanceof Error ? cause.message : String(cause)}; repair or remove that row of remote_agent_start_receipt_bindings`,
+        { cause }
+      ),
+    };
+  }
 }
