@@ -39,6 +39,7 @@ import {
 import { groupUntilBash } from './until-bash';
 import { checkLoopCompletion, loopCompletedNotice } from '../../loop-completion';
 import { restorePreviousIteration } from './previous-iteration';
+import { ownerCursorsFromRounds } from './sessions';
 
 interface ResumeShape {
   loopOwnedWaitMeta: Extract<WorkflowWaitContext, { owner: 'loop_group' }> | undefined;
@@ -68,16 +69,18 @@ export function readLoopGroupResume(
   const { loopOwnedWaitMeta, isEscalatedWaitResume } = shape;
   const resumeIteration = loopOwnedWaitMeta?.iteration ?? 0;
   if (isEscalatedWaitResume) progress.lastStartedIteration = resumeIteration;
-  const bodySessionCursors = restoreBodySessionCursors(node, bodyNodes, {
-    ...shape,
-    enclosingPauseFrame,
-  });
   // Leaf rows already own prior spend; only its completeness proof carries into this segment.
   progress.usage.costPartial = hasIncompleteGroupCost(ctx, ownerInvocationKey);
   const { startIteration, restoredIteration, interruptedRound } = startOf(
     { ...shape, resumeIteration, enclosingPauseFrame, interrupted },
     progress
   );
+  const bodySessionCursors = restoreBodySessionCursors(node, bodyNodes, {
+    ...shape,
+    enclosingPauseFrame,
+    interrupted,
+    startIteration,
+  });
   // max_iterations bounds autonomous work. An answer authorizes one fresh iteration even
   // after that bound: resuming an attention wait, which did no work while paused.
   const answered = isEscalatedWaitResume && loopOwnedWaitMeta?.kind === 'attention';
@@ -126,11 +129,12 @@ function startOf(
   }
   if (interrupted === undefined) return { ...paused, startIteration: 1 };
   progress.lastStartedIteration = interrupted.iteration;
-  const done = interrupted.exhausted || interrupted.finished;
+  const { iteration, finished, exhausted } = interrupted;
+  const done = exhausted || finished;
   return {
-    startIteration: done ? interrupted.iteration + 1 : interrupted.iteration,
-    restoredIteration: interrupted.iteration,
-    interruptedRound: { ...interrupted, done },
+    startIteration: done ? iteration + 1 : iteration,
+    restoredIteration: iteration,
+    interruptedRound: { iteration, finished, exhausted, done },
   };
 }
 
@@ -259,7 +263,8 @@ function enclosingPauseFrameOf(
 /**
  * Restore the owner sessions of body nodes that resume an enclosing source or declare
  * `context: same`, and the exports of direct nested groups, from the pause this run
- * resumes or an enclosing group's pause frame. A `same` node with no restored cursor
+ * resumes or an enclosing group's pause frame, or after a failure or kill from the records
+ * of the rounds that do not run again. A `same` node with no restored cursor
  * starts its first round. Undefined when nothing in the body resumes or continues a
  * session context; a group whose consumers all resume same-body sources still
  * returns an (empty) map so a nested pause resumes inside the paused iteration.
@@ -267,7 +272,11 @@ function enclosingPauseFrameOf(
 function restoreBodySessionCursors(
   node: LoopGroupNode,
   bodyNodes: readonly DagNode[],
-  shape: ResumeShape & { enclosingPauseFrame: { iteration: number } | undefined }
+  shape: ResumeShape & {
+    enclosingPauseFrame: { iteration: number } | undefined;
+    interrupted: InterruptedIteration | undefined;
+    startIteration: number;
+  }
 ): Map<string, SessionCursor> | undefined {
   if (sourcesResumedWithin(node).size === 0 && !bodyNodes.some(n => isNodeContextSame(n.context)))
     return undefined;
@@ -279,7 +288,6 @@ function restoreBodySessionCursors(
       isLoopGroupNode(n) ? exportableSources(n).map(s => exportedSessionKey(n.id, s)) : []
     ),
   ]);
-  const bodySessionCursors = new Map<string, SessionCursor>();
   if (shape.rawLoopWait && !shape.isEscalatedWaitResume) {
     throw new Error(
       `Loop group '${node.id}' cannot restore named owner sessions: invalid loop wait state.`
@@ -291,8 +299,11 @@ function restoreBodySessionCursors(
     restoredOwnerCursors === undefined &&
     shape.enclosingPauseFrame === undefined
   ) {
-    return bodySessionCursors;
+    return shape.interrupted === undefined
+      ? new Map()
+      : ownerCursorsFromRounds(node, bodyNodes, shape.interrupted.rounds, shape.startIteration);
   }
+  const bodySessionCursors = new Map<string, SessionCursor>();
   const parsed = bodySessionCursorsSchema.safeParse(
     restoredOwnerCursors ?? pausedBodySessionCursors(shape)
   );
