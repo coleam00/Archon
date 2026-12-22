@@ -2671,7 +2671,7 @@ describe('receipt policies in the CLI host', () => {
     const root = mkdtempSync(join(tmpdir(), 'cli-verbose-not-version-'));
     expect(spawnSync('git', ['init', '-q', '.'], { cwd: root }).status).toBe(0);
     try {
-      // A process: --verbose sets the level module loggers take when they are created.
+      // A process: --verbose sets the level of every logger in it.
       const result = spawnSync(process.execPath, [CLI_ENTRY, '-v', 'workflow', 'list'], {
         cwd: root,
         encoding: 'utf8',

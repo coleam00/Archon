@@ -20,7 +20,6 @@ import {
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
 import { readOpenWorkRuns } from '../operations/open-work';
-import { getLog as workflowRunLog } from './workflow-run-shared';
 import {
   ask,
   completeWithAsks,
@@ -163,9 +162,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       const harness = await makeHarness();
       const logs: string[] = [];
       const previousLevel = rootLogger.level;
-      const previousSqlLevel = workflowRunLog().level;
       rootLogger.level = 'error';
-      workflowRunLog().level = 'error';
       try {
         const parent = await startOnItem(harness);
         const child = await createOnItem(harness, parent);
@@ -217,7 +214,6 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       } finally {
         setLogSink(undefined);
         rootLogger.level = previousLevel;
-        workflowRunLog().level = previousSqlLevel;
         await harness.close();
       }
     }
