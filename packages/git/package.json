@@ -57,6 +57,9 @@
       "src/worktree-command.test.ts"
     ],
     [
+      "src/fetch.test.ts"
+    ],
+    [
       "src/branch.test.ts"
     ],
     [

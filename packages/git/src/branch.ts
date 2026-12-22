@@ -5,6 +5,7 @@ import { GitFailure } from './errors';
 import { inspectRemoteDefaultBranch } from './remote-branches';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
+import { fetchWithRetry } from './fetch';
 import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import type { RepoPath, BranchName, WorktreePath } from './types';
 import { toBranchName } from './types';
@@ -379,9 +380,7 @@ export async function isRevCoveredBy(
 ): Promise<boolean> {
   if (!(await hasCommitObject(workingPath, headSha))) {
     try {
-      await execFileAsync('git', ['-C', workingPath, 'fetch', '--no-tags', remote, headSha], {
-        timeout: 60000,
-      });
+      await fetchWithRetry(workingPath, ['--no-tags', remote, headSha], { timeout: 60000 });
     } catch (error) {
       throw new GitFailure(
         'coverage_fetch',

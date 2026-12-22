@@ -1,6 +1,6 @@
 import { lstat } from 'fs/promises';
 import { isMissingPathError } from '@archon/paths/missing-path';
-import { GitFailure } from './errors';
+import { exitedUnclassified } from './errors';
 import { execFileAsync } from './exec';
 import { GIT_TIMEOUT_MS, GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import { SHORT_LOCK_WAIT_MS, waitOutGitLocks } from './lock-wait';
@@ -59,9 +59,7 @@ export interface RepoWithRunner {
  * - `add`: a post-checkout hook can exit 128 as well, after the checkout exists. It is
  *   repeated only while nothing is at its path, which this host must be able to see.
  *
- * `git fetch` reads the entries too, and neither this function nor the check covers it. On a
- * half-written entry it exits 1, or 128 when it writes a local branch. A fetch is repeated
- * only where it goes through `fetchWithRetry`, and not every engine fetch does.
+ * `git fetch` reads the entries too; `fetchWithRetry` owns that wait.
  *
  * `worktree prune`, `branch --no-track`, `branch --set-upstream-to`, `checkout -b` and
  * `checkout --detach` succeed whatever another entry holds.
@@ -88,7 +86,7 @@ export async function runWorktreeCommand(
     { event: `worktree_${command.run.replaceAll('-', '_')}`, path },
     SHORT_LOCK_WAIT_MS,
     async error =>
-      diedUnclassified(error) && (command.run !== 'add' || (await nothingAt(command.path)))
+      exitedUnclassified(error, [128]) && (command.run !== 'add' || (await nothingAt(command.path)))
   );
   return stdout;
 }
@@ -156,16 +154,6 @@ function timeoutFor(command: WorktreeCommand): number {
     case 'force-delete-branch':
       return GIT_TREE_TIMEOUT_MS;
   }
-}
-
-/**
- * Whether git died (exit 128) for a reason nobody has classified: a missing repository is an
- * answer, not a wait. A runner's failure may be a plain error; `docker exec` passes git's
- * exit code through and uses others for its own failures.
- */
-function diedUnclassified(error: unknown): boolean {
-  if (error instanceof GitFailure && error.kind !== 'unclassified') return false;
-  return error instanceof Error && 'code' in error && error.code === 128;
 }
 
 /** A path that cannot be read counts as taken, and so does a dangling link. */

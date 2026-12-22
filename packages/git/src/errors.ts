@@ -50,3 +50,18 @@ function gitFailureEvidence(
     ...('signal' in cause && typeof cause.signal === 'string' ? { signal: cause.signal } : {}),
   };
 }
+
+/**
+ * Whether git exited with one of `codes` for a reason nobody has classified: a missing
+ * repository is an answer, not a wait. A caller's own runner may fail with a plain error;
+ * `docker exec` passes git's exit code through and uses others for its own failures.
+ */
+export function exitedUnclassified(error: unknown, codes: readonly number[]): boolean {
+  if (error instanceof GitFailure && error.kind !== 'unclassified') return false;
+  return (
+    error instanceof Error &&
+    'code' in error &&
+    typeof error.code === 'number' &&
+    codes.includes(error.code)
+  );
+}
