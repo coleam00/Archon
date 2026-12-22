@@ -52,6 +52,24 @@ async function descendantIds(store: IWorkflowStore, runId: string): Promise<stri
 }
 
 /**
+ * Whether sub-run `id` has ended, or no process executes it and this call recorded its end. A
+ * pending one may start meanwhile, so it reads as unended until the next look.
+ */
+async function endRequestedSubrun(
+  store: IWorkflowStore,
+  id: string,
+  asked: RunStopRequest | undefined
+): Promise<boolean> {
+  const child = await store.getWorkflowRun(id);
+  if (!child || isTerminalRunStatus(child.status)) return true;
+  if (!asked && readRunStopRequest(child.metadata) === undefined) return false;
+  const pendingOnly = child.status === 'pending';
+  if (!pendingOnly && !noExecutorCanWrite(child)) return false;
+  await store.cancelWorkflowRun(id, { cancel_reason: 'operator' }, { pendingOnly });
+  return !pendingOnly;
+}
+
+/**
  * End the sub-runs under `runId` that were asked to stop, before this execution goes on from
  * them. One that paused and left the process has no executor to record its end, so this one does;
  * whether one is left is asked of the process (`noExecutorCanWrite`).
@@ -67,20 +85,7 @@ async function endRequestedSubruns(
   asked: RunStopRequest | undefined
 ): Promise<void> {
   for (const id of (await descendantIds(store, runId)).reverse())
-    for (;;) {
-      const child = await store.getWorkflowRun(id);
-      if (!child || isTerminalRunStatus(child.status)) break;
-      const cancel = { cancel_reason: 'operator' } as const;
-      if (child.status === 'pending') {
-        if (!asked || (await store.cancelWorkflowRun(id, cancel, { pendingOnly: true })).cancelled)
-          break;
-      } else if (asked || readRunStopRequest(child.metadata) !== undefined) {
-        if (noExecutorCanWrite(child)) {
-          await store.cancelWorkflowRun(id, cancel);
-          break;
-        }
-      }
-      if (!asked) break;
+    while (!(await endRequestedSubrun(store, id, asked)) && asked) {
       await store.requestRunStop(id, asked);
       await new Promise(resolve => setTimeout(resolve, SUBRUN_END_POLL_MS));
     }

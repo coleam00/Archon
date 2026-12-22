@@ -3434,7 +3434,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Cancel a pending or running run, by run id or by item */
+    /** Cancel a run that has not ended, by run id or by item */
     post: {
       parameters: {
         query?: never;
