@@ -66,6 +66,11 @@ export function eventBindingId(value: unknown): string | undefined {
   return typeof bindingId === 'string' ? bindingId : undefined;
 }
 
+/** A generated document as `pack bindings` writes it to a file. */
+export function fileText(document: unknown): string {
+  return `${JSON.stringify(document, null, 2)}\n`;
+}
+
 /** Whether adding a label starts an event binding, so the user may choose its labellers. */
 export function isLabelBinding(binding: unknown): boolean {
   return (

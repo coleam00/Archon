@@ -130,6 +130,14 @@ async function fileOf(directory: string, id: string, repo = WIDGETS): Promise<st
 }
 const owned = (id: string, repo?: string) => fileOf('events/bindings', id, repo);
 const generated = (id: string) => fileOf(`bindings/${WIDGETS}`, id);
+/** Runs a printed command, as a shell reads its words. */
+const run = (command: string) =>
+  did(
+    ...command
+      .split(' ')
+      .slice(1)
+      .map(word => word.replace(/^'(.*)'$/, '$1'))
+  );
 const idOf = (file: string) => basename(file, '.json');
 
 const source = async (sourceInstanceId: string, module = 'archon:github') => {
@@ -161,7 +169,7 @@ describe('the event bindings of a pack apply', () => {
     expect(status).toBe(0);
     expect(stdout).not.toContain('archon event add');
     const first = await tree(home);
-    expect(JSON.parse(first['events/sources/github.json'] ?? '')).toMatchObject({
+    expect(JSON.parse(first[join('events', 'sources', 'github.json')] ?? '')).toMatchObject({
       ...{ module: 'archon:github', observe: { everySeconds: 60 } },
     });
     expect((await read(await owned('intake'))).sourceInstanceId).toBe('github');
@@ -258,7 +266,7 @@ describe('the event bindings of a pack apply', () => {
     expect(await refusal('--labellers', 'octo')).toContain('--labellers octo');
 
     // The commands it names put the pack's binding back, with the settings as they were.
-    for (const { drop } of kept) await did(...drop.replace(/^archon /, '').split(' '));
+    for (const { drop } of kept) await run(drop);
     for (const file of edited)
       expect((await read(file)).binding.resource).toEqual(expect.stringContaining(':two'));
     expect((await read(edited[0] ?? '')).settings).toEqual({ labellers: ['Wirasm'] });
@@ -272,8 +280,124 @@ describe('the event bindings of a pack apply', () => {
     await writePack(OPENED);
     const [gone] = (await apply()).events.edited;
     expect(gone).toMatchObject({ dropped: true });
-    await did(...(gone?.drop ?? '').replace(/^archon /, '').split(' '));
+    await run(gone?.drop ?? '');
     await expect(owned('intake')).rejects.toThrow();
+  });
+
+  describe("which of the bindings run is the user's choice", () => {
+    const CLOSED = eventBinding('closed', '{ kind: issue.lifecycle, actions: [closed] }');
+    const v = (resource: string) => [
+      eventBinding('intake', LABEL('factory'), resource),
+      eventBinding('opened', '{ kind: issue.lifecycle, actions: [opened] }', resource),
+    ];
+    const leftOut = ({ events: { left } }: Applied) =>
+      left.flatMap(binding => ('register' in binding ? [binding] : []));
+    const registered = async () =>
+      Object.keys(await events())
+        .filter(file => file.startsWith('bindings'))
+        .map(file => /widgets-(\w+)-/.exec(file)?.[1]);
+
+    test('one the user removed stays out through updates, and the printed command registers it for good', async () => {
+      await writePack(...v('one'));
+      await apply('--labellers', 'Wirasm');
+      const intake = idOf(await owned('intake'));
+      await did('event', 'remove', intake);
+
+      for (const version of ['two', 'three']) {
+        await writePack(...v(version));
+        const planned = await apply('--dry-run');
+        const applied = await apply();
+        expect(planned.events).toEqual(applied.events);
+        expect(leftOut(applied).map(({ name }) => name)).toEqual([intake]);
+        expect(applied.events).toMatchObject({
+          added: [],
+          new: [],
+          replaced: [expect.any(String)],
+        });
+        expect(await registered()).toEqual(['opened']);
+      }
+      const { stdout } = await archon(...applyArgs(WIDGETS, []));
+      const [left] = leftOut(await apply('--labellers', 'octo'));
+      expect(stdout).toContain(left?.register);
+
+      await run(left?.register ?? '');
+      expect(await read(await owned('intake'))).toMatchObject({
+        binding: { resource: expect.stringContaining(':three') },
+        settings: { labellers: ['octo'] },
+      });
+      await writePack(...v('four'));
+      const updated = await apply();
+      expect(updated.events).toMatchObject({ left: [], replaced: [intake, expect.any(String)] });
+      expect((await read(await owned('intake'))).settings).toEqual({ labellers: ['octo'] });
+    });
+
+    const plain = applyArgs(WIDGETS, []).filter(flag => flag !== '--apply');
+
+    test('an install that has four of seven keeps four', async () => {
+      const ids = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'];
+      const seven = (resource: string) =>
+        ids.map(id =>
+          eventBinding(id, '{ kind: issue.lifecycle, actions: [opened] }', `${id}-${resource}`)
+        );
+      // All were written, as an apply before 0.21 left them, and four were added by hand.
+      await writePack(...seven('one'));
+      expect((await archon(...plain)).status).toBe(0);
+      await source('production');
+      for (const id of ids.slice(0, 4)) await did('event', 'add', await generated(id));
+
+      for (const version of ['two', 'three']) {
+        await writePack(...seven(version));
+        const applied = await apply();
+        expect(applied.events.replaced).toHaveLength(4);
+        expect(leftOut(applied)).toHaveLength(3);
+        expect(await registered()).toEqual(ids.slice(0, 4));
+      }
+    });
+
+    test('with only some ever written, or all written again without an apply, the rest stay out', async () => {
+      await source('production');
+      await writePack(INTAKE, OPENED, CLOSED);
+      // Nothing says the pack had no others, so none of them counts as new.
+      expect((await archon(...plain, '--only', 'opened')).status).toBe(0);
+      await did('event', 'add', await generated('opened'));
+      expect(leftOut(await apply())).toHaveLength(2);
+
+      await did('event', 'remove', idOf(await owned('opened')));
+      expect((await archon(...plain, '--force')).status).toBe(0);
+      expect(leftOut(await apply())).toHaveLength(3);
+      expect(await registered()).toEqual([]);
+    });
+
+    test('one the pack gained is registered and named as new, beside one left out', async () => {
+      await writePack(INTAKE, OPENED);
+      expect((await apply()).events.new).toEqual([]);
+      await did('event', 'remove', idOf(await owned('intake')));
+      await writePack(INTAKE, OPENED, CLOSED);
+      const { stdout } = await archon(...applyArgs(WIDGETS, ['--dry-run']));
+      const applied = await apply();
+      const closed = idOf(await owned('closed'));
+      expect(applied.events).toMatchObject({ added: [closed], new: [closed] });
+      expect(stdout).toContain(`${closed} (new in the pack)`);
+      expect(await registered()).toEqual(['closed', 'opened']);
+    });
+
+    test('with every one removed, and the source too, none comes back until its command is run', async () => {
+      await writePack(INTAKE);
+      await apply('--labellers', 'Wirasm');
+      await did('event', 'remove', idOf(await owned('intake')));
+      await did('event', 'source', 'remove', 'github');
+      const applied = await apply();
+      expect(applied.events).toMatchObject({ added: [], sources: [] });
+      expect(await events()).toEqual({});
+      const [left] = leftOut(applied);
+      // The removed file was the only place that said who may start it.
+      expect(left?.labellers).toBeNull();
+      await run(`${left?.register ?? ''} --labellers Wirasm`);
+      expect(await registered()).toEqual(['intake']);
+      // Its source came with it.
+      expect(Object.keys(await events())).toContain(join('sources', 'github.json'));
+      expect((await apply()).events).toMatchObject({ left: [], added: [] });
+    });
   });
 
   test('a trigger file without a digest is replaced when it equals its --out copy, and kept when it does not', async () => {
@@ -440,6 +564,7 @@ describe('the event bindings of a pack apply', () => {
       expect(await refusal()).toContain('--only third --labellers');
       const flags = applyArgs(WIDGETS, []).filter(flag => flag !== '--apply');
       expect((await archon(...flags, '--only', 'third', '--labellers', 'Cole')).status).toBe(0);
+      await did('event', 'add', await generated('third'));
       await apply();
       expect(await labellers('third')).toEqual(['Cole']);
       expect(await labellers('more')).toEqual(['octo']);

@@ -3,7 +3,10 @@
  * event files (`event-files`), by the rule every other set of files follows (`planApply`).
  *
  * A binding is matched by its id. It stays with the source that has it and keeps its settings.
- * Only a new one needs a source chosen, and the install's first one gets the default source.
+ * Which of the pack's bindings run is the user's choice too (`standingOf`): the first apply
+ * registers all of them, a later one only those the pack has gained, and one the user removed
+ * or never registered stays out and is named. Only a binding being added needs a source
+ * chosen, and the install's first one gets the default source.
  * No apply widens who may start work: a new label binding takes the labellers the pack's
  * others have.
  */
@@ -29,6 +32,8 @@ import {
   type HeldBinding,
   loadProblem,
   packSource,
+  type PlannedSource,
+  plannedSource,
   registeredDocument,
   sourceIds,
 } from './event-registration';
@@ -47,22 +52,35 @@ import {
 import { eventBindingId, generatedPart, isLabelBinding, sortedJson } from './pack-generated';
 import type { Generated } from './pack-next-steps';
 
-/** A source the pack's bindings are with; `created` when this apply adds it. */
-export interface PlannedSource {
-  entry: EventSourceEntry;
+/** One of the pack's bindings the install does not run, which the apply does not add. */
+export interface LeftOut {
+  name: string;
+  /** Its copy in `--out`, which `register` adds. */
   file: string;
-  created: boolean;
+  register: string;
+  /** Of a label binding: who alone may start it once registered; null for anyone. */
+  labellers?: string[] | null;
 }
+
+/** A binding the pack dropped whose registered file, written by hand, differs from its copy. */
+interface LeftRegistered {
+  name: string;
+  file: string;
+  remove: string;
+}
+export type LeftBinding = LeftOut | LeftRegistered;
 
 export interface EventsPlan {
   directory: string;
   /** Named by binding id. */
   plan: ApplyPlan;
   sources: PlannedSource[];
-  /** Bindings the pack dropped whose registered file, written by hand, differs from its copy. */
-  left: { name: string; file: string; remove: string }[];
+  /** Bindings the apply leaves as they are, each with the command that changes that. */
+  left: LeftBinding[];
   /** New label bindings no list of labellers limits. */
   open: string[];
+  /** The settings the `--out` copy of each binding left out keeps, by id: it alone has them. */
+  leftSettings: ReadonlyMap<string, Document>;
 }
 
 export interface EventsRequest {
@@ -160,30 +178,6 @@ function sourceForNew(
   };
 }
 
-/** The source `id` names, the default one to add, or why it cannot be used. */
-function plannedSource(
-  files: EventFiles,
-  id: string,
-  defaultSource: EventSourceEntry
-): PlannedSource | { refused: string } {
-  const [source, ...others] = files.sources.filter(
-    ({ value }) => eventFileIds(value).sourceInstanceId === id
-  );
-  if (source === undefined)
-    return id === defaultSource.sourceInstanceId
-      ? {
-          entry: defaultSource,
-          file: newEventFilePath(files, 'source', { sourceInstanceId: id }),
-          created: true,
-        }
-      : {
-          refused: `No event source '${id}' is configured. Configured: ${sourceIds(files.sources)}.`,
-        };
-  if (source.entry === undefined || others.length > 0)
-    return { refused: `${source.fault?.reason ?? source.file}. ${source.fault?.fix ?? ''}.` };
-  return { entry: source.entry, file: source.file, created: false };
-}
-
 /** Why a source does not load with the bindings the plan writes to it. */
 async function sourceProblems(
   { entry }: PlannedSource,
@@ -207,6 +201,8 @@ interface EventsRead {
   held: HeldEvent[];
   copies: Copies;
   wanted: ReadonlyMap<string, Generated>;
+  /** The registered bindings that are the pack's for the repository, now or before. */
+  siblings: HeldEvent[];
 }
 
 async function readEvents({ generated, outBefore, scope }: EventsRequest): Promise<EventsRead> {
@@ -223,30 +219,47 @@ async function readEvents({ generated, outBefore, scope }: EventsRequest): Promi
       return id === undefined ? [] : [[id, item] as const];
     })
   );
-  return { files, held: heldEvents(files, copies), copies, wanted };
-}
-
-/**
- * The settings each of the pack's bindings is registered with: what `--labellers` sets now, or
- * what it has. A label binding the install does not have, or has under another event, takes the labellers its `--out` copy
- * was written with, or the one list the pack's others have; when they differ, the user says.
- */
-function chooseSettings(
-  { held, copies, wanted }: EventsRead,
-  { scope, labellers }: EventsRequest
-): (
-  id: string,
-  item: Generated,
-  before: HeldEvent | undefined
-) => { settings: Document | undefined } | { refused: string } {
+  const held = heldEvents(files, copies);
   // An id names the pack and repository too, so a file of one without `pack` is a sibling.
   const siblings = held.filter(
     file => ownedBy(file, scope) || wanted.has(file.name) || copies.has(file.name)
   );
+  return { files, held, copies, wanted, siblings };
+}
+
+/**
+ * What the apply does with one of the pack's bindings that is not registered: `add` on an
+ * install that has none of them and was never offered any, `new` when an apply offered the
+ * pack's bindings and this one was not among them, and otherwise `left`, since the user has not
+ * chosen it. A copy in `--out` is what was offered; only one an apply wrote (`pack.applied`)
+ * says that the pack had no others. Without one, an install that runs some of the bindings may
+ * have left out the rest, so nothing is added.
+ */
+function standingOf(id: string, { copies, siblings }: EventsRead): 'add' | 'new' | 'left' {
+  const offered = [...copies.values()].some(({ pack }) => pack?.applied === true);
+  if (!offered && siblings.length === 0) return 'add';
+  return offered && !copies.has(id) ? 'new' : 'left';
+}
+
+/**
+ * The settings each of the pack's bindings is registered with: what `--labellers` sets now, or
+ * what it has. A label binding the install does not have, or has under another event, takes
+ * the labellers its `--out` copy was written with, or the one list the pack's others have; when
+ * they differ, the user says.
+ */
+function chooseSettings(
+  { copies, siblings }: EventsRead,
+  { labellers }: EventsRequest
+): (
+  id: string,
+  item: Generated,
+  before: HeldEvent | undefined
+) => { settings: Document | undefined; refused?: string } {
   const unregistered = [...copies].flatMap(([id, copy]) =>
     siblings.some(({ name }) => name === id) ? [] : [copy]
   );
-  const lists = packLabellers([...siblings, ...unregistered]);
+  const registered = packLabellers(siblings);
+  const lists = registered.length > 0 ? registered : packLabellers(unregistered);
   return (id, item, before) => {
     const from = before ?? copies.get(id);
     const settings = from && settingsOf(from);
@@ -256,9 +269,30 @@ function chooseSettings(
     const [list, ...others] = lists;
     if (others.length > 0)
       return {
-        refused: `New label binding '${item.id}' has no labellers yet, and the pack's others differ (${lists.map(logins => logins.join(', ')).join('; ')}). Say who may start it: run this command without --apply and with --only ${item.id} --labellers <login,...>, then apply again. Or pass --labellers here to set one list on all of them.`,
+        settings,
+        refused: `New label binding '${item.id}' has no labellers yet, and the pack's others differ (${lists.map(logins => logins.join(', ')).join('; ')}). Say who may start it: run this command without --apply and with --only ${item.id} --labellers <login,...>, then archon event add ${shellWord(item.path)}, then apply again. Or pass --labellers here to set one list on all of them.`,
       };
     return { settings: list === undefined ? settings : { ...settings, labellers: list } };
+  };
+}
+
+/**
+ * A binding the apply leaves out. Its copy in `--out` keeps `settings`, so `event add` of it
+ * registers it with them. When several sources could take it, `event add` asks which.
+ */
+function leftOut(
+  name: string,
+  { path, document }: Generated,
+  settings: Document | undefined,
+  source: ReturnType<typeof sourceForNew>
+): LeftOut & { settings?: Document } {
+  const named = 'refused' in source ? '' : ` --source ${shellWord(source.id)}`;
+  return {
+    name,
+    file: path,
+    register: `archon event add ${shellWord(path)}${named}`,
+    ...(isLabelBinding(document.binding) && { labellers: labellersOf(settings) ?? null }),
+    ...(settings && { settings }),
   };
 }
 
@@ -266,8 +300,9 @@ function chooseSettings(
 function desiredEvents(
   read: EventsRead,
   request: EventsRequest
-): { desired: DesiredFile[]; refused: string[] } {
+): { desired: DesiredFile[]; left: (LeftOut & { settings?: Document })[]; refused: string[] } {
   const { files, held, wanted } = read;
+  const left: (LeftOut & { settings?: Document })[] = [];
   const refused: string[] = [];
   const desired: DesiredFile[] = [];
   const forNew = sourceForNew(files, held, request);
@@ -282,12 +317,17 @@ function desiredEvents(
       );
       continue;
     }
+    const standing = before === undefined ? standingOf(id, read) : undefined;
+    const chosen = settingsFor(id, item, before);
+    if (standing === 'left') {
+      left.push(leftOut(id, item, chosen.settings, forNew));
+      continue;
+    }
     const source =
       before?.sourceInstanceId === undefined ? forNew : { id: before.sourceInstanceId };
-    const chosen = settingsFor(id, item, before);
     if ('refused' in source) refused.push(source.refused);
-    if ('refused' in chosen) refused.push(chosen.refused);
-    if ('refused' in source || 'refused' in chosen) continue;
+    if (chosen.refused !== undefined) refused.push(chosen.refused);
+    if ('refused' in source || chosen.refused !== undefined) continue;
     const ids = { sourceInstanceId: source.id, bindingId: id };
     const file = before?.file ?? newEventFilePath({ ...files, bindings }, 'binding', ids);
     bindings.push({ file });
@@ -296,22 +336,24 @@ function desiredEvents(
       file,
       kind: 'event',
       document: registeredDocument(before?.value, item.document, source.id, chosen.settings),
+      ...(standing === 'new' && { isNew: true }),
       ...(isLabelBinding(item.document.binding) && {
         beforeForce: `--force replaces its binding and keeps its settings, so first set a label or labellers you wrote into the binding: archon event set ${shellWord(id)} --source ${shellWord(source.id)} --label <name> --labellers <login,...>.`,
       }),
     });
   }
-  return { desired, refused };
+  return { desired, left, refused };
 }
 
 /** Why the plan cannot run although its files allow it. */
 function planRefusals(
   plan: ApplyPlan,
-  { files }: EventsRead,
+  { files, held, wanted }: EventsRead,
   labellers: string[] | undefined
 ): string[] {
+  const missing = [...wanted.keys()].some(id => !held.some(({ name }) => name === id));
   const unread = files.bindings.filter(
-    ({ value }) => plan.add.length > 0 && eventFileIds(value).bindingId === undefined
+    ({ value }) => missing && eventFileIds(value).bindingId === undefined
   );
   const unset = plan.edited.filter(
     ({ present, desired }) =>
@@ -323,7 +365,7 @@ function planRefusals(
   return [
     ...unread.map(
       ({ file, fault }) =>
-        `${fault?.reason ?? file}. It may hold a binding this apply would add again: ${fault?.fix ?? 'fix it'}.`
+        `${fault?.reason ?? file}. It may hold one of the pack's bindings, which would then be registered twice: ${fault?.fix ?? 'fix it'}.`
     ),
     ...unset.map(
       ({ present }) =>
@@ -339,7 +381,7 @@ export async function planEvents(
 ): Promise<{ events: EventsPlan; refused: string[] }> {
   const read = await readEvents(request);
   const { files, held, copies, wanted } = read;
-  const { desired, refused } = desiredEvents(read, request);
+  const { desired, left, refused } = desiredEvents(read, request);
   if (wanted.size > 0 || copies.size > 0)
     for (const file of await unmovedFiles(schedules))
       refused.push(
@@ -361,10 +403,16 @@ export async function planEvents(
     directory: files.directory,
     plan,
     sources,
-    left: held.flatMap(({ name, file, pack, sourceInstanceId }) =>
-      pack === undefined && copies.has(name) && !wanted.has(name)
-        ? [{ name, file, remove: removeCommand(name, sourceInstanceId) }]
-        : []
+    left: [
+      ...left.map(({ settings: _settings, ...binding }) => binding),
+      ...held.flatMap(({ name, file, pack, sourceInstanceId }) =>
+        pack === undefined && copies.has(name) && !wanted.has(name)
+          ? [{ name, file, remove: removeCommand(name, sourceInstanceId) }]
+          : []
+      ),
+    ],
+    leftSettings: new Map(
+      left.flatMap(({ name, settings }) => (settings === undefined ? [] : [[name, settings]]))
     ),
     open: writes(plan).flatMap(({ name, document, present }) =>
       isLabelBinding(document.binding) &&

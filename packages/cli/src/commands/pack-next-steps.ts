@@ -78,7 +78,7 @@ function eventSteps(events: readonly Generated[], target: Target, applied: boole
     ];
   return [
     '',
-    `Event bindings. \`--apply\` registers the pack's whole set and adds the event source it needs. To register one by hand, add it to an event source the install has (\`archon event list\` shows them). A running watcher uses it on its next pass; reading needs a GitHub credential and a source that observes (\`archon event source set <id> --every 180\`). ${host}`,
+    `Event bindings. \`--apply\` registers the pack's whole set on an install that has none of it, keeps to those it has afterwards, and adds the event source they need. To register one by hand, add it to an event source the install has (\`archon event list\` shows them). A running watcher uses it on its next pass; reading needs a GitHub credential and a source that observes (\`archon event source set <id> --every 180\`). ${host}`,
     ...events.map(event => `  archon event add ${shellWord(event.path)}`),
   ];
 }

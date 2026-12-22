@@ -1143,6 +1143,8 @@ archon trigger check
 
 On an install with no source that can take them, it adds one named `github` that polls every 60 seconds and needs no webhook. Polling does not see every event a pack may bind, such as an issue that is edited or reopened: [What a delivery starts](#what-a-delivery-starts) lists those that need a webhook. Run it again with another `--repo` to add a repository to the same source. After a pack update, run it again without `--labellers`: what you set stays.
 
+You choose which of them run. Turn one off with `archon event remove <binding-id>`: later applies leave it out and print the command that registers it again. A binding a pack update adds is registered, and the output names it as new.
+
 A running server or `archon workflow wake --watch` uses the bindings on its next pass, and its reads need a GitHub credential. Add the label after that pass: one [already on an issue](#label-an-issue-or-pull-request-without-a-webhook) when a binding is first read starts nothing.
 
 ### Change event sources and bindings

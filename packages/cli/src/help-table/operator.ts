@@ -160,7 +160,7 @@ export const operatorHelp: HelpGroup = {
         {
           spec: '--apply',
           description:
-            "Register the pack's triggers and event bindings for --repo, with a GitHub event source if the install has none, and remove those it dropped, also from --out; unschedule its dropped timers and reschedule changed ones. A hand-written file is never touched, and one you edited is kept and named",
+            "Register the pack's triggers and event bindings for --repo, with a GitHub event source if the install has none, and remove those it dropped, also from --out; an event binding you removed stays out and is named; unschedule its dropped timers and reschedule changed ones. A hand-written file is never touched, and one you edited is kept and named",
         },
         {
           spec: '--source <id>',

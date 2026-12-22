@@ -435,9 +435,12 @@ Registering a file starts runs, so ask first:
   Scheduler. If a queue is already scheduled another way, remove that schedule first.
 - **An event binding**: `archon event add <file>` registers a chosen one, on an install that
   has an [event source](https://archon.diy/guides/workflow-triggers/#configure-github-event-starts)
-  for it. `pack bindings --apply` registers every binding of the pack, also those you did not
-  pick above, so it turns on intake for each new issue and label; it adds a GitHub source
-  that polls every 60 seconds when the install has none. The reads run in `archon serve` or
+  for it. `pack bindings --apply` on an install that has none of the pack's event bindings
+  registers all of them, also those you did not pick above, so it turns on intake for each
+  new issue and label. On one that has some, it keeps those and prints the command for each
+  it left out, so add the ones you chose first, or turn one off afterwards with
+  `archon event remove <binding-id>`. It adds a GitHub source that polls every 60 seconds
+  when the install has none. The reads run in `archon serve` or
   `archon workflow wake --watch` and need a GitHub credential; `archon trigger check` says
   whether a watcher uses the bindings. Without intake, run it by hand for each new issue.
 

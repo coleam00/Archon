@@ -34,6 +34,8 @@ export interface DesiredFile {
   file: string;
   kind: GeneratedFileKind;
   document: Record<string, unknown>;
+  /** The pack did not have it at the last apply. */
+  isNew?: true;
   /** What to do before `--force` takes over a hand-written file here. */
   beforeForce?: string;
 }

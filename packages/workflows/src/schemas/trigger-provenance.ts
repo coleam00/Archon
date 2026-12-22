@@ -14,6 +14,11 @@ import { z } from 'zod';
  * CLI). An apply reads a file whose generated part has another digest as edited by hand, and
  * keeps it. A file written before the field has none. It is stored in every install's files, so
  * a change to how it is computed makes each of them read as edited.
+ *
+ * `applied` marks an event binding file an apply wrote. The apply offered the install every
+ * event binding the pack had, so a marked file in `--out` says the pack's others were offered
+ * too: one that is not registered was left out by the user, and one with no file is new. A file
+ * written without `--apply`, or by an Archon before the field, says nothing about the others.
  */
 export const triggerProvenanceSchema = z.object({
   key: z.string().min(1),
@@ -21,5 +26,6 @@ export const triggerProvenanceSchema = z.object({
   binding: z.string().min(1),
   version: z.string().min(1).optional(),
   digest: z.string().min(1).optional(),
+  applied: z.boolean().optional(),
 });
 export type TriggerProvenance = z.infer<typeof triggerProvenanceSchema>;

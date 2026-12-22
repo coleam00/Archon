@@ -8,6 +8,7 @@
  * it was. Whoever watches uses the change on its next pass.
  */
 import { readFile } from 'node:fs/promises';
+import { defaultGithubSource } from '@archon/adapters/forge/github/source-config';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { problemsText } from '@archon/core/workflows/config-problems';
 import {
@@ -35,6 +36,7 @@ import {
   loadProblem,
   oneSource,
   packSource,
+  plannedSource,
   registeredDocument,
   sourceIds,
 } from './event-registration';
@@ -158,16 +160,19 @@ function settingsOf(held: unknown, options: EventOptions): Document | undefined 
   return kept.length === 0 ? undefined : Object.fromEntries(kept);
 }
 
-/** Checks a binding's document with its source's plugin and writes it. */
-async function writeBinding(files: EventFiles, file: string, document: Document): Promise<void> {
+/**
+ * Checks a binding's document with its source's plugin and writes it. The default source is
+ * added with it when it is named and the install does not have it, as `pack bindings --apply`
+ * adds it; returns whether it was.
+ */
+async function writeBinding(files: EventFiles, file: string, document: Document): Promise<boolean> {
   const { sourceInstanceId, binding, settings } = parsed(eventBindingFileSchema, document, file);
-  const source = sourceFile(files, sourceInstanceId);
-  if (source.entry === undefined)
-    throw new Error(
-      `Nothing was changed: its source does not read, so the binding cannot be checked. ${source.fault?.reason ?? ''}`
-    );
+  const source = plannedSource(files, sourceInstanceId, defaultGithubSource);
+  if ('refused' in source) throw new Error(`Nothing was changed: ${source.refused}`);
   await assertLoads(source.entry, [{ binding, ...(settings && { settings }) }]);
+  if (source.created) await placeEventFile(files.directory, source.file, source.entry);
   await placeEventFile(files.directory, file, document);
+  return source.created;
 }
 
 /**
@@ -216,14 +221,20 @@ async function addBinding(path: string, options: EventOptions): Promise<EventOut
     options
   );
   const file = held?.file ?? newEventFilePath(files, 'binding', { sourceInstanceId, bindingId });
-  await writeBinding(
+  const sourceAdded = await writeBinding(
     files,
     file,
     registeredDocument(held?.value, given, sourceInstanceId, settings)
   );
   return {
-    result: { bindingId, source: sourceInstanceId, file, replaced: held !== undefined },
-    text: `${held === undefined ? 'Added' : 'Replaced'} event binding ${bindingId} of source ${sourceInstanceId}: ${file}. ${NEXT_PASS}`,
+    result: {
+      bindingId,
+      source: sourceInstanceId,
+      sourceAdded,
+      file,
+      replaced: held !== undefined,
+    },
+    text: `${sourceAdded ? `Added event source ${sourceInstanceId}. ` : ''}${held === undefined ? 'Added' : 'Replaced'} event binding ${bindingId} of source ${sourceInstanceId}: ${file}. ${NEXT_PASS}`,
   };
 }
 

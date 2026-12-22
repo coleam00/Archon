@@ -11,6 +11,7 @@ import {
   eventFileIds,
   type EventSourceEntry,
   type EventSourceFile,
+  newEventFilePath,
   readEventFiles,
 } from '@archon/core/workflows/event-files';
 import { refusalText } from '@archon/core/workflows/event-set';
@@ -71,6 +72,37 @@ export function packSource(
         other.pack.repository === pack.repository
     )
   );
+}
+
+/** The source a binding is written to; `created` when it is added with the binding. */
+export interface PlannedSource {
+  entry: EventSourceEntry;
+  file: string;
+  created: boolean;
+}
+
+/** The source `id` names, the default one to add, or why it cannot be used. */
+export function plannedSource(
+  files: EventFiles,
+  id: string,
+  defaultSource: EventSourceEntry
+): PlannedSource | { refused: string } {
+  const [source, ...others] = files.sources.filter(
+    ({ value }) => eventFileIds(value).sourceInstanceId === id
+  );
+  if (source === undefined)
+    return id === defaultSource.sourceInstanceId
+      ? {
+          entry: defaultSource,
+          file: newEventFilePath(files, 'source', { sourceInstanceId: id }),
+          created: true,
+        }
+      : {
+          refused: `No event source '${id}' is configured. Configured: ${sourceIds(files.sources)}.`,
+        };
+  if (source.entry === undefined || others.length > 0)
+    return { refused: `${source.fault?.reason ?? source.file}. ${source.fault?.fix ?? ''}.` };
+  return { entry: source.entry, file: source.file, created: false };
 }
 
 /**

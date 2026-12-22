@@ -179,7 +179,7 @@ Five bindings run the queue. `build-queue` starts one build run for one issue an
 
 The pick's `build_queue_binding` input names the `build-queue` file, and the pick refuses to run without it. Its `intake_binding` input names the `intake` file; a pick node that would start intake refuses while it is empty. Pick files written before `intake` existed lack it: write `intake`, `build-pick` and `build-pick-after-build` again with `--only` and `--force`. A binding set written before the pick has a scheduled `build-queue` and no pick: write the four again with `archon pack bindings sdlc --only build-queue,build-after-intake,build-pick,build-pick-after-build --force`, remove the old `build-queue` schedule, schedule `build-pick`, and register the run-ended files with `archon trigger add`. A scheduled start of `archon-build-queue` names no issue and is refused.
 
-A build round starts as soon as intake routes an issue only when the intake run is on the issue's item and `build-after-intake` is registered. Intake bindings written before the item mapping start runs on no item, which hand nothing on: apply the pack's bindings again with [`archon pack bindings sdlc --apply`](/reference/cli/#apply-a-packs-bindings), which registers all three.
+A build round starts as soon as intake routes an issue only when the intake run is on the issue's item and `build-after-intake` is registered. Intake bindings written before the item mapping start runs on no item, which hand nothing on: apply the pack's bindings again with [`archon pack bindings sdlc --apply`](/reference/cli/#apply-a-packs-bindings), which updates the intake bindings you run and registers `build-after-intake`.
 
 ### Work orders
 

@@ -41,7 +41,13 @@ import {
 } from '../triggers/native-schedule';
 import { timerConfigPath } from '../triggers/timer-job';
 import { checkTimer, installTimer, replaceTimer, unscheduleJob } from './trigger-schedule';
-import { executeEvents, planEvents, type EventsPlan, removeCommand } from './pack-apply-events';
+import {
+  executeEvents,
+  type EventsPlan,
+  type LeftBinding,
+  planEvents,
+  removeCommand,
+} from './pack-apply-events';
 import {
   type ApplyPlan,
   type ApplyScope,
@@ -54,17 +60,17 @@ import {
   withEdits,
   writes,
 } from './pack-apply-plan';
-import { eventBindingId } from './pack-generated';
+import { eventBindingId, fileText } from './pack-generated';
 import { type Generated, registeredAs } from './pack-next-steps';
 import type { PackBindingsOptions } from './pack-target';
 
 /** A generated file as the triggers directory and `--out` hold it, under one name in both. */
-function desiredFile({ kind, path, document }: Generated): DesiredFile {
+function desiredFile({ kind, path, document }: Generated, settings?: object): DesiredFile {
   return {
     name: basename(path),
     file: path,
     kind: kind === 'event' ? 'event' : 'trigger',
-    document,
+    document: settings === undefined ? document : { ...document, settings },
   };
 }
 
@@ -148,7 +154,7 @@ export interface PackApplyPlan {
   /** `--out`, where every file is written; its `remove` is this pack's dropped files. */
   out: SetPlan;
   timers: TimerPlan;
-  events: SetPlan & Pick<EventsPlan, 'sources' | 'left' | 'open'>;
+  events: SetPlan & Pick<EventsPlan, 'sources' | 'left' | 'open' | 'leftSettings'>;
   /** `--schedule`: install the new timers, not only report them. */
   scheduleNew: boolean;
   /** What this plan did not check; the apply checks each before it writes. */
@@ -294,8 +300,8 @@ function dropOutEdit({ file, value }: RegisteredFile, desired: DesiredFile | und
 function planEdits(
   triggers: ApplyPlan,
   out: ApplyPlan,
-  events: ApplyPlan,
-  generated: readonly Generated[]
+  { plan: events, left }: EventsPlan,
+  { generated }: ApplyRequest
 ): Record<'triggers' | 'out' | 'events', Edit[]> {
   const outPaths = new Map(
     generated.map(({ path, document }) => [eventBindingId(document) ?? basename(path), path])
@@ -316,7 +322,13 @@ function planEdits(
         ? `delete ${file}`
         : `archon trigger remove ${shellWord(bindingId)}`;
     }),
-    out: editsOf(out, dropOutEdit),
+    out: editsOf(out, (present, desired) => {
+      // Deleting the copy would make a binding the user left out look new to the next apply.
+      const kept = left.find(binding => 'register' in binding && binding.file === present.file);
+      return kept === undefined
+        ? dropOutEdit(present, desired)
+        : `run this command without --apply and with --only ${present.pack?.binding ?? kept.name} --force, and --labellers when you want them kept, then apply again`;
+    }),
     events: editsOf(events, ({ name, value }, desired) => {
       const { sourceInstanceId } = eventFileIds(value);
       if (desired === undefined) return removeCommand(name, sourceInstanceId);
@@ -365,13 +377,20 @@ async function planPackApply(
     outBefore.filter(file => ownedBy(file, scope)).map(file => [file.name, file])
   );
   const triggers = planApply(
-    generated.filter(item => registeredAs(item) !== null).map(desiredFile),
+    generated.filter(item => registeredAs(item) !== null).map(item => desiredFile(item)),
     withEdits(await readPackFiles(triggersDirectory), ({ name }) => copies.get(name)),
     scope,
     force
   );
-  const out = planApply(generated.map(desiredFile), withEdits(outBefore), scope, force);
   const { events, refused } = await planEvents({ ...request, outBefore }, schedules);
+  const out = planApply(
+    generated.map(item =>
+      desiredFile(item, events.leftSettings.get(eventBindingId(item.document) ?? ''))
+    ),
+    withEdits(outBefore),
+    scope,
+    force
+  );
   const { timers: ownTimers, refused: badTimers } = packTimers(generated, out);
   assertNoRefusals(
     scope,
@@ -394,7 +413,7 @@ async function planPackApply(
       schedules,
       assertKnownRunAsUser: async () => assertKnownRunAsUser?.(timer.config),
     });
-  const edits = planEdits(triggers, out, events.plan, generated);
+  const edits = planEdits(triggers, out, events, request);
   return {
     triggers: { directory: triggersDirectory, plan: triggers, edits: edits.triggers },
     out: { directory: outDir, plan: out, edits: edits.out },
@@ -463,11 +482,6 @@ async function executePackApply(
   for (const file of plan.out.plan.remove) await rm(file.file, { force: true });
 }
 
-/** A generated document as `pack bindings` writes it to a file. */
-export function fileText(document: unknown): string {
-  return `${JSON.stringify(document, null, 2)}\n`;
-}
-
 /**
  * Plans the apply and, unless `dryRun`, carries it out (`executePackApply`). The user store,
  * which checks a timer's run-as user, is opened only when a timer is installed, and never in a
@@ -514,7 +528,7 @@ function fileLines({ plan, edits }: SetPlan, where: string): string[] {
   const line = (verb: string, name: string) => planLine(verb, name, where);
   const count = (files: readonly unknown[], verb: string) => `${String(files.length)} ${verb}`;
   return [
-    ...plan.add.map(item => line('add', item.name)),
+    ...plan.add.map(item => `${line('add', item.name)}${item.isNew ? ' (new in the pack)' : ''}`),
     ...plan.replace.map(item => `${line('replace', item.name)}${unrecorded(item.present, where)}`),
     ...plan.takeOver.map(item => `${line('take over', item.name)} (written by hand; --force)`),
     ...rewriteLines(plan, where),
@@ -536,6 +550,20 @@ function fileLines({ plan, edits }: SetPlan, where: string): string[] {
   ];
 }
 
+/** A binding the apply leaves as it is, and the command that changes that. */
+function leftLine(binding: LeftBinding): string {
+  if ('remove' in binding)
+    return `  the pack dropped ${binding.name}, but ${binding.file} was written by hand, so it stays registered. To remove it: ${binding.remove}`;
+  const { labellers } = binding;
+  const who =
+    labellers === undefined
+      ? ''
+      : labellers === null
+        ? ' (anyone the pack itself does not rule out can then start it by adding its label; to limit it, add --labellers <login,...>)'
+        : ` (only ${labellers.join(', ')} can then start it by adding its label)`;
+  return `  left out: ${binding.name} is not registered here, so nothing starts it, and no apply adds it. To register it: ${binding.register}${who}`;
+}
+
 /** The event bindings' plan as lines, with the sources they are with. */
 function eventLines(events: PackApplyPlan['events']): string[] {
   const { plan, sources, left, open } = events;
@@ -554,10 +582,7 @@ function eventLines(events: PackApplyPlan['events']): string[] {
       name =>
         `  no labellers are set on ${name}: anyone the pack itself does not rule out can start it by adding its label. To limit it: archon event set ${shellWord(name)} --labellers <login,...>`
     ),
-    ...left.map(
-      ({ name, file, remove }) =>
-        `  the pack dropped ${name}, but ${file} was written by hand, so it stays registered. To remove it: ${remove}`
-    ),
+    ...left.map(leftLine),
   ];
 }
 
@@ -627,6 +652,7 @@ export function appliedJson(plan: PackApplyPlan, dryRun: boolean) {
         everySeconds: entry.observe?.everySeconds ?? null,
       })),
       ...fileChanges(plan.events),
+      new: plan.events.plan.add.flatMap(({ name, isNew }) => (isNew ? [name] : [])),
       left: plan.events.left,
       open: plan.events.open,
     },

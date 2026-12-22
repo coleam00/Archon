@@ -28,7 +28,8 @@ import { shellWord } from '@archon/paths/shell-word';
 import { cliArgOptions } from '../args';
 import { runPack } from '../routes/commands';
 import { packCommand, type PackBindingsOptions } from './pack';
-import { appliedJson, fileText } from './pack-apply';
+import { appliedJson } from './pack-apply';
+import { fileText } from './pack-generated';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
 import {
@@ -1587,6 +1588,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
             repository: 'github.com/acme/widgets',
             binding: id,
             digest: expect.any(String),
+            applied: true,
           },
           binding: JSON.parse(before[basename(file)]?.toString() ?? 'null') as unknown,
         });

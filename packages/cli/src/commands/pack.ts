@@ -26,7 +26,7 @@
  * before anything is written.
  */
 import { createHash } from 'node:crypto';
-import { access, mkdir, writeFile } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
   defaultGithubSource,
@@ -80,7 +80,7 @@ import type {
 import { loadWorkflows } from './workflow-list';
 import { loadedLine, otherCopyLine, refuseInstalledKeyForSourceFolder } from './pack-copies';
 import { assertWakeInputs } from './pack-binding-inputs';
-import { checkReplacedFiles } from './pack-replaced-files';
+import { writeGenerated } from './pack-replaced-files';
 import { assertRunChecks, assertRunChecksSupported } from './pack-run-checks';
 import { generatedDigest, generatedPart, isLabelBinding } from './pack-generated';
 import { type Generated, nextSteps } from './pack-next-steps';
@@ -88,7 +88,6 @@ import {
   appliedJson,
   applyPack,
   assertApplyFlags,
-  fileText,
   type PackApplyPlan,
   planLines,
 } from './pack-apply';
@@ -306,13 +305,23 @@ function generate(
   }
 }
 
-/** The document with the digest of what the pack generated in it (`triggerProvenanceSchema`). */
-function withDigest(item: Generated): Generated {
+/**
+ * The document with what its `pack` records of the writing (`triggerProvenanceSchema`): the
+ * digest of what the pack generated in it, and on an event file that an apply wrote it.
+ */
+function recorded(item: Generated, applied: boolean): Generated {
   const { kind, document } = item;
   const digest = generatedDigest(generatedPart(document, kind === 'event' ? 'event' : 'trigger'));
   return {
     ...item,
-    document: { ...document, pack: { ...(document.pack as TriggerProvenance), digest } },
+    document: {
+      ...document,
+      pack: {
+        ...(document.pack as TriggerProvenance),
+        digest,
+        ...(applied && kind === 'event' ? { applied } : {}),
+      },
+    },
   };
 }
 
@@ -534,7 +543,7 @@ async function generateChecked(
   pack: DeclaredPack,
   ids: readonly string[],
   target: Target,
-  checkRuns: boolean
+  { checkRuns, applied }: { checkRuns: boolean; applied: boolean }
 ): Promise<{ generated: Generated[]; runChecksSkipped: boolean }> {
   const generated: Generated[] = [];
   const checks: { id: string; check: OnBinding }[] = [];
@@ -548,7 +557,7 @@ async function generateChecked(
     for (const item of generate(id, binding, pack, target)) {
       const check = assertLoadable(item, target);
       if (check !== undefined) checks.push({ id, check });
-      generated.push(withDigest(item));
+      generated.push(recorded(item, applied));
     }
   }
   await assertRunChecksSupported(checks);
@@ -563,31 +572,9 @@ function limitedBy(target: Target, generated: readonly Generated[]): Generated[]
     : generated.filter(({ document }) => isLabelBinding(document.binding));
 }
 
-/**
- * Write every file to `--out`, refusing any that exists unless `replace`. `--labellers` goes
- * into a label binding's `settings`, for `event add`; an apply sets it on the registered
- * binding instead, so the choice is kept in one place.
- */
-async function writeGenerated(
-  generated: readonly Generated[],
-  { outDir, labellers }: Target,
-  limited: readonly Generated[],
-  replace: boolean
-): Promise<void> {
-  await checkReplacedFiles(generated, replace);
-  await mkdir(outDir, { recursive: true });
-  for (const item of generated) {
-    const document = limited.includes(item)
-      ? { ...item.document, settings: { labellers } }
-      : item.document;
-    // `wx` never replaces a file that appeared after the check above.
-    await writeFile(item.path, fileText(document), { flag: replace ? 'w' : 'wx' });
-  }
-}
-
 /** What `--labellers` set, not who can start: the pack's own predicates still apply. */
 function labellerLines(target: Target, limited: readonly Generated[]): string[] {
-  if (target.labellers === undefined) return [];
+  if (target.labellers === undefined || limited.length === 0) return [];
   return [
     `Set labellers to ${target.labellers.join(', ')} on ${limited.map(item => item.id).join(', ')}, beside its own predicates: a label anyone not listed adds starts nothing.`,
   ];
@@ -635,7 +622,7 @@ async function packBindings(
     pack,
     selectIds(pack, options.only),
     target,
-    !dryRun
+    { checkRuns: !dryRun, applied: options.apply === true }
   );
   const limited = limitedBy(target, generated);
   if (target.labellers !== undefined && limited.length === 0)
@@ -664,6 +651,11 @@ async function packBindings(
   // A file someone edited is kept, so it was not written.
   const kept = new Set(plan?.out.edits.map(({ file }) => file));
   const written = generated.filter(({ path }) => !kept.has(path));
+  // A binding the apply left out is not registered; its own line says what it would take.
+  const out = new Set(
+    plan?.events.left.flatMap(binding => ('register' in binding ? [binding.file] : []))
+  );
+  const running = generated.filter(({ path }) => !out.has(path));
 
   if (options.json) {
     await writeJsonLine({
@@ -693,8 +685,11 @@ async function packBindings(
       ...defaultedLines(defaulted),
       writtenLine(written.length, target, plan, dryRun),
       ...(plan === undefined ? [] : planLines(plan)),
-      ...labellerLines(target, limited),
-      ...nextSteps(generated, target, plan !== undefined),
+      ...labellerLines(
+        target,
+        limited.filter(item => running.includes(item))
+      ),
+      ...nextSteps(running, target, plan !== undefined),
     ].join('\n')
   );
 }

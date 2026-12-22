@@ -14341,6 +14341,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            applied?: boolean;
           } | null;
           observed: boolean | null;
           everySeconds: number | null;
@@ -14369,6 +14370,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            applied?: boolean;
           } | null;
           command: string;
         }[];
