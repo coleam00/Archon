@@ -3,6 +3,7 @@
  * it, confirm Git no longer tracks it, then delete its branches best-effort.
  */
 
+import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
 import { chmod, readdir, readFile, rm } from 'fs/promises';
 import { join } from 'path';
 import { canonicalPath } from '@archon/paths/canonical-path';
@@ -29,7 +30,6 @@ import type { DestroyResult, WorktreeDestroyOptions } from '../../types';
 import { deleteBranchTracked } from './branches';
 import {
   CREATION_MARKER,
-  GIT_OPERATION_TIMEOUT_MS,
   RELEASE_LOCK_REASON,
   SAFE_DIRECTORY_MARKER,
   getGitCommandAnchors,
@@ -122,7 +122,7 @@ async function releaseGuarded(
   await execFileAsync(
     'git',
     ['-C', repoPath, 'worktree', 'lock', '--reason', RELEASE_LOCK_REASON, path],
-    { timeout: GIT_OPERATION_TIMEOUT_MS }
+    { timeout: GIT_TREE_TIMEOUT_MS }
   );
   try {
     await guardedRemoval.beforeRemove();
@@ -142,7 +142,7 @@ async function releaseGuarded(
     await execFileAsync(
       'git',
       ['-C', repoPath, 'worktree', 'remove', '--force', '--force', '--', path],
-      { timeout: GIT_OPERATION_TIMEOUT_MS }
+      { timeout: GIT_TREE_TIMEOUT_MS }
     );
   } catch (error) {
     await finishFailedRelease(repoPath, path, error);
@@ -258,7 +258,7 @@ async function removeCheckout(
   }
   gitArgs.push(worktreePath);
 
-  await execFileAsync('git', gitArgs, { timeout: GIT_OPERATION_TIMEOUT_MS });
+  await execFileAsync('git', gitArgs, { timeout: GIT_TREE_TIMEOUT_MS });
   result.worktreeRemoved = true;
   result.directoryClean = await leftPathGone(worktreePath, result.warnings);
 }

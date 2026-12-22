@@ -6,7 +6,7 @@
  */
 import { drainFailedRef } from './attention-item-refs';
 import type { DrainFailedQueueItem, UnreadableStartQueueItem } from './attention-queue';
-import type { FailedHostDrain } from './resource-start-store';
+import type { FailedHostDrain, PendingStartBindingInspection } from './resource-start-store';
 import type { IWorkflowStore } from './store';
 
 /** The store reads a failed drain's queue item needs. */
@@ -19,10 +19,9 @@ type WaitingStart = DrainFailedQueueItem['starts'][number];
 
 /**
  * One item per host among `failed` on which a start still waits: a binding start not yet
- * prepared, which a run end on a replaced engine leaves, or a queued request. A damaged
- * receipt is left to the drain that reports it. A host an item of `shownBy` carries the
- * failure for (`unreadableStartItems` sets `drainFailed`) is left to that item: one fault,
- * one item.
+ * prepared, which a run end on a replaced engine leaves, a binding whose stored row does not
+ * read, or a queued request. A host an item of `shownBy` carries the failure for
+ * (`unreadableStartItems` sets `drainFailed`) is left to that item: one fault, one item.
  */
 export async function drainFailedItems(
   store: DrainFailedItemStore,
@@ -38,18 +37,12 @@ export async function drainFailedItems(
   const queued = await store.listQueuedStartsOffHosts([]);
   const items: DrainFailedQueueItem[] = [];
   for (const host of unshown) {
-    const starts: WaitingStart[] = [];
-    for (const binding of await store.listPendingStartBindings({ hostId: host.hostId }))
-      if ('bindingId' in binding)
-        starts.push({
-          kind: 'trigger',
-          receiptId: binding.receiptId,
-          bindingId: binding.bindingId,
-          workflow: binding.intent?.launch.workflowName ?? null,
-        });
-    for (const request of queued)
-      if (request.hostId === host.hostId)
-        starts.push({ kind: 'queued', requestId: request.requestId, resource: request.resource });
+    const starts: WaitingStart[] = [
+      ...(await store.listPendingStartBindings({ hostId: host.hostId })).flatMap(triggerStart),
+      ...queued
+        .filter(request => request.hostId === host.hostId)
+        .map(({ requestId, resource }) => ({ kind: 'queued' as const, requestId, resource })),
+    ];
     if (starts.length === 0) continue;
     items.push({
       kind: 'drain_failed',
@@ -65,4 +58,16 @@ export async function drainFailedItems(
     });
   }
   return items;
+}
+
+/**
+ * A pending binding as a waiting start. One that does not read still waits, with no workflow
+ * to name; the host's cause names it. A damaged file-store document names no binding, so only
+ * the cause shows it.
+ */
+function triggerStart(binding: PendingStartBindingInspection): WaitingStart[] {
+  const { receiptId, bindingId } = binding;
+  if (receiptId === undefined || bindingId === undefined) return [];
+  const workflow = 'intent' in binding ? (binding.intent?.launch.workflowName ?? null) : null;
+  return [{ kind: 'trigger', receiptId, bindingId, workflow }];
 }

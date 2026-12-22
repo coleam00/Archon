@@ -10,6 +10,7 @@ import {
   type WorkflowNodeStatus,
 } from '../primitives/workflow-graph';
 import type { RunNodeState } from '../primitives/event';
+import { ReadFailure } from './ReadFailure';
 import { useGraphFit } from './useGraphFit';
 
 interface RunGraphPanelProps {
@@ -190,9 +191,12 @@ export function RunGraphPanel({
   selectedNodeId,
   onNodeSelect,
 }: RunGraphPanelProps): ReactElement {
-  const { data: rawNodes, error } = useEntity<WorkflowGraphNode[]>(
-    `workflow-graph:${workflowName}:${projectCwd}`,
-    () => skill.getWorkflowGraph(workflowName, projectCwd)
+  const {
+    data: rawNodes,
+    error,
+    refetch,
+  } = useEntity<WorkflowGraphNode[]>(`workflow-graph:${workflowName}:${projectCwd}`, () =>
+    skill.getWorkflowGraph(workflowName, projectCwd)
   );
 
   const withStatus = useMemo(
@@ -200,25 +204,24 @@ export function RunGraphPanel({
     [rawNodes, nodeStates]
   );
 
-  if (error !== undefined) {
-    return (
-      <div className="p-6 font-mono text-console-12 text-error">
-        Could not load graph: {error.message}
-      </div>
-    );
-  }
-
-  if (withStatus === null) {
-    return <div className="p-6 text-console-12 text-text-tertiary">Loading graph…</div>;
-  }
-
   return (
-    <WorkflowGraphCanvas
-      nodes={withStatus}
-      live={live}
-      selectedNodeId={selectedNodeId}
-      onNodeSelect={onNodeSelect}
-    />
+    <>
+      {error && (
+        <div className="p-6">
+          <ReadFailure retry={refetch}>Could not load graph: {error.message}</ReadFailure>
+        </div>
+      )}
+      {withStatus !== null ? (
+        <WorkflowGraphCanvas
+          nodes={withStatus}
+          live={live}
+          selectedNodeId={selectedNodeId}
+          onNodeSelect={onNodeSelect}
+        />
+      ) : !error ? (
+        <div className="p-6 text-console-12 text-text-tertiary">Loading graph…</div>
+      ) : null}
+    </>
   );
 }
 

@@ -3,7 +3,6 @@
  * A `--branch` start that would reuse a worktree an ended run's open ask has promised to
  * the stage its answer starts. Real git and SQLite; every command runs in this process.
  */
-import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,6 +17,7 @@ import {
   settledRuns,
 } from '../test-support/checkout-handoff-fixture';
 import { route } from '../test-support/cli-route';
+import { writeArchonDb } from '../test-support/archon-db';
 
 const track = trackTempRoots();
 
@@ -58,13 +58,7 @@ function bindBuildToBranch(fixture: Fixture): string {
 /** Fill the `build` slot from this process; the returned function frees it. */
 function fillBuildSlot(fixture: Fixture): () => void {
   const write = (sql: string, ...params: (string | number)[]) => {
-    const database = new Database(join(fixture.home, 'archon.db'));
-    try {
-      database.run('PRAGMA busy_timeout = 5000');
-      database.run(sql, params);
-    } finally {
-      database.close();
-    }
+    writeArchonDb(fixture.home, database => database.run(sql, params));
   };
   write("INSERT INTO remote_agent_resource_slots (resource_key, capacity) VALUES ('build', 1)");
   const { host, pid, instance } = currentProcessOwner;

@@ -107,8 +107,10 @@ layout below. Existing projects keep their names and storage.
   its container is. A run whose nodes Archon cannot confirm stopped (its owner ran on another
   host, or its owner process is still alive) keeps its scratch and caches until the operator
   removes them.
-  A CLI run stopped by a signal (Ctrl-C, SIGTERM) is marked failed without stopping its nodes
-  through Archon, so it keeps its scratch and caches until it is abandoned or its conversation is reset.
+  A run whose executing process (the detached executor `workflow run` starts, or
+  `trigger execute`) is stopped by a signal (SIGINT, SIGTERM) is marked failed without stopping
+  its nodes through Archon, so it keeps its scratch and caches until it is abandoned or its conversation is reset. Ctrl-C on `workflow run` stops
+  only the follower, so the run and its scratch are untouched.
   A cache tag must be a regular file named `CACHEDIR.TAG` whose first 43 bytes are exactly
   `Signature: 8a477f597d28d172789f06886806bc55`; no newline is required. A valid tag makes
   that entire descendant directory disposable, including all its contents, even under
@@ -175,6 +177,21 @@ you no longer need it. A backup leaves `restores/` out.
 
 Each run also records the project root it resolved in `workflow_runs.output_root`, so an
 old run's artifacts stay addressable even if the codebase is later renamed.
+
+#### Deleting a home
+
+Each run's frozen workflow source under `workspaces/<project>/workflow-source/store/` is
+read-only, directories included, so a run cannot change a capture other runs share (see
+[how a run freezes its source](/reference/cli/#a-pack-folder-as-the-source)). A plain
+`rm -rf` of a home, or of a project's `workspaces/<project>/` directory, that ran a workflow
+therefore fails with `Permission denied` and leaves the tree behind. Stop the server and any
+`workflow wake --watch` on the home, then give write back before removing it:
+
+```bash
+chmod -R u+w <path> && rm -rf <path>
+```
+
+On Windows, `Remove-Item -Recurse -Force <path>` clears the read-only attribute as it goes.
 
 ### Repo-Level: `.archon/`
 

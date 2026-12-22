@@ -14,7 +14,7 @@ const track = trackTempRoots();
 const sessionId = 'a50a2225-43f2-4295-914f-a6f3c1c9d2e9';
 // Captured from a real SDK error_max_turns turn on this version, which writes the record
 // on an error result. An upgrade must recapture this private SDK format.
-const capturedSdkVersion = '0.3.337';
+const capturedSdkVersion = '0.3.354';
 const fixture = readFileSync(
   join(import.meta.dir, `fixtures/cost-state.sdk-${capturedSdkVersion}.jsonl`),
   'utf8'
@@ -23,13 +23,13 @@ const record = JSON.parse(fixture) as Record<string, unknown>;
 const known = {
   kind: 'known' as const,
   spend: {
-    costUsd: 0.0032857000000000003,
+    costUsd: 0.00037491,
     modelUsage: {
       'claude-haiku-5-5': {
-        inputTokens: 1188,
-        outputTokens: 93,
-        cacheReadInputTokens: 0,
-        cacheCreationInputTokens: 15602,
+        inputTokens: 1235,
+        outputTokens: 164,
+        cacheReadInputTokens: 16941,
+        cacheCreationInputTokens: 0,
       },
     },
   },

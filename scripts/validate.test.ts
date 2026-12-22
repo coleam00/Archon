@@ -23,6 +23,7 @@ describe('validate check selection', () => {
       'ratchet',
       'format',
       'installer',
+      'auth-service-tests',
       'package-tests',
       'cli-tests',
       'core-tests',

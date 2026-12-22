@@ -1,6 +1,5 @@
 // @archon-test-isolated
 import { describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,6 +10,7 @@ import { captureWorkflowCommand } from '../test-support/command';
 import { route, runRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
 import { isolationCleanupScheduleConfig } from './isolation-schedule';
+import { readArchonDb } from '../test-support/archon-db';
 
 const trackTempRoot = trackTempRoots();
 const CLI_ENTRY = resolve(import.meta.dir, '..', 'cli.ts');
@@ -64,16 +64,13 @@ function createFixture(): {
 function readEnvironments(
   home: string
 ): { branch_name: string; working_path: string; status: string }[] {
-  const database = new Database(join(home, 'archon.db'), { readonly: true });
-  try {
-    return database
+  return readArchonDb(home, database =>
+    database
       .query<{ branch_name: string; working_path: string; status: string }, []>(
         'SELECT branch_name, working_path, status FROM remote_agent_isolation_environments'
       )
-      .all();
-  } finally {
-    database.close();
-  }
+      .all()
+  );
 }
 
 describe('isolation cleanup schedule', () => {

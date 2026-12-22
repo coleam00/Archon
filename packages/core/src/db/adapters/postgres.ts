@@ -5,7 +5,14 @@ import { createHash } from 'node:crypto';
 import { DatabaseSchemaNotCurrentError } from './read-only';
 import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
-import type { DbNotificationListener, IDatabase, QueryResult, SqlDialect } from './types';
+import type {
+  DbNotificationListener,
+  IDatabase,
+  QueryResult,
+  SqlDialect,
+  TransactionOptions,
+} from './types';
+import { transactionNotes } from './transaction-notes';
 import { WORKFLOW_EVENT_NOTIFY_CHANNEL } from './types';
 import { POSTGRES_ATTENTION_SEQUENCE_SQL } from './attention-sequence-sql';
 import { createLogger } from '@archon/paths';
@@ -85,6 +92,83 @@ SELECT
 /** SQLSTATEs Postgres asks the client to retry: deadlock victim, serialization failure. */
 const RETRYABLE_SQLSTATES = new Set(['40P01', '40001']);
 const RETRY_ATTEMPTS = 4;
+
+/**
+ * A transaction open this long, or held up this long by its own process, is logged
+ * (`transactionClock`).
+ */
+const SLOW_TRANSACTION_MS = 1000;
+
+/** How often an open transaction's clock checks that this process's event loop is running. */
+const LOOP_PROBE_MS = 100;
+
+/**
+ * Where an open transaction's time goes, measured two ways that the process holds it up:
+ * - `longestGapMs`: the longest time between one statement's result and the next statement
+ *   being sent, while the process did other work between them.
+ * - `eventLoopDelayMs`: the longest time the event loop ran late while the transaction was open,
+ *   from a timer the clock keeps until `times`. A blocked loop also delays reading a result that
+ *   is already waiting on the socket, which the server shows as `idle in transaction` and the
+ *   gap alone would book as server time.
+ * Server time, lock waits and the network are in neither. No SQL text or parameters are kept.
+ */
+function transactionClock() {
+  const began = performance.now();
+  let statements = 0;
+  let idleSince = began;
+  let longestGapMs = 0;
+  let lastTick = began;
+  let eventLoopDelayMs = 0;
+  const lateness = (): number => performance.now() - lastTick - LOOP_PROBE_MS;
+  const probe = setInterval(() => {
+    eventLoopDelayMs = Math.max(eventLoopDelayMs, lateness());
+    lastTick = performance.now();
+  }, LOOP_PROBE_MS);
+  probe.unref();
+  return {
+    sending(): void {
+      longestGapMs = Math.max(longestGapMs, performance.now() - idleSince);
+    },
+    received(): void {
+      statements += 1;
+      idleSince = performance.now();
+    },
+    /** Stops the clock; called once, when the transaction has ended. */
+    times(): {
+      statements: number;
+      totalMs: number;
+      longestGapMs: number;
+      eventLoopDelayMs: number;
+    } {
+      clearInterval(probe);
+      // A delay still running when the transaction ended has not reached the timer yet.
+      eventLoopDelayMs = Math.max(eventLoopDelayMs, lateness());
+      return {
+        statements,
+        totalMs: Math.round(performance.now() - began),
+        longestGapMs: Math.round(longestGapMs),
+        eventLoopDelayMs: Math.round(eventLoopDelayMs),
+      };
+    },
+  };
+}
+
+/**
+ * A transaction its own process held up for `SLOW_TRANSACTION_MS` or more, between two
+ * statements or by a late event loop, is a warning, with its name and the advisory locks it held
+ * (`transactionNotes`): those locks waited on this process. One that was only open that long,
+ * with its time in the server, lock waits or the network, is logged at debug.
+ */
+function logSlowTransaction(
+  times: ReturnType<ReturnType<typeof transactionClock>['times']>,
+  notes: ReturnType<typeof transactionNotes> | undefined
+): void {
+  if (times.totalMs < SLOW_TRANSACTION_MS) return;
+  const fields = { ...(notes ?? { advisoryLocks: [] }), ...times };
+  if (Math.max(times.longestGapMs, times.eventLoopDelayMs) >= SLOW_TRANSACTION_MS)
+    getLog().warn(fields, 'db.postgres_transaction_stalled');
+  else getLog().debug(fields, 'db.postgres_transaction_slow');
+}
 
 function isRetryable(error: unknown): error is { code: string } {
   const code = (error as { code?: unknown } | null)?.code;
@@ -348,24 +432,38 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
   }
 
   async withTransaction<T>(
-    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>
+    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>,
+    options: TransactionOptions = {}
   ): Promise<T> {
     await this.schemaInitPromise;
-    return retryConflicts(() => this.transactionOnce(fn), 'db.postgres_transaction_retry');
+    return retryConflicts(() => this.transactionOnce(fn, options), 'db.postgres_transaction_retry');
   }
 
   private async transactionOnce<T>(
-    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>
+    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>,
+    { readOnly = false }: TransactionOptions
   ): Promise<T> {
     const client = await this.pool.connect();
     // Remembered even when the callback catches or wraps it: the transaction is
     // aborted either way, and only the conflict itself tells the caller to rerun it.
     let conflict: unknown;
+    const clock = transactionClock();
+    // Every statement of the transaction, BEGIN to COMMIT or ROLLBACK, goes through here.
+    const send = async (sql: string, params?: unknown[]) => {
+      clock.sending();
+      const result = await client.query(sql, params);
+      clock.received();
+      return result;
+    };
+    let txQuery: (<U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) | undefined;
     try {
-      await client.query('BEGIN');
-      const txQuery = async <U>(sql: string, params?: unknown[]): Promise<QueryResult<U>> => {
+      // REPEATABLE READ pins one snapshot for the whole block, where READ COMMITTED takes one
+      // per statement; READ ONLY makes the server refuse a write. Reads take no lock a writer
+      // or an advisory-lock holder makes them wait on.
+      await send(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
+      txQuery = async <U>(sql: string, params?: unknown[]): Promise<QueryResult<U>> => {
         try {
-          const result = await client.query(sql, params);
+          const result = await send(sql, params);
           return {
             rows: result.rows as U[],
             rowCount: result.rowCount ?? 0,
@@ -377,11 +475,11 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
       };
       const result = await fn(txQuery);
       if (conflict) throw conflict;
-      await client.query('COMMIT');
+      await send('COMMIT');
       return result;
     } catch (e) {
       try {
-        await client.query('ROLLBACK');
+        await send('ROLLBACK');
       } catch (rollbackError) {
         const connectionReset =
           rollbackError instanceof Error &&
@@ -395,6 +493,7 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
       throw conflict ?? e;
     } finally {
       client.release();
+      logSlowTransaction(clock.times(), txQuery && transactionNotes(txQuery));
     }
   }
 

@@ -5,10 +5,11 @@
  * argv so a process the script starts does not inherit it, and a pack needs no file of
  * its own and no node_modules.
  */
-import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
+import { replaceFile } from '@archon/paths/replace-file';
 import { scriptApiModuleSource } from '@archon/script-api/text';
 
 export { scriptApiDeclaration } from '@archon/script-api/text';
@@ -41,12 +42,6 @@ export function scriptApiPreload(artifactsDir: string): string {
   const path = join(dir, PRELOAD_FILE);
   if (existsSync(path)) return path;
   mkdirSync(dir, { recursive: true });
-  const temp = join(dir, `${PRELOAD_FILE}.${randomUUID()}.tmp`);
-  try {
-    writeFileSync(temp, scriptApiPreloadSource, { flag: 'wx' });
-    renameSync(temp, path);
-  } finally {
-    rmSync(temp, { force: true });
-  }
+  replaceFile(path, scriptApiPreloadSource);
   return path;
 }

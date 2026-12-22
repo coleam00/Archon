@@ -1,10 +1,10 @@
 // @archon-test-isolated
 import { expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { readArchonDb } from '../test-support/archon-db';
 
 const track = trackTempRoots();
 const cli = join(import.meta.dir, '..', 'cli.ts');
@@ -231,8 +231,7 @@ test('an operator write auto-registers an unregistered checkout under its workfl
     revision: 1,
     writer: { kind: 'surface', via: 'cli' },
   });
-  const db = new Database(join(home, 'archon.db'), { readonly: true });
-  try {
+  readArchonDb(home, db => {
     expect(
       db
         .query<{ project_key: string }, []>('SELECT project_key FROM remote_agent_state_revisions')
@@ -241,7 +240,5 @@ test('an operator write auto-registers an unregistered checkout under its workfl
     expect(
       db.query<{ name: string }, []>('SELECT name FROM remote_agent_codebases').get()?.name
     ).toBe('project');
-  } finally {
-    db.close();
-  }
+  });
 });

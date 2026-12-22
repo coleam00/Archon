@@ -191,17 +191,17 @@ export type { HeldStart } from './schemas/hold';
 /**
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
  * caused it (a fire, a schedule, a webhook or a label made it), or a run did (`causedBy`): on
- * another item, or on this one when its stop no longer shows it or the binding cannot start.
- * Its `codebase` is the project its checkout is registered as or, when that no longer resolves
- * or was never recorded, the project of the run that caused it; `item` is the item its key
- * names there once that exists.
+ * another item, or on this one when its stop no longer shows it or the binding cannot start;
+ * one on no item (`itemKey` null) is listed as its binding's newest start. Its `codebase` is the
+ * project its checkout is registered as or, when that no longer resolves or was never
+ * recorded, the project of the run that caused it; `item` is the item its key names there.
  */
 export interface RefusedStart {
   receiptId: string;
   bindingId: string;
   hostId: string | null;
   workflow: string | null;
-  itemKey: string;
+  itemKey: string | null;
   refusal: BindingRefusal;
   refusedAt: string;
   causedBy: RefusalCause | null;
@@ -556,9 +556,12 @@ export type QueuedResourceStartInspection =
   | ResourceStartRequestInspection
   | { id: string; resource?: string; receiptId?: string; error: unknown };
 
-/** A stored start receipt that could not be read or validated. Its bindings and their hosts are unknown. */
+/** A stored receipt, or one binding row of it, that does not read. `receiptId` and `bindingId` are
+ * set when the store can tell: the SQL store reads each row on its own; a file-store document cannot. */
 export interface DamagedStartReceipt {
   document: string;
+  receiptId?: string;
+  bindingId?: string;
   error: Error;
 }
 
@@ -676,8 +679,8 @@ export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
   >;
   /**
    * Damaged receipts are reported as entries beside the bindings; `limit` counts bindings only.
-   * `receiptIds` selects only those receipts' bindings, before the limit applies, and reports
-   * no damaged entries: a caller starting known receipts must not lose them behind a backlog.
+   * `receiptIds` selects only those receipts' bindings, before the limit applies, and only the
+   * damage the store can tie to one of them: a caller never loses its starts behind a backlog.
    */
   listPendingStartBindings(options: {
     hostId: string;
@@ -753,7 +756,6 @@ export interface IResourceStartStore extends IHandOffStore, IStartGrantStore {
     receiptId: string;
     bindingId: string;
     ownerId: string;
-    retryable: boolean;
     error: string;
     /** A refusal for the pack's forge needs, with the failures it names. */
     forgeRefusal?: ForgeRefusal;

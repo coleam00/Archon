@@ -24,6 +24,7 @@ import {
   spyOnNodeExec,
   dagOptions,
   makeWorkflowRun,
+  valueAtEnvLimit,
   nodeExecCalls,
 } from '../../test-utils';
 import { executeDagWorkflow } from '../../../dag-executor';
@@ -137,6 +138,38 @@ describe('executeDagWorkflow -- bash nodes', () => {
     );
     expect(result).toBe('complete');
   }, 20_000);
+
+  it('reads an input at the env limit literally, and refuses a literal read one byte over', async () => {
+    const deps = createMockDeps();
+    const edge = valueAtEnvLimit('INPUTS_EDGE');
+    await executeDagWorkflow(
+      dagOptions({
+        deps,
+        cwd: testDir,
+        workflowRun: makeWorkflowRun('env-limit', {
+          metadata: { inputs: { edge, big: valueAtEnvLimit('INPUTS_BIG', 1) } },
+        }),
+        workflow: {
+          name: 'env-limit',
+          nodes: [
+            { id: 'edge', kind: 'exec', runtime: 'sh', script: 'echo ${#INPUTS_EDGE}' },
+            { id: 'big', kind: 'exec', runtime: 'sh', script: 'echo ${#INPUTS_BIG}' },
+          ],
+        },
+      })
+    );
+    const events = persistedEvents(deps.store);
+    const completed = events.find(
+      event => event.event_type === 'node_completed' && event.step_name === 'edge'
+    );
+    expect(completed?.data?.node_output).toBe(String(edge.length));
+    const failed = events.find(
+      event => event.event_type === 'node_failed' && event.step_name === 'big'
+    );
+    expect(String(failed?.data?.error)).toContain(
+      "Node 'big' (bash line 1) reads input 'big' (INPUTS_BIG) from the environment"
+    );
+  });
 
   it('bash node stdout is available for downstream $nodeId.output substitution', async () => {
     const mockDeps = createMockDeps();
@@ -275,7 +308,7 @@ describe('executeDagWorkflow -- bash nodes', () => {
       const error = persistedEvents(mockDeps.store).find(
         event => event.event_type === 'node_failed' && event.step_name === node.id
       )?.data?.error;
-      expect(error).toStartWith(`${label} failed [error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]: `);
+      expect(error).toStartWith(`${label} failed [error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]`);
       expect(error).toContain(String(outputLimitBytes));
       expect(error).not.toContain('qqqq');
     }
@@ -493,6 +526,39 @@ describe('executeDagWorkflow -- bash nodes', () => {
       }
     }
   );
+
+  it('names the Bash it ran when a host bash node exits without output', async () => {
+    const deps = createMockDeps();
+    const bashPath = git.resolveBashPath();
+    const execSpy = spyOnNodeExec().mockRejectedValue(
+      Object.assign(new Error('Command failed'), {
+        code: 66,
+        stdout: '',
+        stderr: '',
+        commandFailed: true,
+      })
+    );
+    try {
+      await executeDagWorkflow(
+        dagOptions({
+          deps,
+          cwd: testDir,
+          workflow: {
+            name: 'host-bash-silent-exit',
+            nodes: [{ id: 'shell', kind: 'exec', runtime: 'sh', script: 'set -e; echo hi' }],
+          },
+          workflowRun: makeWorkflowRun('host-bash-silent-exit-run'),
+        })
+      );
+      const failed = persistedEvents(deps.store).find(
+        event => event.event_type === 'node_failed' && event.step_name === 'shell'
+      );
+      expect(failed?.data?.error).toContain('[exit 66]');
+      expect(failed?.data?.error).toContain(`'${bashPath}'`);
+    } finally {
+      execSpy.mockRestore();
+    }
+  });
 
   it('bash node output with shell metacharacters does not inject into downstream bash script', async () => {
     const mockDeps = createMockDeps();

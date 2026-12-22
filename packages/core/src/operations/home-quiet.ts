@@ -15,13 +15,15 @@
  */
 import { readLiveServerRecord } from '@archon/paths/server-discovery';
 import { INSTALL_HOLD_ID } from '@archon/workflows/schemas/hold';
+import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
+import { archonCommand, WAKE_SCHEDULE_REMOVE_ARGS } from '@archon/workflows/wake-schedule-commands';
 import { DatabaseAbsentError, DatabaseAlreadyOpenError } from '../db/adapters/read-only';
 import { closeDatabase, getDatabase, getSqliteDbPath } from '../db/connection';
 import { listLiveRuns, readHeldStarts, type HeldStartsReader } from '../workflows/live-runs';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { CO_WRITER_GRACE_MS, wakerAbsence, type WakerVerdict } from '../workflows/wake-last-pass';
 import { refuse } from './home-backup';
-import type { RunActor } from './run-authorization';
+import { recordedActorName, type RunActor } from './run-authorization';
 import { isSqliteStoreOpen } from './sqlite-backup';
 
 const INSTALL = { scope: 'install' } as const;
@@ -51,7 +53,7 @@ function wakerAdvice(op: QuietOperation, verdict: Exclude<WakerVerdict, { absent
     case 'store':
       return 'The store is PostgreSQL, which another home may wake.';
     case 'job':
-      return `The installed wake job may run: remove the installed wake schedule (on the CLI: \`archon workflow wake schedule remove\`), and install it again after the ${op}.`;
+      return `The installed wake job may run: remove the installed wake schedule (on the CLI: \`${archonCommand(WAKE_SCHEDULE_REMOVE_ARGS)}\`), and install it again after the ${op}.`;
     case 'once':
       return `A one-shot wake (on the CLI: \`archon workflow wake --once\`) has run and may run again. Once no cron or person runs it, delete ${verdict.path}.`;
     case 'watch':
@@ -208,13 +210,6 @@ export async function quietHomeRefusal(op: QuietOperation, now: Date) {
   return { ok: true as const, hasStore: !current.absent };
 }
 
-/** Who a hold a store operation sets names as its setter. */
-function holder(actor: RunActor): string {
-  if (actor.kind === 'user') return actor.userId;
-  if (actor.kind === 'operator') return actor.declared ?? 'operator';
-  return 'operator';
-}
-
 /**
  * Claim the home for a write to the store file. With a store, set the install hold, the engine's
  * word that this process owns the install, and check again that nothing started since
@@ -225,7 +220,7 @@ function holder(actor: RunActor): string {
  */
 export async function claimQuietHome(
   op: QuietOperation,
-  claim: { now: () => Date; actor: RunActor; reason: string; hasStore: boolean }
+  claim: { now: () => Date; actor: RunActor; via: RecordSurface; reason: string; hasStore: boolean }
 ) {
   let setId: string | null = null;
   let refused;
@@ -233,7 +228,7 @@ export async function claimQuietHome(
     const reader = storeReader();
     const set = await reader.deps.store.setHold({
       target: INSTALL,
-      setBy: holder(claim.actor),
+      setBy: recordedActorName(claim.actor, claim.via),
       reason: claim.reason,
     });
     // An already set hold comes back with its own setter's set id, which is not ours to withdraw.

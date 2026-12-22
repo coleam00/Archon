@@ -163,7 +163,9 @@ settles. While it lives, the group id cannot pass to another process, so Archon 
 the node's tree even after the node's own process exited, and it never signals a group id
 it no longer holds. For a detached POSIX node, a node's process still running one second
 after `SIGTERM` is killed with its whole tree, and the node fails with a cleanup error
-instead of taking `on_timeout: skip`.
+instead of taking `on_timeout: skip`. Once the node's own process has exited, any other
+process left in its group is killed with `SIGKILL` before the timeout is reported, and the
+node still times out.
 
 Foreground and serve timeouts do not confirm group disappearance or send a later group
 `SIGKILL`. A process that handles or ignores `SIGTERM` can outlive their reported timeout;
@@ -714,7 +716,7 @@ nodes:
 
 - The output is captured as a JSON string and available via `$classify.output` (full JSON) or `$classify.output.type` (field access)
 - Use `output_format` when downstream nodes need to branch on specific values via `when:`
-- **Validated + reask + fail-fast.** The parsed output is validated against your schema for *every* provider (a net for refusals / `max_tokens` truncation that bypass even SDK enforcement). On a miss, Pi re-asks up to 3× in a fresh session with the schema errors appended, and Codex asks the same thread to correct its answer up to 3× with only the errors, keeping the agent's work. Claude retries inside its SDK. `capabilities.structuredOutputCorrection` in the [provider capabilities](/reference/provider-capabilities/) says which providers Archon corrects. A node that declares `output_format` but still has no schema-valid output **fails**: it no longer completes-with-prose and silently feeds `''` downstream.
+- **Validated + reask + fail-fast.** The parsed output is validated against your schema for *every* provider (a net for refusals that bypass even SDK enforcement). A reply the provider stopped at its output-token limit is refused even when it parses and fits the schema, because a cut-off list can still be valid: it is not asked again, and the node fails as `schema_unmet` with the limit named (see [Structured output guarantees](/getting-started/ai-assistants/#structured-output-guarantees)). On any other miss, Pi re-asks up to 3× in a fresh session with the schema errors appended, and Codex asks the same thread to correct its answer up to 3× with only the errors, keeping the agent's work. Claude retries inside its SDK. `capabilities.structuredOutputCorrection` in the [provider capabilities](/reference/provider-capabilities/) says which providers Archon corrects. A node that declares `output_format` but still has no schema-valid output **fails**: it no longer completes-with-prose and silently feeds `''` downstream.
 - **Claude waits for background work.** A Claude node whose agent starts background work (an `Agent` helper, a background `Bash` command, a `Monitor`) gives its structured result after that work finishes. Claude Code asks for the result whenever a turn ends, including a turn that ends only to wait, so Archon holds the agent's turn end while a subtask is still running, then sends the agent back to read the results and answer. The hold never refuses a `StructuredOutput` call, so waiting uses none of Claude Code's structured-output retries. Claude Code puts the work's results into the conversation only after the agent's next tool call, so Archon asks the agent to read them with a tool call first. An agent that still gives its result as its first action after the hold answers without the results, then answers again when they arrive: Archon keeps the last answer, but the node pays for both. To rule this out, set `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"` under `env:` in a [run config](/reference/configuration/#run-scoped-configuration); helpers then run in the foreground and return their results as tool results, and the node gives up their parallelism.
 - **`metrics` is a reserved key.** A top-level `metrics` value must be an array of metric records in the engine's record shape, whatever your schema declares; a malformed record fails the node. `archon metrics` aggregates them across runs. See the [metrics guide](/guides/metrics/).
 - **Field access is strict at every depth.** Each segment in `$classify.output.details.type` must be an explicit `properties` entry. An undeclared segment, at any depth, fails workflow validation when the local schema is known, and fails the consumer at runtime otherwise. Properties in any `allOf`, `anyOf`, or `oneOf` branch count as declarations, including nested compositions. Declarations are a union across branches; a branch-only field may be absent in the selected payload. A composition-only schema is strict too: undeclared fields fail at load. Arrays, `additionalProperties`, and `$ref` do not authorize nested properties. Declared missing/null fields or parents resolve to `''`, after the entire path is checked. A schemaless `bash:`/`script:` producer must emit every nested key and every intermediate value must be an object. Child workflow results carry the selected producer's declared paths through completion and resume; a child result recorded before nested paths carries only its top-level fields, so a nested read from it fails as undeclared until the producer reruns. See [node output references](/reference/variables/#node-output-references).
@@ -1056,7 +1058,7 @@ Archon puts a failure it detects itself in a bucket by its kind:
 | A timeout: an AI node's `idle_timeout`, or a `bash:`/`script:` node's `timeout` | TRANSIENT | Yes. Each retry of a hung AI node can wait another full `idle_timeout` |
 | An AI provider stream that ends without any output | TRANSIENT | Yes |
 | A `bash:`/`script:` node that exits non-zero or cannot start | UNKNOWN | No (unless `on_error: all`). What the script printed does not matter |
-| An AI node's or `loop:` iteration's structured output that fails its `output_format` after reasks, or no schema-valid structured output at all | SCHEMA_UNMET | No (unless `on_error: schema_unmet` or `all`) |
+| An AI node's or `loop:` iteration's structured output that fails its `output_format` after reasks, no schema-valid structured output at all, or a reply the provider stopped at its output-token limit (never asked again) | SCHEMA_UNMET | No (unless `on_error: schema_unmet` or `all`) |
 | A `bash:`/`script:` node's stdout that fails its `output_format` | no bucket | Never |
 | A config error: a missing command file, a bad input reference, an `output_format` that cannot compile | FATAL | Never |
 | A cancelled node | FATAL | Never |
@@ -1445,6 +1447,33 @@ without stripping independently configured `INPUTS_*` settings. Generated
 bindings override same-key project settings; removing a generated key does not
 restore the shadowed project value.
 
+Exec nodes also receive `ARCHON_ENV_FILES`, a JSON object that maps each of the node's run
+values (every input and binding, the user message, `LOOP_PREV_OUTPUT` and the context) to a
+file holding that value whole, at `$NODE_SCRATCH_DIR/archon-env/<KEY>` for as long as the node
+invocation lasts. **Reading the file works at every size**, so it is the read to use for a
+value that can grow, such as a `history_of` input or a plan's result:
+
+```bash
+plan="$(cat "$(jq -r .INPUTS_PLAN <<<"$ARCHON_ENV_FILES")")"
+```
+
+```python
+import json, os
+plan = open(json.loads(os.environ['ARCHON_ENV_FILES'])['INPUTS_PLAN']).read()
+```
+
+A Bun script's [`input(name)`](/guides/script-nodes/) reads the file for you. The environment
+variable also carries the value while it fits: Linux refuses to start a process with an
+environment string (`KEY=value`) over 128 KiB (131,072 bytes, counting its terminating NUL), so
+a value over that size is left out of the environment and its key is set empty. The limit
+applies on every platform, so a workflow behaves on a developer's Mac as it does on a Linux
+server or in a container. Project env is not measured. A literal environment read of an
+oversized value in the node's own body
+(`$INPUTS_PLAN`, `${#INPUTS_PLAN}`, `os.environ['INPUTS_PLAN']`, `process.env.INPUTS_PLAN`)
+fails the node before it starts, with an error naming the value, its size and the limit, and
+giving the file read above. A read the engine cannot see (a computed name, a helper module)
+finds the key empty.
+
 Host exec nodes also receive `ARCHON_RUN_REPOSITORY`, the repository the run's forge calls
 act on as JSON: `{"repo":{"host":…,"path":…}}` when the run sets both of its pack's
 `forge.repository` inputs, else `{"remote":"<url>"}` for the project's registered repository
@@ -1728,8 +1757,8 @@ the run's own transcript (`~/.archon/workspaces/<project>/logs/<run-id>.jsonl`),
 `exec_output` row per subprocess:
 
 Use `archon workflow logs <run-id>` to print the current transcript or add `--follow` to
-stay attached while the run executes. The foreground run-start output and `archon workflow
-get <run-id>` both expose the resolved local path, so callers do not need to reconstruct the
+stay attached while the run executes; `archon workflow run` prints the same transcript while it
+follows the run. `archon workflow get <run-id>` exposes the resolved local path, so callers do not need to reconstruct the
 project storage layout.
 
 | Field | Meaning |
@@ -1945,7 +1974,8 @@ When a run starts, after any wait for its [resource](/guides/workflow-triggers/#
   project's pack settings. A top-level start is refused before a run is created, with reason
   `item_missing`, as for [asks](#asks-decisions-a-run-leaves-on-its-item). A `workflow:` child
   carries no item, so its parent passes the value through `with:`; a child that lacks it is
-  cancelled as `precondition_failed` before any node runs.
+  cancelled as `precondition_failed` before any node runs, with the reason as its `error`, and
+  the parent's node fails as `Sub-run '<child>' was cancelled: <reason>`.
 - `result_of` with `default:` or `required: true` is contradictory, and the workflow is refused
   at load, naming the input and both keys. A dry run has no item and previews an unsupplied
   `result_of` input as `null`.
@@ -4007,6 +4037,9 @@ order, plus a tally that always agrees with the slots. Each slot is one of:
 | `cancelled_by_workflow` | the child's own workflow ended it: a `cancel:` node, or, on a run from before 0.20, a rejected approval gate |
 | `cancelled_out_of_band` | an operator, or a conversation reset, cancelled the child |
 | `cancelled_unattributed` | the child was cancelled before cancellation reasons were recorded, so who cancelled it cannot be told |
+
+A `failed` slot carries the child's failure as `error`, and a cancelled slot carries the
+reason its child recorded, such as the precondition that refused its start.
 
 Each slot is read from the child's durable run, so the same child gets the same outcome
 whatever `max_parallel` was and however many resumes it took. When a completed node has

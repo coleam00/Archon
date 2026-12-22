@@ -5,11 +5,11 @@
  * own process.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { archonDbPath, readArchonDb } from '../test-support/archon-db';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
 const tempRoots: string[] = [];
@@ -78,20 +78,15 @@ async function fixture() {
       DATABASE_URL: '',
       ARCHON_HOME: archonHome,
     });
-  // Safe only once the CLI has exited: a live run is read through `workflow wait`/`get`.
   const runs = (): { status: string; metadata: string }[] => {
-    const path = join(archonHome, 'archon.db');
-    if (!existsSync(path)) return [];
-    const database = new Database(path, { readonly: true });
-    try {
-      return database
+    if (!existsSync(archonDbPath(archonHome))) return [];
+    return readArchonDb(archonHome, database =>
+      database
         .query<{ status: string; metadata: string }, []>(
           'SELECT status, metadata FROM remote_agent_workflow_runs'
         )
-        .all();
-    } finally {
-      database.close();
-    }
+        .all()
+    );
   };
   const added = await cli(['project', 'add', '--path', repo, '--name', 'take']);
   if (added.exitCode !== 0) throw new Error(`project add: ${added.stderr}`);

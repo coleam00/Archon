@@ -79,7 +79,9 @@ const UNFINISHED_PAGE_LIMIT = 100;
 
 /**
  * Watches one execution claim until its owner is lost (`observedStatus`), the claim
- * changes, or it stops needing an owner (null). Rejects or resolves early when `signal` aborts.
+ * changes, or the run stops needing its own process (null), including when a sub-run is now
+ * the one to name. A loss means every process that could continue the run is proven gone.
+ * Rejects or resolves early when `signal` aborts.
  */
 export type RunOwnerLossWatch = (
   runId: string,
@@ -260,15 +262,6 @@ export async function watchAttentionQueue(
     lost.has(run.id) && lost.get(run.id) === executionClaim(run.metadata);
   const isWatched = (run: WorkflowRun, claim = executionClaim(run.metadata)): boolean =>
     waiters.get(run.id)?.claim === claim || lost.get(run.id) === claim;
-  /**
-   * `loss`, or null when it is not the paused parent's to report: a sub-run resumed since the
-   * parent was armed is the run to name, and has its own watch.
-   */
-  const ownLoss = async (loss: OwnerLoss, runId: string): Promise<OwnerLoss> => {
-    if (loss?.observedStatus !== 'paused') return loss;
-    const current = await store.getWorkflowRun(runId);
-    return current !== null && (await needsOwnProcess(store, current)) ? loss : null;
-  };
   const arm = (run: WorkflowRun, project: ProjectRef | null): void => {
     const watchOwner = host.ownerLoss;
     if (watchOwner === undefined || closed) return;
@@ -284,7 +277,7 @@ export async function watchAttentionQueue(
       let result: OwnerLoss;
       for (;;) {
         try {
-          result = await ownLoss(await watchOwner(runId, signal, claim), runId);
+          result = await watchOwner(runId, signal, claim);
           break;
         } catch (error) {
           if (signal.aborted) return;

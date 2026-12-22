@@ -114,6 +114,7 @@ import { tokenReachFor } from '../github-auth/token-reach';
 import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
 import { deliverRunCredentials, selectRunCredential } from '../credentials/run-credentials';
+import { listRunModels } from '../services/provider-models';
 
 function sqlCursor(order: string | number): WorkflowEventCursor {
   return `sql:${String(order)}` as WorkflowEventCursor;
@@ -338,7 +339,8 @@ async function bindingProject(cwd: string | null): Promise<Codebase | null> {
  * The refused starts listed on their own item that still stop it, each placed in its project
  * and on its item when those resolve. `refusalStanding` decides: only an `outstanding` one is
  * listed, not one the item moved on from, one that work on the item holds, or one an end holds
- * over. One whose item does not resolve has no standing and is listed. The project is the
+ * over. One whose item does not resolve has no standing and is listed, as is one that names no
+ * item, which the reader lists per binding (`listStoredRefusedStarts`). The project is the
  * binding's checkout's, or, when that gives none, its causing run's.
  */
 async function listRefusedStarts(): Promise<RefusedStart[]> {
@@ -386,7 +388,7 @@ async function placeRefusedStart(
     (await bindingProject(start.cwd)) ??
     (start.causeCodebaseId === null ? null : await codebaseDb.getCodebase(start.causeCodebaseId));
   const item =
-    codebase === null
+    codebase === null || start.itemKey === null
       ? null
       : await itemsDb.findItem(
           projectKeyForCodebase(codebase, codebase.default_cwd),
@@ -488,6 +490,7 @@ export function createWorkflowStore(): IWorkflowStore {
     replaceStartBindingIntent: resourceStarts.replaceStartBindingIntent,
     returnQueuedStartToPreparation: resourceStarts.returnQueuedStartToPreparation,
     cancelResumableRunsForConversation: workflowDb.cancelResumableRunsForConversation,
+    listResumableRunsForConversation: workflowDb.listResumableRunsForConversation,
     deleteWorkflowNodeSessions: workflowNodeSessionDb.deleteWorkflowNodeSessions,
     listWorkflowRuns: workflowDb.listDashboardRuns,
     findOpenWorkRuns: workflowDb.findOpenWorkRuns,
@@ -745,6 +748,9 @@ export function createWorkflowDeps(
     sealRunConfig: sealWorkflowRunConfig,
     unsealRunConfig: unsealWorkflowRunConfig,
     readRecordedProviderDefaults: readRecordedRunDefaults,
+    // Outside the database-only block: a file store's native runs still list with the
+    // install's own login.
+    listRunModels,
     // App mode: resolve fresh installation tokens for subprocess env. PAT mode:
     // undefined → engine falls back to env inheritance, preserving legacy
     // behaviour for solo installs.

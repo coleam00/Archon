@@ -306,6 +306,43 @@ describe('new capture functions are fire-and-forget no-throw', () => {
     }
   });
 
+  test('exit flush returns at the 75 ms deadline against stalled ingestion and aborts its fetch', async () => {
+    delete process.env.ARCHON_TELEMETRY_DISABLED;
+    delete process.env.DO_NOT_TRACK;
+    delete process.env.CI;
+    delete process.env.POSTHOG_API_KEY;
+    const sent = Promise.withResolvers<AbortSignal | undefined>();
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(
+      Object.assign(
+        (_url: Parameters<typeof fetch>[0], options?: Parameters<typeof fetch>[1]) => {
+          sent.resolve(options?.signal ?? undefined);
+          return Promise.withResolvers<Response>().promise;
+        },
+        { preconnect: (): void => undefined }
+      )
+    );
+    jest.useFakeTimers();
+    try {
+      captureArchonStarted({ surface: 'cli' });
+      let returned = false;
+      void shutdownTelemetry().then(() => {
+        returned = true;
+      });
+      // The SDK arms its deadline before it sends, so the clock starts before this fetch.
+      const signal = await sent.promise;
+      jest.advanceTimersByTime(74);
+      await setImmediate();
+      expect(returned).toBe(false);
+      jest.advanceTimersByTime(1);
+      await setImmediate();
+      expect(returned).toBe(true);
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+      fetchSpy.mockRestore();
+    }
+  });
+
   test('archon_started is sent once per surface per UTC day', async () => {
     const events = await captureTelemetry(() => {
       captureArchonStarted({ surface: 'cli' });

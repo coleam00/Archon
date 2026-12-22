@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-19
+
+A patch for 0.20: commands work from the home directory again, scheduled runs work on Windows, and a reply cut off at the output limit can no longer pass as a node's structured output.
+
+### Changed
+
+- `archon chat` exits 1 when its message fails, still printing the error reply; it used to exit 0. Scripts that read its exit status now see the failure. (#8125)
+- `archon doctor`'s Database check names every engine table the connected SQLite or PostgreSQL store lacks, and fails (exit 1) when any are missing. The troubleshooting and database docs use it instead of raw `psql` probes. (#8108)
+- A detached node's timeout is reported only after its whole process group is gone: a child that ignores SIGTERM is killed and confirmed gone first. If the process tracker has died and absence cannot be confirmed, the node fails as a cleanup failure instead of a clean timeout. (#8129)
+- A failed `bash:` node names the executable it ran in its error, such as `failed [exit 66] running 'C:\Program Files\Git\bin\bash.exe'`, and the `dag_node_failed` log carries it as `command`. (#8124)
+
+### Fixed
+
+- Every `archon` command run from the home directory exited 1 when `~/.archon/.env` set a GitHub App key, because the install's own env file was also read as a repository's and refused. It now loads once, as the install's file; a repository's `.archon/.env` that sets those keys is still refused. (#8123)
+- On Windows, a run started by an `archon trigger schedule install` timer failed at its first `bash:` node with exit 66 and no output. The schedule launcher closed its hidden desktop before the detached run attached to it; the desktop now stays open for the whole run. Installed timers pick this up once their `archon` binary is updated. (#8130)
+- A reply a provider cut off at its output-token limit could still be accepted as a node's structured output, after JSON repair closed the truncated object: a review cut between two findings read as a shorter, valid review. Such a reply is now never accepted. (#8141)
+- A compiled Archon finds Codex installed at `~/.local/bin/codex` or on PATH, after `CODEX_BIN_PATH`, `codexBinaryPath`, the vendor folder and the npm install folders. Claude and Codex share one lookup. (#8128)
+- `archon trigger retry` of a fired start that is refused again names the file it was fired from and its fix, as the first refusal does. (#8139)
+- The console's runs feed and draft run card show a Retry after a failed load and recover without a page reload, keeping a re-run's inputs. (#8138)
+- The docs say how to delete an Archon home whose workflow sources are sealed read-only (`chmod -R u+w` first). (#8122)
+
+## [0.20.1] - 2026-12-18
+
+The first 0.20 release with binaries: 0.20.0 was tagged but its release build failed, so it shipped none.
+
+Updating from 0.19? Follow https://archon.diy/upgrading/0-20/ : 0.20.1 carries every 0.20.0 change listed there.
+
+### Fixed
+
+- **First release with working binaries after v0.20.0's missing-provider smoke failure.** v0.20.0 was tagged, but its release build stopped at the missing-provider smoke test, so it shipped no binaries; its GitHub release was removed and the tag is kept for history. `install.sh` and Homebrew never moved to v0.20.0. (#8114)
+- A workflow start on an install with no AI provider says `no AI provider is installed` and names `archon provider add <claude|codex|pi>`, instead of telling a new install to set a default provider it does not have. (#8114)
+
 ## [0.20.0] - 2026-12-18
 
 Every operator action is one operation on one table that the CLI, HTTP, chat and a new MCP server at `/mcp` all reach, hosted AI clients sign in over OAuth, operators claim attention and name themselves with tokens, projects spend named AI credentials, `archon update` and home backups cover every install kind, and the approval gate is gone.

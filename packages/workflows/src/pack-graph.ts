@@ -350,13 +350,24 @@ export async function packCopies(
   return { loaded, otherCopies };
 }
 
+/**
+ * A pack's stages: its discovered workflows from every scope, as both `archon pack bindings`
+ * and `archon validate workflows` resolve its binding names against them.
+ */
+export function packStages(
+  workflows: readonly WorkflowWithSource[],
+  packKey: string
+): WorkflowWithSource[] {
+  return workflows.filter(entry => entry.workflow.pack?.key === packKey);
+}
+
 /** The pack's dispatchable workflows; none found throws `PackNotFoundError`. */
 export function packWorkflows(
   discovered: WorkflowLoadResult,
   packKey: string,
   from: string
 ): readonly WorkflowWithSource[] {
-  const workflows = discovered.workflows.filter(entry => entry.workflow.pack?.key === packKey);
+  const workflows = packStages(discovered.workflows, packKey);
   if (workflows.length === 0) {
     // The same pack under another key: a project pack folder is keyed by its name, the
     // installed copy by `<owner>.<name>`, and an author often types the other one.

@@ -89,7 +89,8 @@ export type RunChildWorkflowFn = (args: RunChildWorkflowArgs) => Promise<ChildWo
  * the terminal `summary` at completion, so both the synchronous path (runChildWorkflow
  * reads the row back) and the re-entry path (executeWorkflowNode finds an
  * already-terminal child) read the same source — and a child that burned tokens and
- * then failed or was cancelled still reports what it spent.
+ * then failed or was cancelled still reports what it spent. `error` is read from the same
+ * place: a failed child's failure, or the reason a refused child's cancel recorded.
  */
 export function childOutcomeFromRun(run: WorkflowRun): ChildWorkflowOutcome {
   if (run.status === 'running' || run.status === 'pending') {

@@ -14,6 +14,7 @@ import { canonicalPath } from '@archon/paths/canonical-path';
 import { isMissingPathError } from '@archon/paths/missing-path';
 import { readIndexHiding, readRemovalWork, removalWorkReason } from './branch';
 import { execFileAsync } from './exec';
+import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import { waitOutGitLocks } from './lock-wait';
 import type { RepoPath, BranchName, WorktreePath, WorktreeInfo } from './types';
 import { toRepoPath, toBranchName, toWorktreePath } from './types';
@@ -388,7 +389,7 @@ async function containsSubmodules(worktreePath: WorktreePath): Promise<boolean> 
   const { gitDir } = await getGitCheckoutIdentity(worktreePath);
   if (await isDirectory(join(gitDir, 'modules'))) return true;
   const { stdout } = await execFileAsync('git', ['-C', worktreePath, 'ls-files', '--stage', '-z'], {
-    timeout: 5 * 60 * 1000,
+    timeout: GIT_TREE_TIMEOUT_MS,
     maxBuffer: 64 * 1024 * 1024,
   });
   for (const entry of stdout.split('\0')) {

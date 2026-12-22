@@ -6,6 +6,7 @@ import { mkdtemp, readFile, mkdir as realMkdir, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { deflateSync } from 'zlib';
+import { GIT_CLONE_TIMEOUT_MS } from './git-timeouts';
 import { clearLogger, output, git, mockLogger, repo } from './test-fixtures/git-harness';
 import { createRecordingGitFixture } from './test-utils';
 
@@ -66,7 +67,7 @@ describe('git utilities', () => {
         'git',
         ['clone', 'https://github.com/owner/repo.git', '/tmp/target'],
         {
-          timeout: 120000,
+          timeout: GIT_CLONE_TIMEOUT_MS,
           env: expect.objectContaining({ GIT_TERMINAL_PROMPT: '0' }) as NodeJS.ProcessEnv,
         }
       );

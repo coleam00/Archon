@@ -4,7 +4,6 @@
  * starts, and `trigger check` reports the bindings that cannot work: real SQLite, every
  * command and every start it hands off run in this process.
  */
-import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -22,6 +21,7 @@ import {
   RUN_ENDED,
   runOf,
 } from '../test-support/run-ended-fixture';
+import { writeArchonDb } from '../test-support/archon-db';
 
 const track = trackTempRoots();
 
@@ -124,16 +124,12 @@ describe('a run end on a trigger host', () => {
         `SELECT id, status, launch FROM remote_agent_resource_start_requests WHERE host_id = '${HOST}'`
       );
     const setLaunch = (id: string, launch: string): void => {
-      const database = new Database(join(fixture.archonHome, 'archon.db'));
-      try {
-        database.run('PRAGMA busy_timeout = 5000');
+      writeArchonDb(fixture.archonHome, database =>
         database.run('UPDATE remote_agent_resource_start_requests SET launch = ? WHERE id = ?', [
           launch,
           id,
-        ]);
-      } finally {
-        database.close();
-      }
+        ])
+      );
     };
     let queued: { id: string; launch: string } | undefined;
     try {
@@ -339,8 +335,9 @@ describe('a start limit', () => {
   });
 
   // A healthy sibling of the same end moves the item past the run whose stop holds the limit;
-  // the refusal is then listed on its own, naming that run, and the sibling does not close it.
-  test('a start refused at its limit stays listed after a sibling binding of the same end moves the item on', async () => {
+  // the refusal then shows on the sibling's stop, naming the run that caused it, and the sibling
+  // does not close it.
+  test('a start refused at its limit shows on the stop of a sibling binding of the same end that moved the item on', async () => {
     const fixture = await makeFixture(track, 'limit-sibling');
     writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'check.yaml'), CHECK);
     const again = { runEnded: { workflowName: 'check', outcome: 'again' } };
@@ -363,16 +360,20 @@ describe('a start limit', () => {
     const items = (
       JSON.parse(
         await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json'])
-      ) as { items: { kind: string; start?: Record<string, unknown> }[] }
-    ).items.filter(item => item.kind === 'refused_start');
+      ) as { items: { kind: string; stoppedIn?: { workflow: string } }[] }
+    ).items.filter(item => item.kind === 'refused_start' || item.kind === 'stopped');
     expect(items).toMatchObject([
       {
-        start: {
-          bindingId: 'check-again',
-          reason: 'start_limit',
-          limit: { name: 'check-again-limit', used: 1 },
-          causedBy: { runId: checks[1], workflow: 'check' },
-        },
+        kind: 'stopped',
+        stoppedIn: { workflow: 'quick' },
+        refusedStarts: [
+          {
+            bindingId: 'check-again',
+            reason: 'start_limit',
+            limit: { name: 'check-again-limit', used: 1 },
+            causedBy: { runId: checks[1], workflow: 'check' },
+          },
+        ],
       },
     ]);
   });

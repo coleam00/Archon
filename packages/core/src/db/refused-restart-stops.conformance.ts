@@ -1,7 +1,7 @@
 /**
  * Conformance for where a refused restart shows (`refusalStopRun` in `item-stops.ts`), run by
  * the SQLite and PostgreSQL integration tests: on the stop of the run it restarts, so
- * attention lists that run once, and on its own only where no stop of that run shows it.
+ * attention lists that run once, and on its own only where no stop of its item is listed.
  */
 import { expect, test } from 'bun:test';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
@@ -72,7 +72,7 @@ export function describeSqlRefusedRestartStopConformance(
     }
   });
 
-  test('a refused restart no stop shows is listed on its own: a launch failure, or a refusal no stop recorded', async () => {
+  test('a refused restart no stop records is listed on its own, or on its item stop while one is listed', async () => {
     const harness = await makeHarness();
     try {
       // A launch failure is a failed-run entry, which shows no refusal.
@@ -87,7 +87,8 @@ export function describeSqlRefusedRestartStopConformance(
         expect.objectContaining({ receiptId: launchRefusal, restartOf: launch, causedBy: null })
       );
 
-      // A refusal an older binary wrote, which recorded no stop on the restarted run.
+      // A refusal an older binary wrote, which recorded no stop on the restarted run: the
+      // run's stop is still listed, so it shows there and the item is one entry.
       const cancelled = await createOnItem(harness, 'plan', 'pr-r6');
       await harness.store.cancelWorkflowRun(cancelled);
       const older = await refuseRestart(harness, cancelled, 'pr-r6');
@@ -96,16 +97,13 @@ export function describeSqlRefusedRestartStopConformance(
         [cancelled]
       );
       const entries = await entriesOn(harness, 'pr-r6');
-      expect(entries.map(entry => ('kind' in entry ? entry.kind : undefined)).sort()).toEqual([
-        'refused_start',
-        'stopped',
-      ]);
-      expect(entries).toContainEqual(
+      expect(entries).toEqual([
         expect.objectContaining({
-          kind: 'refused_start',
-          start: expect.objectContaining({ receiptId: older, restartOf: cancelled }),
-        })
-      );
+          kind: 'stopped',
+          stoppedIn: expect.objectContaining({ runId: cancelled }),
+          refusedStarts: [expect.objectContaining({ receiptId: older, restartOf: cancelled })],
+        }),
+      ]);
     } finally {
       await harness.close();
     }
@@ -162,7 +160,6 @@ async function refuseRestart(harness: Harness, runId: string, key: string, secon
   await harness.store.failStartBindingPreparation({
     ...identity,
     error: 'workflow_unknown',
-    retryable: false,
     refusal: 'workflow_unknown',
     problem: "workflow 'plan' is not in this project",
   });

@@ -11,11 +11,11 @@
  * `unavailable` or `incomplete` observation that consumers can see and act on.
  */
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { lstat, readlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { execFileAsync } from '@archon/git';
+import { execFileAsync, GitFailure } from '@archon/git';
+import { execFileBytes } from '@archon/git/exec';
 import { withoutRepositorySelectors } from '@archon/git/archon-commit';
 import type { ExecutionContext } from '@archon/provider-contract';
 import { writeArtifactFile } from './artifact-writes';
@@ -35,7 +35,8 @@ const MANIFEST_DIR = '.archon/checkout';
  * the observation gives up as unavailable.
  */
 const HEAD_READ_ATTEMPTS = 3;
-const GIT_TIMEOUT_MS = 120_000;
+/** Observation reads walk the whole checkout, beyond git's default bound for local reads. */
+const OBSERVATION_GIT_TIMEOUT_MS = 120_000;
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 
 interface GitResult {
@@ -47,37 +48,31 @@ interface GitResult {
  * Run git read-only. Repository-selecting variables are dropped so the observation reads
  * the checkout at `cwd`, not whatever repository the engine process happened to inherit.
  */
-export function runGit(cwd: string, args: string[], input?: Buffer): Promise<GitResult> {
+export async function runGit(cwd: string, args: string[], input?: string): Promise<GitResult> {
   const env: NodeJS.ProcessEnv = {
     ...withoutRepositorySelectors(process.env),
     GIT_OPTIONAL_LOCKS: '0',
   };
-  return new Promise(resolve => {
-    const child = execFile(
-      'git',
-      ['--no-optional-locks', ...args],
-      {
-        cwd,
-        env,
-        encoding: 'buffer',
-        timeout: GIT_TIMEOUT_MS,
-        maxBuffer: GIT_MAX_BUFFER,
-        windowsHide: true,
-      },
-      (error, stdout) => {
-        // A numeric code is git's exit status; anything else (a spawn error, a timeout
-        // kill) is a failed read, never success.
-        const exit: unknown = error?.code;
-        resolve({ code: error === null ? 0 : typeof exit === 'number' ? exit : -1, stdout });
-      }
-    );
-    if (input !== undefined && child.stdin !== null) {
-      // Git exiting before it reads all input surfaces as EPIPE here; its exit status
-      // already reports that failure through the callback.
-      child.stdin.on('error', () => undefined);
-      child.stdin.end(input);
+  try {
+    const { stdout } = await execFileBytes('git', ['--no-optional-locks', ...args], {
+      cwd,
+      env,
+      timeout: OBSERVATION_GIT_TIMEOUT_MS,
+      maxBuffer: GIT_MAX_BUFFER,
+      ...(input !== undefined ? { input } : {}),
+    });
+    return { code: 0, stdout };
+  } catch (error) {
+    // A numeric code is git's exit status, and what it printed before exiting still counts
+    // (`hash-object` names the paths it read). Anything else (a spawn error, a timeout kill,
+    // stdin refused) is a failed read, never success.
+    if (error instanceof GitFailure && typeof error.code === 'number') {
+      const printed: unknown =
+        error.cause instanceof Error && 'stdout' in error.cause ? error.cause.stdout : undefined;
+      return { code: error.code, stdout: Buffer.isBuffer(printed) ? printed : Buffer.alloc(0) };
     }
-  });
+    return { code: -1, stdout: Buffer.alloc(0) };
+  }
 }
 
 export function text(buffer: Buffer): string {
@@ -124,7 +119,7 @@ export async function probeContainerMarker(
   args.push(execContext.containerId, 'sh', '-c', CONTAINER_MARKER_PROBE);
   let stdout: string;
   try {
-    ({ stdout } = await execFileAsync('docker', args, { timeout: GIT_TIMEOUT_MS }));
+    ({ stdout } = await execFileAsync('docker', args, { timeout: OBSERVATION_GIT_TIMEOUT_MS }));
   } catch {
     // A non-zero exit, a spawn error, or a timeout kill is a failed probe, never an answer.
     return 'failed';
@@ -640,7 +635,7 @@ async function hashObjectIds(top: string, names: string[]): Promise<(string | un
     const result = await runGit(
       top,
       ['hash-object', '--stdin-paths'],
-      Buffer.from(pending.map(stdinPath).join(''), 'utf8')
+      pending.map(stdinPath).join('')
     );
     const printed = result.stdout.toString('utf8').split('\n').filter(Boolean);
     if (result.code === 0 && printed.length === pending.length) {

@@ -93,8 +93,8 @@ export function registerChatInbound(
       return { status: 'rejected', reason: 'not_allowed' };
     const actor = await resolveChatActor(descriptor.id, message.sender);
     void lockManager
-      .acquireLock(message.conversationId, () =>
-        handleMessage(platform, message.conversationId, message.text, {
+      .acquireLock(message.conversationId, async () => {
+        await handleMessage(platform, message.conversationId, message.text, {
           threadContext: message.threadContext,
           parentConversationId: message.parentConversationId,
           actor,
@@ -105,8 +105,8 @@ export function registerChatInbound(
           onRunStarted: ({ runId }) => {
             if (runId !== null && message.messageId) triggers.record(runId, message.messageId);
           },
-        }).catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId))
-      )
+        }).catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId));
+      })
       .catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId));
     return { status: 'accepted' };
   });
@@ -204,7 +204,12 @@ export function registerChatInbound(
         // A cooperative cancel that lost the race to the run's end is a `not_running` refusal.
         return {
           status: 'done',
-          result: { kind: 'cooperative', cancelled: true, cleanupWarnings: run.cleanupWarnings },
+          result: {
+            kind: 'cooperative',
+            cancelled: true,
+            cleanupWarnings: run.cleanupWarnings,
+            cascadeFailures: run.cascadeFailures ?? 0,
+          },
         };
       case 'stopped':
         return {

@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { realpathSync, symlinkSync } from 'node:fs';
+import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Codebase } from '../schemas/codebase';
@@ -247,6 +247,32 @@ export function projectConformance(host: ConformanceHost): void {
         ok: true,
         result: { ...(first.result as object), registered: false },
       });
+    });
+
+    test('a repeat under another name is refused with the rename; the same name or none changes nothing', async () => {
+      const project = await registered('repo');
+      const differentName = refused('registration_refused', {
+        message: expect.stringMatching(new RegExp(`"${project.name}".*project rename`)),
+      });
+      const path = project.default_cwd;
+      expect(await call('projectAdd', { path, name: `${project.name}-other` })).toEqual(
+        differentName
+      );
+      // A checkout found through Git, not by its exact row, is held to the same rule.
+      const subdirectory = join(path, 'sub');
+      mkdirSync(subdirectory);
+      expect(
+        await call('projectAdd', { path: subdirectory, name: `${project.name}-other` })
+      ).toEqual(differentName);
+      const unchanged: SurfaceOutcome = {
+        ok: true,
+        result: {
+          project: expect.objectContaining({ id: project.id, name: project.name }),
+          registered: false,
+        },
+      };
+      expect(await call('projectAdd', { path, name: project.name })).toEqual(unchanged);
+      expect(await call('projectAdd', { path })).toEqual(unchanged);
     });
 
     test('a path in no git repository is refused without folder, and nothing is registered', async () => {

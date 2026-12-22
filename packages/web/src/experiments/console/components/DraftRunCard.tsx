@@ -8,6 +8,7 @@ import {
 import { Link, useSearchParams } from 'react-router';
 import { WorkflowPicker } from './WorkflowPicker';
 import { useEntity, invalidate } from '../store/cache';
+import { ReadFailure } from './ReadFailure';
 import { K } from '../store/keys';
 import * as skill from '../skills';
 import { startFailure } from '../lib/start-refusal';
@@ -150,9 +151,11 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     setSearchParams(rest, { replace: true });
   }, [searchParams, setSearchParams]);
 
-  const { data: workflowData, error: workflowsError } = useEntity(K.workflows(projectCwd), () =>
-    skill.listWorkflows(projectCwd)
-  );
+  const {
+    data: workflowData,
+    error: workflowsError,
+    refetch: refetchWorkflows,
+  } = useEntity(K.workflows(projectCwd), () => skill.listWorkflows(projectCwd));
   // Until the declarations load, the card cannot tell which filled inputs to send, and
   // sending none would drop a re-run's inputs, so it does not start.
   const workflowsLoaded = workflowData !== undefined;
@@ -358,9 +361,11 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
       ) : null}
       {error !== null ? <p className="mt-1 font-mono text-console-11 text-error">{error}</p> : null}
       {workflowsError !== undefined && !workflowsLoaded ? (
-        <p className="mt-1 font-mono text-console-11 text-error">
-          Could not load workflows: {workflowsError.message}
-        </p>
+        <div className="mt-1">
+          <ReadFailure retry={refetchWorkflows}>
+            Could not load workflows: {workflowsError.message}
+          </ReadFailure>
+        </div>
       ) : null}
     </>
   );

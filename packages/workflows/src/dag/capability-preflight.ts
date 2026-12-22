@@ -20,7 +20,9 @@ import {
 } from '../schemas';
 import type { ResolvedAiProfile } from '../model-validation';
 import {
+  type NodeModelResolution,
   type WorkflowModelScope,
+  assistantModelDefaults,
   loopGroupBodyModelScope,
   resolveNodeModel,
   resolveNodeModelScope,
@@ -105,6 +107,40 @@ export function walkProviderInvokingNodes(
       visit
     );
   }
+}
+
+/** What a run resolves its nodes with: its config, AI profile and workflow-level scope. */
+export interface RunNodeScope {
+  config: { assistants: Record<string, Record<string, unknown> | undefined> };
+  aiProfile: ResolvedAiProfile;
+  scope: WorkflowModelScope;
+}
+
+/**
+ * Each node of a run that calls a provider, with the provider and model it resolved to;
+ * a node that does not resolve throws, as the run refuses it. Every AI node counts, also
+ * one a `when:` may skip: that is only known once the run spends.
+ */
+export function walkRunProviderNodes(
+  providers: ProviderRegistry,
+  nodes: readonly (DagNode | IncludeDirective)[],
+  run: RunNodeScope,
+  visit: (node: DagNode, resolution: NodeModelResolution) => void
+): void {
+  const start = {
+    scope: run.scope,
+    assistantModels: assistantModelDefaults(run.config),
+    aiProfile: run.aiProfile,
+    providers,
+    persistSessions: false,
+  };
+  walkProviderInvokingNodes(nodes, start, ({ node, resolved }) => {
+    if (!resolved.ok) throw resolved.error;
+    const { provider } = resolved.resolution;
+    // A group calls no provider itself, and only a group resolves without one.
+    if (node.kind === 'loop_group' || provider === undefined) return;
+    visit(node, { ...resolved.resolution, provider });
+  });
 }
 
 function resolveInvoked(

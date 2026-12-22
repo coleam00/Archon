@@ -1,4 +1,4 @@
-import { type ProviderRegistry, requireProvider } from '@archon/provider-contract';
+import { requireProvider, type ProviderRegistry } from '@archon/provider-contract';
 import type { WorkflowConfig, WorkflowDeps } from './deps';
 import {
   readRunModelBindingsMetadata,
@@ -64,12 +64,13 @@ export function readRunAiConfigurationSnapshot(
     const readDefaults =
       readRecordedProviderDefaults ??
       ((provider, defaults) => (provider.parseConfig(defaults, 'run'), defaults));
-    const assistants = Object.fromEntries(
-      Object.entries(parsed.data.assistants).map(([provider, defaults]) => [
-        provider,
-        readDefaults(requireProvider(providers, provider), defaults),
-      ])
-    );
+    const assistants: Record<string, unknown> = {};
+    for (const [provider, defaults] of Object.entries(parsed.data.assistants)) {
+      // Earlier releases listed every bundled provider, including ones removed since recording.
+      const registration = providers.get(provider);
+      if (!registration) continue;
+      assistants[provider] = readDefaults(registration, defaults);
+    }
     return {
       ...parsed.data,
       assistants: runAiConfigurationSnapshotSchema.shape.assistants.parse(assistants),

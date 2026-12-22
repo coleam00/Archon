@@ -116,7 +116,7 @@ describe('dry-run code execution', () => {
     expect(failureResult.outcome).toBe('failed');
     expect(failureResult.trace[0]).toMatchObject({
       state: 'failed',
-      reason: "Bash node 'code' failed [exit 7]: nope",
+      reason: `Bash node 'code' failed [exit 7] running '${git.resolveBashPath()}': nope`,
     });
   });
 
@@ -220,7 +220,7 @@ process.exit(9);`,
     expect(result.outcome).toBe('failed');
     expect(result.trace[0]).toMatchObject({
       state: 'failed',
-      reason: `${runtime === 'sh' ? 'Bash' : 'Script'} node 'code' failed [exit 7]: no diagnostic output`,
+      reason: `${runtime === 'sh' ? 'Bash' : 'Script'} node 'code' failed [exit 7] running '${runtime === 'sh' ? git.resolveBashPath() : runtime}': no diagnostic output`,
     });
   });
 
@@ -252,7 +252,7 @@ process.exit(9);`,
       });
       expect(result.outcome).toBe('failed');
       expect(result.trace[0]?.reason).toBe(
-        "Script node 'code' failed [exit 7]: no diagnostic output"
+        `Script node 'code' failed [exit 7] running '${runtime}': no diagnostic output`
       );
     }
   );
@@ -305,6 +305,54 @@ process.exit(9);`,
       execCode: true,
     });
     expect(result).toMatchObject({ outcome: 'completed', summary: '{"run":"dry-run"}' });
+  });
+
+  // On Linux (the CI test job) an env string over 128 KiB fails execve with E2BIG; this is
+  // the spawn that failed before large values were delivered by file.
+  test('a node spawns with an input over the env limit, and a literal shell read is refused', async () => {
+    const big = 'x'.repeat(200_000);
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'large-input',
+        inputs: { big: { required: true } },
+        nodes: [
+          {
+            id: 'reads',
+            runtime: 'bun',
+            script:
+              "import { emit, input } from 'archon:script';\nemit({ length: input('big').length });",
+          },
+          { id: 'literal', bash: 'echo "${#INPUTS_BIG}"' },
+        ],
+      }),
+      inputs: { big },
+      execCode: true,
+    });
+    const trace = (id: string) => result.trace.find(entry => entry.nodeId === id);
+    expect(trace('reads')).toMatchObject({ state: 'completed', output: '{"length":200000}' });
+    expect(trace('literal')).toMatchObject({ state: 'failed' });
+    expect(trace('literal')?.reason).toContain(
+      "Node 'literal' (bash line 1) reads input 'big' (INPUTS_BIG) from the environment, but this value is 200000 bytes"
+    );
+  });
+
+  // The documented bash read, exactly as the reference and the refusal message give it.
+  test.each([5, 200_000])('a bash node reads a %i-byte input whole from its file', async size => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'file-read',
+        inputs: { plan: { required: true } },
+        nodes: [
+          {
+            id: 'read',
+            bash: 'plan="$(cat "$(jq -r .INPUTS_PLAN <<<"$ARCHON_ENV_FILES")")"\necho "${#plan}"',
+          },
+        ],
+      }),
+      inputs: { plan: 'x'.repeat(size) },
+      execCode: true,
+    });
+    expect(result).toMatchObject({ outcome: 'completed', summary: String(size) });
   });
 
   test.each([
@@ -395,14 +443,18 @@ process.exit(9);`,
     expect(result.trace[0]?.state).toBe('failed');
     expect(result.trace[0]?.reason).toBe(
       process.platform === 'win32'
-        ? "Script node 'code' failed [exit 1]: no diagnostic output"
-        : "Script node 'code' failed: no diagnostic output [signal SIGTERM]"
+        ? "Script node 'code' failed [exit 1] running 'bun': no diagnostic output"
+        : "Script node 'code' failed running 'bun': no diagnostic output [signal SIGTERM]"
     );
   });
 
   test.each([
-    [null, 'SIGTERM', "Script node 'code' failed: no diagnostic output [signal SIGTERM]"],
-    [1, null, "Script node 'code' failed [exit 1]: no diagnostic output"],
+    [
+      null,
+      'SIGTERM',
+      "Script node 'code' failed running 'bun': no diagnostic output [signal SIGTERM]",
+    ],
+    [1, null, "Script node 'code' failed [exit 1] running 'bun': no diagnostic output"],
   ] as const)('reports termination code %s and signal %s', async (code, signal, reason) => {
     const script = 'process.kill(process.pid, "SIGTERM");';
     const spawn = spyOn(git, 'execFileAsync').mockRejectedValueOnce(

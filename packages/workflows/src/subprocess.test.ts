@@ -11,7 +11,7 @@ import * as processTools from '@archon/paths/plugin-process';
 import { dockerExecPrefix } from '@archon/provider-contract';
 import { bashInvocation } from './bash-invocation';
 import { registerSecret } from '@archon/paths/credential-redaction';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 import {
   buildSubprocessDockerArgs,
   execOwnedProcessGroup,
@@ -207,15 +207,6 @@ function runHostBash(script: string, timeout?: number): ReturnType<typeof runSub
   });
 }
 
-function processExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
-  }
-}
-
 async function waitUntil(label: string, check: () => boolean): Promise<void> {
   const deadline = Date.now() + 2000;
   while (!check()) {
@@ -242,7 +233,7 @@ posixOnly('ending recorded node trees ends the in-flight node and its descendant
     await trees.end();
 
     expect(await settled).toBe('rejected');
-    await waitUntil('the descendant to exit', () => !processExists(descendant));
+    await waitUntil('the descendant to exit', () => processHasExited(descendant));
   } finally {
     trees.release();
   }
@@ -265,7 +256,7 @@ posixOnly('a node whose root exited stays endable while its job holds the output
 
     await trees.end();
 
-    await waitUntil('the descendant to exit', () => !processExists(descendant));
+    await waitUntil('the descendant to exit', () => processHasExited(descendant));
     expect(await settled).toBe('settled');
   } finally {
     trees.release();
@@ -309,10 +300,10 @@ posixOnly('a node that completes releases its tree and leaves its job running', 
     await node;
 
     await waitUntil('the keeper to exit', () => !keeperHolds(root));
-    expect(processExists(job)).toBe(true);
+    expect(processHasExited(job)).toBe(false);
   } finally {
     trees.release();
-    if (job !== undefined && processExists(job)) process.kill(job, 'SIGKILL');
+    if (job !== undefined && !processHasExited(job)) process.kill(job, 'SIGKILL');
   }
 });
 
@@ -372,10 +363,10 @@ posixOnly('a recorded node timeout without endTreeOnTimeout ends its root only',
     );
     expect(error && isSubprocessTimeout(error)).toBe(true);
     job = Number(readFileSync(pidFile, 'utf8'));
-    expect(processExists(job)).toBe(true);
+    expect(processHasExited(job)).toBe(false);
   } finally {
     trees.release();
-    if (job !== undefined && processExists(job)) process.kill(job, 'SIGKILL');
+    if (job !== undefined && !processHasExited(job)) process.kill(job, 'SIGKILL');
   }
 });
 
