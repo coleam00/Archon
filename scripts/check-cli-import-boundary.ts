@@ -103,14 +103,15 @@ function forbiddenBundleInput(input: string): boolean {
   if (internal?.startsWith('packages/adapters/')) {
     // Declarations, platform policies and the GitHub source plugin's config schema that
     // `pack bindings` checks an event binding against, the item tracker, which a CLI
-    // process runs before it exits, and the forge reader `workflow wake` hands a source
-    // that observes waits, and the source plugins Archon carries (`archon:github`,
-    // `archon:standard-webhooks`), which `workflow wake` loads. None of them is server or
-    // chat code.
+    // process runs before it exits, the forge reader `workflow wake` hands a source that
+    // observes waits, the forge host, through which `item order` reads the URL it is given,
+    // and the source plugins Archon carries (`archon:github`, `archon:standard-webhooks`),
+    // which `workflow wake` loads. None of them is server or chat code.
     return (
       internal !== 'packages/adapters/src/platform-policies.ts' &&
       !GITHUB_SOURCE_PLUGIN_FILES.has(internal) &&
       internal !== 'packages/adapters/src/forge/source-forge-reader.ts' &&
+      internal !== 'packages/adapters/src/forge-host.ts' &&
       !internal.startsWith('packages/adapters/src/sources/') &&
       !internal.startsWith('packages/adapters/src/item-tracker/') &&
       !internal.endsWith('/policy.ts')
