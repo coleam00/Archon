@@ -2,11 +2,12 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
+import { shortRunId } from '../lib/format';
 import { toRun, type RunsAttention, type StuckRun } from '../primitives/run';
 import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
 
-const { mount } = await installDom();
+const { mount, settle } = await installDom();
 globalThis.ResizeObserver ??= class {
   observe(): void {}
   unobserve(): void {}
@@ -177,4 +178,63 @@ test('a list that could not be read again does not hide the question the run ask
   await act(() => reload(K.railAttention, () => Promise.reject(new Error('offline'))));
   expect(root.querySelector('header')?.textContent).not.toContain('Owner gone');
   expect(root.textContent).toContain('Ship it?');
+});
+
+test("a refused cancel stays on its own run's page when the operator opens another run", async () => {
+  set(K.run('child-one'), {
+    run: toRun({
+      id: 'child-one',
+      workflow_name: 'build',
+      codebase_id: null,
+      status: 'paused',
+      started_at: '2026-12-07T00:00:00.000Z',
+    }),
+    events: [],
+    nodes: [],
+    knownPaths: [],
+  });
+  set(K.artifacts('child-one'), []);
+  const root = await page(
+    {
+      status: 'paused',
+      attention: {
+        kind: 'blocked_on_children',
+        runId: 'run-1',
+        nodeId: 'fan',
+        childRunIds: ['child-one'],
+      },
+    },
+    []
+  );
+  const message = 'No live owner answered for run run-1.';
+  const original = { fetch: globalThis.fetch, confirm: globalThis.confirm };
+  globalThis.confirm = () => true;
+  globalThis.fetch = Object.assign(
+    async (): Promise<Response> =>
+      Response.json(
+        {
+          error: message,
+          refusal: { code: 'no_owner_answered', message, runId: 'run-1', next: 'abandon' },
+        },
+        { status: 409 }
+      ),
+    { preconnect: original.fetch.preconnect }
+  );
+  try {
+    const cancel = [...root.querySelectorAll('button')].find(b => b.textContent === 'Cancel');
+    await act(async () => cancel?.click());
+    await settle();
+    expect(root.textContent).toContain(message);
+    expect(actions(root)).toEqual(['Cancel', 'Abandon']);
+
+    const subRun = root.querySelector<HTMLElement>('[data-sub-run="child-one"]');
+    await act(async () => subRun?.click());
+    await settle();
+    expect(root.querySelector('header')?.textContent).toContain(shortRunId('child-one'));
+    expect(root.textContent).not.toContain(message);
+    expect(actions(root)).toEqual(['Cancel']);
+  } finally {
+    globalThis.fetch = original.fetch;
+    globalThis.confirm = original.confirm;
+  }
 });
