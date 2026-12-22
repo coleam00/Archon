@@ -228,14 +228,18 @@ async function readEvents({ generated, outBefore, scope }: EventsRequest): Promi
 }
 
 /**
- * What the apply does with one of the pack's bindings that is not registered: `add` on an
- * install that has none of them and was never offered any, `new` when an apply offered the
+ * How one of the pack's bindings stands on this install: `registered`; or, when it is not, `add`
+ * on an install that has none of them and was never offered any, `new` when an apply offered the
  * pack's bindings and this one was not among them, and otherwise `left`, since the user has not
  * chosen it. A copy in `--out` is what was offered; only one an apply wrote (`pack.applied`)
  * says that the pack had no others. Without one, an install that runs some of the bindings may
  * have left out the rest, so nothing is added.
  */
-function standingOf(id: string, { copies, siblings }: EventsRead): 'add' | 'new' | 'left' {
+function standingOf(
+  id: string,
+  { copies, siblings }: EventsRead
+): 'registered' | 'add' | 'new' | 'left' {
+  if (siblings.some(({ name }) => name === id)) return 'registered';
   const offered = [...copies.values()].some(({ pack }) => pack?.applied === true);
   if (!offered && siblings.length === 0) return 'add';
   return offered && !copies.has(id) ? 'new' : 'left';
@@ -296,7 +300,31 @@ function leftOut(
   };
 }
 
-/** Each of the pack's bindings as its owned file will hold it, or why one cannot be planned. */
+/** One of the pack's bindings as its owned file will hold it, or why it cannot be planned. */
+function desiredEvent(
+  id: string,
+  item: Generated,
+  before: HeldEvent | undefined,
+  source: ReturnType<typeof sourceForNew>,
+  { settings, refused }: ReturnType<ReturnType<typeof chooseSettings>>,
+  newPath: (ids: { sourceInstanceId: string; bindingId: string }) => string
+): DesiredFile | { refused: string[] } {
+  if ('refused' in source || refused !== undefined)
+    return {
+      refused: [...('refused' in source ? [source.refused] : []), ...(refused ? [refused] : [])],
+    };
+  return {
+    name: id,
+    file: before?.file ?? newPath({ sourceInstanceId: source.id, bindingId: id }),
+    kind: 'event',
+    document: registeredDocument(before?.value, item.document, source.id, settings),
+    ...(isLabelBinding(item.document.binding) && {
+      beforeForce: `--force replaces its binding and keeps its settings, so first set a label or labellers you wrote into the binding: archon event set ${shellWord(id)} --source ${shellWord(source.id)} --label <name> --labellers <login,...>.`,
+    }),
+  };
+}
+
+/** What the apply does with each of the pack's bindings: write it, leave it out, or refuse. */
 function desiredEvents(
   read: EventsRead,
   request: EventsRequest
@@ -317,30 +345,22 @@ function desiredEvents(
       );
       continue;
     }
-    const standing = before === undefined ? standingOf(id, read) : undefined;
     const chosen = settingsFor(id, item, before);
+    const standing = standingOf(id, read);
     if (standing === 'left') {
       left.push(leftOut(id, item, chosen.settings, forNew));
       continue;
     }
-    const source =
-      before?.sourceInstanceId === undefined ? forNew : { id: before.sourceInstanceId };
-    if ('refused' in source) refused.push(source.refused);
-    if (chosen.refused !== undefined) refused.push(chosen.refused);
-    if ('refused' in source || chosen.refused !== undefined) continue;
-    const ids = { sourceInstanceId: source.id, bindingId: id };
-    const file = before?.file ?? newEventFilePath({ ...files, bindings }, 'binding', ids);
-    bindings.push({ file });
-    desired.push({
-      name: id,
-      file,
-      kind: 'event',
-      document: registeredDocument(before?.value, item.document, source.id, chosen.settings),
-      ...(standing === 'new' && { isNew: true }),
-      ...(isLabelBinding(item.document.binding) && {
-        beforeForce: `--force replaces its binding and keeps its settings, so first set a label or labellers you wrote into the binding: archon event set ${shellWord(id)} --source ${shellWord(source.id)} --label <name> --labellers <login,...>.`,
-      }),
-    });
+    const known = before?.sourceInstanceId;
+    const source = known === undefined ? forNew : { id: known };
+    const event = desiredEvent(id, item, before, source, chosen, ids =>
+      newEventFilePath({ ...files, bindings }, 'binding', ids)
+    );
+    if ('refused' in event) refused.push(...event.refused);
+    else {
+      bindings.push({ file: event.file });
+      desired.push(standing === 'new' ? { ...event, isNew: true } : event);
+    }
   }
   return { desired, left, refused };
 }
