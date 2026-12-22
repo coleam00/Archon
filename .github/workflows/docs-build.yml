@@ -16,6 +16,8 @@ on:
       - 'packages/docs-web/**'
       - 'packages/web/src/lib/api.generated.d.ts'
       - 'packages/plugin-manifest/**'
+      # The plugin id rule the catalog applies, re-exported by plugin-manifest.
+      - 'packages/paths/src/plugin-id.ts'
       - 'bun.lock'
       - '.github/workflows/docs-build.yml'
 
