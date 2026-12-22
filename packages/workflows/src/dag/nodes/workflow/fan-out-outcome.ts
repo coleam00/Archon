@@ -63,25 +63,22 @@ export function classifyFanOutSlot(
     return { index, outcome: 'not_started', error: outcome.error ?? `child ${outcome.status}` };
   }
   const status = isTerminalRunStatus(row.status) ? row.status : outcome.status;
+  // A failed child's failure, or the reason a refused child's cancel recorded.
+  const rowError = (row.metadata as Record<string, unknown> | undefined)?.error;
+  const error = outcome.error ?? (typeof rowError === 'string' ? rowError : undefined);
+  const errorField = error !== undefined ? { error } : {};
   switch (status) {
     case 'completed':
       return { index, outcome: 'completed', child_run_id: row.id };
-    case 'failed': {
-      const rowError = (row.metadata as Record<string, unknown> | undefined)?.error;
-      const error = outcome.error ?? (typeof rowError === 'string' ? rowError : undefined);
-      return {
-        index,
-        outcome: 'failed',
-        child_run_id: row.id,
-        ...(error !== undefined ? { error } : {}),
-      };
-    }
+    case 'failed':
+      return { index, outcome: 'failed', child_run_id: row.id, ...errorField };
     case 'cancelled':
       return {
         index,
         outcome: cancelledOutcomeFor(cancelReason, rowCancelTag(row)),
         child_run_id: row.id,
         ...(cancelReason !== undefined ? { cancel_reason: cancelReason } : {}),
+        ...errorField,
       };
     case 'paused':
       throw new Error(`fan-out slot ${String(index)} settled on a paused child ${row.id}`);

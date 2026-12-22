@@ -162,7 +162,7 @@ nodes:
 
   // Admission refuses the child before its claim; the reason it records on the child row is
   // what the parent's node names, so a parent resuming onto the row reads the same.
-  it('names the reason a refused child was cancelled', async () => {
+  it('names the reason a refused child was cancelled, on the first pass and on resume', async () => {
     await writeDeclaringChild('  prior:\n    result_of: build', 'echo "prior=$INPUTS_PRIOR"');
     await writeWorkflow(
       'parent-refused',
@@ -176,12 +176,62 @@ nodes:
     );
 
     const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    const parent = await discover('parent-refused');
+    const drive = (opts: Parameters<typeof executeWorkflow>[7]) =>
+      executeWorkflow(
+        ...([deps, makePlatform(), 'conv-plat', cwd, parent, 'goal'] as const),
+        { conversationId: 'conv-db' },
+        opts
+      );
+    const nodeFailures = () =>
+      store.events
+        .filter(e => e.event_type === 'node_failed')
+        .map(e => ({ error: String(e.data?.error), kind: e.data?.failure_kind }));
+
+    const result = await drive({ baseBranch: 'main' });
+    expect(result.success).toBe(false);
+    const refusal = "Workflow 'child-declares' reads input 'prior' from result_of 'build'";
+    const child = childRun(store);
+    expect(child?.status).toBe('cancelled');
+    expect(String(child?.metadata?.error)).toStartWith(refusal);
+    const [first] = nodeFailures();
+    expect(first.error).toStartWith(`Sub-run 'child-declares' was cancelled: ${refusal}`);
+    expect(first.error.split('Sub-run')).toHaveLength(2);
+    expect(first.kind).toBe('cancelled');
+
+    // The resumed parent reads the cancelled row instead of starting the child again.
+    await drive(
+      await hydrateResumableRun(deps, (await store.getWorkflowRun(result.workflowRunId!))!)
+    );
+    expect(nodeFailures()).toEqual([first, first]);
+  });
+
+  // The same refusal in a fan-out slot: the slot record keeps the child's reason, and the
+  // join's failure names it once, under the slot rather than a second `Sub-run` frame.
+  it('keeps the reason a refused fan-out child was cancelled on its slot', async () => {
+    await writeDeclaringChild('  prior:\n    result_of: build', 'echo "prior=$INPUTS_PRIOR"');
+    await writeWorkflow(
+      'parent-refused-fan-out',
+      `
+name: parent-refused-fan-out
+description: fans out a child that reads a result_of input it does not supply
+nodes:
+  - id: sub
+    workflow: child-declares
+    fan_out:
+      items: '[1]'
+      join: all_success
+`
+    );
+
+    const store = new InMemoryStore();
     const result = await executeWorkflow(
       makeDeps(store),
       makePlatform(),
       'conv-plat',
       cwd,
-      await discover('parent-refused'),
+      await discover('parent-refused-fan-out'),
       'goal',
       { conversationId: 'conv-db' },
       { baseBranch: 'main' }
@@ -189,13 +239,17 @@ nodes:
 
     expect(result.success).toBe(false);
     const refusal = "Workflow 'child-declares' reads input 'prior' from result_of 'build'";
-    const child = childRun(store);
-    expect(child?.status).toBe('cancelled');
-    expect(String(child?.metadata?.error)).toStartWith(refusal);
     const failed = store.events.find(e => e.event_type === 'node_failed');
-    expect(String(failed?.data?.error)).toStartWith(
-      `Sub-run 'child-declares' was cancelled: ${refusal}`
-    );
+    const error = String(failed?.data?.error);
+    expect(error.split(refusal)).toHaveLength(2);
+    expect(error).not.toContain('Sub-run');
+    const slots = (failed?.data?.fan_out_outcome as { slots: Record<string, unknown>[] }).slots;
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      outcome: 'cancelled_by_engine',
+      cancel_reason: 'precondition_failed',
+    });
+    expect(String(slots[0].error)).toStartWith(refusal);
   });
 
   it('fails the node on a with: key the child does not declare', async () => {

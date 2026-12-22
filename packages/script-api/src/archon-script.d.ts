@@ -2672,6 +2672,7 @@ declare module 'archon:script' {
           readonly outcome: 'cancelled_by_engine' | 'cancelled_by_workflow' | 'cancelled_out_of_band' | 'cancelled_unattributed';
           readonly child_run_id: string;
           readonly cancel_reason?: 'approval_rejected' | 'operator' | 'halt_node' | 'precondition_failed' | 'conversation_reset' | 'fan_out';
+          readonly error?: string;
         }>;
       };
       readonly loop_group_path?: ReadonlyArray<{
