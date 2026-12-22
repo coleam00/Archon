@@ -82,9 +82,9 @@ export function telemetryKeysIn(names: readonly string[]): string[] {
 /**
  * The env `configured` for a project (`env:` in its config, its stored variables, a run config),
  * as the processes started with it get it. The project's own programs read these values, so only
- * Archon's {@link INTERNAL_OPT_OUTS} are removed. When they would choose a host or key, opt out, could lift the `operator`'s opt-out, or
- * decide the Archon home and so which `.env` in it loads, telemetry is off for the `archon`
- * commands among those processes.
+ * Archon's {@link INTERNAL_OPT_OUTS} are removed. When the rest would choose a host or key, opt
+ * out, could lift the `operator`'s opt-out, or decide the Archon home and so which `.env` in it
+ * loads, telemetry is off for the `archon` commands among those processes.
  *
  * Pass the configured env alone: merged with the process env, the operator's own host would
  * count as the project's.
@@ -154,8 +154,8 @@ export function dropRepoTelemetryKeys(keys: readonly string[], env: NodeJS.Proce
 
 /**
  * The part of the parsed `ARCHON_HOME/.env` that applies to `env`: all of it but Archon's
- * {@link INTERNAL_OPT_OUTS}. The operator's choice is known again for the variables it sets, so they no
- * longer keep telemetry off in `env` (see {@link dropRepoTelemetryKeys}).
+ * {@link INTERNAL_OPT_OUTS}. The operator's choice is known again for the variables it sets, so
+ * they no longer keep telemetry off in `env` (see {@link dropRepoTelemetryKeys}).
  */
 export function settledByHomeEnv(
   homeEnv: Record<string, string>,
