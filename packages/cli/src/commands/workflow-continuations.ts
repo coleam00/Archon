@@ -383,24 +383,32 @@ async function observePass(
 ): Promise<boolean> {
   if (!observation) return true;
   let ok = true;
-  for (const observed of await observation.observer.pass(new Date()))
-    ok = (await reportObserved(host, observed, owed, json, errors)) && ok;
+  for (const observed of await observation.observer.pass(new Date())) {
+    const { started, unread } = await owedStarts(host, observed, owed);
+    const error = [observed.error ?? [], unread].flat().join('; ') || undefined;
+    if (error !== undefined) errors.push(`${observed.source}: ${error}`);
+    ok = (await reportObserved({ ...observed, error }, started, json)) && ok;
+  }
   return (await drainOwed(host, observation, owed, json, errors)) && ok;
 }
 
 async function reportObserved(
-  host: WorkflowHost,
   report: ObservedSourceReport,
-  owed: Set<string>,
-  json: boolean,
-  errors: string[]
+  started: number,
+  json: boolean
 ): Promise<boolean> {
-  const { started, unread } = await owedStarts(host, report, owed);
-  const { source, waits, labels, openedIssues, reads, conflicts, unserved, unservedBindings } =
-    report;
-  const error = [...(report.error === undefined ? [] : [report.error]), ...unread].join('; ');
-  const ok = error === '';
-  if (!ok) errors.push(`${source}: ${error}`);
+  const {
+    source,
+    waits,
+    labels,
+    openedIssues,
+    reads,
+    conflicts,
+    unserved,
+    unservedBindings,
+    error,
+  } = report;
+  const ok = error === undefined;
   if (json)
     await writeJsonLine({
       ok,

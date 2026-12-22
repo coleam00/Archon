@@ -92,7 +92,7 @@ import { storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import { bindingSource, type StartFiles } from './trigger-files';
 import { getTriggersPath, readStartFiles, type RebuiltStart } from './run-ended';
 import { rebuildReads, type RebuildReads } from './rebuild-reads';
-import { rebuildStart, startFile, type WaitingStart } from './waiting-start';
+import { queuedBinding, rebuildStart, startFile, type QueuedBinding } from './waiting-start';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
 import {
   assertWorktreeStart,
@@ -505,19 +505,6 @@ function followPass(host: ResourceStartHost, holds: Holds): FollowPass {
   };
 }
 
-/** A waiting binding with its receipt, or undefined when the receipt is gone. */
-async function waitingStartOf(
-  host: ResourceStartHost,
-  binding: Pick<StartBindingInspection, 'receiptId' | 'bindingRevision'> & {
-    intent: ResourceStartBindingIntent;
-  }
-): Promise<WaitingStart | undefined> {
-  const receipt = await host.deps.store.getStartReceipt(binding.receiptId);
-  return receipt
-    ? { receipt, bindingRevision: binding.bindingRevision, intent: binding.intent }
-    : undefined;
-}
-
 /**
  * A claimed start as it prepares: its intent, and the file that made it when that is known,
  * so a refusal of the binding names its own file and never another. That is the registered
@@ -560,7 +547,9 @@ async function followFile(
   identity: BindingIdentity,
   binding: StartBindingInspection & { intent: ResourceStartBindingIntent }
 ): Promise<FollowedStart | RefusedByFile> {
-  const start = await waitingStartOf(host, binding);
+  const { bindingRevision, intent } = binding;
+  const receipt = await host.deps.store.getStartReceipt(binding.receiptId);
+  const start = receipt ? { receipt, bindingRevision, intent } : undefined;
   const fired = start?.receipt.firedSource ?? undefined;
   const found = start && (await startFile(start, await pass.files(), host.deps.store));
   if (!start || !found) return withSource(binding.intent, fired);
@@ -607,7 +596,7 @@ async function refuseByFile(
 
 /**
  * Send each queued request whose trigger file was removed or no longer matches its recorded
- * revision (`startFile`) back to preparation before any is admitted: the request leaves its
+ * revision (`queuedBinding`) back to preparation before any is admitted: the request leaves its
  * queue and its binding is pending again, in one write. The pass's own preparation then
  * rebuilds, refuses or holds it; this is never the place an intent is replaced or a start
  * refused. A request whose binding does not read goes back too: its file cannot be checked, so
@@ -628,16 +617,10 @@ async function returnChangedQueuedStarts(
     if ('error' in request) continue;
     const origin = readResourceStartOrigin(request.launch.run.metadata);
     if (!origin) continue;
-    let damaged = false;
+    let binding: QueuedBinding | undefined;
     try {
-      const receipt = await store.getStartReceipt(origin.receiptId);
-      damaged = receipt?.damagedBindings.some(on => on.bindingId === origin.bindingId) ?? false;
-      if (!damaged) {
-        const binding = receipt?.bindings.find(on => on.bindingId === origin.bindingId);
-        const start =
-          binding?.intent && (await waitingStartOf(host, { ...binding, intent: binding.intent }));
-        if (!start || 'keep' in (await startFile(start, await pass.files(), store))) continue;
-      }
+      binding = await queuedBinding(store, origin, pass.files);
+      if (binding === 'kept') continue;
       const launch = await store.returnQueuedStartToPreparation({
         requestId: request.id,
         ...origin,
@@ -648,7 +631,7 @@ async function returnChangedQueuedStarts(
       await releaseQueuedLaunchSource(launch);
     } catch (error) {
       failures.push({ receiptId: origin.receiptId, error });
-      if (damaged && !returned.has(request.id)) failed.add(request.resource);
+      if (binding === 'damaged' && !returned.has(request.id)) failed.add(request.resource);
     }
   }
   return returned;

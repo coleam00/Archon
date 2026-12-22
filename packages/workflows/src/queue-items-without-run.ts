@@ -523,8 +523,7 @@ export type PreparingItemStore = Pick<
  * `AttentionQueueSource.itemsWithoutRun`. A preparer is gone only when it ran on this host
  * and no process with its pid and instance exists (`isOwnerProvablyGone`); one with no
  * record, or on another host, is unknown and never listed. A binding that left `preparing`
- * or changed owner after the list was read is not listed: its preparer finished. One that does
- * not read cannot be checked again, so it is listed as the list read it, with why (`unread`).
+ * or changed owner since is not listed: its preparer finished. One that does not read is, with why.
  */
 export async function preparationLostItems(
   store: PreparingItemStore,
@@ -534,12 +533,12 @@ export async function preparationLostItems(
   const items: PreparationLostQueueItem[] = [];
   for (const start of preparing ?? (await store.listPreparingStarts())) {
     if (start.preparer === null || !isOwnerProvablyGone(start.preparer)) continue;
-    const { receiptId, bindingId, hostId, workflow, itemKey, ownerId } = start;
+    const { receiptId, bindingId, hostId, workflow, itemKey, ownerId, codebase } = start;
     const receipt = await store.getStartReceipt(receiptId);
-    const damaged = receipt?.damagedBindings.find(found => found.bindingId === bindingId);
+    const unread = receipt?.damagedBindings.find(found => found.bindingId === bindingId)?.error;
     const binding = receipt?.bindings.find(found => found.bindingId === bindingId);
-    if (!damaged && (binding?.status !== 'preparing' || binding.ownerId !== ownerId)) continue;
-    const { codebase } = start;
+    if (unread === undefined && (binding?.status !== 'preparing' || binding.ownerId !== ownerId))
+      continue;
     items.push({
       kind: 'preparation_lost',
       ref: preparingItemRef(receiptId, bindingId),
@@ -552,15 +551,7 @@ export async function preparationLostItems(
       revision: 1,
       labels: {},
       pausedAt: start.claimedAt,
-      start: {
-        receiptId,
-        bindingId,
-        hostId,
-        workflow,
-        itemKey,
-        ownerId,
-        ...(damaged === undefined ? {} : { unread: damaged.error }),
-      },
+      start: { receiptId, bindingId, hostId, workflow, itemKey, ownerId, unread },
     });
   }
   return items;

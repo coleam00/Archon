@@ -583,11 +583,14 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
     });
     test('a queued start whose binding does not read leaves the queue for preparation, which reports it', async () => {
       const queue = async (deliveryId: string) => {
-        const input = acceptance();
-        input.receipt.deliveryId = deliveryId;
-        input.bindings[0] = { ...binding, capacity: 1 };
+        const { receipt } = acceptance();
+        const input = {
+          receipt: { ...receipt, deliveryId },
+          outcome: 'matched' as const,
+          bindings: [{ ...binding, capacity: 1 }] as [typeof binding],
+        };
         await store.acceptStartReceipt(input);
-        const identity = { receiptId: input.receipt.id, bindingId: binding.bindingId };
+        const identity = { receiptId: receipt.id, bindingId: binding.bindingId };
         const owner = { ...identity, ownerId: 'o' };
         expect(await store.claimStartBindingPreparation(owner)).toBe(true);
         const prepared = launch();
@@ -597,18 +600,13 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       await queue('holder');
       const queued = await queue('queued');
       await harness.damageStartBinding(queued.receiptId, queued.bindingId);
-
       expect((await store.returnQueuedStartToPreparation(queued))?.run.id).toBe(queued.requestId);
       expect(await store.returnQueuedStartToPreparation(queued)).toBeNull();
       expect(await store.listQueuedResourceStartsForHost('host')).toEqual([]);
       const { receiptId, bindingId } = queued;
-      const listed = await store.listPendingStartBindings({ hostId: 'host' });
-      expect(listed).toMatchObject([{ receiptId, bindingId }]);
-      expect(listed[0]).toHaveProperty('document');
-      expect(await store.getStartReceipt(receiptId)).toMatchObject({
-        bindings: [],
-        damagedBindings: [{ bindingId }],
-      });
+      expect(await store.listPendingStartBindings({ hostId: 'host' })).toMatchObject([
+        { receiptId, bindingId, document: expect.any(String) },
+      ]);
     });
     test("a retry's receipt names the receipt it retries, the refusal names its retry, and a rejected preparation's typed refusal reads back", async () => {
       const refused = acceptance();

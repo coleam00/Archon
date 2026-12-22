@@ -5,7 +5,11 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-host';
 import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
-import type { HeldStart, StartBindingInspection } from '@archon/workflows/resource-start-store';
+import type {
+  HeldStart,
+  StartBindingInspection,
+  StartReceiptInspection,
+} from '@archon/workflows/resource-start-store';
 import { refusedBindingRetryable } from '@archon/workflows/schemas/binding-refusal';
 import { retryLine } from '@archon/workflows/trigger-commands';
 import { recoverPreparationCommand } from '@archon/workflows/trigger-commands';
@@ -59,11 +63,7 @@ export async function awaitOthersPreparation(
   const deadline = Date.now() + wait.timeoutMs;
   for (;;) {
     const retained = await host.deps.store.getStartReceipt(receiptId);
-    const damaged = retained?.damagedBindings ?? [];
-    if (damaged.length > 0)
-      throw new Error(
-        `Receipt ${receiptId} is retained, but binding(s) ${damaged.map(entry => entry.bindingId).join(', ')} do not read: ${damaged.map(entry => entry.error).join('; ')}. Inspect that receipt before recovery.`
-      );
+    assertBindingsRead(receiptId, retained);
     const bindings = retained?.bindings ?? [];
     const preparing = bindings.filter(binding => binding.status === 'preparing');
     if (preparing.length === 0) {
@@ -86,6 +86,14 @@ export async function awaitOthersPreparation(
     }
     await Bun.sleep(wait.intervalMs);
   }
+}
+
+function assertBindingsRead(receiptId: string, retained: StartReceiptInspection | null): void {
+  const damaged = retained?.damagedBindings ?? [];
+  if (damaged.length === 0) return;
+  throw new Error(
+    `Receipt ${receiptId} is retained, but binding(s) ${damaged.map(entry => entry.bindingId).join(', ')} do not read: ${damaged.map(entry => entry.error).join('; ')}. Inspect that receipt before recovery.`
+  );
 }
 
 /** The retry offer of each binding of the receipt that a retry accepts (`refusedBindingRetryable`). */
