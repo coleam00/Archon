@@ -1,7 +1,7 @@
 import { expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { clearRegistry, registerProvider } from '@archon/providers';
 import { descriptor } from '@archon/providers/claude/descriptor';
@@ -113,7 +113,11 @@ test('doctor --cwd runs every directory check on the named directory and fails o
       ARCHON_HOME: root,
       ARCHON_TELEMETRY_DISABLED: '1',
     });
-    const inheritedEnv = { ...process.env, DOCTOR_FIXTURE_KEY: 'exported' };
+    const inheritedEnv = {
+      ...process.env,
+      DOCTOR_FIXTURE_KEY: 'exported',
+      ARCHON_HOME: relative(savedCwd, root),
+    };
     // Loaded at startup from the shell directory's `.archon/.env`.
     process.env.SHELL_PROJECT_KEY = 'x';
     expect(await doctorIn(project, inheritedEnv)).toBe(1);
@@ -132,6 +136,8 @@ test('doctor --cwd runs every directory check on the named directory and fails o
     expect(new Set(loadConfig.mock.calls.map(([cwd]) => cwd))).toEqual(new Set([project]));
     expect(inspectConfig.mock.calls).toEqual([[project]]);
     expect(printed).toContain('✗ Public URL: ');
+    // A relative home stays the one the shell named.
+    expect(process.env.ARCHON_HOME).toBe(root);
     expect(process.env.SHELL_PROJECT_KEY).toBeUndefined();
     expect(process.env.DOCTOR_FIXTURE_KEY).toBeUndefined();
     expect(printed).toContain('3 check(s) failed');

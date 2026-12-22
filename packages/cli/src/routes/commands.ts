@@ -5,7 +5,7 @@
  */
 import { realpathSync } from 'fs';
 import { resolve } from 'path';
-import { BUNDLED_IS_BINARY, BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
+import { BUNDLED_IS_BINARY, BUNDLED_VERSION, getArchonHome, getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 import { stripCwdEnv } from '@archon/paths/strip-cwd-env';
@@ -557,13 +557,16 @@ export async function runServe({ values }: CliRouteContext): Promise<number> {
 
 /**
  * Move the process to `cwd` and rebuild process.env from the inherited env, as if the CLI had
- * started there; keys the boot stripped stay stripped.
+ * started there; keys the boot stripped stay stripped, and the Archon home stays the same.
  */
 async function enterDirectory(cwd: string, inheritedEnv: NodeJS.ProcessEnv): Promise<void> {
   const { loadCliEnv } = await import('../load-cli-env');
+  // A relative ARCHON_HOME names a directory under the shell's, not under `cwd`.
+  const archonHome = getArchonHome(inheritedEnv);
   process.chdir(cwd);
   for (const key of Object.keys(process.env)) Reflect.deleteProperty(process.env, key);
   Object.assign(process.env, inheritedEnv);
+  if (inheritedEnv.ARCHON_HOME) process.env.ARCHON_HOME = archonHome;
   stripCwdEnv();
   await loadCliEnv(process.cwd());
   publishArchonCliCommand();
