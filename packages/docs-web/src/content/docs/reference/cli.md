@@ -5194,8 +5194,10 @@ Every log line is masked before it is written: a GitHub token Archon minted or s
 installation token, a per-user token, the token a forge operation uses) and the value of every
 environment key of the Archon process named like a secret (ending in `TOKEN`, `KEY`, `SECRET` or
 `PASSWORD`, and `DATABASE_URL`) show as `[REDACTED]`. Values shorter than 8 characters are not
-masked this way. The credentials in a URL are masked as in operator-facing text:
-`https://token@host/path` shows as `https://***@host/path`, and a URL's query as `?***`.
+masked this way, and neither are workflow inputs (`INPUTS_*`), which
+[are not for secrets](/reference/workflow-language/#running-a-workflow-that-declares-inputs). The
+credentials in a URL are masked as in operator-facing text: `https://token@host/path` shows
+as `https://***@host/path`, and a URL's query as `?***`.
 
 Workflow definition problems, such as deprecated or unknown keys, are reported by
 `archon validate workflows`, inline under the workflow in `workflow list`, and on stderr
