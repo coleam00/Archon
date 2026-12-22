@@ -890,9 +890,8 @@ async function prepareAdmittedResourceSubmission(
   const runConfig = sealed
     ? { runConfig: { layer: unsealWorkflowRunConfig(sealed), source: sealed.source } }
     : {};
-  const deps = host.deps;
   const preparedAiConfiguration = await prepareRunAiConfiguration(
-    deps,
+    host.deps,
     frozen.workflow,
     launch.execution.cwd,
     {
@@ -904,12 +903,13 @@ async function prepareAdmittedResourceSubmission(
       ...runConfig,
     }
   );
-  await assertRunCredentials(deps, preparedAiConfiguration, { cwd: launch.execution.cwd });
-  const { lane, baseOverride } = await landingLane(host, codebase, run, launch.execution.isolation);
+  await assertRunCredentials(host.deps, preparedAiConfiguration, { cwd: launch.execution.cwd });
+  const base = await landingLane(host, codebase, run, launch.execution.isolation);
   const execution = await executionLane(host, {
     run,
-    lane,
-    startCommit: await definitionsStartCommit(run, codebase, baseOverride),
+    lane: base.lane,
+    landing: base.landing,
+    startCommit: await definitionsStartCommit(run, codebase, base.baseOverride),
     codebase,
     cwd: launch.execution.cwd,
     platformType: platform.getPlatformType(),
@@ -939,7 +939,7 @@ async function prepareAdmittedResourceSubmission(
       baseBranch,
       ...executionLaneOptions(execution, frozen.workflow),
       // A hand-off lane too: it keeps the handed-on checkout and proposes against the base.
-      ...(baseOverride ? { baseOverride } : {}),
+      ...(base.baseOverride ? { baseOverride: base.baseOverride } : {}),
       resolveChildIsolation: createCodebaseChildResolver(
         host.records.isolation,
         codebase,
