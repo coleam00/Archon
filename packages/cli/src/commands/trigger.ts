@@ -11,6 +11,7 @@ import {
 import {
   deliverSettled,
   runConversationDestinations,
+  runResultConversationId,
   type Delivered,
 } from '@archon/core/workflows/run-settled-delivery';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
@@ -63,6 +64,7 @@ import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 import { spawnAdmitted } from '../utils/spawn-admitted';
 
+const log = createLogger('cli.trigger');
 async function loadFireConfig(path: string): Promise<TriggerConfig> {
   return fireConfig(JSON.parse(await readFile(path, 'utf8')) as unknown);
 }
@@ -295,14 +297,14 @@ async function triggerExecute(
     // The CLI's own drain prints to the terminal and keeps the run's messages in the
     // conversation it names, whatever platform that conversation is on.
     createDelivery: async (run, fallbackConversationId) => {
-      const resultOwnerId = run.parent_conversation_id ?? run.conversation_id;
+      const resultOwnerId = runResultConversationId(run);
       let resultPlatformType: string | undefined;
       if (resultOwnerId) {
         try {
           const resultOwner = await host.records.conversations.getConversationById(resultOwnerId);
           resultPlatformType = resultOwner?.platform_type;
         } catch (error) {
-          createLogger('cli.trigger').warn(
+          log.warn(
             { err: error as Error, runId: run.id, conversationId: resultOwnerId },
             'cli.trigger.conversation_lookup_failed'
           );

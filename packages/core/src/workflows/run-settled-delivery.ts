@@ -43,10 +43,17 @@ export function runExecutionConversationId(
   return run.conversation_id ?? run.parent_conversation_id ?? undefined;
 }
 
+/** The conversation DB id that owns a run's terminal result card (parent, else worker), if any. */
+export function runResultConversationId(
+  run: Pick<WorkflowRun, 'conversation_id' | 'parent_conversation_id'>
+): string | undefined {
+  return run.parent_conversation_id ?? run.conversation_id ?? undefined;
+}
+
 /**
  * Decide which conversation records execution and which (if any) receives the terminal result
  * card, given the run and the platform type of its result-owning conversation
- * (`parent_conversation_id ?? conversation_id`).
+ * (`runResultConversationId(run)`).
  *
  * - Execution messages record on the worker (`conversation_id`) when present, else the parent.
  * - The terminal result card goes to the parent of a worker, else the run's conversation,
@@ -60,7 +67,7 @@ export function runConversationDestinations(
   if (executionConversationId === undefined) {
     return { executionConversationId: undefined, resultConversationId: undefined };
   }
-  const resultOwnerId = run.parent_conversation_id ?? run.conversation_id ?? undefined;
+  const resultOwnerId = runResultConversationId(run);
   return {
     executionConversationId,
     resultConversationId: acceptsResultCards(resultPlatformType) ? resultOwnerId : undefined,

@@ -112,6 +112,8 @@ describe('recordConversationLaunch — project bind refusal', () => {
     };
     const consoleWarn = spyOn(console, 'warn').mockImplementation(() => {});
     const logWarn = spyOn(getLog(), 'warn').mockImplementation(() => {});
+    // workflow-harness-home shares a single mockLogger across test files in the same worker.
+    logWarn.mockClear();
     try {
       await recordConversationLaunch({
         request: { host, userMessage: 'resume' },
