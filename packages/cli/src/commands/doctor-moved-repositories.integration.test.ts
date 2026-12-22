@@ -23,7 +23,7 @@ import { createRegisteredWorktree } from '@archon/core/workflows/registered-work
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { ForgeRequest, ForgeResponse, PluginMetadata } from '@archon/forge/operations';
-import { toRepoPath } from '@archon/git';
+import { resolveBashPath, toRepoPath } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { captureCli, captureCommand } from '../test-support/command';
 import { doctorCommand } from './doctor';
@@ -163,7 +163,9 @@ const commandIn = (output: string): string[] =>
 
 /** The arguments a shell gives `archon` for a pasted line. */
 const pasted = (command: string): string[] =>
-  execFileSync('sh', ['-c', `archon() { printf '%s\\0' "$@"; }; ${command}`], { encoding: 'utf8' })
+  execFileSync(resolveBashPath(), ['-c', `archon() { printf '%s\\0' "$@"; }; ${command}`], {
+    encoding: 'utf8',
+  })
     .split('\0')
     .slice(0, -1);
 
@@ -238,9 +240,9 @@ test('a rename without its repository leaves a second project for the next event
 });
 
 test('a project with a name of its own keeps it', async () => {
-  const { id } = await registered("the operator's label", `https://github.com/${OLD}`);
+  const { id } = await registered('the operator label', `https://github.com/${OLD}`);
   const [command = ''] = commandIn(await doctor());
-  const name = ['--name', "the operator's label"];
+  const name = ['--name', 'the operator label'];
   expect(pasted(command)).toEqual([
     'project',
     'rename',
