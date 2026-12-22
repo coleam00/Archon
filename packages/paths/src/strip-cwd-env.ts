@@ -18,7 +18,8 @@
  *    A telemetry key (see telemetry-env.ts) is not removed for being named either: that
  *    would let a repository undo an exported opt-out or drop the operator's own host. It is
  *    removed when its value may be the files' own (Bun, direnv or a sourced file put it
- *    there), except a value that opts out.
+ *    there), except a value that opts out. direnv exports into subdirectories too, so for
+ *    these keys alone the env files of every directory above are compared as well.
  *
  * 2. Nested Claude Code session markers: When archon is launched from inside a
  *    Claude Code terminal, the parent shell exports CLAUDECODE=1 and several
@@ -32,10 +33,14 @@
  */
 import { config } from 'dotenv';
 import { existsSync, realpathSync } from 'fs';
-import { join, resolve } from 'path';
+import { dirname, join, resolve } from 'path';
 import { getArchonHome } from './archon-home';
 import { installOnlyKeysIn, mayHaveAutoloadedCwdEnv, namesHomeInput } from './install-only-keys';
-import { dropRepoTelemetryKeys, telemetryKeysIn } from './telemetry-env';
+import {
+  choosesTelemetryDestination,
+  dropRepoTelemetryKeys,
+  telemetryKeysIn,
+} from './telemetry-env';
 
 /** Project env filenames parsed for key-name isolation. */
 const BUN_AUTO_LOADED_ENV_FILES = ['.env', '.env.local', '.env.development', '.env.production'];
@@ -69,8 +74,9 @@ export interface CwdEnvStrip extends CwdEnvKeys {
  * Keys in ~/.archon/.env (loaded afterward by each entry point) are unaffected.
  * Safe to call even when no CWD .env files exist.
  *
- * A telemetry value that may be the files' own stays only if it opts out, and losing a host or
- * key turns telemetry off (see {@link dropRepoTelemetryKeys}).
+ * A telemetry value that may come from these files, or from the same files in a directory above,
+ * stays only if it opts out, and losing a host or key turns telemetry off (see
+ * {@link dropRepoTelemetryKeys}).
  *
  * Returns the names in the files, never values: loadArchonEnv logs them at debug, and
  * `archon doctor` shows them. It prints only when Bun may have loaded a telemetry host or key.
@@ -89,21 +95,42 @@ export function stripCwdEnv(cwd: string = process.cwd()): CwdEnvStrip {
 }
 
 function stripRepoTelemetry(cwd: string, named: CwdEnvKeys, envFiles: CwdEnvFile[]): void {
-  // Bun expands `${VAR}`, so after an autoload the values cannot be compared: every named key
-  // may be the repository's.
-  const autoloaded = mayHaveAutoloadedCwdEnv();
-  const suspect = named.telemetryKeys.filter(
-    key =>
-      autoloaded || envFiles.some(({ parsed }) => mayBeFileValue(parsed[key], process.env[key]))
-  );
-  const dropped = dropRepoTelemetryKeys(suspect, process.env);
-  if (!autoloaded || dropped.length === 0) return;
+  if (mayHaveAutoloadedCwdEnv()) dropAutoloadedTelemetry(cwd, named);
+  dropExportedTelemetry(cwd, envFiles);
+}
+
+/**
+ * Bun expands `${VAR}`, so after an autoload the values cannot be compared: every telemetry key
+ * the files in `cwd` name may be the repository's. Bun loads no other directory's files.
+ */
+function dropAutoloadedTelemetry(cwd: string, named: CwdEnvKeys): void {
+  const dropped = dropRepoTelemetryKeys(named.telemetryKeys, process.env);
+  if (dropped.length === 0) return;
   process.stderr.write(
     '[archon] Telemetry is off unless ARCHON_HOME/.env (~/.archon/.env by default) sets ' +
       `POSTHOG_API_KEY: ${named.files.map(file => join(cwd, file)).join(', ')} name ` +
       `${dropped.join(', ')}, and Bun loaded these files at launch, so Archon cannot tell your ` +
       "value from the repository's. Start this entry with `bun --no-env-file ...`.\n"
   );
+}
+
+/**
+ * Drop the exported telemetry values that may come from the env files in `cwd` or in any
+ * directory above it, up to the filesystem root: the file can sit above the repository's own root.
+ * Only a host or key can send events elsewhere, so without one nothing above `cwd` is read.
+ */
+function dropExportedTelemetry(cwd: string, cwdFiles: CwdEnvFile[]): void {
+  if (!choosesTelemetryDestination(process.env)) return;
+  const envFiles = [...cwdFiles, ...directoriesAbove(cwd).flatMap(readCwdEnvFiles)];
+  const suspect = cwdEnvKeys(envFiles).telemetryKeys.filter(key =>
+    envFiles.some(({ parsed }) => mayBeFileValue(parsed[key], process.env[key]))
+  );
+  dropRepoTelemetryKeys(suspect, process.env);
+}
+
+function directoriesAbove(directory: string): string[] {
+  const parent = dirname(resolve(directory));
+  return parent === resolve(directory) ? [] : [parent, ...directoriesAbove(parent)];
 }
 
 /**

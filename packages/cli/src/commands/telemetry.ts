@@ -27,8 +27,12 @@ function formatStatus(status: TelemetryStatus): string {
       CI: 'CI=true detected (auto-disabled in CI environments)',
       POSTHOG_API_KEY: 'POSTHOG_API_KEY is set to an opt-out value (off/0/false/disabled/empty)',
       ARCHON_TELEMETRY_DESTINATION_DROPPED:
-        "the exported POSTHOG_HOST or POSTHOG_API_KEY may be from this repository's .env; " +
+        'the exported POSTHOG_HOST or POSTHOG_API_KEY may be from an env file in this directory ' +
+        'or one above it; ' +
         'set your own in ~/.archon/.env',
+      ARCHON_TELEMETRY_PARENT_OFF:
+        'turned off by the Archon process that started this command: telemetry is off there, ' +
+        "this project's configured env sets a telemetry variable, or this is a container run",
     };
     lines.push(`Reason:      ${explanation[status.disabledReason]}`);
   }

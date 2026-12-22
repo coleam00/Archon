@@ -1,7 +1,8 @@
 /**
  * The environment variables that decide whether telemetry is sent and where, and what a
- * repository's env files may do with them: turn telemetry off, never on, and never choose its
- * host or key. The operator decides the rest, through the process environment and `ARCHON_HOME/.env`.
+ * repository may do with them: turn telemetry off, never on, and never choose its host or key.
+ * That covers its env files, the env configured for a project, and values exported from its root
+ * env files. The operator decides the rest, through the process environment and `ARCHON_HOME/.env`.
  *
  * Imports no logger, directly or through another module: `strip-cwd-env` applies this rule
  * before anything reads LOG_LEVEL.
@@ -14,6 +15,16 @@ import { envKeyName } from './install-only-keys';
  * run with this environment too, and they read the PostHog variables.
  */
 const DESTINATION_DROPPED = 'ARCHON_TELEMETRY_DESTINATION_DROPPED';
+
+/**
+ * Set to 1 by an Archon process for the `archon` commands it starts with env it did not get from
+ * the operator. Nothing clears it: unlike {@link DESTINATION_DROPPED}, the reason still holds
+ * after the home file sets a key.
+ */
+const PARENT_OFF = 'ARCHON_TELEMETRY_PARENT_OFF';
+
+/** The env that turns telemetry off in a child process, spread last so nothing under it blanks it. */
+export const CHILD_TELEMETRY_OFF: Readonly<Record<string, string>> = { [PARENT_OFF]: '1' };
 
 const KEY_OFF_VALUES = new Set(['', 'off', '0', 'false', 'disabled']);
 
@@ -28,6 +39,7 @@ const OPT_OUTS = [
   ['CI', (value: string): boolean => value.toLowerCase() === 'true'],
   ['POSTHOG_API_KEY', (value: string): boolean => KEY_OFF_VALUES.has(value.trim().toLowerCase())],
   [DESTINATION_DROPPED, (value: string): boolean => value === '1'],
+  [PARENT_OFF, (value: string): boolean => value === '1'],
 ] as const;
 
 /** An opt-out variable, as the reason telemetry is disabled. */
@@ -51,6 +63,36 @@ export function telemetryOptOut(env: NodeJS.ProcessEnv): TelemetryDisabledReason
 /** The telemetry variables among `names`. */
 export function telemetryKeysIn(names: readonly string[]): string[] {
   return names.filter(name => TELEMETRY_KEYS.includes(envKeyName(name)));
+}
+
+/** Whether `env` names a host or key for events, other than a key value that opts out. */
+export function choosesTelemetryDestination(env: NodeJS.ProcessEnv): boolean {
+  return Object.keys(env).some(name => {
+    const key = envKeyName(name);
+    return DESTINATION_KEYS.includes(key) && !optsOutOfTelemetry(key, env[name]);
+  });
+}
+
+/**
+ * The env `configured` for a project (`env:` in its config, its stored variables, a run config),
+ * as the processes started with it get it. The project's own programs read these values, so none is
+ * removed. When they would choose a host or key, opt out, or could lift the `operator`'s opt-out,
+ * telemetry is off for the `archon` commands among those processes.
+ *
+ * Pass the configured env alone: merged with the process env, the operator's own host would
+ * count as the project's.
+ */
+export function withoutTelemetryChoice(
+  configured: Record<string, string>,
+  operator: NodeJS.ProcessEnv = process.env
+): Record<string, string> {
+  const named = telemetryKeysIn(Object.keys(configured));
+  const off =
+    named.length > 0 &&
+    (telemetryOptOut(operator) !== null ||
+      choosesTelemetryDestination(configured) ||
+      named.some(name => optsOutOfTelemetry(envKeyName(name), configured[name])));
+  return off ? { ...configured, ...CHILD_TELEMETRY_OFF } : configured;
 }
 
 /**

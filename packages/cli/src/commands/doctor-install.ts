@@ -60,7 +60,9 @@ export async function checkTelemetry(): Promise<CheckResult> {
     CI: 'CI=true (auto-disabled)',
     POSTHOG_API_KEY: 'POSTHOG_API_KEY set to an opt-out value',
     ARCHON_TELEMETRY_DESTINATION_DROPPED:
-      "exported PostHog host or key may be from the repository's .env; set your own in ~/.archon/.env",
+      'exported PostHog host or key may be from an env file in this directory or one above it; set your own in ~/.archon/.env',
+    ARCHON_TELEMETRY_PARENT_OFF:
+      "turned off by the Archon process that started this command: telemetry is off there, this project's configured env sets a telemetry variable, or this is a container run",
   };
   return { label, status: 'skip', message: `disabled (${reasonText[status.disabledReason]})` };
 }

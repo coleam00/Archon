@@ -99,6 +99,8 @@ async function bootFromTarget(
     exported: Record<string, string>;
     targetIsHome?: boolean;
     homeEnv?: string;
+    /** Start in this directory below the target instead of in the target. */
+    subdirectory?: string;
   }
 ): Promise<{ exitCode: number; stdout: string; stderr: string; target: string }> {
   const { root, checkout } = scratchCheckout({});
@@ -109,7 +111,9 @@ async function bootFromTarget(
   mkdirSync(target);
   writeFileSync(join(target, '.env'), targetEnv);
   const bootPath = join(checkout, 'boot.ts');
-  const result = await runBoot(opts.noEnvFile ? ['--no-env-file', bootPath] : [bootPath], target, {
+  const cwd = join(target, opts.subdirectory ?? '');
+  mkdirSync(cwd, { recursive: true });
+  const result = await runBoot(opts.noEnvFile ? ['--no-env-file', bootPath] : [bootPath], cwd, {
     PATH: process.env.PATH,
     HOME: home,
     USERPROFILE: home,
@@ -246,6 +250,39 @@ test.each([
     expect(JSON.parse(stdout).telemetry).toEqual(telemetry);
   }
 );
+
+const repoDestination = { POSTHOG_HOST: 'https://repo.test', POSTHOG_API_KEY: 'phc_repo' };
+
+test.each([
+  ["drops the repo's exported host and key", repoDestination, '', telemetryOff],
+  ["uses the home file's host and key", repoDestination, operatorHome, operatorDestination],
+  ["keeps the operator's own export", operatorDestination, '', operatorDestination],
+])('a launch two directories below a target .env %s', async (_, exported, homeEnv, telemetry) => {
+  const { exitCode, stdout, stderr } = await bootFromTarget(
+    `${repoTelemetry}TEST_DEV_SETTING=1\n`,
+    {
+      noEnvFile: true,
+      exported: { ...exported, TEST_DEV_SETTING: '1' },
+      homeEnv,
+      subdirectory: 'packages/app',
+    }
+  );
+  expect(exitCode).toBe(0);
+  // Only telemetry values are compared with the files above; any other exported key stays.
+  expect(JSON.parse(stdout)).toMatchObject({ dev: '1' });
+  expect(JSON.parse(stdout).telemetry).toEqual(telemetry);
+  expect(stderr).toBe('');
+});
+
+test("a launch below the Archon home does not take the home's .env for a repo's", async () => {
+  const { stdout } = await bootFromTarget('POSTHOG_HOST=https://operator.test\n', {
+    noEnvFile: true,
+    exported: { POSTHOG_HOST: 'https://operator.test' },
+    targetIsHome: true,
+    subdirectory: 'workspaces/repo',
+  });
+  expect(JSON.parse(stdout).telemetry).toEqual({ POSTHOG_HOST: 'https://operator.test' });
+});
 
 test('a launch that autoloaded a target .env keeps an exported opt-out the file names', async () => {
   const { stdout, stderr } = await bootFromTarget('DO_NOT_TRACK=0\nCI=false\n', {

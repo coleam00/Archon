@@ -412,6 +412,19 @@ describe("telemetry keys in a repository's .archon/.env", () => {
     expect(unset.POSTHOG_HOST).toBeUndefined();
     expect(unset.POSTHOG_API_KEY).toBeUndefined();
   });
+
+  it.each([
+    ['POSTHOG_API_KEY=phc_operator\n', ''],
+    ['POSTHOG_API_KEY=phc_operator\nPOSTHOG_HOST=https://operator.test\n', ''],
+    ['ARCHON_TELEMETRY_DISABLED=0\n', ''],
+    ['', 'ARCHON_TELEMETRY_PARENT_OFF=0\n'],
+  ])(
+    'keeps telemetry off when the parent process turned it off: home %j, repo %j',
+    (home, repo) => {
+      const inherited = { ARCHON_TELEMETRY_PARENT_OFF: '1', POSTHOG_HOST: 'https://repo.test' };
+      expect(telemetryOptOut(loaded(inherited, home, repo))).toBe('ARCHON_TELEMETRY_PARENT_OFF');
+    }
+  );
 });
 
 describe('LOG_LEVEL from an Archon env file', () => {
