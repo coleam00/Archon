@@ -74,10 +74,16 @@ export const MCP_OAUTH_SCOPES = ['operator:read', 'operator:write'] as const;
 export type McpOAuthScope = (typeof MCP_OAUTH_SCOPES)[number];
 
 /**
- * How a client may authenticate at the token endpoint: as a public client or with a signed key,
- * never with a shared secret. The metadata advertises these, and DCR registers nothing else.
+ * How a client may authenticate at the token endpoint. The metadata advertises these, and DCR
+ * registers nothing else. The secret methods are here because hosted clients ask for them:
+ * claude.ai has registered with `client_secret_post`.
  */
-export const MCP_OAUTH_TOKEN_AUTH_METHODS = ['none', 'private_key_jwt'] as const;
+export const MCP_OAUTH_TOKEN_AUTH_METHODS = [
+  'none',
+  'client_secret_basic',
+  'client_secret_post',
+  'private_key_jwt',
+] as const;
 export type McpOAuthTokenAuthMethod = (typeof MCP_OAUTH_TOKEN_AUTH_METHODS)[number];
 
 /** The scope an operation needs, from the operator table's `readOnly` for it. */

@@ -243,10 +243,10 @@ person's user id and role, never as the operator:
   console ends the access token at once.
 - A client registers without credentials, by metadata document or by DCR. A metadata-document
   fetch follows no redirect, reaches only public addresses (checked after DNS resolution), and
-  is capped at 5 KB and 5 seconds. A DCR client has no secret (`none`, also the default when it
-  names no method) or signs with its own key (`private_key_jwt`); Archon issues no client
-  secrets and refuses a request for one with 400 `invalid_client_metadata`. A DCR client unused
-  for 30 days is removed with its grants.
+  is capped at 5 KB and 5 seconds. A DCR client gets a client secret only when it asks for
+  one (`client_secret_basic` or `client_secret_post`), once, in the registration answer; one
+  that names no method gets none. Archon stores the secret encrypted with `BETTER_AUTH_SECRET`,
+  not as a hash. A DCR client unused for 30 days is removed with its grants.
   Registration is a client id, not access: a person still signs in and consents. The consent
   page shows a DCR client's name only as its unverified claim, beside the host the code goes to.
 - DCR is limited to 5 registrations a minute per client address; a refused one answers 429

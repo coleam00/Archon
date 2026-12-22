@@ -127,6 +127,8 @@ function mcpOAuthPlugins(
     loginPage: '/login',
     consentPage: '/oauth/consent',
     disableJwtPlugin: true,
+    // Client secrets are encrypted with BETTER_AUTH_SECRET, the provider's default here: with
+    // `disableJwtPlugin` it refuses to hash them.
     storeTokens: 'hashed',
     prefix: MCP_OAUTH_TOKEN_PREFIX,
     // A refresh token is issued only to a grant holding offline_access.
