@@ -379,7 +379,7 @@ async function casResumeRun(
      WHERE id = $1
        AND ${resumable}`,
     params,
-    query
+    { query, prior: [{ id, metadata: prior.metadata }] }
   );
 
   if (result.rowCount === 0) return undefined;

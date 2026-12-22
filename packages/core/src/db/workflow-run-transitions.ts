@@ -246,7 +246,7 @@ export async function claimPendingWorkflowRun(
   return getDatabase().withTransaction(async query => {
     nameTransaction(query, 'admission.claim');
     // Run row and checkout records first, as every start orders them (lockRunCheckout).
-    await lockRunCheckout(query, id, workingPath ?? null);
+    const locked = await lockRunCheckout(query, id, workingPath ?? null);
     // Decided before the write; a held checkout is thrown after it, by `placeClaimedRun`.
     const checkout = await decideClaim(query, id, { ...use, workingPath });
     const checkoutReleased = claimCheckoutReleased();
@@ -267,7 +267,7 @@ export async function claimPendingWorkflowRun(
           [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
         }),
       ],
-      query
+      { query, prior: locked ? [{ id, metadata: locked.metadata }] : undefined }
     );
     if (claimed.rowCount !== 1) {
       // Read with the same predicates why a still-pending run was refused. A run that left

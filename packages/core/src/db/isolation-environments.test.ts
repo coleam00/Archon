@@ -379,6 +379,7 @@ describe('isolation-environments', () => {
 
   describe('updateMetadata', () => {
     test('merges metadata with existing', async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([], 0));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
 
       await updateMetadata('env-123', { pr_number: 42 });
