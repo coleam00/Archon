@@ -16,25 +16,29 @@
  * one at a path the pack writes, in the triggers directory or `--out`, refuses the apply
  * unless `--force` takes it over. The exception is the pack's own event file in the format
  * before `pack`: when its binding equals the pack's, it is rewritten in the current format.
- * Changes go through the same per-file primitives as `trigger add` (rename into place),
- * `trigger remove` (one unlink) and `trigger schedule`, adds and replaces first: a run that
- * ends meanwhile may see an old file beside a new one, never a moment with neither, and a
- * timer's job is gone before its file.
+ * The triggers directory changes through `changeTriggerFiles`, as `trigger add` and `trigger
+ * remove` change it, and timers through the primitives of `trigger schedule`. Adds and
+ * replaces come first: a run that ends meanwhile may see an old file beside a new one, never a
+ * moment with neither, and a timer's job is gone before its file.
  */
 import { shellWord } from '@archon/workflows/shell-word';
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';
+import { replaceFileAsync } from '@archon/paths/replace-file';
 import { readSourceConfig } from '@archon/core/workflows/source-config-file';
-import { isTriggerFileName, readListedFile } from '@archon/core/workflows/trigger-files';
+import {
+  getTriggersPath,
+  isTriggerFileName,
+  readListedFile,
+} from '@archon/core/workflows/trigger-files';
 import { assertKnownRunAsUser } from '@archon/core/workflows/fire-binding';
-import { rememberTriggerFileHosts } from '@archon/core/workflows/trigger-host';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   triggerProvenanceSchema,
   type TriggerProvenance,
 } from '@archon/workflows/schemas/trigger-provenance';
-import { addTriggerFile, writeTriggerFile } from '../triggers/add-trigger-file';
+import { changeTriggerFiles } from '../triggers/add-trigger-file';
 import { type CliReaders, createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 import { checkReplacedFiles } from './pack-replaced-files';
 import {
@@ -252,19 +256,21 @@ export function planApply(
   return plan;
 }
 
-/** Carries out a plan without refusals: every file it writes first, then removes. */
-async function executeApply(plan: ApplyPlan, directory: string): Promise<void> {
-  for (const item of [...plan.add, ...plan.replace, ...plan.takeOver, ...plan.rewrite])
-    await addTriggerFile(item.path, directory);
-  // Between the writes and the removals, every host a file names now or named until this
-  // apply is remembered, so a start a run causes on it is refused once its file is gone. The
-  // store is opened only to create a missing trigger-host.json.
-  await rememberTriggerFileHosts({
-    listQueuedStartsOffHosts: async hosts =>
-      (await createCliStoreReader()).listQueuedStartsOffHosts(hosts),
-  });
-  // Gone already means nothing is left to remove.
-  for (const file of plan.remove) await rm(file.file, { force: true });
+/** Carries out the triggers directory's plan, without refusals. */
+async function executeApply(plan: ApplyPlan): Promise<void> {
+  await changeTriggerFiles(
+    {
+      // Opened only to create a missing trigger-host.json.
+      listQueuedStartsOffHosts: async hosts =>
+        (await createCliStoreReader()).listQueuedStartsOffHosts(hosts),
+    },
+    {
+      place: [...plan.add, ...plan.replace, ...plan.takeOver, ...plan.rewrite].map(
+        item => item.path
+      ),
+      remove: plan.remove.map(file => file.name),
+    }
+  );
 }
 
 /** An installed timer job, readable, and the file it fires. */
@@ -501,19 +507,20 @@ async function planPackApply(
   generated: readonly Generated[],
   scope: ApplyScope,
   options: { force: boolean; scheduleNew: boolean; runChecksSkipped: boolean },
-  directories: { triggers: string; out: string },
+  outDir: string,
   schedules: NativeScheduleOptions,
   assertKnownRunAsUser: ((config: TriggerConfig) => Promise<void>) | undefined
 ): Promise<PackApplyPlan> {
   const desired = (items: readonly Generated[]) =>
     items.map(item => desiredTriggerFile(item.path, item.document));
+  const triggersDirectory = getTriggersPath();
   const triggers = planApply(
     desired(generated.filter(item => registeredAs(item) !== null)),
-    await readRegisteredTriggerFiles(directories.triggers),
+    await readRegisteredTriggerFiles(triggersDirectory),
     scope,
     options.force
   );
-  const outBefore = await readRegisteredTriggerFiles(directories.out);
+  const outBefore = await readRegisteredTriggerFiles(outDir);
   const out = planApply(desired(generated), outBefore, scope, options.force);
   const refused = [...triggers.refused, ...out.refused];
   if (refused.length > 0) {
@@ -542,8 +549,8 @@ async function planPackApply(
       assertKnownRunAsUser: async () => assertKnownRunAsUser?.(timer.config),
     });
   return {
-    triggers: { directory: directories.triggers, plan: triggers },
-    out: { directory: directories.out, plan: out },
+    triggers: { directory: triggersDirectory, plan: triggers },
+    out: { directory: outDir, plan: out },
     timers,
     events: await droppedEvents(outBefore, generated, scope),
     scheduleNew: options.scheduleNew,
@@ -564,7 +571,7 @@ async function executePackApply(
   schedules: NativeScheduleOptions,
   assertKnownRunAsUser: (config: TriggerConfig) => Promise<void>
 ): Promise<void> {
-  await executeApply(plan.triggers.plan, plan.triggers.directory);
+  await executeApply(plan.triggers.plan);
   const request = (timer: PackTimer) => ({
     ...timer,
     schedules,
@@ -594,7 +601,7 @@ export async function applyPack(
   generated: readonly Generated[],
   scope: ApplyScope,
   options: { force: boolean; scheduleNew: boolean; dryRun: boolean; runChecksSkipped: boolean },
-  directories: { triggers: string; out: string },
+  outDir: string,
   schedules: NativeScheduleOptions
 ): Promise<PackApplyPlan> {
   let host: Promise<CliReaders> | undefined;
@@ -604,7 +611,7 @@ export async function applyPack(
     generated,
     scope,
     options,
-    directories,
+    outDir,
     schedules,
     options.dryRun ? undefined : knownRunAsUser
   );
@@ -614,7 +621,7 @@ export async function applyPack(
   await checkReplacedFiles([...add, ...replace, ...takeOver], true);
   await mkdir(plan.out.directory, { recursive: true });
   for (const item of [...add, ...replace, ...takeOver, ...rewrite])
-    await writeTriggerFile(item.path, fileText(item.document));
+    await replaceFileAsync(item.path, fileText(item.document));
   await executePackApply(plan, schedules, knownRunAsUser);
   return plan;
 }

@@ -907,6 +907,22 @@ ${extra}`;
     expect(await apply('')).toEqual([]);
   });
 
+  it('records the host of a file it removes when no earlier command had', async () => {
+    const triggerHost = join(root, 'home', 'trigger-host.json');
+    await writePack(RUN_ENDED_DECLARATION);
+    await packCommand('bindings', ['fixture'], options({ apply: true, host: 'elsewhere' }));
+    expect(await registered()).toHaveLength(2);
+    // As an Archon from before the hosts were kept left it.
+    await writeFile(triggerHost, JSON.stringify({ hostId: 'machine', adoptedHostIds: [] }));
+
+    await writePack('bindings: {}\n');
+    await packCommand('bindings', ['fixture'], options({ apply: true, host: 'elsewhere' }));
+    expect(await registered()).toEqual([]);
+    expect(JSON.parse(await readFile(triggerHost, 'utf8'))).toMatchObject({
+      fileHostIds: ['elsewhere'],
+    });
+  });
+
   it('leaves another repository of the same pack alone', async () => {
     await writePack(RUN_ENDED_DECLARATION);
     await packCommand(
