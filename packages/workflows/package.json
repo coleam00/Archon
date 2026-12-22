@@ -43,6 +43,7 @@
     "./attention-query": "./src/attention-query.ts",
     "./project-ref": "./src/project-ref.ts",
     "./attention-text": "./src/attention-text.ts",
+    "./attention-brief": "./src/attention-brief.ts",
     "./trigger-commands": "./src/trigger-commands.ts",
     "./pause-answer": "./src/pause-answer.ts",
     "./attention-item-refs": "./src/attention-item-refs.ts",
@@ -62,6 +63,7 @@
     "./item-of-run": "./src/item-of-run.ts",
     "./owner-observation": "./src/owner-observation.ts",
     "./item-window": "./src/item-window.ts",
+    "./item-list": "./src/item-list.ts",
     "./item-standing": "./src/item-standing.ts",
     "./item-end": "./src/item-end.ts",
     "./item-landing": "./src/item-landing.ts",
@@ -140,7 +142,6 @@
     "./dag-resume-snapshot": "./src/dag-resume-snapshot.ts",
     "./store-conformance": "./src/store-conformance.ts",
     "./file-store": "./src/file-store/index.ts",
-    "./file-store/test-utils": "./src/file-store/test-utils.ts",
     "./provider-event-reader": "./src/provider-event-reader.ts",
     "./state-document-store": "./src/state-document-store.ts",
     "./state-document-conformance": "./src/state-document-conformance.ts"

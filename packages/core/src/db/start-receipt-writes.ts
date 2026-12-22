@@ -3,13 +3,12 @@ import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-sta
 import { ObservationMetNoWaitError } from '@archon/workflows/webhook-source-plugin';
 import { StartGrantRefusedError, type StartGrant } from '@archon/workflows/schemas/start-grant';
 import {
-  type BindingWake,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
   startCause,
 } from '@archon/workflows/schemas/resource-start';
 import { splitEventDerived } from '@archon/workflows/schemas/event-derived-intent';
-import { checkoutHasRemote } from '../services/registration-remote';
+import { foreignRepo } from '../services/registration-remote';
 import { getDatabase } from './connection';
 import { ACT_COLUMNS, actColumns } from './item-act';
 import { giveItemPriority } from './item-priorities';
@@ -115,26 +114,6 @@ function metSomeWait(
     (resolved.evaluatedBindings ?? []).every(binding => binding.status === 'unmatched');
   if (observed && unmet) throw new ObservationMetNoWaitError(resolved.reason ?? 'no open wait');
   return resolved;
-}
-
-/**
- * Why `repo` is not the repository of the checkout at `cwd`, or undefined when one of its
- * remotes points there, also through an address its forge declares as an alias
- * (`remoteAliases`): any remote counts, so a fork clone whose bindings pin its upstream
- * keeps matching.
- */
-async function foreignRepo(
-  cwd: string,
-  repo: { host: string; path: string },
-  remoteAliases: BindingWake['remoteAliases']
-): Promise<string | undefined> {
-  const named = `${repo.host}/${repo.path}`;
-  try {
-    if (await checkoutHasRemote(cwd, `https://${named}`, remoteAliases)) return undefined;
-    return `no remote of launch.cwd '${cwd}' points at ${named}`;
-  } catch (error) {
-    return `the remotes of launch.cwd '${cwd}' cannot be read: ${(error as Error).message}`;
-  }
 }
 
 /**

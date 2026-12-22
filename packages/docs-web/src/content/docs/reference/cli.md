@@ -2221,9 +2221,66 @@ Called from inside a workflow node, a record or a withdrawal records the node's 
 `fromRun`, read from the node's environment. A script links its run's own item with
 [`linkItem`](/guides/script-nodes/) in `archon:script`.
 
+### `item list`
+
+List where a project's items stand now: which are in flight, which wait, and which need a
+decision. Every item of the project is read, whether or not it has a run, and placed by the
+same standing rule as every other item read (`standing`, as [`runs --item`](#workflow-runs)
+shows it). Without `--state` it lists the items that are not settled: every state but `done`
+and `resting`. So an item between runs, waiting on CI or on an ask, is listed, and a merged or
+ended item is not.
+
+```bash
+archon item list --project acme/widgets                  # running, waiting, queued, failed, stopped
+archon item list --project acme/widgets --state done
+archon item list --project acme/widgets --state failed --state stopped --json
+```
+
+| Flag | Effect |
+| --- | --- |
+| `--project <id\|name\|key>` | The project, by project id, project name or project key |
+| `--state <state>` | Keep the items standing in this state: `running`, `waiting`, `queued`, `failed`, `stopped`, `done` or `resting`; repeatable. Without it, every state but `done` and `resting` |
+| `--json` | Print the result, or `{ ok: false, refusal: { code, message } }` |
+
+Items come most recently active first. Each prints its state, key and title, the run it stands
+at, and one line for each thing it waits on; then comes a count of the project's items in each
+state:
+
+```text
+waiting  issue-42: Add dark mode
+  run 9f2f7d72-…  build  completed (built), ended 2026-12-01T11:00Z
+  waits on event 'checks' about 3c1e0ab, due 2026-12-01T12:00Z
+
+failed   issue-43
+  run 7036a44c-…  build  failed, ended 2026-12-01T10:30Z
+  attention stopped:7036a44c-…: build failed: tests failed
+```
+
+`--json` prints `{ states, items, totals }`: `states` the states read, and `totals` how many
+items of the project stand in each state, whatever `--state` keeps. An entry of `items` is short:
+
+| Field | What it holds |
+| --- | --- |
+| `item` | The item's `id`, `projectKey`, `key` and `title` |
+| `standing` | Its `state`, the `runId` it stands at, and the `pack` it counts for |
+| `run` | That run: its live step, else its last, with its `status`, `outcome` and times. Its stage is `pack.workflow`, or `workflow` for a run of no pack. Null when no step has a run |
+| `waitsOn` | What is open on it, each by `on`: `attention` (a question or a stop, with the `ref` that answers or reads it and its first line as `text`), `event` (such as checks finishing), `item` (an open dependency), `start` (a start that has not begun), `hold`, `time`, `signal`, `sub_runs` or `resume` (an operator's pause) |
+| `degraded` | Its runs that could not be read |
+
+To read one item's runs, answers and links, use [`workflow runs --item`](#workflow-runs).
+`item list` is an operator operation: the HTTP API ([`POST /api/item/list`](/reference/api/)),
+the chat agent and the MCP connector's `operate_read` reach the same `itemList` entry, with the same input, result and refusals.
+Anyone may read it. It refuses `unknown_project`, `project_ambiguous`, and `input_invalid` for a
+state that is not one above, and exits 2 on a refusal. Every call places every item of the
+project, so it costs more on a project with a long history. It needs the database store.
+
+`item list` reads where items stand now; [`workflow items`](#workflow-items) is the history
+read: the items with a run started in a window.
+
 ### `workflow items`
 
-Read the items of the current project that had a run in a window, a page at a time. Each
+Read the items of the current project that had a run in a window, a page at a time: the
+history read. To see which items are in flight now, use [`item list`](#item-list). Each
 item is read whole, as [`runs --item`](#workflow-runs) reads it: all of its runs in start
 order, not only those in the window, its open questions, its answers and rulings, its
 merge and its `degraded` parts. Only `runs --item` adds up what the item spent and says how

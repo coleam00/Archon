@@ -12,7 +12,6 @@ import {
 } from '../../../test-utils';
 import { executeDagWorkflow } from '../../../../dag-executor';
 import { createFileWorkflowStore } from '../../../../file-store/store';
-import { skipFsyncInThisFile } from '../../../../file-store/test-utils';
 import { hydrateResumableRun } from '../../../../run-resume';
 import { dagNodeSchema } from '../../../../schemas';
 
@@ -59,7 +58,6 @@ const groupCompletion = (event: PersistedEvent): boolean =>
 /** Owner sessions across a failure or kill resume of a loop_group (#6809). */
 export function registerOwnerFailureResumeTests(): void {
   describe('loop_group owner sessions after a failure resume', () => {
-    skipFsyncInThisFile();
     let root: string;
     let calls: { prompt: string; resume: string | undefined }[];
     /** The owner turn (one-based call) that ends in a provider failure. */

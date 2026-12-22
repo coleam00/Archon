@@ -51,7 +51,8 @@
     "./network-guard": "./src/network-guard.ts",
     "./loopback": "./src/loopback.ts",
     "./public-url": "./src/public-url.ts",
-    "./test-home-guard": "./src/test-home-guard.ts"
+    "./test-home-guard": "./src/test-home-guard.ts",
+    "./test-process-preload": "./src/test-process-preload.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts"

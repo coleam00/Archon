@@ -5289,6 +5289,82 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/item/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** List a project's items, run or not, by where they stand now, most recently active first; without state, every item not done or resting */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemListInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemListResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or a state is not one an item stands in */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemListRefusalError'];
+          };
+        };
+        /** @description No project matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemListRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/ruling/record': {
     parameters: {
       query?: never;
@@ -16443,6 +16519,211 @@ export interface components {
       project: string;
       item: string;
       reason: string;
+    };
+    ItemListResult: {
+      states: ('running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting')[];
+      items: components['schemas']['ItemListEntry'][];
+      totals: {
+        running: number;
+        waiting: number;
+        queued: number;
+        failed: number;
+        stopped: number;
+        done: number;
+        resting: number;
+      };
+    };
+    ItemListEntry: {
+      item: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      standing: {
+        runId: string | null;
+        /** @enum {string} */
+        state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
+        pack: string | null;
+      };
+      run: {
+        id: string;
+        workflow: string;
+        pack: {
+          key: string;
+          workflow: string;
+        } | null;
+        /** @enum {string} */
+        status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+        outcome: string | null;
+        /** Format: date-time */
+        startedAt: string;
+        /** Format: date-time */
+        completedAt: string | null;
+        cancelledByNode: {
+          nodeId: string;
+          reason: string;
+        } | null;
+      } | null;
+      waitsOn: (
+        | {
+            /** @enum {string} */
+            on: 'attention';
+            /** @enum {string} */
+            kind:
+              | 'ask'
+              | 'usage_limit'
+              | 'stalled'
+              | 'unreadable'
+              | 'owner_lost'
+              | 'overdue_wait'
+              | 'stopped'
+              | 'run_failed'
+              | 'refused_start'
+              | 'preparation_lost'
+              | 'unreadable_start'
+              | 'undrained_start'
+              | 'drain_failed'
+              | 'usage_limited_start'
+              | 'no_waker'
+              | 'unread_trigger_files'
+              | 'container_leaked';
+            ref: string;
+            text: string;
+          }
+        | {
+            event: string;
+            /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+            about:
+              | string
+              | {
+                  /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+                  branch: string;
+                };
+            subject: {
+              /**
+               * @description 'pr' for a pull request, 'issue' for an issue.
+               * @enum {string}
+               */
+              kind: 'pr' | 'issue';
+              /** @description The number of the pull request or issue on the forge. */
+              number: number;
+            } | null;
+            /** Format: date-time */
+            deadline: string;
+            overdue: boolean;
+            /** @enum {string} */
+            on: 'event';
+          }
+        | {
+            /** @enum {string} */
+            on: 'item';
+            item: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+          }
+        | {
+            /** @enum {string} */
+            on: 'start';
+            /** @enum {string} */
+            state: 'held' | 'preparing' | 'queued' | 'admitted';
+            id: string;
+            workflow: string | null;
+            ahead?: number;
+            /** @enum {string} */
+            waitsFor?: 'checkout' | 'resource' | 'item' | 'install_hold' | 'hold' | 'run_limit';
+          }
+        | {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                };
+            /** @enum {string} */
+            on: 'hold';
+          }
+        | {
+            /** @enum {string} */
+            on: 'time';
+            runId: string;
+            /** Format: date-time */
+            until: string;
+          }
+        | {
+            /** @enum {string} */
+            on: 'signal';
+            runId: string;
+            event: string;
+            ref: string;
+            /** Format: date-time */
+            until: string;
+          }
+        | {
+            /** @enum {string} */
+            on: 'sub_runs';
+            runId: string;
+            count: number;
+          }
+        | {
+            /** @enum {string} */
+            on: 'resume';
+            runId: string;
+          }
+      )[];
+      degraded: {
+        /** @enum {string} */
+        type: 'degraded';
+        /** @enum {string} */
+        reason: 'run_unreadable';
+        runId?: string;
+      }[];
+    };
+    ItemListRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemListRefusal'];
+    };
+    ItemListRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemListInput: {
+      project: string;
+      state?: ('running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting')[];
     };
     RulingRecordResult: {
       ruling: {

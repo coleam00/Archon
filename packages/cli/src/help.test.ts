@@ -862,8 +862,13 @@ Commands:
   link withdraw --link <id> [--project <id|name|key>] [--data-file <path|->] [--as <name>] [--json]
                              Withdraw a link by its id; the record stays and says who withdrew it and when. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  item list --project <id|name|key> [--state <state>]... [--data-file <path|->] [--json]
+                             A project's items, run or not, by where they stand now, most recently active first;
+                             without --state, every item not done or resting, so what is in flight or needs a decision
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow items             This project's items with a run started in a window (default the last 30 days),
-                             each with all its runs, questions, answers and merge, ordered by item id
+                             each with all its runs, questions, answers and merge, ordered by item id: the history read
+                             (item list reads where items stand now)
   workflow result <run-id> --project-of <run-id>
                              A run's returned result and outcome, read only in the project of the run
                              --project-of names (archon:script runResult())
