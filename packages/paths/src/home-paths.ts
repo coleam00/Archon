@@ -198,6 +198,11 @@ export function getTriggerHostPath(archonHome: string = getArchonHome()): string
   return join(archonHome, 'trigger-host.json');
 }
 
+/** Where forge plugins keep answers to observe reads (`<ARCHON_HOME>/cache/forge`), one directory each. */
+export function getForgeReadCachePath(archonHome: string = getArchonHome()): string {
+  return join(archonHome, 'cache', 'forge');
+}
+
 /** Path to the compiled CLI discovery manifest (`<ARCHON_HOME>/install.json`). */
 export function getInstallManifestPath(): string {
   return join(getArchonHome(), 'install.json');

@@ -344,6 +344,17 @@ test.each([
   }
 );
 
+test.each([
+  ['the plugin’s own directory', '/given', join('/given', 'test')],
+  ['no directory, whatever the host’s environment names', undefined, 'absent'],
+])('gives an operation %s', async (_, readCacheDir, expected) => {
+  const result = await dispatchForge(
+    { operationId: 'cache', op: 'resolve', remote: 'https://forge.example/team/repo' },
+    { config: config('cache-dir'), env: { ARCHON_FORGE_CACHE_DIR: '/ambient' }, readCacheDir }
+  );
+  expect(result.response).toMatchObject({ error: { message: `${expected} (resolve)` } });
+});
+
 const trackTempRoot = trackTempRoots();
 
 /** A directory holding `archon-forge-test`, a script that runs the fixture without the operation. */

@@ -278,6 +278,18 @@ GitHub tokens need repository pull-request and check/status read permissions, pl
 
 `required` holds the units of the checks the pull request's base branch requires, with its own summary, or null when no authoritative required set was obtained. The GitHub plugin reads the base's rulesets (`rules/branches/<base>`, active and inherited rules) and its classic branch protection (`branches/<base>`), ignored when its enforcement is `off`, and requires the union of their contexts. A context names check runs by exact name and commit statuses by case-folded context; a required check's app (`integration_id`) is not matched. A required check that has not reported is a pending unit with `nativeState: "expected"`, as GitHub's checks page names it. A base that requires nothing gives an empty set, not null. When either policy read fails for any reason, such as a token without access, a rate limit or an outage, or the two take longer than 10 seconds, `required` is null and the check facts are still returned: a policy read never fails or delays `checks.state` past that bound, and never reads as nothing required. The `branch` form of `checks.commit` reads the named branch's policy the same way; its revision and default-branch forms carry no `required`.
 
+## Observe reads cost no quota when nothing changed
+
+The reads a source with [`observe`](/guides/workflow-triggers/#without-a-webhook) makes, in `archon workflow wake`, `wake --watch` and `archon serve`, are conditional with the GitHub plugin. It keeps each answer with the ETag GitHub gave it and sends that ETag with the next read of the same URL. When GitHub answers `304 Not Modified`, the plugin returns the kept answer, and GitHub does not count the request against the token's primary rate limit. Any other answer is used as it arrives, so a change is seen on the next pass. An answer is never reused because of its age, or for another token.
+
+One read can still cost a request when no check changed: the pull request itself (`pulls/<number>`), read for each checks wait. Its body carries GitHub's mergeability and repository fields such as the last push time, so it changes after a push to the repository. Free requests still count toward GitHub's secondary limits on request rate and concurrency, so this does not make any poll rate safe.
+
+The answers are files under `~/.archon/cache/forge/<plugin>/`, readable only by their owner, because each forge operation runs in a process of its own. They hold what the token could read, including private repository content, and never the token. An answer unused for 6 hours is removed the next time the plugin stores one, at most once an hour. Deleting the directory is always safe: the next pass reads in full.
+
+Every other forge read is full, including those of `archon forge` and the merge queue, and so are the reads inside a write.
+
+A release binary runs the GitHub plugin you installed, so it reads this way only after `archon plugin update` brings a version that does.
+
 ## Use the forge path in the SDLC pack
 
 The bundled SDLC pack reaches the forge only through `archon forge`; it has no other path. For github.com it needs two things:
