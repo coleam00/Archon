@@ -917,7 +917,8 @@ Commands:
   workflow signal --ref <ref> [--data-file <path|->] [--json]
                              Signal the event wait a ref names, as workflow get and status show it
   workflow cancel [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--json]
-                             Stop a pending or running run (stops an owning process first; a queued one before it starts)
+                             Cancel a pending run before it starts, or a running or paused one while a process executes it
+                             A run no process executes is refused, unchanged; the refusal says what ends it
                              With --item: the item's pending or running run; refuses when several are
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow abandon [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--json]

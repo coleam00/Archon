@@ -3332,8 +3332,10 @@ surface (this command, the Web UI's Cancel action,
   `workflow attention` with `abandon` as the next action; abandoning a sub-run that never ends
   lets its parent end. An explicit [resume](#workflow-resume) clears the stop request.
 - **No process executes the run**, as for most paused runs, **or one cannot be asked or
-  stopped:** cancel fails and leaves the run unchanged. When no owner answers, it prints what
-  the run recorded (host, pid, last activity) and the `abandon` command.
+  stopped:** cancel fails and leaves the run unchanged. When no process executes the run and
+  none that executes a sub-run must stay, it prints what the run recorded (host, pid, last
+  activity) and the `abandon` command. When a sub-run's process must stay, abandon would be
+  refused too, so cancel names that sub-run and what ends it instead.
 
 ```bash
 archon workflow cancel --run <run-id> [--json]
@@ -3382,10 +3384,10 @@ hint read the same field.
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Cancel each run by `--run`. |
 | `no_run`, `several_runs` | The item has no pending or running run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may cancel it. |
-| `not_running` | The run has ended. A failed one can be abandoned. |
+| `not_running` | The run has ended. A failed one can be abandoned once no process that must stay answers for it, such as one that may still continue its parent; the message says which applies. |
 | `starting` | A live process is starting the pending run. Cancel it again once it is running. |
-| `no_owner_answered` | No owner answered; `next` is `abandon`. |
-| `not_stopped` | The owner, or the run's container, could not be stopped or confirmed. `next` is `abandon` when the container could not be confirmed or the owner's endpoint could not be asked; it is absent when an owner may still be running or the stop failed (try again). |
+| `no_owner_answered` | No process executes the run, and none that executes a sub-run must stay; `next` is `abandon`. |
+| `not_stopped` | The owner, or the run's container, could not be stopped or confirmed, the run's sub-runs could not be read, or no process executes the run while a sub-run's process must stay (the message names that sub-run and what ends it). `next` is `abandon` when the container could not be confirmed or the owner's endpoint could not be asked; it is absent otherwise. |
 | `some_refused` | With `--all`: `cancelled` lists the runs cancelled, `refused` each other with its refusal. |
 | `input_invalid` | The input names neither one run nor one item. |
 
