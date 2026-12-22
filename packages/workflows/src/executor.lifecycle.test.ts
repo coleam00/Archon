@@ -837,10 +837,12 @@ describe('terminal failure writes', () => {
       expect.objectContaining({ event_type: 'workflow_failed' })
     );
   });
+
   it('records the failure it handles when a requested stop cannot be read', async () => {
     const store = makeStore();
     mockExecuteDagWorkflow.mockImplementationOnce(async () => {
-      store.getWorkflowRun = mock(() => Promise.reject(new Error('store unreachable')));
+      const read = store.getWorkflowRun;
+      store.getWorkflowRun = mock(read).mockRejectedValueOnce(new Error('store unreachable'));
       throw new Error('dag boom');
     });
     expect(await startWorkflow({ store })).toMatchObject({ success: false, error: 'dag boom' });

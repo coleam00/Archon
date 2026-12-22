@@ -2,6 +2,7 @@ import { WorkflowStatusReadError } from './workflow-status-read';
 import { isWorkflowExecutionInterruption } from './execution-interruption';
 import { ParentStatusReadError } from './parent-status-read';
 import { createLogger } from '@archon/paths';
+import type { OwnRun } from './own-run';
 import type { ChildIsolationResolver } from './child-isolation';
 import type { executeDagWorkflow } from './dag-executor';
 import { containerPauseHandoff, readPublishedContainerPause } from './dag/pause';
@@ -273,6 +274,7 @@ export async function recordUnhandledRunFailure(
   workflowRun: WorkflowRun,
   logDir: string,
   error: unknown,
+  ownRun: Pick<OwnRun, 'recordRequestedStop'>,
   exit: RunExitState
 ): Promise<WorkflowExecutionResult> {
   if (isWorkflowExecutionInterruption(error)) {
@@ -299,6 +301,11 @@ export async function recordUnhandledRunFailure(
     }
     throw error;
   }
+  // A run an operator stopped ends cancelled, whatever its unwinding threw. A stop that cannot be
+  // read or recorded never replaces the error this handles.
+  await ownRun.recordRequestedStop().catch((err: unknown) => {
+    getLog().error({ workflowRunId: workflowRun.id, err }, 'executor.requested_stop_unrecorded');
+  });
   const err = error as Error;
   getLog().error(
     { err, workflowName: workflow.name, workflowId: workflowRun.id },
