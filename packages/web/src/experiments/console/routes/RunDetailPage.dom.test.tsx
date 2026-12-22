@@ -111,10 +111,10 @@ test('a run an older version paused at a removed gate opens, and asks for repair
   );
   expect(root.querySelector('header')?.textContent).toContain('Repair needed');
   expect(root.textContent).not.toMatch(/approve|reject|resume/i);
-  expect(actions(root)).toEqual([]);
+  expect(actions(root)).toEqual(['Cancel']);
 });
 
-test('a parent blocked on sub-runs links each one on its page, and nothing else', async () => {
+test('a parent blocked on sub-runs links each one on its page, and offers only Cancel', async () => {
   const root = await page(
     {
       status: 'paused',
@@ -139,6 +139,7 @@ test('a parent blocked on sub-runs links each one on its page, and nothing else'
   );
   const links = [...root.querySelectorAll('[data-sub-run]')].map(link => link.getAttribute('href'));
   expect(links).toEqual(['/console/r/child-one', '/console/r/child-two']);
+  expect(actions(root)).toEqual(['Cancel']);
   expect(root.textContent).toContain('continues by itself when its sub-runs finish');
   expect(root.querySelectorAll('[data-sub-runs]')).toHaveLength(1);
   expect(root.textContent).not.toMatch(/approve|reject|respond|--ref/i);
