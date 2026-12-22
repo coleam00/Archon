@@ -485,6 +485,29 @@ test('a lost preparation names its start and the recovery that returns it to pen
   expect(block).toContain('archon trigger drain --host h1');
 });
 
+test('a lost preparation whose binding does not read says so before its recovery', () => {
+  const block = attentionItemLines(
+    {
+      ...base,
+      kind: 'preparation_lost',
+      ref: 'preparing:r-1:build',
+      start: {
+        receiptId: 'r-1',
+        bindingId: 'build',
+        hostId: 'h1',
+        workflow: null,
+        itemKey: null,
+        ownerId: 'o-1',
+        unread: 'row r-1 build is no JSON',
+      },
+    },
+    'brief'
+  ).join('\n');
+  expect(block).toContain(
+    'its binding does not read, so repair it first: row r-1 build is no JSON'
+  );
+});
+
 test('an unreadable queued start names what it holds and the withdrawal that frees it', () => {
   const block = attentionItemLines(
     {

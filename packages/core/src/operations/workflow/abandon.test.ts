@@ -803,23 +803,73 @@ describe('abandonResumableRunsForConversation', () => {
     expect(result.cleanupWarnings?.[0]).toContain('env-a');
   });
 
-  test('reports the clean final state when selected roots overlap through a running parent (#2731 R4)', async () => {
-    mockCancelResumableRunsForConversation.mockResolvedValueOnce([
-      makePausedRun({ id: 'run-a', parent_run_id: null }),
-      makePausedRun({ id: 'run-c', parent_run_id: 'run-b' }),
-    ]);
-    mockGetWorkflowRun.mockResolvedValueOnce(
-      makePausedRun({ id: 'run-b', parent_run_id: 'run-a', status: 'running' })
+  // Cancelling a paused run would leave its live sub-run running under a cancelled parent.
+  describe('a run reset would cancel has a live sub-run', () => {
+    beforeEach(() => {
+      mockListResumableRunsForConversation.mockReset();
+      mockListResumableRunsForConversation.mockResolvedValue([]);
+    });
+    const refused = async () => {
+      const error = await abandonResumableRunsForConversation('conv-1', operator).then(
+        () => {
+          throw new Error('expected reset to be refused');
+        },
+        (rejection: unknown) => rejection
+      );
+      expect(error).toBeInstanceOf(AbandonRefusedError);
+      expect(mockCancelResumableRunsForConversation).not.toHaveBeenCalled();
+      const refusal = error as InstanceType<typeof AbandonRefusedError>;
+      expect(refusal.reason).toBe('not_stopped');
+      expect(refusal.message).toStartWith('Reset refused; no run was changed');
+      return refusal.message;
+    };
+
+    test.each(['running', 'pending'] as const)(
+      'refuses, naming the %s sub-run and its paused ancestor, and changes nothing',
+      async status => {
+        // #2731 R4's tree: run-c is paused under run-b, which runs under paused run-a.
+        mockListResumableRunsForConversation.mockResolvedValue([
+          makePausedRun({ id: 'run-a' }),
+          makePausedRun({ id: 'run-c', parent_run_id: 'run-b' }),
+        ]);
+        const live = makePausedRun({ id: 'run-b', parent_run_id: 'run-a', status });
+        mockFindChildRuns.mockImplementation(async id =>
+          id === 'run-a' ? [live] : id === 'run-b' ? [makePausedRun({ id: 'run-c' })] : []
+        );
+
+        const message = await refused();
+
+        expect(message).toContain(`Run run-a (paused) has sub-run run-b still ${status}`);
+        expect(message).toContain('archon workflow abandon --run run-a');
+      }
     );
 
-    const result = await abandonResumableRunsForConversation('conv-1', operator);
+    test('refuses when the sub-runs cannot be read', async () => {
+      mockListResumableRunsForConversation.mockResolvedValue([makePausedRun({ id: 'run-a' })]);
+      mockFindChildRuns.mockRejectedValue(new Error('db down'));
 
-    expect(result).toEqual({
-      abandoned: 2,
-      blockedParentRunId: null,
+      expect(await refused()).toContain('The sub-runs of run run-a could not all be read');
     });
-    expect(mockGetWorkflowRun).toHaveBeenCalledWith('run-b');
-    expect(mockFindChildRuns).not.toHaveBeenCalled();
+
+    test('a running run outside every reset tree neither blocks nor is touched', async () => {
+      const parent = makePausedRun({ id: 'run-a' });
+      mockListResumableRunsForConversation.mockResolvedValue([parent]);
+      mockFindChildRuns.mockImplementation(async id =>
+        id === 'run-a'
+          ? [makePausedRun({ id: 'done', parent_run_id: 'run-a', status: 'completed' })]
+          : []
+      );
+      // The store cancels only the probed resumable rows; the conversation's CLI run is not one.
+      mockCancelResumableRunsForConversation.mockImplementationOnce(async (_id, authorize) => {
+        authorize?.([parent]);
+        return [parent];
+      });
+
+      const result = await abandonResumableRunsForConversation('conv-1', operator);
+
+      expect(result.abandoned).toBe(1);
+      expect(mockFindChildRuns).toHaveBeenCalledWith('done');
+    });
   });
 
   test('surfaces a blocked parent outside the selected run tree', async () => {

@@ -179,7 +179,8 @@ export const mockExecFileAsync = mock<typeof Git.execFileAsync>();
 export const mockReadRemovalWork = mock<typeof Git.readRemovalWork>();
 export const mockWorktreeExists = mock<typeof Git.worktreeExists>();
 export const mockGetDefaultBranch = mock<typeof Git.getDefaultBranch>();
-export const mockGetDefaultRemote = mock<typeof Git.getDefaultRemote>();
+/** The remote choice; `getDefaultRemote` answers from it, as the real one does. */
+export const mockChooseRemote = mock<typeof Git.chooseRemote>();
 export const mockIsBranchMerged = mock<typeof Git.isBranchMerged>();
 export const mockIsPatchEquivalent = mock<typeof Git.isPatchEquivalent>();
 export const mockLocalBranchExists = mock<typeof Git.localBranchExists>();
@@ -204,7 +205,11 @@ mock.module('@archon/git', () => ({
   removalWorkReason,
   worktreeExists: mockWorktreeExists,
   getDefaultBranch: mockGetDefaultBranch,
-  getDefaultRemote: mockGetDefaultRemote,
+  chooseRemote: mockChooseRemote,
+  getDefaultRemote: async (repo: Git.RepoPath) => {
+    const choice = await mockChooseRemote(repo);
+    return choice.kind === 'remote' ? choice.name : null;
+  },
   inspectRemoteBranch: mockInspectRemoteBranch,
   isBranchMerged: mockIsBranchMerged,
   isPatchEquivalent: mockIsPatchEquivalent,
@@ -422,7 +427,7 @@ export function resetCleanupMocks(): void {
   mockReadRemovalWork.mockReset().mockResolvedValue('none');
   mockWorktreeExists.mockReset().mockResolvedValue(false);
   mockGetDefaultBranch.mockReset().mockResolvedValue(toBranchName('main'));
-  mockGetDefaultRemote.mockReset().mockResolvedValue('origin');
+  mockChooseRemote.mockReset().mockResolvedValue({ kind: 'remote', name: 'origin' });
   mockInspectRemoteBranch.mockReset().mockResolvedValue({ status: 'available', exists: false });
   mockIsBranchMerged.mockReset().mockResolvedValue(false);
   mockIsPatchEquivalent.mockReset().mockImplementation(branchUnmergedHeadAtTip);

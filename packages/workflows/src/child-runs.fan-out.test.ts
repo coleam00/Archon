@@ -1634,8 +1634,6 @@ nodes:
     );
     try {
       const store = new InMemoryStore();
-      const failing: Pick<IWorkflowStore, 'failWorkflowRun'> = store;
-      const fail = spyOn(failing, 'failWorkflowRun');
       const deps = makeDeps(store);
       const parent = await discover('fan-alldone');
       const result = await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
@@ -1646,12 +1644,9 @@ nodes:
       expect(runs.find(r => r.workflow_name === 'fan-alldone')?.status).toBe('completed');
       const children = runs.filter(r => r.workflow_name === 'fan-child-cond');
       expect(children.map(r => r.status).sort()).toEqual(['completed', 'failed']);
-      // The engine failed the child with the stop reason attention lists it by (this test
-      // store keeps no stop reason; the store conformance suite proves the stores do).
+      // The engine failed the child with the stop reason attention lists it by.
       const failed = children.find(r => r.status === 'failed');
-      expect(
-        fail.mock.calls.filter(([id]) => id === failed?.id).map(([, , o]) => o?.exitReason)
-      ).toEqual(['outcome_unknown']);
+      expect(failed?.metadata.stop_reason).toEqual({ reason: 'outcome_unknown' });
     } finally {
       spy.mockRestore();
     }

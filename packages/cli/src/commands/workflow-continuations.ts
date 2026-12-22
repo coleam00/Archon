@@ -331,24 +331,29 @@ async function reportEngineChanged(
 }
 
 /**
- * How many starts the report's new receipts recorded. Adds the host of each start its
+ * How many starts the report's new receipts recorded, and why each binding of its receipts that
+ * does not read does not: no host is known to owe that start. Adds the host of each start its
  * receipts name, new or replayed, to `owed`, which `drainOwed` empties.
  */
 async function owedStarts(
   host: WorkflowHost,
   report: Pick<ObservedSourceReport, 'receipts' | 'replayed'>,
   owed: Set<string>
-): Promise<number> {
+): Promise<{ started: number; unread: string[] }> {
   let started = 0;
+  const unread: string[] = [];
   const fresh = new Set(report.receipts);
-  for (const receiptId of [...report.receipts, ...report.replayed])
-    for (const binding of (await host.deps.store.getStartReceipt(receiptId))?.bindings ?? []) {
+  for (const receiptId of [...report.receipts, ...report.replayed]) {
+    const receipt = await host.deps.store.getStartReceipt(receiptId);
+    unread.push(...(receipt?.damagedBindings ?? []).map(({ error }) => error));
+    for (const binding of receipt?.bindings ?? []) {
       // A binding recorded as unmatched or rejected has no host and starts nothing.
       if (!binding.hostId) continue;
       if (fresh.has(receiptId)) started += 1;
       owed.add(binding.hostId);
     }
-  return started;
+  }
+  return { started, unread };
 }
 
 /** Says which sources a watch observes and how often, once when it starts. */
@@ -379,19 +384,19 @@ async function observePass(
   if (!observation) return true;
   let ok = true;
   for (const observed of await observation.observer.pass(new Date())) {
-    if (observed.error !== undefined) errors.push(`${observed.source}: ${observed.error}`);
-    ok = (await reportObserved(host, observed, owed, json)) && ok;
+    const { started, unread } = await owedStarts(host, observed, owed);
+    const error = [observed.error ?? [], unread].flat().join('; ') || undefined;
+    if (error !== undefined) errors.push(`${observed.source}: ${error}`);
+    ok = (await reportObserved({ ...observed, error }, started, json)) && ok;
   }
   return (await drainOwed(host, observation, owed, json, errors)) && ok;
 }
 
 async function reportObserved(
-  host: WorkflowHost,
   report: ObservedSourceReport,
-  owed: Set<string>,
+  started: number,
   json: boolean
 ): Promise<boolean> {
-  const started = await owedStarts(host, report, owed);
   const {
     source,
     waits,

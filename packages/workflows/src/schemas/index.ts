@@ -193,6 +193,7 @@ export {
   workflowRunOutcomeSchema,
   workflowWaitContextSchema,
   type SessionLineageEntry,
+  type NamedSessionRecord,
   bodySessionCursorsSchema,
   bodySessionCursorAncestrySchema,
   type BodySessionCursorAncestry,

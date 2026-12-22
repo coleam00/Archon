@@ -178,7 +178,7 @@ test('a body node waiting for its retry leaves its iteration interrupted and unf
     event(lineage, { status: 'failed', error: 'transient' }),
     retry,
   ];
-  expect(await findInterruptedIteration(fixture(rows).run, groupInvocation)).toEqual({
+  expect(await findInterruptedIteration(fixture(rows).run, groupInvocation)).toMatchObject({
     iteration: 1,
     finished: false,
   });

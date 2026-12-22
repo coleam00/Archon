@@ -54,7 +54,8 @@ export function describeReleasedWorktrees(released: readonly ReleasedWorktree[] 
  *   abandon was recording.
  * `not_stopped`: a live owner answered, or its endpoint could not be asked, and abandon
  *   could not stop it; or the run's executor answers, or cannot be asked, at another run's
- *   endpoint (`runExecutor`), which abandon does not stop.
+ *   endpoint (`runExecutor`), which abandon does not stop; or, for `/reset` only, a run it
+ *   would cancel has a pending or running sub-run, or its sub-runs could not all be read.
  *
  * The message states the reason and what the operator can do; surfaces show it as is.
  */
@@ -422,13 +423,17 @@ export async function releaseRunWorktree(
  * I/O, so it runs outside the store's lock; the lock's callback refuses when the locked
  * snapshot is not the set that was probed.
  *
- * The DB owns selection and cancellation in one transaction. This matters when
- * selected paused roots overlap through an unselected running intermediate:
- * traversing each tree independently can visit the same descendant twice and
- * retain a transient first failure after the second visit succeeds. The bulk
- * mutation returns exactly the rows it cancelled, so counts and final parent
- * diagnostics come from one operation-wide outcome. Explicit `/workflow
- * abandon` keeps its broader running/paused/failed cascading policy.
+ * Reset also refuses while a run it would cancel has a pending or running sub-run:
+ * cancelling the parent would leave that sub-run running under it, and reset stops no
+ * owner. Explicit `workflow abandon` of the parent cascades to its descendants and is the
+ * way to stop the whole tree. Sub-runs carry their parent's origin (`createChildRun`), so
+ * every row of a tree belongs to this conversation; a tree row can only turn pending or
+ * running after this check by a probed row changing status or a new resumable row
+ * appearing, and `assertSnapshotProbed` refuses both.
+ *
+ * The DB owns selection and cancellation in one transaction, and the bulk mutation
+ * returns exactly the rows it cancelled, so counts and final parent diagnostics come
+ * from one operation-wide outcome.
  */
 export async function abandonResumableRunsForConversation(
   ctx: OperationContext,
@@ -438,6 +443,7 @@ export async function abandonResumableRunsForConversation(
   const role = actor.kind === 'user' ? await ctx.getUserRole(actor.userId) : undefined;
   const probed = await ctx.store.listResumableRunsForConversation(conversationId);
   for (const run of probed) ctx.assertAuthorized(run, actor, 'abandon', role);
+  await assertNoLiveDescendant(ctx, probed);
   await assertNoExecutorAnswers(ctx, probed);
   const runs = await ctx.store.cancelResumableRunsForConversation(conversationId, locked => {
     for (const run of locked) ctx.assertAuthorized(run, actor, 'abandon', role);
@@ -475,6 +481,34 @@ export async function abandonResumableRunsForConversation(
   };
 }
 
+const RESET_REFUSED =
+  'Reset refused; no run was changed and the session and workspace binding were kept.';
+
+/**
+ * Refuse the whole reset, naming each sub-run, while a run it would cancel has a pending or
+ * running descendant (a row reset leaves alone), or its descendants could not all be read.
+ */
+async function assertNoLiveDescendant(ctx: OperationContext, runs: WorkflowRun[]): Promise<void> {
+  const refusals: string[] = [];
+  const named = new Set<string>();
+  for (const run of runs) {
+    const tree = await collectAbandonmentTree(ctx, run);
+    for (const row of tree.runs) {
+      if (row.id === run.id || named.has(row.id) || !isCancellableRun(row)) continue;
+      named.add(row.id);
+      refusals.push(
+        `Run ${run.id} (${run.status}) has sub-run ${row.id} still ${row.status}; reset never stops a running run. Abandon run ${run.id} to stop its whole tree (archon workflow abandon --run ${run.id}), or wait for sub-run ${row.id} to end, then retry /reset.`
+      );
+    }
+    if (tree.failures > 0)
+      refusals.push(
+        `The sub-runs of run ${run.id} could not all be read; retry /reset, or abandon run ${run.id} to stop its whole tree.`
+      );
+  }
+  if (refusals.length > 0)
+    throw new AbandonRefusedError('not_stopped', `${RESET_REFUSED} ${refusals.join(' ')}`);
+}
+
 /** Refuse the whole reset, naming each run, while any run's executor answers or cannot be asked. */
 async function assertNoExecutorAnswers(ctx: OperationContext, runs: WorkflowRun[]): Promise<void> {
   const refusals: string[] = [];
@@ -483,10 +517,7 @@ async function assertNoExecutorAnswers(ctx: OperationContext, runs: WorkflowRun[
     if (executor.kind !== 'absent') refusals.push(executorRefusal(run, executor));
   }
   if (refusals.length > 0)
-    throw new AbandonRefusedError(
-      'not_stopped',
-      `Reset refused; no run was changed and the session and workspace binding were kept. ${refusals.join(' ')}`
-    );
+    throw new AbandonRefusedError('not_stopped', `${RESET_REFUSED} ${refusals.join(' ')}`);
 }
 
 /**

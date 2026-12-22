@@ -430,6 +430,8 @@ const preparationLostItemSchema = z
       /** The item key the start names, also before a start has made the item. */
       itemKey: z.string().nullable(),
       ownerId: z.string(),
+      /** Why the binding does not read, naming what to repair; no drain prepares it until then. */
+      unread: z.string().optional(),
     }),
   })
   .meta({
