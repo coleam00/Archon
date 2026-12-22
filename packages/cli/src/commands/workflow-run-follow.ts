@@ -4,10 +4,11 @@
  * Ctrl-C stops the follow and leaves the run running or paused, and says how to end it.
  *
  * A run paused on a time, event or usage-limit wait continues by a wake pass. A laptop may have
- * no wake job, so at the wait's deadline the follower starts one pass of `archon workflow wake`
+ * no wake job, so once the wait is due the follower starts one pass of `archon workflow wake`
  * detached: the pass's claims make it safe beside a server or a wake job, and the run it
  * continues is not this process's, so Ctrl-C still leaves it running. A usage-limit wait is also
- * announced, since an operator can end it sooner by switching the credential.
+ * announced, since an operator can end it sooner by switching the credential, which gets a pass
+ * of its own.
  */
 import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
@@ -24,7 +25,7 @@ import {
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
 import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
-import { pausedUsageLimitWait } from '@archon/workflows/schemas/run-wait';
+import { pausedUsageLimitWait, workflowWaitDue } from '@archon/workflows/schemas/run-wait';
 import {
   readRunStopReason,
   TERMINAL_WORKFLOW_STATUSES,
@@ -45,7 +46,11 @@ import {
   transcriptOutput,
   type TranscriptReadState,
 } from './workflow-transcript';
-import { pendingDurableWait } from './workflow-wait-continuation';
+import {
+  pendingDurableWait,
+  usageLimitReleasedEarly,
+  WAIT_CONTINUATION_POLL_MS,
+} from './workflow-wait-continuation';
 
 /** The exit code of a follow Ctrl-C stopped, as a shell reports a SIGINT. */
 const INTERRUPTED_EXIT = 130;
@@ -152,7 +157,7 @@ async function printUsageLimitPause(host: Follow, run: WorkflowRun): Promise<voi
   for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run, limit))
     console.error(`  ${line}`);
   console.error(
-    '  This command wakes the run at its deadline; Ctrl-C stops following and leaves the run paused.'
+    '  This command wakes the run when it comes due; Ctrl-C stops following and leaves the run paused.'
   );
 }
 
@@ -160,32 +165,41 @@ async function printUsageLimitPause(host: Follow, run: WorkflowRun): Promise<voi
  * Whether `run`, as last read, ends the follow: it ended, or it waits for an operator. A run
  * paused on a time, event or usage-limit wait, or on its child runs, goes on by itself; at a
  * wait's deadline (or once its event is signalled) one detached wake pass is started for it, once
- * per wait. A usage-limit wait is announced when first seen, once per wait. A paused run asked to
- * stop has not ended either: its executor records that.
+ * per wait. A switch of credential default that releases a usage-limit wait sooner gets one pass
+ * too, and the deadline keeps its own in case that one did not continue the run. A usage-limit
+ * wait is announced when first seen, once per wait. A paused run asked to stop has not ended
+ * either: its executor records that.
  */
 function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise<boolean> {
   const announced = new Set<string>();
   const woken = new Set<string>();
+  let nextReleaseReadAt = 0;
+  /** `usageLimitReleasedEarly`, read far less often than the transcript is polled. */
+  const releasedEarly = async (run: WorkflowRun): Promise<boolean> => {
+    if (Date.now() < nextReleaseReadAt) return false;
+    nextReleaseReadAt = Date.now() + WAIT_CONTINUATION_POLL_MS;
+    return await usageLimitReleasedEarly(host, run);
+  };
   return async run => {
     if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) return true;
     if (run.status !== 'paused' || runStopRequest(run) !== undefined) return false;
     const wait = pendingDurableWait(run);
     if (wait === undefined) return runAttention(run)?.kind !== 'blocked_on_children';
-    const key = `${wait.stepName}@${wait.cursor.resumeAt}`;
+    const key = `${wait.stepName}@${wait.cursor.resumeAt}#${wait.cursor.pauseId ?? ''}`;
     if (pausedUsageLimitWait(run) !== undefined && !announced.has(key)) {
       announced.add(key);
       await printUsageLimitPause(host, run);
     }
-    const due = wait.signaled || Date.parse(wait.cursor.resumeAt) <= Date.now();
-    if (due && !woken.has(key)) {
-      woken.add(key);
-      await spawnDetachedCli(
-        [...archonCliInvocation(), 'workflow', 'wake'],
-        cwd,
-        detachedChildEnv(false),
-        join(getArchonHome(), 'logs', `follow-wake-${run.id}.log`)
-      );
-    }
+    const due = workflowWaitDue(wait.context, Date.now());
+    const pass = due ? key : `${key} released`;
+    if (woken.has(pass) || !(due || (await releasedEarly(run)))) return false;
+    woken.add(pass);
+    await spawnDetachedCli(
+      [...archonCliInvocation(), 'workflow', 'wake'],
+      cwd,
+      detachedChildEnv(false),
+      join(getArchonHome(), 'logs', `follow-wake-${run.id}.log`)
+    );
     return false;
   };
 }
