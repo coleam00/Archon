@@ -14,6 +14,7 @@ import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
 import type { RefusedStartQueueItem } from './attention-queue';
 import { usageLimitName } from './attention-queue-item';
+import { endItemCommand } from './item-end-command';
 import { limitCredentialLines } from './credential-switch';
 import type { LimitFailure } from './node-record-reader';
 import { stoppedItemRef } from './attention-item-refs';
@@ -35,6 +36,7 @@ import {
   refusalStartsAgainText,
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
+import { runStopRequest } from './schemas/run-stop-request';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import {
   isRemovedPauseReason,
@@ -47,7 +49,7 @@ import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { CheckoutHeld } from './schemas/checkout-held';
 import type { StoppedLimit, StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
-import { shellWord } from './shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import {
   recoverPreparationCommand,
   retryCommand,
@@ -89,8 +91,6 @@ export function childBlockLines(block: {
           `\`${command('attention')}\` in its project, or \`${command('attention --project <project>')}\` from anywhere`,
       ];
 }
-
-/** Text on one line, so one fact stays one line of the block. */
 
 type Ask = Extract<AttentionQueueItem, { kind: 'ask' }>;
 /** The queue item of one kind. */
@@ -404,15 +404,6 @@ function stopCauseLines(item: StoppedItem): string[] {
 }
 
 /**
- * The command that ends an item, naming its project and key, so it works from any directory
- * and ends no other project's item of the same key. Every surface that offers the end takes it
- * from here.
- */
-export function endItemCommand(item: { projectKey: string; key: string }): string {
-  return `archon item end --project ${shellWord(item.projectKey)} --item ${shellWord(item.key)} --reason <why> --as <name>`;
-}
-
-/**
  * What a stopped item says: the stage, the outcome it ended in and its summary, and the
  * commands that read the item and move it, each working from any directory: the item is
  * read through its run, and a start or an end names the item's project. A new step or
@@ -443,7 +434,7 @@ function stoppedLines(item: StoppedItem): string[] {
   );
   lines.push(
     `run a step on it, which closes this (a workflow that observes the item does not): ${start}`,
-    `or end the item, which closes this: ${endItemCommand(item.item)}`
+    `or end the item, which closes this: ${endItemCommand(item.item, item.project)}`
   );
   return lines;
 }
@@ -511,6 +502,15 @@ function unreadTriggerFilesLines(
   ];
 }
 
+/** The install's event files that need its operator, and the read that lists every binding. */
+function eventSourcesLines(item: Extract<AttentionQueueItem, { kind: 'event_sources' }>): string[] {
+  return [
+    'Event sources or bindings need you; every other one runs, and one that loaded before keeps its last good version:',
+    ...unreadTriggerFileLines(item.files),
+    'see them all: archon event list, and archon trigger check',
+  ];
+}
+
 /** A stopped item's lines: a failed run's, or a stop's. */
 function stoppedItemLines(item: StoppedItem): string[] {
   return item.failed === undefined ? stoppedLines(item) : failedLines(item, item.failed);
@@ -552,7 +552,9 @@ function failedLines(
     ...failed,
     ...(resumeAfterFix ? [resumeAfterFixLine(runId), `or ${again}`] : [again]),
     `or with other inputs: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
-    ...(item.item ? [`or end the item, which closes this: ${endItemCommand(item.item)}`] : []),
+    ...(item.item
+      ? [`or end the item, which closes this: ${endItemCommand(item.item, item.project)}`]
+      : []),
     show,
     readItem,
   ];
@@ -626,7 +628,7 @@ const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text
 
 /**
  * What a run needs from outside and how to answer it, one line each, with commands spelled
- * for `surface`. Empty when it needs nothing. A stall's next steps are CLI-spelled on every
+ * for `surface`. Empty when it needs nothing, as a run asked to stop does. A stall's next steps are CLI-spelled on every
  * surface: `logs` exists only in the CLI, and chat reaches `end-turn` only as a tool.
  *
  * An operator pause is read from the run because `runAttention` reports none for it. A run an
@@ -638,6 +640,7 @@ export function runAttentionLines(
   run: RunAttentionInput,
   limit?: LimitFailure
 ): string[] {
+  if (runStopRequest(run) !== undefined) return [];
   const resume = `\`${spellRunCommand(surface, 'resume', run.id)}\``;
   const pause = operatorPause(run);
   if (pause?.state === 'paused')
@@ -729,6 +732,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return noWakerLines(item);
     case 'unread_trigger_files':
       return unreadTriggerFilesLines(item);
+    case 'event_sources':
+      return eventSourcesLines(item);
     case 'container_leaked':
       return containerLeakedLines(item);
     case 'ask':
@@ -771,7 +776,7 @@ function endedLeavesLine(item: RefusedStartQueueItem): string[] {
   return item.item === undefined
     ? []
     : [
-        `or, when nothing more will happen on item ${item.item.key}, end it, which takes this out of attention until work opens the item: ${endItemCommand(item.item)}`,
+        `or, when nothing more will happen on item ${item.item.key}, end it, which takes this out of attention until work opens the item: ${endItemCommand(item.item, item.project)}`,
       ];
 }
 

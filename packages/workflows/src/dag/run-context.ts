@@ -1,3 +1,4 @@
+import type { RunEnding } from './run-ending';
 import type { createProviderLimitDeadlineResolver } from '../executor-shared';
 import { nodeInvocationKey } from '../node-record-reader';
 import type { ContainerPauseBoundary } from './pause';
@@ -145,6 +146,8 @@ export interface RunDerived {
   providerLimitDeadline: ReturnType<typeof createProviderLimitDeadlineResolver>;
   containerPause?: ContainerPauseBoundary;
   toolAttention: ReturnType<typeof createRunToolCallAttention>;
+  /** Where a node that ends the whole run says so; the walk records it once it has settled. */
+  ending: RunEnding;
   /**
    * The roots nodes READ executable source from — command files and named scripts.
    *

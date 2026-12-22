@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
  * A node that fails over its own unknown outcome, or one of what ran under it, ends the run
- * at once, with stop reason `outcome_unknown`; another node's ordinary failure does not. No
+ * once the nodes beside it have stopped, with stop reason `outcome_unknown`; another node's ordinary failure does not. No
  * built-in node records the kind yet, so these tests have the engine's own `recordNodeState`
  * record it for the named nodes; everything past that write (retry, persistence, aggregates,
  * the walk, the store's transitions) runs as for a real producer, against a real file store.
@@ -177,6 +177,29 @@ describe('a failure whose outcome is unknown', () => {
 
   // No spy marks the failure: its stored record fails the record check, so the pass cannot read
   // what the node did and the node's own failure ends the run over that unknown outcome.
+  it('fails the run only once the node beside it has settled', async () => {
+    spy = failingWithOutcomeUnknown(['write']);
+    let settledFirst: boolean | undefined;
+    const { store, runId } = await run(
+      'beside',
+      [
+        { id: 'write', kind: 'exec', runtime: 'sh', ...contractFailure },
+        { id: 'beside', kind: 'exec', runtime: 'sh', script: 'sleep 1' },
+      ],
+      {
+        prepare: store => {
+          const fail = store.failWorkflowRun;
+          store.failWorkflowRun = async (...args) => {
+            settledFirst = (await events(store, args[0], 'node_completed', 'beside')).length === 1;
+            return fail(...args);
+          };
+        },
+      }
+    );
+    expect(settledFirst).toBe(true);
+    await expectEnded(store, runId);
+  });
+
   it('ends the run when a failed node record cannot be read', async () => {
     const { store, runId } = await run(
       'unknown-unreadable',

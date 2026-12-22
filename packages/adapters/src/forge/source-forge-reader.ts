@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { ForgeRequest, ForgeResponse, RepoRef } from '@archon/forge';
 import { dispatchForge } from '@archon/forge/dispatch';
 import { type HostForgeOptions, keptForgeConfig } from '@archon/forge/host-plugins';
+import { getArchonHome, getForgeReadCachePath } from '@archon/paths/archon-paths';
 import type { SourceForgeReader } from '@archon/workflows/webhook-source-plugin';
 
 /** A forge read that failed, with the forge's error kind. */
@@ -27,17 +28,21 @@ type ForgeCall = (request: ForgeRequest) => Promise<ForgeResponse & { ok: true }
  * repository host whose read failed, including a remote no plugin claims, reads it again
  * next time, so a fixed config is picked up without a restart. A freshly read config is
  * kept only once a whole read with it works, the resolve and the credentialed read together.
+ *
+ * These reads decide no write, so this is the one caller that gives `dispatchForge` a
+ * `readCacheDir`: a pass that finds nothing changed then need not spend the forge's quota.
  */
 export function hostSourceForgeReader(
   env: NodeJS.ProcessEnv = process.env,
   credentialEnv: NodeJS.ProcessEnv = env
 ): SourceForgeReader {
   const use = keptForgeConfig(env, { readConfig: readForgeBlock, credentialEnv });
+  const readCacheDir = getForgeReadCachePath(getArchonHome(env));
   const call = async (
     options: HostForgeOptions,
     request: ForgeRequest
   ): Promise<ForgeResponse & { ok: true }> => {
-    const { response, plugin } = await dispatchForge(request, options);
+    const { response, plugin } = await dispatchForge(request, { ...options, readCacheDir });
     if (response.ok) return response;
     const { kind, message } = response.error;
     // A plugin installed before an operation existed refuses it; say how to get past that.

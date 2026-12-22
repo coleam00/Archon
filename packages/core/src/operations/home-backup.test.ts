@@ -123,17 +123,6 @@ async function emittedDuring<T>(run: () => Promise<T>): Promise<{ value: T; emit
   }
 }
 
-/** Record that the installed wake watcher loaded `sources`, as its own pass does. */
-async function recordWatcherSources(sources: string): Promise<void> {
-  await writeWakeLastPass(wakeLastPassPath(), {
-    at: new Date(0).toISOString(),
-    pid: 1,
-    ok: true,
-    parts: {},
-    sources,
-  });
-}
-
 /** A SQLite store in WAL mode, as a running install keeps it, with one committed row. */
 function openStore(): Database {
   const db = new Database(join(home, 'archon.db'));
@@ -155,6 +144,9 @@ beforeEach(async () => {
   await writeFile(join(home, 'credential-key'), KEY_SECRET, { mode: 0o600 });
   await mkdir(join(home, 'bindings', 'acme'), { recursive: true });
   await writeFile(join(home, 'bindings', 'acme', 'widgets.json'), '{}\n');
+  await mkdir(join(home, 'events', 'bindings'), { recursive: true });
+  await writeFile(join(home, 'events', 'bindings', 'intake.json'), '{"version":1}\n');
+  await mkdir(join(home, 'event-watchers'));
   await mkdir(join(home, 'triggers'));
   await writeFile(join(home, 'triggers', 'nightly.json'), '{}\n');
   await mkdir(join(home, 'stray-dir'));
@@ -180,6 +172,7 @@ describe('backup', () => {
       '.env',
       'credential-key',
       join('bindings', 'acme', 'widgets.json'),
+      join('events', 'bindings', 'intake.json'),
       join('triggers', 'nightly.json'),
     ])
       expect(await readFile(join(files, stored), 'utf8')).toBe(
@@ -200,32 +193,26 @@ describe('backup', () => {
     };
     expect(manifest.engine.version).toBe('9.9.9');
     expect(manifest.skipped.map(entry => entry.name)).toEqual(
-      expect.arrayContaining(['archon.db-wal', 'logs'])
+      expect.arrayContaining(['archon.db-wal', 'event-watchers', 'logs'])
     );
   });
 
   test('holds every secret file owner-only, and never prints one or writes it into the manifest', async () => {
     openStore().close();
     const outside = await scratch('outside');
-    const sourcesInHome = join(home, 'event-sources.json');
     const appKey = join(outside, 'app.pem');
-    const watcherSources = join(outside, 'watched-sources.json');
     // Each secret file, with a value of its own, readable by others at its source.
     const secrets: Record<string, { source: string; value: string }> = {
       '.env': { source: join(home, '.env'), value: ENV_SECRET },
       'credential-key': { source: join(home, 'credential-key'), value: KEY_SECRET },
       'web-push-vapid.json': { source: join(home, 'web-push-vapid.json'), value: 'vapid-4471' },
       GITHUB_APP_PRIVATE_KEY_PATH: { source: appKey, value: 'app-key-5512' },
-      ARCHON_WEBHOOK_SOURCES: { source: sourcesInHome, value: 'webhook-secret-6604' },
-      'wake-watcher-sources': { source: watcherSources, value: 'watched-secret-7319' },
     };
     for (const { source, value } of Object.values(secrets)) {
       await writeFile(source, value);
       if (posix) await chmod(source, 0o644);
     }
     process.env.GITHUB_APP_PRIVATE_KEY_PATH = appKey;
-    process.env.ARCHON_WEBHOOK_SOURCES = sourcesInHome;
-    await recordWatcherSources(watcherSources);
 
     const to = await scratch('dest');
     const { value: result, emitted } = await emittedDuring(() => backedUp(to));
@@ -390,65 +377,30 @@ describe('backup', () => {
     expect(listed.ok && listed.result.backups[0]?.files.every(file => file.present)).toBe(true);
   });
 
-  test('holds the event-sources file ARCHON_WEBHOOK_SOURCES names, in the home or outside it', async () => {
-    openStore().close();
-    await writeFile(join(home, 'event-sources.json'), '{"home":true}');
-    process.env.ARCHON_WEBHOOK_SOURCES = join(home, 'event-sources.json');
-    const to = await scratch('dest');
-    const inHome = await backedUp(to);
-    expect(await readFile(join(inHome.path, 'files', 'event-sources.json'), 'utf8')).toBe(
-      '{"home":true}'
-    );
-    expect(inHome.unclassified).toEqual(['stray-dir']);
-
-    const host = await scratch('host');
-    await writeFile(join(host, 'sources.json'), '{"host":true}');
-    process.env.ARCHON_WEBHOOK_SOURCES = join(host, 'sources.json');
-    const outside = await backedUp(to);
-    const stored = join(
-      outside.path,
-      'files',
-      'external',
-      'ARCHON_WEBHOOK_SOURCES',
-      'sources.json'
-    );
-    expect(await readFile(stored, 'utf8')).toBe('{"host":true}');
-
-    // List reports the file like any other item the manifest lists: present, then missing.
-    const sourcesFile = async () => {
-      const listed = await list(to);
-      if (!listed.ok) throw new Error(listed.refusal.message);
-      return listed.result.backups.map(
-        backup => backup.files.find(file => file.name === 'ARCHON_WEBHOOK_SOURCES')?.present
-      );
-    };
-    expect(await sourcesFile()).toEqual([true, true]);
-    await rm(stored);
-    expect(await sourcesFile()).toEqual([true, false]);
-  });
-
-  test('holds the sources file an installed wake watcher loads, and names by path one it could not copy', async () => {
+  test('says how to move an old sources file the install still names, by its variable or its watcher, and leaves it out', async () => {
     openStore().close();
     const host = await scratch('host');
-    await writeFile(join(host, 'watched.json'), '{"watched":true}');
-    await recordWatcherSources(join(host, 'watched.json'));
+    const named = join(host, 'sources.json');
+    const watched = join(host, 'watched.json');
+    for (const file of [named, watched]) await writeFile(file, '{"version":1,"sources":[]}');
+    process.env.ARCHON_WEBHOOK_SOURCES = named;
+    await writeWakeLastPass(wakeLastPassPath(), {
+      at: new Date(0).toISOString(),
+      pid: 1,
+      ok: true,
+      parts: {},
+      sources: watched,
+    });
     const to = await scratch('dest');
     const held = await backedUp(to);
-    expect(
-      await readFile(
-        join(held.path, 'files', 'external', 'wake-watcher-sources', 'watched.json'),
-        'utf8'
-      )
-    ).toBe('{"watched":true}');
-    expect(held.notHeld).toEqual([]);
-
-    await recordWatcherSources(join(host, 'gone.json'));
-    const missed = await backedUp(to);
-    expect(missed.notHeld).toEqual([
-      { name: 'wake-watcher-sources', path: join(host, 'gone.json'), reason: 'ENOENT' },
-    ]);
+    expect(held.notHeld.map(({ path }) => path)).toEqual([named, watched]);
+    for (const { reason } of held.notHeld) expect(reason).toContain('archon event move');
+    const manifest = await readFile(join(held.path, 'manifest.json'), 'utf8');
+    expect(homeBackupManifestSchema.parse(JSON.parse(manifest)).files).not.toContainEqual(
+      expect.objectContaining({ originalPath: named })
+    );
     const listed = await list(to);
-    expect(listed.ok && listed.result.backups.map(backup => backup.notHeld.length)).toEqual([0, 1]);
+    expect(listed.ok && listed.result.backups.map(backup => backup.notHeld.length)).toEqual([2]);
   });
 
   test('refuses PostgreSQL and the file store with the reason, writing nothing', async () => {

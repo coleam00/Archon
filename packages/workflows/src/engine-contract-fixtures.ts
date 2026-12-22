@@ -110,6 +110,7 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
     pruneStateRevisions: async () => ({ count: 0 }),
     countPrunableStateRevisions: async () => ({ count: 0 }),
     findChildRuns: async () => [],
+    listHolds: async () => ({ holds: [], allows: [] }),
     getRunAncestry: async () => [],
     createWorkflowRun: async () => makeRun(),
     listCheckoutPaths: async () => [],

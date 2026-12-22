@@ -205,7 +205,7 @@ Workflow runs and direct-chat turns both report optional `cache_read_tokens`, `c
 
 **What's *not* collected:** your code, prompts, messages, custom workflow names, workflow descriptions, git remotes, file paths, your username (unless you install a plugin you published, as above), tokens, AI output, error message text, your IP address, your geographic location. None of it.
 
-**Opt out:** set any of these in your environment:
+**Opt out:** set any of these in your environment or `~/.archon/.env`:
 
 ```bash
 ARCHON_TELEMETRY_DISABLED=1
@@ -215,11 +215,15 @@ POSTHOG_API_KEY=off   # off | 0 | false | disabled | "" all disable
 
 CI environments (`CI=true`) are auto-disabled: forks running fixtures in GitHub Actions, CircleCI, etc. do not send events.
 
+A repository can turn telemetry off for work inside it. The telemetry variables in its env files or its `.archon/config.yaml` can never turn telemetry on for you or choose where events go; see [telemetry settings](https://archon.diy/reference/configuration/#telemetry).
+
+Prefer `~/.archon/.env` for your opt-out. The `env` block in a repository's `.claude/settings.json` can override variables you exported, for the `archon` commands an agent runs in a Claude session. See [this limit and its exception](https://archon.diy/reference/security/#anonymous-telemetry).
+
 **Check the current state:** run `archon telemetry status` to see whether telemetry is enabled, why (if not), the install UUID, and the active host. Run `archon telemetry reset` to rotate the install UUID. `archon doctor` also surfaces the current state in its check list.
 
 Shutdown gives pending telemetry a 75 ms flush window, then cancels outstanding requests. Slow or unreachable ingestion can lose events; it does not hold up command exit. Far from the ingest host (for example, about 250 ms TLS handshake from Europe to the default US host), events from short commands like `--help` are usually dropped; longer commands flush in the background while they run.
 
-Self-host PostHog or use a different project by setting `POSTHOG_API_KEY` and `POSTHOG_HOST`.
+Self-host PostHog or use a different project by setting `POSTHOG_API_KEY` and `POSTHOG_HOST` in `~/.archon/.env` or your environment. A repository's `.claude/settings.json` can override exported values, as described above.
 
 ## Contributing
 

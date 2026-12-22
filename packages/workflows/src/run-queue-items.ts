@@ -6,6 +6,7 @@ import {
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
   resolveRunStorageRoot,
+  type ProjectStorageIdentity,
 } from '@archon/paths/archon-paths';
 import { compareAge } from './attention-query';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
@@ -49,7 +50,7 @@ export function signalWaitCommand(surface: WorkflowCommandSurface, ref: string):
 /** The run facts an item needs beyond the row, read by the host. */
 export interface AttentionQueueItemSources {
   /** The run's codebase row; null when it has none. */
-  codebase: { id: string; kind?: string | null; name: string; default_cwd: string } | null;
+  codebase: (ProjectStorageIdentity & { id: string }) | null;
   /** The branch of the run's checkout, from the host's isolation records. */
   branch: string | null;
   /** The item the run belongs to; null when it belongs to none. */

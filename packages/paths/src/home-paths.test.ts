@@ -10,6 +10,7 @@ import {
   isWSL,
   getWSLDistroName,
   getArchonHome,
+  archonHomeEnv,
   agentArchonHomeEnv,
   getArchonWorkspacesPath,
   isPathInside,
@@ -100,6 +101,16 @@ describe('home-paths', () => {
       expect(isDocker()).toBe(true);
     });
 
+    test('ARCHON_DOCKER=false beats the markers, and an empty value leaves them to decide', () => {
+      for (const markers of [
+        { WORKSPACE_PATH: '/workspace' },
+        { HOME: '/root', WORKSPACE_PATH: '/w' },
+      ]) {
+        expect(isDocker({ ...markers, ARCHON_DOCKER: 'false' })).toBe(false);
+        expect(isDocker({ ...markers, ARCHON_DOCKER: '' })).toBe(true);
+      }
+    });
+
     test('returns false for local development', () => {
       delete process.env.WORKSPACE_PATH;
       delete process.env.ARCHON_DOCKER;
@@ -158,10 +169,39 @@ describe('home-paths', () => {
   describe('agentArchonHomeEnv', () => {
     test("blanks ARCHON_HOME and carries the install's resolved home", () => {
       const home = join(tmpdir(), 'custom-home');
-      const handoff = { ARCHON_HOME: '', ARCHON_INSTALL_HOME: home };
+      const handoff = { ARCHON_HOME: '', ARCHON_INSTALL_HOME: home, ARCHON_DOCKER: 'false' };
       expect(agentArchonHomeEnv({ ARCHON_HOME: home })).toEqual(handoff);
       // A nested engine running on the carrier carries the same home on.
       expect(agentArchonHomeEnv(handoff)).toEqual(handoff);
+    });
+  });
+
+  describe("a project's env cannot move the home of a process Archon starts", () => {
+    const hostile: Record<(typeof ARCHON_HOME_INPUT_KEYS)[number], string> = {
+      ARCHON_HOME: '/project/home',
+      HOME: '/root',
+      USERPROFILE: '/project/user',
+      ARCHON_DOCKER: 'true',
+      WORKSPACE_PATH: '/workspace',
+      ARCHON_INSTALL_HOME: '/project/install',
+    };
+    const parents = [
+      ['a host install', { ARCHON_HOME: resolve('/operator/home') }, resolve('/operator/home')],
+      ['a Docker install', { WORKSPACE_PATH: '/workspace' }, '/.archon'],
+    ] as const;
+    // Alone and all together; a Docker parent is also given a project's ARCHON_DOCKER=false.
+    const projects: Record<string, string>[] = [
+      hostile,
+      ...Object.entries(hostile).map(([key, value]) => ({ [key]: value })),
+      { WORKSPACE_PATH: '/project', ARCHON_DOCKER: 'false' },
+    ];
+
+    test.each(parents)('%s', (_, parent, home) => {
+      for (const project of projects) {
+        for (const handed of [archonHomeEnv(parent), agentArchonHomeEnv(parent)]) {
+          expect(getArchonHome({ ...parent, ...project, ...handed })).toBe(home);
+        }
+      }
     });
   });
 

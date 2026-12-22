@@ -441,7 +441,7 @@ integration(
       const failed = await plugin(fresh, 'add', [`${ID}@v1`]);
       expect(failed.code).toBe(1);
       expect(failed.err).toMatch(
-        /EIO: i\/o error, rename '.*\.archon-provider-test-provider.*partial'/
+        /EIO: i\/o error, rename '.*\.archon-provider-test-provider.*partial(\.exe)?'/
       );
     } finally {
       release();

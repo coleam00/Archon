@@ -1,3 +1,4 @@
+import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { formatAge, formatDuration } from '@archon/paths/duration';
 import type { RunThroughput } from '@archon/workflows/throughput';
 import { printRunThroughput } from './workflow-throughput';
@@ -44,7 +45,10 @@ import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
-import type { LatestWorkflowNotice } from '@archon/workflows/workflow-notice';
+import {
+  readWorkflowNotices,
+  type RecordedWorkflowNotice,
+} from '@archon/workflows/workflow-notice';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
 import { printRefusedStart, stallMessageLine } from './workflow-run-output';
@@ -85,18 +89,27 @@ function printFiles(title: string, files: readonly { change: string; path: strin
   for (const file of files) console.log(`    ${file.change} ${file.path}`);
 }
 
+function printNotices(notices: readonly RecordedWorkflowNotice[]): void {
+  for (const notice of notices) {
+    const labels = Object.entries(notice.labels).map(([key, value]) => `${key}=${value}`);
+    console.log(
+      `  Notice: ${[notice.text, ...(labels.length > 0 ? [labels.join(' ')] : [])].join('  ')} (${formatAge(notice.at)} ago)`
+    );
+  }
+}
+
 export async function printStatusRun(
   host: CliReaders,
   run: DashboardWorkflowRun,
   verbose: boolean | undefined,
-  notice?: LatestWorkflowNotice,
+  notice?: RecordedWorkflowNotice,
   owner?: RunOwnerObservation | null
 ): Promise<void> {
   console.log(`  ID:     ${run.id}`);
   console.log(`  Name:   ${run.workflow_name}`);
   printItemLine(run.item_key);
   console.log(`  Path:   ${run.working_path ?? '(none)'}`);
-  console.log(`  Status: ${run.status}`);
+  console.log(`  Status: ${runStatusText(run)}`);
   // Only a run reported unreachable has a move to name; `unknown` has none.
   const ownerLine =
     owner === 'unreachable'
@@ -111,13 +124,8 @@ export async function printStatusRun(
   if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
   printDefinitions(run);
   console.log(runTimeLine(run));
-  if (notice !== undefined) {
-    // The run's own latest account of what it is doing or did.
-    const labels = Object.entries(notice.labels).map(([key, value]) => `${key}=${value}`);
-    console.log(
-      `  Notice: ${[notice.text, ...(labels.length > 0 ? [labels.join(' ')] : [])].join('  ')} (${formatAge(notice.at)} ago)`
-    );
-  }
+  // The run's own latest account of what it is doing or did.
+  if (notice !== undefined) printNotices([notice]);
   if (run.active_nodes.length > 0) {
     console.log(
       `  Active node${run.active_nodes.length === 1 ? '' : 's'}: ${activeNodeLabels(run).join(', ')}`
@@ -530,7 +538,7 @@ export function printRunDetail(
   console.log(`  Start:  ${describeCheckoutBaseline(run.checkout_baseline)}`);
   printDefinitions(run);
   console.log(`  Transcript: ${transcriptPath ?? '(unavailable)'}`);
-  console.log(`  Status: ${run.status}`);
+  console.log(`  Status: ${runStatusText(run)}`);
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
   printRefusedStart(run);
@@ -539,6 +547,7 @@ export function printRunDetail(
   for (const line of formatUsageReport(detail.usage)) console.log(line);
   printRunThroughput(detail.throughput);
   printRunPauseLines(run, detail.limit);
+  printNotices(readWorkflowNotices(events));
   // Only a failed run's stop reason describes how it ended. A run can leave 'failed'
   // with the key still set (cancelWorkflowRun abandons a failed run without touching
   // metadata), and the console's runStatusLabel applies the same rule.
@@ -592,6 +601,8 @@ function printRunPauseLines(run: WorkflowRun, limit: LimitFailure | undefined): 
 
 /** The waits the shared attention lines do not describe: event, time, and an attention wait's occurrence or answer. */
 function printWaitLines(run: WorkflowRun): void {
+  // The wait of a run asked to stop is withdrawn.
+  if (runStopRequest(run) !== undefined) return;
   const waitMeta = run.metadata.wait;
   if (run.status !== 'paused' || !isWorkflowWaitContext(waitMeta)) return;
   switch (waitMeta.kind) {

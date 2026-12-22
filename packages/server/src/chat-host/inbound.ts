@@ -200,16 +200,11 @@ export function registerChatInbound(
           status: 'done',
           result: { kind: 'pending', cleanupWarnings: run.cleanupWarnings },
         };
-      case 'cooperative':
-        // A cooperative cancel that lost the race to the run's end is a `not_running` refusal.
+      case 'stopping':
+        // A stop that lost the race to the run's end is a `not_running` refusal.
         return {
           status: 'done',
-          result: {
-            kind: 'cooperative',
-            cancelled: true,
-            cleanupWarnings: run.cleanupWarnings,
-            cascadeFailures: run.cascadeFailures ?? 0,
-          },
+          result: { kind: 'stopping', cascadeFailures: run.cascadeFailures ?? 0 },
         };
       case 'stopped':
         return {

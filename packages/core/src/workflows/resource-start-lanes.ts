@@ -47,7 +47,11 @@ import type { Codebase } from '../schemas/codebase';
 import { askingWorktreeGone } from './asks-settled';
 import type { WorkflowHost } from './host-store';
 import type { LaneLanding } from './resource-start-landing';
-import { createRegisteredWorktree, type RegisteredWorktreeInput } from './registered-worktree';
+import {
+  createRegisteredWorktree,
+  type RegisteredWorktree,
+  type RegisteredWorktreeInput,
+} from './registered-worktree';
 import { ensureIsolationConfigured } from './worktree-setup';
 import {
   prepareRunContainer,
@@ -258,6 +262,21 @@ interface WorktreeLane {
   cutFromCommit?: string;
   resolvedBaseBranch?: string;
   ownedWorktree?: OwnedWorktree;
+  /** What creating the worktree left for the operator; empty for a reused one. */
+  creationWarnings: readonly string[];
+}
+
+function createdLane(created: RegisteredWorktree): WorktreeLane {
+  const { env, envId, ownedWorktree, cutFromCommit, resolvedBaseBranch, creationWarnings } =
+    created;
+  return {
+    cwd: env.workingPath,
+    envId,
+    ...(ownedWorktree ? { ownedWorktree } : {}),
+    ...(cutFromCommit !== undefined ? { cutFromCommit } : {}),
+    ...(resolvedBaseBranch !== undefined ? { resolvedBaseBranch } : {}),
+    creationWarnings,
+  };
 }
 
 /** A named branch names one reusable checkout, so repeated starts share it. */
@@ -272,7 +291,12 @@ async function adoptBranchWorktree(
   if (!existing) return undefined;
   await recordWorktreeAdoption(host.records.isolation, existing, codebase.default_cwd);
   const resolvedBaseBranch = readWorktreeBaseBranch(existing.metadata);
-  return { cwd: existing.working_path, envId: existing.id, resolvedBaseBranch };
+  return {
+    cwd: existing.working_path,
+    envId: existing.id,
+    resolvedBaseBranch,
+    creationWarnings: [],
+  };
 }
 
 /** The base commit a run's definitions were captured at; see `TaskIsolationRequest.startCommit`. */
@@ -309,7 +333,7 @@ function worktreeLaneRequest(
     baseOverride: lane.baseOverride ? toBranchName(lane.baseOverride) : undefined,
     ...cut,
     codebaseId: codebase.id,
-    codebaseName: codebase.name,
+    project: codebase,
     canonicalRepoPath: toRepoPath(codebase.default_cwd),
     configRoot,
     description: `Resource start: ${identifier}`,
@@ -341,15 +365,7 @@ async function worktreeLane(
     createdByPlatform: platformType,
     ...(userId ? { createdByUserId: userId } : {}),
   });
-  return {
-    cwd: created.env.workingPath,
-    envId: created.envId,
-    ...(created.ownedWorktree ? { ownedWorktree: created.ownedWorktree } : {}),
-    ...(created.cutFromCommit !== undefined ? { cutFromCommit: created.cutFromCommit } : {}),
-    ...(created.resolvedBaseBranch !== undefined
-      ? { resolvedBaseBranch: created.resolvedBaseBranch }
-      : {}),
-  };
+  return createdLane(created);
 }
 
 /**
@@ -434,6 +450,7 @@ async function continueLane(
       cwd: env.working_path,
       envId: env.id,
       resolvedBaseBranch: readWorktreeBaseBranch(env.metadata),
+      creationWarnings: [],
     };
   }
   const created = await createRegisteredWorktree(host.records.isolation, {
@@ -442,7 +459,7 @@ async function continueLane(
       identifier: handoff.branch,
       taskBranch: lane.taskBranch,
       codebaseId: codebase.id,
-      codebaseName: codebase.name,
+      project: codebase,
       canonicalRepoPath: toRepoPath(codebase.default_cwd),
       configRoot,
       description: `Resource start: continue run ${handoff.runId}`,
@@ -451,11 +468,7 @@ async function continueLane(
     createdByPlatform: platformType,
     ...(userId ? { createdByUserId: userId } : {}),
   });
-  return {
-    cwd: created.env.workingPath,
-    envId: created.envId,
-    ...(created.ownedWorktree ? { ownedWorktree: created.ownedWorktree } : {}),
-  };
+  return createdLane(created);
 }
 
 /**
@@ -483,13 +496,9 @@ async function assertAskingWorktree(
     );
 }
 
-export interface ExecutionLane {
+/** Where a run works. The worktree fields are absent for an in-place or container run. */
+export interface ExecutionLane extends Partial<WorktreeLane> {
   cwd: string;
-  /** The worktree's environment; absent for an in-place or container run. */
-  envId?: string;
-  cutFromCommit?: string;
-  resolvedBaseBranch?: string;
-  ownedWorktree?: OwnedWorktree;
   /** The container a container lane runs in; the engine tears it down when the run ends. */
   container?: { backend: ContainerBackend; envId: string } & Pick<
     PreparedEnv,
@@ -507,6 +516,7 @@ export function executionLaneOptions(
   | 'worktreeEnvId'
   | 'cutFromCommit'
   | 'resolvedBaseBranch'
+  | 'creationWarnings'
   | 'execContext'
   | 'container'
 > {
@@ -529,6 +539,7 @@ export function executionLaneOptions(
     worktreeEnvId: lane.envId,
     ...(lane.cutFromCommit !== undefined ? { cutFromCommit: lane.cutFromCommit } : {}),
     resolvedBaseBranch: lane.resolvedBaseBranch,
+    creationWarnings: lane.creationWarnings,
   };
 }
 

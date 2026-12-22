@@ -26,6 +26,12 @@ function formatStatus(status: TelemetryStatus): string {
       DO_NOT_TRACK: 'DO_NOT_TRACK=1 is set',
       CI: 'CI=true detected (auto-disabled in CI environments)',
       POSTHOG_API_KEY: 'POSTHOG_API_KEY is set to an opt-out value (off/0/false/disabled/empty)',
+      ARCHON_TELEMETRY_VALUES_DROPPED:
+        'an exported telemetry variable (POSTHOG_HOST, POSTHOG_API_KEY or an opt-out) may be from an env ' +
+        'file in this directory or one above it; set your own in ~/.archon/.env',
+      ARCHON_TELEMETRY_PARENT_OFF:
+        'turned off by the Archon process that started this command: telemetry is off there, this ' +
+        "project's configured env sets a telemetry variable, or this is a container run",
     };
     lines.push(`Reason:      ${explanation[status.disabledReason]}`);
   }

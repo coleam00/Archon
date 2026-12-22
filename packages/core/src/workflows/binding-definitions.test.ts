@@ -310,6 +310,7 @@ describe("a remote read as the run-as user in a process serving the engine's cre
       kind: 'repo' as const,
       name: 'project',
       default_cwd: checkout,
+      storage_key: null,
       repository_url: 'https://github.com/acme/project',
     };
     const fill = async (userId: string): Promise<string> =>

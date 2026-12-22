@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { MemoryRouter } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
+import { runStatusLabel } from '../lib/run-status';
 import { toRun } from '../primitives/run';
 import { RunActionBar } from './RunActionBar';
 
@@ -296,4 +297,97 @@ test('a running run whose pause is already requested offers no Pause', async () 
   unmount = mounted.unmount;
   expect(buttonsOf(mounted.container)).toContain('Cancel');
   expect(buttonsOf(mounted.container)).not.toContain('Pause');
+});
+
+test('a cancel says the run is stopping and which sub-runs it could not reach', async () => {
+  answer = () =>
+    Response.json({
+      runs: [
+        {
+          runId: 'running-run',
+          workflowName: 'deliver',
+          stop: 'stopping',
+          cleanupWarnings: [],
+          cascadeFailures: 2,
+        },
+      ],
+    });
+  const confirm = globalThis.confirm;
+  globalThis.confirm = () => true;
+  try {
+    const mounted = await mount(
+      <MemoryRouter>
+        <RunActionBar run={runningRun} />
+      </MemoryRouter>
+    );
+    unmount = mounted.unmount;
+    const cancel = [...mounted.container.querySelectorAll('button')].find(
+      b => b.textContent === 'Cancel'
+    );
+    await act(async () => cancel?.click());
+    await settle();
+    const said = mounted.container.querySelector('[role="status"]')?.textContent;
+    expect(said).toContain('Cancel requested');
+    expect(said).toContain('2 sub-run(s) could not be stopped');
+  } finally {
+    globalThis.confirm = confirm;
+  }
+});
+
+test('a run asked to stop reads stopping and offers neither Pause nor Cancel', async () => {
+  const stopping = toRun({
+    id: 'running-run',
+    workflow_name: 'deliver',
+    codebase_id: null,
+    status: 'running',
+    started_at: '2026-12-07T10:00:00.000Z',
+    stop_request: { at: '2026-12-07T10:05:00.000Z', by: null },
+  });
+  expect(runStatusLabel(stopping)).toBe('Running · stopping');
+  const mounted = await mount(
+    <MemoryRouter>
+      <RunActionBar run={stopping} />
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  expect(buttonsOf(mounted.container)).toEqual([]);
+});
+
+test('a paused run asked to stop offers only Abandon, and only once its owner is gone', async () => {
+  const stopping = (owner_observation: 'reachable' | 'unreachable') =>
+    toRun({
+      id: 'paused-run',
+      workflow_name: 'deliver',
+      codebase_id: null,
+      status: 'paused',
+      started_at: '2026-12-07T10:00:00.000Z',
+      stop_request: { at: '2026-12-07T10:05:00.000Z', by: null },
+      owner_observation,
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'gate',
+          kind: 'attention',
+          form: 'approval',
+          pauseId: 'gate-1',
+          waitingSince: '2026-12-07T10:01:00.000Z',
+          message: 'ok?',
+        },
+      },
+    });
+  for (const [owner, label, buttons] of [
+    ['reachable', 'Paused · stopping', []],
+    ['unreachable', 'Paused · owner not answering', ['Abandon']],
+  ] as const) {
+    const run = stopping(owner);
+    expect(run.wait).toBeNull();
+    expect(runStatusLabel(run)).toBe(label);
+    const mounted = await mount(
+      <MemoryRouter>
+        <RunActionBar run={run} />
+      </MemoryRouter>
+    );
+    expect(buttonsOf(mounted.container)).toEqual([...buttons]);
+    await mounted.unmount();
+  }
 });

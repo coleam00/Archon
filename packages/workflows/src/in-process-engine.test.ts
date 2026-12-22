@@ -64,6 +64,7 @@ mock.module('@archon/paths', () => ({
 }));
 
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeSafeDirectory: mock(async () => undefined),
   fetchBranch: mock(async () => undefined),
   getDefaultBranch: mock(async () => 'main'),
@@ -87,6 +88,7 @@ mock.module('./dag-executor', () => ({
 }));
 
 mock.module('./logger', () => ({
+  logStartNotice: mock(async () => undefined),
   logWorkflowStart: mock(async () => {}),
   logWorkflowResume: mock(async () => {}),
   logWorkflowError: mock(async () => {}),

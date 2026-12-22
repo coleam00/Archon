@@ -550,13 +550,13 @@ describe('checkout-in-use message', () => {
     expect(message).not.toContain('workflow cancel');
   });
 
-  it('offers inspect and abandon but no answer or cancel for a pause nothing describes', async () => {
+  it('offers inspect, abandon and cancel but no answer for a pause nothing describes', async () => {
     const message = await blockedBy(blocker({ status: 'paused' }), makeCliPlatform());
     expect(message).toContain('archon workflow get abc12345');
     expect(message).not.toContain('answer --ref');
-    // A paused run has no live work for cancel to stop; abandon discards it.
+    // Its row cannot say whether a node beside the gate still runs: abandon is refused if so.
     expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
-    expect(message).not.toContain('workflow cancel');
+    expect(message).toContain('archon workflow cancel --run abc12345-rest-of-uuid');
   });
 });
 

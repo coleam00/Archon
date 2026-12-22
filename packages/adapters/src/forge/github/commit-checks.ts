@@ -16,6 +16,7 @@ import {
 } from '@archon/forge/operations';
 import type { RepoRef } from '@archon/forge';
 import {
+  GitHubError,
   githubGraphql,
   githubPages,
   githubRepository,
@@ -46,14 +47,14 @@ const statusSchema = z.object({
   state: z.string().min(1),
 });
 const statusesPageSchema = z.array(statusSchema);
-const branchRefSchema = z
-  .object({ name: z.string().min(1), target: z.object({ oid: z.string().min(1) }) })
-  .nullable();
 const defaultBranchSchema = z.object({
-  repository: z.object({ defaultBranchRef: branchRefSchema }).nullable(),
-});
-const namedBranchSchema = z.object({
-  repository: z.object({ ref: branchRefSchema }).nullable(),
+  repository: z
+    .object({
+      defaultBranchRef: z
+        .object({ name: z.string().min(1), target: z.object({ oid: z.string().min(1) }) })
+        .nullable(),
+    })
+    .nullable(),
 });
 
 function failure(operationId: string, error: ForgeError): ForgeResponse {
@@ -299,37 +300,47 @@ async function readChecksRequiredBy(
 
 type BranchAt = Exclude<Extract<ForgeRequest, { op: 'checks.commit' }>['at'], { kind: 'revision' }>;
 
-/** The branch `at` chooses and its head, or null when the repository has no such branch. */
+/** The branch `at` chooses and its head, or null when GitHub shows no such branch. */
 async function branchHead(
   fetchImpl: Fetch,
   token: string,
   repo: RepoRef,
   at: BranchAt
 ): Promise<{ branch: string; revision: string } | null> {
-  const name = githubRepository(repo);
-  const variables = { owner: name.owner, name: name.repo };
-  const ref =
-    at.kind === 'default_branch'
-      ? defaultBranchSchema.parse(
-          await githubGraphql(
-            fetchImpl,
-            token,
-            repo,
-            'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){defaultBranchRef{name target{oid}}}}',
-            variables
-          )
-        ).repository?.defaultBranchRef
-      : // Qualified, so a tag or another ref of the same short name never resolves.
-        namedBranchSchema.parse(
-          await githubGraphql(
-            fetchImpl,
-            token,
-            repo,
-            'query($owner:String!,$name:String!,$ref:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){name target{oid}}}}',
-            { ...variables, ref: `refs/heads/${at.name}` }
-          )
-        ).repository?.ref;
+  if (at.kind === 'branch') return namedBranchHead(fetchImpl, token, repo, at.name);
+  const { owner, repo: name } = githubRepository(repo);
+  const ref = defaultBranchSchema.parse(
+    await githubGraphql(
+      fetchImpl,
+      token,
+      repo,
+      'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){defaultBranchRef{name target{oid}}}}',
+      { owner, name }
+    )
+  ).repository?.defaultBranchRef;
   return ref ? { branch: ref.name, revision: ref.target.oid } : null;
+}
+
+/** Read over REST: observe polls it, and GitHub answers no GraphQL query as unchanged. */
+async function namedBranchHead(
+  fetchImpl: Fetch,
+  token: string,
+  repo: RepoRef,
+  branch: string
+): Promise<{ branch: string; revision: string } | null> {
+  const { root, path } = location(repo);
+  const url = `${root}/repos/${path}/git/ref/heads/${encodeURIComponent(branch)}`;
+  const refSchema = z.object({
+    ref: z.literal(`refs/heads/${branch}`),
+    object: z.object({ sha: z.string().min(1) }),
+  });
+  try {
+    const ref = refSchema.parse(await githubRequest(fetchImpl, token, url));
+    return { branch, revision: ref.object.sha };
+  } catch (error) {
+    if (error instanceof GitHubError && error.detail.kind === 'not_found') return null;
+    throw error;
+  }
 }
 
 export async function handleGithubChecksCommit(
@@ -347,7 +358,7 @@ export async function handleGithubChecksCommit(
       kind: 'not_found',
       message:
         at.kind === 'branch'
-          ? `${repo.path} has no branch ${at.name}`
+          ? `${repo.path} has no branch ${at.name} this credential can see`
           : `${repo.path} reports no default branch`,
     });
   // Only a named branch carries its required set, and reads only the checks its pushes ran

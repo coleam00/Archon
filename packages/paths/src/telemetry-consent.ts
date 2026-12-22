@@ -2,17 +2,17 @@
  * Telemetry consent: whether capture is allowed, the anonymous install UUID it
  * reports as, and the one-time first-run notice.
  *
- * Any of these disables capture:
- * - ARCHON_TELEMETRY_DISABLED=1
- * - DO_NOT_TRACK=1
- * - CI=true
- * - POSTHOG_API_KEY=off | 0 | false | disabled | '' (or whitespace-only)
+ * Which variables disable capture, and what a repository may set, is `telemetry-env.ts`;
+ * the env boot has applied that rule to process.env before anything here reads it.
  */
 import { randomUUID } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { getArchonHome } from './home-paths';
 import { createLogger } from './logger';
+import { optsOutOfTelemetry, type TelemetryDisabledReason, telemetryOptOut } from './telemetry-env';
+
+export type { TelemetryDisabledReason } from './telemetry-env';
 
 /**
  * Embedded write-only PostHog project key. Safe to ship in source: `phc_*`
@@ -46,9 +46,6 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
-/** Values of POSTHOG_API_KEY that are interpreted as "explicitly disabled". */
-const KEY_OFF_VALUES = new Set(['', 'off', '0', 'false', 'disabled']);
-
 /**
  * Resolve the effective PostHog API key.
  *
@@ -59,21 +56,13 @@ const KEY_OFF_VALUES = new Set(['', 'off', '0', 'false', 'disabled']);
 export function getApiKey(): string | null {
   const env = process.env.POSTHOG_API_KEY;
   if (env === undefined) return EMBEDDED_POSTHOG_API_KEY;
-  const trimmed = env.trim();
-  if (KEY_OFF_VALUES.has(trimmed.toLowerCase())) return null;
-  return trimmed;
+  if (optsOutOfTelemetry('POSTHOG_API_KEY', env)) return null;
+  return env.trim();
 }
 
 export function getHost(): string {
   return process.env.POSTHOG_HOST ?? DEFAULT_POSTHOG_HOST;
 }
-
-/** Why telemetry is currently disabled. `null` means it's enabled. */
-export type TelemetryDisabledReason =
-  | 'ARCHON_TELEMETRY_DISABLED'
-  | 'DO_NOT_TRACK'
-  | 'CI'
-  | 'POSTHOG_API_KEY';
 
 interface TelemetryStatusBase {
   /** Stable anonymous install UUID (always populated, even when disabled). */
@@ -102,28 +91,12 @@ export type TelemetryStatus =
     });
 
 /**
- * Decide whether telemetry is disabled, and if so, why. The order here is
- * also the precedence order: the first matching reason wins.
- */
-function resolveDisabledReason(): TelemetryDisabledReason | null {
-  if (process.env.ARCHON_TELEMETRY_DISABLED === '1') return 'ARCHON_TELEMETRY_DISABLED';
-  if (process.env.DO_NOT_TRACK === '1') return 'DO_NOT_TRACK';
-  // Standard CI env var set by GitHub Actions, CircleCI, GitLab CI, Travis,
-  // Buildkite, etc. Forks running fixtures in CI shouldn't pollute telemetry.
-  // Matched case-insensitively because AppVeyor sets `CI=True`; `CI=1` is left
-  // alone (rare, and we keep the match narrow to "true").
-  if (process.env.CI?.toLowerCase() === 'true') return 'CI';
-  if (getApiKey() === null) return 'POSTHOG_API_KEY';
-  return null;
-}
-
-/**
  * Check whether telemetry is disabled via env vars or missing/disabled key.
  * Kept for backwards compatibility; new callers should prefer
  * {@link getTelemetryStatus} for richer information.
  */
 export function isTelemetryDisabled(): boolean {
-  return resolveDisabledReason() !== null;
+  return telemetryOptOut(process.env) !== null;
 }
 
 /**
@@ -132,7 +105,7 @@ export function isTelemetryDisabled(): boolean {
  * `archon doctor` to surface what's happening without duplicating logic.
  */
 export function getTelemetryStatus(): TelemetryStatus {
-  const reason = resolveDisabledReason();
+  const reason = telemetryOptOut(process.env);
   const host = getHost();
   const envKeySet = process.env.POSTHOG_API_KEY !== undefined;
   if (reason === null) {

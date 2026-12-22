@@ -10,6 +10,8 @@ import {
 
 /** A codebase record (wire shape with ISO string dates). */
 export const codebaseSchema = codebaseRowSchema
+  // `project list` answers the project's key; the stored column is not part of the API.
+  .omit({ storage_key: true })
   .extend({
     created_at: z.string().datetime(),
     updated_at: z.string().datetime(),

@@ -96,14 +96,23 @@ test.skipIf(!baseUrl)(
         expect(owners.rows).toHaveLength(1);
       }
 
-      // Owner/repo names set the storage path; these store under the checkout basename.
       const taken = await codebases.createCodebase({ name: 'acme api', default_cwd: '/acme-api' });
       const other = await codebases.createCodebase({ name: 'b', default_cwd: '/b' });
       await expect(codebases.renameCodebase(other.id, 'Acme API')).rejects.toBeInstanceOf(
         codebases.CodebaseNameTakenError
       );
       expect((await codebases.getCodebase(other.id))?.name).toBe('b');
-      expect((await codebases.renameCodebase(taken.id, 'Acme API')).name).toBe('Acme API');
+      expect((await codebases.renameCodebase(taken.id, 'Acme API')).project.name).toBe('Acme API');
+
+      // A row an older version wrote records where it resolves, in the write of its new name.
+      await adapter.query('UPDATE remote_agent_codebases SET storage_key = NULL WHERE id = $1', [
+        other.id,
+      ]);
+      const { project: renamed } = await codebases.renameCodebase(other.id, 'acme/b');
+      expect(renamed.storage_key).toBe('_local/b');
+      expect((await codebases.renameCodebase(other.id, 'acme/c')).project.storage_key).toBe(
+        '_local/b'
+      );
     } finally {
       await db?.close();
       if (created) await admin.query(`DROP DATABASE "${scratchName}"`);

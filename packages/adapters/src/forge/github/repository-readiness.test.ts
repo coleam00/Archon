@@ -58,6 +58,7 @@ const mockSyncRepository = mock<typeof import('@archon/git')['syncRepository']>(
 const mockAddSafeDirectory = mock(async () => undefined);
 
 mock.module('@archon/git', () => ({
+  unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   cloneRepository: mockCloneRepository,
@@ -116,7 +117,7 @@ function callEnsureRepoReady(
     owner,
     repo,
     defaultBranch,
-    { name: `${owner}/${repo}`, default_cwd: repoPath },
+    { name: `${owner}/${repo}`, default_cwd: repoPath, storage_key: null },
     shouldSync
   );
 }
@@ -139,7 +140,7 @@ describe('ensureRepoReady', () => {
       'owner',
       'repo',
       'main',
-      { name: 'owner/repo', default_cwd: '/nonexistent/ghe' },
+      { name: 'owner/repo', default_cwd: '/nonexistent/ghe', storage_key: null },
       false
     );
 
@@ -411,7 +412,7 @@ describe('App-mode readiness', () => {
         'owner',
         'repo',
         'main',
-        { name: 'owner/repo', default_cwd: '/tmp/nonexistent-test' },
+        { name: 'owner/repo', default_cwd: '/tmp/nonexistent-test', storage_key: null },
         false
       );
       expect(getToken).toHaveBeenCalledWith('owner', 'repo');
@@ -443,7 +444,7 @@ describe('App-mode readiness', () => {
       'owner',
       'repo',
       'main',
-      { name: 'owner/repo', default_cwd: repoPath },
+      { name: 'owner/repo', default_cwd: repoPath, storage_key: null },
       false
     );
     expect(getToken).toHaveBeenCalledWith('owner', 'repo');
@@ -501,7 +502,7 @@ describe('App-mode readiness', () => {
             'owner',
             'repo',
             'main',
-            { name: 'owner/repo', default_cwd: repoPath },
+            { name: 'owner/repo', default_cwd: repoPath, storage_key: null },
             false
           );
         };
@@ -542,7 +543,7 @@ describe('App-mode readiness', () => {
       'owner',
       'repo',
       'main',
-      { name: 'owner/repo', default_cwd: '/tmp/missing' },
+      { name: 'owner/repo', default_cwd: '/tmp/missing', storage_key: null },
       false
     );
     await expect(promise).rejects.toBeInstanceOf(AppNotInstalledError);
@@ -571,7 +572,7 @@ describe('App-mode readiness', () => {
           'owner',
           'repo',
           'main',
-          { name: 'owner/repo', default_cwd: repoPath },
+          { name: 'owner/repo', default_cwd: repoPath, storage_key: null },
           false
         );
       };
@@ -598,7 +599,7 @@ describe('App-mode readiness', () => {
       'owner',
       'repo',
       'main',
-      { name: 'owner/repo', default_cwd: unclonedPath() },
+      { name: 'owner/repo', default_cwd: unclonedPath(), storage_key: null },
       false
     );
     // The clone ran, so the negative below can only come from the auth-kind guard.

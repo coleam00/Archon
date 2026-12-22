@@ -181,8 +181,8 @@ export const workflowHelp: HelpGroup = {
         {
           spec: '--sources <file>',
           description:
-            'The ARCHON_WEBHOOK_SOURCES file for this process only; install records\n' +
-            "the installing shell's ARCHON_WEBHOOK_SOURCES in the job this way",
+            'Reads nothing: an earlier version recorded it in the job, and the wake says\n' +
+            'to run archon event move',
         },
         {
           spec: 'schedule install|remove|status',
@@ -259,6 +259,10 @@ export const workflowHelp: HelpGroup = {
     operationEntry(
       'rulingWithdraw',
       'Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that\nwill run with it still standing. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'itemOrder',
+      "Order an issue or pull request by its URL: finds the project's registered order binding\n(archon pack bindings --apply registers a pack's) and fires it, as trigger fire would.\nRefused when the item is already in work, naming what it is at. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
     operationEntry(
       'itemEnd',

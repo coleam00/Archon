@@ -22,12 +22,14 @@ import { attentionClaimConformance } from './attention-claim-operations.conforma
 import { eventWaitConformance } from './event-wait-operations.conformance';
 import { triggerConformance } from './trigger-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
+import { eventConformance } from './event-operations.conformance';
 import { trackerConformance } from './tracker-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
 import { databaseConformance } from './database-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import { itemConfigConformance } from './item-config-operations.conformance';
 import { itemConformance } from './item-operations.conformance';
+import { conformanceSubject, itemOrderConformance } from './item-order.conformance';
 import { itemRecordConformance } from './item-record-operations.conformance';
 import { holdConformance } from './hold-operations.conformance';
 import { credentialConformance } from './credential-operations.conformance';
@@ -130,10 +132,12 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runEndTurnConformance,
   nodeSessionConformance,
   capacityConformance,
+  eventConformance,
   trackerConformance,
   isolationConformance,
   itemConfigConformance,
   itemConformance,
+  itemOrderConformance,
   itemRecordConformance,
   itemEndConformance,
   itemListConformance,
@@ -346,6 +350,17 @@ export function runOperatorConformance(
             distinctUsers: () => true,
           }
         ),
+        // An order is prepared and admitted on the conformance host, as a start is. No fixture
+        // depends on a forge plugin: the host reads its own URLs.
+        itemOrder: {
+          host: { deps: { ...createWorkflowDeps(), store }, records },
+          resolveSubject: async url => conformanceSubject(url),
+          started: async written =>
+            startReceiptBindings(
+              { ...workflowHost, hostId: CONFORMANCE_HOST_ID, startAdmitted: async () => null },
+              new Set(written.map(({ receipt }) => receipt.id))
+            ).catch(() => undefined),
+        },
         // The store's real claim of the run, so a lost claim is a real conflict; nothing
         // executes the run afterwards. A running run resumes only under a live-owner lease,
         // which nothing here opens, so the fixtures resume failed and paused runs.
@@ -366,6 +381,7 @@ export function runOperatorConformance(
           return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
         },
         capacity: { store },
+        events: { bundled: {}, codebases: records.codebases },
         runCleanup: { store },
         triggerRepairs: { store },
         itemConfig: { store },

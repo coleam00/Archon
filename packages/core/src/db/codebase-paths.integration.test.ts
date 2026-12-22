@@ -10,7 +10,7 @@ import { registerBuiltinProviders, registerCommunityProviders } from '@archon/pr
 import { setPlatformPolicies } from '../platforms/registry';
 import { getProjectStoragePaths, resolveProjectStorageKey } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { getWorktreeBase, toRepoPath } from '@archon/git';
+import { toRepoPath } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
 import { verifyCodebasePathContract } from '../test/codebase-path-contract';
@@ -81,12 +81,16 @@ test('projectMove repairs a legacy repository row from a subdirectory to its roo
   const repoPath = await canonicalPath(join(root, 'subdir-repair', 'db'));
   await mkdir(join(repoPath, 'pkg'), { recursive: true });
   execFileSync('git', ['-C', repoPath, 'init', '-q']);
-  await db.query('UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2 WHERE id = $3', [
-    'repo',
-    'projects/db',
-    project.id,
-  ]);
-  const legacy = { ...project, kind: 'repo' as const, default_cwd: 'projects/db' };
+  await db.query(
+    'UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2, storage_key = NULL WHERE id = $3',
+    ['repo', 'projects/db', project.id]
+  );
+  const legacy = {
+    ...project,
+    kind: 'repo' as const,
+    default_cwd: 'projects/db',
+    storage_key: null,
+  };
   const storage = getProjectStoragePaths(resolveProjectStorageKey(legacy, legacy.default_cwd));
   await mkdir(storage.stateRoot, { recursive: true });
   await writeFile(join(storage.stateRoot, 'saved.txt'), 'kept');
@@ -124,11 +128,10 @@ test('projectMove refuses to repair a legacy row onto a checkout another project
     default_cwd: repoPath,
     kind: 'repo',
   });
-  await db.query('UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2 WHERE id = $3', [
-    'repo',
-    'projects/db',
-    project.id,
-  ]);
+  await db.query(
+    'UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2, storage_key = NULL WHERE id = $3',
+    ['repo', 'projects/db', project.id]
+  );
   const before = await codebases.listCodebaseRegistrations();
   const refused = await move(project.name, join(repoPath, 'pkg'));
   expect(refused).toMatchObject({ ok: false, refusal: { code: 'path_held' } });
@@ -176,7 +179,7 @@ for (const [stored, configured] of (['legacy', 'absolute'] as const).flatMap(sto
     ];
     const request = {
       codebaseId: project.id,
-      codebaseName: project.name,
+      project: { name: project.name, storage_key: null },
       canonicalRepoPath: toRepoPath(currentPath),
       workflowType: 'task' as const,
       identifier: 'live',
@@ -202,11 +205,10 @@ for (const [stored, configured] of (['legacy', 'absolute'] as const).flatMap(sto
       await gitAt(currentPath, 'worktree', 'add', '-b', 'live', currentWorktree);
       await writeFile(join(currentWorktree, 'uncommitted.txt'), configured);
     }
-    await db.query('UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2 WHERE id = $3', [
-      'repo',
-      storedPath,
-      project.id,
-    ]);
+    await db.query(
+      'UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2, storage_key = NULL WHERE id = $3',
+      ['repo', storedPath, project.id]
+    );
     expect(await move(project.id, replacementPath)).toMatchObject(
       configured === 'unchanged'
         ? { ok: true, result: { moved: stored === 'legacy' } }
@@ -227,25 +229,6 @@ for (const [stored, configured] of (['legacy', 'absolute'] as const).flatMap(sto
     }
   });
 }
-
-test('rename checks the configured worktree location instead of the unused default', async () => {
-  const codebases = await import('./codebases');
-  const repoPath = join(archonHome, 'workspaces', 'configured', 'rename', 'db');
-  await mkdir(join(repoPath, '.archon'), { recursive: true });
-  await writeFile(join(repoPath, '.archon', 'config.yaml'), 'worktree:\n  path: .worktrees\n');
-  const project = await codebases.createCodebase({
-    name: 'configured rename',
-    default_cwd: repoPath,
-  });
-  const newName = '_local/db';
-  expect(getWorktreeBase(toRepoPath(repoPath), project.name).base).not.toBe(
-    getWorktreeBase(toRepoPath(repoPath), newName).base
-  );
-  const renamed = await codebases.renameCodebase(project.id, newName);
-  expect(renamed.id).toBe(project.id);
-  expect(renamed.name).toBe(newName);
-  expect(renamed.default_cwd).toBe(repoPath);
-});
 
 async function gitAt(path: string, ...args: string[]): Promise<void> {
   const child = Bun.spawn(
@@ -277,22 +260,6 @@ async function linkedCheckout(primary: string, linked: string): Promise<void> {
   await gitAt(primary, 'worktree', 'add', '-b', 'linked', linked);
 }
 
-test('rename preserves the primary checkout worktree base as well as the registered base', async () => {
-  const codebases = await import('./codebases');
-  const primary = join(root, 'linked-rename', 'primary');
-  const linked = join(root, 'linked-rename', 'source');
-  await linkedCheckout(primary, linked);
-  await mkdir(join(linked, '.archon'));
-  await writeFile(join(linked, '.archon', 'config.yaml'), 'worktree:\n  path: .worktrees\n');
-  const project = await codebases.createCodebase({ name: 'primary', default_cwd: linked });
-  const nextName = '_local/source';
-  expect(getWorktreeBase(toRepoPath(primary), project.name).base).not.toBe(
-    getWorktreeBase(toRepoPath(primary), nextName).base
-  );
-  await expect(codebases.renameCodebase(project.id, nextName)).rejects.toThrow('would move');
-  expect((await codebases.getCodebase(project.id))?.name).toBe(project.name);
-});
-
 test('legacy repair preserves worktrees anchored to each primary checkout', async () => {
   const codebases = await import('./codebases');
   const current = join(root, 'linked-repair', 'old', 'db');
@@ -305,10 +272,10 @@ test('legacy repair preserves worktrees anchored to each primary checkout', asyn
   }
   const project = await codebases.createCodebase({ name: 'linked repair', default_cwd: current });
   const stored = relative(process.cwd(), current);
-  await db.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
-    stored,
-    project.id,
-  ]);
+  await db.query(
+    'UPDATE remote_agent_codebases SET default_cwd = $1, storage_key = NULL WHERE id = $2',
+    [stored, project.id]
+  );
   expect(await move(project.name, replacement)).toMatchObject({
     ok: false,
     refusal: { code: 'storage_would_move' },
@@ -331,10 +298,10 @@ test('legacy repair refuses malformed config on a linked checkout primary before
     default_cwd: linked,
   });
   const stored = relative(process.cwd(), linked);
-  await db.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
-    stored,
-    project.id,
-  ]);
+  await db.query(
+    'UPDATE remote_agent_codebases SET default_cwd = $1, storage_key = NULL WHERE id = $2',
+    [stored, project.id]
+  );
   await expect(codebases.moveCodebase(project.id, linked)).rejects.toThrow();
   expect(
     (await codebases.listCodebaseRegistrations()).find(row => row.id === project.id)
@@ -360,31 +327,6 @@ for (const invalid of ['malformed', 'unreadable'] as const) {
       });
       await expect(codebases.moveCodebase(project.id, replacement)).rejects.toThrow();
       expect((await codebases.getCodebase(project.id))?.default_cwd).toBe(current);
-      if (side === 'current') {
-        await expect(codebases.renameCodebase(project.id, '_local/db')).rejects.toThrow();
-        expect((await codebases.getCodebase(project.id))?.name).toBe(project.name);
-      }
     });
   }
 }
-
-test('rename retains the linked checkout anchor for a separate Git directory', async () => {
-  const codebases = await import('./codebases');
-  const { CanonicalRepoPathUnavailableError, getCanonicalRepoPath } = await import('@archon/git');
-  const primary = join(root, 'separate', 'primary');
-  const linked = join(root, 'separate', 'separate-db');
-  await mkdir(primary, { recursive: true });
-  await gitAt(primary, 'init', '--separate-git-dir', join(root, 'separate', 'metadata'));
-  await gitAt(primary, 'commit', '--allow-empty', '-m', 'initial');
-  await gitAt(primary, 'worktree', 'add', '-b', 'linked', linked);
-  await expect(getCanonicalRepoPath(linked)).rejects.toBeInstanceOf(
-    CanonicalRepoPathUnavailableError
-  );
-  await mkdir(join(linked, '.archon'));
-  await writeFile(join(linked, '.archon', 'config.yaml'), 'worktree:\n  path: .worktrees\n');
-  const project = await codebases.createCodebase({
-    name: 'separate directory',
-    default_cwd: linked,
-  });
-  expect((await codebases.renameCodebase(project.id, '_local/separate-db')).id).toBe(project.id);
-});

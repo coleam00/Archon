@@ -1,7 +1,7 @@
 /**
  * A start an operation wrote, read back from its receipt once the surface started it: where
- * each binding stands, and why it was refused when it was. `runStart`, `runRestart`,
- * `trigger retry` and an ask's settlement answer from it.
+ * each binding stands, and why it was refused when it was. `runStart`, `itemOrder`,
+ * `runRestart`, `trigger retry` and an ask's settlement answer from it.
  */
 import { z } from 'zod';
 import { bindingRefusalText, refusalFixLines } from '@archon/workflows/attention-text';
@@ -66,6 +66,24 @@ export async function startsOf(
       }
     })
   );
+}
+
+/**
+ * Where a start of one binding stands: `pending` while no drain of its host has prepared it.
+ * `runId` is the run it admitted or queued, else null.
+ */
+export const startStandingSchema = z.object({
+  status: z.enum(['admitted', 'queued', 'pending']),
+  runId: z.string().nullable(),
+});
+
+export function startStandingOf(
+  inspected: StartReceiptInspection | null
+): z.infer<typeof startStandingSchema> {
+  const disposition = inspected?.bindings[0]?.disposition ?? null;
+  if (disposition?.status === 'admitted') return { status: 'admitted', runId: disposition.runId };
+  if (disposition?.status === 'queued') return { status: 'queued', runId: disposition.requestId };
+  return { status: 'pending', runId: null };
 }
 
 /** Why a written start was refused: its recorded refusal, in words and as data. */

@@ -83,12 +83,19 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
       return stalledLines(item);
     case 'unreadable':
       return unreadableRunLines(CLI_WORKFLOW_SURFACE, { ...item, runId: run.id });
+    case 'stopping':
+      return [heldItemLead(item)];
     case 'owner_lost': {
       const lead = heldItemLead(item);
       if (item.start !== undefined)
         return [
           lead,
           `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
+        ];
+      if (item.stopRequested !== undefined)
+        return [
+          lead,
+          `end it once its processes are gone: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
         ];
       // A pending sub-run never started, so there is nothing to resume.
       if (item.observedStatus === 'pending')
@@ -106,6 +113,7 @@ function heldSince(item: RunAttentionQueueItem): string {
   if (item.kind === 'owner_lost') return 'owner gone';
   if (item.pausedAt === null) return 'pause time not recorded';
   const age = `${formatAge(item.pausedAt)} ago`;
+  if (item.kind === 'stopping') return `stopping, asked ${age}`;
   return item.kind === 'stalled' ? `stalled, noticed ${age}` : `paused ${age}`;
 }
 
@@ -114,7 +122,8 @@ function heldSince(item: RunAttentionQueueItem): string {
  * holds, its ref as an open ask with the item it belongs to and when it opened.
  */
 function headingLine(item: AttentionQueueItem): string {
-  const install = item.kind === 'no_waker' || item.kind === 'unread_trigger_files';
+  const files = item.kind === 'unread_trigger_files' || item.kind === 'event_sources';
+  const install = item.kind === 'no_waker' || files;
   const project = install ? 'this install' : (item.project?.name ?? '(no project)');
   const mark = item.priority ? '  priority' : '';
   if (isHeldByRun(item)) {
@@ -127,7 +136,7 @@ function headingLine(item: AttentionQueueItem): string {
       ? item.lastPass === null
         ? 'no wake pass recorded'
         : `last wake pass ${formatAge(item.lastPass)} ago`
-      : item.kind === 'unread_trigger_files'
+      : files
         ? 'open until each file is fixed or removed'
         : item.pausedAt === null
           ? `${event} time not recorded`
@@ -151,6 +160,7 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   no_waker: ['no waker', 'opened'],
   // It records no time: nothing records when a file stopped reading.
   unread_trigger_files: ['unread trigger files', 'opened'],
+  event_sources: ['event sources', 'opened'],
   container_leaked: ['container left behind', 'failed to remove'],
 };
 
