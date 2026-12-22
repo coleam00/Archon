@@ -382,10 +382,21 @@ export async function assertProjectRegistrationAvailable(
   // Two rows at one checkout split a project. Checked first so a caller that raced another
   // registration of the same checkout gets this refusal, which registration turns into the
   // existing project, and never the remote or storage refusal meant for a different project.
+  // A clone's path comes from its name, so a row there that holds another remote is a
+  // different project that took the name, which the storage refusal below answers.
   const sameCheckout = registered.find(existing =>
     isSameDefaultCwd(existing.default_cwd, project.default_cwd)
   );
-  if (sameCheckout) {
+  if (
+    sameCheckout &&
+    (!project.repository_url ||
+      (await remoteIdentityOwner(
+        [sameCheckout],
+        await remoteIdentity(project.repository_url, project.default_cwd),
+        known,
+        read
+      )))
+  ) {
     throw new ProjectRegistrationError(
       `The checkout ${sameCheckout.default_cwd} is already registered as project ` +
         `"${sameCheckout.name}". Use that project; it does not need registering again.`
@@ -409,12 +420,15 @@ export async function assertProjectRegistrationAvailable(
   const name = project.name.toLowerCase();
   const root = storageRoot(project).toLowerCase();
   const conflict = registered.find(
-    existing => existing.name.toLowerCase() === name || storageRoot(existing).toLowerCase() === root
+    existing =>
+      existing === sameCheckout ||
+      existing.name.toLowerCase() === name ||
+      storageRoot(existing).toLowerCase() === root
   );
   if (conflict) {
     throw new ProjectRegistrationError(
       `Project storage for "${project.name}" is already owned by "${conflict.name}" at ${conflict.default_cwd}. ` +
-        'Registration was refused; retry to allocate a free name.'
+        'That is a different project, and this one is not registered. Register it again to get a free name.'
     );
   }
 }

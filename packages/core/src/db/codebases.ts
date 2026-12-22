@@ -62,9 +62,9 @@ function getLog(): ReturnType<typeof createLogger> {
 
 export async function createCodebase(
   data: CreateCodebaseInput,
-  readIdentity?: RemoteIdentityReader
+  options: { place?: () => Promise<void>; readIdentity?: RemoteIdentityReader } = {}
 ): Promise<Codebase> {
-  return insertCodebase(data, false, readIdentity);
+  return insertCodebase(data, false, options);
 }
 
 /** Forge registrations own managed source paths, so allocation must move that path with the name. */
@@ -75,7 +75,7 @@ export async function createManagedCodebase(data: CreateCodebaseInput): Promise<
 async function insertCodebase(
   data: CreateCodebaseInput,
   managed: boolean,
-  readIdentity?: RemoteIdentityReader
+  { place, readIdentity }: { place?: () => Promise<void>; readIdentity?: RemoteIdentityReader } = {}
 ): Promise<Codebase> {
   assertAbsoluteDefaultCwd(data.default_cwd, data.name);
   // Reading every registered project's remote identity runs git for seconds. Inside the
@@ -91,6 +91,7 @@ async function insertCodebase(
           undefined,
           readIdentity
         );
+  let placed = false;
   const result = await getDatabase().withTransaction(async query => {
     // Share the rename lock: a concurrent rename must not take the new registration's name.
     if (getDatabaseType() === 'postgresql') {
@@ -126,6 +127,12 @@ async function insertCodebase(
       knownIdentities,
       readIdentity
     );
+    // PostgreSQL reruns this callback after a deadlock or serialization failure
+    // (`retryConflicts`); the checkout must move only once.
+    if (place && !placed) {
+      await place();
+      placed = true;
+    }
     return query<Codebase>(
       'INSERT INTO remote_agent_codebases (name, repository_url, default_cwd, default_branch, ai_assistant_type, kind) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
       [
