@@ -209,7 +209,7 @@ describe('concurrent-run guard', () => {
   // not recorded, never that the run did not start.
   it('propagates a rolled-back self-cancellation, saying the refusal was not recorded', async () => {
     const cause = new Error('self cancellation rolled back');
-    const platform = makePlatform();
+    const platform = makeCliPlatform();
     const store = heldStore(makeRun({ id: 'other-run' }), {
       createWorkflowRun: mock(async () => makeRun({ id: 'self-run' })),
       cancelWorkflowRun: mock(async () => {
@@ -225,10 +225,14 @@ describe('concurrent-run guard', () => {
     expect(error.cause).toBe(cause);
     const messages = sentMessages(platform);
     expect(messages).toHaveLength(1);
-    expect(messages[0]).toStartWith('❌ **Workflow refusal not recorded**: ');
-    expect(messages[0]).toContain(
-      'Cancelling run self-run failed (self cancellation rolled back), so it may still be pending'
+    expect(messages[0]).toStartWith(
+      '❌ **Workflow refusal not recorded**: cancelling run self-run failed (self cancellation rolled back), so it may still be pending'
     );
+    // The refusal keeps its own punctuation, and the operator is given the commands to act.
+    expect(messages[0]).toContain('\nRefused because: Workflow already active on this path');
+    expect(messages[0]).not.toContain('..');
+    expect(messages[0]).toContain('• Inspect it: `archon workflow get self-run`');
+    expect(messages[0]).toContain('• Discard it: `archon workflow abandon --run self-run`');
     expect(messages[0]).not.toContain('This worktree is in use');
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
   });

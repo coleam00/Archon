@@ -7,7 +7,11 @@
  */
 import { createLogger } from '@archon/paths';
 import { spellRunCommand, type IWorkflowPlatform, type WorkflowDeps } from './deps';
-import { checkoutInUseMessage, pausedRunActionLines } from './checkout-in-use-message';
+import {
+  checkoutInUseMessage,
+  formatRunCommand,
+  pausedRunActionLines,
+} from './checkout-in-use-message';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
 import type { StartBlocker } from './resource-start-store';
 import type {
@@ -243,7 +247,11 @@ export async function refuseStart(
       await sendCriticalMessage(
         platform,
         conversationId,
-        `❌ **Workflow refusal not recorded**: ${error}. Cancelling run ${runId} failed (${reasonOf(writeError.cause)}), so it may still be pending and another process could start it. Inspect the run before retrying.`
+        // The refusal goes on its own line: its text ends in its own punctuation.
+        `❌ **Workflow refusal not recorded**: cancelling run ${runId} failed (${reasonOf(writeError.cause)}), so it may still be pending and another process could start it.\n` +
+          `Refused because: ${error}\n` +
+          `• Inspect it: \`${formatRunCommand(platform, 'get', runId)}\`\n` +
+          `• Discard it: \`${spellRunCommand(platform, 'abandon', runId)}\``
       );
     throw writeError;
   }
