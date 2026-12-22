@@ -658,7 +658,7 @@ nodes:
     expect(notices).not.toContain('archon workflow ');
   });
 
-  it('an out-of-range child_index (shrunk items) is warned + a live orphan cancelled (I2)', async () => {
+  it('an out-of-range child_index (shrunk items) is warned + a running orphan is asked to stop (I2)', async () => {
     await writeWorkflow('fan-child-echo2', fanChildEcho.replace('fan-child', 'fan-child-echo2'));
     await writeWorkflow(
       'fan-i2',

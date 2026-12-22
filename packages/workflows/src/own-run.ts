@@ -7,11 +7,11 @@
  *   run ended and unheld while its commands may still write its checkout. The hold stays until
  *   an operator who stopped them withdraws it.
  * - Whoever else wants the running run ended (an operator's cancel, an abandon of a run above
- *   it, a fan-out that no longer has its item) records a stop request on it
- *   (`runStopRequest`) and nothing more. The executor's own reads of its run's status see it as `cancelled`, so every check that stops
- *   for a cancelled run stops for it, and the executor records `cancelled` once its nodes have
- *   unwound (`recordRequestedStop`). Every other reader, admission among them, still reads
- *   the run `running` until then.
+ *   it, a fan-out that no longer has its item) records a stop request on it (`runStopRequest`)
+ *   and nothing more. The executor's own reads of its run's status see it as `cancelled`, so
+ *   every check that stops for a cancelled run stops for it, and the executor records
+ *   `cancelled` once its nodes have unwound (`recordRequestedStop`). Every other reader,
+ *   admission among them, still reads the run `running` until then.
  */
 import { createLogger } from '@archon/paths';
 import type { WorkflowDeps } from './deps';
