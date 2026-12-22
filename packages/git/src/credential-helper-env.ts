@@ -7,9 +7,16 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { getArchonHome } from '@archon/paths';
 import { GIT_CREDENTIAL_PORT_ENV, carriesRunGitHubIdentity } from '@archon/paths/github-token-env';
+import { type GitRunOptions, toGitFailure } from './git-failure';
 import { resolveGitHubHost } from './github-host';
 
 const execFileAsync = promisify(execFile);
+
+/**
+ * The bound on the helper probe when the caller set none: it reads local config only, and a
+ * git call without a bound of its own must still not hang here.
+ */
+const ENGINE_GIT_PROBE_TIMEOUT_MS = 10_000;
 
 /** One `key=value` entry as git writes it into GIT_CONFIG_PARAMETERS: single-quoted. */
 export function gitConfigParameter(key: string, value: string): string {
@@ -106,22 +113,34 @@ function gitDirectory(args: readonly string[]): string | undefined {
   return dir;
 }
 
-async function checkoutHasArchonHelper(dir: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+async function checkoutHasArchonHelper(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  timeout: number
+): Promise<boolean> {
   const helperKey = `credential.${resolveGitHubHost(env).webUrl}.helper`;
   // Exactly what `installCredentialHelper` registers in a checkout.
   const command = credentialHelperCommand(archonCredentialHelperPath(), 'fall-through');
   const key = `${dir}\0${helperKey}\0${command}`;
   if (checkoutsWithArchonHelper.has(key)) return true;
   // The checkout's config files only: a call's own GIT_CONFIG_PARAMETERS that names the
-  // helper (a run's env) already resets the list itself.
-  const configured = await execFileAsync('git', ['config', '--get-all', helperKey], {
-    cwd: dir,
+  // helper (a run's env) already resets the list itself. `-C` names the checkout in a failure.
+  const args = ['-C', dir, 'config', '--get-all', helperKey];
+  const options: GitRunOptions = {
     env: { ...env, GIT_CONFIG_PARAMETERS: '' },
+    timeout,
     windowsHide: true,
-  }).then(
+  };
+  const configured = await execFileAsync('git', args, options).then(
     ({ stdout }) => stdout.split(/\r?\n/).includes(command),
-    // Exit 1 when the key is unset, or no repository there: Archon's helper is not configured.
-    () => false
+    async (cause: unknown) => {
+      const failure = await toGitFailure(cause, args, options);
+      // "No" runs the engine's git with the operator's own helpers, so only git's definite
+      // answers give it: exit 1 (the key is unset) or no repository there. Anything else,
+      // a timeout included, fails the call that asked.
+      if (failure.code === 1 || failure.kind === 'not_repository') return false;
+      throw failure;
+    }
   );
   if (configured) checkoutsWithArchonHelper.add(key);
   return configured;
@@ -138,16 +157,24 @@ async function checkoutHasArchonHelper(dir: string, env: NodeJS.ProcessEnv): Pro
  * already chose its helpers (a run-as user's token or scrub, or the run's own App helper),
  * and the engine's App credential must not answer in their place. Per call, so the
  * processes Archon starts inherit nothing from it.
+ *
+ * Reading the checkout's config is bounded by the caller's `timeout` (or
+ * `ENGINE_GIT_PROBE_TIMEOUT_MS` when it sets none). A probe that fails other than with
+ * git's "not set" or "no repository" throws a masked `GitFailure` naming the command
+ * and the checkout, never a quiet switch to the operator's helpers.
  */
 export async function engineGitEnv(
   args: readonly string[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv }
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number }
 ): Promise<NodeJS.ProcessEnv> {
   const env = options.env ?? process.env;
   if (!env.ARCHON_GIT_CREDENTIAL || !env[GIT_CREDENTIAL_PORT_ENV] || carriesRunGitHubIdentity(env))
     return env;
   const dir = gitDirectory(args);
   const checkout = resolve(options.cwd ?? process.cwd(), dir ?? '.');
-  if (!(await checkoutHasArchonHelper(checkout, env))) return env;
+  if (
+    !(await checkoutHasArchonHelper(checkout, env, options.timeout ?? ENGINE_GIT_PROBE_TIMEOUT_MS))
+  )
+    return env;
   return { ...env, ...archonCredentialHelperEnv(archonCredentialHelperPath(), env) };
 }

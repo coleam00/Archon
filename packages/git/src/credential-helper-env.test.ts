@@ -4,15 +4,17 @@ import {
 } from '@archon/paths/github-token-env';
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   archonCredentialHelperPath,
   credentialHelperCommand,
   engineGitEnv,
 } from './credential-helper-env';
+import { GitFailure } from './errors';
+import { execFileAsync } from './exec';
 
 const trackTempRoot = trackTempRoots();
 
@@ -130,5 +132,54 @@ describe("Archon's own git in a process hosting the credential source", () => {
       };
       expect(await engineGitEnv(['fetch', 'origin'], { cwd: repo, env: identity })).toBe(identity);
     }
+  });
+
+  // The stub is a shell script, which execFile runs only where it can exec a `#!` file.
+  test.skipIf(process.platform === 'win32')(
+    "a stalled helper probe ends within the caller's bound, naming the command and the checkout",
+    async () => {
+      const { env } = host();
+      const repo = checkout(env, true);
+      const realGit = Bun.which('git');
+      if (!realGit) throw new Error('git is not on PATH');
+      const bin = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-stalling-git-')));
+      // `exec` makes the sleep the process the timeout kills: a forked sleep would keep the
+      // stdout pipe open, and execFile would wait on it after the kill.
+      writeFileSync(
+        join(bin, 'git'),
+        `#!/bin/sh\ncase " $* " in *" config --get-all "*) exec sleep 30;; esac\nexec '${realGit}' "$@"\n`
+      );
+      chmodSync(join(bin, 'git'), 0o755);
+      const stalling = { ...env, PATH: `${bin}${delimiter}${env.PATH ?? ''}` };
+
+      const started = performance.now();
+      // What forge access runs at run start, from several runs at once.
+      const results = await Promise.allSettled(
+        Array.from({ length: 8 }, () =>
+          execFileAsync('git', ['-C', repo, 'remote'], { env: stalling, timeout: 300 })
+        )
+      );
+      expect(performance.now() - started).toBeLessThan(3_000);
+      for (const result of results) {
+        expect(result.status).toBe('rejected');
+        const failure = (result as PromiseRejectedResult).reason;
+        expect(failure).toBeInstanceOf(GitFailure);
+        expect((failure as GitFailure).kind).toBe('timeout');
+        expect((failure as GitFailure).message).toContain(`-C ${repo} config --get-all`);
+        for (const evidence of [failure.message, failure.stderr, failure.stdout])
+          expect(String(evidence)).not.toContain('engine.placeholder');
+      }
+    }
+  );
+
+  test('a vanished checkout keeps its env, so the command reports no repository', async () => {
+    const { env } = host();
+    const missing = join(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-gone-'))), 'gone');
+    expect(await engineGitEnv(['-C', missing, 'status'], { env })).toBe(env);
+    const failure = await execFileAsync('git', ['-C', missing, 'status'], { env }).catch(
+      (error: unknown) => error
+    );
+    expect(failure).toBeInstanceOf(GitFailure);
+    expect((failure as GitFailure).kind).toBe('not_repository');
   });
 });
