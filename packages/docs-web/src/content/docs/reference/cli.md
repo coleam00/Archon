@@ -4271,10 +4271,9 @@ A refusal exits `2`, and with `--json` prints `{ "ok": false, "refusal": { "code
 - `completion_blocked`: the checks below, or a holder, keep the branch. The refusal lists every
   one in `blockers`, each with a `reason` (`uncommitted_work`, `uncommitted_unverified`,
   `held`, `holder_unverified`, `remote_ambiguous`, `remote_unverified`, `open_pull_request`,
-  `pull_request_unverified`,
-  `remote_branch_missing`, `remote_branch_unverified`, `unpushed_commits`, `unique_commits`,
-  `commits_unverified`) and a `message`. `--force` overrides them all. An `uncommitted_work`
-  blocker for a present file flagged skip-worktree or assume-unchanged says so, since
+  `pull_request_unverified`, `remote_branch_missing`, `remote_branch_unverified`,
+  `unpushed_commits`, `unique_commits`, `commits_unverified`) and a `message`.
+  `--force` overrides them all. An `uncommitted_work` blocker for a present file flagged skip-worktree or assume-unchanged says so, since
   `git status` does not show its edits: `git ls-files -v` lists the flagged files (an `S` or a
   lowercase letter), and `--force` discards those edits.
 - `unknown_branch`: no active environment has the branch.
@@ -4301,9 +4300,9 @@ with no remote has no pull request or push to check: completion goes ahead, with
 when every commit on the branch and in its worktree is on another branch or tag.
 
 Completion also refuses while a pull request is open, using the same check as `isolation
-cleanup`: it asks that remote for an open PR on the branch or one containing its local tips. If that lookup cannot run, for example because
-`gh` is missing or not logged in, completion refuses rather than skipping the check. A
-remote that is not on GitHub has no PRs to find and passes. As in cleanup, an open PR on
+cleanup`: it asks that remote for an open PR on the branch or one containing its local tips. If
+that lookup cannot run, for example because `gh` is missing or not logged in, completion refuses
+rather than skipping the check. A remote that is not on GitHub has no PRs to find and passes. As in cleanup, an open PR on
 another branch does not block a tip that is already on the remote default branch.
 
 Use this after a PR is merged and you no longer need the worktree or branches. If GitHub
