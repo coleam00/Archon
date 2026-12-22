@@ -16,7 +16,7 @@ import { repoCredentialSource } from '@archon/forge/dispatch';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { ForgeError } from '@archon/forge/operations';
 import { mapWithLimit } from '@archon/workflows/utils/map-with-limit';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { doctorLog, type CheckResult } from './doctor-check';
 
 const LABEL = 'Project repositories';
