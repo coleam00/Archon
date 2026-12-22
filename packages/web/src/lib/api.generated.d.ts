@@ -6851,6 +6851,100 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/database/recreate-tables': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Recreate the engine tables the PostgreSQL database has lost, empty */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['DatabaseRecreateTablesInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['DatabaseRecreateTablesResult'];
+          };
+        };
+        /** @description The input does not fit: it takes nothing */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['DatabaseRecreateTablesRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may recreate tables */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['DatabaseRecreateTablesRefusalError'];
+          };
+        };
+        /** @description The install does not use PostgreSQL */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['DatabaseRecreateTablesRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/hold/set': {
     parameters: {
       query?: never;
@@ -17511,6 +17605,31 @@ export interface components {
       quickCheck: 'ok';
     };
     BackupCompactInput: Record<string, never>;
+    DatabaseRecreateTablesResult: {
+      recreated: string[];
+      message: string;
+    };
+    DatabaseRecreateTablesRefusalError: {
+      error: string;
+      refusal: components['schemas']['DatabaseRecreateTablesRefusal'];
+    };
+    DatabaseRecreateTablesRefusal:
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'store_not_postgresql';
+          message: string;
+        };
+    DatabaseRecreateTablesInput: Record<string, never>;
     HoldSetResult: {
       hold: {
         id: string;

@@ -91,8 +91,8 @@ archon home status --json
 It opens the store for inspection only: SQLite read-only, PostgreSQL in read-only
 transactions, and the file store from its committed logs without taking its lock. It
 creates, migrates, recovers and removes no data, and it does not wait on a live run's
-writes. A home with no store yet, or a database another Archon version last opened or that
-lacks an engine table, is refused with a message saying so, and the command exits 1 without changing it. A stopped
+writes. A home with no store yet, or a database another Archon version last opened, is
+refused with a message saying so, and the command exits 1 without changing it. A stopped
 SQLite database whose write-ahead log was checkpointed away is read as it is, without
 creating one. Reading a SQLite database that has a write-ahead log uses its
 shared-memory index, `archon.db-shm`, as any SQLite reader does: the command may update
@@ -329,6 +329,27 @@ Every refusal is decided before anything is written:
 | `store_absent` | The home has no database yet |
 | `disk_insufficient` | The home's volume has less free space (`freeBytes`) than the database and its write-ahead log take (`neededBytes`) |
 | `server_running`, `waker_may_run`, `install_held`, `runs_live`, `store_in_use`, `store_unreadable` | As for [`home restore`](#home-restore): something may still use the store, or it does not open |
+
+### `home recreate-tables`
+
+Recreate the engine tables a PostgreSQL database has lost, empty. Archon never does this on its
+own when it opens the database, because an empty table hides that its rows are gone: commands that
+need a lost table fail and name it, and so does `archon doctor`. To get the rows back, restore the
+database from a backup. Run this when you accept the loss.
+
+```bash
+archon home recreate-tables
+archon home recreate-tables --json
+```
+
+It creates only what is missing and changes nothing when every table exists. The tables' own indexes
+come back with them; foreign keys other tables had on them do not. It takes the same locks as the
+first start after an upgrade, so running work may wait for it briefly. `--json` prints
+`{ ok: true, recreated, message }`: the tables' names, and a sentence that says their rows are gone.
+
+On an install that does not use PostgreSQL it exits 2 with the refusal `store_not_postgresql`: a
+SQLite database gets a missing table back, empty, whenever Archon opens it. Over HTTP it is
+`POST /api/database/recreate-tables`.
 
 ### `home backup-schedule`
 
@@ -569,7 +590,7 @@ Update a source, quick-installer or Homebrew install without breaking running wo
 
 Run it on a source install from its checkout: Archon reads its settings from the directory you run it in, so from anywhere else it refuses. On a quick-installer or Homebrew install, run it where you run archon; the checks run in that directory.
 
-1. **preflight** only reads: it opens the database read-only (a SQLite database that does not exist yet stays absent) and writes no startup files in the home. It resolves the target first: an install already there is reported as such and nothing more is asked or done, except on a Homebrew install whose install hold is set. Then an earlier update may have stopped after the code changed (brew can relink archon and then fail) without its recovery having run, so the update changes nothing, leaves the hold, and prints that recovery (the move's own steps at the target, such as the plugin commands, every check and the wake job's status) and the withdrawal, as a stopped update does. Otherwise it refuses PostgreSQL without `--database-backed-up`, a wake job the scheduler cannot run (its recorded executable is gone, or the scheduler has not loaded it; the refusal names the repair `workflow wake schedule status` gives: remove it, then install it with its own `--interval`), a wake job whose definition runs another installation than the one being updated (the job belongs to the home, so another copy of Archon sharing it, such as a second checkout at the same commit, can own it: remove it, then install it from this archon with its own `--interval`), and a trigger file that does not read. A database last opened by another Archon version, or lacking an engine table, is refused rather than changed. Last, it reads the install hold, the live runs and a running `archon serve`.
+1. **preflight** only reads: it opens the database read-only (a SQLite database that does not exist yet stays absent) and writes no startup files in the home. It resolves the target first: an install already there is reported as such and nothing more is asked or done, except on a Homebrew install whose install hold is set. Then an earlier update may have stopped after the code changed (brew can relink archon and then fail) without its recovery having run, so the update changes nothing, leaves the hold, and prints that recovery (the move's own steps at the target, such as the plugin commands, every check and the wake job's status) and the withdrawal, as a stopped update does. Otherwise it refuses PostgreSQL without `--database-backed-up`, a wake job the scheduler cannot run (its recorded executable is gone, or the scheduler has not loaded it; the refusal names the repair `workflow wake schedule status` gives: remove it, then install it with its own `--interval`), a wake job whose definition runs another installation than the one being updated (the job belongs to the home, so another copy of Archon sharing it, such as a second checkout at the same commit, can own it: remove it, then install it from this archon with its own `--interval`), and a trigger file that does not read. A database last opened by another Archon version is refused rather than upgraded. Last, it reads the install hold, the live runs and a running `archon serve`.
    - Source: it reads git status without refreshing the index and moves no git ref or object into the checkout, and refuses a checkout with local changes. `--ref` names a commit the checkout already knows; without it, the upstream of the checkout's branch is read from its remote with `git ls-remote`, and its objects are fetched into a scratch object directory that is removed afterwards, so the checkout gets them, with its remote-tracking ref, only in the **fast-forward** step. A detached HEAD, or a branch with no upstream, needs `--ref`. A target that is not a fast-forward of the checkout is refused.
    - Quick installer: `--ref` names a release tag such as `v0.20.0`; without it, the latest release is read from GitHub. A release older than the running binary is refused: `archon update` does not go back. `archon update` never elevates: a directory the binary sits in that this user cannot write, such as `/usr/local/bin` from the installer's `sudo` path, is refused before anything is held or downloaded, and the refusal names the installer at the target release (`VERSION`, `INSTALL_DIR`, `SKIP_CHECKSUM=false` and the installed providers, an empty selection included, so nothing the shell inherited skips verification or adds providers), which asks for `sudo` itself, followed by the first-party plugin updates. It reads the installed plugins: the maintained providers and the other `coleam00/Archon` binary plugins (the GitHub forge, Slack) are brought to the new release, and any other plugin is listed and left as it is.
    - Homebrew: it reads the formula `coleam00/archon/archon` with `brew info --json=v2`, using the `brew` of the Homebrew prefix archon is installed under, and refuses a prefix without `brew`, a pinned formula, a running archon Homebrew does not link, `--ref` (Homebrew installs only its formula's version), and a wake job that runs the versioned file the upgrade removes rather than `<prefix>/bin/archon` (remove it, then install it from this archon with its own `--interval`). Then it runs `brew update`, a dry run included, and reads the target from the refreshed formula: the install is current when the keg brew links is the keg of the formula's stable version, so a formula revision of the same release (keg `<version>_<revision>`) is upgraded too. `brew update` refreshes Homebrew's formula data and changes nothing installed; when it fails, the update stops with nothing changed. Brew's outcome is read from its exit status and its JSON, never from its text. It reads the installed plugins as the quick installer does.

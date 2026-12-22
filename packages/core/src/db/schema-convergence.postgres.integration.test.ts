@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { setLogSink } from '@archon/paths';
 import { Pool } from 'pg';
 import { PostgresAdapter } from './adapters/postgres';
-import { DatabaseSchemaNotCurrentError } from './adapters/read-only';
+import { EngineTablesLostError } from './postgres-tables';
+import { findMissingTables } from './schema-tables';
 import { APP_VERSION } from './schema-version';
 import { endPgPool } from '../test/end-pg-pool';
 
@@ -23,20 +23,6 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     } finally {
       await adapter.close();
     }
-  }
-
-  /** Boots and returns the warnings about recreated tables that the boot logged. */
-  async function bootWarnings(): Promise<{ tables: string[]; detail: string }[]> {
-    const lines: string[] = [];
-    setLogSink(line => lines.push(line));
-    try {
-      await boot();
-    } finally {
-      setLogSink(undefined);
-    }
-    return lines
-      .map(line => JSON.parse(line))
-      .filter(entry => entry.msg === 'db.postgres_missing_tables_recreated');
   }
 
   // DROP/CREATE TRIGGER gives the trigger a new oid, so an unchanged oid proves the
@@ -100,55 +86,54 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     expect(await notifyTriggerOid()).toBe(before);
   });
 
-  test('a boot recreates a dropped table, and the next one runs no DDL', async () => {
-    const tableExists = async (): Promise<boolean> =>
-      (
-        await scratch.query<{ present: boolean }>(
-          "SELECT to_regclass('remote_agent_web_push_subscriptions') IS NOT NULL AS present"
-        )
-      ).rows[0].present;
-    const before = await notifyTriggerOid();
-    // The currency query reads no row of this table, so its absence raises no 42P01 there.
-    await scratch.query('DROP TABLE remote_agent_web_push_subscriptions');
-    expect(await tableExists()).toBe(false);
+  // One table the currency query never reads, and one it does: its absence raises 42P01 there.
+  test.each(['remote_agent_web_push_subscriptions', 'remote_agent_workflow_event_sequence'])(
+    'a boot does not recreate the lost table %s: queries name it until the repair runs',
+    async table => {
+      await scratch.query(`DROP TABLE ${table}`);
+      await boot();
+      const db = new PostgresAdapter(scratchUrl);
+      try {
+        expect(await findMissingTables(db)).toEqual([table]);
+        const read = `SELECT * FROM ${table}`;
+        for (const failed of [db.query(read), db.withTransaction(query => query(read))]) {
+          const error: unknown = await failed.catch((e: unknown) => e);
+          expect(error).toBeInstanceOf(EngineTablesLostError);
+          expect((error as Error).message).toContain(table);
+        }
 
-    // A read-only open cannot recreate it, so it refuses the store.
-    const reader = new PostgresAdapter(scratchUrl, { readOnly: true });
-    try {
-      await expect(reader.query('SELECT 1')).rejects.toBeInstanceOf(DatabaseSchemaNotCurrentError);
-    } finally {
-      await reader.close();
+        expect(await db.recreateMissingTables()).toEqual([table]);
+        expect(await findMissingTables(db)).toEqual([]);
+        await db.query(read);
+      } finally {
+        await db.close();
+      }
+      const repaired = await notifyTriggerOid();
+      await boot();
+      expect(await notifyTriggerOid()).toBe(repaired);
     }
+  );
 
-    // The new table is empty, so the boot says what was lost.
-    expect(await bootWarnings()).toMatchObject([
-      { tables: ['remote_agent_web_push_subscriptions'] },
-    ]);
-    expect(await tableExists()).toBe(true);
-    const converged = await notifyTriggerOid();
-    expect(converged).not.toBe(before);
-
-    await boot();
-    expect(await notifyTriggerOid()).toBe(converged);
-  });
-
-  test('a table an upgrade adds causes no warning', async () => {
+  test('a table missing under another build is one the upgrade adds: the boot creates it', async () => {
     await scratch.query('DROP TABLE remote_agent_web_push_subscriptions');
-    await scratch.query("UPDATE remote_agent_schema_version SET schema_fingerprint = 'older'");
-    expect(await bootWarnings()).toEqual([]);
+    await scratch.query("UPDATE remote_agent_schema_version SET schema_fingerprint = 'other'");
+    const db = new PostgresAdapter(scratchUrl);
+    try {
+      await db.query('SELECT 1 FROM remote_agent_web_push_subscriptions');
+    } finally {
+      await db.close();
+    }
   });
 
-  test('a lost version table leaves the cause unknown, and the warning still names every table', async () => {
-    await scratch.query(
-      'DROP TABLE remote_agent_schema_version, remote_agent_web_push_subscriptions'
-    );
-    const [warning, ...rest] = await bootWarnings();
-    expect(rest).toEqual([]);
-    expect(warning.tables).toEqual([
-      'remote_agent_schema_version',
-      'remote_agent_web_push_subscriptions',
-    ]);
-    expect(warning.detail).toContain('no record of its schema version');
+  test('recreating tables on a complete store runs no DDL', async () => {
+    const before = await notifyTriggerOid();
+    const db = new PostgresAdapter(scratchUrl);
+    try {
+      expect(await db.recreateMissingTables()).toEqual([]);
+    } finally {
+      await db.close();
+    }
+    expect(await notifyTriggerOid()).toBe(before);
   });
 
   test('waiting boots take no relation locks and converge only once', async () => {

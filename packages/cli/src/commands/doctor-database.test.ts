@@ -17,6 +17,7 @@ describe('checkDatabase', () => {
       getDatabaseType: () => 'sqlite',
       getSchemaVersion: async () => schemaVersion,
       getMissingTables: async () => [],
+      describeMissingTables: tables => `lost: ${tables.join(', ')}`,
       ...over,
     };
   }
@@ -78,10 +79,8 @@ describe('checkDatabase', () => {
       })
     );
     expect(result.status).toBe('fail');
-    expect(result.message).toContain('remote_agent_messages, remote_agent_sessions');
+    expect(result.message).toContain('lost: remote_agent_messages, remote_agent_sessions');
     expect(result.message).toContain('last applied by 0.6.0');
-    // This open already ran convergence, so neither a restart nor a restore is the remedy.
-    expect(result.message).toContain('bug in Archon');
   });
 
   it('stays "pass" without echoing the error when the table check throws', async () => {

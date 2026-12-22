@@ -25,9 +25,8 @@ export class DatabaseAlreadyOpenError extends Error {
 export class DatabaseSchemaNotCurrentError extends Error {
   constructor(readonly database: string) {
     super(
-      `The database ${database} is not at this Archon version's schema: a different version last opened it, ` +
-        'or it lacks a table this version needs. ' +
-        'This read-only command does not change it. Run a command that opens the database with this version ' +
+      `The database ${database} is not at this Archon version's schema: a different version last opened it. ` +
+        'This read-only command does not upgrade it. Run a command that opens the database with this version ' +
         '(for example `archon workflow runs`), or use the Archon version that last opened it.'
     );
     this.name = 'DatabaseSchemaNotCurrentError';

@@ -192,7 +192,7 @@ export async function runHome(ctx: CliRouteContext): Promise<number> {
   if (subcommand !== 'status' || positionals[2] !== undefined)
     return await fail(
       json,
-      'Usage: archon home <status|backup|backups|restore|backup-schedule> [--json]'
+      'Usage: archon home <status|backup|backups|restore|compact|recreate-tables|backup-schedule> [--json]'
     );
   const { homeStatusCommand } = await loadRoute(() => import('../commands/home-status'), {
     providers: false,

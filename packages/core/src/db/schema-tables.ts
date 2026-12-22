@@ -5,11 +5,15 @@
  * table needs no second list:
  * - SQLite: a throwaway `:memory:` SqliteAdapter runs the real convergence
  *   (createSchema plus migrateColumns) and its catalog is read back.
- * - PostgreSQL: `postgresTables`, the set PostgresAdapter requires before it skips convergence.
+ * - PostgreSQL: `postgresTables`, the set PostgresAdapter also compares its catalog with.
  */
 import { SqliteAdapter } from './adapters/sqlite';
 import type { IDatabase } from './adapters/types';
-import { POSTGRES_PRESENT_TABLES_SQL, postgresTables } from './postgres-tables';
+import {
+  EngineTablesLostError,
+  POSTGRES_PRESENT_TABLES_SQL,
+  postgresTables,
+} from './postgres-tables';
 
 async function catalogTables(db: IDatabase): Promise<string[]> {
   const sql =
@@ -39,4 +43,16 @@ export async function findMissingTables(db: IDatabase): Promise<string[]> {
   const [expected, present] = await Promise.all([expectedTables(db.dialect), catalogTables(db)]);
   const have = new Set(present);
   return expected.filter(table => !have.has(table)).sort();
+}
+
+/** What `tables` missing from an open store of this dialect means, and what to do about it. */
+export function missingTablesMessage(
+  dialect: IDatabase['dialect'],
+  tables: readonly string[]
+): string {
+  if (dialect === 'postgres') return new EngineTablesLostError(tables).message;
+  return (
+    `The database lacks ${tables.length} engine table(s): ${tables.join(', ')}. Opening it just ` +
+    'ran schema setup, which did not create them. This is a bug in Archon: report it with this output.'
+  );
 }

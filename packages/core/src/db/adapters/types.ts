@@ -105,6 +105,19 @@ export interface DbNotificationListener {
 }
 
 /**
+ * Optional capability for databases that do not recreate a lost engine table when they open.
+ * Only the Postgres adapter implements it; a SQLite open recreates a missing table itself.
+ * Callers feature-detect via `getLostTableRepair()`.
+ */
+export interface LostTableRepair {
+  /**
+   * Create every engine table the store lacks, empty, and return their names. With none
+   * missing it changes nothing and returns an empty list.
+   */
+  recreateMissingTables(): Promise<string[]>;
+}
+
+/**
  * SQL dialect helpers for building queries
  */
 export interface SqlDialect {

@@ -6,6 +6,8 @@ export interface DatabaseDeps {
   getDatabaseType: () => string;
   getSchemaVersion: () => Promise<SchemaVersionInfo | null>;
   getMissingTables: () => Promise<string[]>;
+  /** What those tables missing from the open store means, and what to do about it. */
+  describeMissingTables: (tables: readonly string[]) => string;
 }
 
 /**
@@ -54,8 +56,6 @@ export async function checkDatabase(
 
     const reachable = `reachable (${dbType}); ${describeSchemaVersion(schemaInfo)}`;
 
-    // This open converged a store that lacked a table, on both dialects, so one still
-    // missing is one this build's convergence does not create: a defect in Archon.
     // Like the vintage, a failed catalog read degrades the message, not the status;
     // the note is fixed text so no error detail (or connection string) is echoed.
     let missing: string[];
@@ -69,10 +69,7 @@ export async function checkDatabase(
     return {
       label,
       status: 'fail',
-      message:
-        `${reachable}; missing ${missing.length} engine table(s): ${missing.join(', ')}. ` +
-        'Opening the database just ran schema setup and did not create them. ' +
-        'This is a bug in Archon: report it with this output.',
+      message: `${reachable}. ${deps.describeMissingTables(missing)}`,
     };
   } catch (err) {
     doctorLog().error({ err }, 'doctor.db_query_failed');
@@ -87,11 +84,12 @@ async function loadDatabaseDeps(): Promise<DatabaseDeps> {
   // From subpaths, not the barrel: every `mock.module('@archon/core')` factory must
   // list each barrel export, and this reader has one caller.
   const { getDatabase } = await import('@archon/core/db/connection');
-  const { findMissingTables } = await import('@archon/core/db/schema-tables');
+  const { findMissingTables, missingTablesMessage } = await import('@archon/core/db/schema-tables');
   return {
     pool,
     getDatabaseType,
     getSchemaVersion,
     getMissingTables: () => findMissingTables(getDatabase()),
+    describeMissingTables: tables => missingTablesMessage(getDatabase().dialect, tables),
   };
 }

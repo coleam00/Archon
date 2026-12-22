@@ -207,10 +207,10 @@ The app converges the schema automatically on startup (see the note above for re
 ```bash
 archon doctor
 # The Database check reports whether the database is reachable, its schema vintage,
-# and every table the engine expects that is missing. Any command that opens the database
-# to write, this one included, first recreates a missing table, empty; the rows it held
-# come back only from a backup. A table named here is one Archon did not create: report it
-# as a bug.
+# and every table the engine expects that is missing. A missing table fails the check
+# and is named. On PostgreSQL, starting Archon does not recreate it: restore the database
+# from a backup, or accept that its rows are gone and run `archon home recreate-tables`,
+# which recreates it empty.
 ```
 
 ## Schema Overview
@@ -498,23 +498,31 @@ inserts do not. Failed tolerated migrations leave no completion stamp and are re
 the next open. Diagnostic creation and applied-build vintages keep their existing meanings.
 
 PostgreSQL takes the schema advisory lock before reading its completion fingerprint. It covers
-the bundled schema SQL, the notify trigger, and the Archon build. The database is current when that
-fingerprint is recorded, the recorded applied build is this build (an older released build
-that converged since stamps its own version), every table the bundled schema creates exists,
-no legacy provider ids remain, and the event-sequence head is not behind. So a table dropped
-by hand or lost in a partial restore is recreated, empty, on the next start. Its rows come back only
-from a backup. Dropped indexes and triggers are not recreated, nor are the foreign keys other
-tables had on the dropped table. The start that recreates tables logs the warning
-`db.postgres_missing_tables_recreated` with their names; a command run with `--json` prints no
-logs. A table an upgrade adds causes no warning, except on a database with no recorded schema
-version, where Archon cannot tell the two apart and the warning says so. A current database releases the lock without DDL.
+the bundled schema SQL, the notify trigger, and the Archon build. An open finds the database in
+one of three states:
+
+- **Current.** That fingerprint is recorded, every engine table exists, the recorded applied build
+  is this build (an older released build that converged since stamps its own version), no legacy
+  provider ids remain, and the event-sequence head is not behind. The open releases the lock
+  without DDL.
+- **Tables lost.** That fingerprint is recorded but an engine table is missing, for example one
+  dropped by hand or absent after a partial restore. Its rows are gone, so the open does not
+  recreate it. It logs `db.postgres_tables_lost`, `archon doctor` fails and names the table, and
+  every query that needs the table fails with the same text. Restore the database from a
+  backup, or run [`archon home recreate-tables`](/reference/cli/#home-recreate-tables).
+- **Behind.** Anything else. The open converges.
+
+Archon cannot always tell a lost table from one an upgrade adds. The first start of a different
+build recreates a lost table, empty and without saying so. So does a start after
+`remote_agent_schema_version`, which holds the fingerprint, is itself lost, and every start of a
+role that cannot install the triggers (below). Run `archon doctor` before an upgrade.
+
 Waiting boots take no table locks before acquiring the advisory lock, then recheck the
 fingerprint, so only the first boot converges. When convergence is needed, the version table
 is locked exclusively before events DDL, preserving the version/events order of live readers.
 Core DDL, notify-trigger installation and
-fingerprint publication commit in one transaction. A table or column missing from the
-fingerprint read itself also means convergence is needed; other fingerprint-read errors abort
-initialization rather than trigger DDL.
+fingerprint publication commit in one transaction. A database without the version table or its
+fingerprint column is behind; other fingerprint-read errors abort initialization rather than trigger DDL.
 A role that cannot install the trigger keeps polling and converges on every start; a
 savepoint rolls back trigger installation and leaves the completion fingerprint unpublished.
 Only trigger-install permission errors use this polling fallback. Version-row writes,
