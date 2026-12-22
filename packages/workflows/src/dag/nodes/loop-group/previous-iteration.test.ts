@@ -31,6 +31,7 @@ import { completeEscalatedResume } from './resume';
 import { createMockStore, createMockDeps, dagOptions, makeWorkflowRun } from '../../test-utils';
 import { findInterruptedIteration, restorePreviousIteration } from './previous-iteration';
 import { NODE_STATE_EVENT_TYPES } from '../../../store';
+import { makeTestResolvedNode } from '../../../test-utils';
 
 const body = (() => {
   const parsed = dagNodeSchema.parse({ id: 'work', bash: 'echo work' });
@@ -38,7 +39,7 @@ const body = (() => {
   return parsed;
 })();
 const node = (() => {
-  const parsed = dagNodeSchema.parse({
+  const parsed = makeTestResolvedNode({
     id: 'grp',
     loop_group: {
       max_iterations: 3,
@@ -264,7 +265,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
       wait: { attention: 'Continue?', form: 'approval' },
     });
     if (check.kind !== 'wait') throw new Error('Expected wait');
-    const group = dagNodeSchema.parse({
+    const group = makeTestResolvedNode({
       id: 'grp',
       loop_group: {
         max_iterations: 2,

@@ -6,7 +6,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { parseWorkflow } from '../loader';
 import { discoverWorkflows } from '../workflow-discovery';
 import { isAgentNode, isExecNode, isIncludeDirective, isWorkflowNode } from '../schemas';
-import type { BindingDirective, DagNode, IncludeDirective } from '../schemas';
+import type { AuthoredNode, BindingDirective } from '../schemas';
 import type { WorkflowDefinition } from '../schemas/workflow';
 import type { JsonValue } from '../output-ref';
 
@@ -142,7 +142,7 @@ export function useTempWorkflowRoot(): () => string {
 }
 
 /** The inline prompt text of an agent node, or undefined for any other kind. */
-export function inlinePrompt(node: DagNode | IncludeDirective | undefined): string | undefined {
+export function inlinePrompt(node: AuthoredNode | undefined): string | undefined {
   return node && !isIncludeDirective(node) && isAgentNode(node) && node.source.kind === 'inline'
     ? node.source.prompt
     : undefined;
@@ -150,7 +150,7 @@ export function inlinePrompt(node: DagNode | IncludeDirective | undefined): stri
 
 /** The `with:` bindings of an agent (command-sourced), exec or workflow node. */
 export function nodeWith(
-  node: DagNode | IncludeDirective | undefined
+  node: AuthoredNode | undefined
 ): Record<string, JsonValue | BindingDirective> | undefined {
   if (!node || isIncludeDirective(node)) return undefined;
   if (isExecNode(node)) return node.with;

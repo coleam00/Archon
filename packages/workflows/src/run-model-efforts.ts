@@ -30,7 +30,7 @@ import {
 } from './model-validation';
 import { assistantEffort, type NodeModelResolution } from './node-model-resolution';
 import type { PreparedRunAiConfiguration } from './run-preflight';
-import type { DagNode, EffortLevel, IncludeDirective } from './schemas';
+import type { DagNode, EffortLevel } from './schemas';
 
 export type { EffortBinding } from './effort-binding';
 
@@ -76,7 +76,7 @@ export function modelEffortIssue(
 /** Every distinct model and effort the run's AI nodes send, with the setting behind it. */
 export function collectRunModelEfforts(
   providers: ProviderRegistry,
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly DagNode[],
   run: RunNodeScope
 ): RunModelEffort[] {
   const efforts = new Map<string, RunModelEffort>();
