@@ -11,6 +11,7 @@ import {
   changedFilesBetween,
   coverageFromScheduledRuns,
   dispatchDecision,
+  namedFiles,
   packRunnerInputs,
   pullRequestRange,
   scheduleDecision,
@@ -54,16 +55,23 @@ function runDecision(
   };
 }
 
-/** Bare filenames refer to fixtures; directory-qualified tracked paths count even in comments. */
+/**
+ * The tracked pages each test names, even in a comment: by the path from the repository root, from
+ * `packages/`, or relative to the test file. Bare filenames refer to fixtures. A path split into
+ * one string per folder is not seen.
+ */
 function markdownTestInputs(repo: string): Map<string, Set<string>> {
   const tracked = gitIn(repo, 'ls-files', '-z').split('\0').filter(Boolean);
-  const markdown = tracked.filter(file => file.includes('/') && file.endsWith('.md'));
+  const markdown = tracked.filter(file => file.includes('/') && /\.mdx?$/.test(file));
+  const wanted = new Set(markdown);
   const tests = tracked.filter(file => /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file));
   const inputs = new Map<string, Set<string>>();
   for (const test of tests) {
     const source = readFileSync(join(repo, test), 'utf8');
+    const resolved = new Set(namedFiles(source, test, wanted));
     for (const path of markdown) {
-      if (!source.includes(path)) continue;
+      // The path below `packages/` is also part of the full path, so this finds both spellings.
+      if (!source.includes(path.replace(/^packages\//, '')) && !resolved.has(path)) continue;
       const readers = inputs.get(path) ?? new Set<string>();
       readers.add(test);
       inputs.set(path, readers);
@@ -98,6 +106,9 @@ describe('test-suite change decision', () => {
     'packages/docs-web/src/content/docs/reference/node-execution.md',
     'packages/docs-web/src/content/docs/deployment/reverse-proxy.md',
     'packages/docs-web/src/content/docs/guides/workflow-triggers.md',
+    'packages/docs-web/src/content/docs/reference/security.md',
+    'packages/docs-web/src/content/docs/reference/workflow-language.md',
+    'packages/docs-web/src/content/docs/guides/metrics.md',
   ])('runs suite and workspace tests for required Markdown input %s', file => {
     expect(shouldRunTestSuite([file])).toBe(true);
     expect(shouldRunWorkspaceTests([file], workspaceInputs)).toBe(true);
@@ -107,7 +118,7 @@ describe('test-suite change decision', () => {
     expect(shouldRunTestSuite(['unknown.ts'])).toBe(true);
   });
 
-  test('named collection members and comments expose omissions, while bare filenames do not', () => {
+  test('every spelling of a page path exposes an omission, while bare filenames do not', () => {
     const repo = trackTempRoot(mkdtempSync(join(tmpdir(), 'markdown-inputs-')));
     mkdirSync(join(repo, 'docs'));
     writeFileSync(join(repo, 'docs/new-input.md'), 'input');
@@ -124,12 +135,43 @@ describe('test-suite change decision', () => {
       readFileSync('README.md', 'utf8');
     `
     );
+    for (const directory of ['app/src', 'app/pages', 'site/pages', 'docs-web/pages']) {
+      mkdirSync(join(repo, 'packages', directory), { recursive: true });
+    }
+    // The pages in the reader's own package are found only by resolving its relative paths;
+    // `root.md` only by its path below `packages/`.
+    for (const page of [
+      'app/pages/join.md',
+      'app/pages/resolve.md',
+      'app/pages/url.md',
+      'app/pages/unread.md',
+      'docs-web/pages/page.mdx',
+      'site/pages/root.md',
+    ]) {
+      writeFileSync(join(repo, 'packages', page), 'page');
+    }
+    const relativeReader = 'packages/app/src/relative.test.ts';
+    writeFileSync(
+      join(repo, relativeReader),
+      `
+      readFileSync(join(import.meta.dir, '../pages/join.md'), 'utf8');
+      readFileSync(resolve(import.meta.dir, '../pages/resolve.md'), 'utf8');
+      readFileSync(new URL('../pages/url.md', import.meta.url), 'utf8');
+      readFileSync(join(import.meta.dir, '../../docs-web/pages/page.mdx'), 'utf8');
+      readFileSync(join(packagesRoot, 'site/pages/root.md'), 'utf8');
+    `
+    );
     gitIn(repo, 'init', '-q');
     gitIn(repo, 'add', '.');
 
-    expect(omittedMarkdownInputs(markdownTestInputs(repo))).toEqual([
+    expect(omittedMarkdownInputs(markdownTestInputs(repo)).sort()).toEqual([
       'docs/comment.md named by reader.test.ts',
       'docs/new-input.md named by reader.test.ts',
+      `packages/app/pages/join.md named by ${relativeReader}`,
+      `packages/app/pages/resolve.md named by ${relativeReader}`,
+      `packages/app/pages/url.md named by ${relativeReader}`,
+      `packages/docs-web/pages/page.mdx named by ${relativeReader}`,
+      `packages/site/pages/root.md named by ${relativeReader}`,
     ]);
   });
 
