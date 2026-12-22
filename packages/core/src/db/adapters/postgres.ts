@@ -86,6 +86,49 @@ SELECT
 const RETRYABLE_SQLSTATES = new Set(['40P01', '40001']);
 const RETRY_ATTEMPTS = 4;
 
+/** A transaction open longer than this is logged with where its time went (`transactionClock`). */
+const SLOW_TRANSACTION_MS = 1000;
+
+/**
+ * Where an open transaction's time goes. The longest client-side gap is the time between one
+ * statement's result arriving and the next statement being sent: the process was doing other
+ * work, or its event loop was busy, while the transaction (and any lock it took) stayed open.
+ * Server time and the network are outside the gaps. No SQL text or parameters are kept.
+ */
+function transactionClock() {
+  const began = performance.now();
+  let statements = 0;
+  let idleSince = began;
+  let longestGapMs = 0;
+  let gapAfterStatement = 0;
+  return {
+    sending(): void {
+      const gap = performance.now() - idleSince;
+      if (gap > longestGapMs) {
+        longestGapMs = gap;
+        gapAfterStatement = statements;
+      }
+    },
+    received(): void {
+      statements += 1;
+      idleSince = performance.now();
+    },
+    /** The log fields of a slow transaction, or undefined for one that was not slow. */
+    slow():
+      | { statements: number; totalMs: number; longestGapMs: number; gapAfterStatement: number }
+      | undefined {
+      const totalMs = performance.now() - began;
+      if (totalMs <= SLOW_TRANSACTION_MS) return undefined;
+      return {
+        statements,
+        totalMs: Math.round(totalMs),
+        longestGapMs: Math.round(longestGapMs),
+        gapAfterStatement,
+      };
+    },
+  };
+}
+
 function isRetryable(error: unknown): error is { code: string } {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === 'string' && RETRYABLE_SQLSTATES.has(code);
@@ -361,11 +404,19 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
     // Remembered even when the callback catches or wraps it: the transaction is
     // aborted either way, and only the conflict itself tells the caller to rerun it.
     let conflict: unknown;
+    const clock = transactionClock();
+    // Every statement of the transaction, BEGIN to COMMIT or ROLLBACK, goes through here.
+    const send = async (sql: string, params?: unknown[]) => {
+      clock.sending();
+      const result = await client.query(sql, params);
+      clock.received();
+      return result;
+    };
     try {
-      await client.query('BEGIN');
+      await send('BEGIN');
       const txQuery = async <U>(sql: string, params?: unknown[]): Promise<QueryResult<U>> => {
         try {
-          const result = await client.query(sql, params);
+          const result = await send(sql, params);
           return {
             rows: result.rows as U[],
             rowCount: result.rowCount ?? 0,
@@ -377,11 +428,11 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
       };
       const result = await fn(txQuery);
       if (conflict) throw conflict;
-      await client.query('COMMIT');
+      await send('COMMIT');
       return result;
     } catch (e) {
       try {
-        await client.query('ROLLBACK');
+        await send('ROLLBACK');
       } catch (rollbackError) {
         const connectionReset =
           rollbackError instanceof Error &&
@@ -395,6 +446,8 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
       throw conflict ?? e;
     } finally {
       client.release();
+      const slow = clock.slow();
+      if (slow) getLog().warn(slow, 'db.postgres_transaction_slow');
     }
   }
 

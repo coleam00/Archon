@@ -76,6 +76,7 @@ import {
   wakeReceipt,
 } from './item-waits.conformance';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
+import { liveAdmissionRunsSql } from './resource-slots';
 import { getSchemaSQL } from './bundled-schema';
 import { endPgPool } from '../test/end-pg-pool';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
@@ -319,7 +320,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
             transaction(query =>
               callback(async <T>(sql: string, params?: unknown[]) => {
                 const result = await query<T>(sql, params);
-                if (!intercepted && sql.includes('SELECT w.id, w.status, w.metadata')) {
+                if (!intercepted && sql === liveAdmissionRunsSql()) {
                   intercepted = true;
                   entered.resolve();
                   await release.promise;

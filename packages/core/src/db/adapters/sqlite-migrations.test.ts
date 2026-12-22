@@ -15,7 +15,7 @@ import { receiptBindingsSql } from '../start-receipt-reads';
 import { heldStartsSql, preparingBindingsSql } from '../install-hold';
 import { refusedStartBindingsSql } from '../refused-starts';
 import { dashboardRunsCountsSql, dashboardRunsListSql } from '../workflow-run-lists';
-import { countedTrees, liveItemRuns, resourceStartOccupancy } from '../resource-slots';
+import { countedTrees, liveAdmissionRunsSql, liveItemRuns } from '../resource-slots';
 import { checkoutHoldersQuery } from '../isolation-env-users';
 import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
 import { startHoldersSql } from '../isolation-env-users';
@@ -428,10 +428,7 @@ describe('run indexes for admission, the checkout rule and the wake pass', () =>
       liveItemRuns: await captured(query => liveItemRuns(query)),
       liveItemRunsOnItem: await captured(query => liveItemRuns(query, 'item0')),
       countedTrees: await captured(query => countedTrees(query)),
-      occupancy: await captured(
-        query => resourceStartOccupancy(query, 'res', 1),
-        sql => sql.includes('foreign_membership')
-      ),
+      admissionLiveRuns: liveAdmissionRunsSql(),
       wake: dueWorkflowContinuationsSql(),
       startHolders: startHoldersSql(),
     };

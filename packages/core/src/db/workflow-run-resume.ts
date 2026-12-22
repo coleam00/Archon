@@ -55,10 +55,12 @@ import {
   lockAdmission,
   lockResourceSlot,
   lockResourceSlotForAdmission,
+  readAdmissionFacts,
   removeResourceSlotHolder,
   resourceStartOccupancy,
   type TransactionQuery,
 } from './resource-slots';
+import { loadAdmissionConfig, type AdmissionConfig } from '../config/concurrency-config';
 import { readItemHold, runLimitFact } from './start-facts';
 import { insertWorkflowEvent } from './workflow-events';
 import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
@@ -177,21 +179,29 @@ async function liveUnknownOutcomesOf(
 }
 
 /**
- * The resource fact of a resume: the slot of the run's admitted resource, locked and read. A
- * run with no admitted resource takes no slot. A `running` run resumed with an `ownerless`
- * cursor keeps the slot it already holds (`casResumeRun` refuses it when it holds none).
+ * The resource a resume takes a slot on: the run's admitted resource. A run with no admitted
+ * resource takes no slot. A `running` run resumed with an `ownerless` cursor keeps the slot it
+ * already holds (`casResumeRun` refuses it when it holds none).
  */
+function resumeSlot(
+  prior: PriorRunRow
+): { resource: string; status: ResumeFacts['run']['status'] } | undefined {
+  const { resource_key: resource, status } = prior;
+  return resource != null && isResumableRunStatus(status) ? { resource, status } : undefined;
+}
+
+/** The resource fact of a resume: its slot (`resumeSlot`), locked and read. */
 async function resumeSlotFacts(
   query: TransactionQuery,
+  config: AdmissionConfig,
+  { resource, status }: NonNullable<ReturnType<typeof resumeSlot>>,
   id: string,
   prior: PriorRunRow
-): Promise<(ResumeFacts & { resource: string }) | undefined> {
-  const resource = prior.resource_key ?? undefined;
-  const status = prior.status;
-  if (resource === undefined || !isResumableRunStatus(status)) return undefined;
-  const { capacity } = await lockResourceSlotForAdmission(query, resource);
+): Promise<ResumeFacts & { resource: string }> {
+  const facts = await readAdmissionFacts(query, config);
+  const { capacity } = await lockResourceSlotForAdmission(query, facts.config, resource);
   const metadata = normalizeMetadata(prior.metadata, { workflowRunId: id });
-  const slot = await resourceStartOccupancy(query, resource, capacity);
+  const slot = await resourceStartOccupancy(query, facts, resource, capacity);
   return { resource, slot, run: { id, status, metadata } };
 }
 
@@ -237,12 +247,15 @@ async function admitResume(
 > {
   const status = workflowRunStatusSchema.parse(prior.status);
   const failed = status === 'failed';
+  // Read before this resume takes the admission lock (`lockAdmission`).
+  const config = await loadAdmissionConfig();
   const holds = failed && prior.parent_run_id == null ? await resumeHolds(query, prior) : undefined;
   const item =
     failed && prior.item_id != null ? await readItemHold(query, id, ['failed']) : undefined;
   const { heldBy, ...checkout } = await claimCheckout(query, id, status, use);
-  const runLimit = await runLimitFact(query, id);
-  const resume = await resumeSlotFacts(query, id, prior);
+  const runLimit = await runLimitFact(query, config, id);
+  const slot = resumeSlot(prior);
+  const resume = slot && (await resumeSlotFacts(query, config, slot, id, prior));
   const held = decideStart({
     holds,
     itemHolder: item?.holderRunId,
@@ -489,10 +502,12 @@ export async function recoverCancelledFanOutRun(
       // Decided before the write (`decideStart`): a child recovered after its whole tree ended
       // would revive the tree without room. A held checkout is thrown after the write, which
       // proves the run can be recovered at all.
+      // Read before `claimCheckout` takes the admission lock.
+      const config = await loadAdmissionConfig();
       const { heldBy, ...checkout } = await claimCheckout(query, id, 'cancelled', use);
       const held = decideStart({
         checkoutHolder: heldBy?.runId,
-        runLimit: await runLimitFact(query, id),
+        runLimit: await runLimitFact(query, config, id),
       });
       if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
       // The reasons are bound from their list, so a new fan-out cancel reason needs no SQL edit.

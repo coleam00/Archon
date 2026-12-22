@@ -249,10 +249,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       liveItemRuns: await captured(() => slots.liveItemRuns(record)),
       liveItemRunsOnItem: await captured(() => slots.liveItemRuns(record, item)),
       countedTrees: await captured(() => slots.countedTrees(record)),
-      occupancy: await captured(
-        () => slots.resourceStartOccupancy(record, 'res', 1),
-        sql => sql.includes('foreign_membership')
-      ),
+      admissionLiveRuns: { sql: slots.liveAdmissionRunsSql(), params: [] },
       wake: {
         sql: waits.dueWorkflowContinuationsSql(),
         params: ['2026-01-01T00:00:00.000Z', 25, 0],
@@ -488,12 +485,17 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
 
   test('a hold set while a capped claim moves from the shared lock to the exclusive one refuses it', async () => {
     const [id] = await pendingRuns(1);
-    await writeRunLimit(1000);
+    // The claim reads no limit, then waits for the shared lock while a limit is written: once
+    // granted it finds the limit and gives the shared lock up for the exclusive one.
+    const blocker = await holdAdmission('exclusive');
     // Stop the claim right after it gave up the shared lock, before it asks for the exclusive one.
     const { reached: released, resume } = stopAt('ROLLBACK TO SAVEPOINT');
     try {
       const claim = transitions.claimPendingWorkflowRun(id, undefined, readOnly);
       claim.catch(() => undefined);
+      expect(await admissionWaiter({ done: false })).toBe('waiting');
+      await writeRunLimit(1000);
+      await blocker();
       await released;
       await hold.setHold({ target: { scope: 'install' }, setBy: 'test', reason: null });
       resume();
@@ -501,6 +503,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     } finally {
       gate = undefined;
       resume();
+      await blocker();
       await hold.withdrawHold({ scope: 'install' });
       await writeRunLimit(undefined);
     }
@@ -544,6 +547,29 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     }
   });
 
+  test('a transaction its own process stalls between statements is logged with that gap', async () => {
+    warnings.length = 0;
+    await db.withTransaction(async query => {
+      await query('SELECT 1');
+      // A busy event loop: nothing runs, and the open transaction waits for this process.
+      const until = performance.now() + 1100;
+      while (performance.now() < until);
+      await query('SELECT 2');
+    });
+    const slow = warnings.filter(([, event]) => event === 'db.postgres_transaction_slow');
+    expect(slow).toHaveLength(1);
+    const fields = slow[0]?.[0] as Record<string, number>;
+    // BEGIN and SELECT 1 had returned when the process stalled; COMMIT is the fourth statement.
+    expect(fields).toMatchObject({ statements: 4, gapAfterStatement: 2 });
+    expect(fields.longestGapMs).toBeGreaterThanOrEqual(1100);
+    expect(Object.keys(fields).sort()).toEqual([
+      'gapAfterStatement',
+      'longestGapMs',
+      'statements',
+      'totalMs',
+    ]);
+  });
+
   test('a held claim reports the hold even when the run limit config is broken', async () => {
     const [id] = await pendingRuns(1);
     await hold.setHold({ target: { scope: 'install' }, setBy: 'test', reason: null });
@@ -582,7 +608,8 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
           ).toBe(true);
       }
       expect(settled.filter(result => result.status === 'fulfilled')).toHaveLength(3);
-      expect(warnings).toEqual([]);
+      // A claim that waited long for the lock is logged slow; only a retry is a deadlock.
+      expect(warnings.filter(([, event]) => event !== 'db.postgres_transaction_slow')).toEqual([]);
     } finally {
       await writeRunLimit(undefined);
     }

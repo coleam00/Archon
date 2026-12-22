@@ -11,7 +11,11 @@ import {
 } from '@archon/workflows/resource-start-store';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
 import { ENGINE_RESOURCE_PREFIXES } from '@archon/workflows/schemas/resource-name';
-import { loadResourceCapacities } from '../config/concurrency-config';
+import {
+  loadAdmissionConfig,
+  loadResourceCapacities,
+  type AdmissionConfig,
+} from '../config/concurrency-config';
 import { sqlInList } from './sql-in-list';
 import { decideStart, heldRequestStatus, storedBlocker } from '@archon/workflows/start-admission';
 import type {
@@ -53,6 +57,7 @@ import {
   lockAdmission,
   lockResourceSlot,
   lockResourceSlotForAdmission,
+  readAdmissionFacts,
   resourceStartOccupancy,
   parseQueuedResourceStart,
   type TransactionQuery as Query,
@@ -115,14 +120,16 @@ async function admitExisting(
   return { status: 'admitted', requestId: start.id, runId: start.id };
 }
 
+/** Admit or queue a new start. `config` is read before the transaction's admission lock. */
 async function admitResourceStartWithQuery(
   query: Query,
+  config: AdmissionConfig,
   intent: ResourceStartIntent,
   itemId: string | null = null,
   limits: StartLimitColumns = { startLimit: null, grantsLimit: null }
 ): Promise<ResourceStartDisposition> {
   await lockAdmission(query);
-  const { capacity } = await lockResourceSlotForAdmission(query, intent.resource, intent.capacity);
+  const recorded = await lockResourceSlot(query, intent.resource, intent.capacity);
   const existing = await query<RequestRow>(
     'SELECT * FROM remote_agent_resource_start_requests WHERE id = $1',
     [intent.launch.run.id]
@@ -130,7 +137,9 @@ async function admitResourceStartWithQuery(
   if (existing.rows[0]) return disposition(existing.rows[0]);
 
   const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
-  const slot = await resourceStartOccupancy(query, intent.resource, capacity);
+  const facts = await readAdmissionFacts(query, config);
+  const capacity = configuredAdmissionCapacity(facts.config, intent.resource, recorded.capacity);
+  const slot = await resourceStartOccupancy(query, facts, intent.resource, capacity);
   // The binding's caller checked the hold. `overlap` acts on whichever blocker holds the start,
   // except a usage limit (`heldRequestStatus`).
   // The run limit is read only when nothing else holds the start, as it decides only then:
@@ -141,7 +150,7 @@ async function admitResourceStartWithQuery(
     decideStart({ resource }) ??
     decideStart({
       resource,
-      runLimit: await newStartRunLimitFact(query, intent.hostId, intent.resource),
+      runLimit: await newStartRunLimitFact(query, facts, intent.hostId, intent.resource),
     });
   const blocker = storedBlocker(held);
   const status = held && blocker ? heldRequestStatus(held, intent.overlap) : 'queued';
@@ -222,7 +231,8 @@ async function recordSkippedFireNotice(
 export async function admitResourceStart(
   intent: ResourceStartIntent
 ): Promise<ResourceStartDisposition> {
-  return getDatabase().withTransaction(query => admitResourceStartWithQuery(query, intent));
+  const config = await loadAdmissionConfig();
+  return getDatabase().withTransaction(query => admitResourceStartWithQuery(query, config, intent));
 }
 
 export async function admitPendingRun(input: {
@@ -232,11 +242,11 @@ export async function admitPendingRun(input: {
 }): Promise<StartBlocker | null> {
   const launch = preparedWorkflowLaunchSchema.parse(input.launch);
   const id = launch.run.id;
+  const config = await loadAdmissionConfig();
   return getDatabase().withTransaction(async query => {
     await lockAdmission(query);
     // A hand start is checked against its own number and leaves the slot's recorded one.
     await lockResourceSlot(query, input.resource);
-    const capacity = await configuredAdmissionCapacity(input.resource, input.capacity);
     const existing = await query<RequestRow>(
       'SELECT * FROM remote_agent_resource_start_requests WHERE id = $1',
       [id]
@@ -259,23 +269,25 @@ export async function admitPendingRun(input: {
     const topLevel = run.rows[0]?.parent_run_id == null;
     const itemId = run.rows[0]?.item_id;
     const sharers = topLevel ? undefined : await checkoutSharers(query, id, launch.execution.cwd);
+    const facts = await readAdmissionFacts(query, config);
+    const capacity = configuredAdmissionCapacity(facts.config, input.resource, input.capacity);
     const held = decideStart({
       // A child belongs to a parent that already runs: no hold keeps it out of a slot, as the
       // claim lets it through (`decideClaim`).
       holds: topLevel
-        ? await (await readHoldCover(query)).keeping({
+        ? await facts.holds.keeping({
             codebaseId: run.rows[0]?.codebase_id ?? null,
             itemId: itemId == null ? null : String(itemId),
           })
         : [],
       resource: {
-        slot: await resourceStartOccupancy(query, input.resource, capacity, { sharers }),
+        slot: await resourceStartOccupancy(query, facts, input.resource, capacity, { sharers }),
         launch,
         hostId: DIRECT_START_HOST_ID,
         itemId: itemId == null ? null : String(itemId),
       },
       // A sub-run of a counted tree passes.
-      runLimit: await runLimitFact(query, id),
+      runLimit: await runLimitFact(query, facts.config, id),
     });
     // Holds and the limit are thrown: the caller waits for them, not for a resource.
     if (held?.holds === 'hold') throw new StartHeldError(held.by);
@@ -305,12 +317,13 @@ export async function drainResourceStarts(options: {
   resource: string;
   hostId: string;
 }): Promise<(ResourceStartDisposition | ReturnedQueuedStart)[]> {
+  const config = await loadAdmissionConfig();
   return getDatabase().withTransaction(async query => {
-    await lockAdmission(query);
-    const { capacity } = await lockResourceSlotForAdmission(query, options.resource);
-    const slot = await resourceStartOccupancy(query, options.resource, capacity);
+    const facts = await readAdmissionFacts(query, config);
+    const { capacity } = await lockResourceSlotForAdmission(query, facts.config, options.resource);
+    const slot = await resourceStartOccupancy(query, facts, options.resource, capacity);
     const decided: (ResourceStartDisposition | ReturnedQueuedStart)[] = [];
-    for (const start of await drainAdmits(query, options.hostId, options.resource, slot)) {
+    for (const start of await drainAdmits(query, facts, options.hostId, options.resource, slot)) {
       if (await promisedBranch(query, start.launch)) {
         const origin = readResourceStartOrigin(start.launch.run.metadata);
         const launch =
@@ -597,6 +610,7 @@ export async function claimStartBindingPreparation(input: {
 export async function completeStartBindingPreparation(
   input: PreparedBindingInput & { ownerId: string }
 ): Promise<ResourceStartDisposition | HeldPreparation | RefusedPreparation | null> {
+  const config = await loadAdmissionConfig();
   return getDatabase().withTransaction(async query => {
     const binding = await query<Record<string, unknown> & { item_key: string | null }>(
       // Every column `readStoredIntent` reads.
@@ -643,6 +657,7 @@ export async function completeStartBindingPreparation(
     }
     const disposition = await admitResourceStartWithQuery(
       query,
+      config,
       preparedBindingStart(persisted, input),
       item?.id ?? null,
       counted

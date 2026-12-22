@@ -54,6 +54,7 @@ import { getDatabase, getDialect } from './connection';
 import { lockConversationOwnership } from './conversation-ownership';
 import type { TransactionQuery } from './resource-slots';
 import { decideClaim, runLimitFact } from './start-facts';
+import { loadAdmissionConfig } from '../config/concurrency-config';
 import { decideStart } from '@archon/workflows/start-admission';
 import { placeClaimedRun } from './checkout-claim';
 import { continuedItem, ensureItem } from './items';
@@ -222,7 +223,9 @@ export async function createWorkflowRun(data: WorkflowRunInsert): Promise<Workfl
   try {
     return await getDatabase().withTransaction(async query => {
       const held = data.parent_run_id
-        ? decideStart({ runLimit: await runLimitFact(query, data.parent_run_id) })
+        ? decideStart({
+            runLimit: await runLimitFact(query, await loadAdmissionConfig(), data.parent_run_id),
+          })
         : null;
       if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
       return insertWorkflowRun(query, data);

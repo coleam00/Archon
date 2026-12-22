@@ -168,6 +168,8 @@ DATABASE_URL=postgresql://user:password@host:5432/dbname
 
 When PostgreSQL picks a statement or transaction as a deadlock victim or fails it for serialization (SQLSTATE `40P01` or `40001`), the adapter reruns it, up to four attempts in all, with a short growing pause between attempts, and logs `db.postgres_query_retry` or `db.postgres_transaction_retry` at warn level. A transaction reruns from its start. Other errors fail right away.
 
+A transaction that stays open longer than one second logs `db.postgres_transaction_slow` at warn level when it ends, with its statement count (`statements`), its time open (`totalMs`), and the longest time the Archon process took between one statement's result and its next statement (`longestGapMs`, after statement `gapAfterStatement`). No SQL text or parameters are logged. A long gap means the process itself held the transaction open (busy or waiting on other work); a short one means the time went to the server or the network, such as waiting for a lock. Every claim, start, drain, resume and hold change on the install takes one admission lock (PostgreSQL advisory lock 1797) for the rest of its transaction, so a slow transaction holding it delays every machine's admissions.
+
 Schema initialization is serialized rather than retried; the former
 `db.postgres_schema_init_retry` event is no longer emitted. A schema failure logs
 `db.postgres_schema_init_failed` and rejects operations waiting for initialization.
