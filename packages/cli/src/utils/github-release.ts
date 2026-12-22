@@ -39,7 +39,7 @@ export function githubRelease(repo: string, tag: string, githubUrl: string = GIT
 /** The tag `releases/latest` redirects to. */
 export async function latestReleaseTag(repo: string, githubUrl: string = GITHUB): Promise<string> {
   const url = `${githubUrl}/${repo}/releases/latest`;
-  const response = await fetch(url, { redirect: 'manual' });
+  const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(30_000) });
   const location = response.headers.get('location');
   const match =
     response.status >= 300 && response.status < 400 && location

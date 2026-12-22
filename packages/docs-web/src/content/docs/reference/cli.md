@@ -475,12 +475,12 @@ archon plugin list [--updates] [--json]
 
 | Row ends with | Meaning |
 | --- | --- |
-| `up to date` | `update` would change nothing |
-| `update installs <tag or commit>` | `update` would install this. It is the latest release, or the default branch head for a workflow pack, so it can be older than a prerelease you installed by tag |
-| `update to <tag or commit> refused: <reason>` | `update` would refuse it, for example because it requires a newer Archon |
+| `up to date` | The plugin is at the version `update` would resolve to |
+| `update installs <tag or commit>` | `update` would go to this version, and still makes its own checks on the files. It is the latest release, or the default branch head for a workflow pack, so it can be older than a prerelease you installed by tag |
+| `update to <tag or commit> refused: <reason>` | `update` would refuse it, for example because it requires another Archon version. It can name the installed version, after Archon itself changed |
 | `pinned` | A workflow pack you installed at a tag. `update <id>` without a tag moves it to the default branch |
 | `updates with Archon` | A maintained provider, or a forge or chat plugin from the Archon repository. Its version follows Archon's, and [`archon update`](#update) moves it on a release binary |
-| `update unknown: <reason>` | GitHub or the repository could not be read. The other rows are unaffected, and the command still exits 0 |
+| `update unknown: <reason>` | GitHub or the repository could not be read. The other rows keep their answer, and the command still exits 0. A repository that does not respond is given up on after 30 to 60 seconds |
 
 A workflow pack that follows the default branch shows an update after any commit to its repository, also one that does not touch the pack. Without `--updates`, `list` contacts nothing.
 

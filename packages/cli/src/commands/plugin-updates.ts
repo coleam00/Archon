@@ -2,7 +2,8 @@
  * What `archon plugin update <id>` would install for each installed plugin, for
  * `archon plugin list --updates`. It resolves through `resolveSource`, the installer's own
  * lookup, so the answer is current, covers plugins no catalog lists, and cannot disagree
- * with the update it describes. Nothing is downloaded or written.
+ * with the update it describes. Nothing is downloaded or written, so the checks an install
+ * makes on the downloaded files, such as who owns an executable, still happen in `update`.
  */
 import type { PluginReceipt } from '@archon/plugin-manifest';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
@@ -17,10 +18,11 @@ interface UpdateTarget {
 }
 
 export type PluginUpdate =
+  /** Already at the version `update` resolves to, and this Archon accepts it. */
   | { state: 'current' }
   /** The update would install this. It can be older than a version installed by tag. */
   | ({ state: 'available' } & UpdateTarget)
-  /** `update` would refuse this target. */
+  /** `update` would refuse this target, which can be the installed version itself. */
   | ({ state: 'blocked'; reason: string } & UpdateTarget)
   /** A workflow pack installed at a tag the operator chose. */
   | { state: 'pinned' }
@@ -33,7 +35,6 @@ async function updateOf(receipt: PluginReceipt, env: PluginEnvironment): Promise
   if (kind === 'workflow-pack' && receipt.tag !== undefined) return { state: 'pinned' };
   try {
     const source = await resolveSource(parsePluginRef(receipt.id), kind, env);
-    if (source.commit === receipt.commit && source.tag === receipt.tag) return { state: 'current' };
     const target = {
       ...(source.tag !== undefined ? { tag: source.tag } : {}),
       commit: source.commit,
@@ -45,6 +46,7 @@ async function updateOf(receipt: PluginReceipt, env: PluginEnvironment): Promise
     } catch (error) {
       return { state: 'blocked', ...target, reason: (error as Error).message };
     }
+    if (source.commit === receipt.commit && source.tag === receipt.tag) return { state: 'current' };
     return { state: 'available', ...target };
   } catch (error) {
     // One unreachable repository must not hide the other plugins' answers.
