@@ -26,6 +26,7 @@
     "./strip-cwd-env-boot": "./src/strip-cwd-env-boot.ts",
     "./env-loader": "./src/env-loader.ts",
     "./test-utils": "./src/test-utils.ts",
+    "./telemetry": "./src/telemetry.ts",
     "./telemetry-events": "./src/telemetry-events.ts",
     "./plugin-process": "./src/plugin-process.ts",
     "./owned-tree": "./src/owned-tree.ts",
