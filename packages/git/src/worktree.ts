@@ -15,9 +15,9 @@ import { isMissingPathError } from '@archon/paths/missing-path';
 import { readIndexHiding, readRemovalWork, removalWorkReason } from './branch';
 import { execFileAsync } from './exec';
 import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
-import { SHORT_LOCK_WAIT_MS, waitOutGitLocks } from './lock-wait';
 import type { RepoPath, BranchName, WorktreePath, WorktreeInfo } from './types';
 import { toRepoPath, toBranchName, toWorktreePath } from './types';
+import { runWorktreeCommand } from './worktree-command';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -166,19 +166,6 @@ export async function worktreeExists(worktreePath: WorktreePath): Promise<boolea
   }
 }
 
-/** Git's porcelain worktree listing for `repoPath`, read once no other writer is mid-entry. */
-async function readWorktreeListing(repoPath: RepoPath): Promise<string> {
-  const { stdout } = await waitOutGitLocks(
-    () =>
-      execFileAsync('git', ['-C', repoPath, 'worktree', 'list', '--porcelain', '-z'], {
-        timeout: 10000,
-      }),
-    { event: 'worktree_list', path: repoPath },
-    SHORT_LOCK_WAIT_MS
-  );
-  return stdout;
-}
-
 /**
  * List worktrees on local branches for a repository.
  * Detached checkouts and symbolic HEAD refs outside refs/heads/ are excluded.
@@ -189,7 +176,7 @@ async function readWorktreeListing(repoPath: RepoPath): Promise<string> {
  */
 export async function listWorktrees(repoPath: RepoPath): Promise<WorktreeInfo[]> {
   try {
-    const stdout = await readWorktreeListing(repoPath);
+    const stdout = await runWorktreeCommand(repoPath, { run: 'list' });
 
     const worktrees: WorktreeInfo[] = [];
     let currentPath = '';
@@ -273,9 +260,7 @@ export interface WorktreeLock {
 }
 
 /**
- * Release a worktree lock. Git reads every worktree's admin entry to do it, so this
- * briefly waits out one that a concurrent add is still writing. A failure that lasts,
- * such as a worktree that is not locked, still throws.
+ * Release a worktree lock. Throws when the worktree is not locked.
  *
  * There is no counterpart that takes a lock: a worktree Archon creates is locked
  * by `git worktree add --lock`, because taking the lock as a separate step
@@ -285,14 +270,7 @@ export async function unlockWorktree(
   repoPath: RepoPath,
   worktreePath: WorktreePath
 ): Promise<void> {
-  await waitOutGitLocks(
-    () =>
-      execFileAsync('git', ['-C', repoPath, 'worktree', 'unlock', worktreePath], {
-        timeout: 15000,
-      }),
-    { event: 'worktree_unlock', path: repoPath },
-    SHORT_LOCK_WAIT_MS
-  );
+  await runWorktreeCommand(repoPath, { run: 'unlock', path: worktreePath });
 }
 
 /**
@@ -430,11 +408,15 @@ export async function removeWorktree(
   repoPath: RepoPath,
   worktreePath: WorktreePath
 ): Promise<void> {
-  if ((await readIndexHiding(worktreePath)).flaggedFile) {
-    throw new Error(`Worktree ${worktreePath} ${removalWorkReason('flagged_file')}`);
-  }
-  await execFileAsync('git', ['-C', repoPath, 'worktree', 'remove', worktreePath], {
-    timeout: 30000,
+  await runWorktreeCommand(repoPath, {
+    run: 'remove',
+    path: worktreePath,
+    force: async () => {
+      if ((await readIndexHiding(worktreePath)).flaggedFile) {
+        throw new Error(`Worktree ${worktreePath} ${removalWorkReason('flagged_file')}`);
+      }
+      return 'none';
+    },
   });
 }
 
@@ -505,14 +487,12 @@ async function resolvePrimaryCheckout(
   path: string,
   identity: GitCheckoutIdentity
 ): Promise<RepoPath> {
-  const { stdout: worktreeList } = await execFileAsync('git', [
-    '--git-dir',
-    identity.commonGitDir,
-    'worktree',
-    'list',
-    '--porcelain',
-  ]);
-  const firstWorktree = /^worktree (.+)$/m.exec(worktreeList)?.[1];
+  const listing = await runWorktreeCommand({ gitDir: identity.commonGitDir }, { run: 'list' });
+  // Git lists the primary checkout first.
+  const firstWorktree = listing
+    .split('\0')
+    .find(field => field.startsWith('worktree '))
+    ?.slice('worktree '.length);
   if (firstWorktree && resolve(firstWorktree) !== resolve(identity.commonGitDir)) {
     return toRepoPath(firstWorktree);
   }
@@ -705,7 +685,7 @@ export async function readWorktreeRegistration(
   repoPath: RepoPath,
   worktreePath: string
 ): Promise<{ lockReason: string | null } | null> {
-  const stdout = await readWorktreeListing(repoPath);
+  const stdout = await runWorktreeCommand(repoPath, { run: 'list' });
   // Resolved before the loop, so a path whose form cannot be known fails even when Git lists none.
   const target = await canonicalPath(worktreePath);
   // -z ends each field with NUL and each record with an extra NUL.

@@ -39,6 +39,7 @@ import { hostname } from 'node:os';
 import { lstat, open, readdir, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { execFileAsync, GitFailure } from '@archon/git';
+import { runWorktreeCommand, type RepoWithRunner } from '@archon/git/worktree-command';
 import { createLogger } from '@archon/paths';
 import { isPidProvablyGone } from '@archon/paths/process-owner';
 import {
@@ -144,11 +145,7 @@ export async function releaseRunScratch(
     (await scratchParentIsDirectory(artifactsDir, logContext)) &&
     (await isDirectory(getRunScratchDir(artifactsDir), logContext))
   ) {
-    await deregisterScratchWorktrees(
-      hostGit(run.working_path),
-      getRunScratchDir(artifactsDir),
-      logContext
-    );
+    await deregisterScratchWorktrees(run.working_path, getRunScratchDir(artifactsDir), logContext);
   }
   await removeScratchAndCaches(artifactsDir, logContext, caches);
 }
@@ -194,11 +191,11 @@ export async function releaseNodeScratch({
     // worktree's files left its registration behind, and only Git knows it. A link in
     // place of the directory is never followed, so it is only removed.
     if (!stat || stat.isDirectory()) {
-      const git =
+      const repo =
         execContext.kind === 'container'
-          ? await containerGit(execContext, repoPath, logContext)
-          : hostGit(repoPath);
-      if (git) await deregisterScratchWorktrees(git, scratchDir, logContext);
+          ? await containerRepo(execContext, repoPath, logContext)
+          : repoPath;
+      if (repo) await deregisterScratchWorktrees(repo, scratchDir, logContext);
     }
     await rm(scratchDir, { recursive: true, force: true });
   } catch (error) {
@@ -224,38 +221,33 @@ export async function nodeScratchRootIsDirectory(
 }
 
 /**
-/** Runs `git` against one repository, on the host or in the run's container. */
-type RepoGit = (args: string[], timeout: number) => Promise<{ stdout: string }>;
-
-function hostGit(repoPath: string): RepoGit {
-  return (args, timeout) => execFileAsync('git', ['-C', repoPath, ...args], { timeout });
-}
-
-/**
- * Git in the run's container, or undefined when the container's checkout is not a
- * repository (a folder project), which has no worktrees to deregister. The container's
- * own failures are not that answer: they are logged and nothing is deregistered.
+ * The repository as git in the run's container sees it, or undefined when the container's
+ * checkout is not a repository (a folder project), which has no worktrees to deregister. The
+ * container's own failures are not that answer: they are logged and nothing is deregistered.
  */
-async function containerGit(
+async function containerRepo(
   execContext: Extract<ExecutionContext, { kind: 'container' }>,
   repoPath: string,
   logContext: Record<string, unknown>
-): Promise<RepoGit | undefined> {
+): Promise<RepoWithRunner | undefined> {
   const marker = await probeContainerMarker(repoPath, execContext);
   if (marker === 'none') return undefined;
   if (marker === 'failed') {
     getLog().warn({ ...logContext, path: repoPath }, 'run_scratch.container_probe_failed');
     return undefined;
   }
-  return (args, timeout) =>
-    execFileAsync(
-      'docker',
-      buildSubprocessDockerArgs(execContext, 'git', ['-C', repoPath, ...args], {
-        cwd: repoPath,
-        env: {},
-      }),
-      { timeout }
-    );
+  return {
+    path: repoPath,
+    git: (args, timeout) =>
+      execFileAsync(
+        'docker',
+        buildSubprocessDockerArgs(execContext, 'git', ['-C', repoPath, ...args], {
+          cwd: repoPath,
+          env: {},
+        }),
+        { timeout }
+      ),
+  };
 }
 
 /**
@@ -268,7 +260,7 @@ async function containerGit(
  * rest of scratch.
  */
 async function deregisterScratchWorktrees(
-  git: RepoGit,
+  repo: string | RepoWithRunner,
   scratchDir: string,
   logContext: Record<string, unknown>
 ): Promise<void> {
@@ -284,15 +276,17 @@ async function deregisterScratchWorktrees(
     // container mounts it at the path as given, so that form is matched too.
     // The parent is resolved, not `scratchDir` itself, which a node may have deleted.
     const roots = [scratchDir, join(await realpath(dirname(scratchDir)), basename(scratchDir))];
-    const { stdout } = await git(['worktree', 'list', '--porcelain', '-z'], 10000);
-    for (const field of stdout.split('\0')) {
+    const listing = await runWorktreeCommand(repo, { run: 'list' });
+    for (const field of listing.split('\0')) {
       if (!field.startsWith('worktree ')) continue;
       const path = field.slice('worktree '.length);
       if (!roots.some(root => isPathInside(root, path, { includeRoot: true }))) continue;
-      // `--force`: a scratch worktree is throwaway, and uncommitted changes must not keep it.
-      await git(['worktree', 'remove', '--force', path], 30000).catch((error: unknown) => {
-        warn(path, error);
-      });
+      // A scratch worktree is throwaway, and uncommitted changes must not keep it.
+      await runWorktreeCommand(repo, { run: 'remove', path, force: 'uncommitted' }).catch(
+        (error: unknown) => {
+          warn(path, error);
+        }
+      );
     }
   } catch (error) {
     // A run outside a git repository has no worktrees to deregister.
