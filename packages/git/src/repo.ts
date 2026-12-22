@@ -468,20 +468,21 @@ function stderrOf(error: unknown): string {
 }
 
 /**
- * Git reports these causes only as stderr lines, not exit codes. Matching whole
- * fatal lines keeps a URL, path, or branch name from changing the result. An
- * HTTP 403 matches on curl's status text ending a fatal line, whatever prefix
- * precedes it. The cause only chooses the guidance a GitResult reports; it
- * never decides retry.
+ * Git reports these causes only as stderr lines, not exit codes. Anchoring each
+ * match to its line keeps a URL, path, or branch name from changing the result.
+ * An HTTP 403 matches on curl's status text ending a fatal line, whatever prefix
+ * precedes it. Git ends most SSH and file:// failures with "Could not read from
+ * remote repository." whatever the cause, so that line must not be matched. The
+ * cause only chooses the guidance a GitResult reports; it never decides retry.
  */
 function reportedCause(error: unknown): 'missing' | 'denied' | 'no_space' | undefined {
   const stderr = stderrOf(error);
-  if (/^fatal: repository '.*' not found\r?$/m.test(stderr)) return 'missing';
+  if (/^(?:fatal: repository '.*' not found|ERROR: Repository not found\.)\r?$/m.test(stderr))
+    return 'missing';
   if (
     /^fatal: (?:Authentication failed for|could not read (?:Username|Password) for) '/m.test(
       stderr
     ) ||
-    /^fatal: Could not read from remote repository\.\r?$/m.test(stderr) ||
     /^fatal: .*The requested URL returned error: 403\r?$/m.test(stderr)
   )
     return 'denied';
@@ -526,12 +527,7 @@ export async function cloneRepository(
       { url: shownUrl, targetPath, errorMessage: sanitizedMessage },
       'clone_repository_failed'
     );
-    // GitHub over SSH prints this before the generic "Could not read from remote
-    // repository" line. Dev reported it as not found on clone but as denied on
-    // fetch, so only clone reads it.
-    const cause = /^ERROR: Repository not found\.\r?$/m.test(stderrOf(error))
-      ? 'missing'
-      : reportedCause(error);
+    const cause = reportedCause(error);
     if (cause === 'missing') return { ok: false, error: { code: 'not_a_repo', path: shownUrl } };
     if (cause === 'denied')
       return { ok: false, error: { code: 'permission_denied', path: shownUrl } };
