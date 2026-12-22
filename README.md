@@ -215,13 +215,13 @@ POSTHOG_API_KEY=off   # off | 0 | false | disabled | "" all disable
 
 CI environments (`CI=true`) are auto-disabled: forks running fixtures in GitHub Actions, CircleCI, etc. do not send events.
 
-A repository's `.archon/.env` can turn telemetry off for commands run in it. A repository's env files cannot turn telemetry back on for you, or change where events go. `env:` in its `.archon/config.yaml` is not covered; see [telemetry settings](https://archon.diy/reference/configuration/#telemetry).
+A repository can turn telemetry off for work inside it. The telemetry variables in its env files or its `.archon/config.yaml` can never turn telemetry on for you or choose where events go; see [telemetry settings](https://archon.diy/reference/configuration/#telemetry).
 
 **Check the current state:** run `archon telemetry status` to see whether telemetry is enabled, why (if not), the install UUID, and the active host. Run `archon telemetry reset` to rotate the install UUID. `archon doctor` also surfaces the current state in its check list.
 
 Shutdown gives pending telemetry a 75 ms flush window, then cancels outstanding requests. Slow or unreachable ingestion can lose events; it does not hold up command exit. Far from the ingest host (for example, about 250 ms TLS handshake from Europe to the default US host), events from short commands like `--help` are usually dropped; longer commands flush in the background while they run.
 
-Self-host PostHog or use a different project by setting `POSTHOG_API_KEY` and `POSTHOG_HOST` in your environment or `~/.archon/.env`. A repository's `.archon/.env` cannot set them.
+Self-host PostHog or use a different project by setting `POSTHOG_API_KEY` and `POSTHOG_HOST` in your environment or `~/.archon/.env`. A repository cannot set them for Archon.
 
 ## Contributing
 

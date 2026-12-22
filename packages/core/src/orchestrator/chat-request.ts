@@ -38,6 +38,7 @@ import { getCodebaseEnvVars } from '../db/env-vars';
 import { generateTitle } from '../services/title-credential';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
 import { getLog } from './agent-log';
+import { withoutTelemetryChoice } from '@archon/paths/telemetry-env';
 import { TURN_CREDENTIAL_ENV } from '@archon/paths/turn-credential-env';
 
 export function applyPresetToRequestOptions(
@@ -410,7 +411,7 @@ export async function prepareChatTurnRequest(
     providerKey,
     chatRequest.model
   );
-  const baseEnv = { ...(config.envVars ?? {}), ...dbEnvVars };
+  const baseEnv = withoutTelemetryChoice({ ...config.envVars, ...dbEnvVars });
   const caps = getProviderCapabilities(providerKey);
   const systemAppend = await buildOrchestratorSystemAppend(
     conversation,
@@ -441,10 +442,7 @@ export async function prepareChatTurnRequest(
 
   const titleRequest =
     !conversation.title && !trimmedMessage.startsWith('/')
-      ? usableTitleRequest(aiProfile, configuredProviderKey, config, {
-          ...(config.envVars ?? {}),
-          ...dbEnvVars,
-        })
+      ? usableTitleRequest(aiProfile, configuredProviderKey, config, baseEnv)
       : undefined;
   if (titleRequest) {
     void generateTitle(conversation.id, message, titleRequest, cwd, conversation.codebase_id);
