@@ -17,8 +17,12 @@ mock.module('./connection', () => ({
   getDialect: () => sqliteDialect,
   getDatabaseType: () => 'sqlite',
 }));
-const { createCodebase, createManagedCodebase, listCodebases, removeUnregisteredCheckout } =
-  await import('./codebases');
+const { createCodebase, createManagedCodebase, listCodebases, withRegistrationLock } = await import(
+  './codebases'
+);
+const { removeCheckoutUnlessRegistered } = await import(
+  '../services/project-registration-identity'
+);
 
 afterAll(async () => {
   for (const db of databases) await db.close();
@@ -91,7 +95,7 @@ test('checkout cleanup lets another connection write while it removes the checko
       await expect(access(checkout)).rejects.toMatchObject({ code: 'ENOENT' });
       await rm(detached, { recursive: true });
     });
-    await removeUnregisteredCheckout(checkout, remove);
+    await removeCheckoutUnlessRegistered({ withRegistrationLock }, checkout, remove);
     expect(remove).toHaveBeenCalledTimes(1);
   } finally {
     contender.close();
@@ -103,7 +107,7 @@ test('checkout cleanup leaves a checkout registered on another connection', asyn
   await mkdir(checkout);
   await createCodebase({ name: 'owner', kind: 'folder', default_cwd: checkout });
   const remove = mock(async () => {});
-  await removeUnregisteredCheckout(checkout, remove);
+  await removeCheckoutUnlessRegistered({ withRegistrationLock }, checkout, remove);
   expect(remove).not.toHaveBeenCalled();
   await access(checkout);
 });

@@ -10,6 +10,7 @@ import { ACTIVE_CONTAINER_ENVIRONMENT_PREDICATE } from './isolation-environment-
 import { assertAbsoluteDefaultCwd, defaultCwdKey, isSameDefaultCwd } from './codebase-path';
 export { InvalidCodebaseDefaultCwdError } from './codebase-path';
 import { pool, getDatabase, getDatabaseType, getDialect } from './connection';
+import type { IDatabase } from './adapters/types';
 import {
   codebaseUpdateFields,
   type Codebase,
@@ -26,7 +27,6 @@ import {
 } from '@archon/paths';
 import {
   allocateProjectName,
-  removeCheckoutUnlessRegistered,
   resolveRegistrationUrl,
 } from '../services/project-registration-identity';
 import {
@@ -102,14 +102,7 @@ async function insertCodebase(
           readIdentity
         );
   let placed = false;
-  const result = await getDatabase().withTransaction(async query => {
-    // Share the rename lock: a concurrent rename must not take the new registration's name.
-    if (getDatabaseType() === 'postgresql') {
-      await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-        CODEBASE_IDENTITY_LOCK,
-      ]);
-    }
-    const registered = await query<Codebase>('SELECT * FROM remote_agent_codebases');
+  const result = await registrationTransaction(async (query, registered) => {
     let project = { ...data, kind: data.kind ?? 'repo' };
     if (managed) {
       if (project.repository_url)
@@ -121,7 +114,7 @@ async function insertCodebase(
       if (segments.length > 2 && segments.every(segment => parseOwnerRepo(`owner/${segment}`))) {
         project.name = `${segments[0]}/${segments.slice(1).join('-')}`;
       }
-      const name = allocateProjectName(project, registered.rows);
+      const name = allocateProjectName(project, registered);
       const identity = parseOwnerRepo(name);
       project = {
         ...project,
@@ -131,12 +124,7 @@ async function insertCodebase(
           : project.default_cwd,
       };
     }
-    await assertProjectRegistrationAvailable(
-      project,
-      registered.rows,
-      knownIdentities,
-      readIdentity
-    );
+    await assertProjectRegistrationAvailable(project, registered, knownIdentities, readIdentity);
     // PostgreSQL reruns this callback after a deadlock or serialization failure
     // (`retryConflicts`); the checkout must move only once.
     if (place && !placed) {
@@ -166,23 +154,33 @@ async function insertCodebase(
   return validateCodebase(result.rows[0]);
 }
 
-export async function removeUnregisteredCheckout(
-  path: string,
-  remove: (detached: string) => Promise<void>
-): Promise<void> {
-  await removeCheckoutUnlessRegistered(path, remove, detachIfUnregistered =>
-    getDatabase().withTransaction(async query => {
-      // SQLite holds its write lock from BEGIN, before filesystem ownership is checked.
-      if (getDatabaseType() === 'postgresql') {
-        await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-          CODEBASE_IDENTITY_LOCK,
-        ]);
-      }
-      await detachIfUnregistered(
-        async () => (await query<Codebase>('SELECT * FROM remote_agent_codebases')).rows
-      );
-    })
-  );
+// Retain the shipped rename lock key so registrations serialize with older binaries' renames too.
+const CODEBASE_IDENTITY_LOCK = JSON.stringify(['codebase-rename']);
+
+type TransactionQuery = Parameters<Parameters<IDatabase['withTransaction']>[0]>[0];
+
+/**
+ * A transaction that holds the lock registrations, renames and checkout placement share, with
+ * every row as stored. PostgreSQL reruns `work` after a deadlock or serialization failure.
+ */
+async function registrationTransaction<T>(
+  work: (query: TransactionQuery, registered: readonly Codebase[]) => Promise<T>
+): Promise<T> {
+  return getDatabase().withTransaction(async query => {
+    // SQLite holds its write lock from BEGIN.
+    if (getDatabaseType() === 'postgresql') {
+      await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        CODEBASE_IDENTITY_LOCK,
+      ]);
+    }
+    return work(query, (await query<Codebase>('SELECT * FROM remote_agent_codebases')).rows);
+  });
+}
+
+export async function withRegistrationLock<T>(
+  work: (registered: readonly Codebase[]) => Promise<T>
+): Promise<T> {
+  return registrationTransaction((_query, registered) => work(registered));
 }
 
 export async function getCodebase(id: string): Promise<Codebase | null> {
@@ -373,9 +371,6 @@ export class CodebaseStorageIdentityChangeError extends Error {
   }
 }
 
-// Retain the shipped rename lock key so registrations serialize with older binaries' renames too.
-const CODEBASE_IDENTITY_LOCK = JSON.stringify(['codebase-rename']);
-
 export interface RenamedCodebase {
   project: Codebase;
   /** The checkout's git remotes that now point at the new repository. */
@@ -417,13 +412,7 @@ export async function renameCodebase(
         );
   const remotes = new Set<string>();
   let release = false;
-  const previous = await getDatabase().withTransaction(async query => {
-    if (getDatabaseType() === 'postgresql') {
-      await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-        CODEBASE_IDENTITY_LOCK,
-      ]);
-    }
-    const { rows } = await query<Codebase>('SELECT * FROM remote_agent_codebases');
+  const previous = await registrationTransaction(async (query, rows) => {
     const row = rows.find(codebase => codebase.id === id);
     if (!row) throw new CodebaseNotFoundError(id);
     const current = validateCodebase(row);

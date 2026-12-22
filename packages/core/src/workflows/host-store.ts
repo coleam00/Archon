@@ -25,22 +25,19 @@ export interface IWorkflowHostStore {
      * `place` puts the project's checkout at its `default_cwd`. It runs at most once, under the
      * registration lock, after the registration is found available and before the row is
      * written; a throw refuses the registration. The store does not undo it when the write then
-     * fails: the caller removes the checkout with `removeUnregisteredCheckout`.
+     * fails: the caller removes the checkout with `removeCheckoutUnlessRegistered`.
      */
     createCodebase(
       data: CreateCodebaseInput,
       options?: { place?: () => Promise<void> }
     ): Promise<Codebase>;
     /**
-     * Under the registration lock, check ownership and move an unregistered checkout aside.
-     * `remove` receives the moved path and runs after the lock is released, also when the
-     * locked step fails after the move; a registered checkout is left in place and `remove`
-     * is not called.
+     * Run `work` under the lock that registrations, renames and checkout placement share, with
+     * every row as stored, read once the lock is held. PostgreSQL can run `work` again after a
+     * conflict, so it must be safe to repeat. Keep it short, never a clone or a recursive
+     * delete: other writers wait for it. It must not call the store, whose lock it holds.
      */
-    removeUnregisteredCheckout(
-      path: string,
-      remove: (detached: string) => Promise<void>
-    ): Promise<void>;
+    withRegistrationLock<T>(work: (registered: readonly Codebase[]) => Promise<T>): Promise<T>;
     updateCodebase(target: Pick<Codebase, 'id' | 'name'>, data: UpdateCodebaseInput): Promise<void>;
     getCodebaseCommands(id: string): Promise<Codebase['commands']>;
     updateCodebaseCommands(id: string, commands: Codebase['commands']): Promise<void>;
