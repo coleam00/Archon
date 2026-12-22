@@ -11,7 +11,7 @@ const DOCS_DIRECTORY = 'packages/docs-web/';
  * An entry ending in `/` matches a directory, anything else matches one file. Each is here
  * because a named check reads it:
  *   - Pack prompts (`commands/`) and `.shared/` documents under `.archon/workflows/` are read
- *     by the bundle tests and embedded into the binary by `scripts/build-binaries.sh`
+ *     by the bundle tests and embedded into the binary by `scripts/compile-archon.ts`
  *     (`serve-binary`); `isPackPrompt` matches them. Pack READMEs and design notes are prose
  *     unless a test reads them.
  *     Every other file under `.archon/workflows/` is not Markdown, so it runs the suite anyway.
@@ -313,7 +313,7 @@ export function shouldRunEveryJob(
  *     these.
  *   - `docker-build`: the image recipe, its entrypoint, and the scripts the build and its
  *     upgrade test run. The image also copies every package, which is why the push builds it.
- *   - `serve-binary`: the script that compiles the release binaries, and the release smoke entry
+ *   - `serve-binary`: the scripts that build and compile the release binaries, and the release smoke entry
  *     point the job runs against them with the smoke scripts it calls.
  */
 const PUSH_ONLY_MODES = {
@@ -328,6 +328,8 @@ const PUSH_ONLY_MODES = {
   ],
   'serve-binary': [
     'scripts/build-binaries.sh',
+    'scripts/compile-archon.ts',
+    'scripts/generate-bundled-defaults.ts',
     'scripts/plugin-companion-sources.ts',
     'scripts/smoke-release-binaries.ts',
     'scripts/smoke-serve.ts',

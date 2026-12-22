@@ -167,7 +167,9 @@ The `.github/workflows/release.yml` workflow:
 2. **Build job** (runs in parallel for each platform):
    - Sets up Bun
    - Installs dependencies
-   - Compiles binary with `bun build --compile`
+   - Builds the binaries with `scripts/build-binaries.sh`, which compiles each one through
+     `scripts/compile-archon.ts` (build-time constants and embedded packs are substituted at
+     compile time; the checkout is never rewritten)
    - Uploads as artifact
 
 3. **Release job** (runs after all builds complete):
