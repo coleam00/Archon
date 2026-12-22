@@ -150,6 +150,7 @@ export class InMemoryStore {
       [...this.runs.values()].filter(r => r.parent_run_id === parentRunId).map(r => this.clone(r))
     );
 
+  listHolds: IWorkflowStore['listHolds'] = async () => ({ holds: [], allows: [] });
   getRunAncestry = (runId: string): Promise<WorkflowRun[]> => {
     const out: WorkflowRun[] = [];
     const seen = new Set([runId]);

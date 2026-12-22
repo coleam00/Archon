@@ -490,7 +490,10 @@ const undrainedStartItemSchema = z
       'A queued start on a host no drain of this install covers. It waits until that host drains, or until the operator drains that host on the machine (on the CLI: `archon trigger drain --host`).',
   });
 
-/** A start waiting on a host: a binding start not yet prepared, or a queued request. */
+/**
+ * A start waiting on a host: a binding start not yet prepared, a queued request, or a file-store
+ * receipt document that does not read.
+ */
 const drainFailedStartSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('trigger'),
@@ -499,6 +502,7 @@ const drainFailedStartSchema = z.discriminatedUnion('kind', [
     workflow: z.string().nullable(),
   }),
   z.object({ kind: z.literal('queued'), requestId: z.string(), resource: z.string() }),
+  z.object({ kind: z.literal('damaged_receipt'), document: z.string() }),
 ]);
 
 const drainFailedItemSchema = z
@@ -509,7 +513,10 @@ const drainFailedItemSchema = z
      * A host whose last drain failed (`recordHostDrain`). `starts` are the starts waiting on
      * it, at least one: binding starts not yet prepared (what a run end on a replaced engine
      * leaves, or one whose stored row does not read, with `workflow` null) and queued
-     * requests. They wait for the next drain or wake pass. `cause` is the failure as the drain
+     * requests. A file-store receipt document that does not read names no receipt or binding,
+     * so it is listed as `damaged_receipt` with `document`, its path under the store directory;
+     * it fails every host's drain, so it is listed on every host whose drain failed. They wait
+     * for the next drain or wake pass. `cause` is the failure as the drain
      * reported it. A host with a queued request whose launch does not read is listed as that
      * request's `unreadable_start` instead, which carries this failure. `drainWith` drains the
      * host again once the cause is fixed. `pausedAt` is when the host started failing.

@@ -847,7 +847,8 @@ See the [metrics guide](/guides/metrics/).
 Archon's forge seam, so the browser never calls it:
 
 - `issue=` (repeatable): an issue number. Each answers `{ number, title, state, url, pending }`;
-  the fields are null while the forge has not answered or could not.
+  the fields are null while the forge has not answered or could not. When it could not, a
+  `reason` says why.
 - `changeRun=` and `changeUrl=` (repeatable, paired by position): a run and the change URL it
   delivered. `branchRun=` (repeatable): a run that delivered a change but named no URL; the
   pull request is searched on the branches its item's runs recorded, newest first. Each answers

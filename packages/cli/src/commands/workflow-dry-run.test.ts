@@ -776,3 +776,29 @@ describe('dryRunDefinitions', () => {
     }
   });
 });
+
+describe('workflowDryRunCommand — include-only block', () => {
+  it('refuses a block with a session input before simulating it', async () => {
+    const consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
+    const dryRun = await import('@archon/workflows/dry-run');
+    (dryRun.dryRunWorkflow as ReturnType<typeof mock>).mockClear();
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+      workflows: [
+        makeTestWorkflowWithSource(
+          { name: 'review-cycle', inputs: { implementor: { session: true } } },
+          'project'
+        ),
+      ],
+      errors: [],
+    });
+    try {
+      await expect(
+        dryRunOn(createTestWorkflowHost(), '/repo/root', 'review-cycle', 'go', {})
+      ).rejects.toThrow(/session input 'implementor'.*must be included/);
+      expect(dryRun.dryRunWorkflow).not.toHaveBeenCalled();
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+});

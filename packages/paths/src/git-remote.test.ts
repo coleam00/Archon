@@ -232,6 +232,9 @@ describe('maskRemoteCredentialsInText', () => {
       'token ghp_x rejected for https://ghp_x@github.com/acme/app',
       'token *** rejected for https://***@github.com/acme/app',
     ],
+    // git ends the login at the first `@` before the first `/`, so it sends `pass` and `tok`.
+    ['https://user:pass@host/one@v2.git', 'failed with pass here', 'failed with *** here'],
+    ['https://tok@en@host/r.git', 'token tok rejected', 'token *** rejected'],
   ])('masks the login of known address %s everywhere', (address, text, expected) => {
     expect(maskRemoteCredentialsInText(text, [address])).toBe(expected);
   });

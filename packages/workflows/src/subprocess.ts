@@ -11,7 +11,7 @@ import {
 } from '@archon/paths/credential-redaction';
 import { logExecOutput } from './logger';
 import { endKeptTrees, forgetRunTrees, keepForRun, outputEnds } from './run-trees';
-import { GIT_CREDENTIAL_ENV_KEY } from './run-git-credential-binding';
+import { GIT_CREDENTIAL_ENV_KEY } from '@archon/paths/github-token-env';
 
 export { retainStreamTail } from './executor-shared';
 
