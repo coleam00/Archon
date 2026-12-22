@@ -826,7 +826,7 @@ Commands:
   project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
                              Register a project before its first run: clone --url, or register --path in place
                              (--folder for a directory to run in place, with or without git)
-  project rename --project <id|name> --name <name> [--data-file <path|->] [--json]
+  project rename --project <id|name> --name <name> [--repository <owner/repo>] [--data-file <path|->] [--json]
                              Rename a project; refused when another project has the name
   project move --project <id|name> --path <path> [--data-file <path|->] [--json]
                              Move a project to another checkout path; refused on a held checkout or a storage move
@@ -836,6 +836,12 @@ Commands:
                              Remove a project and its worktrees; refused (exit 2) while work holds its checkouts
   trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
+  event <list|add|set|remove|source|move>
+                             List and change the event sources and bindings that start work;
+                             a running watcher takes a change on its next pass
+  event list [--project <id|name|key>] [--data-file <path|->] [--json]
+                             List each project's event bindings: what each starts, how it is served, its last read and
+                             fault; its fire-only bindings with their command; and the watchers
   hold set [--project <id|name|key>] [--item <key>] [--install] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Hold new runs on a --project, an --item in it, or the whole --install;
                              running runs continue

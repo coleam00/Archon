@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
@@ -382,7 +383,7 @@ describe('an installed job across an upgrade', () => {
   // Bun's resolved path, installs the wake job through its real configuration. However the
   // launch's PATH reads (a service PATH without the link, a cwd .env naming PATH that the boot
   // leaves to the inherited value, a home .env replacing it), the job records the same
-  // executable, then the absolute entry script. On a host whose bun is a Homebrew link, that
+  // executable, then the CLI's own entry. On a host whose bun is a Homebrew link, that
   // executable is the link.
   itOnPosixHost.each([
     ['the inherited PATH', {}],
@@ -411,7 +412,7 @@ describe('an installed job across an upgrade', () => {
       const recorded = readMacosLaunchAgent(await readFile(child.stdout.toString().trim(), 'utf8'));
       expect(recorded?.programArguments).toEqual([
         stableExecutable(process.execPath),
-        fixture,
+        ...archonCliInvocation().slice(1),
         'workflow',
         'wake',
         '--watch',
@@ -982,7 +983,8 @@ describe('workflow wake native schedule', () => {
       ]);
       // The executable by the link that outlives an upgrade, when there is one.
       expect(generated.programArguments[0]).toBe(stableExecutable());
-      expect(generated.programArguments[1]).toBe(resolve(process.argv[1]));
+      const [, ...entry] = archonCliInvocation();
+      expect(generated.programArguments.slice(1, -4)).toEqual(entry);
       expect(generated.workingDirectory).toBe(archonHomeIdentity(generated.archonHome));
       expect(generated.path).toBe(process.env.PATH ?? '');
       expect(generated.output).toBe('discard');

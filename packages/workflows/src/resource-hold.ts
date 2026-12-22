@@ -27,6 +27,7 @@ import {
   type PreparedWorkflowLaunch,
 } from './schemas/resource-start';
 import { describeRunLimit, type RunLimit } from './schemas/run-limit';
+import { runStopRequest } from './schemas/run-stop-request';
 import { START_WAIT_METADATA_KEY, type StartWait } from './schemas/start-wait';
 import { StartHeldError, RunLimitError } from './store/errors';
 import { describeHolds, type Hold } from './schemas/hold';
@@ -84,9 +85,9 @@ export async function checkoutHold(
   const holder = await deps.store.getWorkflowRun(holderRunId);
   const by = `run ${holderRunId}${holder ? ` of workflow '${holder.workflow_name}'` : ''}`;
   const cancel = spellRunCommand(platform, 'cancel', workflowRun.id);
-  // A paused holder ends only once it is answered, so the wait says how.
+  // A paused holder ends only once it is answered, so the wait says how; one asked to stop ends itself.
   const answer =
-    holder?.status === 'paused'
+    holder?.status === 'paused' && runStopRequest(holder) === undefined
       ? ` That run is paused; to let it continue:\n${pausedRunActionLines(platform, holder)}`
       : ' ';
   return {

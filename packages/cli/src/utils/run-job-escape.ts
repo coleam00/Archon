@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { createConnection, createServer, type Socket } from 'node:net';
 import type { Readable, Writable } from 'node:stream';
-import { resolve } from 'node:path';
 import { parseArgs } from 'util';
 import { BUNDLED_IS_BINARY, createLogger } from '@archon/paths';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { cliArgOptions } from '../args';
 import { withDrainedExit } from './exit-with-drain';
 import { writeStderr, writeStdout } from './stdout';
@@ -41,12 +41,6 @@ export const RUN_JOB_ESCAPE_BUN_CONFIG_ARG = `--config=${process.platform === 'w
 const BROKER_ENV = 'ARCHON_RUN_JOB_ESCAPE_BROKER';
 const BROKER_READY = 'ready\n';
 const BROKER_STARTUP_TIMEOUT_MS = 10_000;
-
-function brokerProgram(): [string, ...string[]] {
-  return BUNDLED_IS_BINARY
-    ? [process.execPath]
-    : [process.execPath, resolve(import.meta.dir, '..', 'cli.ts')];
-}
 
 /** One CLI invocation for the broker to run outside the job. */
 export interface EscapedInvocation {
@@ -266,7 +260,7 @@ export async function startTriggerExecutor(
     code = await relayOutsideRunJob(
       pipe,
       {
-        argv: [...brokerProgram(), ...args],
+        argv: [...archonCliInvocation(), ...args],
         cwd: launch.cwd,
         env: launch.env,
         log: launch.log,
@@ -357,7 +351,7 @@ export interface RunJobEscapeServer {
 /** Serve one broker connection: run the first invocation it sends. */
 export function acceptRelayConnection(
   socket: Socket,
-  program: readonly [string, ...string[]] = brokerProgram()
+  program: readonly [string, ...string[]] = archonCliInvocation()
 ): void {
   // A launcher killed mid-invocation breaks only its own connection. Unhandled, the error
   // would end the broker and every later detached launch of the run. The relayed command
@@ -376,7 +370,7 @@ export function acceptRelayConnection(
 /** Serve relayed invocations on `pipe`. */
 export async function serveRunJobEscape(
   pipe: string,
-  program: readonly [string, ...string[]] = brokerProgram()
+  program: readonly [string, ...string[]] = archonCliInvocation()
 ): Promise<RunJobEscapeServer> {
   const server = createServer(socket => acceptRelayConnection(socket, program));
   await new Promise<void>((resolveListen, reject) => {
@@ -400,7 +394,7 @@ export async function serveRunJobEscape(
  */
 export async function startRunJobEscapeBroker(): Promise<string> {
   const pipe = `\\\\.\\pipe\\archon-run-escape-${randomUUID()}`;
-  const program = brokerProgram();
+  const program = archonCliInvocation();
   const args = program.slice(1);
   const broker = spawn(
     program[0],
@@ -495,7 +489,7 @@ export async function escapeRunJobIfRequested(
   if (pipe === undefined || !isDetachedLaunch(args)) return;
   await withDrainedExit(() =>
     relayOutsideRunJob(pipe, {
-      argv: [...brokerProgram(), ...args],
+      argv: [...archonCliInvocation(), ...args],
       cwd: process.cwd(),
       env: inheritedEnv,
     })

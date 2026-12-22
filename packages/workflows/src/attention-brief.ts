@@ -44,7 +44,7 @@ export function heldItemLead(item: RunAttentionQueueItem): string {
     case 'unreadable':
       return unreadableRunLines(CLI_WORKFLOW_SURFACE, { ...item, runId: item.run.id })[0] ?? '';
     case 'stopping':
-      return `running, stopping since ${item.stopRequested.at}; its executor records it cancelled, nobody has to act`;
+      return `stopping since ${item.stopRequested.at}; its executor records it cancelled, nobody has to act`;
     case 'owner_lost': {
       // It still holds what it took: its item, and the slot of a resource it runs under.
       const holding = item.item === undefined ? '' : `, holding item ${item.item.key}`;

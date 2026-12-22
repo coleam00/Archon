@@ -39,6 +39,7 @@ import {
   usageLimitedStartItems,
   type UnreadableStartItemStore,
   type UsageLimitedStartItemStore,
+  eventSourcesItems,
   unreadTriggerFilesItems,
 } from '@archon/workflows/queue-items-without-run';
 import {
@@ -67,6 +68,7 @@ import {
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { getTriggersPath, readOnBindings } from '../workflows/run-ended';
+import { eventSourceReports } from '../workflows/events-read';
 import { drainedHosts } from '../workflows/trigger-host';
 import { wakerAbsence } from '../workflows/wake-last-pass';
 import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
@@ -139,6 +141,7 @@ export function attentionQueueSource<Store extends QueueStore>(
         ...(await drainFailedItems(store, failedDrains, unreadable)),
         ...(await usageLimitedStartItems(store)),
         ...unreadTriggerFilesItems(await unreadTriggerFiles()),
+        ...eventSourcesItems(await eventSourceReports()),
         ...(await containerLeakedItems(
           store,
           (await isolation.listActive()).flatMap(row => readContainerTeardownFailure(row) ?? [])

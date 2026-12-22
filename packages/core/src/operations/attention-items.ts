@@ -304,9 +304,26 @@ export async function answerAttentionItem(
     if (error instanceof ClaimHeldError) return { kind: 'claim_held', claim: error.claim };
     // The run left the pause between the read above and the answer: say where it is now.
     if (!(error instanceof StalePauseAnswerError)) throw error;
-    const again = await readAttentionQueueItemByRef(deps.queue, ref);
-    return again.kind === 'moved' ? again : { kind: 'none' };
+    return whereItIsNow(deps, ref);
   }
+}
+
+/**
+ * Where the item `ref` names is after a write on it lost its race: at another pause, stopping
+ * because its run was cancelled, or no longer open.
+ */
+async function whereItIsNow(
+  deps: AttentionItemDeps,
+  ref: string
+): Promise<
+  | { kind: 'moved'; item: AttentionQueueItem }
+  | { kind: 'takes_no_answer'; item: TakesNoAnswerItem }
+  | { kind: 'none' }
+> {
+  const again = await readAttentionQueueItemByRef(deps.queue, ref);
+  if (again.kind === 'found' && takesNoAnswer(again.item))
+    return { kind: 'takes_no_answer', item: again.item };
+  return again.kind === 'moved' ? again : { kind: 'none' };
 }
 
 /** Answer the pause `item` stands for, held by run `holder`. */
@@ -591,8 +608,7 @@ export async function labelAttentionItem(
   });
   if (!result.labeled) {
     // The run left the pause between the read above and the write: say where it is now.
-    const again = await readAttentionQueueItemByRef(deps.queue, ref);
-    return again.kind === 'moved' ? again : { kind: 'none' };
+    return whereItIsNow(deps, ref);
   }
   return {
     kind: 'labeled',

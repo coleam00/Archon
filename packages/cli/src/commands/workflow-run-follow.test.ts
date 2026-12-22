@@ -192,6 +192,20 @@ test('prints nothing for a time wait', async () => {
   expect(code).toBe(0);
 });
 
+test('follows a paused run asked to stop until its executor records it cancelled', async () => {
+  const run = pausedRun('time');
+  const stop_requested = { at: new Date().toISOString(), by: null };
+  const stopping: WorkflowRun = { ...run, metadata: { ...run.metadata, stop_requested } };
+  const { code, lines } = await follow([
+    run,
+    stopping,
+    stopping,
+    { ...stopping, status: 'cancelled' },
+  ]);
+  expect(lines).toEqual([INSPECT.replace('failed', 'cancelled')]);
+  expect(code).toBe(1);
+});
+
 test('says a paused run stays paused when Ctrl-C stops the follow, and how to end it', async () => {
   const interrupted = followPause(pausedRun('quota'), failedWith({ provider: 'claude' }));
   // The follower announces the pause once it has read the run, and listens for SIGINT by then.

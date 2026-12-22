@@ -1,7 +1,7 @@
 /**
- * The installed source plugins (the file `ARCHON_WEBHOOK_SOURCES` names) and the two ways
- * their events reach the engine. A source that declares `observe` is read, over the open item
- * waits and the labels and issues its bindings start on (`createItemWaitObserver`). A webhook
+ * The owned event sources (`event-set.ts`) and the two ways their events reach the engine. A
+ * source that declares `observe` is read, over the open item waits and the labels and issues
+ * its bindings start on (`createItemWaitObserver`). A webhook
  * delivery (`receive`) rings a bell for the reads it says are due, which the observer then
  * makes at once, and starts by itself only the bindings no read serves. Both admit through the
  * same `admit`, so each event is recorded, deduplicated and matched against the waits alike.
@@ -14,33 +14,27 @@ import type { StartReceiptInspection } from '@archon/workflows/resource-start-st
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { createLogger } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
-import { declaredReads } from './declared-reads';
-import { loadSourcePlugin, type SourceHostOptions } from './load-source-plugin';
+import { bindingsWaking, type ObserveFailure, readBindings } from './binding-reads';
+import { causeChain } from './config-problems';
+import type { EventSet, LoadedSource } from './event-set';
 import { redeliverMappingRefusals } from './retry-start';
-import {
-  type BundledSourcePlugins,
-  readSourceConfig,
-  type SourceEntry,
-} from './source-config-file';
 import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened-issue-reads';
 import { labelSeenMarker, seenMarkerAcceptance, seenMarkerId } from './seen-markers';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import {
   type ObservedItemWait,
-  type ObservedLabelRead,
-  type ObservedOpenedIssueRead,
   type PinnedReadOf,
   type SourceForgeReader,
   type SourceObservation,
   type UnservedBinding,
-  type WebhookSourcePlugin,
   type WebhookSourceRequest,
 } from '@archon/workflows/webhook-source-plugin';
 import type { SourceBell, SourceBellStore } from './doorbell';
 import { createEventReads } from './event-reads';
+import type { EventWatcherRecorder } from './event-watchers';
 import { aboutIs, onPullRequest, type SourceReads } from './named-reads';
-import { declaredWakes, freshOverdue, isTemporaryForgeFailure, nextBackoff } from './observe-read';
+import { freshOverdue, isTemporaryForgeFailure, nextBackoff } from './observe-read';
 import type { ObservedRepos } from './observed-repos';
 import {
   distinctWaits,
@@ -56,24 +50,14 @@ import {
 
 export type WebhookSourceOutcome = 'accepted' | 'malformed' | 'unauthenticated' | 'conflict';
 
-export type { BundledSourcePlugins, ItemWaitObserverStore, UnservedBinding };
+export type { BundledSourcePlugins } from './load-source-plugin';
+export type { ItemWaitObserverStore, UnservedBinding };
 
-/**
- * A source that observes, how often, and the label and opened-issue reads its bindings
- * name. The reads are fixed when the plugin loads; a pass lists only these.
- * `unservedBindings` is every binding the source declared it cannot observe, of any kind.
- */
-export interface ObservingSource {
-  sourceInstanceId: string;
-  everySeconds: number;
-  labels: readonly ObservedLabelRead[];
-  openedIssues: readonly ObservedOpenedIssueRead[];
-  unservedBindings: readonly UnservedBinding[];
-  wakes: readonly { workflow: string; wait: string }[];
-  pastDeadlineWakes: readonly { workflow: string; wait: string }[];
-  /** Set when the source's deliveries ring bells; see `WebhookSourcePlugin.bells`. */
-  bells?: { readonly remoteAliases: Readonly<Record<string, string>> };
-}
+/** A loaded source that observes, and how often. */
+export type ObservingSource = LoadedSource & { everySeconds: number };
+
+const observes = (source: LoadedSource): source is ObservingSource =>
+  source.everySeconds !== undefined;
 
 /**
  * What one source's observation admitted: each receipt, the waits it could not read, and
@@ -84,18 +68,20 @@ export interface SourceObservationAdmitted {
   admitted: { receiptId: string; replay: boolean }[];
   conflicts: number;
   unserved: SourceObservation['unserved'];
-  failures: string[];
+  failures: ObserveFailure[];
 }
 
 export interface WebhookSourcePluginHost {
+  /** The set this host runs, refreshed before each observation pass. */
+  readonly events: EventSet;
   hasSource(sourceInstanceId: string): boolean;
   receive(sourceInstanceId: string, request: WebhookSourceRequest): Promise<WebhookSourceOutcome>;
-  /** The sources configured with `observe`; empty when none is, and then nothing observes. */
+  /** The sources that observe now; a pass keeps the ones it began with. */
   readonly observing: readonly ObservingSource[];
   /** The bells rung lately for the observing sources whose deliveries ring them. */
   recentBells(): Promise<readonly SourceBell[]>;
   observe(
-    sourceInstanceId: string,
+    source: ObservingSource,
     reads: SourceReads,
     forge: SourceForgeReader,
     pinnedRead: PinnedReadOf
@@ -114,54 +100,14 @@ export interface WebhookSourceHostDependencies {
 
 const log = createLogger('webhook-sources');
 
-/** `loadWebhookSourceEntries` for the sources file at `configPath`. */
-export async function loadWebhookSourcePlugins(
-  configPath: string,
-  dependencies: WebhookSourceHostDependencies,
-  options: SourceHostOptions = {}
-): Promise<WebhookSourcePluginHost> {
-  const { sources } = await readSourceConfig(configPath);
-  return loadWebhookSourceEntries(sources, dependencies, options);
-}
-
-/**
- * The configured sources' plugins. `observingOnly` loads just the sources that declare
- * `observe`, for a host that receives no webhooks: a source it would never call cannot
- * stop it, and neither can a webhook secret that is only in the server's environment. `bundled`
- * is what an `archon:` module resolves to; without it, an entry that names one fails to load.
- */
-export async function loadWebhookSourceEntries(
-  sources: readonly SourceEntry[],
-  dependencies: WebhookSourceHostDependencies,
-  options: SourceHostOptions = {}
-): Promise<WebhookSourcePluginHost> {
-  const plugins = new Map<string, WebhookSourcePlugin>();
-  const observing: ObservingSource[] = [];
-  const loaded = options.observingOnly
-    ? sources.filter(source => source.observe !== undefined)
-    : sources;
-
-  for (const source of loaded) {
-    if (plugins.has(source.sourceInstanceId))
-      throw new Error(`Duplicate webhook source instance '${source.sourceInstanceId}'`);
-    const plugin = await loadSourcePlugin(source, options);
-    plugins.set(source.sourceInstanceId, plugin);
-    if (source.observe !== undefined)
-      observing.push({
-        sourceInstanceId: source.sourceInstanceId,
-        everySeconds: source.observe.everySeconds,
-        ...declaredReads(source.sourceInstanceId, plugin),
-        wakes: declaredWakes(source.config),
-      });
-  }
-
+/** Takes deliveries for the sources of `events`, and reads for those that observe. */
+export function createWebhookSourceHost(
+  events: EventSet,
+  dependencies: WebhookSourceHostDependencies
+): WebhookSourcePluginHost {
   const opened = openedIssueReads();
 
-  const pluginFor = (sourceInstanceId: string): WebhookSourcePlugin => {
-    const plugin = plugins.get(sourceInstanceId);
-    if (!plugin) throw new Error(`Unknown webhook source instance '${sourceInstanceId}'`);
-    return plugin;
-  };
+  const observing = (): ObservingSource[] => events.current.sources.filter(observes);
 
   /**
    * Record one acceptance a source produced, delivered or observed: the identity check, the
@@ -214,10 +160,18 @@ export async function loadWebhookSourceEntries(
   };
 
   return {
-    hasSource: sourceInstanceId => plugins.has(sourceInstanceId),
-    observing,
+    events,
+    hasSource: sourceInstanceId =>
+      events.current.sources.some(source => source.sourceInstanceId === sourceInstanceId),
+    get observing() {
+      return observing();
+    },
     async receive(sourceInstanceId, request): Promise<WebhookSourceOutcome> {
-      const plugin = pluginFor(sourceInstanceId);
+      // The delivery is handled by the set it arrived on, whatever a refresh does meanwhile.
+      const plugin = events.current.sources.find(
+        source => source.sourceInstanceId === sourceInstanceId
+      )?.plugin;
+      if (!plugin) throw new Error(`Unknown webhook source instance '${sourceInstanceId}'`);
       let result;
       try {
         result = webhookSourceResultSchema.parse(await plugin.receive(request));
@@ -257,11 +211,13 @@ export async function loadWebhookSourceEntries(
     },
     recentBells: () =>
       dependencies.bells.recent(
-        observing.filter(source => source.bells).map(source => source.sourceInstanceId)
+        observing()
+          .filter(source => source.bells)
+          .map(source => source.sourceInstanceId)
       ),
-    async observe(sourceInstanceId, reads, forge, pinnedRead): Promise<SourceObservationAdmitted> {
-      const plugin = pluginFor(sourceInstanceId);
-      if (!observing.some(entry => entry.sourceInstanceId === sourceInstanceId) || !plugin.observe)
+    async observe(source, reads, forge, pinnedRead): Promise<SourceObservationAdmitted> {
+      const { sourceInstanceId, plugin } = source;
+      if (!plugin.observe)
         throw new Error(`Webhook source '${sourceInstanceId}' does not observe waits`);
       // A read with no marker yet is seen for the first time: what it lists is recorded,
       // and starts nothing. Once seen, a label added before the marker's time starts
@@ -309,17 +265,18 @@ export async function loadWebhookSourceEntries(
         conflicts: 0,
         unserved: observation.unserved,
         failures: [
-          ...observation.failed.map(
-            ({ wait, reason }) =>
-              `wait '${wait.event}' about '${waitAboutText(wait.about)}' on item '${wait.itemKey}': ${reason}`
-          ),
-          ...observation.labelFailures.map(
-            ({ bindingId, label, number, reason }) =>
-              `binding '${bindingId}' label '${label}'${number === undefined ? '' : ` on issue ${String(number)}`}: ${reason}`
-          ),
-          ...observation.openedIssueFailures.map(
-            ({ bindingId, reason }) => `binding '${bindingId}' opened issues: ${reason}`
-          ),
+          ...observation.failed.map(({ wait, reason }) => ({
+            bindingIds: bindingsWaking(source, wait),
+            error: `wait '${wait.event}' about '${waitAboutText(wait.about)}' on item '${wait.itemKey}': ${reason}`,
+          })),
+          ...observation.labelFailures.map(({ bindingId, label, number, reason }) => ({
+            bindingIds: [bindingId],
+            error: `binding '${bindingId}' label '${label}'${number === undefined ? '' : ` on issue ${String(number)}`}: ${reason}`,
+          })),
+          ...observation.openedIssueFailures.map(({ bindingId, reason }) => ({
+            bindingIds: [bindingId],
+            error: `binding '${bindingId}' opened issues: ${reason}`,
+          })),
         ],
       };
       const met = new Set<string>();
@@ -362,7 +319,11 @@ export async function loadWebhookSourceEntries(
               },
               'webhook_source_observation_unmet'
             );
-          else result.failures.push(causeChain(error));
+          else
+            result.failures.push({
+              bindingIds: acceptance.bindings.map(({ bindingId }) => bindingId),
+              error: causeChain(error),
+            });
         }
       };
       for (const acceptance of observation.acceptances) await record(acceptance);
@@ -400,16 +361,6 @@ function observedWaitOf({ bindings }: SourceReceiptAcceptance): string | undefin
     : JSON.stringify([wake.workflowName, wake.wait, wake.about, wake.observedItemKey]);
 }
 
-/** An error's message with its causes', for the operator who reads the pass's report. */
-function causeChain(error: unknown): string {
-  const messages: string[] = [];
-  for (let current = error; current !== undefined; ) {
-    messages.push(current instanceof Error ? current.message : String(current));
-    current = current instanceof Error ? current.cause : undefined;
-  }
-  return messages.join(': ');
-}
-
 /** One source's part of an observation pass. */
 export interface ObservedSourceReport {
   source: string;
@@ -443,18 +394,23 @@ export interface ObservedSourceReport {
   unserved: SourceObservation['unserved'];
   /** The bindings the source declared it cannot observe, of any kind; none on an `event` read. */
   unservedBindings: readonly UnservedBinding[];
+  /** The bindings this pass read for, each with what failed for it, if anything did. */
+  bindings: { bindingId: string; error?: string }[];
   error?: string;
 }
 
 export interface ItemWaitObserver {
+  /** The sources that observe now. */
   readonly observing: readonly ObservingSource[];
   /**
-   * Observe the open waits and the declared label and opened-issue reads through each source
-   * whose interval has passed since it last observed, and, through each other source whose
-   * deliveries ring, only what a bell or a newly opened wait says to read now. Calls no source, so reads nothing from
-   * the forge for it, when no wait is open and it declares no read; such a source is
-   * reported only when it has bindings it cannot observe. A pass started while another runs
-   * returns nothing.
+   * Take the owned files' changes, then observe the open waits and the label and opened-issue
+   * reads through each source whose interval has passed since it last observed, and, through
+   * each other source whose deliveries ring, only what a bell or a newly opened wait says to
+   * read now. Calls no source, so reads nothing from the forge for it, when no wait is open and
+   * its bindings name no read; such a source is reported only when it has bindings it cannot
+   * observe. A source whose file or bindings
+   * changed since its last poll is polled at once, unless it is backing off. A pass started
+   * while another runs still takes the changes, and returns nothing.
    */
   pass(now: Date): Promise<ObservedSourceReport[]>;
   /**
@@ -465,15 +421,21 @@ export interface ItemWaitObserver {
   rung(now: Date): Promise<boolean>;
 }
 
-/** The observer for `sources`, or `undefined` when no source declares `observe`. */
+/**
+ * The observer over the sources of `sources` that observe. One lives as long as its process:
+ * what it remembers of a source holds across a change of the set, so a reload repeats no read
+ * or report and loses no owed one, and goes only with the source.
+ */
 export function createItemWaitObserver(input: {
   sources: WebhookSourcePluginHost;
   store: ItemWaitObserverStore;
   forge: SourceForgeReader;
-}): ItemWaitObserver | undefined {
-  const { sources, store, forge } = input;
-  if (sources.observing.length === 0) return undefined;
-  const lastObserved = new Map<string, number>();
+  /** Where this process records the set it runs and what it reads. */
+  record: Pick<EventWatcherRecorder, 'runs' | 'pass'>;
+}): ItemWaitObserver {
+  const { sources, store, forge, record } = input;
+  // When each source was last polled, and the version of it that was.
+  const lastObserved = new Map<string, { at: number; version: string }>();
   // The forge's last answer naming when a label was added to an issue, with the issue's
   // `updatedAt` from the list it was read for. A later label add bumps `updatedAt`, so an
   // unchanged value means the answer is unchanged: replaying it rebuilds the same delivery,
@@ -490,7 +452,7 @@ export function createItemWaitObserver(input: {
   const backoff = new Map<string, { failures: number; retryAt: number }>();
   let running = false;
   const events = createEventReads({
-    sources: sources.observing.filter(source => source.bells !== undefined),
+    sources: () => sources.observing.filter(source => source.bells !== undefined),
     recentBells: sources.recentBells,
     openWaitIds: async () => (await store.listOpenItemWaits()).map(wait => wait.id),
   });
@@ -501,7 +463,19 @@ export function createItemWaitObserver(input: {
   const ready = (source: ObservingSource, now: Date): boolean => {
     if (backingOff(source, now)) return false;
     const last = lastObserved.get(source.sourceInstanceId);
-    return last === undefined || now.getTime() - last >= source.everySeconds * 1000;
+    return (
+      last === undefined ||
+      last.version !== source.version ||
+      now.getTime() - last.at >= source.everySeconds * 1000
+    );
+  };
+
+  /** Forget the sources that no longer observe: one added again is a new one. */
+  const forgetGone = (): void => {
+    const ids = new Set(sources.observing.map(source => source.sourceInstanceId));
+    for (const remembered of [lastObserved, backoff])
+      for (const id of [...remembered.keys()]) if (!ids.has(id)) remembered.delete(id);
+    events.forgetGone();
   };
 
   const settleBackoff = (source: ObservingSource, now: Date, temporary: boolean): void => {
@@ -687,19 +661,17 @@ export function createItemWaitObserver(input: {
       conflicts: admitted?.conflicts ?? 0,
       unserved: admitted?.unserved ?? [],
       unservedBindings: cause === 'event' ? [] : source.unservedBindings,
+      bindings: readBindings(source, reads, admitted?.failures ?? [], error),
       ...(error === undefined ? {} : { error }),
     });
     let result: ObservedSourceReport;
     try {
-      const admitted = await sources.observe(
-        source.sourceInstanceId,
-        reads,
-        guarded,
-        repos.pinnedRead
-      );
+      const admitted = await sources.observe(source, reads, guarded, repos.pinnedRead);
       result = report(
         admitted,
-        admitted.failures.length === 0 ? undefined : admitted.failures.join('; ')
+        admitted.failures.length === 0
+          ? undefined
+          : admitted.failures.map(({ error }) => error).join('; ')
       );
     } catch (error) {
       result = report(undefined, causeChain(error));
@@ -733,6 +705,7 @@ export function createItemWaitObserver(input: {
       conflicts: 0,
       unserved: [],
       unservedBindings: source.unservedBindings,
+      bindings: [],
     };
   };
 
@@ -747,18 +720,21 @@ export function createItemWaitObserver(input: {
     const isOverdue = ({ deadlineAt }: OpenWait): boolean =>
       Date.parse(deadlineAt) <= now.getTime();
     const overdue = open.filter(isOverdue);
-    // A wait of a wake the source declares in `pastDeadlineWakes` is still read after its
-    // deadline, for as long as it stays open: no webhook delivers its event, so a late event
-    // can only be read. Attention lists it as overdue all the same. Any other overdue wait is
-    // not passed to the source and is reported once as no longer polled; a delivery about it
-    // still has it read (`readEvents`).
+    // A wait whose binding says `readPastDeadline` is still read after its deadline, for as long
+    // as it stays open: no webhook delivers its event, so a late event can only be read. Attention
+    // lists it as overdue all the same. Any other overdue wait is not passed to the source and is
+    // reported once as no longer polled; a delivery about it still has it read (`readEvents`).
+    const wakes = source.descriptions.flatMap(({ wake }) => (wake === undefined ? [] : [wake]));
     const readPastDeadline = (wait: ObservedItemWait): boolean =>
-      source.pastDeadlineWakes.some(
-        wake => wake.workflow === wait.workflowName && wake.wait === wait.event
+      wakes.some(
+        wake =>
+          wake.readPastDeadline === true &&
+          wake.workflow === wait.workflowName &&
+          wake.wait === wait.event
       );
     const due = freshOverdue(
       source.sourceInstanceId,
-      source.wakes,
+      wakes,
       overdue.filter(({ wait }) => !readPastDeadline(wait)),
       seenOverdue
     );
@@ -777,7 +753,7 @@ export function createItemWaitObserver(input: {
     const idle =
       read.length === 0 && source.labels.length === 0 && source.openedIssues.length === 0;
     if (idle && source.unservedBindings.length === 0 && fresh.length === 0) return undefined;
-    lastObserved.set(source.sourceInstanceId, now.getTime());
+    lastObserved.set(source.sourceInstanceId, { at: now.getTime(), version: source.version });
     if (idle) {
       settleBackoff(source, now, false);
       const report = unobserved(source);
@@ -828,33 +804,53 @@ export function createItemWaitObserver(input: {
     return report;
   };
 
+  /** The reads due now, on the set the pass began with. */
+  const observeDue = async (now: Date): Promise<ObservedSourceReport[]> => {
+    const { observing } = sources;
+    const due = observing.filter(source => ready(source, now));
+    if (due.length === 0 && !observing.some(source => source.bells)) return [];
+    // Only the version last polled is read for a bell: the poll is what records the first
+    // sight of a changed source's reads.
+    const rung = (await events.due(now)).filter(
+      source =>
+        !due.some(polled => polled.sourceInstanceId === source.sourceInstanceId) &&
+        lastObserved.get(source.sourceInstanceId)?.version === source.version &&
+        !backingOff(source, now)
+    );
+    if (due.length + rung.length === 0) return [];
+    const { open, repos } = await readOpenWaits(store);
+    const reports: ObservedSourceReport[] = [];
+    for (const [group, read] of [
+      [due, readSource],
+      [rung, readEvents],
+    ] as const)
+      for (const source of group) {
+        const report = await read(source, open, repos, now);
+        if (report !== undefined) reports.push(report);
+      }
+    return reports;
+  };
+
   return {
-    observing: sources.observing,
+    get observing() {
+      return sources.observing;
+    },
     async rung(now) {
       if (running) return false;
       const due = await events.due(now);
       return !running && due.some(source => !backingOff(source, now));
     },
     async pass(now) {
+      // Before the check for a running pass: a slow forge read must not keep a delivery on
+      // the old set.
+      const set = await sources.events.refresh();
+      await record.runs(set);
       if (running) return [];
-      const due = sources.observing.filter(source => ready(source, now));
-      if (due.length === 0 && !sources.observing.some(source => source.bells)) return [];
       running = true;
       try {
-        const rung = (await events.due(now)).filter(
-          source => !due.includes(source) && !backingOff(source, now)
-        );
-        if (due.length + rung.length === 0) return [];
-        const { open, repos } = await readOpenWaits(store);
-        const reports: ObservedSourceReport[] = [];
-        for (const [group, read] of [
-          [due, readSource],
-          [rung, readEvents],
-        ] as const)
-          for (const source of group) {
-            const report = await read(source, open, repos, now);
-            if (report !== undefined) reports.push(report);
-          }
+        forgetGone();
+        const reports = await observeDue(now);
+        await record.pass(set, reports);
         return reports;
       } finally {
         running = false;

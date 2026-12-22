@@ -18,6 +18,7 @@ import { attentionDegradedSchema } from './schemas/attention-degraded';
 import { holdSchema } from './schemas/hold';
 import { observesItemRecorded, startMovesItem } from './schemas/item-role';
 import { operatorPause } from './schemas/operator-pause';
+import { runStopRequest } from './schemas/run-stop-request';
 import { runAttention } from './schemas/run-attention';
 import { pendingScheduledResume, pendingWorkflowWaitDeadline } from './schemas/run-wait';
 import { readStartWait, startWaitSchema } from './schemas/start-wait';
@@ -115,6 +116,8 @@ function runWaitsOn(run: WorkflowRun): ItemWaitsOn[] {
     const workflow = run.workflow_name;
     return [{ on: 'start', state: 'admitted', id: runId, workflow, ...(waitsFor && { waitsFor }) }];
   }
+  // Asked to stop: its executor ends it, whatever it was paused on.
+  if (runStopRequest(run) !== undefined) return [];
   if (operatorPause(run)?.state === 'paused') return [{ on: 'resume', runId }];
   const attention = runAttention(run);
   if (attention?.kind === 'blocked_on_children')

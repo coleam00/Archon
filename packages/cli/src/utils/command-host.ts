@@ -10,6 +10,7 @@
  */
 import type { WorkflowHost, WorkflowHostRecordsReader } from '@archon/core/workflows/host-store';
 import type { WorkflowStoreReader } from '@archon/workflows/store-reader';
+import type { ProjectForgeAccess } from '@archon/adapters/project-forge-access';
 import { cliHostWriters, type CliHostWriters } from './cli-host-writers';
 
 /** The deps only the engine's own run ends call: each writes. */
@@ -50,6 +51,24 @@ export async function createCliCommandHost(): Promise<CliCommandHost> {
 export async function createCliStoreReader(): Promise<WorkflowStoreReader> {
   const { createWorkflowStore } = await import('@archon/core/workflows/store-adapter');
   return createWorkflowStore();
+}
+
+/**
+ * What a command's own forge read of a project takes its credential from: the same one the
+ * server gives the project's page. GitHub App mode needs the host that registers the App and
+ * serves its tokens (`preparesOnly`, as this process executes no run); a command gets only the
+ * lookup, never that host.
+ */
+export async function createProjectCredentialEnv(): Promise<ProjectForgeAccess['credentialEnv']> {
+  const [{ createCliWorkflowHost }, { projectCredentialEnv }] = await Promise.all([
+    import('./workflow-host'),
+    import('@archon/adapters/project-forge-access'),
+  ]);
+  const { deps } = await createCliWorkflowHost({
+    forgeTrustedEnv: process.env,
+    preparesOnly: true,
+  });
+  return projectCredentialEnv(() => deps);
 }
 
 /** `host` as a command holds it: an engine flow that hands a command its own host. */

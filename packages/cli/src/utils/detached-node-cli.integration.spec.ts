@@ -4,10 +4,10 @@
  * that hands it to a detached executor, its owner, so these cases prove what only
  * detaching shows: which process groups the owner and the cancelling controller signal,
  * and that the tree is gone afterwards. The controller (`workflow cancel`) runs in this
- * test process, which is already separate from the owner; the owner's own signals are
- * logged by the fixture entry. Termination logic that needs no second process is proven
- * in packages/workflows/src/node-processes.test.ts and
- * src/utils/owned-run-termination.test.ts.
+ * test process, which is already separate from the owner. The fixture entry names itself as
+ * the CLI to re-enter, so the owner runs it too and logs its own signals. Termination logic
+ * that needs no second process is proven in packages/workflows/src/node-processes.test.ts
+ * and src/utils/owned-run-termination.test.ts.
  */
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { execFile } from 'node:child_process';
@@ -83,7 +83,6 @@ async function launch(kind: 'bash' | 'script', mode: FixtureMode) {
     [cli, 'project', 'add', '--path', project, '--folder', '--name', 'project'],
     { env, timeout: 15000 }
   );
-  // The start's executor is spawned with this CLI's argv, so it is the fixture entry too.
   const launched = await exec(
     process.execPath,
     [cli, 'workflow', 'run', '--workflow', 'test', '--project', 'project', '--no-follow', '--json'],
@@ -124,13 +123,13 @@ async function launch(kind: 'bash' | 'script', mode: FixtureMode) {
     };
   };
   /** Signals the detached owner sent, as logged by the fixture entry. */
-  const ownerSignals = (): Signal[] =>
-    existsSync(join(dir, 'signals'))
-      ? readFileSync(join(dir, 'signals'), 'utf8')
-          .trim()
-          .split('\n')
-          .map(line => JSON.parse(line) as Signal)
-      : [];
+  const ownerSignals = (): Signal[] => {
+    expect(existsSync(join(dir, 'signals')), 'the owner runs the fixture entry').toBe(true);
+    return readFileSync(join(dir, 'signals'), 'utf8')
+      .split('\n')
+      .filter(line => line !== '')
+      .map(line => JSON.parse(line) as Signal);
+  };
   const cleanup = async () => {
     if ((await store.getWorkflowRun(runId))?.status === 'running')
       await cancel().catch(() => undefined);

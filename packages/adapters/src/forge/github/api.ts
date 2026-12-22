@@ -1,7 +1,7 @@
 /** The GitHub REST boundary shared by this plugin's read and write operations. */
 
 import { z } from 'zod';
-import type { ForgeError } from '@archon/forge/operations';
+import type { ForgeError, ForgeRequest, ForgeResponse } from '@archon/forge/operations';
 import { parseRemoteUrl, type RepoRef } from '@archon/forge';
 import { parseGitHubHost, resolveGitHubHost, type GitHubHost } from '@archon/git';
 
@@ -175,6 +175,33 @@ export async function readRepository(
     )
   ).repository;
   return { html_url, pushes: viewer?.viewerPermission === null ? undefined : false };
+}
+
+const repositoryNameSchema = z.object({ full_name: z.string().min(1) });
+
+/**
+ * The `owner/repo` GitHub gives the repository now. GitHub redirects the old address of a
+ * renamed or transferred repository and `fetch` follows it, so this can differ from the path
+ * asked for, also in letter case alone.
+ */
+export async function currentRepositoryPath(
+  fetchImpl: Fetch,
+  token: string,
+  repo: RepoRef
+): Promise<string> {
+  const { root, path } = location(repo);
+  return repositoryNameSchema.parse(await githubRequest(fetchImpl, token, `${root}/repos/${path}`))
+    .full_name;
+}
+
+export async function handleGithubRepoIdentity(
+  request: Extract<ForgeRequest, { op: 'repo.identity' }>,
+  fetchImpl: Fetch,
+  token: string
+): Promise<ForgeResponse> {
+  const { operationId, op, repo } = request;
+  const current_path = await currentRepositoryPath(fetchImpl, token, repo);
+  return { operationId, ok: true, result: { op, value: { repo, current_path } } };
 }
 
 export async function githubPages<T>(

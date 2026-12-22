@@ -59,7 +59,10 @@ import { createServerResourceStartHost } from './resource-start-hosting';
 import type { RunDeliveryPlatform, RunDeliveryPlatforms } from './run-delivery';
 import type { WorkflowMessageMetadata } from '@archon/workflows/deps';
 import { getConversationById } from '@archon/core/db/conversations';
-import { loadWebhookSourcePlugins } from '@archon/core/workflows/source-plugins';
+import {
+  loadTestSourceHost,
+  writeEventFiles,
+} from '@archon/core/workflows/event-files.test-fixture';
 import {
   startWorkflowContinuationScheduler,
   stopWorkflowContinuationScheduler,
@@ -222,35 +225,32 @@ async function fixture(
       },
     });\n`
   );
-  const configPath = join(root, 'sources.json');
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      version: 1,
-      sources: [
-        {
-          sourceInstanceId: 'events',
-          module: modulePath,
-          config: {
-            binding: {
-              bindingId: 'hosted',
-              bindingRevision: null,
-              hostId: HOST_ID,
-              runAsUserId: USER_ID,
-              resource: 'repo:hosted',
-              capacity: 1,
-              launch: {
-                cwd: launchCwd ?? project,
-                discoveryCwd: project,
-                workflowName: 'hosted',
-                inputs: {},
-                isolation,
-              },
+  const directory = join(root, 'events');
+  await writeEventFiles(
+    [
+      {
+        sourceInstanceId: 'events',
+        module: modulePath,
+        config: {
+          binding: {
+            bindingId: 'hosted',
+            bindingRevision: null,
+            hostId: HOST_ID,
+            runAsUserId: USER_ID,
+            resource: 'repo:hosted',
+            capacity: 1,
+            launch: {
+              cwd: launchCwd ?? project,
+              discoveryCwd: project,
+              workflowName: 'hosted',
+              inputs: {},
+              isolation,
             },
           },
         },
-      ],
-    })
+      },
+    ],
+    directory
   );
 
   const engine = recordingEngine();
@@ -259,7 +259,7 @@ async function fixture(
   const app = new OpenAPIHono();
   registerWebhookSourceRoutes(
     app,
-    await loadWebhookSourcePlugins(configPath, {
+    await loadTestSourceHost(directory, {
       acceptReceipt: input => workflowHost.deps.store.acceptStartReceipt(input),
       isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
       hasDeliveryReceipt: hasStartReceiptForDelivery,

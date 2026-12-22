@@ -462,6 +462,8 @@ const NO_GIT_COMMANDS = [
   'home',
   'tracker',
   'trigger',
+  // The event files are the install's.
+  'event',
   'hold',
   // The update acts on the checkout this CLI runs from, never the working directory.
   'update',
@@ -615,6 +617,8 @@ async function dispatchGatedCommand(
       return await routes.runTracker(ctx);
     case 'trigger':
       return await routes.runTrigger(ctx);
+    case 'event':
+      return await routes.runEvent(ctx);
     case 'update':
       return await routes.runUpdate(ctx);
     case 'version':

@@ -18,11 +18,8 @@ import type { WebAdapter } from '../adapters/web';
 import { dagNodeSseEventSchema } from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
 import type { AttentionRouter } from '../services/attention-router';
-import {
-  createProjectForgeReader,
-  hostForgeAccess,
-  projectCredentialEnv,
-} from '../services/project-forge';
+import { createProjectForgeReader } from '../services/project-forge';
+import { hostForgeAccess, projectCredentialEnv } from '@archon/adapters/project-forge-access';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
 import { serverForgeOptions } from '../services/forge-options';
@@ -54,7 +51,6 @@ import { registerWebPushRoutes } from './api.web-push';
 import { registerDashboardRunsRoute, registerWorkflowRunReadRoutes } from './api.workflow-runs';
 import { registerWorkflowListRoute } from './api.workflows';
 import type { AppCommit } from './schemas/system.schemas';
-import type { ObservingSource } from '@archon/core/workflows/source-plugins';
 import { readWakeLastPass } from '@archon/core/workflows/wake-last-pass';
 import {
   RUN_ATTENTION_SCHEMA_NAME,
@@ -93,7 +89,6 @@ export function registerApiRoutes(
   registration: Pick<CloneOptions, 'githubAppAuth'> = {},
   commit?: AppCommit,
   host: {
-    observing?: readonly ObservingSource[];
     /**
      * The operator table's routes over this server's operator deps, shared with its chat
      * surfaces (`operatorRoutes`). Without them (the API-types generator, route tests) the
@@ -102,7 +97,6 @@ export function registerApiRoutes(
     operator?: OperatorRoutes;
   } = {}
 ): ApiRoutes {
-  const { observing = [] } = host;
   const operator = host.operator ?? webOnlyOperatorRoutes(webAdapter, registration);
   const stores = routeStores();
   const dispatchToOrchestrator = operator.dispatch(webAdapter, lockManager);
@@ -144,7 +138,7 @@ export function registerApiRoutes(
     codebaseCwd: async id => (await codebaseDb.getCodebase(id))?.default_cwd ?? null,
     loadConfig,
   });
-  registerObservingRoute(app, { observing, lastPass: () => readWakeLastPass() });
+  registerObservingRoute(app, { lastPass: () => readWakeLastPass() });
   registerForgeRoutes(app, {
     remote: async id => {
       const codebase = await codebaseDb.getCodebase(id);

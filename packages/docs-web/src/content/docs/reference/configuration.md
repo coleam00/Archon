@@ -937,7 +937,7 @@ Workflow runs and direct-chat turns both report optional `cache_read_tokens`, `c
 | `POSTHOG_API_KEY` | Set to `off` / `0` / `false` / `disabled` / empty to disable; set to a `phc_*` key to use a custom PostHog project | Built-in key |
 | `POSTHOG_HOST` | Custom PostHog instance URL (first failure on a custom host logs at `warn`) | `https://us.i.posthog.com` |
 
-Whether telemetry is sent, and to which host and key, is the operator's decision: set these variables in the process environment or in `~/.archon/.env`. A repository can only turn telemetry off. In its `<cwd>/.archon/.env`:
+Whether telemetry is sent, and to which host and key, is the operator's decision: set these variables in the process environment or in `~/.archon/.env`. The env files and configured env that Archon reads from a repository can only turn telemetry off. In its `<cwd>/.archon/.env`:
 
 - A value that opts out applies to commands run in that repository.
 - `POSTHOG_HOST`, and a `POSTHOG_API_KEY` that is not an opt-out value, are ignored.
@@ -953,6 +953,8 @@ Env configured for a project never steers Archon's telemetry either. That is `en
 
 - Naming `POSTHOG_HOST` or `POSTHOG_API_KEY` turns telemetry off, also when you have your own host and key.
 - A value that opts out turns telemetry off, and no value lifts your opt-out.
+
+The `env` block in a repository's `.claude/settings.json` is not covered. In a Claude session it can replace the telemetry variables you exported and Archon's own two, so set yours in `~/.archon/.env`. See [the limit and its exception](/reference/security/#anonymous-telemetry).
 
 An `archon` command inside a [container run](/guides/container-isolation/) sends nothing, because your settings do not reach the container. When an opt-out variable is set in the command's environment, by you or by the project's configured env, `archon telemetry status` names that variable. Otherwise it says that the Archon process that started the command turned telemetry off.
 

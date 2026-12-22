@@ -181,8 +181,8 @@ export const workflowHelp: HelpGroup = {
         {
           spec: '--sources <file>',
           description:
-            'The ARCHON_WEBHOOK_SOURCES file for this process only; install records\n' +
-            "the installing shell's ARCHON_WEBHOOK_SOURCES in the job this way",
+            'Reads nothing: an earlier version recorded it in the job, and the wake says\n' +
+            'to run archon event move',
         },
         {
           spec: 'schedule install|remove|status',

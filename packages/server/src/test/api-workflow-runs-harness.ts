@@ -663,7 +663,7 @@ export function makeApp(
     },
     adapters: NO_PLATFORM_ADAPTERS,
     githubAppAuthProvider: null,
-    webhookSources: undefined,
+    webhookSources: { hasSource: () => false, receive: async () => 'unauthenticated' },
     drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
     operatorDeps: serverOperatorDeps({
       platforms: new Map<string, RunDeliveryPlatform>([...chatPlatforms, ['web', mockWebAdapter]]),

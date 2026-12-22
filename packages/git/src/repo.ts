@@ -9,6 +9,7 @@ import { execFileAsync } from './exec';
 import { fetchWithRetry } from './fetch';
 import { GIT_CLONE_TIMEOUT_MS } from './git-timeouts';
 import { waitOutGitLocks } from './lock-wait';
+import { PREVIOUS_REMOTE } from './remote-urls';
 import { getCurrentBranchStrict, getDefaultBranch } from './branch';
 import { isMaskedRemote, maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import type {
@@ -130,10 +131,12 @@ export type RemoteChoice =
 export async function chooseRemote(repoPath: RepoPath): Promise<RemoteChoice> {
   const { stdout } = await execFileAsync('git', ['-C', repoPath, 'remote'], { timeout: 10000 });
   // Split on LF or CRLF (Windows git) and trim each entry defensively
-  const remotes = stdout
+  const listed = stdout
     .split(/\r?\n/)
     .map(r => r.trim())
     .filter(r => r.length > 0);
+  // Counting the remote a follow holds for a moment would make a sole other remote ambiguous.
+  const remotes = listed.length === 1 ? listed : listed.filter(r => r !== PREVIOUS_REMOTE);
   if (remotes.length === 0) return { kind: 'none' };
   if (remotes.includes('origin')) return { kind: 'remote', name: 'origin' };
   if (remotes.length === 1) return { kind: 'remote', name: remotes[0] };

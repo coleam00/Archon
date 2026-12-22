@@ -11,6 +11,7 @@
  */
 import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
@@ -22,6 +23,7 @@ import {
   preflightRefusalText,
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
+import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { pausedUsageLimitWait } from '@archon/workflows/schemas/run-wait';
 import {
   readRunStopReason,
@@ -29,7 +31,6 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import { cliProgramArguments } from '../utils/cli-program-arguments';
 import { detachedChildEnv } from '../utils/detached-run-control';
 import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
@@ -159,14 +160,15 @@ async function printUsageLimitPause(host: Follow, run: WorkflowRun): Promise<voi
  * Whether `run`, as last read, ends the follow: it ended, or it waits for an operator. A run
  * paused on a time, event or usage-limit wait, or on its child runs, goes on by itself; at a
  * wait's deadline (or once its event is signalled) one detached wake pass is started for it, once
- * per wait. A usage-limit wait is announced when first seen, once per wait.
+ * per wait. A usage-limit wait is announced when first seen, once per wait. A paused run asked to
+ * stop has not ended either: its executor records that.
  */
 function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise<boolean> {
   const announced = new Set<string>();
   const woken = new Set<string>();
   return async run => {
     if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) return true;
-    if (run.status !== 'paused') return false;
+    if (run.status !== 'paused' || runStopRequest(run) !== undefined) return false;
     const wait = pendingDurableWait(run);
     if (wait === undefined) return runAttention(run)?.kind !== 'blocked_on_children';
     const key = `${wait.stepName}@${wait.cursor.resumeAt}`;
@@ -178,7 +180,7 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
     if (due && !woken.has(key)) {
       woken.add(key);
       await spawnDetachedCli(
-        [...cliProgramArguments(), 'workflow', 'wake'],
+        [...archonCliInvocation(), 'workflow', 'wake'],
         cwd,
         detachedChildEnv(false),
         join(getArchonHome(), 'logs', `follow-wake-${run.id}.log`)

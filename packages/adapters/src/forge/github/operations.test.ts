@@ -101,6 +101,7 @@ describe('GitHub outbound producer', () => {
         'attachment.put',
         'actor.self',
         'repo.overview',
+        'repo.identity',
       ],
       display: { name: 'GitHub', icon: expect.stringMatching(/^[A-Za-z0-9+/]+=*$/) },
       mutationConditions: { 'pr.merge': ['head'] },

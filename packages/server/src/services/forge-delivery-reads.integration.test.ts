@@ -15,9 +15,12 @@ import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { sourceBells } from '@archon/core/db/source-bells';
 import {
-  createItemWaitObserver,
-  loadWebhookSourceEntries,
-} from '@archon/core/workflows/source-plugins';
+  loadTestSourceHost,
+  unrecorded,
+  writeEventFiles,
+} from '@archon/core/workflows/event-files.test-fixture';
+import { getEventsPath } from '@archon/core/workflows/event-files';
+import { createItemWaitObserver } from '@archon/core/workflows/source-plugins';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { summarizeChecks } from '@archon/forge/operations';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -145,28 +148,22 @@ async function install() {
     getReceipt: store.getStartReceipt,
     bells: sourceBells,
   };
-  const sources = JSON.parse(
-    JSON.stringify([
-      {
-        sourceInstanceId: 'github',
-        module: 'archon:github',
-        config: {
-          version: 1,
-          webhookSecretEnv: 'DELIVERY_READS_SECRET',
-          host: 'github.com',
-          bindings: bindings(),
-        },
-        observe: { everySeconds: POLL_SECONDS },
-      },
-    ])
-  ) as Parameters<typeof loadWebhookSourceEntries>[0];
+  await writeEventFiles([
+    {
+      sourceInstanceId: 'github',
+      module: 'archon:github',
+      config: { version: 1, webhookSecretEnv: 'DELIVERY_READS_SECRET', host: 'github.com' },
+      observe: { everySeconds: POLL_SECONDS },
+      bindings: bindings().map(binding => ({ binding })),
+    },
+  ]);
   const bundled = bundledSourcePlugins;
-  const receiving = await loadWebhookSourceEntries(sources, dependencies, { bundled });
+  const receiving = await loadTestSourceHost(getEventsPath(), dependencies, { bundled });
   // As `workflow wake` runs, with no webhook secret in its environment.
   delete process.env.DELIVERY_READS_SECRET;
-  const observing = await loadWebhookSourceEntries(sources, dependencies, {
+  const observing = await loadTestSourceHost(getEventsPath(), dependencies, {
     bundled,
-    observingOnly: true,
+    host: 'wake',
   });
 
   /** What GitHub shows now. */
@@ -259,8 +256,12 @@ async function install() {
     prReviews: refuse,
     issuesOpened: refuse,
   };
-  const observer = createItemWaitObserver({ sources: observing, store, forge: reader });
-  if (!observer) throw new Error('the source observes');
+  const observer = createItemWaitObserver({
+    record: unrecorded,
+    sources: observing,
+    store,
+    forge: reader,
+  });
   let second = 0;
   const now = () => new Date(Date.now() + second * 1000);
   const failures: string[] = [];

@@ -27,7 +27,7 @@ test('SQLite renames a project and refuses a taken name', async () => {
   );
   expect((await codebases.getCodebase(qes.id))?.name).toBe('_git/QUIBIQ%20EDI%20Service');
 
-  expect((await codebases.renameCodebase(qes.id, 'qes')).name).toBe('qes');
+  expect((await codebases.renameCodebase(qes.id, 'qes')).project.name).toBe('qes');
 });
 
 test('SQLite refuses a name another project uses in a different case', async () => {
@@ -43,5 +43,5 @@ test('SQLite refuses a name another project uses in a different case', async () 
   );
   expect((await codebases.getCodebase(other.id))?.name).toBe('b');
 
-  expect((await codebases.renameCodebase(taken.id, 'Acme API')).name).toBe('Acme API');
+  expect((await codebases.renameCodebase(taken.id, 'Acme API')).project.name).toBe('Acme API');
 });

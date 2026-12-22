@@ -64,6 +64,10 @@ export function runStatusLabel(run: Run): string {
 }
 
 function pausedStatusLabel(run: Run): string {
+  if (run.stopping === true)
+    return run.ownerObservation === 'unreachable'
+      ? 'Paused · owner not answering'
+      : 'Paused · stopping';
   if (run.operatorPause?.state === 'paused') return 'Paused by operator';
   if (run.attention?.kind === 'unreadable') return REPAIR_LABEL;
   // The server's attention decides whether the operator is asked; the wait only says what for.
@@ -144,9 +148,9 @@ export function runElapsedLabel(
   return run.status === 'running' && !isRunLive(run) ? `since launch ${elapsed}` : elapsed;
 }
 
-/** Why a running run is not shown as live, for the surfaces that have room to say so. */
+/** Why a running run, or a paused one asked to stop, is not shown as live, for the surfaces that have room to say so. */
 export function ownerObservationHint(run: Run): string | null {
-  if (run.status !== 'running') return null;
+  if (run.status !== 'running' && run.stopping !== true) return null;
   if (run.ownerObservation === 'unreachable')
     return "No process on this server's host answers for this run. If its work has stopped, abandon it to release the record.";
   if (run.ownerObservation === 'unknown')

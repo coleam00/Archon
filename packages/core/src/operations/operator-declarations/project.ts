@@ -78,11 +78,18 @@ export const projectDeclarations = declareOperations({
           description:
             'Its new name, refused when another project has it; the project keeps its key and storage',
         },
+        repository: {
+          kind: 'string',
+          value: '<owner/repo>',
+          description:
+            'Where its repository is now on the same forge, after a rename or transfer there.\nUpdates the recorded remote, and rewrites the git remotes in the project checkout\nthat point at the old repository',
+        },
       },
     },
     http: {
       method: 'post',
-      summary: 'Rename a registered project',
+      summary:
+        'Rename a registered project; with repository, also follow a repository its forge renamed or transferred, which rewrites the git remotes of its checkout',
       failure: 'Failed to rename the project',
     },
   },

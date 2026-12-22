@@ -1,25 +1,29 @@
 import { createHash, createHmac } from 'node:crypto';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
 import {
-  createItemWaitObserver,
-  loadWebhookSourcePlugins,
-} from '@archon/core/workflows/source-plugins';
+  loadTestSourceHost,
+  unrecorded,
+  writeEventFiles,
+} from '@archon/core/workflows/event-files.test-fixture';
+import { createItemWaitObserver } from '@archon/core/workflows/source-plugins';
 import { type CheckObservation, summarizeChecks } from '@archon/forge/operations';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { githubPluginMetadata } from './operations';
 import createGitHubWebhookSource from './source-plugin';
-import { githubWebhookSourceConfigSchema } from './source-config';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type {
+  ConfiguredBinding,
+  DescribedBinding,
   ObservedItemWait,
   WebhookSourcePlugin,
 } from '@archon/workflows/webhook-source-plugin';
-import type { z } from '@hono/zod-openapi';
 
-type GitHubTriggerConfig = z.infer<typeof githubWebhookSourceConfigSchema>;
+type Bound = ConfiguredBinding['binding'];
+type PluginInput = Parameters<typeof createGitHubWebhookSource>[0];
+type GitHubTriggerConfig = Pick<PluginInput, 'config' | 'bindings'>;
 type IntakeInput = SourceReceiptAcceptance;
 type Intake = (input: IntakeInput) => Promise<{ receiptId: string; replay: boolean }>;
 
@@ -83,39 +87,60 @@ function binding(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function config(bindings: unknown[] = [binding()]): GitHubTriggerConfig {
-  return githubWebhookSourceConfigSchema.parse({
-    version: 1,
-    webhookSecretEnv: 'ARCHON_SOURCE_PLUGIN_TEST_SECRET',
-    host: 'github.com',
-    bindings,
-  });
-}
+const configured = (bindings: Bound[]): ConfiguredBinding[] =>
+  bindings.map(binding => ({ binding }));
 
-/** The messages the config schema refuses these bindings with, or undefined when it parses. */
-function refusals(bindings: unknown[]): string[] | undefined {
-  return githubWebhookSourceConfigSchema
-    .safeParse({
+function config(bindings: Bound[] = [binding()]): GitHubTriggerConfig {
+  return {
+    config: {
       version: 1,
       webhookSecretEnv: 'ARCHON_SOURCE_PLUGIN_TEST_SECRET',
       host: 'github.com',
-      bindings,
-    })
-    .error?.issues.map(issue => issue.message);
+    },
+    bindings: configured(bindings),
+  };
+}
+
+/** The messages the plugin refuses these bindings with, or undefined when it takes them all. */
+async function refusals(bindings: Bound[]): Promise<string[] | undefined> {
+  const { bindings: described = [] } = await source(bindings);
+  const messages = described.flatMap(entry =>
+    'refused' in entry ? entry.refused.map(({ message }) => message) : []
+  );
+  return messages.length > 0 ? messages : undefined;
 }
 
 /** A source plugin for these bindings, receiving webhooks only `withSecret`. */
-function source(bindings: unknown[], withSecret = false) {
+function source(bindings: Bound[], withSecret = false) {
   return createGitHubWebhookSource({
     sourceInstanceId: 'github-primary',
-    config: githubWebhookSourceConfigSchema.parse({
+    config: {
       version: 1,
       host: 'github.com',
-      bindings,
       ...(withSecret ? { webhookSecretEnv: 'ARCHON_SOURCE_PLUGIN_TEST_SECRET' } : {}),
-    }),
+    },
+    bindings: configured(bindings),
   });
 }
+
+/** What the plugin says of the bindings it accepted, by one part of the description. */
+const accepted = ({ bindings = [] }: WebhookSourcePlugin): DescribedBinding[] =>
+  bindings.filter((entry): entry is DescribedBinding => !('refused' in entry));
+const labelReads = (plugin: WebhookSourcePlugin) =>
+  accepted(plugin).flatMap(({ bindingId, reads }) =>
+    reads.flatMap(read => {
+      const { kind, ...label } = read;
+      return kind === 'label' ? [{ bindingId, ...label }] : [];
+    })
+  );
+const unserved = (plugin: WebhookSourcePlugin) =>
+  accepted(plugin).flatMap(({ bindingId, reads, unserved: reason }) =>
+    reads.length === 0 ? [{ bindingId, reason }] : []
+  );
+const readPastDeadline = (plugin: WebhookSourcePlugin) =>
+  accepted(plugin).flatMap(({ wake }) =>
+    wake?.readPastDeadline ? [{ workflow: wake.workflow, wait: wake.wait }] : []
+  );
 
 /** A forge on which every read fails the test; a test overrides the reads it expects. */
 function refusingForge() {
@@ -178,7 +203,7 @@ function pushPayload(number: number, head: string | null): string {
 }
 
 /** What one signed delivery makes of `bindings` on a source that takes deliveries. */
-async function delivered(bindings: unknown[], eventName: string, body: string, id = 'delivery-1') {
+async function delivered(bindings: Bound[], eventName: string, body: string, id = 'delivery-1') {
   const plugin = await source(bindings, true);
   const result = await plugin.receive({
     body,
@@ -213,7 +238,7 @@ function recorder() {
 async function adapter(triggerConfig: GitHubTriggerConfig, intake: Intake) {
   const plugin = await createGitHubWebhookSource({
     sourceInstanceId: 'github-primary',
-    config: triggerConfig,
+    ...triggerConfig,
   });
   return {
     async receiveWebhook(body: string, signature: string, deliveryId: string, eventName: string) {
@@ -312,8 +337,8 @@ describe('GitHub source plugin', () => {
     expect(acceptance?.route).toEqual({ kind: 'redeliver', deliveryId: 'delivery-items' });
   });
 
-  test('refuses an item field the selected event kind does not carry', () => {
-    expect(refusals([binding({ item: { field: 'subject.number' } })])).toEqual([
+  test('refuses an item field the selected event kind does not carry', async () => {
+    expect(await refusals([binding({ item: { field: 'subject.number' } })])).toEqual([
       'subject.number is unavailable for check.changed',
     ]);
   });
@@ -618,20 +643,20 @@ describe('GitHub source plugin', () => {
     });
   });
 
-  test('a binding with wake reads a field its event has', () => {
+  test('a binding with wake reads a field its event has', async () => {
     const wake = { workflow: 'host', wait: 'checks', about: { field: 'check.revision' as const } };
-    expect(refusals([binding({ wake: { ...wake, about: { field: 'review.commit' } } })])).toEqual([
-      'review.commit is unavailable for check.changed',
-    ]);
-    expect(config([binding({ wake })]).bindings[0]?.wake).toEqual(wake);
+    expect(
+      await refusals([binding({ wake: { ...wake, about: { field: 'review.commit' } } })])
+    ).toEqual(['review.commit is unavailable for check.changed']);
+    expect(await refusals([binding({ wake })])).toBeUndefined();
     const refused = (overrides: Record<string, unknown>) => refusals([binding(overrides)]);
     // An input is mapped once: from the event, the met wait, or the waiting run.
-    expect(refused({ wake: { ...wake, inputs: { revision: { input: 'revision' } } } })).toEqual([
-      "input 'revision' is also mapped from the event or the met wait; map it once",
-    ]);
+    expect(
+      await refused({ wake: { ...wake, inputs: { revision: { input: 'revision' } } } })
+    ).toEqual(["input 'revision' is also mapped from the event or the met wait; map it once"]);
     // The engine picks the lane of a start on the waiting run's checkout.
     expect(
-      refused({
+      await refused({
         wake: { ...wake, checkout: 'waiting-run' },
         launch: { ...binding().launch, isolation: { kind: 'in-place' } },
       })
@@ -653,14 +678,16 @@ describe('GitHub source plugin starting on a pull request head', () => {
   const refused = (overrides: Record<string, unknown>) =>
     refusals([{ ...prLabelled, ...overrides }]);
 
-  test('takes a selector that matches only pull requests, no isolation and no other checkout', () => {
-    expect(refused({})).toBeUndefined();
-    expect(refused({ selector: { kind: 'pr.lifecycle', actions: ['opened'] } })).toBeUndefined();
-    expect(refused({ selector: { kind: 'label.changed', actions: ['added'] } })).toEqual([
+  test('takes a selector that matches only pull requests, no isolation and no other checkout', async () => {
+    expect(await refused({})).toBeUndefined();
+    expect(
+      await refused({ selector: { kind: 'pr.lifecycle', actions: ['opened'] } })
+    ).toBeUndefined();
+    expect(await refused({ selector: { kind: 'label.changed', actions: ['added'] } })).toEqual([
       'checkout: pr-head needs a selector that matches only pull requests',
     ]);
     expect(
-      refused({
+      await refused({
         selector: {
           kind: 'label.changed',
           actions: ['added'],
@@ -668,11 +695,11 @@ describe('GitHub source plugin starting on a pull request head', () => {
         },
       })
     ).toEqual(['checkout: pr-head needs a selector that matches only pull requests']);
-    expect(refused({ launch: { ...prLabelled.launch, isolation: { kind: 'in-place' } } })).toEqual([
-      "with checkout, isolation must be left out: the engine picks the start's lane",
-    ]);
     expect(
-      refused({
+      await refused({ launch: { ...prLabelled.launch, isolation: { kind: 'in-place' } } })
+    ).toEqual(["with checkout, isolation must be left out: the engine picks the start's lane"]);
+    expect(
+      await refused({
         wake: {
           workflow: 'host',
           wait: 'w',
@@ -834,7 +861,7 @@ describe('GitHub source plugin observing open waits', () => {
       },
     };
   }
-  async function observer(bindings: unknown[], withSecret = false) {
+  async function observer(bindings: Bound[], withSecret = false) {
     const plugin = await source(bindings, withSecret);
     return { plugin, observe: observing(plugin) };
   }
@@ -1284,7 +1311,7 @@ describe('GitHub source plugin observing open waits', () => {
 
   test('declares reads past the deadline only for settled-check wakes', async () => {
     const { plugin } = await observer([settledWake, checksWake, reviewWake]);
-    expect(plugin.pastDeadlineWakes).toEqual([{ workflow: 'host', wait: 'checks' }]);
+    expect(readPastDeadline(plugin)).toEqual([{ workflow: 'host', wait: 'checks' }]);
   });
 
   test('a source that receives webhooks delivers settled checks only by observing', async () => {
@@ -1389,7 +1416,7 @@ describe('GitHub source plugin observing a wait about a branch', () => {
       },
     };
   }
-  async function observer(bindings: unknown[]) {
+  async function observer(bindings: Bound[]) {
     const plugin = await source(bindings);
     return { plugin, observe: observing(plugin) };
   }
@@ -1490,7 +1517,7 @@ describe('GitHub source plugin observing a wait about a branch', () => {
       wake: { workflow: 'land', wait: 'branch-green', about: { field: 'check.revision' } },
     });
     const { plugin, observe } = await observer([branchWake, checksWake]);
-    expect(plugin.pastDeadlineWakes).toEqual([{ workflow: 'land', wait: 'branch-green' }]);
+    expect(readPastDeadline(plugin)).toEqual([{ workflow: 'land', wait: 'branch-green' }]);
     const green = branchForge([check('1', 'completed')]);
     const late = await observe({
       labels: [],
@@ -1521,36 +1548,28 @@ describe('GitHub source plugin settled checks, observed through the engine', () 
     const remote = 'https://github.com/owner/repo.git';
     const root = await mkdtemp(join(tmpdir(), 'archon-settled-observe-'));
     roots.push(root);
-    const configPath = join(root, 'sources.json');
-    await writeFile(
-      configPath,
-      JSON.stringify({
-        version: 1,
-        sources: [
-          {
-            sourceInstanceId: 'github-primary',
-            module: join(import.meta.dir, 'source-plugin.ts'),
-            config: {
-              version: 1,
-              webhookSecretEnv: 'ARCHON_SOURCE_PLUGIN_TEST_SECRET',
-              host: 'github.com',
-              bindings: [
-                binding({
-                  bindingId: 'checks-settled',
-                  selector: { kind: 'checks.settled', actions: ['settled'] },
-                  inputMapping: {},
-                  item: { field: 'subject.number', prefix: 'pr-' },
-                  wake: { workflow: 'host', wait: 'checks', about: { field: 'checks.revision' } },
-                }),
-              ],
-            },
-            observe: { everySeconds: 15 },
-          },
-        ],
-      })
+    const directory = join(root, 'events');
+    await writeEventFiles(
+      [
+        {
+          sourceInstanceId: 'github-primary',
+          module: join(import.meta.dir, 'source-plugin.ts'),
+          ...config([
+            binding({
+              bindingId: 'checks-settled',
+              selector: { kind: 'checks.settled', actions: ['settled'] },
+              inputMapping: {},
+              item: { field: 'subject.number', prefix: 'pr-' },
+              wake: { workflow: 'host', wait: 'checks', about: { field: 'checks.revision' } },
+            }),
+          ]),
+          observe: { everySeconds: 15 },
+        },
+      ],
+      directory
     );
     const receipts = new Map<string, SourceReceiptAcceptance>();
-    const sources = await loadWebhookSourcePlugins(configPath, {
+    const sources = await loadTestSourceHost(directory, {
       acceptReceipt: async input => {
         const deliveryId = input.receipt.deliveryId ?? input.receipt.id;
         const replay = receipts.has(deliveryId);
@@ -1575,6 +1594,7 @@ describe('GitHub source plugin settled checks, observed through the engine', () 
     const units = [completed('1'), completed('2'), completed('3')];
     let reads = 0;
     const observer = createItemWaitObserver({
+      record: unrecorded,
       sources,
       store: {
         listOpenItemWaits: async () => [
@@ -1609,7 +1629,7 @@ describe('GitHub source plugin settled checks, observed through the engine', () 
         }),
       },
     });
-    const [first] = (await observer?.pass(new Date())) ?? [];
+    const [first] = await observer.pass(new Date());
     expect(first?.error).toBeUndefined();
     expect(first?.receipts).toHaveLength(1);
     expect(first?.receipts[0]).toStartWith('observe:checks-settled:');
@@ -1754,22 +1774,21 @@ describe('GitHub source plugin observing label bindings', () => {
       }),
       binding(),
     ]);
-    expect(plugin.observedLabels).toEqual({
-      reads: [
-        { bindingId: 'factory-intake', repo, label: 'factory' },
-        { bindingId: 'factory-intake', repo, label: 'urgent' },
-        { bindingId: 'pr-labels', repo, label: 'factory' },
-      ],
-      unserved: [
-        { bindingId: 'anywhere', reason: 'the selector names no repository to list' },
-        { bindingId: 'any-label', reason: 'the selector names no label' },
-        { bindingId: 'removed-only', reason: 'only an added label is observed' },
-        { bindingId: 'waking', reason: 'a label wake is not observed' },
-        { bindingId: 'elsewhere', reason: "the selector's repository is not on github.com" },
-      ],
-    });
+    expect(labelReads(plugin)).toEqual([
+      { bindingId: 'factory-intake', repo, label: 'factory' },
+      { bindingId: 'factory-intake', repo, label: 'urgent' },
+      { bindingId: 'pr-labels', repo, label: 'factory' },
+    ]);
+    expect(unserved(plugin)).toEqual([
+      { bindingId: 'anywhere', reason: 'the selector names no repository to list' },
+      { bindingId: 'any-label', reason: 'the selector names no label' },
+      { bindingId: 'removed-only', reason: 'only an added label is observed' },
+      { bindingId: 'waking', reason: 'a label wake is not observed' },
+      { bindingId: 'elsewhere', reason: "the selector's repository is not on github.com" },
+      { bindingId: 'check-build', reason: 'a check.changed event is not observed' },
+    ]);
     // Taking deliveries changes no read: a delivery rings for it.
-    expect((await source([intake()], true)).observedLabels?.reads).toEqual([
+    expect(labelReads(await source([intake()], true))).toEqual([
       { bindingId: 'factory-intake', repo, label: 'factory' },
     ]);
   });
@@ -1947,7 +1966,7 @@ describe('GitHub source plugin observing label bindings', () => {
         },
       }),
     ]);
-    expect(plugin.observedLabels?.reads).toEqual([
+    expect(labelReads(plugin)).toEqual([
       { bindingId: 'factory-intake', repo, label: 'factory', labellers: ['Maintainer', 'other'] },
       { bindingId: 'open', repo, label: 'factory' },
       { bindingId: 'nobody', repo, label: 'factory', labellers: [] },
@@ -2082,25 +2101,23 @@ describe('GitHub source plugin label bindings, observed through the engine', () 
         };
       },
     };
-    const pass = async (bindings: unknown[]) => {
+    const pass = async (bindings: Bound[]) => {
       const root = await mkdtemp(join(tmpdir(), 'archon-label-observe-'));
       roots.push(root);
-      const configPath = join(root, 'sources.json');
-      await writeFile(
-        configPath,
-        JSON.stringify({
-          version: 1,
-          sources: [
-            {
-              sourceInstanceId: 'github-primary',
-              module: join(import.meta.dir, 'source-plugin.ts'),
-              config: { version: 1, host: 'github.com', bindings },
-              observe: { everySeconds: 15 },
-            },
-          ],
-        })
+      const directory = join(root, 'events');
+      await writeEventFiles(
+        [
+          {
+            sourceInstanceId: 'github-primary',
+            module: join(import.meta.dir, 'source-plugin.ts'),
+            config: { version: 1, host: 'github.com' },
+            bindings: configured(bindings),
+            observe: { everySeconds: 15 },
+          },
+        ],
+        directory
       );
-      const sources = await loadWebhookSourcePlugins(configPath, {
+      const sources = await loadTestSourceHost(directory, {
         acceptReceipt: async input => {
           const deliveryId = input.receipt.deliveryId ?? input.receipt.id;
           const replay = receipts.has(deliveryId);
@@ -2127,6 +2144,7 @@ describe('GitHub source plugin label bindings, observed through the engine', () 
         },
       });
       const observer = createItemWaitObserver({
+        record: unrecorded,
         sources,
         store: {
           listOpenItemWaits: async () => [],
@@ -2136,7 +2154,7 @@ describe('GitHub source plugin label bindings, observed through the engine', () 
         },
         forge,
       });
-      const [report] = (await observer?.pass(new Date())) ?? [];
+      const [report] = await observer.pass(new Date());
       return report;
     };
     const matched = () =>
@@ -2390,10 +2408,8 @@ describe('GitHub source plugin leaving a delivery to the reads', () => {
     });
     const plugin = await source([labelled(['removed']), comments, wrongItem, settled], true);
     const starts = '; it starts from its signed delivery';
-    expect(plugin.observedLabels?.unserved).toEqual([
+    expect(unserved(plugin)).toEqual([
       { bindingId: 'labelled', reason: `only an added label is observed${starts}` },
-    ]);
-    expect(plugin.unservedBindings).toEqual([
       { bindingId: 'comments', reason: `a comment.changed event is not observed${starts}` },
       {
         bindingId: 'reviewed',
@@ -2410,7 +2426,8 @@ describe('GitHub source plugin leaving a delivery to the reads', () => {
     const make = (observingOnly?: true) =>
       createGitHubWebhookSource({
         sourceInstanceId: 'github-primary',
-        config: { ...config([settled]), webhookSecretEnv: 'ARCHON_NO_SUCH_SECRET' },
+        config: { version: 1, host: 'github.com', webhookSecretEnv: 'ARCHON_NO_SUCH_SECRET' },
+        bindings: configured([settled]),
         ...(observingOnly && { observingOnly }),
       });
     const plugin = await make(true);
@@ -2418,6 +2435,6 @@ describe('GitHub source plugin leaving a delivery to the reads', () => {
     const body = JSON.stringify(checkRunPayload());
     const headers = { 'x-hub-signature-256': sign(body), 'x-github-event': 'check_run' };
     expect((await plugin.receive({ body, headers, receivedAt: '' })).status).toBe('rejected');
-    expect(() => make()).toThrow('webhook secret is unavailable');
+    expect(() => make()).toThrow('ARCHON_NO_SUCH_SECRET');
   });
 });

@@ -16,6 +16,7 @@ import {
   type RunAttention,
   type WorkflowRun,
 } from './schemas/workflow-run';
+import { runStopRequest } from './schemas/run-stop-request';
 import type { IWorkflowStore } from './store';
 
 export type RunAttentionReadStore = Pick<IWorkflowStore, 'getWorkflowRun'>;
@@ -153,7 +154,8 @@ export async function runExecutor(
 
 /**
  * Whether `run` itself waits on a process, so that a lost owner is reported under its id: the
- * run a resume or abandon moves. A running run does, and so does a pending one. A paused
+ * run a resume or abandon moves. A running run does, and so does a pending one, and a paused
+ * run asked to stop, which its executor has to record cancelled. A paused
  * parent does only once its children released it and one of their processes has to continue
  * it. While a child is unfinished the child is the one reported: resuming the parent would
  * only pause it on that child again.
@@ -162,7 +164,8 @@ export async function needsOwnProcess(
   store: RunAttentionReadStore,
   run: WorkflowRun
 ): Promise<boolean> {
-  if (run.status !== 'paused') return !isTerminalRunStatus(run.status);
+  if (run.status !== 'paused' || runStopRequest(run) !== undefined)
+    return !isTerminalRunStatus(run.status);
   const attention = runAttention(run);
   if (attention?.kind !== 'blocked_on_children') return false;
   const resolution = await resolveRunAttention(store, run);
@@ -205,8 +208,10 @@ async function resolveFrom(
   }
   if (attention) return { kind: 'attention', attention };
   // A pending top-level run waits for its start; a pending sub-run for the process that made it.
+  // A paused run asked to stop waits for the executor that records it cancelled.
   if (
     current.status === 'running' ||
+    runStopRequest(current) !== undefined ||
     (current.status === 'pending' && (!isRoot || current.parent_run_id !== null))
   ) {
     return { kind: 'owner_required', activeRuns: [current] };

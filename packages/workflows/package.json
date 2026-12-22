@@ -111,6 +111,7 @@
     "./dry-run": "./src/dry-run.ts",
     "./output-types": "./src/output-types.ts",
     "./graph-plan": "./src/graph-plan.ts",
+    "./utils/map-with-limit": "./src/utils/map-with-limit.ts",
     "./utils/tool-formatter": "./src/utils/tool-formatter.ts",
     "./utils/github-token-policy": "./src/utils/github-token-policy.ts",
     "./utils/workflow-requirements": "./src/utils/workflow-requirements.ts",

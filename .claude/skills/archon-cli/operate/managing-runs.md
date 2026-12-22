@@ -58,6 +58,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | List registered projects (and their `--project` keys) | `archon project list --json` |
 | Register this checkout before its first run (`--folder` for a non-git directory) | `archon project add --path . --json` |
 | Rename a project | `archon project rename --project <id\|name> --name <name> --json` |
+| Follow a repository its forge renamed or transferred (`archon doctor` prints the command). Also changes the git remotes in the project's checkout that point at the old one | `archon project rename --project <id\|name> --name <name> --repository <owner/repo> --json` |
 | Move a project to another checkout path | `archon project move --project <id\|name> --path <path> --json` |
 | Active runs (this project) | `archon workflow status --json` |
 | Active runs (all projects) | `archon workflow status --all --json` |

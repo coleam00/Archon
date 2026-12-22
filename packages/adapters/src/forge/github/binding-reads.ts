@@ -3,7 +3,6 @@
  * delivery starts it. The one owner of that answer: what `observe` reads, what `receive`
  * leaves to it, and which bindings are reported as not observed all come from here.
  */
-import type { z } from '@hono/zod-openapi';
 import {
   admittedLabellers,
   type ForgeEvent,
@@ -11,14 +10,22 @@ import {
   predicateValues,
 } from '@archon/forge';
 import type {
-  ObservedLabels,
-  ObservedOpenedIssues,
-  UnservedBinding,
+  ConfiguredBinding,
+  DescribedBinding,
+  SourceBindingDescription,
 } from '@archon/workflows/webhook-source-plugin';
-import type { githubSourceBindingSchema, githubWebhookSourceConfigSchema } from './source-config';
+import type { z } from '@hono/zod-openapi';
+import {
+  type GitHubSourceBinding,
+  githubSourceBinding,
+  type githubWebhookSourceConfigSchema,
+} from './source-config';
 
-export type GitHubSourceBinding = z.infer<typeof githubSourceBindingSchema>;
-export type GitHubSourceConfig = z.infer<typeof githubWebhookSourceConfigSchema>;
+export type { GitHubSourceBinding } from './source-config';
+/** A source's configuration with the bindings it runs, each already checked. */
+export type GitHubSourceConfig = z.infer<typeof githubWebhookSourceConfigSchema> & {
+  bindings: readonly GitHubSourceBinding[];
+};
 
 /** What an observed wait's read is of: see `targetOf`. */
 export type WaitRead = 'commit' | 'branch-checks' | 'pr-reviews' | 'pr-checks';
@@ -98,7 +105,10 @@ function waitRead(
  * Whether a binding served by `read` starts on `event` only from that read, so a delivery of
  * the event must not start it.
  */
-export function readDecides(read: BindingRead, event: ForgeEvent): boolean {
+export function readDecides(
+  read: BindingRead,
+  event: Pick<ForgeEvent, 'kind'> & { action?: string }
+): boolean {
   switch (read.kind) {
     case 'label':
       return event.kind === 'label.changed' && event.action === 'added';
@@ -111,48 +121,94 @@ export function readDecides(read: BindingRead, event: ForgeEvent): boolean {
   }
 }
 
-/**
- * Why no read serves `binding`, and how it starts instead, or undefined for a wake nothing
- * delivers: the wait observation reports that for each wait.
- */
-function unservedReason(
+/** Whether a signed delivery starts `binding` by itself: one of an event no read decides. */
+function isDelivered(
   config: GitHubSourceConfig,
-  { selector, wake }: GitHubSourceBinding,
-  reason: string
-): string | undefined {
-  if (config.webhookSecretEnv !== undefined && !isObservedOnlyEvent(selector.kind))
-    return `${reason}; it starts from its signed delivery`;
-  return wake === undefined || selector.kind === 'label.changed' ? reason : undefined;
+  { selector: { kind, actions } }: GitHubSourceBinding,
+  read: BindingRead
+): boolean {
+  if (config.webhookSecretEnv === undefined || isObservedOnlyEvent(kind)) return false;
+  return (actions as readonly string[]).some(action => !readDecides(read, { kind, action }));
+}
+
+/** The reads that serve a binding, as the engine makes them: one per label name. */
+function describedReads(
+  { selector }: GitHubSourceBinding,
+  read: BindingRead
+): DescribedBinding['reads'] {
+  switch (read.kind) {
+    case 'label': {
+      const labellers = admittedLabellers(selector);
+      return read.names.map(label => ({
+        kind: 'label',
+        repo: read.repo,
+        label,
+        ...(labellers && { labellers }),
+      }));
+    }
+    case 'opened-issues':
+      return [{ kind: 'opened-issues', repo: read.repo }];
+    case 'wait':
+      return [{ kind: 'wait' }];
+    case 'none':
+      return [];
+  }
+}
+
+/** What `binding` starts and how its events arrive, for the engine and every report. */
+function describeBinding(
+  config: GitHubSourceConfig,
+  binding: GitHubSourceBinding
+): DescribedBinding {
+  const { bindingId, selector, launch, wake } = binding;
+  const read = readServing(config, binding);
+  const delivered = isDelivered(config, binding, read);
+  return {
+    bindingId,
+    event: selector.kind,
+    ...(selector.repository && {
+      repo: { host: selector.repository.host, path: selector.repository.path },
+    }),
+    workflow: launch.workflowName,
+    cwd: launch.cwd,
+    reads: describedReads(binding, read),
+    delivered,
+    ...(read.kind === 'none' && {
+      unserved: delivered ? `${read.reason}; it starts from its signed delivery` : read.reason,
+    }),
+    ...(wake && {
+      wake: {
+        workflow: wake.workflow,
+        wait: wake.wait,
+        // No webhook carries settled checks, so their waits are still read past the deadline.
+        ...(isObservedOnlyEvent(selector.kind) && { readPastDeadline: true as const }),
+      },
+    }),
+  };
 }
 
 /**
- * What the bindings of a source declare to the engine: the label reads (one per label name,
- * with the labellers the binding admits) and opened-issue reads they name, the bindings no
- * read serves, and whether its deliveries ring for the reads that do.
+ * The bindings of a source that run, and what each configured one is: its description, or why
+ * it is refused.
  */
-export function declaredReads(config: GitHubSourceConfig): {
-  labels: Required<ObservedLabels>;
-  opened: Required<ObservedOpenedIssues>;
-  other: UnservedBinding[];
-  rings: boolean;
-} {
-  const labels: Required<ObservedLabels> = { reads: [], unserved: [] };
-  const opened: Required<ObservedOpenedIssues> = { reads: [], unserved: [] };
-  const other: UnservedBinding[] = [];
-  const unserved = { 'label.changed': labels.unserved, 'issue.lifecycle': opened.unserved };
-  const reads = config.bindings.map(binding => ({ binding, read: readServing(config, binding) }));
-  for (const { binding, read } of reads) {
-    const { selector, bindingId } = binding;
-    if (read.kind === 'opened-issues') opened.reads.push({ bindingId, repo: read.repo });
-    if (read.kind === 'label') {
-      const labellers = admittedLabellers(selector);
-      for (const label of read.names)
-        labels.reads.push({ bindingId, repo: read.repo, label, ...(labellers && { labellers }) });
-    }
-    const reason = read.kind === 'none' && unservedReason(config, binding, read.reason);
-    if (reason)
-      (unserved[selector.kind as keyof typeof unserved] ?? other).push({ bindingId, reason });
-  }
-  const rings = config.webhookSecretEnv !== undefined && reads.some(r => r.read.kind !== 'none');
-  return { labels, opened, other, rings };
+export function loadBindings(
+  source: Omit<GitHubSourceConfig, 'bindings'>,
+  configured: readonly ConfiguredBinding[]
+): { config: GitHubSourceConfig; descriptions: SourceBindingDescription[] } {
+  const checked = configured.map(entry => ({
+    bindingId: entry.binding.bindingId,
+    result: githubSourceBinding(entry),
+  }));
+  const config = {
+    ...source,
+    bindings: checked.flatMap(({ result }) => ('binding' in result ? [result.binding] : [])),
+  };
+  return {
+    config,
+    descriptions: checked.map(({ bindingId, result }) =>
+      'binding' in result
+        ? describeBinding(config, result.binding)
+        : { bindingId, refused: result.refused }
+    ),
+  };
 }
