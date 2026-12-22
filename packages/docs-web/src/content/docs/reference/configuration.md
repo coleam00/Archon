@@ -76,6 +76,10 @@ See [Database and file storage](/reference/database/) for file layout, recovery 
 Create `~/.archon/config.yaml` for user-wide preferences:
 
 ```yaml
+# The @mention the GitHub bot answers to (global config only). GITHUB_BOT_MENTION,
+# then BOT_DISPLAY_NAME, override it.
+botName: Archon # the default
+
 # Default AI assistant
 defaultAssistant: claude # must match a registered provider (e.g. claude, codex)
 
@@ -219,7 +223,7 @@ Each config file is read through one schema, whichever part of Archon reads it f
 Invalid env config in '/path/to/repo/.archon/config.yaml': env.PORT: an env value must be a string; quote it in the YAML, for example "3000"
 ```
 
-So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: `~/.archon/config.yaml` is created from the template, and a missing repository config uses defaults. A block written with nothing under it (`streaming:` or `concurrency:` alone) sets nothing, like an absent key; a setting written with no value (`maxConversations:` alone) is a wrong value.
+So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: at either level it loads as defaults, and reading config never creates one. `~/.archon/config.yaml` appears when you write it, or when Archon saves a setting to it, as `archon ai`, `archon setup` and the console do. A block written with nothing under it (`streaming:` or `concurrency:` alone) sets nothing, like an absent key; a setting written with no value (`maxConversations:` alone) is a wrong value.
 
 Two kinds of key load with a warning instead, because an older and a newer Archon may read the same file:
 

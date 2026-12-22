@@ -67,7 +67,7 @@ export async function projectConfigCommand(
   }
   const view = {
     project: { id: codebase.id, name: codebase.name },
-    ...toSafeProjectConfig(await loadConfig(codebase.default_cwd, { readOnly: true })),
+    ...toSafeProjectConfig(await loadConfig(codebase.default_cwd)),
   };
   if (opts.json) await writeJsonLine(view);
   else await writeStdout(`${Bun.YAML.stringify(view, null, 2)}\n`);

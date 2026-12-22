@@ -210,7 +210,6 @@ test.each(['--config', '--binding'])(
     await writeFile(path, JSON.stringify(config({ a: 1, b: 1 })));
     await installTimer(path, flag);
     scheduled.length = 0;
-    // The home holds no config.yaml yet; check must not create one.
     const listing = async () => [
       await readdir(join(archonHome, 'triggers')),
       await readdir(archonHome),
