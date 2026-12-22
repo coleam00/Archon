@@ -201,6 +201,7 @@ export function createCodebaseChildResolver(
           ...(created.ownedWorktree ? { ownedWorktree: created.ownedWorktree } : {}),
           branchName: env.branchName,
           ...(created.cutFromCommit !== undefined ? { cutFromCommit: created.cutFromCommit } : {}),
+          creationWarnings: created.creationWarnings,
         };
       } catch (err) {
         // Paired failure log for the `_created` info line above (CLAUDE.md convention).

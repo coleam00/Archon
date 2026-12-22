@@ -1901,6 +1901,7 @@ nodes:
         cwd: '/never',
         envId: 'never',
         branchName: 'never',
+        creationWarnings: [],
         baseBranch: 'never',
       }));
       const result = await executeWorkflow(

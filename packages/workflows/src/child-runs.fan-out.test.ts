@@ -1513,6 +1513,7 @@ nodes:
         cwd,
         envId: 'test-child',
         branchName: 'test-child',
+        creationWarnings: [],
         baseBranch: 'child-release',
       };
     });

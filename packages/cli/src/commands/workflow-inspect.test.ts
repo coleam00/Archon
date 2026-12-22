@@ -1393,6 +1393,49 @@ describe('workflowGetCommand', () => {
     expect(payload.parseWarnings).toEqual(["Node 'plan': unknown key 'interactive'"]);
   });
 
+  it('shows the notices a run recorded, in text and as valid JSON in both modes', async () => {
+    const workflowEventsDb = await import('@archon/core/db/workflow-events');
+    const text =
+      "This run's worktree is still locked. Unlock it: `git -C '/a b' worktree unlock .`";
+    const labels = { kind: 'worktree_creation_warning' };
+    const at = new Date().toISOString();
+    const get = async (json: boolean, verbose: boolean): Promise<void> => {
+      await queueRun({
+        id: 'run-notice',
+        workflow_name: 'build',
+        working_path: '/repo',
+        status: 'completed',
+        started_at: new Date(),
+        metadata: {},
+      });
+      (workflowEventsDb.listWorkflowEvents as ReturnType<typeof mock>).mockResolvedValueOnce([
+        {
+          id: 'e1',
+          workflow_run_id: 'run-notice',
+          event_type: 'workflow_notice',
+          step_name: null,
+          step_index: null,
+          data: { text, node: null, labels },
+          created_at: at,
+        },
+      ]);
+      expect(await workflowGetCommand(createTestWorkflowHost(), 'run-notice', json, verbose)).toBe(
+        0
+      );
+    };
+
+    await get(false, false);
+    expect(consoleSpy.mock.calls.flat().join('\n')).toContain(
+      `  Notice: ${text}  kind=worktree_creation_warning (`
+    );
+    for (const verbose of [false, true]) {
+      stdoutSpy.mockClear();
+      await get(true, verbose);
+      const payload = JSON.parse(firstJsonPayload(stdoutSpy)) as { notices?: unknown };
+      expect(payload.notices).toEqual([{ at, node: null, text, labels }]);
+    }
+  });
+
   it('renders persisted skip causes in workflow get', async () => {
     const workflowEventsDb = await import('@archon/core/db/workflow-events');
 
