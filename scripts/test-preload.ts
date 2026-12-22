@@ -16,6 +16,7 @@ import {
   GH_ENTERPRISE_TOKEN_KEYS,
   GITHUB_APP_CREDENTIAL_KEYS,
 } from '@archon/paths/github-token-env';
+import { nestedSessionMarkerKeys } from '@archon/paths/strip-cwd-env';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { installTestHomeGuard } from '@archon/paths/test-home-guard';
 import { NO_AUTO_MAINTENANCE } from './bun-test-command';
@@ -103,6 +104,13 @@ for (const key of [
   ...GH_DOTCOM_TOKEN_KEYS,
   ...GH_ENTERPRISE_TOKEN_KEYS,
 ]) {
+  process.env[key] = '';
+}
+// A suite run from a Claude Code session inherits that session's markers, such as
+// CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1, and a provider subprocess env built from process.env
+// would carry them. The entry points delete them at boot (strip-cwd-env-boot), which tests do
+// not run. '' for the same reason as above.
+for (const key of nestedSessionMarkerKeys()) {
   process.env[key] = '';
 }
 // isDocker() owns the signal list; fail the process rather than run against a home
