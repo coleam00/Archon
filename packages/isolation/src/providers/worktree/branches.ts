@@ -584,9 +584,7 @@ async function catchUpWithRemote(
   // A local-repo fetch without `+` only fast-forwards, and git refuses it for a
   // branch checked out in another worktree, so it cannot discard or move work
   // that changed after the commit count.
-  await fetchWithRetry(toRepoPath(repoPath), ['.', `${remoteRefName}:${localRefName}`], {
-    writesLocalBranch: true,
-  });
+  await fetchWithRetry(toRepoPath(repoPath), ['.', `${remoteRefName}:${localRefName}`]);
   return 'fast_forwarded';
 }
 

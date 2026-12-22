@@ -661,10 +661,10 @@ describe('archon update on a source install', () => {
       expect(envs[`git ${fetch}`] !== undefined).toBe(step === 'preflight');
     });
 
-    it("runs once on exit 128 and fails the step with git's output", async () => {
-      const { report, fetches } = await updateWithFetchExits([128]);
+    it("fails the step with git's output when the failure lasts", async () => {
+      const { report, fetches } = await updateWithFetchExits([128, 128, 128]);
       expect(report.ok).toBe(false);
-      expect(fetches).toBe(1);
+      expect(fetches).toBe(3);
       expect(stepOf(report, step)).toMatchObject({
         status: 'failed',
         summary: `git ${fetch} exited 128`,

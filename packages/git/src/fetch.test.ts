@@ -38,16 +38,28 @@ afterEach(() => {
   execSpy = undefined;
 });
 
-/**
- * Record how each fetch ended (0, or its exit code), and have the first meet a half-written
- * entry when `halfWritten`: `git worktree add` creates an entry's `commondir` before it writes it.
- */
-function watchFetches({ halfWritten }: { halfWritten: boolean }): unknown[] {
+/** Puts a fault in the way of a fetch and returns what clears it. */
+type Fault = () => Promise<() => Promise<unknown>>;
+
+/** `git worktree add` creates an entry's `commondir` before it writes it. */
+const halfWrittenEntry: Fault = async () => {
+  const written = await readFile(otherCommondir, 'utf8');
+  await writeFile(otherCommondir, '');
+  return () => writeFile(otherCommondir, written);
+};
+
+/** The remote's side ends before it answers. */
+const droppedConnection: Fault = async () => {
+  await run(clone, 'config', 'remote.origin.uploadpack', 'false');
+  return () => run(clone, 'config', '--unset', 'remote.origin.uploadpack');
+};
+
+/** Record how each fetch ended (0, or its exit code), and have the first meet `fault`. */
+function watchFetches(fault?: Fault): unknown[] {
   const exits: unknown[] = [];
   execSpy = spyOn(git, 'execFileAsync').mockImplementation(async (cmd, args, options) => {
     if (!args.includes('fetch')) return realExec(cmd, args, options);
-    const written = await readFile(otherCommondir, 'utf8');
-    if (halfWritten && exits.length === 0) await writeFile(otherCommondir, '');
+    const clear = exits.length === 0 ? await fault?.() : undefined;
     try {
       const result = await realExec(cmd, args, options);
       exits.push(0);
@@ -56,7 +68,7 @@ function watchFetches({ halfWritten }: { halfWritten: boolean }): unknown[] {
       exits.push((error as git.GitFailure).code);
       throw error;
     } finally {
-      await writeFile(otherCommondir, written);
+      await clear?.();
     }
   });
   return exits;
@@ -64,7 +76,7 @@ function watchFetches({ halfWritten }: { halfWritten: boolean }): unknown[] {
 
 describe('fetchWithRetry', () => {
   test('a fetch from a remote waits out an entry another start is still writing', async () => {
-    const exits = watchFetches({ halfWritten: true });
+    const exits = watchFetches(halfWrittenEntry);
 
     await git.fetchWithRetry(clone, ['origin']);
 
@@ -72,34 +84,44 @@ describe('fetchWithRetry', () => {
     expect(await run(clone, 'rev-parse', 'refs/remotes/origin/main')).toBe(upstreamHead);
   });
 
-  test('a fetch that writes a local branch waits it out on exit 128 as well', async () => {
+  test('a fetch that writes a local branch waits it out as well', async () => {
     await run(clone, 'fetch', '-q', 'origin');
-    const exits = watchFetches({ halfWritten: true });
+    const exits = watchFetches(halfWrittenEntry);
 
-    await git.fetchWithRetry(clone, ['.', 'refs/remotes/origin/main:refs/heads/behind'], {
-      writesLocalBranch: true,
-    });
+    await git.fetchWithRetry(clone, ['.', 'refs/remotes/origin/main:refs/heads/behind']);
 
     expect(exits).toEqual([128, 0]);
     expect(await run(clone, 'rev-parse', 'refs/heads/behind')).toBe(upstreamHead);
   });
 
   test('isRevCoveredBy waits it out when the head is only on the remote', async () => {
-    const exits = watchFetches({ halfWritten: true });
+    const exits = watchFetches(halfWrittenEntry);
 
     expect(await git.isRevCoveredBy(clone, 'refs/heads/main', upstreamHead, 'origin')).toBe(true);
 
     expect(exits).toEqual([1, 0]);
   });
 
-  test("a missing remote is called once and keeps git's own error", async () => {
-    const exits = watchFetches({ halfWritten: false });
+  test('a connection dropped once recovers', async () => {
+    const exits = watchFetches(droppedConnection);
 
-    const failure = await git.fetchWithRetry(clone, ['nowhere']).catch((error: unknown) => error);
+    await git.fetchWithRetry(clone, ['origin']);
+
+    expect(exits).toEqual([128, 0]);
+    expect(await run(clone, 'rev-parse', 'refs/remotes/origin/main')).toBe(upstreamHead);
+  });
+
+  test('a classified failure runs once, whatever its exit status', async () => {
+    const noRepository = git.toRepoPath(
+      trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-fetch-none-')))
+    );
+    const exits = watchFetches();
+
+    await expect(git.fetchWithRetry(noRepository, ['origin'])).rejects.toMatchObject({
+      kind: 'not_repository',
+    });
 
     expect(exits).toEqual([128]);
-    expect(failure).toBeInstanceOf(git.GitFailure);
-    expect((failure as Error).message).toContain("'nowhere' does not appear to be a git");
   });
 
   test("a caller's own runner is repeated on git's exit code, whatever error carries it", async () => {
