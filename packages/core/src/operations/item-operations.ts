@@ -13,6 +13,7 @@ import { itemPrioritySchema } from '@archon/workflows/schemas/item-priority';
 import { itemTitleSchema, workflowItemSchema } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
+import { itemOrderEntries } from './item-order-operation';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
@@ -129,6 +130,7 @@ const itemPriorityWithdraw = operation(operatorDeclarations.itemPriorityWithdraw
 
 /** The item title and priority operations; each is an entry on the operator table. */
 export const itemOperationEntries = {
+  ...itemOrderEntries,
   itemTitleSet,
   itemPrioritySet,
   itemPriorityWithdraw,

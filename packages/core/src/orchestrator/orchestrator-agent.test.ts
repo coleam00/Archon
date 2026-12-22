@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /** Covers `handleMessage` in orchestrator-agent.ts; shared mocks live in `../test/orchestrator-agent-harness`. */
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';

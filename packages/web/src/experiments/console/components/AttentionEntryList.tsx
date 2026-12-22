@@ -42,6 +42,7 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   usage_limited_start: 'Held for a usage limit',
   no_waker: 'No waker',
   unread_trigger_files: 'Unread trigger files',
+  event_sources: 'Event sources',
   container_leaked: 'Container left behind',
 };
 

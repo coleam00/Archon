@@ -34,6 +34,7 @@ import {
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { withRunDetail } from './workflow-node-summaries';
 import { runItemsOf } from './workflow-run-items';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
@@ -507,7 +508,7 @@ async function listRecentRuns(
     const activeNodes =
       run.active_nodes.length > 0 ? ` · active node(s): ${activeNodeLabels(run).join(', ')}` : '';
     console.log(
-      `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${items.cell(run.id)}${run.workflow_name}${runSubject(run)}${activeNodes}${operatorPauseMark(run)}${authoredOutcome(run)}  (${formatAge(run.started_at)})`
+      `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${items.cell(run.id)}${run.workflow_name}${runSubject(run)}${activeNodes}${operatorActMark(run)}${authoredOutcome(run)}  (${formatAge(run.started_at)})`
     );
   }
   printModelThroughput(report?.throughput);
@@ -528,7 +529,8 @@ function runSubject(run: Pick<ListedWorkflowRun, 'user_message' | 'start_origin'
   return run.start_origin === null ? '' : ` · ${startOriginText(run.start_origin)}`;
 }
 
-function operatorPauseMark(run: Pick<WorkflowRun, 'status' | 'metadata'>): string {
+function operatorActMark(run: Pick<WorkflowRun, 'status' | 'metadata'>): string {
+  if (runStopRequest(run) !== undefined) return ' · stopping';
   const state = operatorPause(run)?.state;
   return state === 'paused'
     ? ' · paused by an operator'

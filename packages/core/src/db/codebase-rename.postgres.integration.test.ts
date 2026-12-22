@@ -66,6 +66,22 @@ test.skipIf(!baseUrl)(
       expect(clones.filter(clone => clone.status === 'fulfilled')).toHaveLength(1);
       expect(place).toHaveBeenCalledTimes(1);
 
+      // Checkout placement relies on this: no two callers are ever inside the lock together.
+      let inside = 0;
+      const together = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          codebases.withRegistrationLock(async registered => {
+            inside++;
+            await Bun.sleep(5);
+            const count = inside;
+            inside--;
+            return { count, registered: registered.length };
+          })
+        )
+      );
+      const rows = (await codebases.listCodebaseClaims()).length;
+      expect(together).toEqual(Array(8).fill({ count: 1, registered: rows }));
+
       // Under READ COMMITTED, a NOT EXISTS check in two concurrent UPDATEs of
       // different rows sees neither rename; repeat to make an unguarded race show.
       for (let round = 0; round < ROUNDS; round++) {
@@ -96,14 +112,23 @@ test.skipIf(!baseUrl)(
         expect(owners.rows).toHaveLength(1);
       }
 
-      // Owner/repo names set the storage path; these store under the checkout basename.
       const taken = await codebases.createCodebase({ name: 'acme api', default_cwd: '/acme-api' });
       const other = await codebases.createCodebase({ name: 'b', default_cwd: '/b' });
       await expect(codebases.renameCodebase(other.id, 'Acme API')).rejects.toBeInstanceOf(
         codebases.CodebaseNameTakenError
       );
       expect((await codebases.getCodebase(other.id))?.name).toBe('b');
-      expect((await codebases.renameCodebase(taken.id, 'Acme API')).name).toBe('Acme API');
+      expect((await codebases.renameCodebase(taken.id, 'Acme API')).project.name).toBe('Acme API');
+
+      // A row an older version wrote records where it resolves, in the write of its new name.
+      await adapter.query('UPDATE remote_agent_codebases SET storage_key = NULL WHERE id = $1', [
+        other.id,
+      ]);
+      const { project: renamed } = await codebases.renameCodebase(other.id, 'acme/b');
+      expect(renamed.storage_key).toBe('_local/b');
+      expect((await codebases.renameCodebase(other.id, 'acme/c')).project.storage_key).toBe(
+        '_local/b'
+      );
     } finally {
       await db?.close();
       if (created) await admin.query(`DROP DATABASE "${scratchName}"`);

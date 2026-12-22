@@ -833,10 +833,10 @@
       "listCodebaseRegistrations",
       "listCodebases",
       "moveCodebase",
-      "removeUnregisteredCheckout",
       "renameCodebase",
       "updateCodebase",
-      "updateCodebaseCommands"
+      "updateCodebaseCommands",
+      "withRegistrationLock"
     ],
     "packages/core/src/db/connection.ts": [
       "closeDatabase",
@@ -1239,8 +1239,10 @@
       "classifyWorkflowForTelemetry",
       "createLogger",
       "createProjectSourceSymlink",
+      "storageKeyToRecord",
       "ensureArchonWorkspacesPath",
       "ensureFolderProjectStructure",
+      "ensureProjectStorage",
       "ensureProjectStructure",
       "expandTilde",
       "findCommandFiles",
@@ -1263,6 +1265,7 @@
       "getHomeWorkflowsPath",
       "getInstallManifestPath",
       "getLogLevel",
+      "getManagedSourcePath",
       "getPluginsPath",
       "getProjectRoot",
       "getProjectSourcePath",

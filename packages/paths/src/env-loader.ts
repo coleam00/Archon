@@ -10,7 +10,8 @@
  *   2. <cwd>/.archon/.env     — repo-scope overrides for this project, except the keys
  *                                in INSTALL_ONLY_KEYS, which only the install env sets, and
  *                                telemetry values that would lift the operator's opt-out or
- *                                choose a host or key (see telemetry-env.ts).
+ *                                choose a host or key, or that Archon sets for itself
+ *                                (see telemetry-env.ts).
  *                                When it is the install's own file (cwd is the directory
  *                                holding ARCHON_HOME), there is no repo scope: it loads once,
  *                                as step 1.
@@ -45,7 +46,7 @@ import { getArchonEnvPath, getArchonHome, getRepoArchonEnvPath } from './home-pa
 import { INSTALL_ONLY_KEYS, installOnlyKeysIn } from './install-only-keys';
 import { applyEnvLogLevel, createLogger } from './logger';
 import { readCwdEnvKeys } from './strip-cwd-env';
-import { acceptHomeTelemetryKey, ignoredRepoTelemetryKeys } from './telemetry-env';
+import { ignoredRepoTelemetryKeys, settledByHomeEnv } from './telemetry-env';
 
 /**
  * Shorten a path with `~` when it lives under the current user's home directory.
@@ -105,7 +106,7 @@ function sameFile(a: string, b: string): boolean {
  * Load archon-owned env files. Call once, immediately after
  * `@archon/paths/strip-cwd-env-boot` at each entry point.
  *
- * Both loads use `override: true` so:
+ * Both files override what `env` already holds, so:
  *   - `~/.archon/.env` wins over shell-inherited vars (archon intent wins).
  *   - `<cwd>/.archon/.env` wins over `~/.archon/.env` (repo scope wins).
  *
@@ -125,14 +126,14 @@ export function loadArchonEnv(
   const logLevelBefore = process.env.LOG_LEVEL;
   const { user: homePath, repo: repoPath } = archonEnvFiles(cwd, env);
   if (existsSync(homePath)) {
-    const result = config({ path: homePath, processEnv: env, override: true, quiet: true });
+    const result = config({ path: homePath, processEnv: {}, quiet: true });
     if (result.error) {
       console.error(`Error loading .env from ${homePath}: ${result.error.message}`);
       console.error('Hint: Check for syntax errors in your .env file.');
       process.exit(1);
     }
     const parsed = result.parsed ?? {};
-    acceptHomeTelemetryKey(parsed, env);
+    Object.assign(env, settledByHomeEnv(parsed, env));
     const count = Object.keys(parsed).length;
     if (count > 0 && isVerboseBoot()) {
       process.stderr.write(`[archon] loaded ${count} keys from ${displayPath(homePath)}\n`);
@@ -143,7 +144,7 @@ export function loadArchonEnv(
 
   const ignored = repoPath === undefined ? [] : loadRepoEnv(repoPath, homePath, env);
 
-  // The logger fixed its level before these files loaded; hand it a LOG_LEVEL they set.
+  // The logger read LOG_LEVEL before these files loaded; hand it a LOG_LEVEL they set.
   if (process.env.LOG_LEVEL !== logLevelBefore) applyEnvLogLevel();
 
   if (ignored.length > 0) {

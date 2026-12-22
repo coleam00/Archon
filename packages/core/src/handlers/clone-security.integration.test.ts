@@ -58,6 +58,7 @@ const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(async (input, 
     name: input.name,
     repository_url: input.repository_url ?? null,
     default_cwd: input.default_cwd,
+    storage_key: null,
     default_branch: input.default_branch ?? null,
     ai_assistant_type: input.ai_assistant_type ?? null,
     kind: 'repo',
@@ -69,8 +70,7 @@ const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(async (input, 
 
 mock.module('../db/codebases', () => ({
   createCodebase: mockCreateCodebase,
-  removeUnregisteredCheckout: async (path: string, remove: (detached: string) => Promise<void>) =>
-    remove(path),
+  withRegistrationLock: async (work: (registered: readonly []) => Promise<unknown>) => work([]),
   getCodebaseCommands: mock(async () => ({})),
   updateCodebaseCommands: mock(async () => undefined),
   findCodebaseByRepoUrl: mock(async () => null),

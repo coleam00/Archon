@@ -99,8 +99,8 @@ what to run in its place.
 
 6. Update each workflow pack you use and re-apply its bindings, as
    [update a pack and its bindings](#update-a-pack-and-its-bindings) describes.
-   The server reads the GitHub source plugin's config only when it starts, so
-   do this before starting it.
+   A running watcher takes an added or changed event binding on its next pass,
+   and one started after this step reads it at once.
 
 7. Start the server. If you removed a wake watcher, install it again with the
    interval you noted in step 3, and check that its status shows a successful
@@ -160,16 +160,14 @@ tool:
   writing, and checked with `PRAGMA quick_check`. A copy that fails or does not
   check is reported as a failure and leaves nothing behind.
 - `files/`: the files you own: `config.yaml`, `.env`, `credential-key`,
-  `bindings/`, `triggers/`, home-scoped `workflows/`, `commands/` and
+  `bindings/`, `events/`, `triggers/`, home-scoped `workflows/`, `commands/` and
   `scripts/`, the web push keys, `store-id`, and the GitHub App private key the
   install uses: an inline `GITHUB_APP_PRIVATE_KEY`, even one set only in the
   environment, wins over `GITHUB_APP_PRIVATE_KEY_PATH` as it does at runtime,
   and either is stored under `files/external/` unless the key file lives in
-  the home. The event-sources file `ARCHON_WEBHOOK_SOURCES` names is held the
-  same way, in the home or outside it, and so is the sources file an installed
-  wake watcher loads (its `--sources`), taken from the record the watcher
-  keeps. A watcher's file the backup cannot copy is named by path in the
-  result's `notHeld`, so the backup never reports plain success without it.
+  the home. A sources file from before 0.21 that the install still names
+  (`ARCHON_WEBHOOK_SOURCES`) is not held: the result's `notHeld` names it, and
+  [`archon event move`](/upgrading/0-21/) brings it into `events/`.
   A backup holds no links: a link to a
   file is copied as the file, so the backup holds it independently, and a link
   to a directory inside a copied entry is left out.
@@ -220,9 +218,8 @@ with no server needed. Each run takes a backup through the same code as
 `archon home backup`, with the same checks and refusals, and installing on
 PostgreSQL or the file store is refused for the same reasons. The job's
 environment holds only `ARCHON_HOME/.env`, not your shell's: set the GitHub
-App private key and `ARCHON_WEBHOOK_SOURCES` there, or the scheduled backups
-do not hold those files. `install` refuses when its own environment sets them
-differently from `ARCHON_HOME/.env`. Only after the new backup checked
+App private key there, or the scheduled backups do not hold it. `install`
+refuses when its own environment sets it differently from `ARCHON_HOME/.env`. Only after the new backup checked
 does the run remove backups, and only the oldest ones this schedule took of
 this home beyond `--keep`, counting the new one. It never removes a backup you
 or `archon update` took, one another home or schedule took, or anything it
@@ -390,8 +387,8 @@ above).
    - replaces its own files whose content changed;
    - removes its own files of bindings the pack dropped, unschedules their
      timers and reschedules a timer whose interval changed;
-   - names each dropped event binding and where it sits in the GitHub source
-     plugin's config, which you delete yourself;
+   - names each dropped event binding that is still registered, with the
+     `archon event remove` command that removes it;
    - refuses, and writes nothing, when a file at a path the pack writes
      belongs to another pack or repository, or has no `pack` field.
 
@@ -409,17 +406,14 @@ above).
    [apply a pack's bindings](/reference/cli/#apply-a-packs-bindings) for every
    rule.
 
-4. Bring the event bindings in step. Archon never writes the GitHub source
-   plugin's config, the file `ARCHON_WEBHOOK_SOURCES` names. The apply lists
-   each event binding's file under `Event bindings`; each holds a `binding`
-   object, which is what goes in the `bindings` array of the plugin's `config`.
-   Whenever the apply adds or replaces an event binding's file in `--out`, copy
-   that file's `binding` object into the config, in place of the entry with the
-   same `bindingId`. Copy `binding`, not the whole file: the plugin refuses keys
-   it does not know. Delete each entry the apply names as dropped. The server
-   reads the config only when it starts, so a change reaches it at the next
-   start (step 7 above). A wake watcher that a `wake schedule` job runs starts
-   again on its own when the file changes.
+4. Bring the event bindings in step. The apply does not change the install's
+   [event files](/guides/workflow-triggers/#change-event-sources-and-bindings).
+   It lists each event binding's file under `Event bindings`: run
+   `archon event add <file>` for each one it adds or replaces, which keeps the
+   label and labellers you set, and `archon event remove <binding-id>` for each
+   one it names as dropped. A source that receives webhooks needs `observe` for
+   the bindings [a read serves](/guides/workflow-triggers/#what-a-delivery-starts).
+   A running server or wake watcher uses the change on its next pass.
 
 5. Check the bindings. `archon trigger check` checks every file in the triggers
    directory and every installed timer against the workflow it starts, and

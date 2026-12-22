@@ -159,6 +159,7 @@ function source(world: World = {}): ItemWindowSource {
       getWorkflowRun: async () => null,
       getWorkflowRunForAttention: async () => null,
       getCodebase: async () => null,
+      getProjectByKey: async () => null,
       getItem: async () => null,
       listItemRulings: async () => [],
       getItemMerge: async itemId =>

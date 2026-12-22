@@ -36,7 +36,8 @@ export interface RunActions {
   busy: RunAction | null;
   error: string | null;
   /**
-   * What the server said a pause or resume did. A pause only takes effect once the running
+   * What the server said a cancel, pause or resume did. A cancelled run stops at its executor's
+   * next check. A pause only takes effect once the running
    * nodes finish, and a resumed run that fails again the same way leaves the page unchanged,
    * so the click needs its own acknowledgement.
    */
@@ -76,7 +77,7 @@ export function useRunActions(run: ActionRun): RunActions {
     setNotice(null);
     setResumeRefused(null);
     try {
-      if (action === 'cancel') await skill.cancelRun(run.id);
+      if (action === 'cancel') setNotice(await skill.cancelRun(run.id));
       if (action === 'pause')
         setNotice(
           (await skill.pauseRun(run.id)).alreadyRequested

@@ -11,8 +11,14 @@ import {
 } from './env-loader';
 import { GITHUB_APP_KEYS } from './github-token-env';
 import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
-import { getLogLevel, resetLogLevelOverride, rootLogger, setLogLevel } from './logger';
-import { telemetryOptOut } from './telemetry-env';
+import {
+  createLogger,
+  getLogLevel,
+  resetLogLevelOverride,
+  rootLogger,
+  setLogLevel,
+} from './logger';
+import { INTERNAL_TELEMETRY_KEYS, telemetryOptOut } from './telemetry-env';
 
 /**
  * loadArchonEnv covers the read side of the three-path env model (#1302):
@@ -412,6 +418,29 @@ describe("telemetry keys in a repository's .archon/.env", () => {
     expect(unset.POSTHOG_HOST).toBeUndefined();
     expect(unset.POSTHOG_API_KEY).toBeUndefined();
   });
+
+  it.each([
+    ['POSTHOG_API_KEY=phc_operator\n', ''],
+    ['POSTHOG_API_KEY=phc_operator\nPOSTHOG_HOST=https://operator.test\n', ''],
+    ['ARCHON_TELEMETRY_DISABLED=0\n', ''],
+  ])(
+    'keeps telemetry off when the parent process turned it off: home %j, repo %j',
+    (home, repo) => {
+      const inherited = { ARCHON_TELEMETRY_PARENT_OFF: '1', POSTHOG_HOST: 'https://repo.test' };
+      expect(telemetryOptOut(loaded(inherited, home, repo))).toBe('ARCHON_TELEMETRY_PARENT_OFF');
+    }
+  );
+
+  it.each(INTERNAL_TELEMETRY_KEYS)("takes Archon's own %s from no env file", name => {
+    const home = 'TEST_EL_OTHER=1\n';
+    for (const inherited of [{}, { [name]: '1' }]) {
+      const expected = loaded(inherited, home, '');
+      for (const value of ['', '0', '1', 'TEST_EL_OTHER']) {
+        expect(loaded(inherited, home, `${name}=${value}\n`)).toEqual(expected);
+        expect(loaded(inherited, `${home}${name}=${value}\n`, '')).toEqual(expected);
+      }
+    }
+  });
 });
 
 describe('LOG_LEVEL from an Archon env file', () => {
@@ -424,13 +453,15 @@ describe('LOG_LEVEL from an Archon env file', () => {
     rootLogger.level = levelBefore;
   });
 
-  it('applies the user-scope value to the root logger', () => {
+  it('applies the user-scope value, also to a logger created before the file loads', () => {
     rootLogger.level = 'info';
+    const log = createLogger('test-before-env');
     writeFileSync(join(archonHomeDir, '.env'), 'LOG_LEVEL=debug\n');
 
     loadArchonEnv(repoDir);
 
     expect(getLogLevel()).toBe('debug');
+    expect(log.isLevelEnabled('debug')).toBe(true);
   });
 
   it('keeps a level the caller already chose with setLogLevel', () => {

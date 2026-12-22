@@ -59,6 +59,7 @@ import {
   describePostgresItemEndOverlap,
   describeSqlItemEndConformance,
 } from './item-ends.conformance';
+import { describeSqlGuardedStartConformance } from './guarded-starts.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeRefusalStandingConformance } from './refused-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
@@ -486,6 +487,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemAskStartConformance(makeHarness);
   describeSqlRunEventRetentionConformance(makeHarness);
   describeSqlUsageHistoryConformance(makeHarness);
+  describeSqlGuardedStartConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
   describeRefusalStandingConformance(makeHarness);
   test('a hand start release counts from its commit: a poll during it reads the last commit', async () => {

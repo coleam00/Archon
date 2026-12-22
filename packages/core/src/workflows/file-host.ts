@@ -8,7 +8,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
-import { captureCodebaseRegistered, isPathInside } from '@archon/paths';
+import { captureCodebaseRegistered, storageKeyToRecord, isPathInside } from '@archon/paths';
 import {
   createFileWorkflowStore,
   commit,
@@ -39,11 +39,11 @@ import {
 } from '@archon/isolation/types';
 import { userRowSchema, identityPlatformSchema } from '../schemas/user';
 import { codebaseRowSchema, codebaseUpdateFields, type Codebase } from '../schemas/codebase';
-import { removeCheckoutUnlessRegistered } from '../services/project-registration-identity';
 import {
   findRemoteOwner,
   assertProjectRegistrationAvailable,
 } from '../services/registration-remote';
+import { projectsByKey } from '../db/codebase-project-key';
 import { assertAbsoluteDefaultCwd, defaultCwdKey, isSameDefaultCwd } from '../db/codebase-path';
 import type { IWorkflowHostStore, WorkflowHost } from './host-store';
 import { assertFileStoreConfiguration } from '../config/store-selection';
@@ -60,6 +60,8 @@ import { createEndedOffBranch } from './ended-checkout';
 const worktreeReferenceSchema = ownedWorktreeSchema.pick({ envId: true }).loose();
 const codebasesSchema = z.array(
   codebaseRowSchema.extend({
+    // Absent in a store an older version wrote.
+    storage_key: codebaseRowSchema.shape.storage_key.default(null),
     created_at: z.coerce.date(),
     updated_at: z.coerce.date(),
     envVars: z.record(z.string(), z.string()).default({}),
@@ -161,13 +163,12 @@ export async function createFileWorkflowHost(
         const rows = await readPublicCodebases();
         return rows.find(row => row.repository_url === url) ?? findRemoteOwner(rows, url);
       },
-      removeUnregisteredCheckout: (path, remove) =>
-        removeCheckoutUnlessRegistered(path, remove, detachIfUnregistered =>
-          commit(root, [], async () => {
-            await detachIfUnregistered(codebases);
-            return { result: undefined, changes: {} };
-          })
-        ),
+      withRegistrationLock: work =>
+        commit(root, [], async () => {
+          // Not `readPublicCodebases`: its recovery takes the lock this holds.
+          const registered = (await codebases()).map(row => codebaseRowSchema.parse(row));
+          return { result: await work(registered), changes: {} };
+        }),
       createCodebase: async (input, options) => {
         assertAbsoluteDefaultCwd(input.default_cwd, input.name);
         const row = {
@@ -177,6 +178,7 @@ export async function createFileWorkflowHost(
           default_branch: input.default_branch ?? null,
           ai_assistant_type: input.ai_assistant_type ?? null,
           kind: input.kind ?? 'repo',
+          storage_key: storageKeyToRecord({ ...input, storage_key: null }),
           commands: {},
           envVars: {},
           created_at: new Date(),
@@ -365,6 +367,8 @@ export async function createFileWorkflowHost(
     await createFileWorkflowStore({
       root,
       getCodebase: id => records.codebases.getCodebase(id),
+      getProjectByKey: async key =>
+        projectsByKey(await records.codebases.listCodebases()).get(key) ?? null,
       resourceCapacity: async resource => (await loadResourceCapacities()).get(resource),
       listReusableCheckouts: async () =>
         reusableCheckouts((await environments()).filter(row => row.status === 'active')),

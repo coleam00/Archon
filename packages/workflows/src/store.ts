@@ -15,6 +15,7 @@ import type { CheckoutObservation } from './schemas/checkout-observation';
 import type { ProviderEventQuery, ProviderEventRecord } from './schemas/provider-event';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { LiveRunStatus } from './schemas/workflow-run';
+import type { RunStopRequest } from './schemas/run-stop-request';
 import type { ListDashboardRunsOptions, DashboardRunsResult } from './schemas/workflow-run-listing';
 import type {
   WorkflowRun,
@@ -48,6 +49,7 @@ import type {
 } from './store/event-types';
 import type { IRunResumeStore } from './store/resume-store';
 import type { IConversationResetStore } from './store/conversation-reset-store';
+import type { IProjectStore } from './store/projects';
 import type { IUsageHistoryStore } from './store/resume-snapshot';
 import type { StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
@@ -72,6 +74,7 @@ export * from './store/continuation-cursors';
 export * from './store/errors';
 export * from './store/event-feed';
 export * from './store/event-types';
+export * from './store/projects';
 export * from './store/resume-snapshot';
 export * from './store/run-writes';
 export * from './store/stopped-items';
@@ -174,6 +177,7 @@ export interface IWorkflowStore
   extends IRunTreeStore,
     IRunResumeStore,
     IConversationResetStore,
+    IProjectStore,
     ICheckoutPathStore,
     IMetricRecordStore,
     IWorkflowRunNodeSessionStore,
@@ -757,6 +761,13 @@ export interface IWorkflowStore
    */
   pauseWorkflowRunForOperator(id: string, claimId: string | null): Promise<{ paused: boolean }>;
   /**
+   * Record an operator's stop request on a run a live process executes (`runStopRequestWrite`),
+   * checked and written atomically: a request already pending is returned unchanged. Undefined
+   * when the run is missing, or neither running nor paused. The run keeps its status until its
+   * executor records the cancel.
+   */
+  requestRunStop(id: string, requested: RunStopRequest): Promise<RunStopRequest | undefined>;
+  /**
    * Pause a running run on a wait, committing `wait_started` for a new wait or
    * `wait_continued` (`waitContinuedEvent`) for one a resume reached again.
    */
@@ -838,19 +849,6 @@ export interface IWorkflowStore
    * `attemptId`. Throws on storage error.
    */
   listProviderEvents(runId: string, query?: ProviderEventQuery): Promise<ProviderEventRecord[]>;
-
-  // Per-codebase env vars for workflow node injection
-  getCodebaseEnvVars(codebaseId: string): Promise<Record<string, string>>;
-
-  // Codebase lookup (for path resolution)
-  getCodebase(id: string): Promise<{
-    id: string;
-    name: string;
-    repository_url: string | null;
-    default_cwd: string;
-    /** Project kind — 'folder' routes path resolution to _folder/<slug>/ storage. */
-    kind: 'repo' | 'folder';
-  } | null>;
 
   // Per-node provider sessions persisted across workflow re-runs (opt-in via
   // `persist_session: true` on a node, `persist_sessions: true` at workflow root, or

@@ -9,7 +9,8 @@
  *    delete an exported one.
  * 2. Strips every key named in CWD .env files, regardless of source, except the install-only
  *    keys, which it leaves to the install env, and the telemetry keys, which it
- *    removes only when the value may be the files' own (see stripCwdEnv).
+ *    removes only when the value may come from those files or the same files in a directory
+ *    above (see stripCwdEnv).
  * 3. Refuses to start when Bun may have autoloaded those CWD files and they name an
  *    install-only key (see `refuseAutoloadedInstallKeys`): the value in the process may then
  *    be the target repo's rather than the operator's export.

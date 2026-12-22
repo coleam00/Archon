@@ -6,6 +6,7 @@
 import { deleteBranchAt } from '@archon/git/delete-branch';
 import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
 import { SHORT_LOCK_WAIT_MS, waitOutGitLocks } from '@archon/git/lock-wait';
+import { runWorktreeCommand } from '@archon/git/worktree-command';
 import { createHash } from 'crypto';
 
 import {
@@ -208,7 +209,7 @@ async function createFromSameRepoPR(
 
   const branchExisted = await localBranchExists(repoPath, prBranch);
   if (branchExisted) {
-    await addLockedWorktree(repoPath, worktreePath, setupLockReason, [worktreePath, prBranch]);
+    await addLockedWorktree(repoPath, worktreePath, setupLockReason, prBranch);
   } else {
     await addWorktreeOnNewBranch(
       repoPath,
@@ -279,7 +280,7 @@ async function addWorktreeOnNewBranch(
     throw asAddError(error);
   }
   try {
-    await addLockedWorktree(repoPath, worktreePath, setupLockReason, [worktreePath, branch]);
+    await addLockedWorktree(repoPath, worktreePath, setupLockReason, branch);
   } catch (error) {
     const addError = error instanceof Error ? error : new Error(String(error));
     await deleteUnusedBranch(repoPath, branch, commit, addError);
@@ -373,12 +374,10 @@ async function createFromForkPR(
     );
   }
   await fetchPrHead(toRepoPath(repoPath), remote, head);
-  await addLockedWorktree(repoPath, worktreePath, setupLockReason, [worktreePath, head.commit]);
+  await addLockedWorktree(repoPath, worktreePath, setupLockReason, head.commit);
   await rollBackOnFailure(toRepoPath(repoPath), worktreePath, setupLockReason, async () => {
     if (await localBranchExists(repoPath, reviewBranch)) {
-      await execFileAsync('git', ['-C', repoPath, 'branch', '-D', reviewBranch], {
-        timeout: GIT_TREE_TIMEOUT_MS,
-      });
+      await runWorktreeCommand(repoPath, { run: 'force-delete-branch', branch: reviewBranch });
     }
     await execFileAsync('git', ['-C', worktreePath, 'checkout', '-b', reviewBranch, head.commit], {
       timeout: GIT_TREE_TIMEOUT_MS,
@@ -394,7 +393,7 @@ export async function createFromExistingBranch(
   setupLockReason: string
 ): Promise<void> {
   try {
-    await addLockedWorktree(repoPath, worktreePath, setupLockReason, [worktreePath, branchName]);
+    await addLockedWorktree(repoPath, worktreePath, setupLockReason, branchName);
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));
     const wrapped = new Error(
@@ -545,7 +544,7 @@ async function checkOutNewBranch(
     await trackRemoteBranch(worktreePath, remote.name, branchName);
     return { branchCreated: true };
   }
-  await addLockedWorktree(repoPath, worktreePath, setupLockReason, [worktreePath, branchName]);
+  await addLockedWorktree(repoPath, worktreePath, setupLockReason, branchName);
   return { branchCreated: false };
 }
 
@@ -599,9 +598,7 @@ export async function deleteBranchTracked(
   result: DestroyResult
 ): Promise<boolean> {
   try {
-    await execFileAsync('git', ['-C', repoPath, 'branch', '-D', branchName], {
-      timeout: GIT_TREE_TIMEOUT_MS,
-    });
+    await runWorktreeCommand(repoPath, { run: 'force-delete-branch', branch: branchName });
     getLog().debug({ repoPath, branchName }, 'branch_deleted');
     return true;
   } catch (error) {

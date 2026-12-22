@@ -56,6 +56,7 @@ export async function runGithubPlugin(args: readonly string[]): Promise<number> 
 
   const response = await handleGithubOperation(request.data, {
     token: process.env.ARCHON_FORGE_TOKEN,
+    cacheDir: process.env.ARCHON_FORGE_CACHE_DIR,
   });
   await respond(response);
   return response.ok ? 0 : 1;

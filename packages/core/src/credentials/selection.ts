@@ -16,6 +16,7 @@
  */
 import type { StoredCredentialKind } from '@archon/provider-contract';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { PROJECT_KEY_COLUMNS, type ProjectKeyRow } from '../db/codebase-project-key';
 import { getCodebase } from '../db/codebases';
 import {
   listCredentials,
@@ -131,12 +132,9 @@ export async function readCredentialChoices(
   // Nothing stored and nothing chosen: every project spends the provider's own login.
   if (snapshot.credentials.length === 0 && snapshot.defaults.length === 0)
     return NO_STORED_CREDENTIALS;
-  const codebases = await query<{
-    id: string;
-    name: string;
-    kind: string | null;
-    default_cwd: string;
-  }>('SELECT id, name, kind, default_cwd FROM remote_agent_codebases');
+  const codebases = await query<ProjectKeyRow & { id: string }>(
+    `SELECT id, ${PROJECT_KEY_COLUMNS} FROM remote_agent_codebases`
+  );
   const projectKeys = new Map<string, string | undefined>();
   for (const row of codebases.rows) {
     let key: string | undefined;

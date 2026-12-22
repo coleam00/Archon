@@ -17,6 +17,8 @@ import {
   getProjectWorktreesPath,
   sanitizeScopeSegment,
   resolveProjectStorageKey,
+  storageKeyToRecord,
+  getManagedSourcePath,
   getProjectStoragePaths,
   projectKeyForStorageRoot,
   projectKeyForCodebase,
@@ -137,7 +139,7 @@ describe('project-paths', () => {
     test('folder-kind codebase resolves to a slugified _folder key', () => {
       expect(
         resolveProjectStorageKey(
-          { kind: 'folder', name: 'My Ops Folder', default_cwd: '/srv/ops' },
+          { kind: 'folder', name: 'My Ops Folder', default_cwd: '/srv/ops', storage_key: null },
           '/srv/ops'
         )
       ).toEqual({ kind: 'folder', slug: 'my-ops-folder' });
@@ -146,7 +148,7 @@ describe('project-paths', () => {
     test('owner/repo name resolves to a repo key', () => {
       expect(
         resolveProjectStorageKey(
-          { kind: 'repo', name: 'acme/widget', default_cwd: '/repos/widget' },
+          { kind: 'repo', name: 'acme/widget', default_cwd: '/repos/widget', storage_key: null },
           '/repos/widget'
         )
       ).toEqual({ kind: 'repo', owner: 'acme', repo: 'widget' });
@@ -155,7 +157,7 @@ describe('project-paths', () => {
     test('bare-basename name resolves to the _local pseudo-owner', () => {
       expect(
         resolveProjectStorageKey(
-          { kind: 'repo', name: 'workspace', default_cwd: '/home/u/workspace' },
+          { kind: 'repo', name: 'workspace', default_cwd: '/home/u/workspace', storage_key: null },
           '/home/u/workspace'
         )
       ).toEqual({ kind: 'repo', owner: '_local', repo: 'workspace' });
@@ -163,11 +165,14 @@ describe('project-paths', () => {
 
     test('absent kind (pre-column rows) is treated as repo-kind', () => {
       expect(
-        resolveProjectStorageKey({ name: 'acme/widget', default_cwd: '/repos/widget' }, '/repos/w')
+        resolveProjectStorageKey(
+          { name: 'acme/widget', default_cwd: '/repos/widget', storage_key: null },
+          '/repos/w'
+        )
       ).toEqual({ kind: 'repo', owner: 'acme', repo: 'widget' });
       expect(
         resolveProjectStorageKey(
-          { kind: null, name: 'acme/widget', default_cwd: '/repos/widget' },
+          { kind: null, name: 'acme/widget', default_cwd: '/repos/widget', storage_key: null },
           '/repos/w'
         )
       ).toEqual({ kind: 'repo', owner: 'acme', repo: 'widget' });
@@ -188,10 +193,68 @@ describe('project-paths', () => {
       // `default_cwd` basename is `..`, so resolveRepoProjectIdentity returns null.
       expect(
         resolveProjectStorageKey(
-          { kind: 'repo', name: 'workspace', default_cwd: '/home/u/..' },
+          { kind: 'repo', name: 'workspace', default_cwd: '/home/u/..', storage_key: null },
           '/tmp/scratch'
         )
       ).toEqual({ kind: 'cwd', cwd: '/tmp/scratch' });
+    });
+  });
+
+  describe('a recorded storage key', () => {
+    const recorded = (storage_key: string, kind = 'repo') => ({
+      kind,
+      name: 'new/name',
+      default_cwd: '/repos/widget',
+      storage_key,
+    });
+    const resolveKey = (project: ReturnType<typeof recorded>) =>
+      resolveProjectStorageKey(project, project.default_cwd);
+
+    test('decides the storage of either kind, whatever the project is named', () => {
+      expect(resolveKey(recorded('acme/widget'))).toEqual({
+        kind: 'repo',
+        owner: 'acme',
+        repo: 'widget',
+      });
+      expect(resolveKey(recorded('_local/My tool'))).toMatchObject({ repo: 'My tool' });
+      expect(resolveKey(recorded('_folder/ops', 'folder'))).toEqual({
+        kind: 'folder',
+        slug: 'ops',
+      });
+    });
+
+    test('is refused when it is not two directory names, or names no folder storage', () => {
+      for (const key of ['', 'acme', 'acme/', '/widget', 'acme/..', './widget', 'a/b/c'])
+        expect(() => resolveKey(recorded(key))).toThrow('invalid storage_key');
+      expect(() => resolveKey(recorded('acme/widget', 'folder'))).toThrow('invalid storage_key');
+    });
+
+    test('is never replaced by the name when a read left the column out', () => {
+      const partial = JSON.parse('{"kind":"repo","name":"acme/widget","default_cwd":"/w"}');
+      expect(() => resolveProjectStorageKey(partial, '/w')).toThrow('without its storage_key');
+    });
+
+    test('is derived as the project resolves without one, except from a path like `.`', () => {
+      const derive = (kind: string, name: string, default_cwd: string) =>
+        storageKeyToRecord({ kind, name, default_cwd, storage_key: null });
+      expect(derive('repo', 'acme/widget', '/repos/other')).toBe('acme/widget');
+      expect(derive('repo', 'plain', '/repos/My tool')).toBe('_local/My tool');
+      expect(derive('folder', 'My Ops', '/srv')).toBe('_folder/my-ops');
+      expect(derive('repo', 'plain', '.')).toBeNull();
+      expect(storageKeyToRecord(recorded('acme/widget'))).toBe('acme/widget');
+    });
+
+    test('names the managed source, but never a `_local` link to another checkout', () => {
+      const source = getProjectSourcePath('acme', 'widget');
+      expect(getManagedSourcePath(recorded('acme/widget'))).toBe(source);
+      expect(getManagedSourcePath(recorded('_folder/ops', 'folder'))).toBeNull();
+      expect(
+        getManagedSourcePath({ ...recorded(''), name: 'plain', storage_key: null })
+      ).toBeNull();
+      const local = recorded('_local/widget');
+      expect(getManagedSourcePath(local)).toBeNull();
+      const linked = getProjectSourcePath('_local', 'widget');
+      expect(getManagedSourcePath({ ...local, default_cwd: linked })).toBe(linked);
     });
   });
 
@@ -205,13 +268,13 @@ describe('project-paths', () => {
     test('each storage key kind yields its workspace-relative key', () => {
       expect(
         projectKeyForCodebase(
-          { kind: 'repo', name: 'acme/widget', default_cwd: '/repos/widget' },
+          { kind: 'repo', name: 'acme/widget', default_cwd: '/repos/widget', storage_key: null },
           '/repos/widget'
         )
       ).toBe('acme/widget');
       expect(
         projectKeyForCodebase(
-          { kind: 'folder', name: 'My Ops Folder', default_cwd: '/srv/ops' },
+          { kind: 'folder', name: 'My Ops Folder', default_cwd: '/srv/ops', storage_key: null },
           '/srv/ops'
         )
       ).toBe('_folder/my-ops-folder');
@@ -221,7 +284,12 @@ describe('project-paths', () => {
     });
 
     test('a storage root and the codebase it came from give the same key', () => {
-      const codebase = { kind: 'repo', name: 'acme/widget', default_cwd: '/repos/widget' };
+      const codebase = {
+        kind: 'repo',
+        name: 'acme/widget',
+        default_cwd: '/repos/widget',
+        storage_key: null,
+      };
       const root = resolveRunStorageRoot({ output_root: null }, codebase);
       if (!root) throw new Error('Expected a storage root');
       expect(projectKeyForStorageRoot(root)).toBe(

@@ -242,6 +242,7 @@ const source: ItemReadSource = {
     getWorkflowRunForAttention: async id => runs.get(id) ?? null,
     getWorkflowRunsByIds: async ids => ids.flatMap(id => runs.get(id) ?? []),
     getCodebase: async () => null,
+    getProjectByKey: async () => null,
     getItem: async id => (id === item.id ? item : null),
     listItemAsks: async () => [],
     listOpenItemWaits: async () => [],
@@ -817,6 +818,7 @@ describe('reading an item', () => {
     };
     expect(await readItem(empty, item.projectKey, item.key)).toEqual({
       item,
+      project: null,
       spend: { ...aggregateUsageReports([]).totals, coverage: aggregateUsageReports([]).coverage },
       standing: { runId: null, state: 'done', pack: null },
       runs: [],

@@ -21,7 +21,7 @@ import {
   type RawSubprocessRejection,
 } from '../../subprocess';
 import { assertWorkflowSourceIntegrity } from '../../workflow-source';
-import { buildExecNodeEnvironment } from '../../exec-environment';
+import { buildExecNodeEnvironment, hostCliEnvironment } from '../../exec-environment';
 import { deliverNodeEnvironment } from '../../env-delivery';
 import type { ExecInputSource } from '../../exec-input-validation';
 import type { NodeInputEnvironment } from '../../dag/references';
@@ -34,7 +34,7 @@ import type { InvocationListings } from '../../invocation-listings';
 /**
  * The env a dry-run code execution runs with. Its engine-built part goes through the run's
  * own {@link deliverNodeEnvironment}, so a dry run delivers and refuses large values
- * exactly as the run does.
+ * exactly as the run does, and `archon` in it reaches this engine and home as in a run.
  */
 export async function prepareCodeExecution(
   ctx: DryRunContext,
@@ -73,6 +73,7 @@ export async function prepareCodeExecution(
       },
       { ...target, names: inputs.names, scratchDir: nodeScratchDir }
     )),
+    ...hostCliEnvironment({ kind: 'host' }, ctx.envVars ?? {}),
   };
   if (probe && probe.loopPrevOutput === undefined) {
     delete env.LOOP_PREV_OUTPUT;

@@ -61,6 +61,7 @@ import * as setupModule from './commands/setup';
 import * as routeLoader from './routes/route-loader';
 import * as hostProviders from '@archon/core/providers/register-host-providers';
 import * as spawnAdmittedModule from './utils/spawn-admitted';
+import { operationTextStore } from './test-support/operation-text-store';
 
 const CLI_ENTRY = join(import.meta.dir, 'cli.ts');
 // The enclosing git worktree — a valid repo for the git gate, with a real
@@ -347,6 +348,9 @@ console.log(JSON.stringify({ operationId: input.operationId, ok: true, result: {
       `forge:\n  plugins:\n    - plugin: marker\n      command: ${JSON.stringify(process.execPath)}\n      args: [${JSON.stringify(plugin)}]\n  hosts:\n    forge.example: marker\n`
     );
     const savedCliCommand = process.env.ARCHON_CLI_COMMAND;
+    const savedHome = process.env.ARCHON_HOME;
+    // The operator's home: the check takes none from the project's env.
+    process.env.ARCHON_HOME = home;
     process.env.ARCHON_CLI_COMMAND = JSON.stringify([process.execPath, CLI_ENTRY]);
     const start = (userToken: string | undefined) =>
       assertRunForgeAccess(
@@ -369,7 +373,6 @@ console.log(JSON.stringify({ operationId: input.operationId, ok: true, result: {
             envVars: {
               HOME: root,
               USERPROFILE: root,
-              ARCHON_HOME: home,
               ARCHON_TELEMETRY_DISABLED: '1',
               WORKFLOW_ID: '',
             },
@@ -391,6 +394,8 @@ console.log(JSON.stringify({ operationId: input.operationId, ok: true, result: {
     } finally {
       if (savedCliCommand === undefined) delete process.env.ARCHON_CLI_COMMAND;
       else process.env.ARCHON_CLI_COMMAND = savedCliCommand;
+      if (savedHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = savedHome;
       await removeTempTree(root);
     }
   });
@@ -1082,7 +1087,7 @@ describe('isolation list and cleanup as operator operations', () => {
     expect(run.stdout.trim()).toBe(
       await ISOLATION_OPERATION_TEXT.isolationCleanupMerged.text(
         { projects: [], totals: { cleaned: 0, skipped: 0, failed: 0, notChecked: 0 } },
-        { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] }
+        operationTextStore()
       )
     );
     // A timer installed now carries the same argv.
@@ -2666,7 +2671,7 @@ describe('receipt policies in the CLI host', () => {
     const root = mkdtempSync(join(tmpdir(), 'cli-verbose-not-version-'));
     expect(spawnSync('git', ['init', '-q', '.'], { cwd: root }).status).toBe(0);
     try {
-      // A process: --verbose sets the level module loggers take when they are created.
+      // A process: --verbose sets the level of every logger in it.
       const result = spawnSync(process.execPath, [CLI_ENTRY, '-v', 'workflow', 'list'], {
         cwd: root,
         encoding: 'utf8',

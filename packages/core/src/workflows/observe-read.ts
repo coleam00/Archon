@@ -3,23 +3,6 @@ import type { ObservedItemWait } from '@archon/workflows/webhook-source-plugin';
 
 export type WakeBinding = { workflow: string; wait: string };
 
-/** Wake pairs a source config declares. Plugins that name none bind no overdue wait. */
-export function declaredWakes(config: unknown): WakeBinding[] {
-  if (typeof config !== 'object' || config === null || !('bindings' in config)) return [];
-  const { bindings } = config as { bindings?: unknown };
-  if (!Array.isArray(bindings)) return [];
-  const wakes: WakeBinding[] = [];
-  for (const binding of bindings) {
-    if (typeof binding !== 'object' || binding === null || !('wake' in binding)) continue;
-    const wake = (binding as { wake?: unknown }).wake;
-    if (typeof wake !== 'object' || wake === null) continue;
-    const workflow = (wake as { workflow?: unknown }).workflow;
-    const wait = (wake as { wait?: unknown }).wait;
-    if (typeof workflow === 'string' && typeof wait === 'string') wakes.push({ workflow, wait });
-  }
-  return wakes;
-}
-
 export function isTemporaryForgeFailure(error: unknown): boolean {
   if (typeof error !== 'object' || error === null || !('kind' in error)) return false;
   const kind = (error as { kind?: unknown }).kind;

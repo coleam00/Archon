@@ -2,7 +2,7 @@ import { expect, setSystemTime, test } from 'bun:test';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import { refusedStartLines } from '@archon/workflows/attention-text';
-import { shellWord } from '@archon/workflows/shell-word';
+import { shellWord } from '@archon/paths/shell-word';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { workflowEventCursor } from '@archon/workflows/store';
 import {

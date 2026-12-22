@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_codebases (
   default_branch VARCHAR(255),
   ai_assistant_type VARCHAR(20) DEFAULT 'claude',
   kind VARCHAR(10) NOT NULL DEFAULT 'repo' CHECK (kind IN ('repo', 'folder')),
+  storage_key TEXT,
   allow_env_keys BOOLEAN NOT NULL DEFAULT FALSE,
   commands JSONB DEFAULT '{}'::jsonb,
   created_at TIMESTAMP DEFAULT NOW(),
@@ -321,6 +322,11 @@ ALTER TABLE remote_agent_codebases
 -- that run in place with named artifact/log storage under _folder/<slug>/.
 ALTER TABLE remote_agent_codebases
   ADD COLUMN IF NOT EXISTS kind VARCHAR(10) NOT NULL DEFAULT 'repo';
+
+-- A project's recorded storage identity (owner/repo, _local/<dir>, _folder/<slug>).
+-- No backfill: NULL means it is derived from the project's name and path.
+ALTER TABLE remote_agent_codebases
+  ADD COLUMN IF NOT EXISTS storage_key TEXT;
 
 -- User identity foreign keys (nullable on the four primary tables).
 -- All FKs use ON DELETE SET NULL so future user deletion never cascades destructively.
@@ -1301,6 +1307,18 @@ CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
 -- excepts_install_at.
 ALTER TABLE remote_agent_hold_allows ADD COLUMN IF NOT EXISTS excepts_install_set_id TEXT;
 
+-- The engine's hold on one run that ended without its host process trees confirmed gone: its
+-- commands may still write its checkout, so admission keeps the run's resource slots and
+-- checkout occupied until an operator withdraws the hold (`archon hold withdraw --run`). An
+-- older binary does not read these rows: it releases the run's slots as it ends.
+CREATE TABLE IF NOT EXISTS remote_agent_run_holds (
+  run_id UUID PRIMARY KEY REFERENCES remote_agent_workflow_runs(id) ON DELETE CASCADE,
+  set_id TEXT NOT NULL,
+  set_by TEXT NOT NULL,
+  set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  reason TEXT NOT NULL
+);
+
 -- One row per item tracker destination ('tracker:<project>'). The row exists once the
 -- destination's activation baseline is committed, so a later activation does not baseline
 -- again. The pass_owner_* columns name the process running the destination's pass, NULL
@@ -1465,6 +1483,22 @@ ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_number INTE
 -- text, but every match it makes requires subject_kind NULL, 'pr' or 'issue', so it never
 -- meets a branch wait, and it reads the unknown kind as no subject.
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS about_kind TEXT NOT NULL DEFAULT 'commit';
+
+-- Bells: what a verified delivery says may have changed, for the source's observer, in
+-- whichever process it runs, to read now. One row per thing; ringing it again gives it a new
+-- ring_id. `name` is the commit, branch, pull request number or label, or '' for a
+-- repository's opened issues. A hint, not a record: rows are deleted minutes after they are
+-- rung, and the source's poll covers a bell nobody heard.
+CREATE TABLE IF NOT EXISTS remote_agent_source_bells (
+  source_instance_id TEXT NOT NULL,
+  repo_host TEXT NOT NULL,
+  repo_path TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  ring_id TEXT NOT NULL,
+  rung_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  PRIMARY KEY (source_instance_id, repo_host, repo_path, kind, name)
+);
 
 -- The surface a state write outside a run came through (cli, api, ...). Nullable:
 -- rows written before it existed came through the CLI.

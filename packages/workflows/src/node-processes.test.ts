@@ -5,6 +5,8 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
+import type { OwnedTree } from '@archon/paths/owned-tree';
+import { endKeptTrees, forgetRunTrees, keepForRun } from './run-trees';
 import {
   isSubprocessTimeout,
   recordNodeProcessTrees,
@@ -100,7 +102,7 @@ posixOnly('direct execution preserves numeric exit 143 versus SIGTERM', async ()
 });
 
 posixOnly(
-  'completed commands preserve success and report uncertainty across preparations',
+  'completed commands preserve success and leave nothing for a preparation to report',
   async () => {
     const trees = recordNodeProcessTrees({ mode: 'detached-posix' });
     try {
@@ -114,9 +116,7 @@ posixOnly(
       for (let attempt = 0; attempt < 2; attempt++) {
         const prepared = trees.prepareTermination();
         expect(prepared.groups).toEqual([]);
-        expect(await prepared.ready).toEqual([
-          expect.stringContaining('may have left untracked background work'),
-        ]);
+        expect(await prepared.ready).toEqual([]);
         prepared.release();
       }
     } finally {
@@ -154,9 +154,7 @@ posixOnly(
       expect(prepared.groups).toEqual([{ pgid, leaderReaped: false }]);
       await waitUntil(() => processHasExited(pgid));
       expect(settled).toBe(false);
-      expect(await prepared.ready).toEqual([
-        expect.stringContaining('may have left untracked background work'),
-      ]);
+      expect(await prepared.ready).toEqual([]);
       for (const options of [{ endTreeOnTimeout: true }, {}, { ownProcessGroup: true }] as const) {
         await expect(
           runSubprocess({ kind: 'host' }, '/bin/echo', ['blocked'], {
@@ -228,9 +226,7 @@ posixOnly.each(['end', 'timeout', 'abort'] as const)(
         if (mode === 'end') {
           const prepared = trees.prepareTermination();
           expect(prepared.groups).toEqual([{ pgid: root, leaderReaped: false }]);
-          expect(await prepared.ready).toEqual([
-            expect.stringContaining('may have left untracked background work'),
-          ]);
+          expect(await prepared.ready).toEqual([]);
           await trees.end();
           prepared.release();
         } else {
@@ -279,8 +275,7 @@ posixOnly(
         const prepared = trees.prepareTermination();
         expect(prepared.groups).toEqual([{ pgid: root, leaderReaped: false }]);
         expect(await prepared.ready).toEqual([
-          expect.stringContaining("outside the run's process group still holds the node's output"),
-          expect.stringContaining('may have left untracked background work'),
+          expect.stringContaining("still holds the node's output"),
         ]);
         expect(
           signals.mock.calls.filter(([pid]) => pid === -root || Math.abs(pid) === escaped)
@@ -356,7 +351,7 @@ posixOnly('a detached recorder leaves probes in the owner group', async () => {
 });
 
 posixOnly(
-  'a live command with redirected escaped work reports uncertainty without signalling it',
+  'a live command with work escaped to its own process group neither signals nor reports it',
   async () => {
     const dir = fixtureDir();
     const ready = join(dir, 'child');
@@ -370,9 +365,7 @@ posixOnly(
       const signals = spyOn(process, 'kill');
       try {
         const prepared = trees.prepareTermination();
-        expect(await prepared.ready).toEqual([
-          expect.stringContaining('may have left untracked background work'),
-        ]);
+        expect(await prepared.ready).toEqual([]);
         expect(signals.mock.calls.filter(([pid]) => Math.abs(pid) === survivor)).toEqual([]);
         expect(processHasExited(survivor)).toBe(false);
         prepared.release();
@@ -388,3 +381,40 @@ posixOnly(
     }
   }
 );
+
+// Windows has no process group to list, so only the process table can show a survivor. The
+// platform is stubbed; `windows-process-tree.test.ts` covers reading the table.
+test.each([
+  { left: 'nothing', listings: [[]], held: undefined },
+  { left: 'a job that ended before the run did', listings: [[41], []], held: undefined },
+  {
+    left: 'a job still running',
+    listings: [[41], [41]],
+    held: /process group 40 of node build .*41/,
+  },
+  { left: 'a table that cannot be read', listings: [], held: /process group 40 .*unreadable/ },
+])('on Windows, a node whose root exited and left $left', async ({ listings, held }) => {
+  const reads = [...listings];
+  const tree: OwnedTree = {
+    child: {} as OwnedTree['child'],
+    stop: async () => false,
+    members: async () => {
+      const pids = reads.shift();
+      if (pids === undefined) throw new Error('unreadable');
+      return [...pids];
+    },
+    release: () => undefined,
+  };
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+  try {
+    const node = { runId: 'windows-run', nodeId: 'build', pgid: 40, tree };
+    await keepForRun({ ...node, killed: false, outputHeld: false });
+    const unconfirmed = await endKeptTrees('windows-run');
+    if (held === undefined) expect(unconfirmed).toEqual([]);
+    else expect(unconfirmed).toEqual([expect.stringMatching(held)]);
+  } finally {
+    forgetRunTrees('windows-run');
+    if (platform) Object.defineProperty(process, 'platform', platform);
+  }
+});

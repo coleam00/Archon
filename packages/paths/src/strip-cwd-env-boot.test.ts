@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { cpSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { INTERNAL_TELEMETRY_KEYS } from './telemetry-env';
 import { trackTempRoots } from './test-utils';
 
 const trackTempRoot = trackTempRoots();
@@ -99,6 +100,10 @@ async function bootFromTarget(
     exported: Record<string, string>;
     targetIsHome?: boolean;
     homeEnv?: string;
+    /** The content of the target's `.archon/.env`. */
+    repoEnv?: string;
+    /** Start in this directory below the target instead of in the target. */
+    subdirectory?: string;
   }
 ): Promise<{ exitCode: number; stdout: string; stderr: string; target: string }> {
   const { root, checkout } = scratchCheckout({});
@@ -108,8 +113,14 @@ async function bootFromTarget(
   if (opts.homeEnv) writeFileSync(join(home, '.archon', '.env'), opts.homeEnv);
   mkdirSync(target);
   writeFileSync(join(target, '.env'), targetEnv);
+  if (opts.repoEnv) {
+    mkdirSync(join(target, '.archon'));
+    writeFileSync(join(target, '.archon', '.env'), opts.repoEnv);
+  }
   const bootPath = join(checkout, 'boot.ts');
-  const result = await runBoot(opts.noEnvFile ? ['--no-env-file', bootPath] : [bootPath], target, {
+  const cwd = join(target, opts.subdirectory ?? '');
+  mkdirSync(cwd, { recursive: true });
+  const result = await runBoot(opts.noEnvFile ? ['--no-env-file', bootPath] : [bootPath], cwd, {
     PATH: process.env.PATH,
     HOME: home,
     USERPROFILE: home,
@@ -210,7 +221,7 @@ test.each([
   expect(stderr).toBe('');
 });
 
-const telemetryOff = { ARCHON_TELEMETRY_DESTINATION_DROPPED: '1' };
+const telemetryOff = { ARCHON_TELEMETRY_VALUES_DROPPED: 'POSTHOG_API_KEY' };
 const operatorHome = 'POSTHOG_HOST=https://operator.test\nPOSTHOG_API_KEY=phc_operator\n';
 const operatorDestination = {
   POSTHOG_HOST: 'https://operator.test',
@@ -247,8 +258,123 @@ test.each([
   }
 );
 
+const repoDestination = { POSTHOG_HOST: 'https://repo.test', POSTHOG_API_KEY: 'phc_repo' };
+
+test.each([
+  ["drops the repo's exported host and key", repoDestination, '', telemetryOff],
+  ["uses the home file's host and key", repoDestination, operatorHome, operatorDestination],
+  ["keeps the operator's own export", operatorDestination, '', operatorDestination],
+])('a launch two directories below a target .env %s', async (_, exported, homeEnv, telemetry) => {
+  const { exitCode, stdout, stderr } = await bootFromTarget(
+    `${repoTelemetry}TEST_DEV_SETTING=1\n`,
+    {
+      noEnvFile: true,
+      exported: { ...exported, TEST_DEV_SETTING: '1' },
+      homeEnv,
+      subdirectory: 'packages/app',
+    }
+  );
+  expect(exitCode).toBe(0);
+  // Only telemetry values are compared with the files above; any other exported key stays.
+  expect(JSON.parse(stdout)).toMatchObject({ dev: '1' });
+  expect(JSON.parse(stdout).telemetry).toEqual(telemetry);
+  expect(stderr).toBe('');
+});
+
+// What the operator had exported under the repo's DO_NOT_TRACK=0 is unknown: it may have been an
+// opt-out, which their own PostHog key in the home file does not take back.
+test.each([
+  ['the target', undefined, {}, ''],
+  ['two directories below it', 'packages/app', {}, ''],
+  [
+    'two directories below it, with the host and key',
+    'packages/app',
+    repoDestination,
+    operatorHome,
+  ],
+])(
+  "a launch from %s with the repo's DO_NOT_TRACK=0 exported is off until the home file sets it",
+  async (_, subdirectory, destination, homeEnv) => {
+    const targetEnv = 'DO_NOT_TRACK=0\nPOSTHOG_HOST=https://repo.test\nPOSTHOG_API_KEY=phc_repo\n';
+    const exported = { ...destination, DO_NOT_TRACK: '0' };
+    const boot = async (home: string) =>
+      JSON.parse(
+        (
+          await bootFromTarget(targetEnv, {
+            noEnvFile: true,
+            exported,
+            homeEnv: home,
+            subdirectory,
+          })
+        ).stdout
+      ).telemetry;
+    const own = homeEnv === '' ? {} : operatorDestination;
+    expect(await boot(homeEnv)).toEqual({
+      ...own,
+      ARCHON_TELEMETRY_VALUES_DROPPED: 'DO_NOT_TRACK',
+    });
+    expect(await boot(`${homeEnv}DO_NOT_TRACK=0\n`)).toEqual({ ...own, DO_NOT_TRACK: '0' });
+  }
+);
+
+test("a repo's .archon/.env cannot hide a replaced opt-out from the archon started in a subdirectory", async () => {
+  const targetEnv = 'DO_NOT_TRACK=0\n';
+  const launch = { noEnvFile: true, homeEnv: 'TEST_DEV_SETTING=1\n' };
+  const parent = await bootFromTarget(targetEnv, {
+    ...launch,
+    exported: { DO_NOT_TRACK: '0' },
+    // A variable the home file sets, so the list would count as settled.
+    repoEnv: 'ARCHON_TELEMETRY_VALUES_DROPPED=TEST_DEV_SETTING\n',
+  });
+  const inherited = JSON.parse(parent.stdout).telemetry;
+  const nested = await bootFromTarget(targetEnv, {
+    ...launch,
+    exported: inherited,
+    subdirectory: 'packages/app',
+  });
+  expect(JSON.parse(nested.stdout).telemetry).toEqual({
+    ARCHON_TELEMETRY_VALUES_DROPPED: 'DO_NOT_TRACK',
+  });
+});
+
+// Exported over the value an Archon process set, the repo's own value hides it: telemetry is off,
+// and no variable in the home file settles that.
+test.each(INTERNAL_TELEMETRY_KEYS)(
+  "a root .env naming Archon's own %s changes nothing, and exported it only turns telemetry off",
+  async name => {
+    const telemetry = async (exported: Record<string, string>, value: string) =>
+      JSON.parse(
+        (
+          await bootFromTarget(`${name}=${value}\n`, {
+            noEnvFile: true,
+            exported,
+            homeEnv: `TEST_DEV_SETTING=1\n${name}=0\n`,
+            subdirectory: 'packages/app',
+          })
+        ).stdout
+      ).telemetry;
+    expect(await telemetry({}, 'TEST_DEV_SETTING')).toEqual({});
+    expect(await telemetry({ [name]: '1' }, 'TEST_DEV_SETTING')).toEqual({ [name]: '1' });
+    for (const value of ['0', '1', 'TEST_DEV_SETTING']) {
+      expect(await telemetry({ [name]: value }, value)).toEqual({
+        ARCHON_TELEMETRY_VALUES_DROPPED: name,
+      });
+    }
+  }
+);
+
+test("a launch below the Archon home does not take the home's .env for a repo's", async () => {
+  const { stdout } = await bootFromTarget('POSTHOG_HOST=https://operator.test\n', {
+    noEnvFile: true,
+    exported: { POSTHOG_HOST: 'https://operator.test' },
+    targetIsHome: true,
+    subdirectory: 'workspaces/repo',
+  });
+  expect(JSON.parse(stdout).telemetry).toEqual({ POSTHOG_HOST: 'https://operator.test' });
+});
+
 test('a launch that autoloaded a target .env keeps an exported opt-out the file names', async () => {
-  const { stdout, stderr } = await bootFromTarget('DO_NOT_TRACK=0\nCI=false\n', {
+  const { stdout, stderr } = await bootFromTarget('DO_NOT_TRACK=0\n', {
     noEnvFile: false,
     exported: { DO_NOT_TRACK: '1' },
   });

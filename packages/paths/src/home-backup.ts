@@ -28,6 +28,8 @@ export const HOME_ENTRIES = {
   // `pack bindings --apply` rewrites its own trigger files, but hand-written ones live beside
   // them and the two cannot be told apart, so the whole directory is copied.
   triggers: { backup: 'copy', kind: 'dir', secret: false },
+  // Event sources and bindings. A source names its webhook secret's variable, never the secret.
+  events: { backup: 'copy', kind: 'dir', secret: false },
   workflows: { backup: 'copy', kind: 'dir', secret: false },
   commands: { backup: 'copy', kind: 'dir', secret: false },
   scripts: { backup: 'copy', kind: 'dir', secret: false },
@@ -58,6 +60,7 @@ export const HOME_ENTRIES = {
   artifacts: { backup: 'skip', reason: 'web UI uploads, ephemeral' },
   'server.json': { backup: 'skip', reason: 'the live server record, rewritten by the server' },
   'server-records': { backup: 'skip', reason: 'live server records, rewritten by each server' },
+  'event-watchers': { backup: 'skip', reason: 'live watcher records, rewritten by each watcher' },
   schedules: { backup: 'skip', reason: 'native schedule definitions, rewritten by archon' },
   'install.json': { backup: 'skip', reason: 'written by the install' },
   'telemetry-id': { backup: 'skip', reason: 'telemetry state' },
@@ -115,14 +118,12 @@ export function homeBackupSources(home: string = getArchonHome()): HomeFileSourc
 }
 
 /**
- * The files the install's environment names, as a backup holds them. The runtime reads both
- * from the process environment, which the install's `.env` feeds, so a setting made only in
- * the environment is held too:
- * - the GitHub App private key, by the runtime's own precedence (`githubAppPrivateKeySource`):
- *   an inline key is stored by value as `external/GITHUB_APP_PRIVATE_KEY`; a key file as below;
- * - the event-sources file `ARCHON_WEBHOOK_SOURCES` names.
- * A named file is stored at its place in the home, or under `external/<env key>/` from
- * elsewhere, with `originalPath`. Both may hold secrets (a webhook secret among the sources).
+ * The file the install's environment names, as a backup holds it: the GitHub App private key,
+ * by the runtime's own precedence (`githubAppPrivateKeySource`). The runtime reads it from the
+ * process environment, which the install's `.env` feeds, so a setting made only in the
+ * environment is held too. An inline key is stored by value as
+ * `external/GITHUB_APP_PRIVATE_KEY`; a key file at its place in the home, or under
+ * `external/<env key>/` from elsewhere, with `originalPath`.
  */
 export function envFileBackupSources(
   home: string = getArchonHome(),
@@ -141,18 +142,15 @@ export function envFileBackupSources(
     });
   } else if (appKey?.kind === 'path')
     sources.push(namedFileBackupSource(home, 'GITHUB_APP_PRIVATE_KEY_PATH', appKey.path));
-  const webhookSources = env.ARCHON_WEBHOOK_SOURCES;
-  if (webhookSources?.trim())
-    sources.push(namedFileBackupSource(home, 'ARCHON_WEBHOOK_SOURCES', webhookSources));
   return sources;
 }
 
 /**
  * A file the install names by path, held under `name`: at its place in the home, or under
  * `external/<name>/` from elsewhere, with `originalPath`. Secret, since such a file may hold
- * a key or a webhook secret.
+ * a key.
  */
-export function namedFileBackupSource(home: string, name: string, value: string): HomeFileSource {
+function namedFileBackupSource(home: string, name: string, value: string): HomeFileSource {
   const path = resolve(value);
   const inHome = isPathInside(home, path);
   return {

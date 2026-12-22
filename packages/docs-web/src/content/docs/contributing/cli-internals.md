@@ -50,8 +50,9 @@ packages/cli/
 │   at the Archon checkout root names an install-only key.        │
 │   stripCwdEnv(): deletes Bun-auto-loaded <cwd>/.env* keys from  │
 │   process.env + CLAUDE_CODE_* session markers, but never the    │
-│   install-only keys. A telemetry value goes only when it may be │
-│   the files' own; losing a host or key turns telemetry off.     │
+│   install-only keys. A telemetry value goes only when it may    │
+│   come from those files, there or in a directory above, and     │
+│   does not opt out; losing one turns telemetry off.             │
 │   loadArchonEnv logs env.cwd_keys_stripped at debug.            │
 │   refuseAutoloadedInstallKeys(): exit 1 if Bun autoloaded       │
 │   <cwd>/.env* naming an install-only key (no --no-env-file).    │

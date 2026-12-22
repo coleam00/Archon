@@ -100,7 +100,7 @@ function decodeCursor(text: string, projectKey: string): z.infer<typeof cursorSc
   }
   if (!parsed.success) throw new ItemWindowQueryError('after is not a cursor this read returned');
   if (parsed.data.project !== projectKey)
-    throw new ItemWindowQueryError(`after is a cursor for another project, not ${projectKey}`);
+    throw new ItemWindowQueryError('after is a cursor for another project');
   return parsed.data;
 }
 

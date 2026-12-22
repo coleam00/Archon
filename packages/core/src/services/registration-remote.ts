@@ -2,7 +2,7 @@ import { existsSync, type Stats } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { execFileAsync, getDefaultRemote, isWorktreePath, toRepoPath } from '@archon/git';
-import { createLogger, getProjectSourcePath, parseOwnerRepo } from '@archon/paths';
+import { createLogger, getManagedSourcePath } from '@archon/paths';
 import { loadRepoConfig } from '../config/config-loader';
 import { quoteCommandArg } from '../utils/command-args';
 import { isSameDefaultCwd, moveProjectRemedy } from '../utils/codebase-path';
@@ -11,6 +11,7 @@ import {
   remoteIdentity,
   resolveRegistrationUrl,
   storageRoot,
+  type NewProject,
   type ProjectIdentity,
 } from './project-registration-identity';
 
@@ -32,12 +33,15 @@ export async function registrationRemotes(path: string): Promise<{
     );
   });
   const selected = config.worktree?.remote ?? (await getDefaultRemote(toRepoPath(path)));
+  return { selected: selected ?? null, names: await remoteNames(path) };
+}
+
+async function remoteNames(path: string): Promise<string[]> {
   const { stdout } = await execFileAsync('git', ['-C', path, 'remote']);
-  const names = stdout
+  return stdout
     .split(/\r?\n/)
     .map(name => name.trim())
     .filter(Boolean);
-  return { selected: selected ?? null, names };
 }
 
 export async function effectiveRegistrationUrl(
@@ -48,11 +52,13 @@ export async function effectiveRegistrationUrl(
   return stdout.trim() ? resolveRegistrationUrl(stdout.trim(), path) : null;
 }
 
-async function expandRegistrationUrl(
+/** `remoteUrl` as git reaches it from the checkout at `path`, after its `insteadOf` rewrites. */
+export async function expandRegistrationUrl(
   path: string,
   remoteUrl: string,
-  names: readonly string[]
+  names?: readonly string[]
 ): Promise<string> {
+  names ??= await remoteNames(path);
   // A command-local remote preserves rewrite spelling without letting Git
   // interpret a relative URL as an existing remote's name.
   let expansionRemote = 'archon-ownership';
@@ -113,11 +119,9 @@ export async function checkoutHasRemote(
   remoteAliases?: Readonly<Record<string, string>>
 ): Promise<boolean> {
   const expected = await remoteIdentity(remoteUrl, path, remoteAliases);
-  const { stdout } = await execFileAsync('git', ['-C', path, 'remote']);
-  const names = stdout.split(/\r?\n/).map(name => name.trim());
+  const names = await remoteNames(path);
   const observed = new Set<string>();
   for (const name of names) {
-    if (!name) continue;
     const url = (await execFileAsync('git', ['-C', path, 'remote', 'get-url', name])).stdout.trim();
     if (!url) continue;
     const identity = await remoteIdentity(resolveRegistrationUrl(url, path), path, remoteAliases);
@@ -165,18 +169,29 @@ export async function assertSavedCheckoutRemote(
 ): Promise<void> {
   const isManagedSource = managedSource !== null && resolve(path) === resolve(managedSource);
   const checkout = isManagedSource ? resolve(path) : path;
-  let target: Stats | null;
+  let state: SavedCheckoutState;
   try {
-    target = await inspectPath(checkout);
+    state = await savedCheckoutState(checkout, managedSource);
   } catch (error) {
     throw new ProjectRegistrationError(
       `Cannot verify checkout ownership at ${path}. ${RESTORE_OR_MOVE}`,
       { cause: error }
     );
   }
-  if (!target) return;
-  if (isManagedSource && (await readdir(checkout)).length === 0) return;
-  await assertCheckoutRemote(checkout, remoteUrl, isManagedSource);
+  if (state === 'present') await assertCheckoutRemote(checkout, remoteUrl, isManagedSource);
+}
+
+/** `empty` is the managed source/ project setup creates before the first clone. */
+export type SavedCheckoutState = 'missing' | 'empty' | 'present';
+
+/** What stands at a project's saved checkout path. Throws when the path cannot be inspected. */
+export async function savedCheckoutState(
+  path: string,
+  managedSource: string | null
+): Promise<SavedCheckoutState> {
+  if (!(await inspectPath(path))) return 'missing';
+  const managed = managedSource !== null && resolve(path) === resolve(managedSource);
+  return managed && (await readdir(path)).length === 0 ? 'empty' : 'present';
 }
 
 /**
@@ -207,11 +222,10 @@ async function inspectPath(path: string): Promise<Stats | null> {
  * differs from the saved one.
  */
 export async function resolveSavedCheckout(
-  project: Pick<Codebase, 'name' | 'default_cwd'>,
+  project: Pick<Codebase, 'kind' | 'name' | 'default_cwd' | 'storage_key'>,
   remoteUrl: string
 ): Promise<string> {
-  const identity = parseOwnerRepo(project.name);
-  const managedSource = identity && getProjectSourcePath(identity.owner, identity.repo);
+  const managedSource = getManagedSourcePath(project);
   const saved = project.default_cwd;
   if (managedSource !== null && resolve(saved) === resolve(managedSource)) {
     await assertSavedCheckoutRemote(saved, remoteUrl, managedSource);
@@ -234,7 +248,7 @@ export async function resolveSavedCheckout(
   return managedSource;
 }
 
-async function readableRemoteIdentity(project: ProjectIdentity): Promise<string | null> {
+async function readableRemoteIdentity(project: NewProject): Promise<string | null> {
   if (project.kind === 'folder') return null;
   try {
     // Older chat registrations omitted repository_url even for remote-backed repos. Git
@@ -268,7 +282,7 @@ type RemoteOwnerCandidate = ProjectIdentity & Pick<Codebase, 'id' | 'created_at'
 
 /** Remote identities already read for registered projects; see {@link readRemoteIdentities}. */
 export type RemoteIdentities = ReadonlyMap<string, string | null>;
-export type RemoteIdentityReader = (project: ProjectIdentity) => Promise<string | null>;
+export type RemoteIdentityReader = (project: NewProject) => Promise<string | null>;
 
 /** Every stored field an identity derives from, so a row changed after its read is read again. */
 function identityKey(project: RemoteOwnerCandidate): string {
@@ -314,9 +328,10 @@ export async function readRemoteIdentities(
 export async function findRemoteOwner<T extends RemoteOwnerCandidate>(
   registered: readonly T[],
   remoteUrl: string,
-  cwd = process.cwd()
+  cwd = process.cwd(),
+  known?: RemoteIdentities
 ): Promise<T | null> {
-  return remoteIdentityOwner(registered, await remoteIdentity(remoteUrl, cwd));
+  return remoteIdentityOwner(registered, await remoteIdentity(remoteUrl, cwd), known);
 }
 
 async function remoteIdentityOwner<T extends RemoteOwnerCandidate>(
@@ -374,7 +389,7 @@ export function remoteOwnedError(
 }
 
 export async function assertProjectRegistrationAvailable(
-  project: ProjectIdentity,
+  project: NewProject,
   registered: readonly RemoteOwnerCandidate[],
   known?: RemoteIdentities,
   read?: RemoteIdentityReader
@@ -418,7 +433,7 @@ export async function assertProjectRegistrationAvailable(
     }
   }
   const name = project.name.toLowerCase();
-  const root = storageRoot(project).toLowerCase();
+  const root = storageRoot({ ...project, storage_key: null }).toLowerCase();
   const conflict = registered.find(
     existing =>
       existing === sameCheckout ||

@@ -42,11 +42,25 @@ export interface ChildIsolationRequest {
 }
 
 /**
+ * What creating a run's checkout established. A caller hands it to the run only when its
+ * isolation step created that checkout for this run, so a resume carries none of it.
+ */
+export interface CheckoutCreation {
+  /**
+   * The commit the run's branch was cut from, when this creation cut it (#3305). Recorded on
+   * the run's checkout baseline; never inferred when absent.
+   */
+  cutFromCommit?: string;
+  /** What the checkout still needs from the operator. The run reports each as a start notice. */
+  creationWarnings: readonly string[];
+}
+
+/**
  * Result of resolving a per-child isolated checkout. Deliberately
  * provider-agnostic: a future container-per-child backend (#2060) implements the
  * same port, returning a container `cwd`/`envId` instead of a worktree path.
  */
-export interface ChildIsolationResult {
+export interface ChildIsolationResult extends CheckoutCreation {
   /** Provider-selected base; undefined when a reused branch's original base is unknown. */
   baseBranch: string | undefined;
   ownedWorktree?: OwnedWorktree;
@@ -56,8 +70,6 @@ export interface ChildIsolationResult {
   envId: string;
   /** The branch created for the child (e.g. `archon/task-<parent>-<node>-<hash>-child-0`). */
   branchName: string;
-  /** The commit that branch was cut from, when this call created it; absent on adoption. */
-  cutFromCommit?: string;
 }
 
 /**

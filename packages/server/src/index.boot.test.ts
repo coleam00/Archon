@@ -353,9 +353,14 @@ mock.module('./routes/webhooks', () => ({
   registerWebhookSourceRoutes: (): void => undefined,
 }));
 mock.module('@archon/core/workflows/source-plugins', () => ({
-  loadWebhookSourcePlugins: async (): Promise<undefined> => undefined,
-  loadWebhookSourceEntries: async (): Promise<undefined> => undefined,
-  createItemWaitObserver: (): undefined => undefined,
+  createWebhookSourceHost: () => ({
+    events: { refresh: async () => ({ sources: [], files: [], faults: [] }) },
+  }),
+  createItemWaitObserver: () => ({
+    observing: [],
+    pass: async () => [],
+    rung: async () => false,
+  }),
 }));
 const servedTriggerHosts: string[] = [];
 mock.module('./services/resource-start-hosting', () => ({
@@ -458,6 +463,7 @@ mock.module('@archon/core/workflows/store-adapter', () => ({
             kind: 'repo',
             name: 'acme/factory',
             default_cwd: '/nonexistent/acme/factory',
+            storage_key: null,
             repository_url: 'https://github.com/acme/factory',
           }
         : null,

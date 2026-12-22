@@ -173,7 +173,7 @@ nodes:
     'project',
   ]);
   expect(added.code, added.out).toBe(0);
-  // The run's executor is started with this process's argv, so it runs the stand-in too.
+  // The fixture names itself as the CLI to re-enter, so the run's executor runs the stand-in too.
   const workflow = await run(agentShellCli, [
     ...['workflow', 'run', '--workflow', 'notes', '--project', 'project'],
   ]);

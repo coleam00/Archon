@@ -12,6 +12,7 @@ import {
 } from '@archon/forge/operations';
 import type { PrRef, RepoRef } from '@archon/forge';
 import {
+  currentRepositoryPath,
   GitHubError,
   githubRequest,
   location,
@@ -103,9 +104,8 @@ function sameRepo(left: RepoRef, right: RepoRef): boolean {
 
 /** Prove a fork head repository exists and is the one that was named. */
 async function verifyRepository(fetchImpl: Fetch, token: string, repo: RepoRef): Promise<void> {
-  const { root, path } = location(repo);
-  const observed = repoSchema.parse(await githubRequest(fetchImpl, token, `${root}/repos/${path}`));
-  if (observed.full_name.toLowerCase() !== repo.path.toLowerCase()) {
+  const observed = await currentRepositoryPath(fetchImpl, token, repo);
+  if (observed.toLowerCase() !== repo.path.toLowerCase()) {
     throw new GitHubError(
       {
         kind: 'invalid_response',

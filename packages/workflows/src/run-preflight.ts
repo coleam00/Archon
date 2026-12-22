@@ -61,6 +61,7 @@ import type {
   WorkflowRunConfigMetadata,
 } from './schemas/run-config';
 import { createLogger } from '@archon/paths';
+import { withoutTelemetryChoice } from '@archon/paths/telemetry-env';
 
 export { assistantModelDefaults, resolveWorkflowModelScope } from './node-model-resolution';
 
@@ -107,6 +108,7 @@ export function applyRunEnvironment(
     { ...fileConfig, envVars: { ...fileConfig.envVars, ...dbEnvVars } },
     layer
   );
+  config.envVars = withoutTelemetryChoice(config.envVars ?? {});
   config.protectedCredentialValues = [
     ...new Set([
       ...(config.protectedCredentialValues ?? []),

@@ -1196,7 +1196,7 @@ describe('durable resource starts', () => {
     const decide = async (resource: string, count: number, capacity?: number) => {
       const statuses: string[] = [];
       for (let index = 0; index < count; index++) {
-        // Parsed as a binding's intent is, so an omitted capacity takes the schema default.
+        // Parsed as a binding's intent is, so an omitted capacity stays undeclared.
         const decision = await admitResourceStart(
           resourceStartIntentSchema.parse({
             resource,
@@ -1283,6 +1283,26 @@ describe('resource slot holders', () => {
     expect(
       await store.admitPendingRun({ resource: 'pool', capacity: 1, launch: launch(waiting) })
     ).toBeNull();
+  });
+
+  test('a waiting hand start that declares no capacity reads the recorded one', async () => {
+    const store = createWorkflowStore();
+    const waiting = await store.createWorkflowRun({
+      id: crypto.randomUUID(),
+      workflow_name: 'test',
+      user_message: '',
+    });
+    const full = () => store.pendingRunSlotFull({ resource: 'pool', runId: waiting.id });
+    for (const expected of [false, true]) {
+      await admitResourceStart({
+        resource: 'pool',
+        capacity: 2,
+        hostId: 'host',
+        overlap: 'queue',
+        launch: launch(crypto.randomUUID()),
+      });
+      expect(await full()).toBe(expected);
+    }
   });
 
   // Waiting hand starts are not queued among themselves: the first check after a slot frees takes it.

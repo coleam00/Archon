@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test';
+import { GIT_TIMEOUT_MS } from './git-timeouts';
 import type * as Git from './index';
 import { clearLogger, output, branch, git, mockLogger, repo } from './test-fixtures/git-harness';
 
@@ -246,13 +247,11 @@ describe('git utilities', () => {
         branch('develop')
       );
 
-      expect(execSpy).toHaveBeenCalledWith('git', [
-        '-C',
-        '/workspace/repo',
-        'branch',
-        '--merged',
-        'develop',
-      ]);
+      expect(execSpy).toHaveBeenCalledWith(
+        'git',
+        ['-C', '/workspace/repo', 'branch', '--merged', 'develop'],
+        { timeout: GIT_TIMEOUT_MS }
+      );
       expect(result).toBe(true);
     });
 

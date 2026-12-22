@@ -98,6 +98,7 @@ async function worktree(local: string, id: string, identifier: string): Promise<
   if (!codebase) throw new Error('fixture codebase missing');
   const env = await new WorktreeProvider().create({
     codebaseId: id,
+    project: codebase,
     canonicalRepoPath: toRepoPath(local),
     workflowType: 'task',
     identifier,
@@ -267,6 +268,7 @@ test('configured upstream controls the worktree commit, dispatch metadata and BA
   const provider = new WorktreeProvider(async () => ({ remote: 'upstream' }));
   const env = await provider.create({
     codebaseId: project.codebaseId,
+    project: { name: project.name, storage_key: null },
     canonicalRepoPath: toRepoPath(local),
     workflowType: 'task',
     identifier: 'upstream-dispatch',

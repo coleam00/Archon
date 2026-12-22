@@ -15,7 +15,7 @@ import { access, chmod, constants, mkdtemp, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
 import { bunTarget, releaseAsset } from '@archon/paths/release-asset';
-import { powershellString } from '@archon/workflows/shell-word';
+import { powershellString } from '@archon/paths/shell-word';
 import { downloadVerifiedAsset } from '../utils/github-release';
 import type { UpdateDeps, UpdateFlags } from './update';
 import {

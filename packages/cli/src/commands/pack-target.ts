@@ -11,7 +11,9 @@ import { getTriggersPath } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { sameForgeLogin } from '@archon/forge';
 import { findRepoRoot } from '@archon/git';
+import { getEventsPath } from '@archon/core/workflows/event-files';
 import { getHomeBindingsPath } from '@archon/paths/archon-paths';
+import { isPathInside } from '@archon/paths';
 import { sameDirectory } from '@archon/paths/canonical-path';
 import { createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 
@@ -36,8 +38,8 @@ export interface PackBindingsOptions {
   only?: string;
   /**
    * `--labellers <login,...>`: the forge logins that alone may start the written label
-   * bindings by adding their label. The install's own list, written into this machine's
-   * binding files, not the repository's.
+   * bindings by adding their label. The install's own list, written into the files' `settings`,
+   * apart from what the pack generates.
    */
   labellers?: string;
   force?: boolean;
@@ -72,32 +74,13 @@ export interface Target {
 /**
  * The logins `--labellers` names, in the operator's spelling and once each by forge account.
  */
-function parseLabellers(labellers: string): string[] {
+export function parseLabellers(labellers: string): string[] {
   const logins = labellers.split(',').map(login => login.trim());
   if (logins.some(login => login === ''))
     throw new Error(`--labellers must name forge logins separated by commas, such as Wirasm,octo`);
   return logins.filter(
     (login, index) => logins.findIndex(other => sameForgeLogin(other, login)) === index
   );
-}
-
-/**
- * The selector an event binding is written with: the pack's `event` on `--repo`, and for a
- * label binding under `--labellers` the operator's logins ANDed with the pack's own
- * predicates, with those logins. Predicates that are not a list are left for the loader's
- * check to refuse.
- */
-export function eventSelector(
-  event: Readonly<Record<string, unknown>>,
-  target: Target
-): { selector: Record<string, unknown>; labellers?: string[] } {
-  const selector = { ...event, repository: target.repo };
-  const own = event.predicates ?? [];
-  const { labellers } = target;
-  if (labellers === undefined || event.kind !== 'label.changed' || !Array.isArray(own))
-    return { selector };
-  const actor = { field: 'label.actor.login', in: labellers };
-  return { selector: { ...selector, predicates: [...own, actor] }, labellers };
 }
 
 function parseRepo(repo: string): Target['repo'] {
@@ -155,7 +138,7 @@ export async function targetFrom(
   const labellers = options.labellers === undefined ? undefined : parseLabellers(options.labellers);
   if (options.out !== undefined) {
     const triggersDir = getTriggersPath();
-    if (await sameDirectory(options.out, triggersDir)) {
+    if (await sameDirectory(resolve(options.out), triggersDir)) {
       throw new Error(
         `--out cannot be the triggers directory (${triggersDir}): files written there are active at once. Pass another --out (or omit it for the default under ${getHomeBindingsPath()}) and register trigger files with --apply or \`archon trigger add\`.`
       );
@@ -176,6 +159,13 @@ export async function targetFrom(
     const host = await installTriggerHost(await createCliStoreReader());
     hostId = choose('host', host.hostId, host.from);
   }
+  if (
+    options.out !== undefined &&
+    isPathInside(getEventsPath(), resolve(options.out), { includeRoot: true })
+  )
+    throw new Error(
+      `--out ${options.out} is inside ${getEventsPath()}, where every file is registered at once. Write the files elsewhere, then add each: archon event add <file>.`
+    );
   const cwd =
     absolute(options.cwd) ??
     choose('cwd', await currentCheckout(repo), 'the checkout of --repo you are in');

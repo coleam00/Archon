@@ -10,6 +10,7 @@ function codebase(id: string, name: string): Codebase {
     name,
     repository_url: null,
     default_cwd: `/repos/${id}`,
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: null,
     kind: 'repo',

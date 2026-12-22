@@ -57,6 +57,7 @@ const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
     name: 'owner/repo',
     repository_url: 'https://github.com/owner/repo',
     default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -81,15 +82,15 @@ const mockListCodebaseClaims = mock<typeof CodebaseDb.listCodebaseClaims>(() =>
   Promise.resolve([])
 );
 const mockUpdateCodebase = mock<typeof CodebaseDb.updateCodebase>(() => Promise.resolve());
-const mockRemoveUnregisteredCheckout = mock<typeof CodebaseDb.removeUnregisteredCheckout>(
-  (path, remove) => remove(path)
+const mockWithRegistrationLock = mock<typeof CodebaseDb.withRegistrationLock>(async work =>
+  work(await mockListCodebaseClaims())
 );
 const mockCreateProjectSourceSymlink = mock((): Promise<void> => Promise.resolve());
 const mockEnsureProjectStructure = mock((): Promise<void> => Promise.resolve());
 
 mock.module('../db/codebases', () => ({
   createCodebase: mockCreateCodebase,
-  removeUnregisteredCheckout: mockRemoveUnregisteredCheckout,
+  withRegistrationLock: mockWithRegistrationLock,
   getCodebaseCommands: mockGetCodebaseCommands,
   updateCodebaseCommands: mockUpdateCodebaseCommands,
   findCodebaseByRepoUrl: mockFindCodebaseByRepoUrl,
@@ -232,7 +233,7 @@ function clearMocks(): void {
   mockFindCodebaseByDefaultCwd.mockReset();
   mockUpdateCodebase.mockReset();
   mockCreateProjectSourceSymlink.mockClear();
-  mockRemoveUnregisteredCheckout.mockClear();
+  mockWithRegistrationLock.mockClear();
   mockEnsureProjectStructure.mockClear();
   mockFindCommandFiles.mockReset();
   mockLogger.info.mockClear();
@@ -262,6 +263,7 @@ function makeCodebase(overrides: Partial<Codebase> = {}): Codebase {
     name: 'owner/repo',
     repository_url: 'https://github.com/owner/repo',
     default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+    storage_key: null,
     default_branch: null,
     ai_assistant_type: 'claude',
     kind: 'repo',
@@ -1158,6 +1160,7 @@ describe('cloneRepository', () => {
         name: 'owner/repo',
         repository_url: 'https://github.com/owner/repo',
         default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+        storage_key: null,
       });
       mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
 
@@ -1228,9 +1231,6 @@ describe('cloneRepository', () => {
       const registrationError = new Error('Project owner at /existing/checkout; use worktrees');
       const cleanupError = new Error('permission denied');
       failAfterPlacing(registrationError);
-      mockRemoveUnregisteredCheckout.mockImplementationOnce((path, remove) =>
-        remove(`${path}.removing`)
-      );
       spyFsRm.mockRejectedValueOnce(cleanupError);
 
       const error = await cloneRepository('https://github.com/owner/repo').catch(
@@ -1242,8 +1242,8 @@ describe('cloneRepository', () => {
         cleanupError,
       ]);
       expect(error instanceof Error && error.cause).toBe(registrationError);
-      expect(error instanceof Error && error.message).toContain(
-        'Checkout cleanup failed at /home/test/.archon/workspaces/owner/repo/source.removing:'
+      expect(error instanceof Error && error.message).toMatch(
+        /Checkout cleanup failed at .*[\\/]owner[\\/]repo[\\/]\.source\.removing-[^:]+:/
       );
     });
 
@@ -1251,8 +1251,8 @@ describe('cloneRepository', () => {
       const registrationError = new Error('registration failed');
       const lockError = new Error('lock release failed');
       failAfterPlacing(registrationError);
-      mockRemoveUnregisteredCheckout.mockImplementationOnce(async (path, remove) => {
-        await remove(`${path}.removing`);
+      mockWithRegistrationLock.mockImplementationOnce(async work => {
+        await work([]);
         throw lockError;
       });
 
@@ -1263,7 +1263,7 @@ describe('cloneRepository', () => {
         registrationError,
         lockError,
       ]);
-      expect(error instanceof Error && error.message).not.toContain('.removing');
+      expect(error instanceof Error && error.message).not.toContain('.removing-');
     });
 
     test("a failed clone registers nothing and touches no project's checkout", async () => {
@@ -1278,7 +1278,7 @@ describe('cloneRepository', () => {
       expect(spyFsRm.mock.calls.map((call: unknown[]) => call[0])).toEqual([
         getGitCloneCall()?.[1],
       ]);
-      expect(mockRemoveUnregisteredCheckout).not.toHaveBeenCalled();
+      expect(mockWithRegistrationLock).not.toHaveBeenCalled();
       expect(mockCreateCodebase).not.toHaveBeenCalled();
     });
 
@@ -1410,9 +1410,11 @@ describe('registerRepository', () => {
     });
     mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
     mockCreateCodebase.mockResolvedValueOnce(
-      makeCodebase({ name: 'owner/repo', default_cwd: '/home/user/myrepo' }) as ReturnType<
-        typeof makeCodebase
-      >
+      makeCodebase({
+        name: 'owner/repo',
+        default_cwd: '/home/user/myrepo',
+        storage_key: null,
+      }) as ReturnType<typeof makeCodebase>
     );
 
     const result = await registerRepository('/home/user/myrepo');
@@ -1511,7 +1513,12 @@ describe('registerRepository', () => {
 
   test('refuses a worktree whose primary checkout is a folder project', async () => {
     const primary = resolve('/home/user/primary-checkout');
-    const folder = makeCodebase({ name: 'notes', kind: 'folder', default_cwd: primary });
+    const folder = makeCodebase({
+      name: 'notes',
+      kind: 'folder',
+      default_cwd: primary,
+      storage_key: null,
+    });
     spyExecFileAsync.mockResolvedValue({ stdout: '.git', stderr: '' });
     spyGetCanonicalRepoPath.mockResolvedValue(gitUtils.toRepoPath(primary));
     mockFindCodebaseByDefaultCwd.mockImplementation(async path =>
@@ -1543,9 +1550,11 @@ describe('registerRepository', () => {
     });
     mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
     mockCreateCodebase.mockResolvedValueOnce(
-      makeCodebase({ name: 'myrepo', default_cwd: '/home/user/myrepo' }) as ReturnType<
-        typeof makeCodebase
-      >
+      makeCodebase({
+        name: 'myrepo',
+        default_cwd: '/home/user/myrepo',
+        storage_key: null,
+      }) as ReturnType<typeof makeCodebase>
     );
 
     await registerRepository('/home/user/myrepo');
@@ -1595,6 +1604,7 @@ describe('registerFolder', () => {
         name: 'platform',
         repository_url: null,
         default_cwd: resolvedPath,
+        storage_key: null,
       }) as ReturnType<typeof makeCodebase>
     );
 
@@ -1675,6 +1685,7 @@ describe('remote registration identity', () => {
       name: 'owner/repo',
       repository_url: 'https://github.com/owner/repo',
       default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+      storage_key: null,
     });
     spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
       if (args.includes('--git-dir')) return Promise.resolve({ stdout: '.git', stderr: '' });
@@ -1704,6 +1715,7 @@ describe('remote registration identity', () => {
       id: 'existing-id',
       name: 'owner/repo',
       default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+      storage_key: null,
     });
     spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
       if (args.includes('--git-dir')) return Promise.resolve({ stdout: '.git', stderr: '' });
@@ -1730,6 +1742,7 @@ describe('remote registration identity', () => {
       name: 'owner/repo',
       repository_url: 'https://github.com/owner/repo',
       default_cwd: '/home/user/repo',
+      storage_key: null,
     });
     spyFsAccess.mockResolvedValue(undefined);
     // A matching remote reuses the registered checkout before cloning.
@@ -1781,6 +1794,7 @@ describe('RegisterResult shape', () => {
         name: 'owner/repo',
         repository_url: 'https://github.com/owner/repo',
         default_cwd: '/home/test/.archon/workspaces/owner/repo/source',
+        storage_key: null,
       }) as ReturnType<typeof makeCodebase>
     );
 
