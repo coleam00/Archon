@@ -51,7 +51,6 @@ import { allocateProjectName, type NewProject } from '../services/project-regist
 import {
   expandTilde,
   getCommandFolderSearchPaths,
-  ensureProjectStructure,
   ensureProjectStorage,
   getManagedSourcePath,
   getProjectSourcePath,
@@ -718,7 +717,6 @@ async function createRegisteredProjectStorage(name: string, localPath: string): 
   if (key.kind !== 'repo')
     throw new ProjectRegistrationError(`Cannot derive project storage for ${localPath}`);
   const { owner, repo } = key;
-  await ensureProjectStructure(owner, repo).catch(refuseOccupiedSource);
   await createProjectSourceSymlink(owner, repo, localPath).catch(refuseOccupiedSource);
   getLog().info(
     { owner, repo, path: getProjectSourcePath(owner, repo) },

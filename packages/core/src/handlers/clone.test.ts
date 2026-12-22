@@ -1392,6 +1392,8 @@ describe('registerRepository', () => {
 
     expect(mockFindCodebaseByDefaultCwd).toHaveBeenCalledWith(canonical);
     expect(mockCreateProjectSourceSymlink).toHaveBeenCalledWith('_local', 'myrepo', canonical);
+    // It creates the source directory the link replaces, which breaks parallel registrations.
+    expect(mockEnsureProjectStructure).not.toHaveBeenCalled();
     expect(mockCreateCodebase).toHaveBeenCalledWith(
       expect.objectContaining({ default_cwd: canonical })
     );

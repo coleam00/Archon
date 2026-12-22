@@ -396,16 +396,24 @@ export class ProjectSourceOccupiedError extends Error {
   }
 }
 
+/** Create the directories every repo project has beside its source. */
+async function ensureDirsBesideSource(owner: string, repo: string): Promise<void> {
+  const { worktreesDir, artifactsRoot, logsDir } = getStoragePathsForRoot(
+    getProjectRoot(owner, repo)
+  );
+  await Promise.all(
+    [worktreesDir, artifactsRoot, logsDir].map(dir => mkdir(dir, { recursive: true }))
+  );
+}
+
 /**
- * Create the project directory structure (source/, worktrees/, artifacts/, logs/).
+ * Create the directory structure (source/, worktrees/, artifacts/, logs/) of a project whose
+ * source is a real directory, such as a managed clone. A project that links to a local
+ * checkout uses {@link createProjectSourceSymlink} alone.
  * Safe to call multiple times - uses recursive mkdir.
  */
 export async function ensureProjectStructure(owner: string, repo: string): Promise<void> {
   const source = getProjectSourcePath(owner, repo);
-  const { worktreesDir, artifactsRoot, logsDir } = getStoragePathsForRoot(
-    getProjectRoot(owner, repo)
-  );
-  const dirs = [worktreesDir, artifactsRoot, logsDir];
 
   await Promise.all([
     mkdir(source, { recursive: true }).catch((error: unknown) => {
@@ -417,7 +425,7 @@ export async function ensureProjectStructure(owner: string, repo: string): Promi
       }
       throw error;
     }),
-    ...dirs.map(dir => mkdir(dir, { recursive: true })),
+    ensureDirsBesideSource(owner, repo),
   ]);
 }
 
@@ -438,7 +446,9 @@ export async function ensureProjectStorage(project: ProjectStorageIdentity): Pro
 }
 
 /**
- * Create a symlink at the project source path pointing to a local directory.
+ * Create the directory structure of a project whose source is a link to a local directory.
+ * Do not call {@link ensureProjectStructure} first: it creates the directory the link replaces,
+ * which makes concurrent callers fail.
  * If the source already names the same directory as `targetPath` (a link to it, or that
  * directory itself, however either is spelled), it's a no-op; if it names another directory
  * or holds a file, it throws `ProjectSourceOccupiedError`. Concurrent callers for the same
@@ -450,7 +460,11 @@ export async function createProjectSourceSymlink(
   targetPath: string
 ): Promise<void> {
   const linkPath = getProjectSourcePath(owner, repo);
-  // Each retry follows another caller changing the source; a few always settle the race.
+  await ensureDirsBesideSource(owner, repo);
+  // Where a link appears in one step (POSIX), concurrent callers only move the source from a
+  // leftover empty directory to absent to a link. A pass that fails means another caller took
+  // one of those two steps, so the third pass finds the link, however many callers there are.
+  // Windows makes a junction from an empty directory, so this bound is not proven there.
   for (let attempt = 1; ; attempt++) {
     try {
       await linkProjectSource(linkPath, targetPath);
@@ -490,8 +504,8 @@ async function linkProjectSource(linkPath: string, targetPath: string): Promise<
         `Source directory at ${linkPath} already contains another checkout; expected ${targetPath}`
       );
     }
-    // Remove the empty directory ensureProjectStructure created. rmdir, never a recursive rm:
-    // a concurrent caller may have replaced it with its link by now.
+    // Remove the empty directory an older registration or an unfinished clone left. rmdir, never
+    // a recursive rm: a concurrent caller may have replaced it with its link by now.
     await rmdir(linkPath);
   }
   await symlink(targetPath, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
