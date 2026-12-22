@@ -274,7 +274,7 @@ test('after another project takes the freed name, text names the right project a
   await store.setHold({ target: { scope: 'item', ...item }, setBy: 'op', reason: null });
   await codebases.renameCodebase(first.id, NEW);
   await codebases.renameCodebase(second.id, OLD);
-  // An old row with a relative path has no key; it must not break reading the others.
+  // An old row with a relative path names no storage; it must not break reading the others.
   await getDatabase().query(
     "INSERT INTO remote_agent_codebases (id, name, default_cwd, created_at) VALUES ('broken', 'broken', 'code/broken', '2020-01-01')"
   );

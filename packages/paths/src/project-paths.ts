@@ -222,14 +222,13 @@ function isDirectoryName(segment: string | undefined): segment is string {
 }
 
 /**
- * The storage key to record for a project that has none: exactly where it resolves
- * today. Null for a legacy relative path such as `.`, which names no directory of
- * its own; recording one would tie the project to this process's directory.
+ * The storage key a project's row records: the one it has, or for a project with none
+ * (`storage_key` null) exactly where it resolves today. Null for a legacy relative path
+ * such as `.`, which names no directory of its own; recording one would tie the project
+ * to this process's directory.
  */
-export function deriveStorageKey(
-  project: Omit<ProjectStorageIdentity, 'storage_key'>
-): string | null {
-  const key = resolveProjectStorageKey({ ...project, storage_key: null }, project.default_cwd);
+export function storageKeyToRecord(project: ProjectStorageIdentity): string | null {
+  const key = resolveProjectStorageKey(project, project.default_cwd);
   switch (key.kind) {
     case 'repo':
       return `${key.owner}/${key.repo}`;

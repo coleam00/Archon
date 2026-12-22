@@ -35,7 +35,7 @@ export {
   sanitizeScopeSegment,
   resolveProjectStorageKey,
   ensureProjectStorage,
-  deriveStorageKey,
+  storageKeyToRecord,
   getManagedSourcePath,
   getProjectStoragePaths,
   getStoragePathsForRoot,

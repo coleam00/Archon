@@ -19,7 +19,7 @@ import {
 import {
   createLogger,
   captureCodebaseRegistered,
-  deriveStorageKey,
+  storageKeyToRecord,
   getProjectSourcePath,
   isPathInside,
   parseOwnerRepo,
@@ -143,7 +143,7 @@ async function insertCodebase(
         project.default_branch ?? null,
         project.ai_assistant_type ?? null,
         project.kind,
-        deriveStorageKey(project),
+        storageKeyToRecord({ ...project, storage_key: null }),
       ]
     );
   });
@@ -328,7 +328,7 @@ export async function moveCodebase(id: string, defaultCwd: string): Promise<void
   if (!current) throw new CodebaseNotFoundError(id);
   assertAbsoluteDefaultCwd(defaultCwd, current.name);
   // A path such as `.` names no storage to record, so its move compares unequal and is refused.
-  const storageKey = current.storage_key ?? deriveStorageKey(current);
+  const storageKey = storageKeyToRecord(current);
   const moved = await projectLocationMove({ ...current, storage_key: storageKey }, defaultCwd);
   if (moved) throw new CodebaseStorageIdentityChangeError(current.name, defaultCwd, moved);
   // COALESCE: a concurrent rename may have recorded the same identity since the read.
@@ -400,7 +400,7 @@ export async function renameCodebase(id: string, name: string): Promise<Codebase
     // COALESCE: a concurrent move may have recorded the same identity since the read.
     await query(
       `UPDATE remote_agent_codebases SET name = $1, storage_key = COALESCE(storage_key, $2), updated_at = ${getDialect().now()} WHERE id = $3`,
-      [name, deriveStorageKey(current), id]
+      [name, storageKeyToRecord(current), id]
     );
     return current.name;
   });

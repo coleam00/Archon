@@ -8,7 +8,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
-import { captureCodebaseRegistered, deriveStorageKey, isPathInside } from '@archon/paths';
+import { captureCodebaseRegistered, storageKeyToRecord, isPathInside } from '@archon/paths';
 import {
   createFileWorkflowStore,
   commit,
@@ -180,7 +180,7 @@ export async function createFileWorkflowHost(
           default_branch: input.default_branch ?? null,
           ai_assistant_type: input.ai_assistant_type ?? null,
           kind: input.kind ?? 'repo',
-          storage_key: deriveStorageKey(input),
+          storage_key: storageKeyToRecord({ ...input, storage_key: null }),
           commands: {},
           envVars: {},
           created_at: new Date(),

@@ -1239,7 +1239,7 @@
       "classifyWorkflowForTelemetry",
       "createLogger",
       "createProjectSourceSymlink",
-      "deriveStorageKey",
+      "storageKeyToRecord",
       "ensureArchonWorkspacesPath",
       "ensureFolderProjectStructure",
       "ensureProjectStorage",

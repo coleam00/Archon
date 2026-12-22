@@ -17,7 +17,7 @@ import {
   getProjectWorktreesPath,
   sanitizeScopeSegment,
   resolveProjectStorageKey,
-  deriveStorageKey,
+  storageKeyToRecord,
   getManagedSourcePath,
   getProjectStoragePaths,
   projectKeyForStorageRoot,
@@ -236,11 +236,12 @@ describe('project-paths', () => {
 
     test('is derived as the project resolves without one, except from a path like `.`', () => {
       const derive = (kind: string, name: string, default_cwd: string) =>
-        deriveStorageKey({ kind, name, default_cwd });
+        storageKeyToRecord({ kind, name, default_cwd, storage_key: null });
       expect(derive('repo', 'acme/widget', '/repos/other')).toBe('acme/widget');
       expect(derive('repo', 'plain', '/repos/My tool')).toBe('_local/My tool');
       expect(derive('folder', 'My Ops', '/srv')).toBe('_folder/my-ops');
       expect(derive('repo', 'plain', '.')).toBeNull();
+      expect(storageKeyToRecord(recorded('acme/widget'))).toBe('acme/widget');
     });
 
     test('names the managed source, but never a `_local` link to another checkout', () => {

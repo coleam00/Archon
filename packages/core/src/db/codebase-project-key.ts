@@ -1,5 +1,5 @@
 /** Registered projects and their keys, read inside a caller's transaction or on their own. */
-import { deriveStorageKey, projectKeyForCodebase } from '@archon/paths';
+import { projectKeyForCodebase } from '@archon/paths';
 import type { RegisteredProject } from '@archon/workflows/schemas/registered-project';
 import type { Codebase } from '../schemas/codebase';
 import { pool } from './connection';
@@ -30,17 +30,14 @@ export async function codebaseProjectKey(
 
 /**
  * Each project key and the registered project that has it: the first, when several share one.
- * A row with no key, such as an old one with a relative path, is left out: every read of the
- * holds comes through here, so one broken project must not fail them all.
  */
 export function projectsByKey(
   codebases: readonly (ProjectKeyRow & { id: string })[]
 ): ReadonlyMap<string, RegisteredProject> {
   const projects = new Map<string, RegisteredProject>();
   for (const codebase of codebases) {
-    const key = codebase.storage_key ?? deriveStorageKey(codebase);
-    if (key !== null && !projects.has(key))
-      projects.set(key, { id: codebase.id, name: codebase.name });
+    const key = projectKeyForCodebase(codebase, codebase.default_cwd);
+    if (!projects.has(key)) projects.set(key, { id: codebase.id, name: codebase.name });
   }
   return projects;
 }
