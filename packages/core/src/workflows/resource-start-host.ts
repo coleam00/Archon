@@ -854,14 +854,13 @@ export async function startAdmittedResourceStart(
       if (container) await releaseRunContainer(host.deps, run.id, container, 'ending');
       if (error instanceof TerminalStatusWriteError || liveOwner.isStopRequested()) throw error;
       const message = error instanceof Error ? error.message : String(error);
+      const preflightRefusal = isRunPreflightRefusal(error);
+      const failure = { pendingOnly: true, exitReason: 'launch_failed', preflightRefusal } as const;
       const { failed } = await requireTerminalStatusWrite(
-        host.deps.store.failWorkflowRun(run.id, message, {
-          pendingOnly: true,
-          exitReason: 'launch_failed',
-        }),
+        host.deps.store.failWorkflowRun(run.id, message, failure),
         { workflowRunId: run.id, site: 'resource_start.launch_failed', failure: error }
       );
-      if (failed && isRunPreflightRefusal(error))
+      if (failed && preflightRefusal)
         return { success: false, workflowRunId: run.id, error: message };
       throw error;
     }

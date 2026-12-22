@@ -11585,6 +11585,8 @@ export interface components {
         | 'checkout_off_branch';
       /** @enum {string} */
       signal?: 'SIGINT' | 'SIGTERM';
+      /** @enum {boolean} */
+      preflight_refusal?: true;
     };
     CancelledByNodeMetadata: {
       node_id: string;
