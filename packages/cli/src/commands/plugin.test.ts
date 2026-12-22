@@ -35,7 +35,7 @@ const manifests = new Map<string, unknown>();
 const releases = new Map<string, Release>();
 // Most of the suite needs the compiled fixture, which only the v1.0.0 release carries.
 const skipCompiled = skipCompiledBinaryTests();
-const latestTag = 'v1.0.0';
+let latestTag = 'v1.0.0';
 // For the test that installs the ~86 MB compiled fixture (only v1.0.0 carries it; every
 // other release is a few bytes). That write has taken over 20 s on Windows CI, and a test
 // that times out keeps running after `afterEach` has deleted its temp home.
@@ -373,6 +373,39 @@ describe('archon plugin with an unreadable receipt', () => {
     );
     await writeFile(join(env.pluginsDir, 'archon-forge-other'), 'other');
   }
+
+  test.each([
+    ['v1.0.0', '0.11.0', 'update installs v1.0.0'],
+    ['v3.0.0', '0.11.0', 'update to v3.0.0 refused: owner/repo/plugins/forge-github requires'],
+  ])(
+    'list --updates compares an executable plugin with the latest release (%s)',
+    async (latest, archonVersion, label) => {
+      const env = await environment({ archonVersion });
+      const file = receiptPath(env.pluginsDir, ID);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(
+        file,
+        JSON.stringify({
+          schemaVersion: 1,
+          id: ID,
+          manifest: manifest(),
+          tag: 'v2.0.0',
+          commit: commits.get('v2.0.0'),
+          installedAt: new Date().toISOString(),
+          files: [{ path: 'archon-forge-github', sha256: 'b'.repeat(64) }],
+        })
+      );
+      latestTag = latest;
+      const log = spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        expect(await pluginCommand('list', [], env, { updates: true })).toBe(0);
+        expect(log.mock.calls.join('\n')).toContain(label);
+      } finally {
+        log.mockRestore();
+        latestTag = 'v1.0.0';
+      }
+    }
+  );
 
   test('list reports the broken receipt beside the valid plugins', async () => {
     const env = await environment();

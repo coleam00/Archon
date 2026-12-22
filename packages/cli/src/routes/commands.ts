@@ -82,7 +82,9 @@ export async function runProvider({
 export async function runPlugin({
   subcommand,
   positionals,
+  values,
   cwd,
+  json,
 }: CliRouteContext): Promise<number> {
   const { pluginCommand } = await loadRoute(() => import('../commands/plugin'), {
     providers: false,
@@ -90,13 +92,17 @@ export async function runPlugin({
   const { getArchonVersion } = await loadRoute(() => import('../commands/version'), {
     providers: false,
   });
-  return await pluginCommand(subcommand, positionals.slice(2), {
+  const env = {
     // The trusted plugins directory forge and workflow-pack discovery read, so repo
     // env cannot redirect where an install lands.
     configPath: getArchonConfigPath(),
     pluginsDir: getPluginsPath(),
     archonVersion: await getArchonVersion(),
     projectDir: cwd,
+  };
+  return await pluginCommand(subcommand, positionals.slice(2), env, {
+    json,
+    updates: values.updates === true,
   });
 }
 

@@ -18,7 +18,7 @@ import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { parsePluginRef } from './plugin-source';
 import type { PluginCommandEnvironment } from './plugin-common';
 import { installPlugin } from './plugin-install';
-import { copyPlugin, listPlugins, removePlugin } from './plugin-installed';
+import { copyPlugin, listPlugins, removePlugin, type ListOptions } from './plugin-installed';
 import { withPluginMutationLock } from './plugin-mutation-lock';
 
 const USAGE = attachmentUsage('plugin');
@@ -26,7 +26,8 @@ const USAGE = attachmentUsage('plugin');
 export async function pluginCommand(
   subcommand: string | undefined,
   args: readonly string[],
-  env: PluginCommandEnvironment
+  env: PluginCommandEnvironment,
+  listOptions: ListOptions = {}
 ): Promise<number> {
   try {
     if (!isAttachmentVerb('plugin', subcommand)) {
@@ -36,7 +37,7 @@ export async function pluginCommand(
     // Exact arity: an ignored extra argument would install something the
     // operator did not ask for, or silently drop a second plugin.
     if (subcommand === 'list' && args.length === 0) {
-      await listPlugins(env);
+      await listPlugins(env, listOptions);
       return 0;
     }
     const [target] = args;

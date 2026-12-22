@@ -45,6 +45,12 @@ export const attachmentCommands = {
     list: {
       args: '',
       description: 'Show installed plugins with tag and commit',
+      scopedFlags: [
+        {
+          spec: '--updates',
+          description: 'Also ask GitHub what `plugin update` would install for each one',
+        },
+      ],
     },
   },
 } as const;

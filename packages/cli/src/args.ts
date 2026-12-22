@@ -98,6 +98,8 @@ const commandArgOptions = {
   install: { type: 'boolean' },
   // `archon skill add --pack <id>`: install the skill an installed workflow pack ships.
   pack: { type: 'string' },
+  // `plugin list --updates`: also ask GitHub what an update would install.
+  updates: { type: 'boolean' },
   raw: { type: 'boolean' },
   values: { type: 'boolean' },
   lease: { type: 'boolean' },
