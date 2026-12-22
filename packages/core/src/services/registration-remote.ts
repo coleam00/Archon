@@ -132,6 +132,26 @@ export async function checkoutHasRemote(
 }
 
 /**
+ * Why `repo` is not the repository of a binding's launch checkout at `cwd`, or undefined when
+ * one of its remotes points there, also through an address its forge declares as an alias
+ * (`remoteAliases`): any remote counts, so a fork clone whose bindings pin its upstream keeps
+ * matching.
+ */
+export async function foreignRepo(
+  cwd: string,
+  repo: { host: string; path: string },
+  remoteAliases?: Readonly<Record<string, string>>
+): Promise<string | undefined> {
+  const named = `${repo.host}/${repo.path}`;
+  try {
+    if (await checkoutHasRemote(cwd, `https://${named}`, remoteAliases)) return undefined;
+    return `no remote of launch.cwd '${cwd}' points at ${named}`;
+  } catch (error) {
+    return `the remotes of launch.cwd '${cwd}' cannot be read: ${(error as Error).message}`;
+  }
+}
+
+/**
  * Verify a project's saved checkout with {@link assertCheckoutRemote}. A path
  * confirmed missing has nothing to verify, nor has the empty managed source/
  * that project setup creates before the first clone (or a failed clone leaves
