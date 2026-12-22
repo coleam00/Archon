@@ -2,7 +2,8 @@
  * `archon pack bindings --apply`: bring every file and timer one pack produces for one
  * repository in step with the pack.
  *
- * - The triggers directory holds exactly the pack's run-ended and asks-settled files.
+ * - The triggers directory holds exactly the pack's run-ended and asks-settled files and the
+ *   fire-only ones that take orders (`registeredAs`).
  * - `--out` holds the pack's files of every kind and loses those of bindings it dropped.
  * - An installed timer whose binding the pack dropped is unscheduled, one whose job records
  *   another interval is rescheduled, and a new one is scheduled under `--schedule`.
@@ -46,7 +47,7 @@ import {
 } from '../triggers/native-schedule';
 import { timerConfigPath } from '../triggers/timer-job';
 import { checkTimer, installTimer, replaceTimer, unscheduleJob } from './trigger-schedule';
-import type { Generated } from './pack-next-steps';
+import { type Generated, registeredAs } from './pack-next-steps';
 import type { PackBindingsOptions } from './pack-target';
 
 /**
@@ -488,8 +489,8 @@ async function droppedEvents(
 
 /**
  * Everything the apply will change, read before anything is written. The triggers directory
- * holds the run-ended and asks-settled files; `--out` holds every kind. Both follow one rule
- * (`planApply`), and a refusal in either throws, naming each and the rewrites it holds back,
+ * holds the files the engine reads there (`registeredAs`); `--out` holds every kind. Both
+ * follow one rule (`planApply`), and a refusal in either throws, naming each and the rewrites it holds back,
  * before anything is written.
  * Every timer the apply installs is checked as its install would check it, so a timer is
  * never removed for a replacement that would be refused. Without `assertKnownRunAsUser`, as
@@ -507,7 +508,7 @@ async function planPackApply(
   const desired = (items: readonly Generated[]) =>
     items.map(item => desiredTriggerFile(item.path, item.document));
   const triggers = planApply(
-    desired(generated.filter(item => item.kind === 'run_ended' || item.kind === 'asks_settled')),
+    desired(generated.filter(item => registeredAs(item) !== null)),
     await readRegisteredTriggerFiles(directories.triggers),
     scope,
     options.force

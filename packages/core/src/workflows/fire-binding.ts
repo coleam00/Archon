@@ -13,6 +13,7 @@ import {
   requestingRun,
   RUN_SOURCE_ACTOR,
   triggerConfigSchema,
+  type ItemMapping,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
   type SourceReceiptInput,
@@ -56,6 +57,11 @@ export interface BindingFire {
    * already recorded, which keeps the choices of its first acceptance.
    */
   startOverrides?: (recorded: boolean) => Promise<StartOverrides | undefined>;
+  /**
+   * Record the start only while its item has this many receipts, as the caller counted before it
+   * decided (`IGuardedStartStore`); `ItemStartsMovedError` when it no longer has.
+   */
+  startsSeen?: number;
   /** The run and node the fire comes from, known to this store; null for a fire from outside a run. */
   caller: { runId: string; nodePath: string } | null;
 }
@@ -159,6 +165,25 @@ async function firePriority(
 }
 
 /**
+ * The item a binding's own `item` mapping makes of the fire's inputs. Inputs that name none
+ * refuse the fire, so a start never falls through to no item.
+ */
+export function boundItemKey(
+  { item, binding }: Pick<TriggerConfig, 'binding'> & { item: ItemMapping },
+  inputs: Readonly<Record<string, unknown>>
+): string {
+  const mapped = mappedItemKey(
+    item,
+    Object.hasOwn(inputs, item.field) ? inputs[item.field] : undefined
+  );
+  if (!mapped.ok)
+    throw new FireRefusedError(
+      `Binding '${binding.bindingId}' names its item from the fire's --inputs or --input, but its ${mapped.reason}. Nothing was recorded or started.`
+    );
+  return mapped.key;
+}
+
+/**
  * The item a fire's start is on: the one it names (`--item`) first, none with `--no-item`, then
  * the binding's `item` mapping read from the event inputs, then the calling run's item, read
  * through `inherited` only when nothing before it decides. A binding that maps its item never
@@ -178,16 +203,7 @@ export async function fireItemKey(fire: {
   if (fire.noItem) return undefined;
   if (fire.explicit !== undefined || fire.recorded) return fire.explicit;
   if (config.item === undefined) return fire.inherited();
-  const inputs = fire.eventInputs ?? {};
-  const mapped = mappedItemKey(
-    config.item,
-    Object.hasOwn(inputs, config.item.field) ? inputs[config.item.field] : undefined
-  );
-  if (!mapped.ok)
-    throw new FireRefusedError(
-      `Binding '${config.binding.bindingId}' names its item from the fire's --inputs or --input, but its ${mapped.reason}. Nothing was recorded or started.`
-    );
-  return mapped.key;
+  return boundItemKey({ ...config, item: config.item }, fire.eventInputs ?? {});
 }
 
 /**
@@ -198,7 +214,7 @@ export async function fireBinding(
   host: FireHost,
   fire: BindingFire
 ): Promise<{ receiptId: string; replay: boolean; acceptance: SourceReceiptAcceptance }> {
-  const { file, config, eventInputs, deliveryId, caller } = fire;
+  const { file, config, eventInputs, deliveryId, caller, startsSeen } = fire;
   const { store } = host.deps;
   assertOwnCheckout(file, config);
   // The started run and an operator can follow the chain from the run that fired.
@@ -255,7 +271,11 @@ export async function fireBinding(
     ],
   };
   try {
-    return { ...(await store.acceptStartReceipt(acceptance)), acceptance };
+    const accepted =
+      startsSeen === undefined
+        ? await store.acceptStartReceipt(acceptance)
+        : await store.acceptStartReceiptIfUnmoved(acceptance, startsSeen);
+    return { ...accepted, acceptance };
   } catch (error) {
     if (error instanceof SourceReceiptDigestConflictError)
       throw new FireRefusedError(

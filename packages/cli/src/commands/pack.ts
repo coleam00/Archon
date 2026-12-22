@@ -15,7 +15,8 @@
  * operator adds to the source plugin's configuration. A timer is scheduled with
  * `archon trigger schedule install`. A run-ended or asks-settled file is read from the
  * triggers directory: `trigger add` registers one. A fire-only file is what a run or an
- * operator passes to `archon trigger fire`. `--apply` brings the triggers directory, `--out`
+ * operator passes to `archon trigger fire`; one with `order` is registered too, where
+ * `archon item order` finds it. `--apply` brings the triggers directory, `--out`
  * and the installed timers in step with the pack, and names the event bindings it dropped
  * (`pack-apply`).
  *
@@ -255,7 +256,9 @@ function generate(
           document: {
             ...fireConfig,
             ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
+            ...(kinded.binding.order ? { order: kinded.binding.order } : {}),
           },
+          ...(kinded.binding.order ? { order: true as const } : {}),
         },
       ];
     case 'timer':
@@ -575,8 +578,8 @@ function writtenLine(
     return `Wrote ${files} to ${target.outDir}. Nothing is registered or scheduled yet.`;
   const triggers = plan.triggers.directory;
   return dryRun
-    ? `Dry run: would write ${files} to ${target.outDir}, apply its run-ended and asks-settled files to ${triggers}, and bring ${target.outDir} and its timers in step. Nothing was written or scheduled:`
-    : `Wrote ${files} to ${target.outDir}, applied its run-ended and asks-settled files to ${triggers}, and brought ${target.outDir} and its timers in step:`;
+    ? `Dry run: would write ${files} to ${target.outDir}, apply its run-ended, asks-settled and order files to ${triggers}, and bring ${target.outDir} and its timers in step. Nothing was written or scheduled:`
+    : `Wrote ${files} to ${target.outDir}, applied its run-ended, asks-settled and order files to ${triggers}, and brought ${target.outDir} and its timers in step:`;
 }
 
 async function packBindings(

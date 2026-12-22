@@ -60,7 +60,7 @@ import {
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
 import { pendingRunSlotFull } from '../db/resource-slots';
-import { acceptStartReceipt } from '../db/start-receipt-writes';
+import { acceptStartReceipt, countItemStartReceipts } from '../db/start-receipt-writes';
 import { completeHandOff } from '../db/handoff-completion';
 import { createWakeMapping } from './wake-start';
 import {
@@ -466,7 +466,10 @@ export function createWorkflowStore(): IWorkflowStore {
     hasStartReceiptForDelivery: resourceStarts.hasStartReceiptForDelivery,
     acceptStartReceipt: input => acceptStartReceipt(input, launchProjectKeyOf, wakes),
     acceptGrantedRetry: (input, grant) =>
-      acceptStartReceipt(input, launchProjectKeyOf, wakes, grant),
+      acceptStartReceipt(input, launchProjectKeyOf, wakes, { grant }),
+    countItemStartReceipts,
+    acceptStartReceiptIfUnmoved: (input, startsSeen) =>
+      acceptStartReceipt(input, launchProjectKeyOf, wakes, { startsSeen }),
     refusedStartStanding,
     completeHandOff,
     getStartReceipt: resourceStarts.getStartReceipt,

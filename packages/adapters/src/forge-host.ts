@@ -1,7 +1,7 @@
 /**
- * The server's reach into the forge seam: where it finds forge plugins and config, and the one
- * read the console needs, whether a change merged. Plugins are found as the CLI finds them,
- * through `hostForgeDiscovery`.
+ * A host's reach into the forge seam: where it finds forge plugins and config, the reads the
+ * console needs (whether a change merged, what an issue is), and what an ordered URL names, for
+ * the server and the CLI. Plugins are found through `hostForgeDiscovery`.
  */
 import { readForgeBlock } from '@archon/core/config/config-file';
 import { randomUUID } from 'node:crypto';
@@ -16,6 +16,7 @@ import {
 } from '@archon/forge/operations';
 import { normalizeHost } from '@archon/forge/plugin-config';
 import type { PrRef } from '@archon/forge';
+import type { ResolvedSubject } from '@archon/workflows/schemas/order-entry';
 
 /**
  * The pull request a forge audit row recorded for `url`: the latest successful operation
@@ -110,7 +111,7 @@ async function resolve(
   if (response.result.op !== 'resolve' || response.result.value.kind !== 'resolved')
     return {
       reason: web
-        ? 'no forge plugin resolves this change'
+        ? 'no forge plugin reads this URL as an issue or pull request'
         : "no forge plugin resolves the project's remote",
     };
   return { resolved: response.result.value };
@@ -274,6 +275,26 @@ export async function changeMergeState(
       : { url: pr.url, merged: false, mergedAt: null, number: pr.number };
   } catch (error) {
     return unknown((error as Error).message);
+  }
+}
+
+/**
+ * The issue or pull request `url` names, as a forge plugin reads its web URL, without a
+ * credential and without asking the forge whether it exists. Never throws: a failure, a failed
+ * plugin search included, is its reason.
+ */
+export async function resolveSubjectUrl(
+  url: string,
+  options: ForgeHostOptions
+): Promise<ResolvedSubject | { reason: string }> {
+  try {
+    const found = await resolve(asker(options), url, true);
+    if ('reason' in found) return found;
+    const { repo, subject } = found.resolved;
+    if (subject === undefined) return { reason: 'the forge did not say what this URL names' };
+    return { repo, subject: { ...subject, url } };
+  } catch (error) {
+    return { reason: (error as Error).message };
   }
 }
 
