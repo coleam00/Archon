@@ -14,6 +14,8 @@ import {
 import {
   GH_DOTCOM_TOKEN_KEYS,
   GH_ENTERPRISE_TOKEN_KEYS,
+  GIT_CREDENTIAL_ENV_KEY,
+  GIT_CREDENTIAL_PORT_ENV,
   GITHUB_APP_CREDENTIAL_KEYS,
 } from '@archon/paths/github-token-env';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -88,6 +90,11 @@ process.env.ARCHON_NODE_EXECUTION = '';
 // channel for command-scoped config; '' for the reason given below.
 process.env.GIT_CONFIG_PARAMETERS = NO_AUTO_MAINTENANCE;
 process.env.GIT_CONFIG_COUNT = '';
+// The node's env also carries the engine's git credential and the source's port. With both
+// set, engineGitEnv probes the checkout's helper config before every engine git call, a
+// path CI never takes. A test of that path sets its own; '' for the reason given below.
+process.env[GIT_CREDENTIAL_ENV_KEY] = '';
+process.env[GIT_CREDENTIAL_PORT_ENV] = '';
 // An operator's shell, or the Archon node a suite runs in, can name a real sources file.
 // `workflow wake`, `trigger check`, the wake-schedule install and a server boot would then
 // observe the operator's tracker with the operator's credentials (#6124). A test that

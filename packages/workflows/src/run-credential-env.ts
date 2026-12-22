@@ -3,6 +3,7 @@ import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, resolveProjectStorageKey } from '@archon/paths';
 import {
   GH_ENTERPRISE_TOKEN_KEYS,
+  GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_PORT_ENV,
   ghTokenKeysForHost,
 } from '@archon/paths/github-token-env';
@@ -26,7 +27,6 @@ import { GITHUB_TOKEN_KEYS, resolveGithubTokenOverrides } from './utils/github-t
 import {
   type GitHubTokenProject,
   formatGitCredential,
-  GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_HASH_METADATA_KEY,
   hashGitCredentialSecret,
   newGitCredential,
