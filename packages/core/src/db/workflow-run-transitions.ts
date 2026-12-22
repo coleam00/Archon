@@ -51,9 +51,11 @@ import { firstFailedNodeState, observeTerminalArtifacts } from '@archon/workflow
 import type { NodeFailureKind } from '@archon/workflows/schemas/node-execution';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
+import { nameTransaction } from './adapters/transaction-notes';
 import { lockConversationOwnership } from './conversation-ownership';
 import type { TransactionQuery } from './resource-slots';
 import { decideClaim, runLimitFact } from './start-facts';
+import { loadAdmissionConfig } from '../config/concurrency-config';
 import { decideStart } from '@archon/workflows/start-admission';
 import { placeClaimedRun } from './checkout-claim';
 import { continuedItem, ensureItem } from './items';
@@ -222,8 +224,11 @@ async function insertRunRow(
 export async function createWorkflowRun(data: WorkflowRunInsert): Promise<WorkflowRun> {
   try {
     return await getDatabase().withTransaction(async query => {
+      nameTransaction(query, 'admission.sub_run');
       const held = data.parent_run_id
-        ? decideStart({ runLimit: await runLimitFact(query, data.parent_run_id) })
+        ? decideStart({
+            runLimit: await runLimitFact(query, await loadAdmissionConfig(), data.parent_run_id),
+          })
         : null;
       if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
       return insertWorkflowRun(query, data);
@@ -271,6 +276,7 @@ export async function claimPendingWorkflowRun(
   use?: CheckoutUse
 ): Promise<CheckoutClaimedRun | null> {
   return getDatabase().withTransaction(async query => {
+    nameTransaction(query, 'admission.claim');
     // Run row and checkout records first, as every start orders them (lockRunCheckout).
     await lockRunCheckout(query, id, workingPath ?? null);
     // Decided before the write; a held checkout is thrown after it, by `placeClaimedRun`.

@@ -7,7 +7,7 @@ import type { HeldStart, UsageLimitedStart } from '@archon/workflows/resource-st
 import { resourceStartBindingIntentSchema } from '@archon/workflows/schemas/resource-start';
 import type { RunLimitState } from '@archon/workflows/schemas/run-limit';
 import { getDatabase } from './connection';
-import type { TransactionQuery } from './resource-slots';
+import { readAdmissionFacts, type AdmissionFacts, type TransactionQuery } from './resource-slots';
 import { readHoldCover, readHoldsNow } from './holds';
 import { readRunLimitWaiting, readUsageLimitedStarts } from './run-room';
 import { parseStoredJson, storedWorkflowName } from './stored-intent';
@@ -15,7 +15,7 @@ import { toIsoTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
 import { storedStartCause } from './item-step';
 import { parseProcessOwner, type ProcessOwner } from '@archon/paths/process-owner';
-import { loadRunLimit } from '../config/concurrency-config';
+import { loadAdmissionConfig, type AdmissionConfig } from '../config/concurrency-config';
 
 /**
  * The run limit, how many run trees count against it and the queued starts only it holds now
@@ -25,13 +25,14 @@ import { loadRunLimit } from '../config/concurrency-config';
  * momentarily stale.
  */
 export async function getRunLimit(): Promise<RunLimitState | null> {
-  if ((await loadRunLimit()) === undefined) return null;
-  return readAdmissionReport(readRunLimitWaiting);
+  const config = await loadAdmissionConfig();
+  if (config.runLimit() === undefined) return null;
+  return readAdmissionReport(readRunLimitWaiting, config);
 }
 
 /** The queued starts a provider's usage limit holds now, read as `getRunLimit` reads. */
-export function listUsageLimitedStarts(): Promise<UsageLimitedStart[]> {
-  return readAdmissionReport(readUsageLimitedStarts);
+export async function listUsageLimitedStarts(): Promise<UsageLimitedStart[]> {
+  return readAdmissionReport(readUsageLimitedStarts, await loadAdmissionConfig());
 }
 
 /**
@@ -41,11 +42,13 @@ export function listUsageLimitedStarts(): Promise<UsageLimitedStart[]> {
  * (`SqliteAdapter.serialize`).
  */
 function readAdmissionReport<T>(
-  read: (query: TransactionQuery, options: { readOnly: true }) => Promise<T>
+  read: (query: TransactionQuery, facts: AdmissionFacts, options: { readOnly: true }) => Promise<T>,
+  config: AdmissionConfig
 ): Promise<T> {
-  return getDatabase().withTransaction(query => read(query, { readOnly: true }), {
-    readOnly: true,
-  });
+  return getDatabase().withTransaction(
+    async query => read(query, await readAdmissionFacts(query, config), { readOnly: true }),
+    { readOnly: true }
+  );
 }
 
 // Stripped, not strict like its owner, so a start whose intent a newer binary extended still lists.
