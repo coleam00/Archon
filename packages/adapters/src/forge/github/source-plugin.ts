@@ -13,7 +13,7 @@ import { githubRemoteAliases } from './api';
 import {
   type GitHubSourceBinding,
   type GitHubSourceConfig,
-  declaredReads,
+  describeBinding,
   readDecides,
   readServing,
 } from './binding-reads';
@@ -26,6 +26,7 @@ import {
   reviewEvents,
 } from './observed-events';
 export { githubSourceCapabilities as capabilities } from './normalize-event';
+export { splitSourceConfig as splitConfig } from './source-config';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import { sameWaitAbout } from '@archon/workflows/schemas/item-wait';
 import {
@@ -37,13 +38,19 @@ import {
   type SourceReceiptInput,
 } from '@archon/workflows/schemas/resource-start';
 import type {
+  ConfiguredBinding,
+  SourceBindingDescription,
   SourceChange,
   SourceObservation,
   WebhookSourcePlugin,
   WebhookSourcePluginFactory,
   WebhookSourceResult,
 } from '@archon/workflows/webhook-source-plugin';
-import { githubWebhookSourceConfigSchema, prHeadCheckout } from './source-config';
+import {
+  githubSourceBinding,
+  githubWebhookSourceConfigSchema,
+  prHeadCheckout,
+} from './source-config';
 import { verifyGitHubWebhookSignature } from './webhook-signature';
 
 type EvaluatedBinding = NonNullable<
@@ -784,31 +791,55 @@ async function labelAcceptance(
   };
 }
 
+/**
+ * The bindings of a source that run, and what each configured one is: its description, or why
+ * it is refused.
+ */
+function loadBindings(
+  source: Omit<GitHubSourceConfig, 'bindings'>,
+  configured: readonly ConfiguredBinding[]
+): { config: GitHubSourceConfig; descriptions: SourceBindingDescription[] } {
+  const checked = configured.map(entry => ({
+    bindingId: entry.binding.bindingId,
+    result: githubSourceBinding(entry),
+  }));
+  const config = {
+    ...source,
+    bindings: checked.flatMap(({ result }) => ('binding' in result ? [result.binding] : [])),
+  };
+  return {
+    config,
+    descriptions: checked.map(({ bindingId, result }) =>
+      'binding' in result
+        ? describeBinding(config, result.binding)
+        : { bindingId, refused: result.refused }
+    ),
+  };
+}
+
 /** Configured source plugins run as trusted operator-installed code. */
 const createGitHubWebhookSource: WebhookSourcePluginFactory = ({
   sourceInstanceId,
   config: rawConfig,
+  bindings,
   observingOnly,
 }) => {
-  const parsed = githubWebhookSourceConfigSchema.safeParse(rawConfig);
-  if (!parsed.success) throw new Error('Invalid GitHub source plugin configuration');
-  const config = parsed.data;
-  const secret =
-    config.webhookSecretEnv === undefined ? undefined : process.env[config.webhookSecretEnv];
-  if (config.webhookSecretEnv !== undefined && !secret && !observingOnly)
-    throw new Error('GitHub source plugin webhook secret is unavailable');
-  const { labels, opened, other, rings } = declaredReads(config);
+  const { config, descriptions } = loadBindings(
+    githubWebhookSourceConfigSchema.parse(rawConfig),
+    bindings
+  );
+  const { webhookSecretEnv } = config;
+  const secret = webhookSecretEnv === undefined ? undefined : process.env[webhookSecretEnv];
+  if (webhookSecretEnv !== undefined && !secret && !observingOnly)
+    throw new Error(
+      `webhookSecretEnv names ${webhookSecretEnv}, which this process's environment does not set`
+    );
+  const rings =
+    webhookSecretEnv !== undefined &&
+    descriptions.some(entry => 'reads' in entry && entry.reads.length > 0);
   return {
-    observedLabels: labels,
-    observedOpenedIssues: opened,
-    unservedBindings: other,
+    bindings: descriptions,
     ...(rings && { bells: { remoteAliases: Object.fromEntries(githubRemoteAliases) } }),
-    // No webhook carries settled checks, so their waits are still read past the deadline.
-    pastDeadlineWakes: config.bindings.flatMap(({ wake, selector }) =>
-      wake !== undefined && isObservedOnlyEvent(selector.kind)
-        ? [{ workflow: wake.workflow, wait: wake.wait }]
-        : []
-    ),
     async observe(input) {
       const waits = await observeWaits(sourceInstanceId, config, input);
       const labelled = await observeLabels(sourceInstanceId, config, input);

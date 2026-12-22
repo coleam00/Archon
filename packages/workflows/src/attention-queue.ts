@@ -113,6 +113,7 @@ export type AttentionQueueItemWithoutRun =
           | 'usage_limited_start'
           | 'no_waker'
           | 'unread_trigger_files'
+          | 'event_sources'
           | 'container_leaked';
       }
     >;

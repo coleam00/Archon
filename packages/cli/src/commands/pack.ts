@@ -11,12 +11,12 @@
  * are discovered.
  *
  * Every file goes to `--out`, and every file records which pack, repository and binding it
- * came from (`pack`); an event file holds the plugin's binding under `binding`, which the
- * operator adds to the source plugin's configuration. A timer is scheduled with
+ * came from (`pack`); an event file holds the plugin's binding under `binding` and what
+ * `--labellers` chose under `settings`, and `archon event add` registers it. A timer is scheduled with
  * `archon trigger schedule install`. A run-ended or asks-settled file is read from the
  * triggers directory: `trigger add` registers one. A fire-only file is what a run or an
- * operator passes to `archon trigger fire`; one with `order` is registered too, where
- * `archon item order` finds it. `--apply` brings the triggers directory, `--out`
+ * operator passes to `archon trigger fire`; it is registered too, so `archon event list` shows
+ * the command that fires it, and `archon item order` finds one with `order`. `--apply` brings the triggers directory, `--out`
  * and the installed timers in step with the pack, and names the event bindings it dropped
  * (`pack-apply`).
  *
@@ -27,7 +27,9 @@
 import { createHash } from 'node:crypto';
 import { access, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { githubWebhookSourceConfigSchema } from '@archon/adapters/forge/github/source-config';
+import { githubSourceBinding } from '@archon/adapters/forge/github/source-config';
+import { problemsText } from '@archon/core/workflows/config-problems';
+import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { loadConfig } from '@archon/core/config/config-loader';
 import { loadWorkflowRunConfigFile } from '@archon/core/config/run-config';
 import * as codebaseDb from '@archon/core/db/codebases';
@@ -87,7 +89,6 @@ import {
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import {
   defaultedLines,
-  eventSelector,
   type PackBindingsOptions,
   type Target,
   targetFrom,
@@ -277,21 +278,23 @@ function generate(
         },
       ];
     case 'event': {
-      const { selector, labellers } = eventSelector(kinded.binding.event, target);
+      const { event } = kinded.binding;
+      const labellers = event.kind === 'label.changed' ? target.labellers : undefined;
       return [
         {
           id,
           kind: kinded.kind,
           path,
           ...(labellers === undefined ? {} : { labellers }),
-          // The plugin config is the operator's and its binding schema is strict, so the
-          // provenance sits beside the binding, in the file only.
+          // The user's choice sits beside the generated part, so a later version of the pack's
+          // file leaves it as it is.
           document: {
             version: 1,
             pack: provenance(pack, target, id),
+            ...(labellers === undefined ? {} : { settings: { labellers } }),
             binding: {
               ...intent,
-              selector,
+              selector: { ...event, repository: target.repo },
               inputMapping: fields,
               ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
               ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
@@ -362,35 +365,27 @@ function wakeDocument(
  * Check a generated document against the schema of the loader that will read it, and
  * return the binding a run-ended or asks-settled file holds, as the engine reads it.
  */
-function assertLoadable(
-  { id, kind, path, document }: Generated,
-  target: Target
-): OnBinding | undefined {
-  const result =
-    kind !== 'event'
-      ? triggerConfigSchema.safeParse(document)
-      : // The plugin reads a binding only inside its configuration, so the file's binding is
-        // checked there. The secret name is the operator's and is not part of what is written.
-        githubWebhookSourceConfigSchema.safeParse({
-          version: 1,
-          webhookSecretEnv: 'WEBHOOK_SECRET',
-          host: target.repo.host,
-          bindings: [(document as { binding: unknown }).binding],
-        });
-  if (result.success) {
-    if (!('on' in result.data)) return undefined;
-    const { sourceInstanceId, binding, on } = result.data;
-    if (on?.runEnded !== undefined)
-      return { file: path, sourceInstanceId, binding, runEnded: on.runEnded };
-    if (on?.asksSettled !== undefined)
-      return { file: path, sourceInstanceId, binding, asksSettled: on.asksSettled };
+function assertLoadable({ id, kind, path, document }: Generated): OnBinding | undefined {
+  const refuse = (reader: string, issues: string): never => {
+    throw new Error(`Binding '${id}' does not generate a valid ${reader} (${issues}).`);
+  };
+  if (kind === 'event') {
+    const checked = githubSourceBinding(document as ConfiguredBinding);
+    if ('refused' in checked)
+      refuse(
+        'GitHub source plugin binding',
+        checked.refused.map(({ path, message }) => `${path}: ${message}`).join('; ')
+      );
     return undefined;
   }
-  const reader = kind === 'event' ? 'GitHub source plugin binding' : 'trigger file';
-  const issues = result.error.issues
-    .map(issue => `${issue.path.join('.')}: ${issue.message}`)
-    .join('; ');
-  throw new Error(`Binding '${id}' does not generate a valid ${reader} (${issues}).`);
+  const result = triggerConfigSchema.safeParse(document);
+  if (!result.success) return refuse('trigger file', problemsText(result.error));
+  const { sourceInstanceId, binding, on } = result.data;
+  if (on?.runEnded !== undefined)
+    return { file: path, sourceInstanceId, binding, runEnded: on.runEnded };
+  if (on?.asksSettled !== undefined)
+    return { file: path, sourceInstanceId, binding, asksSettled: on.asksSettled };
+  return undefined;
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -534,7 +529,7 @@ async function generateChecked(
     for (const name of bindingWorkflowNames(binding)) workflowNameFor(pack, id, name);
     assertWakeInputs(id, binding, pack.workflows);
     for (const item of generate(id, binding, pack, target)) {
-      const check = assertLoadable(item, target);
+      const check = assertLoadable(item);
       if (check !== undefined) checks.push({ id, check });
       generated.push(item);
     }
@@ -558,11 +553,11 @@ async function writeGenerated(
   }
 }
 
-/** What `--labellers` added, not who can start: the pack's own predicates still apply. */
+/** What `--labellers` set, not who can start: the pack's own predicates still apply. */
 function labellerLines(target: Target, limited: readonly Generated[]): string[] {
   if (target.labellers === undefined) return [];
   return [
-    `Added label.actor.login in [${target.labellers.join(', ')}] to the selector of ${limited.map(item => item.id).join(', ')}, beside its own predicates: a label anyone not listed adds starts nothing.`,
+    `Set labellers to ${target.labellers.join(', ')} on ${limited.map(item => item.id).join(', ')}, beside its own predicates: a label anyone not listed adds starts nothing.`,
   ];
 }
 
@@ -578,8 +573,8 @@ function writtenLine(
     return `Wrote ${files} to ${target.outDir}. Nothing is registered or scheduled yet.`;
   const triggers = plan.triggers.directory;
   return dryRun
-    ? `Dry run: would write ${files} to ${target.outDir}, apply its run-ended, asks-settled and order files to ${triggers}, and bring ${target.outDir} and its timers in step. Nothing was written or scheduled:`
-    : `Wrote ${files} to ${target.outDir}, applied its run-ended, asks-settled and order files to ${triggers}, and brought ${target.outDir} and its timers in step:`;
+    ? `Dry run: would write ${files} to ${target.outDir}, apply its run-ended, asks-settled and fire-only files to ${triggers}, and bring ${target.outDir} and its timers in step. Nothing was written or scheduled:`
+    : `Wrote ${files} to ${target.outDir}, applied its run-ended, asks-settled and fire-only files to ${triggers}, and brought ${target.outDir} and its timers in step:`;
 }
 
 async function packBindings(

@@ -9,15 +9,14 @@
  * task instance lasts as long as the watcher). So the interval is how soon a watcher that
  * exited, for any reason, is started again.
  */
-import { readFileSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
 import {
   readWakeLastPass,
   wakeJobId,
   wakeLastPassPath,
   type WakeLastPass,
 } from '@archon/core/workflows/wake-last-pass';
+import { sourcesArgument } from '@archon/core/workflows/old-event-sources';
 import { getArchonHome } from '@archon/paths';
 import {
   archonCommand,
@@ -40,10 +39,12 @@ import {
   installNativeSchedule,
   removeNativeSchedule,
   replaceNativeSchedule,
+  type InstalledJob,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
   type NativeScheduleStatus,
   type NativeScheduleTarget,
+  NativeScheduleUnsupportedError,
   type ScheduledExecutable,
 } from '../triggers/native-schedule';
 
@@ -64,44 +65,14 @@ export function workflowWakeScheduleTarget(): NativeScheduleTarget {
   return { id: wakeJobId(archonHomeIdentity()), archonHome: getArchonHome() };
 }
 
-/**
- * Whether the install's own env file sets ARCHON_WEBHOOK_SOURCES. The watch the job starts
- * reads that file, so the job needs no `--sources` of its own, and a job installed that way
- * renders exactly as it did before `--sources` existed.
- */
-function homeEnvNamesSources(archonHome: string): boolean {
-  let contents: string;
-  try {
-    contents = readFileSync(join(archonHome, '.env'), 'utf8');
-  } catch {
-    return false;
-  }
-  return /^\s*(?:export\s+)?ARCHON_WEBHOOK_SOURCES\s*=\s*\S/m.test(contents);
-}
-
 export function workflowWakeScheduleConfig(
   intervalSeconds = defaultWakeIntervalSeconds()
 ): NativeScheduleConfig {
   const { id, archonHome } = workflowWakeScheduleTarget();
   const [executable, ...prefix] = scheduledCliProgramArguments();
-  // The job sets only ARCHON_HOME and PATH, so a sources file only this shell names travels
-  // as an argument. Otherwise the job could read it only from ARCHON_HOME/.env, which every
-  // process on the install loads, a server included, and which wins over a process's own
-  // environment, so a server sharing the home could not leave observing to the job.
-  const sources = homeEnvNamesSources(archonHome)
-    ? undefined
-    : process.env.ARCHON_WEBHOOK_SOURCES?.trim();
   return {
     id,
-    programArguments: [
-      executable,
-      ...prefix,
-      'workflow',
-      'wake',
-      '--watch',
-      '--json',
-      ...(sources ? ['--sources', resolve(sources)] : []),
-    ],
+    programArguments: [executable, ...prefix, 'workflow', 'wake', '--watch', '--json'],
     // The scheduler enters the directory as a path, so `x/../home` must already be resolved.
     workingDirectory: archonHomeIdentity(archonHome),
     archonHome,
@@ -166,11 +137,18 @@ export interface Outcome {
   text: string;
 }
 
+/** A job's command line without the `--sources <file>` an earlier version recorded in it. */
+export function withoutSources(programArguments: readonly string[]): string[] {
+  const at = programArguments.indexOf('--sources');
+  return programArguments.filter((_, index) => at === -1 || (index !== at && index !== at + 1));
+}
+
 /**
  * Installs the job, or upgrades a definition an earlier version installed for this same
- * installation: one with no launch key, whose watch can never write the job's record. The
- * upgrade keeps that definition's command, PATH and interval and adds only the key, through
- * the replace that puts the old files back when it fails. Any other definition that differs
+ * installation: one with no launch key, whose watch can never write the job's record, or one
+ * that passes the old sources file, which nothing reads. The upgrade keeps that definition's
+ * command, PATH and interval otherwise, through the replace that puts the old files back when
+ * it fails. Any other definition that differs
  * is refused, as install refuses it.
  */
 export async function installWakeJob(
@@ -179,28 +157,15 @@ export async function installWakeJob(
 ): Promise<Outcome> {
   const installed = await inspectInstalledSchedule(config, scheduler);
   const legacy = installed?.job;
-  const [executable, ...rest] = legacy?.programArguments ?? [];
   if (
-    installed &&
     legacy &&
-    executable !== undefined &&
-    legacy.key === undefined &&
+    (legacy.key === undefined || sourcesArgument(legacy.programArguments) !== undefined) &&
     installationOf(legacy.programArguments) === installationOf(cliProgramArguments())
   ) {
-    const intervalSeconds = installed.status.intervalSeconds ?? config.schedule.intervalSeconds;
-    await replaceNativeSchedule(
-      config,
-      {
-        ...config,
-        programArguments: [executable, ...rest],
-        path: legacy.path ?? config.path,
-        schedule: { ...config.schedule, intervalSeconds },
-      },
-      scheduler
-    );
+    const intervalSeconds = await rewriteWakeJob(config, legacy, installed.status, scheduler);
     return {
       result: { path: installed.status.path, upgraded: true },
-      text: `Upgraded the wake watcher job an earlier version installed, so its own watch records its passes again (restarted within ${String(intervalSeconds)}s when it exits): ${installed.status.path}`,
+      text: `Upgraded the wake watcher job an earlier version installed: its own watch records its passes, and it names no sources file (restarted within ${String(intervalSeconds)}s when it exits): ${installed.status.path}`,
     };
   }
   const { path } = await installNativeSchedule(config, scheduler);
@@ -209,6 +174,50 @@ export async function installWakeJob(
     result: { path },
     text: `Installed the wake watcher job (restarted within ${every}s when it exits): ${path}`,
   };
+}
+
+/** Writes the installed job again as this version defines it, with its own command, PATH and interval. */
+async function rewriteWakeJob(
+  config: NativeScheduleConfig,
+  job: InstalledJob,
+  status: Pick<NativeScheduleStatus, 'intervalSeconds'>,
+  scheduler: NativeScheduleOptions
+): Promise<number> {
+  const intervalSeconds = status.intervalSeconds ?? config.schedule.intervalSeconds;
+  const [executable = config.programArguments[0], ...rest] = withoutSources(job.programArguments);
+  await replaceNativeSchedule(
+    config,
+    {
+      ...config,
+      programArguments: [executable, ...rest],
+      path: job.path ?? config.path,
+      schedule: { ...config.schedule, intervalSeconds },
+    },
+    scheduler
+  );
+  return intervalSeconds;
+}
+
+/**
+ * Rewrites the installed job without its `--sources`, when that names a file `moved` admits.
+ * Whether it did, or with `dryRun` would.
+ */
+export async function dropWakeJobSources(
+  moved: (path: string) => boolean,
+  { dryRun, schedules }: { dryRun: boolean; schedules: NativeScheduleOptions }
+): Promise<boolean> {
+  const config = workflowWakeScheduleConfig();
+  let installed: Awaited<ReturnType<typeof inspectInstalledSchedule>>;
+  try {
+    installed = await inspectInstalledSchedule(config, schedules);
+  } catch (error) {
+    if (error instanceof NativeScheduleUnsupportedError) return false;
+    throw error;
+  }
+  const named = installed?.job && sourcesArgument(installed.job.programArguments);
+  if (!installed?.job || named === undefined || !moved(named)) return false;
+  if (!dryRun) await rewriteWakeJob(config, installed.job, installed.status, schedules);
+  return true;
 }
 
 async function remove(config: NativeScheduleConfig): Promise<Outcome> {

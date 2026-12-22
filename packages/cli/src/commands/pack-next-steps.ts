@@ -2,8 +2,8 @@
  * The generated files of `archon pack bindings`, and the steps it prints that register each
  * kind: `trigger add` for a file the engine reads from the triggers directory (`registeredAs`)
  * and `trigger schedule install` for a timer unless `--apply` did, `trigger fire` to check a
- * timer or start a fire-only file, `item order` for one that takes orders, and the plugin
- * config for an event binding.
+ * timer or start a fire-only file, `item order` for one that takes orders, and `event add` for
+ * an event binding.
  */
 import { shellWord } from '@archon/workflows/shell-word';
 import type { PackBindingKind } from '@archon/workflows/schemas/pack-bindings';
@@ -27,15 +27,16 @@ export interface Generated {
 }
 
 /**
- * What the engine reads `item` from the triggers directory as, or null for a file it does not
- * read there: the one rule for which files an apply registers.
+ * What `item` is registered in the triggers directory as, or null for a file that is not: the
+ * one rule for which files an apply registers. Nothing starts a `fire` one by itself; it is
+ * there so Archon knows the file its command fires.
  */
 export function registeredAs({
   kind,
   order,
-}: Generated): 'run_ended' | 'asks_settled' | 'order' | null {
+}: Generated): 'run_ended' | 'asks_settled' | 'order' | 'fire' | null {
   if (kind === 'run_ended' || kind === 'asks_settled') return kind;
-  return order === true ? 'order' : null;
+  return order === true ? 'order' : kind === 'fire' ? 'fire' : null;
 }
 
 /** How to register files the engine reads from the triggers directory. */
@@ -106,14 +107,21 @@ export function nextSteps(
       '',
       'Fire-only bindings. Nothing schedules these; a run or an operator starts each with:'
     );
-    lines.push(...fires.map(fire => `  archon trigger fire --binding ${shellWord(fire.path)}`));
+    for (const fire of fires) {
+      if (!applied && registeredAs(fire) === 'fire')
+        lines.push(`  archon trigger add ${shellWord(fire.path)}`);
+      lines.push(`  archon trigger fire --binding ${shellWord(fire.path)}`);
+    }
+    lines.push(
+      `${applied ? 'Each is registered' : '`trigger add` registers one'}, so \`archon event list\` shows the command that fires it.`
+    );
   }
   if (events.length > 0) {
     lines.push(
       '',
-      `Event bindings. Add each file's "binding" object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names. The source's entry also needs "observe": {"everySeconds": 180}, beside "config": a server that receives its webhooks does not start without it when a read serves a binding, and the process that observes needs a GitHub credential to read with. A server starts them when its install's trigger host is ${target.hostId} (trigger whoami prints it):`
+      `Event bindings. Add each to the install's event source (\`archon event list\` shows it). A running watcher uses it on its next pass; reading needs a GitHub credential and a source that observes (\`archon event source set <id> --every 180\`). A server starts them when its install's trigger host is ${target.hostId} (trigger whoami prints it):`
     );
-    for (const event of events) lines.push(`  ${event.path}`);
+    for (const event of events) lines.push(`  archon event add ${shellWord(event.path)}`);
   }
   return lines;
 }

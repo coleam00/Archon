@@ -15,7 +15,9 @@ import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
+import type { EventSet } from '@archon/core/workflows/event-set';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -230,12 +232,18 @@ export async function continueSignaledWait(
 }
 
 /**
- * Observes open item waits and declared reads through the sources in `ARCHON_WEBHOOK_SOURCES`
- * that declare `observe`: on each source's interval, and at once when a delivery a server took
+ * Observes open item waits and the bindings' reads through the owned sources that declare
+ * `observe`: on each source's interval, and at once when a delivery a server took
  * rings for them. Hands each start it admits to its executor.
  */
 export interface WakeObservation {
   observer: ItemWaitObserver;
+  /** The set it runs, whose changes and faults the wake reports. */
+  events: Pick<EventSet, 'current'>;
+  /** What it says when the process still names the old sources file. */
+  notices: readonly TriggerFileReport[];
+  /** Records that this watcher ended on its own. */
+  stop(): Promise<void>;
   dispatch: (requestId: string, hostId: string) => Promise<StartedExecutor | null>;
 }
 
@@ -255,7 +263,19 @@ export async function cliWorkflowContinuationCommand(
     host,
     args,
     values,
-    async () => (await import('./wake-observation')).wakeObservation(host, forgeTrustedEnv),
+    async () => {
+      const { wakeObservation } = await import('./wake-observation');
+      const sources = typeof values.sources === 'string' ? values.sources.trim() : '';
+      return wakeObservation(host, forgeTrustedEnv, {
+        kind:
+          values.watch !== true
+            ? 'once'
+            : (await followedWakeJob(true, undefined))
+              ? 'job'
+              : 'watch',
+        ...(sources === '' ? {} : { sources }),
+      });
+    },
     onFailure
   );
 }
@@ -264,17 +284,12 @@ export async function workflowContinuationCommand(
   host: WorkflowHost,
   args: string[],
   values: Values,
-  observation?: () => Promise<WakeObservation | undefined>,
+  observation?: () => Promise<WakeObservation>,
   /** Told the error that fails the command, so a watch's exit record can name it. */
   onFailure?: (reason: string) => void
 ): Promise<number> {
   const json = values.json === true;
   try {
-    // `--sources` names the sources file for this process only. The installed wake job
-    // passes it, so a sources file need not live in ARCHON_HOME/.env, which every process on
-    // the install reads and which wins over a process's own environment.
-    if (typeof values.sources === 'string' && values.sources.trim())
-      process.env.ARCHON_WEBHOOK_SOURCES = values.sources.trim();
     return await wake(host, args, values, json, await observation?.());
   } catch (error) {
     onFailure?.(errorMessage(error));
@@ -356,14 +371,14 @@ async function owedStarts(
   return { started, unread };
 }
 
-/** Says which sources a watch observes and how often, once when it starts. */
+/** Says which sources a watch observes and how often. */
 async function announceObserving(
-  observation: WakeObservation | undefined,
+  { observing }: ItemWaitObserver,
   watch: boolean,
   json: boolean
 ): Promise<void> {
-  if (!watch || !observation) return;
-  const observe = observation.observer.observing.map(({ sourceInstanceId, everySeconds }) => ({
+  if (!watch) return;
+  const observe = observing.map(({ sourceInstanceId, everySeconds }) => ({
     source: sourceInstanceId,
     everySeconds,
   }));
@@ -373,17 +388,54 @@ async function announceObserving(
       console.log(`wake: observing source ${source} every ${String(everySeconds)}s`);
 }
 
-/** One observation pass: report each source, then hand on the starts it owes. */
+/**
+ * Says what changed in the set a wake runs: the sources it observes, for a watch, and each
+ * fault or notice, once until it changes. Every fault goes into the pass's `errors`, so the
+ * job's record keeps showing it, while the pass goes on with what does load.
+ */
+function eventSetReporter(
+  { observer, events, notices }: WakeObservation,
+  watch: boolean,
+  json: boolean
+): (errors: string[]) => Promise<boolean> {
+  let observing = JSON.stringify([]);
+  let told = new Set<string>();
+  return async errors => {
+    const now = JSON.stringify(
+      observer.observing.map(({ sourceInstanceId, everySeconds }) => [
+        sourceInstanceId,
+        everySeconds,
+      ])
+    );
+    if (now !== observing) await announceObserving(observer, watch, json);
+    observing = now;
+    const reports = [...notices, ...events.current.faults];
+    for (const { file, reason, fix } of reports) {
+      errors.push(reason);
+      if (told.has(reason)) continue;
+      if (json) await writeJsonLine({ ok: false, action: 'observe', file, error: reason, fix });
+      else console.error(`observe: ${reason}. Fix: ${fix}`);
+    }
+    told = new Set(reports.map(({ reason }) => reason));
+    return reports.length === 0;
+  };
+}
+
+/**
+ * One observation pass: report what changed in the set and each source, then hand on the
+ * starts it owes.
+ */
 async function observePass(
   host: WorkflowHost,
-  observation: WakeObservation | undefined,
+  observation: WakeObservation,
+  reportSet: ReturnType<typeof eventSetReporter>,
   owed: Set<string>,
   json: boolean,
   errors: string[]
 ): Promise<boolean> {
-  if (!observation) return true;
-  let ok = true;
-  for (const observed of await observation.observer.pass(new Date())) {
+  const reports = await observation.observer.pass(new Date());
+  let ok = await reportSet(errors);
+  for (const observed of reports) {
     const { started, unread } = await owedStarts(host, observed, owed);
     const error = [observed.error ?? [], unread].flat().join('; ') || undefined;
     if (error !== undefined) errors.push(`${observed.source}: ${error}`);
@@ -494,7 +546,7 @@ interface WakeControl {
   moved(): boolean;
   /**
    * Whether the watch must stop for a file it follows: the wake job was removed or replaced,
-   * or the sources file or an env file it loaded changed; reported and stopped as above. The
+   * or an env file it loaded changed; reported and stopped as above. The
    * job starts a new watcher on its interval, which loads the files again. A watch that
    * follows no job is not restarted by anything, so it does not stop on an env change: it
    * warns once per change, naming the file, and keeps the env it loaded.
@@ -601,13 +653,14 @@ async function observeLoop(
   if (!observation) return true;
   // Hosts whose observed starts are not yet handed on; see `drainOwed`.
   const owed = new Set<string>();
+  const reportSet = eventSetReporter(observation, watch, json);
   let ok = true;
   do {
     if ((await control.engineMoved()) || (await control.watchedChanged())) break;
     const errors: string[] = [];
     let passOk = false;
     try {
-      passOk = await observePass(host, observation, owed, json, errors);
+      passOk = await observePass(host, observation, reportSet, owed, json, errors);
     } catch (error) {
       errors.push(errorMessage(error));
       if (json) await writeJsonLine({ ok: false, action: 'observe', error: errorMessage(error) });
@@ -618,6 +671,7 @@ async function observeLoop(
     if (!watch || control.stopped()) break;
     await untilNextPass(observation.observer, control);
   } while (!control.stopped());
+  await observation.stop();
   return ok;
 }
 
@@ -713,9 +767,7 @@ async function wake(
   json: boolean,
   observation?: WakeObservation
 ): Promise<number> {
-  if (args.length)
-    throw new Error('Usage: archon workflow wake [--watch] [--sources <file>] [--json]');
-  await announceObserving(observation, values.watch === true, json);
+  if (args.length) throw new Error('Usage: archon workflow wake [--watch] [--json]');
   const loaded = await loadedEngine(values.watch === true, json);
   const job = await followedWakeJob(values.watch === true, loaded);
   const record = lastPassRecorder(job);
@@ -761,7 +813,7 @@ async function wake(
 /**
  * 75 when the engine changed under the watch, so its supervisor restarts it. A watch ends
  * only when it is told to stop (a signal, or for the installed job's watch its job removed or
- * replaced, or its sources or env file changed), which is not a failure: its failed passes are in its record. A one-shot wake
+ * replaced, or its env file changed), which is not a failure: its failed passes are in its record. A one-shot wake
  * exits 1 when its pass failed.
  */
 function wakeExitCode(watch: boolean, engineMoved: boolean, passes: readonly boolean[]): number {

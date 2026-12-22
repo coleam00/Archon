@@ -44,7 +44,7 @@ export interface ServerRouteDeps {
   adapters: PlatformAdapters;
   /** Present whenever GitHub App credentials are configured, webhooks or not. */
   githubAppAuthProvider: IGitHubAppAuthProvider | null;
-  webhookSources: WebhookSourcePluginHost | undefined;
+  webhookSources: WebhookSourcePluginHost;
   /** Drain this server's resource-start host: a webhook receipt requests one without waiting. */
   drainQueuedStarts: () => Promise<QueuedStartDrain>;
   /** What the operator operations read on this server (`serverOperatorDeps`). */
@@ -70,7 +70,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     deps.attention,
     { githubAppAuth: deps.githubAppAuthProvider ?? undefined },
     deps.commit,
-    { observing: deps.webhookSources?.observing, operator: operatorRoutes(deps.operatorDeps) }
+    { operator: operatorRoutes(deps.operatorDeps) }
   );
 
   // GitHub webhook endpoint
@@ -78,10 +78,8 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     registerGithubWebhookRoute(app, adapters.github);
     getLog().info('github_webhook_registered');
   }
-  if (deps.webhookSources) {
-    registerWebhookSourceRoutes(app, deps.webhookSources, () => void deps.drainQueuedStarts());
-    getLog().info('webhook_sources_registered');
-  }
+  // Always served: a source added while the server runs takes deliveries at once.
+  registerWebhookSourceRoutes(app, deps.webhookSources, () => void deps.drainQueuedStarts());
 
   // Serve web UI static files in production
   if (process.env.NODE_ENV === 'production' || !process.env.WEB_UI_DEV) {
