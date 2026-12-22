@@ -76,6 +76,9 @@ See [Database and file storage](/reference/database/) for file layout, recovery 
 Create `~/.archon/config.yaml` for user-wide preferences:
 
 ```yaml
+# Bot name shown in messages (global config only). BOT_DISPLAY_NAME overrides it.
+botName: Archon # the default
+
 # Default AI assistant
 defaultAssistant: claude # must match a registered provider (e.g. claude, codex)
 
