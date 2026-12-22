@@ -166,6 +166,7 @@ describe("Archon's own git in a process hosting the credential source", () => {
         expect(failure).toBeInstanceOf(GitFailure);
         expect((failure as GitFailure).kind).toBe('timeout');
         expect((failure as GitFailure).message).toContain(`-C ${repo} config --get-all`);
+        expect((failure as GitFailure).message).toContain('timed out after 300 ms');
         for (const evidence of [failure.message, failure.stderr, failure.stdout])
           expect(String(evidence)).not.toContain('engine.placeholder');
       }

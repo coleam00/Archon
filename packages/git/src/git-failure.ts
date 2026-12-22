@@ -145,5 +145,10 @@ export async function toGitFailure(
 ): Promise<GitFailure> {
   maskGitFailure(cause, args);
   const detail = cause instanceof Error ? cause.message : String(cause);
-  return new GitFailure(await classifyGitFailure(cause, args, options), detail, cause);
+  const kind = await classifyGitFailure(cause, args, options);
+  // A killed process's message is only "Command failed: <command>", which reads as a git
+  // error; say that it was stopped for running past its bound.
+  const message =
+    kind === 'timeout' ? `${detail}\ntimed out after ${String(options.timeout)} ms` : detail;
+  return new GitFailure(kind, message, cause);
 }
