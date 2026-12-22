@@ -32,8 +32,9 @@ function offersRunningAbandon(run: Run, cancelOffersAbandon: boolean): boolean {
  *   paused    → Abandon for attention and provider-limit waits; Resume too for a
  *               provider-limit wait (it continues by itself, Resume tries sooner);
  *               AttentionAnswerPanel answers attention waits
- *   failed    → Resume · Abandon · Re-run; no Resume for a run that failed at launch,
- *               which has no checkout to resume in
+ *   failed    → Resume · Abandon · Re-run; no Resume for a run whose record the server
+ *               says refuses one (`resumeRefusal`: no checkout, retired files, or a
+ *               workflow source that could not be used)
  *   completed → Re-run when the run has a project
  *   cancelled → Re-run
  */
@@ -79,8 +80,7 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
 
 function offersResume(run: Run): boolean {
   return (
-    (run.status === 'failed' && run.stopReason?.reason !== 'launch_failed') ||
-    run.attention?.kind === 'usage_limit'
+    (run.status === 'failed' && run.resumeRefusal === null) || run.attention?.kind === 'usage_limit'
   );
 }
 

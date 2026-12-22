@@ -6,6 +6,7 @@ import {
   type SourceReceiptAcceptance,
   startCause,
 } from '@archon/workflows/schemas/resource-start';
+import { splitEventDerived } from '@archon/workflows/schemas/event-derived-intent';
 import { getDatabase } from './connection';
 import { ACT_COLUMNS, actColumns } from './item-act';
 import { giveItemPriority } from './item-priorities';
@@ -338,16 +339,17 @@ export function storableIntent(
 ): [string, string | null, string | null, string | null] {
   // A wake is resolved before a binding is written (`resolveWakes`); none is ever stored.
   const {
-    eventInputs,
-    checkoutFrom,
-    checkoutPr,
+    event: { eventInputs, checkoutFrom, checkoutPr },
+    rest,
+  } = splitEventDerived(binding);
+  const {
     itemKey: _itemKey,
     wake: _wake,
     limit: _limit,
     grants: _grants,
     startOverrides: _startOverrides,
     ...intent
-  } = binding;
+  } = rest;
   const handoff = checkoutFrom ? JSON.stringify(checkoutFrom) : null;
   const pr = checkoutPr ? JSON.stringify(checkoutPr) : null;
   if (!eventInputs || Object.keys(eventInputs).length === 0)

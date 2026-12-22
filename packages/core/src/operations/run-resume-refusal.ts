@@ -1,5 +1,5 @@
 /**
- * Why a resume left its run unchanged, as an operator reads it: the refusals the `runResume`
+ * Why a resume did not continue its run, as an operator reads it: the refusals the `runResume`
  * entry (`./run-operations`) and each surface's `continueRun` return. The engine decides them
  * as `ResumeRefusal` (`./workflow/resume-refusal`); {@link resumeStateRefusal} is the one
  * projection to this shape. A surface that continues a run in another process (the CLI's
@@ -68,6 +68,12 @@ export const runResumeStateRefusalSchema = z.discriminatedUnion('code', [
   z.object({ ...refused('checkout_missing', true), path: z.string(), restartCommand: z.string() }),
   /** An automatic claim found a failure whose outcome is unknown; a resume by hand continues it. */
   z.object(refused('outcome_unknown', false)),
+  /**
+   * The run's stored workflow source (its store entry or its link to it) is gone: the resume
+   * failed the run with stop reason `source_unavailable`, or found it failed.
+   * `restartCommand` starts it again when it can be.
+   */
+  z.object({ ...refused('source_unavailable', true), restartCommand: z.string().optional() }),
   /** This surface cannot continue the run (`reason`); the message names where it can be. */
   z.object({ ...refused('not_continuable_here', true), reason: z.string() }),
 ]);
@@ -88,8 +94,9 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
   const { message } = refusal;
   switch (refusal.kind) {
     case 'not_resumable':
+    case 'source_unavailable':
       return {
-        code: 'not_resumable',
+        code: refusal.kind,
         message,
         final: true,
         ...(refusal.restartCommand === undefined ? {} : { restartCommand: refusal.restartCommand }),

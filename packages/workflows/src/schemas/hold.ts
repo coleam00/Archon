@@ -110,11 +110,15 @@ export function keepingHolds(state: Holds, chain: HoldChain): Hold[] {
   return state.holds.filter(hold => onChain(hold.target, chain) && !excepted.has(hold.id));
 }
 
-/** How a hold or an allow names its scope: `the install`, `project <key>`, `item <key>`. */
+/** How a hold or an allow names its scope: `the install`, `project <key>`, `item <key> in project <key>`. */
 export function describeHoldScope(target: HoldScope | HoldAllow['target']): string {
-  if (target.scope === 'install') return 'the install';
-  if (target.scope === 'project') return `project ${target.projectKey}`;
-  return `item ${target.item.key}`;
+  return target.scope === 'item'
+    ? describeHoldTarget({
+        scope: 'item',
+        projectKey: target.item.projectKey,
+        key: target.item.key,
+      })
+    : describeHoldTarget(target);
 }
 
 /** How an operator's target reads: `the install`, `project <key>`, `item <key> in project <key>`. */

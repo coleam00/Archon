@@ -43,7 +43,11 @@ const response = (op: string, target: unknown, facts: object, changed = true): F
     result: { op, value: { target, outcome: 'applied', changed, ...facts } },
   });
 const matches = (request: ForgeRequest, result: ForgeResponse): boolean =>
-  matchesForgeOperationResponse(request, result, plugin, repo.host);
+  matchesForgeOperationResponse(request, result, plugin, {
+    repository: repo.host,
+    selected: repo.host,
+    aliased: false,
+  });
 const facts = {
   workitem: item,
   markerDigest: contentDigest(marker),

@@ -213,6 +213,24 @@ describe('PostgresAdapter', () => {
       expect(issued).not.toContain('COMMIT');
     });
 
+    test('a read-only transaction reads one snapshot the server refuses writes in', async () => {
+      const issued: string[] = [];
+      mockClient = {
+        query: async sql => {
+          issued.push(sql);
+          return { rows: [], rowCount: 0 };
+        },
+        release: () => {},
+      };
+
+      await adapter.withTransaction(async q => q('SELECT 1'), { readOnly: true });
+      expect(issued).toEqual([
+        'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY',
+        'SELECT 1',
+        'COMMIT',
+      ]);
+    });
+
     test('always releases client on success', async () => {
       let released = false;
       mockClient = {

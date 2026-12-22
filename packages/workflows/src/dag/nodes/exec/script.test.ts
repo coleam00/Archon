@@ -389,6 +389,45 @@ describe('executeDagWorkflow -- script nodes', () => {
     expect(completed?.data?.node_output).toBe('named script output');
   });
 
+  it('a named script reads an input over the env limit through input(), and a literal read is refused', async () => {
+    const mockDeps = createMockDeps();
+    const scriptsDir = join(testDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(
+      join(scriptsDir, 'measure.ts'),
+      "import { input } from 'archon:script';\nconsole.log(input('big').length);"
+    );
+    const literal = join(scriptsDir, 'literal.ts');
+    await writeFile(literal, 'console.log(process.env.INPUTS_BIG?.length);');
+    await executeDagWorkflow(
+      dagOptions({
+        deps: mockDeps,
+        cwd: testDir,
+        workflow: {
+          name: 'large-input',
+          nodes: [
+            { id: 'measure', kind: 'exec', script: 'measure', runtime: 'bun' },
+            { id: 'literal', kind: 'exec', script: 'literal', runtime: 'bun' },
+          ],
+        },
+        workflowRun: makeWorkflowRun('large-input', {
+          metadata: { inputs: { big: 'x'.repeat(200_000) } },
+        }),
+      })
+    );
+    const events = persistedEvents(mockDeps.store);
+    const completed = events.find(
+      event => event.event_type === 'node_completed' && event.step_name === 'measure'
+    );
+    expect(completed?.data?.node_output).toBe('200000');
+    const failed = events.find(
+      event => event.event_type === 'node_failed' && event.step_name === 'literal'
+    );
+    expect(String(failed?.data?.error)).toContain(
+      `Node 'literal' (${literal} line 1) reads input 'big' (INPUTS_BIG) from the environment`
+    );
+  });
+
   const recordedContainer = { isolation: 'container', isolation_env_id: 'env' };
   const contextRequired = 'Container backend requires a container execution context';
   const backendRequired = 'Container execution requires a container backend context';

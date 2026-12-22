@@ -22,6 +22,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import {
   isOwnerEndpointLocal,
+  needsOwnProcess,
   resolveRunAttention,
   runExecutor,
   type RunAttentionReadStore,
@@ -110,8 +111,9 @@ type RunOwnerAttachment =
 
 /**
  * Attach to the first endpoint that answers for a run the resolution needs (`runExecutor`).
- * No answer is `unreachable` only when every recorded owner's endpoint would be on this host
- * and user; otherwise this process cannot observe it and the result is `unknown`.
+ * No answer is `unreachable` only when every recorded owner of every executor searched would
+ * have its endpoint on this host and user; otherwise this process cannot observe one, and the
+ * result is `unknown`, naming the first such owner.
  */
 async function attachRunOwner(
   store: RunExecutorReadStore,
@@ -126,8 +128,9 @@ async function attachRunOwner(
       if (result.kind === 'attached') return result;
       if (result.kind === 'unproven') missed = result;
     }
-    if (missed.kind === 'unreachable' && !isOwnerEndpointLocal(executor.recordedOwner))
-      missed = { kind: 'unknown', recordedOwner: executor.recordedOwner };
+    const unobservable = executor.recordedOwners.filter(owner => !isOwnerEndpointLocal(owner));
+    if (missed.kind === 'unreachable' && unobservable.length > 0)
+      missed = { kind: 'unknown', recordedOwner: unobservable[0] };
   }
   return missed;
 }
@@ -388,11 +391,15 @@ function openAttentionWait(
 }
 
 /**
- * The attention watch's owner liveness, by the rule `workflow wait` uses: `owner_lost`
- * reports the observed status, and any other end of the wait means the run no longer
- * needs watching. A running row's tool-call attention is not an end of the wait: a process
- * that died mid-call leaves exactly that row, so the watch reads running rows without it
- * and keeps asking for their owner.
+ * The attention watch's owner liveness, by the rule `workflow wait` uses, confirmed by the
+ * observation the list and the single read use (`observeRunOwner`), so the three agree. A
+ * wait's `owner_lost` is reported only while the run still waits on its own process
+ * (`needsOwnProcess`) and its current executors are proven gone: a paused parent whose
+ * sub-run was resumed since the wait attached is continued by that sub-run's new process.
+ * While one answers or cannot be ruled out, the watch waits again. Null when the run stops
+ * needing its own process, including when a sub-run is now the one to name. A running row's
+ * tool-call attention is not an end of the wait: a process that died mid-call leaves exactly
+ * that row, so the watch reads running rows without it and keeps asking for their owner.
  */
 export function runOwnerLossWatch(store: RunAttentionWaitStore): RunOwnerLossWatch {
   return async (runId, signal, claim) => {
@@ -407,8 +414,15 @@ export function runOwnerLossWatch(store: RunAttentionWaitStore): RunOwnerLossWat
         return withoutRunningAttention(run);
       },
     };
-    const result = await waitForRunAttention(ownerStore, runId, { signal });
-    return result.kind === 'owner_lost' ? { observedStatus: result.observedStatus } : null;
+    for (;;) {
+      const result = await waitForRunAttention(ownerStore, runId, { signal });
+      if (result.kind !== 'owner_lost') return null;
+      const current = await ownerStore.getWorkflowRun(runId);
+      if (current === null || !(await needsOwnProcess(ownerStore, current))) return null;
+      const observed = await observeRunOwner(ownerStore, current);
+      if (observed === 'unreachable') return { observedStatus: result.observedStatus };
+      if (observed === null || signal.aborted) return null;
+    }
   };
 }
 

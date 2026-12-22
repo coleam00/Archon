@@ -307,6 +307,54 @@ process.exit(9);`,
     expect(result).toMatchObject({ outcome: 'completed', summary: '{"run":"dry-run"}' });
   });
 
+  // On Linux (the CI test job) an env string over 128 KiB fails execve with E2BIG; this is
+  // the spawn that failed before large values were delivered by file.
+  test('a node spawns with an input over the env limit, and a literal shell read is refused', async () => {
+    const big = 'x'.repeat(200_000);
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'large-input',
+        inputs: { big: { required: true } },
+        nodes: [
+          {
+            id: 'reads',
+            runtime: 'bun',
+            script:
+              "import { emit, input } from 'archon:script';\nemit({ length: input('big').length });",
+          },
+          { id: 'literal', bash: 'echo "${#INPUTS_BIG}"' },
+        ],
+      }),
+      inputs: { big },
+      execCode: true,
+    });
+    const trace = (id: string) => result.trace.find(entry => entry.nodeId === id);
+    expect(trace('reads')).toMatchObject({ state: 'completed', output: '{"length":200000}' });
+    expect(trace('literal')).toMatchObject({ state: 'failed' });
+    expect(trace('literal')?.reason).toContain(
+      "Node 'literal' (bash line 1) reads input 'big' (INPUTS_BIG) from the environment, but this value is 200000 bytes"
+    );
+  });
+
+  // The documented bash read, exactly as the reference and the refusal message give it.
+  test.each([5, 200_000])('a bash node reads a %i-byte input whole from its file', async size => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'file-read',
+        inputs: { plan: { required: true } },
+        nodes: [
+          {
+            id: 'read',
+            bash: 'plan="$(cat "$(jq -r .INPUTS_PLAN <<<"$ARCHON_ENV_FILES")")"\necho "${#plan}"',
+          },
+        ],
+      }),
+      inputs: { plan: 'x'.repeat(size) },
+      execCode: true,
+    });
+    expect(result).toMatchObject({ outcome: 'completed', summary: String(size) });
+  });
+
   test.each([
     [
       'both inputs name it',

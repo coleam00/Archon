@@ -330,20 +330,24 @@ bindings:
     expect(receipt?.reason).toContain('/missing');
     expect(queuedStarts()).toEqual([]);
     expect(fixture.rows<RunRow>(RUNS_SQL).map(run => run.workflow_name)).toEqual(['stage-a']);
-    // The item read names the binding's own file, its pointer failure and the fix.
+    // The item read names the binding's own file, its pointer failure and the fix, once: on
+    // the stop of the run whose end it was.
     const read = itemReadSchema.parse(
       JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
     );
-    expect(read.questions.find(item => item.kind === 'refused_start')).toMatchObject({
-      start: {
-        bindingId: 'build-after-plan',
-        reason: 'inputs_unmapped',
-        binding: {
-          file: join(fixture.archonHome, 'triggers', 'build-after-plan.json'),
-          reason: expect.stringContaining('/missing'),
-          fix: 'archon trigger remove build-after-plan',
+    expect(read.questions.filter(item => item.kind === 'refused_start')).toEqual([]);
+    expect(read.questions.find(item => item.kind === 'stopped')).toMatchObject({
+      refused: [
+        {
+          bindingId: 'build-after-plan',
+          reason: 'inputs_unmapped',
+          binding: {
+            file: join(fixture.archonHome, 'triggers', 'build-after-plan.json'),
+            reason: expect.stringContaining('/missing'),
+            fix: 'archon trigger remove build-after-plan',
+          },
         },
-      },
+      ],
     });
   });
 
@@ -390,17 +394,8 @@ bindings:
     const runs = fixture.rows<RunRow>(RUNS_SQL);
     expect(runs.map(run => [run.workflow_name, run.status])).toEqual([['stage-a', 'completed']]);
 
-    // Attention and the item read list the refused start, with its binding's file, reason and
-    // fix, and the stop of the run that caused it, with the files that did not read.
-    const refused = {
-      kind: 'refused_start',
-      start: {
-        bindingId: 'gone-after-plan',
-        reason: 'workflow_unknown',
-        causedBy: { runId: runs[0]?.id, workflow: 'stage-a' },
-        binding: diagnostic,
-      },
-    };
+    // Attention and the item read list the stop of the run that caused the refused start, once,
+    // with the start's binding file, reason and fix, and the files that did not read.
     const stop = {
       kind: 'stopped',
       stoppedIn: { runId: runs[0]?.id },
@@ -408,10 +403,14 @@ bindings:
     };
     const attention = JSON.parse(
       await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
-    ) as { items: { kind: string; handOffIncomplete?: { file: string }[] }[] };
-    expect(attention.items.find(item => item.kind === 'refused_start')).toMatchObject(refused);
+    ) as {
+      items: { kind: string; handOffIncomplete?: { file: string }[]; refusedStarts?: unknown[] }[];
+    };
+    expect(attention.items.filter(item => item.kind === 'refused_start')).toEqual([]);
     const stopped = attention.items.find(item => item.kind === 'stopped');
     expect(stopped).toMatchObject(stop);
+    // The stop records it in `refused`, so it is not repeated among the item's other refusals.
+    expect(stopped?.refusedStarts).toBeUndefined();
     expect(stopped?.handOffIncomplete?.map(file => file.file).sort()).toEqual(
       [broken, join(triggers, 'opaque.json')].sort()
     );
@@ -421,7 +420,7 @@ bindings:
     const read = itemReadSchema.parse(
       JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
     );
-    expect(read.questions.find(item => item.kind === 'refused_start')).toMatchObject(refused);
+    expect(read.questions.filter(item => item.kind === 'refused_start')).toEqual([]);
     expect(read.questions.find(item => item.kind === 'stopped')).toMatchObject(stop);
 
     // The fix the report printed removes the binding, past the files beside it that do not read.
@@ -432,8 +431,9 @@ bindings:
   });
 
   // Once the healthy stage moves the item on, the stop of the run is no longer its newest step:
-  // the item read keeps the refusal and the incomplete hand-off, and attention names the file.
-  test('a broken binding beside a healthy one is listed on the item after the healthy stage moves it on', async () => {
+  // the refusal shows on the healthy stage's stop, the item read keeps the incomplete hand-off
+  // under the run, and attention names the file.
+  test("a broken binding beside a healthy one shows on the healthy stage's stop once it moves the item on", async () => {
     const fixture = await makeFixture(track, 'sibling');
     fixture.bind('build-after-plan', RUN_ENDED);
     fixture.bind('gone-after-plan', RUN_ENDED, { workflowName: 'missing-stage' });
@@ -443,27 +443,31 @@ bindings:
 
     await fixture.cli(route.run, runOn('stage-a', 'issue-1', 'p', 'i'));
     await fixture.settle();
-    const [planRun] = completedRuns(fixture, 2);
+    const [planRun, buildRun] = completedRuns(fixture, 2);
 
     const refused = {
-      kind: 'refused_start',
-      start: {
-        bindingId: 'gone-after-plan',
-        reason: 'workflow_unknown',
-        causedBy: { runId: planRun?.id, workflow: 'stage-a' },
-      },
+      kind: 'stopped',
+      stoppedIn: { runId: buildRun?.id },
+      refusedStarts: [
+        {
+          bindingId: 'gone-after-plan',
+          reason: 'workflow_unknown',
+          causedBy: { runId: planRun?.id, workflow: 'stage-a' },
+        },
+      ],
     };
     const attention = JSON.parse(
       await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
     ) as { items: { kind: string }[] };
-    expect(attention.items.find(item => item.kind === 'refused_start')).toMatchObject(refused);
+    expect(attention.items.filter(item => item.kind === 'refused_start')).toEqual([]);
+    expect(attention.items.find(item => item.kind === 'stopped')).toMatchObject(refused);
     expect(attention.items.find(item => item.kind === 'unread_trigger_files')).toMatchObject({
       files: unread,
     });
     const read = itemReadSchema.parse(
       JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
     );
-    expect(read.questions.find(item => item.kind === 'refused_start')).toMatchObject(refused);
+    expect(read.questions.find(item => item.kind === 'stopped')).toMatchObject(refused);
     expect(read.runs.find(run => run.id === planRun?.id)).toMatchObject({
       handOffIncomplete: unread,
     });
@@ -507,12 +511,12 @@ bindings:
     ]);
     const attention = JSON.parse(
       await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
-    ) as { items: { kind: string; start?: { bindingId: string }; item?: { key: string } }[] };
+    ) as { items: { kind: string; stoppedIn?: { runId: string } }[] };
+    // The broken binding's refusal shows once, on the stop of the run whose end it was.
+    expect(attention.items.filter(item => item.kind === 'refused_start')).toEqual([]);
     expect(
-      attention.items.filter(item => item.kind === 'refused_start').map(item => item.start)
-    ).toMatchObject([
-      { bindingId: 'gone-after-plan', causedBy: { runId: runs[2]?.id, workflow: 'stage-a' } },
-    ]);
+      attention.items.find(item => item.kind === 'stopped' && item.stoppedIn?.runId === runs[2]?.id)
+    ).toMatchObject({ refused: [{ bindingId: 'gone-after-plan', reason: 'workflow_unknown' }] });
   });
 
   // A file kept in the triggers directory that is no registration (not `.json`), such as a

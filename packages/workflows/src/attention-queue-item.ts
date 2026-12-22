@@ -256,6 +256,39 @@ const overdueWaitItemSchema = z
       'An item whose waits a completed run left are still open past their deadline. The awaited event, another run of the waiting workflow on the item, or a withdrawal (`attentionWithdraw`) closes it.',
   });
 
+/**
+ * A binding start refused as its binding row records it (`bindingRefusalSchema`): what a
+ * `refused_start` item lists, and what a stop carries in `refusedStarts`.
+ */
+const refusedStartSchema = z
+  .object({
+    receiptId: z.string(),
+    bindingId: z.string(),
+    hostId: z.string().nullable(),
+    workflow: z.string().nullable(),
+    itemKey: z.string().nullable(),
+    ...bindingRefusalSchema.shape,
+    /**
+     * Why it was refused, in words (`refusalReasonText`): the binding's own reason, else the
+     * file setting's, else `reason` in words, or the code itself for one this binary does
+     * not know. Match on `reason`, never on this text.
+     */
+    reasonText: z.string(),
+    causedBy: refusalCauseSchema.optional(),
+    /**
+     * The run this start restarts, when `archon workflow restart` recorded it (its start
+     * cause is `restart`): it is started again by restarting that run, not by a trigger.
+     */
+    restartOf: z.string().optional(),
+    /**
+     * `archon trigger retry` can start it again: it recorded the start it would have made
+     * (`refusedStartRetryable`). False for a start refused while its inputs were mapped;
+     * for one its source refused while mapping its event, `route` names what starts it.
+     */
+    retryable: z.boolean(),
+  })
+  .meta({ id: 'AttentionQueueRefusedStart' });
+
 const stoppedItemSchema = z
   .object({
     kind: z.literal('stopped'),
@@ -282,8 +315,17 @@ const stoppedItemSchema = z
      */
     handOffIncomplete: z.array(triggerFileReportSchema).optional(),
     /**
+     * The refused starts on the item that this stop does not record (a fire, a schedule, a
+     * webhook, a linked start, or one an earlier run caused), oldest first, each with its reason
+     * and fix as a `refused_start` item carries it. Each is shown on this stop instead of as its
+     * own `refused_start` item while the stop is listed, so the item is one decision
+     * (`foldRefusedStartsOntoStops`). Assembled on each read; the run records none of it.
+     */
+    refusedStarts: z.array(refusedStartSchema).optional(),
+    /**
      * Why the stop needs someone, in words and without its run (`stopCause`): set exactly when
-     * `limit`, `refused` or `handOffIncomplete` is. Match on those fields, never on this text.
+     * `limit`, `refused`, `handOffIncomplete` or `refusedStarts` is. Match on those fields,
+     * never on this text.
      */
     cause: z.string().optional(),
     /** Set when the run failed. */
@@ -316,7 +358,8 @@ const runFailedItemSchema = z
     restart: z.enum(['record', 'binding']),
     /**
      * Whether the run's record lets `workflow resume` accept it (`recordedResumeRefusal`):
-     * not one whose files retention retired, or one that failed before its checkout was
+     * not one whose files retention retired, one that failed because its workflow source
+     * could not be used (it offers its restart), or one that failed before its checkout was
      * prepared, as a launch failure can.
      */
     resumable: z.boolean(),
@@ -336,40 +379,18 @@ const refusedStartItemSchema = z
      * run caused (a fire, a schedule, a webhook or a label), or that a run caused (`causedBy`;
      * that run's stop shows it too): one on another item, or one on this item once a later
      * step moved it on, or always when the binding itself cannot start, when `binding` names
-     * the file, why and the fix. `pausedAt` is when it was refused. A run on the item other
+     * the file, why and the fix. While a stop on its item is listed, it shows on that stop
+     * (`refusedStarts`) instead. `pausedAt` is when it was refused. A run on the item other
      * than a sibling start of the same end, or a later start of the same binding on it, closes it.
+     * One that names no item (`itemKey` null, such as a schedule's) is its binding's newest
+     * start, shown once per binding; any later start of that binding, a retry included, closes it.
      */
-    start: z.object({
-      receiptId: z.string(),
-      bindingId: z.string(),
-      hostId: z.string().nullable(),
-      workflow: z.string().nullable(),
-      itemKey: z.string(),
-      ...bindingRefusalSchema.shape,
-      /**
-       * Why it was refused, in words (`refusalReasonText`): the binding's own reason, else the
-       * file setting's, else `reason` in words, or the code itself for one this binary does
-       * not know. Match on `reason`, never on this text.
-       */
-      reasonText: z.string(),
-      causedBy: refusalCauseSchema.optional(),
-      /**
-       * The run this start restarts, when `archon workflow restart` recorded it (its start
-       * cause is `restart`): it is started again by restarting that run, not by a trigger.
-       */
-      restartOf: z.string().optional(),
-      /**
-       * `archon trigger retry` can start it again: it recorded the start it would have made
-       * (`refusedStartRetryable`). False for a start refused while its inputs were mapped;
-       * for one its source refused while mapping its event, `route` names what starts it.
-       */
-      retryable: z.boolean(),
-    }),
+    start: refusedStartSchema,
   })
   .meta({
     id: 'AttentionQueueRefusedStartItem',
     description:
-      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable.',
+      'A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding.',
   });
 
 const preparationLostItemSchema = z

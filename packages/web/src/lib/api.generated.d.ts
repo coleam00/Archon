@@ -849,13 +849,21 @@ export interface paths {
             'application/json': components['schemas']['CreateConversationResponse'];
           };
         };
-        /** @description Bad request */
+        /** @description Bad request, or no provider is installed or set as the default (`refusal.code`) */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | {
+                  error: string;
+                  refusal: {
+                    /** @enum {string} */
+                    code: 'no_default_provider' | 'no_provider_installed';
+                  };
+                }
+              | components['schemas']['Error'];
           };
         };
         /** @description Authentication required */
@@ -5187,7 +5195,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it */
+    /** End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it; a run that failed with an unknown outcome stays listed and keeps it failed until it is resumed or abandoned */
     post: {
       parameters: {
         query?: never;
@@ -9261,12 +9269,13 @@ export interface paths {
     };
     /**
      * List the models a provider connection offers
-     * @description Asks the provider which models the selected scope's connection offers: `install` uses the provider's own login and the server env, `user` uses only the install's chosen stored credentials. It can start the provider process. A lookup that fails answers `failed` with a reason, never an empty list.
+     * @description Asks the provider which models the selected scope's connection offers: `install` uses the provider's own login and the server env, `user` uses only the install's chosen stored credentials. It can start the provider process. The answer is kept for a few minutes and shared with run start; `fresh=true` asks the provider again. A lookup that fails answers `failed` with a reason, never an empty list. For a provider with reasoning control, each model carries `effortLevels`: the levels it may be saved with.
      */
     get: {
       parameters: {
         query: {
           scope: components['schemas']['ModelCatalogScope'];
+          fresh?: 'true' | 'false';
         };
         header?: never;
         path: {
@@ -10304,6 +10313,7 @@ export interface components {
       | 'run_budget_refused'
       | 'workflow_parse_warnings'
       | 'credential_check_inconclusive'
+      | 'model_effort_check_inconclusive'
       | 'run_credential_sources'
       | 'workflow_cleanup_warning'
       | 'workflow_deprecation_notice'
@@ -11127,6 +11137,11 @@ export interface components {
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
+       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @enum {string|null}
+       */
+      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /**
        * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
        */
@@ -11134,6 +11149,14 @@ export interface components {
       progress: components['schemas']['RunProgress'];
     };
     WorkflowRunMetadata: {
+      /** @description The run's resolved inputs, as canonical text by name. A list response omits them; the run detail returns them. */
+      inputs?: {
+        [key: string]: string;
+      };
+      /** @description The run's logical input values, when any is non-string. A list response omits them; the run detail returns them. */
+      inputs_values?: {
+        [key: string]: unknown;
+      };
       tool_call_attention?: {
         streamId: string;
         nodeId: string;
@@ -12000,6 +12023,7 @@ export interface components {
         reason: string;
         fix: string;
       }[];
+      refusedStarts?: components['schemas']['AttentionQueueRefusedStart'][];
       cause?: string;
       failed?: {
         error: string | null;
@@ -12011,6 +12035,70 @@ export interface components {
       cancelled?: true;
       /** @enum {boolean} */
       restartable?: true;
+    };
+    AttentionQueueRefusedStart: {
+      receiptId: string;
+      bindingId: string;
+      hostId: string | null;
+      workflow: string | null;
+      itemKey: string | null;
+      reason: string;
+      limit?: {
+        name: string;
+        starts: number;
+        granted: number;
+        used: number;
+        bindingId: string;
+        workflow: string;
+        receiptId?: string;
+      };
+      fileSetting?: {
+        setting: string;
+        path: string;
+        /** @enum {string} */
+        origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+      };
+      checkoutHeld?: {
+        runId: string;
+        /** @enum {string} */
+        waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+        itemKey?: string;
+        requestId?: string;
+      };
+      binding?: {
+        file: string;
+        reason: string;
+        fix: string;
+      };
+      route?:
+        | {
+            /** @enum {string} */
+            kind: 'redeliver';
+            deliveryId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'resend';
+            messageId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'readd_label';
+            label: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'wake';
+          };
+      problem?: string;
+      inputs?: string[];
+      reasonText: string;
+      causedBy?: {
+        runId: string;
+        workflow: string;
+      };
+      restartOf?: string;
+      retryable: boolean;
     };
     /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. A later run of its workflow in the same place, its resume (`runResume`) or abandon (`runAbandon`), or the item's end or merge closes it. */
     AttentionQueueRunFailedItem: {
@@ -12052,7 +12140,7 @@ export interface components {
       restart: 'record' | 'binding';
       resumable: boolean;
     };
-    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. */
+    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. A start that names no item is shown once per binding, as its newest refusal, until a later start of that binding. */
     AttentionQueueRefusedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -12078,70 +12166,7 @@ export interface components {
       };
       /** Format: date-time */
       pausedAt: string | null;
-      start: {
-        receiptId: string;
-        bindingId: string;
-        hostId: string | null;
-        workflow: string | null;
-        itemKey: string;
-        reason: string;
-        limit?: {
-          name: string;
-          starts: number;
-          granted: number;
-          used: number;
-          bindingId: string;
-          workflow: string;
-          receiptId?: string;
-        };
-        fileSetting?: {
-          setting: string;
-          path: string;
-          /** @enum {string} */
-          origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-        };
-        checkoutHeld?: {
-          runId: string;
-          /** @enum {string} */
-          waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
-          itemKey?: string;
-          requestId?: string;
-        };
-        binding?: {
-          file: string;
-          reason: string;
-          fix: string;
-        };
-        route?:
-          | {
-              /** @enum {string} */
-              kind: 'redeliver';
-              deliveryId: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'resend';
-              messageId: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'readd_label';
-              label: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'wake';
-            };
-        problem?: string;
-        inputs?: string[];
-        reasonText: string;
-        causedBy?: {
-          runId: string;
-          workflow: string;
-        };
-        restartOf?: string;
-        retryable: boolean;
-      };
+      start: components['schemas']['AttentionQueueRefusedStart'];
     };
     /** @description A binding start whose preparer is provably gone, so nothing prepares it again. `triggerRecoverPreparation` returns it to pending. */
     AttentionQueuePreparationLostItem: {
@@ -13824,6 +13849,7 @@ export interface components {
             cleanupWarnings: string[];
             /** @enum {string} */
             stop: 'cooperative';
+            cascadeFailures?: number;
           }
         | {
             runId: string;
@@ -13943,6 +13969,7 @@ export interface components {
                 cleanupWarnings: string[];
                 /** @enum {string} */
                 stop: 'cooperative';
+                cascadeFailures?: number;
               }
             | {
                 runId: string;
@@ -14552,6 +14579,14 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'source_unavailable';
+          message: string;
+          /** @enum {boolean} */
+          final: true;
+          restartCommand?: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'not_continuable_here';
           message: string;
           /** @enum {boolean} */
@@ -14710,6 +14745,14 @@ export interface components {
                   message: string;
                   /** @enum {boolean} */
                   final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'source_unavailable';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: true;
+                  restartCommand?: string;
                 }
               | {
                   /** @enum {string} */
@@ -15299,6 +15342,7 @@ export interface components {
           path: string;
           /** @enum {boolean} */
           hostClaim?: true;
+          claimHost?: string;
         };
         number: number;
       };
@@ -18533,6 +18577,7 @@ export interface components {
               path: string;
               /** @enum {boolean} */
               hostClaim?: true;
+              claimHost?: string;
             };
             number: number;
           };
@@ -19437,6 +19482,7 @@ export interface components {
               path: string;
               /** @enum {boolean} */
               hostClaim?: true;
+              claimHost?: string;
             };
             number: number;
           };
@@ -20326,36 +20372,39 @@ export interface components {
         paused: number;
       };
     };
-    ListedWorkflowRun: components['schemas']['DashboardWorkflowRun'] & {
+    ListedWorkflowRun: components['schemas']['DashboardWorkflowRunSummary'] & {
       start_origin: components['schemas']['RunStartOrigin'];
+    };
+    WorkflowRunMetadataSummary: {
+      tool_call_attention?: {
+        streamId: string;
+        nodeId: string;
+        provider: string;
+        toolCallId: string;
+        name: string;
+        title?: string;
+        /** Format: date-time */
+        startedAt: string;
+        /** Format: date-time */
+        lastProgressAt: string;
+        /** Format: date-time */
+        raisedAt: string;
+        thresholdMs: number;
+      }[];
+      wait?: components['schemas']['WorkflowWaitContext'];
+      stop_reason?: components['schemas']['RunStopReason'];
+      cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
+      start_wait?: components['schemas']['StartWait'];
+      total_cost_usd?: number;
+    } & {
+      [key: string]: unknown;
     };
     RunStartOrigin: {
       bindingId: string;
       cause: components['schemas']['StartCause'] | (never | null);
       text: string;
     } | null;
-    /** @enum {string} */
-    WorkflowRunStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-    ConversationProcessingResponse: {
-      active: number;
-      maxConcurrent: number;
-      queuedTotal: number;
-      activeConversations: {
-        conversationId: string;
-        acquiredAt: string;
-        ageMs: number;
-      }[];
-      queuedConversations: {
-        conversationId: string;
-        queuedMessages: number;
-        oldestEnqueuedAt: string;
-        oldestAgeMs: number;
-      }[];
-    };
-    WorkflowRunListResponse: {
-      runs: components['schemas']['WorkflowRun'][];
-    };
-    WorkflowRun: {
+    DashboardWorkflowRunSummary: {
       origin: {
         conversationId?: string;
         parentConversationId?: string;
@@ -20368,10 +20417,11 @@ export interface components {
       codebase_id: string | null;
       /** @enum {string} */
       status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-      outcome: components['schemas']['WorkflowRunOutcome'];
+      /** @enum {string|null} */
+      outcome: 'succeeded' | 'failed' | null;
       completed_outcome: string | null;
       user_message: string;
-      metadata: components['schemas']['WorkflowRunMetadata'];
+      metadata: components['schemas']['WorkflowRunMetadataSummary'];
       started_at: string;
       active_phase_started_at: string | null;
       completed_at: string | null;
@@ -20433,10 +20483,17 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
-      /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
-      supplied_inputs: {
-        [key: string]: string;
-      };
+      codebase_name: string | null;
+      item_key: string | null;
+      item_title: string | null;
+      platform_type: string | null;
+      worker_platform_id: string | null;
+      parent_platform_id: string | null;
+      active_nodes: string[];
+      queued_nodes: {
+        node_id: string;
+        provider: string;
+      }[];
       attention: components['schemas']['RunAttention'] | (never | null);
       /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
       operator_pause: {
@@ -20471,6 +20528,156 @@ export interface components {
       } | null;
       /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
+      /**
+       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @enum {string|null}
+       */
+      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+      /**
+       * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
+       * @enum {string|null}
+       */
+      owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
+      progress: components['schemas']['RunProgress'];
+    };
+    /** @enum {string} */
+    WorkflowRunStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+    ConversationProcessingResponse: {
+      active: number;
+      maxConcurrent: number;
+      queuedTotal: number;
+      activeConversations: {
+        conversationId: string;
+        acquiredAt: string;
+        ageMs: number;
+      }[];
+      queuedConversations: {
+        conversationId: string;
+        queuedMessages: number;
+        oldestEnqueuedAt: string;
+        oldestAgeMs: number;
+      }[];
+    };
+    WorkflowRunListResponse: {
+      runs: components['schemas']['WorkflowRunSummary'][];
+    };
+    WorkflowRunSummary: {
+      origin: {
+        conversationId?: string;
+        parentConversationId?: string;
+        userId?: string;
+      } | null;
+      id: string;
+      workflow_name: string;
+      conversation_id: string | null;
+      parent_conversation_id: string | null;
+      codebase_id: string | null;
+      /** @enum {string} */
+      status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      outcome: components['schemas']['WorkflowRunOutcome'];
+      completed_outcome: string | null;
+      user_message: string;
+      metadata: components['schemas']['WorkflowRunMetadataSummary'];
+      started_at: string;
+      active_phase_started_at: string | null;
+      completed_at: string | null;
+      last_activity_at: string | null;
+      working_path: string | null;
+      user_id: string | null;
+      parent_run_id: string | null;
+      adopted_from_run_id: string | null;
+      output_root: string | null;
+      checkout_baseline:
+        | {
+            /** @enum {string} */
+            kind: 'git';
+            /** Format: date-time */
+            sampledAt: string;
+            commit: string | null;
+            tree: string | null;
+            worktree:
+              | {
+                  /** @enum {string} */
+                  status: 'clean';
+                }
+              | {
+                  /** @enum {string} */
+                  status: 'dirty';
+                  /** @enum {string} */
+                  content: 'complete' | 'incomplete';
+                  staged: number;
+                  unstaged: number;
+                  untracked: number;
+                  manifest: {
+                    pointer: {
+                      /** @enum {string} */
+                      type: 'archon_artifact';
+                      run_id: string;
+                      path: string;
+                    };
+                    sha256: string;
+                    entries: number;
+                  };
+                };
+            cutFromCommit?: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'not_git';
+            /** Format: date-time */
+            sampledAt: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'unavailable';
+            /** Format: date-time */
+            sampledAt: string;
+            /** @enum {string} */
+            reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
+          }
+        | unknown;
+      item_id: string | null;
+      /** Format: date-time */
+      files_retired_at: string | null;
+      attention: components['schemas']['RunAttention'] | (never | null);
+      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
+      operator_pause: {
+        /** @enum {string} */
+        state: 'requested' | 'paused';
+        requested: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                declared: string;
+              }
+            | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                userId: string;
+              }
+            | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
+        /** Format: date-time */
+        pausedAt: string | null;
+      } | null;
+      /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
+      event_wait_ref: string | null;
+      /**
+       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @enum {string|null}
+       */
+      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
     };
     /** @enum {string|null} */
     WorkflowRunOutcome: 'succeeded' | 'failed' | null;
@@ -21301,6 +21508,128 @@ export interface components {
         overdue: boolean;
       }[];
     } | null;
+    WorkflowRun: {
+      origin: {
+        conversationId?: string;
+        parentConversationId?: string;
+        userId?: string;
+      } | null;
+      id: string;
+      workflow_name: string;
+      conversation_id: string | null;
+      parent_conversation_id: string | null;
+      codebase_id: string | null;
+      /** @enum {string} */
+      status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      outcome: components['schemas']['WorkflowRunOutcome'];
+      completed_outcome: string | null;
+      user_message: string;
+      metadata: components['schemas']['WorkflowRunMetadata'];
+      started_at: string;
+      active_phase_started_at: string | null;
+      completed_at: string | null;
+      last_activity_at: string | null;
+      working_path: string | null;
+      user_id: string | null;
+      parent_run_id: string | null;
+      adopted_from_run_id: string | null;
+      output_root: string | null;
+      checkout_baseline:
+        | {
+            /** @enum {string} */
+            kind: 'git';
+            /** Format: date-time */
+            sampledAt: string;
+            commit: string | null;
+            tree: string | null;
+            worktree:
+              | {
+                  /** @enum {string} */
+                  status: 'clean';
+                }
+              | {
+                  /** @enum {string} */
+                  status: 'dirty';
+                  /** @enum {string} */
+                  content: 'complete' | 'incomplete';
+                  staged: number;
+                  unstaged: number;
+                  untracked: number;
+                  manifest: {
+                    pointer: {
+                      /** @enum {string} */
+                      type: 'archon_artifact';
+                      run_id: string;
+                      path: string;
+                    };
+                    sha256: string;
+                    entries: number;
+                  };
+                };
+            cutFromCommit?: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'not_git';
+            /** Format: date-time */
+            sampledAt: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'unavailable';
+            /** Format: date-time */
+            sampledAt: string;
+            /** @enum {string} */
+            reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
+          }
+        | unknown;
+      item_id: string | null;
+      /** Format: date-time */
+      files_retired_at: string | null;
+      /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
+      supplied_inputs: {
+        [key: string]: string;
+      };
+      attention: components['schemas']['RunAttention'] | (never | null);
+      /** @description An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it. */
+      operator_pause: {
+        /** @enum {string} */
+        state: 'requested' | 'paused';
+        requested: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                declared: string;
+              }
+            | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                userId: string;
+              }
+            | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
+        /** Format: date-time */
+        pausedAt: string | null;
+      } | null;
+      /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
+      event_wait_ref: string | null;
+      /**
+       * @description Why the run's record alone refuses `runResume`: `files_retired` (retention retired its files), `source_unavailable` (it failed because its workflow source could not be used) or `no_checkout` (it has no checkout, as a run that failed before its checkout was prepared). Null when the record allows one; a resume still checks the run's status, owner, waits and source. Derived from the run row.
+       * @enum {string|null}
+       */
+      resume_refusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | null;
+    };
     WorkflowEvent: {
       id: string;
       workflow_run_id: string;
@@ -22351,6 +22680,16 @@ export interface components {
       id: string;
       label: string;
       reasoningLevels?: string[];
+      effortLevels?: (
+        | 'minimal'
+        | 'low'
+        | 'medium'
+        | 'high'
+        | 'xhigh'
+        | 'max'
+        | 'ultra'
+        | 'persistent'
+      )[];
     };
     /** @enum {string} */
     ModelCatalogScope: 'install' | 'user';
@@ -22455,6 +22794,7 @@ export interface components {
                     path: string;
                     /** @enum {boolean} */
                     hostClaim?: true;
+                    claimHost?: string;
                   };
                   /** Format: date-time */
                   since: string;
@@ -22527,6 +22867,7 @@ export interface components {
                         path: string;
                         /** @enum {boolean} */
                         hostClaim?: true;
+                        claimHost?: string;
                       };
                       number: number;
                     };
@@ -22556,6 +22897,7 @@ export interface components {
                         path: string;
                         /** @enum {boolean} */
                         hostClaim?: true;
+                        claimHost?: string;
                       };
                       number: number;
                     };

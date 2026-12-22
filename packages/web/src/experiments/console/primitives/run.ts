@@ -103,7 +103,10 @@ export interface Run {
   /** workflow_runs.working_path — used to join against worktrees. */
   workingPath: WorkflowRun['working_path'];
   userMessage: NonNullable<WorkflowRun['user_message']>;
-  /** The inputs the run was invoked with, by name; a re-run restores these. */
+  /**
+   * The inputs the run was invoked with, by name; a re-run restores these. A list row carries
+   * none, so a re-run reads the run detail first.
+   */
   suppliedInputs?: Readonly<WorkflowRun['supplied_inputs']>;
   activeNodes: NonNullable<components['schemas']['DashboardWorkflowRun']['active_nodes']>;
   /** The active nodes waiting for a provider slot, and whose (`provider_slot_wait`). */
@@ -117,6 +120,11 @@ export interface Run {
    * run interrupted by a signal is still `failed`, and still resumable.
    */
   stopReason?: WorkflowRunStopReason | null;
+  /**
+   * Why the run's record alone refuses a resume, as the server derives it
+   * (`resume_refusal`); null when the record allows one.
+   */
+  resumeRefusal: WorkflowRun['resume_refusal'];
   /** The run's own `cancel:` node that ended it, and why (#6669); null for any other ending. */
   cancelledByNode?: {
     nodeId: CancelledByNodeMetadata['node_id'];
@@ -195,6 +203,7 @@ type RawWorkflowRun = Pick<
       | 'parent_run_id'
       | 'last_activity_at'
       | 'adopted_from_run_id'
+      | 'resume_refusal'
     >
   > &
   Partial<
@@ -301,6 +310,11 @@ function readQueuedNodes(raw: RawWorkflowRun): Run['queuedNodes'] {
   return raw.queued_nodes ?? [];
 }
 
+/** Why the run's record refuses a resume; a server that predates the field refuses none. */
+function readResumeRefusal(raw: RawWorkflowRun): Run['resumeRefusal'] {
+  return raw.resume_refusal ?? null;
+}
+
 export function toRun(raw: RawWorkflowRun): Run {
   const activeNodes = Array.isArray(raw.active_nodes)
     ? raw.active_nodes.filter(nodeId => typeof nodeId === 'string' && nodeId.length > 0)
@@ -336,6 +350,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     toolCallAttention: raw.status === 'running' ? (raw.metadata?.tool_call_attention ?? []) : [],
     wait: readCurrentWait(raw),
     stopReason: raw.metadata?.stop_reason ?? null,
+    resumeRefusal: readResumeRefusal(raw),
     cancelledByNode: readCancelledByNode(raw.metadata),
   };
 }

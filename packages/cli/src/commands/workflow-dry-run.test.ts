@@ -12,7 +12,9 @@ import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import * as workflowHost from '../utils/workflow-host';
 import { workflowDryRunCommand } from './workflow-run-owned';
+import { dryRunDefinitions } from './workflow-run-definitions';
 import { readSuppliedInputs } from './workflow-dry-run';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import type { WorkflowRunOptions } from './workflow-shared';
 
 /** `workflow dry-run` on `host`: the command builds its own host, so the test hands it this one. */
@@ -22,10 +24,10 @@ async function dryRunOn(
   workflowName: string,
   message: string,
   options: WorkflowRunOptions
-): Promise<void> {
+): Promise<number> {
   const created = spyOn(workflowHost, 'createCliWorkflowHost').mockResolvedValue(host);
   try {
-    await workflowDryRunCommand(cwd, workflowName, message, options);
+    return await workflowDryRunCommand(cwd, workflowName, message, options);
   } finally {
     created.mockRestore();
   }
@@ -201,7 +203,7 @@ describe('workflowDryRunCommand', () => {
       dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {
         json: true,
       })
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(0);
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
       outcome: 'completed',
       authoredOutcome: 'failed',
@@ -373,7 +375,7 @@ describe('workflowDryRunCommand', () => {
     ).rejects.toThrow('--stubs-init cannot be combined with --default-stubs');
   });
 
-  it('emits failure JSON before returning a nonzero-worthy error', async () => {
+  it('a failed simulation under --json resolves to 1 with the trace as the only document', async () => {
     const dryRun = await import('@archon/workflows/dry-run');
     (dryRun.dryRunWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
       workflow: 'plan',
@@ -385,15 +387,33 @@ describe('workflowDryRunCommand', () => {
       unusedStubs: [],
     });
 
+    // Resolving, not throwing, is what keeps the CLI's error reporter from writing a
+    // second `{ ok: false }` document after the trace (#6952).
+    const code = await dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {
+      json: true,
+    });
+
+    expect(code).toBe(1);
+    const stdout = stdoutSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('');
+    const document = JSON.parse(stdout) as Record<string, unknown>;
+    expect(document).toMatchObject({ outcome: 'failed', authoredOutcome: 'succeeded' });
+    expect(document).not.toHaveProperty('ok');
+  });
+
+  it('a failure before the trace still rejects under --json', async () => {
+    const dryRun = await import('@archon/workflows/dry-run');
+    (dryRun.loadDryRunStubs as ReturnType<typeof mock>).mockRejectedValueOnce(
+      new Error('Cannot read stubs file')
+    );
+
     await expect(
       dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {
         json: true,
+        stubsPath: 'missing.yaml',
       })
-    ).rejects.toThrow('missing stubs: node');
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      outcome: 'failed',
-      authoredOutcome: 'succeeded',
-    });
+    ).rejects.toThrow('Cannot read stubs file');
+    expect(dryRun.dryRunWorkflow).not.toHaveBeenCalled();
+    expect(stdoutSpy).not.toHaveBeenCalled();
   });
 
   it('names only blocking missing stubs, never one an all_done join tolerated', async () => {
@@ -410,9 +430,7 @@ describe('workflowDryRunCommand', () => {
     // The join never blocked anything, so pointing the reader at it alongside the
     // real cause sends them to the wrong node (#2869). One call, one mocked result:
     // asserting the absence in a second call would read the default mock instead.
-    const error = await dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {
-      json: true,
-    }).then(
+    const error = await dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {}).then(
       () => undefined,
       (thrown: unknown) => thrown as Error
     );
@@ -430,11 +448,9 @@ describe('workflowDryRunCommand', () => {
       unusedStubs: [],
     });
 
-    await expect(
-      dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {
-        json: true,
-      })
-    ).rejects.toThrow('See the trace for details');
+    await expect(dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {})).rejects.toThrow(
+      'See the trace for details'
+    );
   });
 });
 
@@ -732,5 +748,31 @@ describe('workflowDryRunCommand — workflow selection', () => {
     const run = dryRunOn(createTestWorkflowHost(), '/test/path', 'Archon-review', 'hello', {});
     await expect(run).rejects.toThrow("Workflow 'Archon-review' not found");
     await expect(run).rejects.toThrow('Did you mean:\n  - archon-review');
+  });
+});
+
+describe('dryRunDefinitions', () => {
+  it('carries the registered project, so a missing base branch can name the command that fixes it', async () => {
+    const host = createTestWorkflowHost();
+    const dir = await canonicalPath(mkdtempSync(join(tmpdir(), 'archon-cli-dry-run-project-')));
+    spyOn(host.records.codebases, 'findCodebaseByDefaultCwd').mockResolvedValue({
+      id: 'cb-1',
+      name: 'acme/widget',
+      kind: 'repo',
+      default_cwd: dir,
+      repository_url: null,
+      default_branch: 'missing',
+      ai_assistant_type: null,
+      commands: {},
+      created_at: new Date(0),
+      updated_at: new Date(0),
+    });
+    try {
+      const input = await dryRunDefinitions(host, dir);
+      expect(input?.defaultBranch).toBe('missing');
+      expect(input?.project).toEqual({ id: 'cb-1', name: 'acme/widget' });
+    } finally {
+      removeTempTree(dir);
+    }
   });
 });

@@ -71,7 +71,8 @@ export type ResourceSlotHolder =
 // the live-run indexes; here it would steer Postgres off the key onto them.
 const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
 
-const ADMISSION_LOCK_KEY = 1797;
+/** The advisory lock `lockAdmission` takes on PostgreSQL. */
+export const ADMISSION_LOCK_KEY = 1797;
 
 /**
  * Serialize admission decisions for the rest of the transaction. Different resource rows
@@ -514,8 +515,9 @@ function eventData(runId: string, value: unknown): Record<string, unknown> {
  * live holders, capacity waiters, the checkouts live admitted runs hold, the items live runs
  * hold, the items with priority, the live usage limits, and the queued start
  * requests in queue order (`queueOrderSql`). The queued rows are locked too, so a concurrent
- * withdrawal cannot race their admission. The checkouts of `sharers` are left out: the start
- * works beside those runs.
+ * withdrawal cannot race their admission; `readOnly` locks none, for a report read in a
+ * read-only transaction. The checkouts of `sharers` are left out: the start works beside those
+ * runs.
  */
 export async function resourceStartOccupancy(
   query: TransactionQuery,
@@ -552,7 +554,7 @@ export async function resourceStartOccupancy(
      SELECT r.id, r.host_id, r.resource_key, r.status, r.launch, r.item_id
        FROM remote_agent_resource_start_requests r
       WHERE r.resource_key = $1 AND r.status = 'queued'
-      ORDER BY ${queueOrderSql('r')}${getDialect().rowLock()}`,
+      ORDER BY ${queueOrderSql('r')}${options.readOnly ? '' : getDialect().rowLock()}`,
     [resource]
   );
   const isLocal = (row: (typeof live.rows)[number]) =>

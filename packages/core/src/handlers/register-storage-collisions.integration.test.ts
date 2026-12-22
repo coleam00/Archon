@@ -22,11 +22,19 @@ import {
 } from 'node:fs/promises';
 import * as fsPromises from 'node:fs/promises';
 import { createFileWorkflowHost } from '../workflows/file-host';
+import type { IWorkflowHostStore } from '../workflows/host-store';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { setLogSink, setLogLevel, getLogLevel, getProjectSourcePath } from '@archon/paths';
+import {
+  setLogSink,
+  setLogLevel,
+  getLogLevel,
+  getFolderProjectRoot,
+  getProjectSourcePath,
+  slugifyFolderName,
+} from '@archon/paths';
 
 const { SqliteAdapter, sqliteDialect } = await import('../db/adapters/sqlite');
 const db = new SqliteAdapter(':memory:');
@@ -39,7 +47,11 @@ mock.module('../db/connection', () => ({
 }));
 
 import * as git from '@archon/git';
-import { cloneRepository, registerRepository as registerInStore } from './clone';
+import {
+  cloneRepository,
+  registerFolder as registerFolderInStore,
+  registerRepository as registerInStore,
+} from './clone';
 
 const { registerFolder, registerRepository, ProjectRegistrationError } = await import(
   './sql-registration'
@@ -1051,7 +1063,7 @@ describe('project storage collisions', () => {
       };
       try {
         await expect(cloneRepository(racingStore, url)).rejects.toThrow(
-          claim === 'remote' ? 'worktrees' : 'storage'
+          `The checkout ${target} is already registered as project`
         );
         expect(await readFile(join(target, 'operator-work.txt'), 'utf8')).toBe('keep my work');
         expect(await listCodebases()).toMatchObject([{ id: ownerId, default_cwd: target }]);
@@ -1346,7 +1358,9 @@ describe('project storage collisions', () => {
     const third = await registerFolder(join(root, 'c'), 'my-app');
     expect(third.name).toBe('my-app-3');
     expect(await storageRoot(third.codebaseId)).not.toBe(await storageRoot(first.codebaseId));
-    expect((await registerFolder(join(root, 'c'), 'other')).codebaseId).toBe(third.codebaseId);
+    expect((await registerFolder(join(root, 'c'))).codebaseId).toBe(third.codebaseId);
+    // The name it asked for is not the name it holds, so `--project my-app` would miss it.
+    await expect(registerFolder(join(root, 'c'), 'my-app')).rejects.toThrow('"my-app-3"');
     expect((await getCodebase(first.codebaseId))?.name).toBe('My App');
   });
 
@@ -1435,6 +1449,241 @@ describe('project storage collisions', () => {
       expect(again.codebaseId).toBe(registered.codebaseId);
     }
   );
+});
+
+// Two registrations of one unregistered checkout race: each reads "not registered" outside
+// the store lock. The race is staged by wrapping the store, never by timing.
+describe('concurrent registrations of one checkout', () => {
+  type Store = IWorkflowHostStore['codebases'];
+
+  async function rowsAt(store: Store, path: string): Promise<number> {
+    return (await store.listCodebases()).filter(row => row.default_cwd === path).length;
+  }
+
+  test.each(['sql', 'file'] as const)(
+    'a caller that read "not registered" before the other committed gets its project (%s)',
+    async backend => {
+      const root = await makeHome();
+      const store = await storeFor(backend, root);
+      const path = await gitCheckout(join(root, 'project'));
+      let winner: Awaited<ReturnType<typeof registerInStore>> | undefined;
+      const loser: Store = {
+        ...store,
+        // The other registration commits after this caller claimed the same name and storage.
+        createCodebase: async input => {
+          winner = await registerInStore(store, path);
+          return store.createCodebase(input);
+        },
+      };
+
+      const result = await registerInStore(loser, path);
+
+      expect(winner?.alreadyExisted).toBe(false);
+      expect(result).toMatchObject({ codebaseId: winner?.codebaseId, alreadyExisted: true });
+      expect(await rowsAt(store, path)).toBe(1);
+    }
+  );
+
+  test.each([
+    { backend: 'sql', withRemote: false },
+    { backend: 'file', withRemote: false },
+    { backend: 'sql', withRemote: true },
+    { backend: 'file', withRemote: true },
+  ] as const)(
+    'a caller whose lookup missed a committed registration gets that project ($backend, remote: $withRemote)',
+    async ({ backend, withRemote }) => {
+      const root = await makeHome();
+      const store = await storeFor(backend, root);
+      const remote = withRemote ? 'https://github.com/acme/project.git' : undefined;
+      const path = await gitCheckout(join(root, 'project'), remote);
+      const winner = await registerInStore(store, path);
+      let missed = false;
+      const loser: Store = {
+        ...store,
+        // The first lookup ran before the other registration committed.
+        findCodebaseByDefaultCwd: async cwd => {
+          if (missed) return store.findCodebaseByDefaultCwd(cwd);
+          missed = true;
+          return null;
+        },
+      };
+
+      const result = await registerInStore(loser, path);
+
+      expect(result).toMatchObject({ codebaseId: winner.codebaseId, alreadyExisted: true });
+      expect(await rowsAt(store, path)).toBe(1);
+      // No storage under a second name that nothing owns.
+      const [owner, repo] = withRemote ? ['acme', 'project-2'] : ['_local', 'project-2'];
+      await expect(access(getProjectSourcePath(owner, repo))).rejects.toThrow();
+    }
+  );
+
+  test.each(['sql', 'file'] as const)(
+    'a different checkout that took the name first still refuses this one (%s)',
+    async backend => {
+      const root = await makeHome();
+      const store = await storeFor(backend, root);
+      const path = await gitCheckout(join(root, 'project'));
+      const other = join(root, 'other');
+      await mkdir(other);
+      const loser: Store = {
+        ...store,
+        createCodebase: async input => {
+          await store.createCodebase({ ...input, default_cwd: other, kind: 'folder' });
+          return store.createCodebase(input);
+        },
+      };
+
+      await expect(registerInStore(loser, path)).rejects.toThrow(
+        'Project storage for "project" is already owned by "project" at ' + other
+      );
+      expect(await rowsAt(store, path)).toBe(0);
+    }
+  );
+});
+
+// The same race for a folder project: the loser must get the winner, not the store's refusal.
+describe('concurrent registrations of one folder', () => {
+  type Store = IWorkflowHostStore['codebases'];
+  type Registered = Awaited<ReturnType<typeof registerFolderInStore>>;
+
+  async function rowsAt(store: Store, path: string): Promise<number> {
+    return (await store.listCodebases()).filter(row => row.default_cwd === path).length;
+  }
+
+  async function folder(root: string): Promise<string> {
+    const path = join(root, 'notes');
+    await mkdir(path);
+    return path;
+  }
+
+  test.each(['sql', 'file'] as const)(
+    'a caller that read "not registered" before the other committed gets its project (%s)',
+    async backend => {
+      const root = await makeHome();
+      const store = await storeFor(backend, root);
+      const path = await folder(root);
+      let winner: Registered | undefined;
+      const loser: Store = {
+        ...store,
+        createCodebase: async input => {
+          winner = await registerFolderInStore(store, path);
+          return store.createCodebase(input);
+        },
+      };
+
+      const result = await registerFolderInStore(loser, path);
+
+      expect(winner?.alreadyExisted).toBe(false);
+      expect(result).toMatchObject({ codebaseId: winner?.codebaseId, alreadyExisted: true });
+      expect(await rowsAt(store, path)).toBe(1);
+    }
+  );
+
+  /** A store whose first path lookup ran before the other registration committed. */
+  function missingFirstLookup(store: Store): Store {
+    let missed = false;
+    return {
+      ...store,
+      findCodebaseByDefaultCwd: async cwd => {
+        if (missed) return store.findCodebaseByDefaultCwd(cwd);
+        missed = true;
+        return null;
+      },
+    };
+  }
+
+  test.each(['sql', 'file'] as const)(
+    'a caller whose lookup missed a committed registration gets that project (%s)',
+    async backend => {
+      const root = await makeHome();
+      const store = await storeFor(backend, root);
+      const path = await folder(root);
+      const winner = await registerFolderInStore(store, path);
+
+      const result = await registerFolderInStore(missingFirstLookup(store), path);
+
+      expect(result).toMatchObject({ codebaseId: winner.codebaseId, alreadyExisted: true });
+      expect(await rowsAt(store, path)).toBe(1);
+      // No storage under a second name that nothing owns.
+      await expect(access(getFolderProjectRoot(slugifyFolderName('notes-2')))).rejects.toThrow();
+    }
+  );
+
+  test.each(['sql', 'file'] as const)(
+    'a late caller naming the project differently is refused (%s)',
+    async backend => {
+      const root = await makeHome();
+      const store = await storeFor(backend, root);
+      const path = await folder(root);
+      await registerFolderInStore(store, path);
+
+      await expect(
+        registerFolderInStore(missingFirstLookup(store), path, 'Other Notes')
+      ).rejects.toThrow('name applies only to initial registration');
+      expect(await rowsAt(store, path)).toBe(1);
+      await expect(
+        access(getFolderProjectRoot(slugifyFolderName('Other Notes')))
+      ).rejects.toThrow();
+    }
+  );
+
+  test.each(['sql', 'file'] as const)(
+    'a repo committed at the path during the race refuses the folder (%s)',
+    async backend => {
+      const root = await makeHome();
+      const store = await storeFor(backend, root);
+      const path = await gitCheckout(join(root, 'notes'));
+      const loser: Store = {
+        ...store,
+        createCodebase: async input => {
+          await registerInStore(store, path);
+          return store.createCodebase(input);
+        },
+      };
+
+      await expect(registerFolderInStore(loser, path)).rejects.toThrow('registered as a repo');
+      expect(await rowsAt(store, path)).toBe(1);
+    }
+  );
+
+  test("a failed second lookup surfaces the registration's own error", async () => {
+    const root = await makeHome();
+    const path = await folder(root);
+    let lookups = 0;
+    const store: Store = {
+      ...codebases,
+      // The first two lookups find nothing; the one after the failure fails itself.
+      findCodebaseByDefaultCwd: async cwd => {
+        lookups += 1;
+        if (lookups > 2) throw new Error('lookup unavailable');
+        return codebases.findCodebaseByDefaultCwd(cwd);
+      },
+      createCodebase: async () => {
+        throw new Error('insert refused');
+      },
+    };
+
+    await expect(registerFolderInStore(store, path)).rejects.toThrow('insert refused');
+    expect(lookups).toBe(3);
+  });
+
+  test('parallel first registrations all return the one project', async () => {
+    const root = await makeHome();
+    const store = await storeFor('sql', root);
+    const path = await folder(root);
+
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => registerFolderInStore(store, path))
+    );
+
+    expect(new Set(results.map(result => result.codebaseId)).size).toBe(1);
+    expect(results.filter(result => !result.alreadyExisted)).toHaveLength(1);
+    expect(await rowsAt(store, path)).toBe(1);
+    // One storage root: no loser created one under a second name.
+    const folderRoots = dirname(getFolderProjectRoot(slugifyFolderName('notes')));
+    expect(await fsPromises.readdir(folderRoots)).toEqual(['notes']);
+  });
 });
 
 describe('clone sources the remote parser does not read', () => {

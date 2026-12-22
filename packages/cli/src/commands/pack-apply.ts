@@ -16,9 +16,7 @@
  * unless `--force` takes it over. The exception is the pack's own file in a format before
  * `pack`: an event binding that equals the plugin binding the pack writes there, or a
  * trigger file that equals the pack's trigger document without its top-level `pack`, is
- * rewritten in the current format, as long as the file still holds what the apply compared
- * when it planned the rewrite, or what this apply wrote there itself when `--out` is the
- * triggers directory.
+ * rewritten in the current format.
  * Changes go through the same per-file primitives as `trigger add` (rename into place),
  * `trigger remove` (one unlink) and `trigger schedule`, adds and replaces first: a run that
  * ends meanwhile may see an old file beside a new one, never a moment with neither, and a
@@ -30,6 +28,7 @@ import { basename, join, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import { readSourceConfig } from '@archon/core/workflows/source-config-file';
 import { isTriggerFileName, readListedFile } from '@archon/core/workflows/trigger-files';
+import { rememberTriggerFileHosts } from '@archon/core/workflows/trigger-host';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   triggerProvenanceSchema,
@@ -37,7 +36,7 @@ import {
 } from '@archon/workflows/schemas/trigger-provenance';
 import { z } from 'zod';
 import { addTriggerFile, writeTriggerFile } from '../triggers/add-trigger-file';
-import { type CliReaders, createCliCommandHost } from '../utils/command-host';
+import { type CliReaders, createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 import { checkReplacedFiles } from './pack-replaced-files';
 import {
   type InstalledJob,
@@ -94,24 +93,14 @@ export interface ApplyPlan {
   /**
    * The pack's own files in a format before `pack` (an event binding, or a trigger document
    * without its top-level `pack`) whose content equals the pack's; written again in the
-   * current format, each carrying what the plan compared.
+   * current format.
    */
-  rewrite: RewriteFile[];
+  rewrite: DesiredTriggerFile[];
   unchanged: DesiredTriggerFile[];
   /** This pack's files for the repository that it no longer produces. */
   remove: RegisteredTriggerFile[];
   /** Why the apply cannot run; it writes nothing while any is present. */
   refused: string[];
-}
-
-/** A file the apply rewrites in the current format, with the content that authorised it. */
-export interface RewriteFile extends DesiredTriggerFile {
-  /**
-   * The destination's parsed JSON as the plan read it, which the rewrite was compared
-   * with. The write reads the destination again and refuses without `--force` when it no
-   * longer holds this: an edit made between the plan and the write was never compared.
-   */
-  compared: unknown;
 }
 
 /** Every `*.json` file in `directory`, with its `pack` provenance when it has a valid one. */
@@ -277,10 +266,8 @@ export function planApply(
   const byName = new Map(registered.map(file => [file.name, file]));
   const wanted = new Set(desired.map(file => file.name));
   for (const item of desired) {
-    const present = byName.get(item.name);
-    const verdict = fileAction(item, present, scope, force);
+    const verdict = fileAction(item, byName.get(item.name), scope, force);
     if (verdict.action === 'refuse') plan.refused.push(verdict.reason);
-    else if (verdict.action === 'rewrite') plan.rewrite.push({ ...item, compared: present?.value });
     else plan[verdict.action].push(item);
   }
   for (const file of registered)
@@ -288,40 +275,17 @@ export function planApply(
   return plan;
 }
 
-/**
- * A rewrite without `--force` stands on what the plan compared, so the destination is read
- * again right before the write. A file edited since the plan was never compared and is
- * refused rather than overwritten; one that is gone is a mismatch too, since recreating it
- * would write where the plan found nothing to rewrite.
- *
- * A destination that already holds what this rewrite writes loses nothing, so it is no
- * mismatch: with `--out` set to the triggers directory itself, the `--out` pass wrote the
- * file the triggers pass is about to write again. An edit made in between still differs from
- * both and is refused.
- */
-async function assertStillCompared(
-  path: string,
-  compared: unknown,
-  force: boolean,
-  writes: unknown
-): Promise<void> {
-  if (force) return;
-  const now = await readRegisteredTriggerFile(path);
-  const held = now === undefined ? undefined : comparable(now.value);
-  if (held !== undefined && (held === comparable(compared) || held === comparable(writes))) return;
-  throw new Error(
-    `${path} is not the file the apply compared when it planned the rewrite: it changed after the apply read it. The apply stopped before writing it; run the apply again, or pass --force to replace it with the pack's file.`
-  );
-}
-
 /** Carries out a plan without refusals: every file it writes first, then removes. */
-async function executeApply(plan: ApplyPlan, directory: string, force: boolean): Promise<void> {
-  for (const item of [...plan.add, ...plan.replace, ...plan.takeOver])
+async function executeApply(plan: ApplyPlan, directory: string): Promise<void> {
+  for (const item of [...plan.add, ...plan.replace, ...plan.takeOver, ...plan.rewrite])
     await addTriggerFile(item.path, directory);
-  for (const item of plan.rewrite) {
-    await assertStillCompared(join(directory, item.name), item.compared, force, item.document);
-    await addTriggerFile(item.path, directory);
-  }
+  // Between the writes and the removals, every host a file names now or named until this
+  // apply is remembered, so a start a run causes on it is refused once its file is gone. The
+  // store is opened only to create a missing trigger-host.json.
+  await rememberTriggerFileHosts({
+    listQueuedStartsOffHosts: async hosts =>
+      (await createCliStoreReader()).listQueuedStartsOffHosts(hosts),
+  });
   // Gone already means nothing is left to remove.
   for (const file of plan.remove) await rm(file.file, { force: true });
 }
@@ -358,6 +322,21 @@ export interface DroppedEvent {
   location: string;
 }
 
+/**
+ * A check a dry run leaves out, so its plan may show what the apply refuses: the run-as user
+ * of a timer it installs, which needs the user store, and the run-ended and asks-settled
+ * checks, which read the install database.
+ */
+export type PackApplyUnchecked = 'runAsUser' | 'runChecks';
+
+/** How the text plan says each check was left out. */
+const UNCHECKED_LINES: Record<PackApplyUnchecked, string> = {
+  runAsUser:
+    'run-as user not checked: a dry run opens no user store. The apply checks it before it changes any timer.',
+  runChecks:
+    'run-ended and asks-settled checks skipped: they read the install database, which a dry run does not open. The apply runs them before it writes anything.',
+};
+
 /** Everything one `pack bindings --apply` changes, planned before anything is written. */
 export interface PackApplyPlan {
   triggers: { directory: string; plan: ApplyPlan };
@@ -367,6 +346,8 @@ export interface PackApplyPlan {
   events: DroppedEvent[];
   /** `--schedule`: install the new timers, not only report them. */
   scheduleNew: boolean;
+  /** What this plan did not check; the apply checks each before it writes. */
+  unchecked: readonly PackApplyUnchecked[];
 }
 
 /** The flags `--apply` and `--dry-run` refuse together with others. */
@@ -555,12 +536,13 @@ async function droppedEvents(
  * before anything is written.
  * Every timer the apply installs is checked as its install would check it, so a timer is
  * never removed for a replacement that would be refused. Without `assertKnownRunAsUser`, as
- * in a dry run, which opens no user store, the run-as user is left unchecked.
+ * in a dry run, which opens no user store, the run-as user is left unchecked, and `unchecked`
+ * says so, beside the `runChecksSkipped` the caller reports.
  */
 async function planPackApply(
   generated: readonly Generated[],
   scope: ApplyScope,
-  options: { force: boolean; scheduleNew: boolean },
+  options: { force: boolean; scheduleNew: boolean; runChecksSkipped: boolean },
   directories: { triggers: string; out: string },
   schedules: NativeScheduleOptions,
   assertKnownRunAsUser: ((config: TriggerConfig) => Promise<void>) | undefined
@@ -607,6 +589,10 @@ async function planPackApply(
     timers,
     events: await droppedEvents(outBefore, generated, scope),
     scheduleNew: options.scheduleNew,
+    unchecked: [
+      ...(assertKnownRunAsUser === undefined && installs.length > 0 ? ['runAsUser' as const] : []),
+      ...(options.runChecksSkipped ? ['runChecks' as const] : []),
+    ],
   };
 }
 
@@ -618,10 +604,9 @@ async function planPackApply(
 async function executePackApply(
   plan: PackApplyPlan,
   schedules: NativeScheduleOptions,
-  assertKnownRunAsUser: (config: TriggerConfig) => Promise<void>,
-  force: boolean
+  assertKnownRunAsUser: (config: TriggerConfig) => Promise<void>
 ): Promise<void> {
-  await executeApply(plan.triggers.plan, plan.triggers.directory, force);
+  await executeApply(plan.triggers.plan, plan.triggers.directory);
   const request = (timer: PackTimer) => ({
     ...timer,
     schedules,
@@ -644,12 +629,13 @@ export function fileText(document: unknown): string {
  * adds, replaces, takes over or rewrites, each renamed into place, since a timer may read
  * its file at any tick, then the triggers directory, the timers and the removals. The user store, which
  * checks a timer's run-as user, is opened only when a timer is installed, and never in a
- * dry run: opening it can create the install's database.
+ * dry run: opening it can create the install's database. `runChecksSkipped` says the caller
+ * left the run-ended and asks-settled checks out, which the plan reports.
  */
 export async function applyPack(
   generated: readonly Generated[],
   scope: ApplyScope,
-  options: { force: boolean; scheduleNew: boolean; dryRun: boolean },
+  options: { force: boolean; scheduleNew: boolean; dryRun: boolean; runChecksSkipped: boolean },
   directories: { triggers: string; out: string },
   schedules: NativeScheduleOptions
 ): Promise<PackApplyPlan> {
@@ -671,13 +657,9 @@ export async function applyPack(
   // config changes and the replaced-file check has nothing to report.
   await checkReplacedFiles([...add, ...replace, ...takeOver], true);
   await mkdir(plan.out.directory, { recursive: true });
-  for (const item of [...add, ...replace, ...takeOver])
+  for (const item of [...add, ...replace, ...takeOver, ...rewrite])
     await writeTriggerFile(item.path, fileText(item.document));
-  for (const item of rewrite) {
-    await assertStillCompared(item.path, item.compared, options.force, item.document);
-    await writeTriggerFile(item.path, fileText(item.document));
-  }
-  await executePackApply(plan, schedules, knownRunAsUser, options.force);
+  await executePackApply(plan, schedules, knownRunAsUser);
   return plan;
 }
 
@@ -708,10 +690,10 @@ function fileLines(plan: ApplyPlan, where: string): string[] {
 }
 
 /**
- * The plan as lines: the triggers directory, `--out`, the timers and the event bindings. A
- * dry run says it left the run-as user of the timers it would install unchecked.
+ * The plan as lines: the triggers directory, `--out`, the timers, the event bindings and what
+ * the plan left unchecked.
  */
-export function planLines(plan: PackApplyPlan, dryRun: boolean): string[] {
+export function planLines(plan: PackApplyPlan): string[] {
   const { timers } = plan;
   const interval = (seconds: number | undefined) =>
     seconds === undefined ? 'unknown' : `${String(seconds)}s`;
@@ -733,29 +715,9 @@ export function planLines(plan: PackApplyPlan, dryRun: boolean): string[] {
     ...plan.events.map(
       event => `  event binding dropped: ${event.bindingId} (${event.file}) at ${event.location}`
     ),
-    ...(dryRun && timers.reschedule.length + (plan.scheduleNew ? timers.schedule.length : 0) > 0
-      ? [
-          '  run-as user not checked: a dry run opens no user store. The apply checks it before it changes any timer.',
-        ]
-      : []),
-    ...(dryRun && fileChangeCount(plan.triggers.plan) > 0
-      ? [
-          '  run-ended and asks-settled checks skipped: they read the install database, which a dry run does not open. The apply runs them before it writes anything.',
-        ]
-      : []),
+    ...plan.unchecked.map(item => `  ${UNCHECKED_LINES[item]}`),
     `${String(timers.unschedule.length)} to unschedule, ${String(timers.reschedule.length)} to reschedule, ${String(plan.scheduleNew ? timers.schedule.length : 0)} to schedule, ${String(plan.events.length)} event binding${plan.events.length === 1 ? '' : 's'} to delete from the plugin config.`,
   ];
-}
-
-/** How many files the pack writes to a directory, changed or not. */
-function fileChangeCount(plan: ApplyPlan): number {
-  return (
-    plan.add.length +
-    plan.replace.length +
-    plan.takeOver.length +
-    plan.rewrite.length +
-    plan.unchanged.length
-  );
 }
 
 /** One directory's changes in `--json`: the file names of each kind. */
@@ -786,5 +748,6 @@ export function appliedJson(plan: PackApplyPlan, dryRun: boolean) {
       notScheduled: plan.scheduleNew ? [] : configPaths(plan.timers.schedule),
     },
     events: { removed: plan.events },
+    unchecked: plan.unchecked,
   };
 }

@@ -10,7 +10,14 @@ import {
   mutationTarget,
   mutationAttempt,
 } from '@archon/forge/operations';
-import { githubErrorDetail, parseRemote, parseSubjectUrl, type Fetch, type Sleep } from './api';
+import {
+  githubErrorDetail,
+  githubRemoteAliases,
+  parseRemote,
+  parseSubjectUrl,
+  type Fetch,
+  type Sleep,
+} from './api';
 import { handleGithubActorSelf } from './actor';
 import { handleGithubChecksLogs } from './check-logs';
 import { handleGithubChecksCommit, handleGithubChecksState } from './commit-checks';
@@ -40,6 +47,7 @@ export const githubPluginMetadata = {
   version: '1',
   forge: 'github',
   hosts: ['github.com'],
+  remoteAliases: Object.fromEntries(githubRemoteAliases),
   capabilities: [
     'resolve',
     RESOLVE_SUBJECT,

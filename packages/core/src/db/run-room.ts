@@ -1,10 +1,11 @@
 /**
  * The run limit's (`concurrency.runs`) part in admitting queued starts. A host's queued starts
  * are decided by one walk (`decideHostStarts`); the drain admits from it, a new start of the
- * host is ordered behind it, and the report of starts waiting for the limit reads it. So a
- * start is reported waiting for the limit only when the next drain holds it for that. Without a
- * limit, a drain here decides one resource alone (`drainDecision`), reads no other resource and
- * takes no `lockAdmission`; the usage-limit report then reads that same decision.
+ * host is ordered behind it, and the report of starts waiting for the limit reads it from a
+ * read-only snapshot. So a start is reported waiting for the limit when the next drain would
+ * hold it for that as of the snapshot; an admission committing meanwhile can make it stale.
+ * Without a limit, a drain here decides one resource alone (`drainDecision`), reads no other
+ * resource and takes no `lockAdmission`; the usage-limit report then reads that same decision.
  */
 import {
   decideHostStarts,
@@ -34,7 +35,7 @@ import { sqlInList } from './sql-in-list';
  * The decision for every queued start of `hostId`, in its queue order (`queueOrderSql`), with
  * `room` for the run limit. Locks each resource the host queues on and reads it; `known` is a
  * resource the caller already locked and read. `readOnly` reads each resource without locking
- * it or releasing its dead holders, for a report that must not take SQLite's writer lock.
+ * it or releasing its dead holders, for a report read in a read-only transaction.
  */
 export async function readHostDecision(
   query: TransactionQuery,
