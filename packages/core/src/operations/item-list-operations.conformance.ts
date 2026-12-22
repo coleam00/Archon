@@ -6,13 +6,16 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
-import type { ItemList } from '@archon/workflows/item-window';
+import type { ItemList } from '@archon/workflows/item-list';
 import type { ConformanceHost } from './operation.conformance';
 
 export function itemListConformance(host: ConformanceHost): void {
   describe('item list operation', () => {
-    /** A step on item `key` of the conformance project that completed; `asks` stay open on it. */
-    async function completedStep(key: string, asks: { question: string }[] = []): Promise<void> {
+    /** A step on item `key` of the conformance project that completed, leaving `left` open. */
+    async function completedStep(
+      key: string,
+      left: Parameters<ConformanceHost['store']['completeWorkflowRun']>[3] = {}
+    ): Promise<string> {
       const run = await host.store.createWorkflowRun({
         workflow_name: 'build',
         user_message: '',
@@ -20,18 +23,8 @@ export function itemListConformance(host: ConformanceHost): void {
         item_key: key,
       });
       await host.store.claimPendingWorkflowRun(run.id);
-      await host.store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, {
-        asks: asks.map(({ question }) => ({
-          question,
-          context: 'Two ways.',
-          options: [
-            { id: 'keep', does: 'Keep it.', cost: 'None.' },
-            { id: 'drop', does: 'Drop it.', cost: 'Breaks configs.' },
-          ],
-          recommendation: null,
-          artifacts: [],
-        })),
-      });
+      await host.store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, left);
+      return run.id;
     }
     async function list(input: Record<string, unknown>): Promise<ItemList> {
       const outcome = await host.call('itemList', { project: 'conformance', ...input });
@@ -42,8 +35,25 @@ export function itemListConformance(host: ConformanceHost): void {
       read.items.find(entry => entry.item.key === key)?.standing.state;
 
     test('without state it lists the items between runs and leaves out done and resting ones', async () => {
-      // Waiting on an ask its last run left: no run is live, and it is still in flight.
-      await completedStep('list-asking', [{ question: 'Keep the flag?' }]);
+      // Waiting on an ask, and on CI, that the last run left: no run is live, and both are
+      // still in flight.
+      const asking = await completedStep('list-asking', {
+        asks: [
+          {
+            question: 'Keep the flag?',
+            context: 'Two ways.',
+            options: [
+              { id: 'keep', does: 'Keep it.', cost: 'None.' },
+              { id: 'drop', does: 'Drop it.', cost: 'Breaks configs.' },
+            ],
+            recommendation: null,
+            artifacts: [],
+          },
+        ],
+      });
+      await completedStep('list-checks', {
+        waits: [{ event: 'checks', about: 'abc123', subject: null, within_minutes: 60 }],
+      });
       await completedStep('list-merged');
       const merged = await host.call('itemMergeRecord', {
         project: 'conformance',
@@ -64,7 +74,20 @@ export function itemListConformance(host: ConformanceHost): void {
       expect(unsettled.states).toEqual(
         ITEM_STANDING_STATES.filter(state => state !== 'done' && state !== 'resting')
       );
-      expect(standing(unsettled, 'list-asking')).toBe('waiting');
+      // The entry is short: where the item stands, the run it stands at, and what it waits on.
+      expect(unsettled.items.find(entry => entry.item.key === 'list-asking')).toEqual({
+        item: expect.objectContaining({ key: 'list-asking' }),
+        standing: { runId: asking, state: 'waiting', pack: null },
+        run: expect.objectContaining({ id: asking, workflow: 'build', status: 'completed' }),
+        waitsOn: [
+          { on: 'attention', kind: 'ask', ref: expect.any(String), text: 'Keep the flag?' },
+        ],
+        degraded: [],
+      });
+      expect(unsettled.items.find(entry => entry.item.key === 'list-checks')).toMatchObject({
+        standing: { state: 'waiting' },
+        waitsOn: [{ on: 'event', event: 'checks', about: 'abc123', overdue: false }],
+      });
       expect(standing(unsettled, 'list-merged')).toBeUndefined();
       expect(standing(unsettled, 'list-ended')).toBeUndefined();
       expect(unsettled.items.every(entry => unsettled.states.includes(entry.standing.state))).toBe(

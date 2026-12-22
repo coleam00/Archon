@@ -1,9 +1,9 @@
 /**
  * GET /api/items: read one item, its runs, open questions, and answers with rulings
  * (`readItem`). GET /api/items/window: a page of the project's items with a run started in
- * a window, or all of them (`readItemWindow`): the history read. Where a project's items
- * stand now (`/api/item/list`), ending an item and its rulings are operator operations,
- * served from the table (`/api/item/end`, `/api/ruling/record`, `/api/ruling/withdraw`).
+ * a window, or all of them (`readItemWindow`). Ending an item and its rulings are operator
+ * operations, served from the table (`/api/item/end`, `/api/ruling/record`,
+ * `/api/ruling/withdraw`).
  *
  * A `project` that names no one registered project is refused as the item operations refuse
  * it: the same `{ error, refusal }` body, at the status its refusal kind has on every route.
@@ -16,7 +16,7 @@ import {
   type ProjectTargetRefusal,
   resolveTargetProject,
 } from '@archon/core/operations/run-target';
-import { readItem } from '@archon/workflows/item-read';
+import { readItem, windowItemSchema } from '@archon/workflows/item-read';
 import {
   ItemWindowQueryError,
   itemWindowSchema,
@@ -40,7 +40,10 @@ import {
 } from './schemas/workflow.schemas';
 
 /** GET /api/items/window response: a page of items, as `archon workflow items --json`. */
-const itemWindowResponseSchema = itemWindowSchema.meta({ id: 'ItemWindow' });
+// A listed item is its own component, so a client names it apart from the read of one item.
+const itemWindowResponseSchema = itemWindowSchema
+  .extend({ items: z.array(windowItemSchema.meta({ id: 'WindowItem' })) })
+  .meta({ id: 'ItemWindow' });
 
 const getItemRoute = createRoute({
   method: 'get',

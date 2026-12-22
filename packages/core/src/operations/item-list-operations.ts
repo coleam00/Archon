@@ -1,16 +1,13 @@
 /**
  * Listing a project's items by where they stand now (`archon item list`): the implementation
  * of its declaration in `./operator-declarations`; the operator table holds it. Every item of
- * the project, run or not, is placed by the one standing rule (`readItemsByStanding`, through
- * `placeItem`). Without `state` it keeps the items not settled (`UNSETTLED_STANDING_STATES`):
- * in flight, or waiting on a decision. `archon workflow items` stays the windowed history
- * read: the items with a run started in a window.
+ * the project, run or not, is placed by the one standing rule (`readItemList`, through
+ * `placeItem`), and each is a short entry: its standing, its run and what it waits on. Without
+ * `state` it keeps the items not settled (`UNSETTLED_STANDING_STATES`): in flight, or waiting
+ * on a decision. `archon workflow items` stays the windowed history read: the items with a run
+ * started in a window, each whole.
  */
-import {
-  readItemsByStanding,
-  itemListSchema,
-  type ItemsByStandingSource,
-} from '@archon/workflows/item-window';
+import { itemListSchema, readItemList, type ItemListSource } from '@archon/workflows/item-list';
 import { ITEM_STANDING_STATES, UNSETTLED_STANDING_STATES } from '@archon/workflows/item-standing';
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -40,7 +37,7 @@ export const itemListRefusals = refusalSet({
 
 /** Anyone may read where a project's items stand. */
 const itemList = operationOver<{
-  queue: ItemsByStandingSource;
+  queue: ItemListSource;
   runTargets: Pick<RunTargetDeps['runTargets'], 'codebases'>;
 }>()(operatorDeclarations.itemList, {
   input: z.object({
@@ -55,7 +52,7 @@ const itemList = operationOver<{
     const states = input.state ?? UNSETTLED_STANDING_STATES;
     return {
       ok: true,
-      result: await readItemsByStanding(deps.queue, resolved.project.key, states),
+      result: await readItemList(deps.queue, resolved.project.key, states),
     };
   },
 });

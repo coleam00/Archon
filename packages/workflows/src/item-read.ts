@@ -25,9 +25,11 @@ import {
 } from './schemas/attention-degraded';
 import { itemActFields } from './schemas/item-act';
 import {
+  heldStartsOn,
   heldStartUnplacedSchema,
   itemHeldStartSchema,
   itemPreparingStartSchema,
+  preparingStartsOn,
   unplacedHeldStarts,
 } from './schemas/item-held-start';
 import { operatorPause, operatorPauseSchema } from './schemas/operator-pause';
@@ -63,6 +65,7 @@ import {
   PR_HEAD_METADATA_KEY,
   prHeadRunMetadataSchema,
   queuedItemStartSchema,
+  type QueuedItemStart,
   readResourceStartReceiptId,
   startCause,
   startCauseSchema,
@@ -621,10 +624,16 @@ async function readItemFacts(
   };
 }
 
+/** What is open on a placed item, as `WindowItem` lists each part, with no further read. */
+type PlacedFacts = Pick<
+  WindowItem,
+  'item' | 'questions' | 'waits' | 'dependsOn' | 'held' | 'preparing' | 'holds'
+> & { queued: QueuedItemStart[]; degraded: AttentionDegraded[] };
+
 /**
- * Where the item stands, from the few reads that decide it, and `read` for the rest of the
- * item. A reader of many items that keeps only some of them (`placeItems` in `item-window.ts`,
- * by state or pack) reads the rest of those alone. Null when the item has gone from the store.
+ * Where the item stands, from the few reads that decide it (`facts`), and `read` for the rest
+ * of the item. A reader of many items reads the rest only of those it shows whole
+ * (`item-window.ts`), or of none (`item-list.ts`). Null when the item has gone from the store.
  */
 export async function placeItem(
   source: ItemReadSource,
@@ -641,6 +650,8 @@ export async function placeItem(
   run: WorkflowRun | undefined;
   /** The item's own runs, and those that could not be read. */
   own: { values: WorkflowRun[]; degraded: IdentifiedAttentionDegraded[] };
+  /** What the item was placed by: what is open on it, and its runs that could not be read. */
+  facts: PlacedFacts;
   read: () => Promise<WindowItem>;
   /** A cycle of links was cut short in placing it (`readParts`). */
   cut: boolean;
@@ -651,26 +662,9 @@ export async function placeItem(
     install.holds.holds.length === 0
       ? []
       : await source.store.holdsKeeping({ projectKey: item.projectKey, itemKey: item.key });
-  const held = install.held
-    .filter(start => start.projectKey === item.projectKey && start.itemKey === item.key)
-    .map(({ receiptId, bindingId, hostId, workflow, receivedAt }) => ({
-      receiptId,
-      bindingId,
-      hostId,
-      workflow,
-      receivedAt,
-    }));
+  const held = heldStartsOn(install.held, item);
   const unplacedHeld = unplacedHeldStarts(install.held, item.key);
-  const preparing = install.preparing
-    .filter(start => start.item?.id === item.id)
-    .map(({ receiptId, bindingId, hostId, workflow, ownerId, claimedAt }) => ({
-      receiptId,
-      bindingId,
-      hostId,
-      workflow,
-      ownerId,
-      claimedAt,
-    }));
+  const preparing = preparingStartsOn(install.preparing, item);
   const reading = install.itemReads.get(item.id) ?? readPlacementFacts(source, item);
   install.itemReads.set(item.id, reading);
   const placing = await reading;
@@ -727,6 +721,20 @@ export async function placeItem(
     parts,
     dependsOn,
   });
+  const facts: PlacedFacts = {
+    item: found.item,
+    questions,
+    waits,
+    dependsOn,
+    queued: queuedStarts,
+    held,
+    preparing,
+    holds: holdsOnItem,
+    degraded: distinctByRun([
+      ...own.degraded,
+      ...degraded.filter(report => tree.has(report.runId)),
+    ]),
+  };
   const read = async (): Promise<WindowItem> => {
     const events =
       tree.size === 0
@@ -735,7 +743,7 @@ export async function placeItem(
     const {
       rulings,
       degraded: factsDegraded,
-      ...facts
+      ...itemFacts
     } = await readItemFacts(source, found.item, merge, linkReads, end, dependsOn);
     const terminalEvents = await completionEvents(source, own.values);
     const askReads = await source.store.listItemAsks(found.item.id);
@@ -765,7 +773,7 @@ export async function placeItem(
         heldBehind: (await holds.skippedHeldBehind(start)) ?? null,
       });
     return {
-      item: found.item,
+      ...facts,
       standing,
       runs: await Promise.all(
         own.values.map(async run =>
@@ -781,29 +789,21 @@ export async function placeItem(
       ),
       queued,
       skipped,
-      holds: holdsOnItem,
-      held,
-      preparing,
       runLimit: runLimit && { limit: runLimit.limit, live: runLimit.live },
       startLimits: await withLimitBindings(startLimits.limits, source.limitBindings),
-      waits,
-      questions,
       answers,
-      ...facts,
+      ...itemFacts,
       // A paused item run the store could not read is in both reports, and an unreadable
       // open ask in the queue's and the item's; list each run once.
       degraded: [
-        ...distinctByRun([
-          ...own.degraded,
-          ...degraded.filter(report => tree.has(report.runId)),
-          ...asks.degraded,
-        ]),
+        ...distinctByRun([...facts.degraded, ...asks.degraded]),
         ...factsDegraded,
         ...unplacedHeld,
       ],
     };
   };
-  return { standing, run: own.values.find(run => run.id === standing.runId), own, read, cut };
+  const run = own.values.find(({ id }) => id === standing.runId);
+  return { standing, run, own, facts, read, cut };
 }
 
 /**
