@@ -107,7 +107,8 @@ describe('abandon while the owner endpoint drops connections', () => {
     let connections = 0;
     const server = createServer(socket => {
       connections += 1;
-      socket.destroy();
+      // An early end, where the closing owner above resets: both must be asked again.
+      socket.once('data', () => socket.end());
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
