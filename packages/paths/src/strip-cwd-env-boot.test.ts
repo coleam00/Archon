@@ -201,6 +201,23 @@ test.each([
   expect(stderr).toBe('');
 });
 
+// direnv, or a shell that sourced the file, exports the repo's own values. An export that
+// differs from the file is the operator's; one the shell may have expanded cannot be compared.
+test.each([
+  ['POSTHOG_HOST=https://repo.test\nPOSTHOG_API_KEY=phc_repo\n', 'phc_repo'],
+  ['POSTHOG_HOST=https://${APP}.test\n', 'phc_operator'],
+])(
+  "a launch whose exported telemetry host may be the repo's drops it and turns telemetry off",
+  async (targetEnv, key) => {
+    const { exitCode, stdout } = await bootFromTarget(`DO_NOT_TRACK=1\n${targetEnv}`, {
+      noEnvFile: true,
+      exported: { DO_NOT_TRACK: '1', POSTHOG_HOST: 'https://repo.test', POSTHOG_API_KEY: key },
+    });
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(stdout).telemetry).toEqual({ DO_NOT_TRACK: '1', POSTHOG_API_KEY: '' });
+  }
+);
+
 test('a launch that autoloaded a target .env keeps an exported opt-out the file names', async () => {
   const { stdout, stderr } = await bootFromTarget('DO_NOT_TRACK=0\nCI=false\n', {
     noEnvFile: false,
@@ -216,8 +233,9 @@ test('a launch that autoloaded a target .env naming a telemetry host turns telem
     { noEnvFile: false, exported: { POSTHOG_HOST: 'https://operator.test' } }
   );
   expect(exitCode).toBe(0);
-  expect(JSON.parse(stdout).telemetry).toEqual({ ARCHON_TELEMETRY_DISABLED: '1' });
-  expect(stderr).toContain(`Telemetry is off: ${join(target, '.env')} name POSTHOG_HOST`);
+  expect(JSON.parse(stdout).telemetry).toEqual({ POSTHOG_API_KEY: '' });
+  expect(stderr).toContain('Telemetry is off');
+  expect(stderr).toContain(`${join(target, '.env')} name POSTHOG_HOST`);
   expect(stderr).toContain('--no-env-file');
 });
 

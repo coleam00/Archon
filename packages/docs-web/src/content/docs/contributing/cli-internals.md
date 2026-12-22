@@ -51,8 +51,8 @@ packages/cli/
 │   stripCwdEnv(): deletes Bun-auto-loaded <cwd>/.env* keys from  │
 │   process.env + CLAUDE_CODE_* session markers, but never the    │
 │   install-only or telemetry keys. loadArchonEnv logs            │
-│   env.cwd_keys_stripped at debug. If Bun autoloaded a telemetry │
-│   host or key, turns telemetry off and says so on stderr.       │
+│   env.cwd_keys_stripped at debug. A telemetry host or key that  │
+│   may be the files' own is dropped, which turns telemetry off.  │
 │   refuseAutoloadedInstallKeys(): exit 1 if Bun autoloaded       │
 │   <cwd>/.env* naming an install-only key (no --no-env-file).    │
 └─────────────────────────────────┬───────────────────────────────┘

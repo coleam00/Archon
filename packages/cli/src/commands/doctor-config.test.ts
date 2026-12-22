@@ -195,7 +195,7 @@ describe('checkCwdEnvIsolation', () => {
         `ARCHON_HOME named in ${join('/repo', '.env')} only the install env sets; ` +
         "Archon never loads the repo's value. " +
         `DO_NOT_TRACK named in ${join('/repo', '.env')} cannot turn telemetry on or choose where ` +
-        'it goes; your own settings decide'
+        'it goes; set your own in ~/.archon/.env'
     );
   });
 

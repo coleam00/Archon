@@ -136,7 +136,7 @@ export function checkCwdEnvIsolation({
   if (telemetryKeys.length > 0) {
     sentences.push(
       `${telemetryKeys.join(', ')} named in ${paths} cannot turn telemetry on or choose where ` +
-        'it goes; your own settings decide'
+        'it goes; set your own in ~/.archon/.env'
     );
   }
   return { label, status: 'pass', message: sentences.join('. ') };

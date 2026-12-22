@@ -1,7 +1,7 @@
 /**
  * The environment variables that decide whether telemetry is sent and where, and what a
- * repository may do with them: turn telemetry off, never on, and never choose its host or
- * key. The operator decides the rest, through the process environment and `ARCHON_HOME/.env`.
+ * repository's env files may do with them: turn telemetry off, never on, and never choose its
+ * host or key. The operator decides the rest, through the process environment and `ARCHON_HOME/.env`.
  *
  * Imports no logger, directly or through another module: `strip-cwd-env` applies this rule
  * before anything reads LOG_LEVEL.
@@ -62,22 +62,19 @@ export function ignoredRepoTelemetryKeys(
 }
 
 /**
- * Remove from `env` the telemetry `keys` Bun may have loaded from a repository's env files,
- * except a value that opts out. An exported host or key cannot be told from the repository's:
- * keeping it could let the repository choose where events go, and deleting it alone would send
- * a self-hosting operator's events to Archon's project. So losing one turns telemetry off.
+ * Remove from `env` the telemetry `keys` whose value may be a repository's, except one that
+ * opts out. Deleting a host or key alone would send a self-hosting operator's events to
+ * Archon's project, so losing one also blanks POSTHOG_API_KEY, which turns telemetry off
+ * until `ARCHON_HOME/.env`, loaded next, sets the operator's own.
  *
  * Returns the host and key variables removed.
  */
-export function dropAutoloadedTelemetryKeys(
-  keys: readonly string[],
-  env: NodeJS.ProcessEnv
-): string[] {
+export function dropRepoTelemetryKeys(keys: readonly string[], env: NodeJS.ProcessEnv): string[] {
   const dropped = keys.filter(
     name => env[name] !== undefined && !optsOutOfTelemetry(envKeyName(name), env[name])
   );
   for (const name of dropped) Reflect.deleteProperty(env, name);
   const destination = dropped.filter(name => DESTINATION_KEYS.includes(envKeyName(name)));
-  if (destination.length > 0) env.ARCHON_TELEMETRY_DISABLED = '1';
+  if (destination.length > 0) env.POSTHOG_API_KEY = '';
   return destination;
 }
