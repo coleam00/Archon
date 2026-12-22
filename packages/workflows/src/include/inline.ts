@@ -1,10 +1,5 @@
 import type { DagNode, IncludeDirective, ResolvedWorkflow } from '../schemas';
-import {
-  isComposeFanOutNode,
-  isIncludeDirective,
-  isLoopGroupNode,
-  startsSequentialSession,
-} from '../schemas';
+import { isComposeFanOutNode, isLoopGroupNode, startsSequentialSession } from '../schemas';
 import type { JsonValue } from '../output-ref';
 import { validateDagStructure } from '../loader/dag-structure';
 import { sessionInputNames } from '../workflow-inputs';
@@ -83,7 +78,7 @@ function markComposedNode(node: DagNode, patch: ComposedNodeMeta): void {
   // enclosing outer-graph include, though it still inherits that boundary.
   if (isLoopGroupNode(node)) {
     for (const body of node.loop_group.nodes) {
-      if (!isIncludeDirective(body)) markComposedNode(body, bodyComposedMeta(patch, body));
+      markComposedNode(body, bodyComposedMeta(patch, body));
     }
   }
 }
@@ -427,7 +422,7 @@ function namespaceBoundaryOwners(node: DagNode, includeId: string): void {
   }
   if (isLoopGroupNode(node)) {
     for (const body of node.loop_group.nodes) {
-      if (!isIncludeDirective(body)) namespaceBoundaryOwners(body, includeId);
+      namespaceBoundaryOwners(body, includeId);
     }
   }
 }

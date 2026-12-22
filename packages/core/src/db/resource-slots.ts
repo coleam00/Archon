@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { liveRunCondition } from './workflow-run-reads';
+import { liveRunCondition, occupyingRunsSql } from './workflow-run-reads';
 import { readReusableCheckouts } from './reusable-checkouts';
 import { holdsCheckout } from '@archon/workflows/checkout-rule';
 import {
@@ -41,7 +41,8 @@ import { readHoldCover, type HoldCover } from './holds';
  * Holder kinds and their liveness:
  * - `run`: a workflow run, live until the run is terminal or gone, or until the run,
  *   paused at a pause `continuablePauseCursor` names, gives its slot back
- *   (`releasePausedRunSlot`). A run released for an unreadable source keeps it.
+ *   (`releasePausedRunSlot`). A run released for an unreadable source keeps it. A run hold
+ *   (`setRunHold`) keeps a terminal run's holder live until the hold is withdrawn.
  * - `attempt`: one provider attempt, released by its owner when the provider stream
  *   has closed, or here when its owner process is provably gone (`@archon/paths/process-owner`).
  */
@@ -316,7 +317,8 @@ export async function lockConfiguredResourceSlot(
 
 /**
  * The SQL condition under which a `run` holder row (`holders` names the table or its alias)
- * names a live run: one that exists and is not terminal. Every reader and the cleanup take
+ * names a live run: one that exists and is not terminal, or one a run hold keeps (the run
+ * ended without its host process trees confirmed gone). Every reader and the cleanup take
  * the rule from here.
  *
  * The run side stays a bare column its primary key can serve, because this runs on every
@@ -328,10 +330,10 @@ function liveRunHolderCondition(holders: string): string {
     getDatabaseType() === 'postgresql'
       ? `CAST(${holders}.holder_id AS UUID)`
       : `${holders}.holder_id`;
-  return `EXISTS (
+  return `(EXISTS (
     SELECT 1 FROM remote_agent_workflow_runs w
      WHERE w.id = ${holderRunId} AND w.status NOT IN (${terminalList})
-  )`;
+  ) OR EXISTS (SELECT 1 FROM remote_agent_run_holds rh WHERE rh.run_id = ${holderRunId}))`;
 }
 
 /**
@@ -523,6 +525,11 @@ function eventData(runId: string, value: unknown): Record<string, unknown> {
 interface LiveAdmissionRun {
   id: string;
   status: WorkflowRunStatus;
+  /**
+   * A terminal run a run hold keeps: it still occupies its slots and checkout, and holds
+   * neither its item nor a place under the run limit.
+   */
+  held: boolean;
   workflow_name: string;
   item_id: string | null;
   parent_run_id: string | null;
@@ -538,24 +545,32 @@ interface LiveAdmissionRun {
 }
 
 /**
- * Every live run, oldest first, with its admitted start request and one row per slot it holds.
+ * Every live run, then every ended run a run hold keeps (`held`), oldest first
+ * (`occupyingRunsSql`), with its admitted start request and one row per slot it holds.
  * Exported so the plan tests can explain it.
  */
 export function liveAdmissionRunsSql(): string {
-  return `SELECT w.id, w.status, w.workflow_name, w.item_id, w.parent_run_id, w.codebase_id,
-       w.working_path, CASE WHEN w.status = 'paused' THEN w.metadata END AS metadata,
-       q.resource_key, q.launch, h.resource_key AS slot
-       FROM remote_agent_workflow_runs w
+  return occupyingRunsSql(
+    'w',
+    (held, from) =>
+      `SELECT w.id AS id, w.status, ${held} AS held, w.workflow_name, w.item_id, w.parent_run_id,
+       w.codebase_id, w.working_path, CASE WHEN w.status = 'paused' THEN w.metadata END AS metadata,
+       q.resource_key, q.launch, h.resource_key AS slot, w.started_at AS started_at
+       FROM ${from}
        LEFT JOIN remote_agent_resource_start_requests q ON q.id = w.id AND q.status = 'admitted'
        LEFT JOIN remote_agent_resource_slot_holders h
-         ON h.holder_kind = 'run' AND h.holder_id = CAST(w.id AS TEXT)
-      WHERE ${liveRunCondition('w')}
-      ORDER BY w.started_at, w.id`;
+         ON h.holder_kind = 'run' AND h.holder_id = CAST(w.id AS TEXT)`,
+    'started_at, id'
+  );
 }
 
 async function readLiveAdmissionRuns(query: TransactionQuery): Promise<LiveAdmissionRun[]> {
   const rows = await query<
-    Omit<LiveAdmissionRun, 'metadata' | 'slots'> & { metadata: unknown; slot: string | null }
+    Omit<LiveAdmissionRun, 'metadata' | 'slots' | 'held'> & {
+      metadata: unknown;
+      slot: string | null;
+      held: boolean | number;
+    }
   >(liveAdmissionRunsSql());
   const runs = new Map<string, LiveAdmissionRun & { slots: Set<string> }>();
   for (const row of rows.rows) {
@@ -565,6 +580,7 @@ async function readLiveAdmissionRuns(query: TransactionQuery): Promise<LiveAdmis
       run = {
         id,
         status: row.status,
+        held: Boolean(row.held),
         workflow_name: row.workflow_name,
         item_id: row.item_id === null ? null : String(row.item_id),
         parent_run_id: row.parent_run_id === null ? null : String(row.parent_run_id),
@@ -675,6 +691,7 @@ export async function resourceStartOccupancy(
         holdsCheckout({
           status: run.status,
           admitted: run.resource_key !== null || foreignMember(run),
+          held: run.held,
         })
     )
     .map(row => {

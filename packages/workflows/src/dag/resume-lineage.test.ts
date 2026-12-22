@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { dagNodeSchema, type DagNode } from '../schemas';
+import type { DagNode } from '../schemas';
+import { makeTestResolvedNode } from '../test-utils';
 import {
   exportedSessionKey,
   resolveGroupExport,
@@ -7,15 +8,8 @@ import {
   type ResumeLineage,
 } from './resume-lineage';
 
-/** A node as authored YAML parses it; these fixtures never use `include:`. */
-function parsed(raw: unknown): DagNode {
-  const node = dagNodeSchema.parse(raw);
-  if (node.kind === 'include') throw new Error('fixture nodes never include');
-  return node;
-}
-
 function node(id: string, depends_on: string[] = [], resume?: string): DagNode {
-  return parsed({
+  return makeTestResolvedNode({
     id,
     prompt: id,
     ...(depends_on.length > 0 ? { depends_on } : {}),
@@ -198,7 +192,7 @@ describe('resolveResumeLineage', () => {
   });
 
   function group(id: string, depends_on: string[], body: unknown[]): DagNode {
-    return parsed({
+    return makeTestResolvedNode({
       id,
       depends_on,
       loop_group: { max_iterations: 2, until_bash: 'true', nodes: body },

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { cliForgeJsonSchemas } from '@archon/forge';
 import { forgeRequestSchema } from '@archon/forge/operations';
 import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts';
@@ -10,6 +11,7 @@ import { kebab } from '@archon/core/operations/operation-names';
 import { cliArgOptions, GLOBAL_FLAGS } from './args';
 import type { OperationDeclaration } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { itemOpenMessage, type OpenItem } from '@archon/core/operations/item-open-refusal';
 import { modeOf } from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
 import { flagNameOf, flagsIn, orderedFlags } from './help-table/options';
@@ -248,6 +250,117 @@ it('shows the dry run and the local-source start as their own commands', () => {
   const tryOptions = scopedHelpOptions(['workflow', 'try']);
   expect(tryOptions).toContain('--source <dir>');
   expect(tryOptions).toContain('--workflow <name>');
+});
+
+describe('the refusal of an order for an item in work', () => {
+  type Read = NonNullable<OpenItem['read']>;
+  const ordered = {
+    item: { projectKey: 'acme/gadgets', key: 'ticket-1' },
+    project: 'gadgets',
+    cwd: '/work/gadgets',
+  };
+  const read = (state: Read['standing']['state'], facts: Partial<Read> = {}): OpenItem => ({
+    waiting: undefined,
+    read: {
+      standing: { runId: 'r1', state, pack: null },
+      runs: [],
+      queued: [],
+      questions: [],
+      waits: [],
+      workOrder: null,
+      ...facts,
+    },
+  });
+  const run = (status: string) => ({ runs: [{ id: 'r1', status }] }) as Partial<Read>;
+  const asked = (question: object) => ({ questions: [question] }) as Partial<Read>;
+  const attention = 'archon workflow attention --project acme/gadgets';
+  const end = 'archon item end --project acme/gadgets --item ticket-1 --reason <why> --as <name>';
+
+  /** Each state, the commands its refusal prints in order, and whether it can be ended at once. */
+  const cases: [string, OpenItem, string[], boolean][] = [
+    [
+      'an unprepared start',
+      { read: null, waiting: 'receipt-1' },
+      ['archon trigger inspect receipt-1', end],
+      false,
+    ],
+    [
+      'a running run',
+      read('running', run('running')),
+      ['archon workflow get r1', 'archon workflow cancel --run r1', end],
+      false,
+    ],
+    [
+      'a paused run',
+      read('waiting', run('paused')),
+      ['archon workflow get r1', 'archon workflow abandon --run r1', end],
+      false,
+    ],
+    [
+      'a queued start',
+      read('queued', { queued: [{ requestId: 'q1', movesItem: true }] as Read['queued'] }),
+      ['archon trigger inspect q1', 'archon trigger withdraw --request q1', end],
+      false,
+    ],
+    [
+      'an open wait',
+      read('waiting', {
+        waits: [{ event: 'merged', about: 'abc123', runId: 'r1' }] as Read['waits'],
+      }),
+      ['archon workflow runs --item-of r1', 'archon workflow withdraw --ref wait:r1', end],
+      false,
+    ],
+    ['an open question', read('waiting', asked({ kind: 'ask' })), [attention, end], false],
+    [
+      'a failure with an unknown outcome',
+      read('failed', asked({ kind: 'stopped', failed: { error: null, outcomeUnknown: ['n'] } })),
+      [attention, end],
+      false,
+    ],
+    ['a stopped item', read('stopped', asked({ kind: 'stopped' })), [attention, end], true],
+    [
+      'an item waiting on another',
+      read('waiting'),
+      ['archon workflow runs --item-of r1', end],
+      true,
+    ],
+    [
+      'an item with no readable run',
+      read('resting', { standing: { runId: null, state: 'resting', pack: null } }),
+      ['archon workflow runs --item ticket-1 --cwd /work/gadgets', end],
+      true,
+    ],
+    [
+      'a work order with an open part',
+      read('resting', {
+        workOrder: {
+          state: 'open',
+          members: [
+            { item: { id: 'a', projectKey: 'acme/gadgets', key: 'ticket-2' }, state: 'merged' },
+            { item: { id: 'b', projectKey: 'acme/gadgets', key: 'ticket-3' }, state: 'open' },
+          ],
+        },
+      }),
+      ['archon workflow runs --item-of r1', end.replace('ticket-1', 'ticket-3')],
+      true,
+    ],
+  ];
+
+  it.each(cases)('prints commands the CLI takes for %s', (_state, open, commands, endsNow) => {
+    const message = itemOpenMessage(ordered, open);
+    const printed = [...message.matchAll(/\(on the CLI: `([^`]+)`\)/g)].map(match => match[1]);
+    expect(printed).toEqual(commands);
+    expect(message.includes('Then, if the item is still in work')).toBe(!endsNow);
+    for (const command of commands) {
+      const { positionals, values } = parseArgs({
+        args: command.split(' ').slice(1),
+        options: cliArgOptions,
+        allowPositionals: true,
+      });
+      expect(modeOf(positionals, values), command).toBeDefined();
+      expect(rejectFlags(positionals, values), command).toBeUndefined();
+    }
+  });
 });
 
 describe('help spec spacing', () => {
@@ -729,11 +842,12 @@ Commands:
   hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Allow a project, or an --item in it, through every broader hold that keeps it,
                              then drain, so what that opens starts
-  hold withdraw [--project <id|name|key>] [--item <key>] [--install] [--set-id <id>] [--data-file <path|->] [--json]
+  hold withdraw [--project <id|name|key>] [--item <key>] [--install] [--run <run-id>] [--set-id <id>] [--data-file <path|->] [--json]
                              Withdraw the hold, or the allows, on the --install, a --project or an --item in it,
+                             or the hold on an ended --run whose commands were not confirmed stopped,
                              then drain, so what it kept starts
   hold list [--data-file <path|->] [--json]
-                             List every hold and every allow through one
+                             List every hold, every allow through one, and the holds on ended runs
   credential use --vendor <vendor> [--name <name>] [--project <id|name|key>] [--clear] [--data-file <path|->] [--json]
                              Set (--name) or --clear the AI credential the install, or a --project, spends for a --vendor
   credential list [--data-file <path|->] [--json]
@@ -850,6 +964,11 @@ Commands:
   ruling withdraw --ruling <id> [--data-file <path|->] [--as <name>] [--json]
                              Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that
                              will run with it still standing. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  item order --url <url> [--priority] [--input <name=value>]... [--data-file <path|->] [--json]
+                             Order an issue or pull request by its URL: finds the project's registered order binding
+                             (archon pack bindings --apply registers a pack's) and fires it, as trigger fire would.
+                             Refused when the item is already in work, naming what it is at. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   item end --project <id|name|key> --item <key> --reason <text> [--data-file <path|->] [--as <name>] [--json]
                              End an item: nothing more will happen on it. Its stop, and the refused starts on it now,

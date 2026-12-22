@@ -15,6 +15,7 @@ import type { CheckoutObservation } from './schemas/checkout-observation';
 import type { ProviderEventQuery, ProviderEventRecord } from './schemas/provider-event';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { LiveRunStatus } from './schemas/workflow-run';
+import type { RunStopRequest } from './schemas/run-stop-request';
 import type { ListDashboardRunsOptions, DashboardRunsResult } from './schemas/workflow-run-listing';
 import type {
   WorkflowRun,
@@ -756,6 +757,13 @@ export interface IWorkflowStore
    * carries another claim or has no pending request is left unchanged with no event.
    */
   pauseWorkflowRunForOperator(id: string, claimId: string | null): Promise<{ paused: boolean }>;
+  /**
+   * Record an operator's stop request on a run a live process executes (`runStopRequestWrite`),
+   * checked and written atomically: a request already pending is returned unchanged. Undefined
+   * when the run is missing, or neither running nor paused. The run keeps its status until its
+   * executor records the cancel.
+   */
+  requestRunStop(id: string, requested: RunStopRequest): Promise<RunStopRequest | undefined>;
   /**
    * Pause a running run on a wait, committing `wait_started` for a new wait or
    * `wait_continued` (`waitContinuedEvent`) for one a resume reached again.

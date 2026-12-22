@@ -10,7 +10,7 @@ import {
   RESUMABLE_WORKFLOW_STATUSES,
   TERMINAL_WORKFLOW_STATUSES,
 } from '@archon/workflows/schemas/workflow-run';
-import { getDialect, pool } from './connection';
+import { getDatabaseType, getDialect, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
@@ -249,6 +249,33 @@ export async function getPausedWorkflowRun(
 export function liveRunCondition(alias?: string): string {
   const statuses = LIVE_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
   return `${alias === undefined ? '' : `${alias}.`}status IN (${statuses})`;
+}
+
+/**
+ * A read of the runs that occupy the slots and checkouts they were admitted to: every live
+ * run, then every ended run a run hold keeps (`remote_agent_run_holds`), ordered by `orderBy`
+ * over the selected columns. `select(held, from)` writes one half's `SELECT ... FROM <from>`
+ * and its joins, reading the run as `alias` and selecting `held` (a SQL boolean) as its own
+ * column. A compound SELECT orders by result column names, so each column `orderBy` names is
+ * selected under that name (`w.id AS id`). The held half reads each held run by its key: the
+ * hold rows are few, so neither half reads the run history. PostgreSQL plans an array of ids
+ * as index probes where it may hash-join an IN subquery against every run.
+ */
+export function occupyingRunsSql(
+  alias: string,
+  select: (held: 'TRUE' | 'FALSE', from: string) => string,
+  orderBy: string
+): string {
+  const runs = `remote_agent_workflow_runs ${alias}`;
+  const heldIds = 'SELECT run_id FROM remote_agent_run_holds';
+  const isHeld =
+    getDatabaseType() === 'postgresql' ? `= ANY(ARRAY(${heldIds}))` : `IN (${heldIds})`;
+  return `${select('FALSE', runs)}
+      WHERE ${liveRunCondition(alias)}
+     UNION ALL
+     ${select('TRUE', runs)}
+      WHERE ${alias}.id ${isHeld} AND NOT ${liveRunCondition(alias)}
+      ORDER BY ${orderBy}`;
 }
 
 /**

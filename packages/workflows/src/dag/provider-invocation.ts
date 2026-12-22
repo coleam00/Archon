@@ -1,4 +1,11 @@
-import type { AgentNode, DagNode, IncludeDirective, LoopGroupNode, LoopNode } from '../schemas';
+import type {
+  AgentNode,
+  AuthoredLoopGroupNode,
+  AuthoredNode,
+  DagNode,
+  LoopGroupNode,
+  LoopNode,
+} from '../schemas';
 import { readComposedFanOutBody } from '../compiled-command';
 
 /**
@@ -11,9 +18,9 @@ import { readComposedFanOutBody } from '../compiled-command';
  * invokes a provider must still be refused for a capability it names, even when the
  * kind never applies the field itself.
  */
-export type ProviderInvocation =
+export type ProviderInvocation<Group extends AuthoredLoopGroupNode = LoopGroupNode> =
   | { kind: 'invokes'; node: AgentNode | LoopNode }
-  | { kind: 'group'; node: LoopGroupNode }
+  | { kind: 'group'; node: Group }
   /** A composed fan-out: each instance runs `body` in the fan-out's own scope. */
   | { kind: 'composed'; body: readonly DagNode[] }
   | { kind: 'none' };
@@ -22,8 +29,12 @@ export type ProviderInvocation =
  * The one classification both preflight walkers select nodes by: the capability walker
  * in `capability-preflight.ts` and the credential walker in `run-preflight.ts`. The
  * switch is exhaustive, so a new node kind does not compile until it is classified here.
+ * Include expansion classifies authored nodes with it too; a group comes back as given, so
+ * a resolved node's group is a resolved one.
  */
-export function providerInvocation(node: DagNode | IncludeDirective): ProviderInvocation {
+export function providerInvocation(node: DagNode): ProviderInvocation;
+export function providerInvocation(node: AuthoredNode): ProviderInvocation<AuthoredLoopGroupNode>;
+export function providerInvocation(node: AuthoredNode): ProviderInvocation<AuthoredLoopGroupNode> {
   switch (node.kind) {
     case 'agent':
     case 'loop':

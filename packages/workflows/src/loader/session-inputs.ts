@@ -1,6 +1,6 @@
 import { INPUTS_REF } from '../output-ref';
 import { isIncludeDirective, isLoopGroupNode } from '../schemas';
-import type { DagNode, IncludeDirective } from '../schemas';
+import type { AuthoredNode } from '../schemas';
 import { visitNodeTemplateSlots } from '../template-walker';
 
 /** The first session input `value` names, searching arrays and objects. */
@@ -23,7 +23,7 @@ export function referencedSessionInput(
 
 /** A node that reads a session input as a value, which no position may do. */
 export function sessionValueError(
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly AuthoredNode[],
   sessionInputs: ReadonlySet<string>
 ): string | null {
   if (sessionInputs.size === 0) return null;

@@ -42,8 +42,9 @@ export async function claimCheckout(
   if (use.mutatesCheckout === false) return {};
   await lockAdmission(query);
   const run = (
-    await query<{ working_path: string | null; request_id: string | null }>(
-      `SELECT w.working_path, q.id AS request_id
+    await query<{ working_path: string | null; request_id: string | null; held: boolean | number }>(
+      `SELECT w.working_path, q.id AS request_id,
+              EXISTS (SELECT 1 FROM remote_agent_run_holds rh WHERE rh.run_id = w.id) AS held
          FROM remote_agent_workflow_runs w
          LEFT JOIN remote_agent_resource_start_requests q ON q.id = w.id AND q.status = 'admitted'
         WHERE w.id = $1`,
@@ -65,7 +66,11 @@ export async function claimCheckout(
     runs,
     alreadyHolds:
       run.working_path !== null &&
-      holdsCheckout({ status: from, admitted: run.request_id !== null }),
+      holdsCheckout({
+        status: from,
+        admitted: run.request_id !== null,
+        held: Boolean(run.held),
+      }),
     ...(use.callerRunId === undefined ? {} : { callerRunId: use.callerRunId }),
   });
   return decision.heldBy === undefined

@@ -25,7 +25,7 @@ function offersRunningAbandon(run: Run, cancelOffersAbandon: boolean): boolean {
 
 /**
  * Sticky bottom action bar. Contents are state-sensitive:
- *   running   → Pause, until a pause is requested · Cancel; Abandon too when the server reports the owner unreachable or
+ *   running   → Pause, until a pause is requested · Cancel, neither once it is stopping; Abandon too when the server reports the owner unreachable or
  *               once cancel was refused because no live owner answered or it could not
  *               be stopped. Abandon is then how the operator releases a run whose
  *               process is gone.
@@ -51,11 +51,13 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
   return (
     <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
       <div className="flex flex-wrap items-center gap-2.75">
-        {run.status === 'running' && run.operatorPause?.state !== 'requested' ? (
+        {run.status === 'running' &&
+        run.stopping !== true &&
+        run.operatorPause?.state !== 'requested' ? (
           <PauseButton busy={busy} onClick={() => void call('pause')} />
         ) : null}
 
-        {run.status === 'running' ? (
+        {run.status === 'running' && run.stopping !== true ? (
           <CancelButton busy={busy} onClick={() => void call('cancel')} />
         ) : null}
 

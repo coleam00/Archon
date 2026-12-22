@@ -8,11 +8,9 @@ import {
 import {
   type AgentNode,
   type DagNode,
-  type IncludeDirective,
   type LoopGroupNode,
   type LoopNode,
   type ResolvedWorkflow,
-  isIncludeDirective,
   isNodeContextResume,
   isOutputFormatEnforced,
   namedResumeProblem,
@@ -82,7 +80,7 @@ export interface ProviderWalkStart {
  * that reports every problem can keep walking.
  */
 export function walkProviderInvokingNodes(
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly DagNode[],
   start: ProviderWalkStart,
   visit: (entry: ProviderInvokingNode) => void
 ): void {
@@ -123,7 +121,7 @@ export interface RunNodeScope {
  */
 export function walkRunProviderNodes(
   providers: ProviderRegistry,
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly DagNode[],
   run: RunNodeScope,
   visit: (node: DagNode, resolution: NodeModelResolution) => void
 ): void {
@@ -171,7 +169,7 @@ export type RunModelStart = Pick<ProviderWalkStart, 'scope' | 'assistantModels' 
  * Unknown providers are passed through — the caller decides how to handle them.
  */
 export function visitProviderInvokingNodes(
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly DagNode[],
   start: RunModelStart,
   visit: (node: DagNode, provider: string) => void
 ): void {
@@ -253,7 +251,7 @@ export type StrictSchemaViolation = PreparedStrictSchemaIssue & {
  */
 export function collectStrictSchemaViolations(
   providers: ProviderRegistry,
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly DagNode[],
   start: RunModelStart
 ): StrictSchemaViolation[] {
   const violations: StrictSchemaViolation[] = [];
@@ -282,7 +280,7 @@ interface ResumeParty {
   root: DagNode;
 }
 
-/** A `context.resume` consumer and the source it names; no source for an include or unknown id. */
+/** A `context.resume` consumer and the source it names; no source for an unknown id. */
 export interface NamedResumePair {
   consumer: ResumeParty & { node: AgentNode };
   sourceId: string;
@@ -302,21 +300,19 @@ export interface NamedResumeProviders {
  * body and a composed fan-out body each extend their enclosing scope; sibling bodies may
  * reuse an id, so each pairs within its own.
  */
-function namedResumePairs(nodes: readonly (DagNode | IncludeDirective)[]): NamedResumePair[] {
+function namedResumePairs(nodes: readonly DagNode[]): NamedResumePair[] {
   const pairs: NamedResumePair[] = [];
   collectResumePairs(nodes, new Map(), undefined, pairs);
   return pairs;
 }
 
 function collectResumePairs(
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly DagNode[],
   enclosing: ReadonlyMap<string, ResumeParty>,
   root: DagNode | undefined,
   pairs: NamedResumePair[]
 ): void {
-  const parties = nodes.flatMap(node =>
-    isIncludeDirective(node) ? [] : [{ node, root: root ?? node }]
-  );
+  const parties = nodes.map(node => ({ node, root: root ?? node }));
   const scope = new Map(enclosing);
   for (const party of parties) scope.set(party.node.id, party);
   for (const party of parties) {
@@ -334,7 +330,7 @@ function collectResumePairs(
 }
 
 /** The nodes a group or composed fan-out runs in its own scope. */
-function resumeScopeBody(node: DagNode): readonly (DagNode | IncludeDirective)[] | undefined {
+function resumeScopeBody(node: DagNode): readonly DagNode[] | undefined {
   const invocation = providerInvocation(node);
   if (invocation.kind === 'group') return invocation.node.loop_group.nodes;
   if (invocation.kind === 'composed') return invocation.body;
@@ -347,10 +343,10 @@ function resumeScopeBody(node: DagNode): readonly (DagNode | IncludeDirective)[]
  * export: every resumer of a source forks a session whose provider was checked against
  * that source's, so each consumer meets the source's provider at dispatch. A mismatch is
  * reported only when the consumer's provider is none of the source's possible ones; with
- * none known (an unexpanded include), only the consumer's fork capability is judged.
+ * none known, only the consumer's fork capability is judged.
  */
 export function collectNamedResumeProblems(
-  nodes: readonly (DagNode | IncludeDirective)[],
+  nodes: readonly DagNode[],
   providers: ProviderRegistry,
   providersOf: NamedResumeProviders
 ): NamedResumeProblem[] {

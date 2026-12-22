@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import { fireItemKey } from '@archon/core/workflows/fire-binding';
 import type { StartBindingInspection } from '@archon/workflows/resource-start-store';
 import {
   resourceStartBindingIntentSchema,
   triggerConfigSchema,
 } from '@archon/workflows/schemas/resource-start';
-import { fireItemKey, refusedBindingsOf } from './trigger';
+import { refusedBindingsOf } from './trigger';
 
 const binding = {
   bindingId: 'proof',

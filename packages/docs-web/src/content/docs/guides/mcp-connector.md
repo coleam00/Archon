@@ -127,7 +127,11 @@ metadata:
   URL>/api/auth/oauth2/register`), for clients that still use it. A client asks for the
   `token_endpoint_auth_method` it will use: `none`, a client secret (`client_secret_basic` or
   `client_secret_post`) or a signed key (`private_key_jwt`). One that names no method gets
-  `none`, and any other method is refused with 400 `invalid_client_metadata`. A registered
+  `none`, and any other method is refused with 400 `invalid_client_metadata`. A redirect URI
+  must be `https`, except that a client on your own machine may use `http` on `localhost`,
+  `127.0.0.1` or `[::1]`, or its own app scheme. Such a client need not send
+  `application_type`, but one that sends `web` is held to `https` on a non-loopback
+  host. A registered
   client that goes unused for 30 days (no live access or refresh token) is removed, with its
   consents and tokens, and must register again. Anyone who reaches the public URL can register
   a client under any name, so the consent page asks "Allow an unverified client?", quotes the

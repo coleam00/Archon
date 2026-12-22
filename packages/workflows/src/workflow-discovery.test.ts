@@ -69,7 +69,7 @@ registerBuiltinProviders();
 import { discoverWorkflows, discoverWorkflowsWithConfig } from './workflow-discovery';
 import { findWorkflowLoadError } from './schemas/workflow';
 import { isAgentNode, isIncludeDirective, isLoopGroupNode } from './schemas';
-import type { DagNode, IncludeDirective } from './schemas';
+import type { AuthoredNode } from './schemas';
 import { readHomeMcpDirectory } from './compiled-command';
 import * as bundledDefaults from './defaults/bundled-defaults';
 import * as bundleInventory from './defaults/bundle-inventory';
@@ -81,7 +81,7 @@ import { mapNodeTemplateSlots, mapNodeTemplateValueSlots } from './template-walk
 
 /** The inline prompt text of an agent node, or undefined for any other kind
  * (formerly the bare `'prompt' in node ? node.prompt : ...` idiom, #2486). */
-function inlinePrompt(node: DagNode | IncludeDirective | undefined): string | undefined {
+function inlinePrompt(node: AuthoredNode | undefined): string | undefined {
   return node && !isIncludeDirective(node) && isAgentNode(node) && node.source.kind === 'inline'
     ? node.source.prompt
     : undefined;

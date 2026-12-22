@@ -23,9 +23,10 @@ describe('hostCliEnvironment', () => {
     process.env.PATH = saved.path;
   });
 
-  it('gives a container an empty command and no PATH', () => {
+  it('gives a container an empty command, no PATH, and telemetry off', () => {
     expect(hostCliEnvironment({ kind: 'container', containerId: 'c' }, { PATH: '/x' })).toEqual({
       ARCHON_CLI_COMMAND: '',
+      ARCHON_TELEMETRY_PARENT_OFF: '1',
     });
   });
 

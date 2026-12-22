@@ -443,6 +443,10 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `scope` is `project` or `item`; `project_key` names the project, and `item_id` the item for an item hold, which also covers every item `part_of` it through active links. One row per project and per item (partial unique indexes), with `set_by`, `set_at` and `reason`
   - Binaries older than the table do not read it and admit past these holds; they still honour the install hold
 
+- **`remote_agent_run_holds`** - Run holds the engine sets on an ended run whose host commands it could not confirm stopped ([run holds](/reference/cli/#run-holds))
+  - One row per held run (`run_id`, deleted with the run), with `set_id`, `set_by` (`engine`), `set_at` and a `reason` naming what was not confirmed. `archon hold withdraw --run` deletes it
+  - Admission and checkout claims count a held run as occupying its resource slots and its checkout, as a live run does. Binaries older than the table do not read it: their admission frees a held run's slots, though not its checkout
+
 - **`remote_agent_hold_allows`** - Allows (`archon hold allow`): an exception for a project or item to one broader hold
   - Names the hold it excepts: `excepts_hold_id` for a project or item hold (deleted with it), or `excepts_install_at` and `excepts_install_set_id`, the `set_at` and `set_id` of the install hold it excepted, so an install hold set again is a different hold the allow does not except. An allow with an `excepts_install_set_id` matches the install hold by `set_id`; one without (an older binary wrote it, or it excepts an install hold an older binary set) matches by `set_at`. Withdrawing a hold deletes its allows in the same transaction
 
@@ -516,9 +520,24 @@ one of three states:
 - **Behind.** Anything else. The open converges.
 
 Archon cannot always tell a lost table from one an upgrade adds. The first start of a different
-build recreates a lost table, empty and without saying so. So does a start after
+build recreates a lost table without saying so. So does a start after
 `remote_agent_schema_version`, which holds the fingerprint, is itself lost, and every start of a
-role that cannot install the triggers (below). Run `archon doctor` before an upgrade.
+role that cannot install the triggers (below). Such a start also runs the upgrade's copies from
+older tables, so these lost tables come back with rows:
+
+- **`remote_agent_credential_adoptions`**: the keys in `remote_agent_user_provider_keys` are
+  adopted again. A credential you removed can come back in `remote_agent_credentials`, and can
+  become its vendor's install default.
+- **`remote_agent_item_run_configs`**: each item gets the run config its latest run started with,
+  if that run recorded one. It may differ from the config the item carried.
+- **`remote_agent_workflow_event_sequence`** and **`remote_agent_schema_version`**: only their one
+  bookkeeping row.
+
+Every other lost table comes back empty. That includes `remote_agent_credentials` and
+`remote_agent_credential_defaults`, unless the adoption record was lost with them. New events and
+queued starts are numbered as after
+[`archon home recreate-tables`](/reference/cli/#home-recreate-tables), which copies no credentials
+or run configs. Run `archon doctor` before an upgrade.
 
 Waiting boots take no table locks before acquiring the advisory lock, then recheck the
 fingerprint, so only the first boot converges. When convergence is needed, the version table

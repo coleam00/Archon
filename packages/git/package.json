@@ -9,8 +9,11 @@
     "./test-utils": "./src/test-utils.ts",
     "./archon-commit": "./src/archon-commit.ts",
     "./credential-helper-env": "./src/credential-helper-env.ts",
+    "./delete-branch": "./src/delete-branch.ts",
     "./exec": "./src/exec.ts",
-    "./git-timeouts": "./src/git-timeouts.ts"
+    "./git-timeouts": "./src/git-timeouts.ts",
+    "./lock-wait": "./src/lock-wait.ts",
+    "./worktree-command": "./src/worktree-command.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts"
@@ -49,6 +52,12 @@
     ],
     [
       "src/worktree-operations.test.ts"
+    ],
+    [
+      "src/worktree-command.test.ts"
+    ],
+    [
+      "src/fetch.test.ts"
     ],
     [
       "src/branch.test.ts"

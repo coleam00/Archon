@@ -466,8 +466,9 @@ export function PackSetup({ graph }: { graph: PackGraph }): ReactElement {
           <ul className="mt-2 flex flex-col gap-1 text-console-12 text-text-secondary">
             {graph.entries.map(entry => (
               <li key={entry.binding} data-entry={entry.binding}>
-                <span className="font-mono text-text-primary">{entry.binding}</span>: a {entry.kind}{' '}
-                binding that starts <span className="font-mono">{entry.stage}</span>
+                <span className="font-mono text-text-primary">{entry.binding}</span>:{' '}
+                {entry.kind === 'event' ? 'an' : 'a'} {entry.kind} binding that starts{' '}
+                <span className="font-mono">{entry.stage}</span>
               </li>
             ))}
           </ul>

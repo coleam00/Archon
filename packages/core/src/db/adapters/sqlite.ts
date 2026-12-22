@@ -952,6 +952,15 @@ export class SqliteAdapter implements IDatabase {
         CHECK ((excepts_hold_id IS NULL) <> (excepts_install_at IS NULL))
       );
 
+      -- The engine's hold on one ended run; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_run_holds (
+        run_id TEXT PRIMARY KEY REFERENCES remote_agent_workflow_runs(id) ON DELETE CASCADE,
+        set_id TEXT NOT NULL,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT NOT NULL
+      );
+
       ${resourceSlotHoldersTable('remote_agent_resource_slot_holders')}
 
       -- Host drain outcomes; see migrations/000_combined.sql.

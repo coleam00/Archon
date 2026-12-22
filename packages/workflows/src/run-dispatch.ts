@@ -14,17 +14,10 @@ import { isFolderCodebase } from './run-paths';
 import { resolveRunRemote } from './run-remote';
 import { prepareRunAiConfiguration, type PreparedRunAiConfiguration } from './run-preflight';
 import { runProjectConfigRoot } from './workflow-source/load';
-import type {
-  DagNode,
-  IncludeDirective,
-  ResolvedWorkflow,
-  WorkflowExecutionResult,
-  WorkflowSource,
-} from './schemas';
+import type { DagNode, ResolvedWorkflow, WorkflowExecutionResult, WorkflowSource } from './schemas';
 import {
   CONTINUATION_MODES,
   continuationInheritsEstate,
-  isIncludeDirective,
   isLoopGroupNode,
   isWaitNode,
   readContinuationMode,
@@ -255,9 +248,8 @@ function refuseInvalidDispatch(
     throw new Error('Cannot supply a run config when resuming an existing workflow run.');
   }
 
-  const containsWait = (nodes: readonly (DagNode | IncludeDirective)[]): boolean =>
+  const containsWait = (nodes: readonly DagNode[]): boolean =>
     nodes.some(node => {
-      if (isIncludeDirective(node)) return false;
       if (isWaitNode(node)) return true;
       return isLoopGroupNode(node) && containsWait(node.loop_group.nodes);
     });

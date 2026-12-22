@@ -23,7 +23,7 @@ import { executeDagWorkflow } from '../../../../dag-executor';
 import { createFileWorkflowStore } from '../../../../file-store/store';
 import { createEscalationStore } from '../../../pause-test-utils';
 import type { DagNode } from '../../../../schemas';
-import { dagNodeSchema } from '../../../../schemas';
+import { makeTestResolvedNode } from '../../../../test-utils';
 import type { IWorkflowStore } from '../../../../store';
 
 /** One provider call: the prompt it ran, the session it resumed, and whether it forked. */
@@ -356,7 +356,7 @@ export function registerSameContextTests(): void {
                 source: { kind: 'inline', prompt: 'build' },
                 context: 'same',
               },
-              dagNodeSchema.parse({
+              makeTestResolvedNode({
                 id: 'pause',
                 depends_on: ['build'],
                 wait: { attention: 'Continue?', form: 'approval' },
@@ -404,7 +404,7 @@ export function registerSameContextTests(): void {
                 source: { kind: 'inline', prompt: 'build' },
                 context: 'same',
               },
-              dagNodeSchema.parse({
+              makeTestResolvedNode({
                 id: 'pause',
                 depends_on: ['build'],
                 wait: { attention: 'Continue?', form: 'approval' },

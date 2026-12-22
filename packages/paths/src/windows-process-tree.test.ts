@@ -8,6 +8,7 @@ import {
   readWindowsProcesses,
   terminateWindowsTree,
   toFileTime,
+  WindowsProcessTree,
   type WindowsProcessListing,
   type WindowsProcessRow,
   type WindowsTreeStopDeps,
@@ -56,6 +57,23 @@ function scripted(
 }
 
 const refused = (pid: number): string => `could not open process ${String(pid)}`;
+
+describe('WindowsProcessTree.fromExitedRoot', () => {
+  test('finds what the root left, and nothing of an earlier or later holder of its PID', () => {
+    const tree = WindowsProcessTree.fromExitedRoot(10, listing(200, []), 100n);
+    const first = listing(200, [
+      row(10, 1, 190),
+      row(20, 10, 90),
+      row(21, 10, 150),
+      row(22, 21, 160),
+    ]);
+    expect(tree.observe(first).map(({ pid }) => pid)).toEqual([21, 22]);
+    // The PID's next holder starts a child of its own; 21 ended.
+    const later = listing(300, [row(10, 1, 190), row(22, 21, 160), row(23, 10, 250)]);
+    expect(tree.observe(later).map(({ pid }) => pid)).toEqual([22]);
+    expect(tree.observe(listing(400, [row(10, 1, 190)]))).toEqual([]);
+  });
+});
 
 describe('terminateWindowsTree', () => {
   test('ends the root and resolves on the first read that shows the tree gone', async () => {

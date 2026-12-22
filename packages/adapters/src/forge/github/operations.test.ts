@@ -549,28 +549,17 @@ test('passes the public read conformance kit for the head of an unprotected bran
     request =>
       handleGithubOperation(request, {
         token: 'fixture',
-        fetch: async (input, init) => {
+        fetch: async input => {
           const url = String(input);
           // The default branch `main` has another head, so reading it instead of `release` fails.
-          if (url.endsWith('/graphql')) {
-            const { query, variables } = JSON.parse(String(init?.body)) as {
-              query: string;
-              variables: Record<string, unknown>;
-            };
-            return query.includes('ref(qualifiedName') && variables.ref === 'refs/heads/release'
-              ? json({
-                  data: {
-                    repository: { ref: { name: 'release', target: { oid: 'release-head' } } },
-                  },
-                })
-              : json({
-                  data: {
-                    repository: {
-                      defaultBranchRef: { name: 'main', target: { oid: 'main-head' } },
-                    },
-                  },
-                });
-          }
+          if (url.endsWith('/graphql'))
+            return json({
+              data: {
+                repository: { defaultBranchRef: { name: 'main', target: { oid: 'main-head' } } },
+              },
+            });
+          if (url.endsWith('/git/ref/heads/release'))
+            return json({ ref: 'refs/heads/release', object: { sha: 'release-head' } });
           if (url.endsWith('/branches/release')) return json({});
           if (url.includes('/rules/branches/')) return json([]);
           if (!url.includes('release-head')) return json({ message: 'Not Found' }, 404);
@@ -641,10 +630,8 @@ test('a branch head counts only the checks pushes to it ran; the same commit rea
       token: 'fixture',
       fetch: async input => {
         const url = String(input);
-        if (url.endsWith('/graphql'))
-          return json({
-            data: { repository: { ref: { name: 'dev', target: { oid: headSha } } } },
-          });
+        if (url.endsWith('/git/ref/heads/dev'))
+          return json({ ref: 'refs/heads/dev', object: { sha: headSha } });
         if (url.endsWith('/branches/dev')) return json({});
         if (url.includes('/rules/branches/')) return json([]);
         // The push to dev passed. A hand dispatch of the same workflow failed on the same

@@ -13,6 +13,7 @@ import {
 import { resolveBashPath } from '@archon/git';
 import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, getArchonConfigPath } from '@archon/paths';
+import { withoutTelemetryChoice } from '@archon/paths/telemetry-env';
 import {
   collectCredentialValues,
   redactCredentialValues,
@@ -282,7 +283,7 @@ export const executeStandaloneWorktreeSetup: WorktreeSetupExecutor = async input
   const log = createLogger('isolation.worktree-setup');
   await createSetupExecutor(
     await standaloneSetupGitEnvironment({
-      envVars: { ...config.envVars, ...managed },
+      envVars: withoutTelemetryChoice({ ...config.envVars, ...managed }),
       protectedCredentialValues: Object.values(managed),
     }),
     async event => {
