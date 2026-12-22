@@ -29,6 +29,12 @@ export interface OwnedTree {
    * group is signalled only while the command is unreaped, and rejects once it exited.
    */
   stop(signal?: 'SIGTERM' | 'SIGKILL'): Promise<boolean>;
+  /**
+   * The pids of the tree's processes, the keeper's own left out, without signalling any.
+   * Rejects when the tree cannot be listed: on Windows, or once the keeper is gone or the
+   * tree is no longer owned.
+   */
+  members(): Promise<number[]>;
   /** End ownership after a normal end. Processes still in the tree keep running. */
   release(): void;
 }
@@ -76,6 +82,7 @@ end_all() {
 while IFS= read -r line; do
   case $line in
     TERM) members; [ -n "$m" ] && kill -TERM $m 2>/dev/null; echo signalled ;;
+    LIST) members; echo "members$m" ;;
     KILL) end_all; if [ -n "$m" ]; then echo "survivors$m"; else echo empty; fi; exit 0 ;;
     RELEASE) exit 0 ;;
   esac
@@ -134,6 +141,7 @@ export function spawnOwnedTree(
         await stopOwnedGroup(child, spawnedAt);
         return true;
       },
+      members: () => Promise.reject(new Error('this process tree cannot be listed')),
       release: () => undefined,
     };
   }
@@ -212,6 +220,16 @@ export function spawnOwnedTree(
           `process tree members survived SIGKILL:${answer.slice('survivors'.length)}`
         );
       return true;
+    },
+    members: async () => {
+      const answer = await ask('LIST');
+      if (answer === undefined || !answer.startsWith('members'))
+        throw new Error('process tree keeper exited during a listing');
+      return answer
+        .slice('members'.length)
+        .split(' ')
+        .filter(pid => pid !== '')
+        .map(Number);
     },
     release: () => {
       if (ended) return;

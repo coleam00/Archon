@@ -1,5 +1,6 @@
 import type { ChildProcess, ExecFileException } from 'node:child_process';
 import { type OwnedTree, spawnOwnedTree } from '@archon/paths/owned-tree';
+import { confirmProcessGroupsGone } from '@archon/paths/plugin-process';
 import { DetachedNodeProcesses, type PreparedNodeTermination } from './detached-node-processes';
 import { retainStreamTail } from './executor-shared';
 import type { ExecutionContext } from '@archon/provider-contract';
@@ -206,8 +207,12 @@ export function recordNodeProcessTrees(options?: { mode: 'detached-posix' }): Re
     end: async () => {
       recorder.ended = true;
       const failed: string[] = [];
+      const kept = [...runTrees.values()].flatMap(entries =>
+        entries.flatMap(entry => (entry.tree ? [entry.tree] : []))
+      );
+      runTrees.clear();
       await Promise.all(
-        [...recorder.roots].map(async tree => {
+        [...new Set([...recorder.roots, ...kept])].map(async tree => {
           const pid = String(tree.child.pid);
           try {
             if (!(await tree.stop('SIGKILL')))
@@ -429,10 +434,14 @@ function execHostSubprocess(
 ): Promise<{ stdout: string; stderr: string }> {
   const shared = { cwd: options.cwd, timeout: options.timeout, env, maxBuffer: outputLimitBytes };
   if (options.ownProcessGroup) return execOwnedProcessGroup(cmd, args, shared);
+  const { retention } = options;
   const recorded =
     nodeProcessRecorder && (nodeProcessRecorder.mode === 'shared' || options.endTreeOnTimeout);
   const windowsBody = options.endTreeOnTimeout && process.platform === 'win32';
-  if (recorded || windowsBody) {
+  // A run's node always gets its own tree, recorder or not: what it leaves running is the
+  // run's, and the run ends it and confirms it gone (`endRunProcessTrees`).
+  const runNode = !('standalone' in retention);
+  if (recorded || windowsBody || runNode) {
     return execOwnedProcessGroup(cmd, args, {
       ...shared,
       input: options.input,
@@ -440,6 +449,9 @@ function execHostSubprocess(
         recorder: nodeProcessRecorder,
         endTreeOnTimeout: options.endTreeOnTimeout === true,
         abortSignal: options.abortSignal,
+        ...('standalone' in retention
+          ? {}
+          : { run: { runId: retention.workflowRunId, nodeId: retention.nodeId } }),
       },
     });
   }
@@ -454,6 +466,8 @@ interface NodeProcessOptions {
   recorder: NodeProcessRecorder | undefined;
   endTreeOnTimeout: boolean;
   abortSignal?: AbortSignal;
+  /** The run and node it runs for: what the node leaves running is the run's to end. */
+  run?: { runId: string; nodeId: string };
 }
 
 function assertRecorderActive(recorder: NodeProcessRecorder | undefined): void {
@@ -499,6 +513,8 @@ interface OwnedGroup {
   timedOut: boolean;
   cancelled: boolean;
   exited: boolean;
+  /** A SIGKILL stop ended the tree: the keeper found nothing left, and owns it no more. */
+  killed: boolean;
   timer?: ReturnType<typeof setTimeout>;
   termination?: Promise<void>;
   terminationError?: Error;
@@ -557,7 +573,15 @@ function spawnOwnedGroup(
     timedOut: false,
     cancelled: false,
     exited: false,
+    killed: false,
   };
+}
+
+/** `group.tree.stop`, noting a SIGKILL stop that ended the tree (`OwnedGroup.killed`). */
+async function stopTree(group: OwnedGroup, signal: 'SIGTERM' | 'SIGKILL'): Promise<boolean> {
+  const stopped = await group.tree.stop(signal);
+  if (stopped && signal === 'SIGKILL') group.killed = true;
+  return stopped;
 }
 
 /** How long a detached owner's SIGTERM deadline waits for the root before SIGKILL. */
@@ -576,19 +600,19 @@ async function escalateAfterGrace(group: OwnedGroup): Promise<void> {
       setTimeout(() => resolve(false), TERM_GRACE_MS).unref()
     );
     if (!(await Promise.race([exited, graceOver]))) {
-      await group.tree.stop('SIGKILL');
+      await stopTree(group, 'SIGKILL');
       throw new Error(
         `process group ${String(group.child.pid)} still ran ${TERM_GRACE_MS} ms after SIGTERM`
       );
     }
   }
   // A descendant that ignored SIGTERM, or started after the keeper's TERM listing, ends here.
-  await group.tree.stop('SIGKILL');
+  await stopTree(group, 'SIGKILL');
 }
 
 function endTree(group: OwnedGroup, signal: 'SIGTERM' | 'SIGKILL'): void {
   const detachedTerm = signal === 'SIGTERM' && group.recorder?.mode === 'detached-posix';
-  const stopping = group.tree.stop(signal);
+  const stopping = stopTree(group, signal);
   group.termination = (
     detachedTerm ? stopping.then(() => escalateAfterGrace(group)) : stopping
   ).then(
@@ -698,17 +722,113 @@ function waitForClose(
   });
 }
 
-/** Waits until nothing of the group can still run or write, recording a tree that survived. */
+/**
+ * Waits until nothing of the group can still run or write, recording a tree that survived. A
+ * run's node hands what it left running to its run (`keepForRun`); any other command's
+ * leftovers that did not hold its output keep running, as with execFile.
+ */
 async function releaseGroup(group: OwnedGroup): Promise<void> {
   const { child, recorder } = group;
   child.stdin?.destroy();
   await group.termination;
-  if (recorder?.mode === 'detached-posix') {
-    await recorder.waitForRelease();
-    recorder.forget(group.tree);
+  if (recorder?.mode === 'detached-posix') await recorder.waitForRelease();
+  const run = group.node?.run;
+  const kept = run === undefined ? 'none' : await keepForRun(group, run);
+  // A detached owner's stop reaches a tree the run still owns (`prepareTermination`).
+  if (recorder?.mode === 'detached-posix' && kept !== 'tree') recorder.forget(group.tree);
+  if (kept === 'none') group.tree.release();
+}
+
+/** What a run's node left for the run to end: a tree still owned, or a stop that already failed. */
+interface RunTreeEntry {
+  nodeId: string;
+  pgid: number;
+  /** Still owned, with members left running; the run's end stops it. */
+  tree?: OwnedTree;
+  /** Why the tree was already known not to be gone. */
+  unconfirmed?: string;
+}
+
+/** Per run id, the trees its nodes left in this process (`endRunProcessTrees`). */
+const runTrees = new Map<string, RunTreeEntry[]>();
+
+/**
+ * Whether the run keeps the node's tree: one a stop could not end, or one its keeper lists
+ * members of, or cannot list. A tree with nothing left is released, so a long run does not
+ * keep a keeper per node. On Windows a tree whose root exited cannot be listed or reached any
+ * more, so the run keeps it and its end reports it unconfirmed.
+ */
+async function keepForRun(
+  group: OwnedGroup,
+  run: { runId: string; nodeId: string }
+): Promise<'none' | 'tree' | 'unconfirmed'> {
+  const pgid = group.child.pid;
+  if (pgid === undefined || group.killed) return 'none';
+  const keep = <K extends 'tree' | 'unconfirmed'>(
+    kept: K,
+    entry: Omit<RunTreeEntry, 'nodeId' | 'pgid'>
+  ): K => {
+    const entries = runTrees.get(run.runId) ?? [];
+    entries.push({ nodeId: run.nodeId, pgid, ...entry });
+    runTrees.set(run.runId, entries);
+    return kept;
+  };
+  if (group.terminationError)
+    return keep('unconfirmed', { unconfirmed: group.terminationError.message });
+  if (!group.posix) return keep('tree', { tree: group.tree });
+  try {
+    if ((await group.tree.members()).length === 0) return 'none';
+  } catch {
+    // A tree its keeper cannot list proves nothing: the run's end stops it or reports it.
   }
-  // A node's leftovers that did not hold its output keep running, as with execFile.
-  group.tree.release();
+  return keep('tree', { tree: group.tree });
+}
+
+/** How long the run's end waits for a stopped tree's process group to leave the listing. */
+const RUN_TREE_CONFIRM_MS = 5000;
+
+/**
+ * End every tree the nodes of run `runId` left running in this process, and confirm them gone:
+ * SIGKILL each through its keeper, then wait for its process group to leave the process listing
+ * (`confirmProcessGroupsGone`, as a detached node's deadline does). Returns what could not be
+ * confirmed gone, one line per tree, naming its process group and node; empty when everything
+ * the run started is gone. The executor calls it before the run's terminal or paused write, and
+ * a run hold fences what it returns (`withRunProcessTreeEnd`).
+ */
+export async function endRunProcessTrees(runId: string): Promise<string[]> {
+  const entries = runTrees.get(runId) ?? [];
+  runTrees.delete(runId);
+  const unconfirmed: string[] = [];
+  const stopped: RunTreeEntry[] = [];
+  const recorder = nodeProcessRecorder;
+  await Promise.all(
+    entries.map(async entry => {
+      const failed = (reason: string): void => {
+        unconfirmed.push(`process group ${String(entry.pgid)} of node ${entry.nodeId} (${reason})`);
+      };
+      if (entry.tree === undefined) return failed(entry.unconfirmed ?? 'not stopped');
+      try {
+        if (await entry.tree.stop('SIGKILL')) stopped.push(entry);
+        else failed('its root exited, and the tree can no longer be reached');
+      } catch (error) {
+        failed(error instanceof Error ? error.message : String(error));
+      } finally {
+        if (recorder?.mode === 'detached-posix') recorder.forget(entry.tree);
+      }
+    })
+  );
+  if (process.platform === 'win32' || stopped.length === 0) return unconfirmed;
+  try {
+    await confirmProcessGroupsGone(
+      stopped.map(entry => entry.pgid),
+      RUN_TREE_CONFIRM_MS
+    );
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    for (const entry of stopped)
+      unconfirmed.push(`process group ${String(entry.pgid)} of node ${entry.nodeId} (${reason})`);
+  }
+  return unconfirmed;
 }
 
 function settleOwnedGroup(

@@ -42,6 +42,7 @@ import type { RunPhase } from './executor-shared';
 import { runWithAdoptedRunDir, runWithRunRepository } from './workflow-variables';
 import { withContainerArtifactsRoot } from './artifact-writes';
 import { withContainerRelease } from './dag/container-gate';
+import { withRunProcessTreeEnd } from './run-tree-end';
 import { announceRunStart } from './run-start';
 import { WorkflowExecutionHandoffError } from './engine-port';
 import {
@@ -303,15 +304,16 @@ export async function executeWorkflow(
   origin?: WorkflowRunOrigin,
   opts: ExecuteWorkflowOptions = {}
 ): Promise<WorkflowExecutionResult> {
-  const { deps, releaseContainerIfEnded } = withContainerRelease(
-    callerDeps,
-    opts.container,
-    opts.preCreatedRun?.id
-  );
+  const container = withContainerRelease(callerDeps, opts.container, opts.preCreatedRun?.id);
+  const { releaseContainerIfEnded } = container;
+  // Outermost, so its writes reach the container release through the store it delegates to.
+  const treeEnd = withRunProcessTreeEnd(container.deps);
+  const { deps } = treeEnd;
   // The claim this process holds: handed over `running` by a resume, or won at admission.
   let held: HeldClaim | undefined;
   const recordClaim: RecordClaim = claim => {
     held = claim;
+    treeEnd.own(claim.runId);
     opts.onExecutionClaimed?.(claim.claim);
   };
   const handedOver = opts.preCreatedRun;
@@ -439,6 +441,8 @@ export async function executeWorkflow(
     // exit path (success, thrown error, or backstop failure).
     keepAwake.release();
     leaveRunExecution();
+    // Before the backstop: a run left running is held before it is failed.
+    await endRunTreesAtExit(treeEnd, workflowRun.id);
     if (!exit.terminalStatusWriteFailed) {
       if (!exit.executionStopped) await failRunLeftRunning(deps, workflowRun.id);
       await releaseContainerIfEnded?.();
@@ -722,6 +726,32 @@ async function observeMergeAfterEnd(
     return null;
   });
   if (status !== null && isTerminalRunStatus(status)) await observeMerge();
+}
+
+/**
+ * End what the run's nodes left running when its execution ends, whoever wrote its status: a
+ * pause, or a status another writer set, has no terminal write of this execution to do it.
+ * A hold that cannot be written leaves the run unfenced, so it is logged as an error for the
+ * operator; the execution's own outcome stands.
+ */
+async function endRunTreesAtExit(
+  treeEnd: ReturnType<typeof withRunProcessTreeEnd>,
+  runId: string
+): Promise<void> {
+  try {
+    await treeEnd.endAtExit();
+  } catch (err) {
+    getLog().error(
+      {
+        workflowRunId: runId,
+        err,
+        recovery:
+          "The run's host commands were not confirmed stopped and its hold was not recorded. " +
+          "Stop the processes in the run's checkout before another run uses it.",
+      },
+      'executor.run_hold_failed'
+    );
+  }
 }
 
 // Only an execution that still owns running work may invoke this backstop.

@@ -1,0 +1,145 @@
+// @archon-test-isolated
+/**
+ * The end of a run ends what its bash nodes left running, and holds the run when that cannot
+ * be confirmed gone, before the run's terminal write. Driven through the real executor and
+ * the in-memory store with a minimal workflow; the leftover is a `sleep` the node starts.
+ */
+import { makeDeps, makePlatform } from './child-runs/test-utils';
+import { InMemoryStore } from './child-runs/test-store';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { mkdir, writeFile } from 'fs/promises';
+import { removeTempTree } from '@archon/paths/test-utils';
+import { join } from 'path';
+import { tmpdir } from 'os';
+import { executeWorkflow } from './executor';
+import { discoverWorkflows } from './workflow-discovery';
+import type { Hold } from './schemas/hold';
+
+let cwd: string;
+const originalArchonHome = process.env.ARCHON_HOME;
+const leftovers: number[] = [];
+
+beforeEach(async () => {
+  cwd = join(tmpdir(), `run-tree-end-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  await mkdir(join(cwd, '.archon', 'workflows'), { recursive: true });
+  process.env.ARCHON_HOME = join(cwd, 'home');
+});
+
+afterEach(async () => {
+  // Only the pids these tests started, by the number each node printed.
+  for (const pid of leftovers.splice(0)) if (alive(pid)) process.kill(pid, 'SIGKILL');
+  await removeTempTree(cwd);
+  if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
+  else process.env.ARCHON_HOME = originalArchonHome;
+});
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A store that records each run hold and terminal write in the order they commit. */
+function recordingStore(): { store: InMemoryStore; order: string[]; holds: Hold[] } {
+  const store = new InMemoryStore();
+  const order: string[] = [];
+  const holds: Hold[] = [];
+  const complete = store.completeWorkflowRun;
+  const fail = store.failWorkflowRun;
+  store.completeWorkflowRun = async (...args) => {
+    order.push('completed');
+    return complete(...args);
+  };
+  store.failWorkflowRun = async (...args) => {
+    order.push('failed');
+    return fail(...args);
+  };
+  store.setRunHold = async (runId, reason) => {
+    order.push('held');
+    const hold: Hold = {
+      id: 'set',
+      target: { scope: 'run', runId },
+      setBy: 'engine',
+      setAt: new Date().toISOString(),
+      reason,
+      setId: 'set',
+    };
+    holds.push(hold);
+    return hold;
+  };
+  return { store, order, holds };
+}
+
+async function run(store: InMemoryStore, bash: string, then = '') {
+  await writeFile(
+    join(cwd, '.archon', 'workflows', 'leftover.yaml'),
+    `name: leftover\ndescription: leaves a process running\nnodes:\n  - id: start\n    bash: |\n${bash
+      .split('\n')
+      .map(line => `      ${line}`)
+      .join('\n')}\n${then}`
+  );
+  const found = await discoverWorkflows(cwd, { loadDefaults: false });
+  const workflow = found.workflows.find(w => w.workflow.name === 'leftover')?.workflow;
+  if (!workflow) throw new Error(JSON.stringify(found.errors));
+  const result = await executeWorkflow(
+    makeDeps(store),
+    makePlatform(),
+    'conv-plat',
+    cwd,
+    workflow,
+    'goal',
+    { conversationId: 'conv-db' },
+    { baseBranch: 'main' }
+  );
+  const output = store.events.find(
+    event => event.event_type === 'node_completed' && event.step_name === 'start'
+  )?.data?.node_output;
+  const pid = Number(String(output).trim());
+  leftovers.push(pid);
+  return { result, pid };
+}
+
+// A leftover detaches its output, so the node ends while it still runs.
+const SLEEPER = 'sleep 300 >/dev/null 2>&1 &\necho $!';
+// The node also ends its tree's keeper, found as its own child by the keeper's name, so the
+// leftover can no longer be stopped through it: the survivor the run's end cannot confirm.
+const UNREACHABLE = `${SLEEPER}\nkill -9 $(ps -A -o pid= -o ppid= -o args= | awk -v me=$$ '$2 == me && /archon-keeper/ { print $1 }')`;
+
+describe.skipIf(process.platform === 'win32')("a run's end and its nodes' leftovers", () => {
+  it('stops and confirms gone what a completed run left, and holds nothing', async () => {
+    const { store, order } = recordingStore();
+    const { result, pid } = await run(store, SLEEPER);
+
+    expect(result.success).toBe(true);
+    expect(alive(pid)).toBe(false);
+    expect(order).toEqual(['completed']);
+  });
+
+  it('holds a completed run whose leftover it cannot stop, before the completion', async () => {
+    const { store, order, holds } = recordingStore();
+    const { result, pid } = await run(store, UNREACHABLE);
+
+    expect(result.success).toBe(true);
+    expect(alive(pid)).toBe(true);
+    expect(order).toEqual(['held', 'completed']);
+    const runId = result.workflowRunId ?? '';
+    expect(holds[0]?.target).toEqual({ scope: 'run', runId });
+    expect(holds[0]?.reason).toContain(`Run ${runId}`);
+    expect(holds[0]?.reason).toContain('archon hold withdraw --run');
+  });
+
+  it('holds a failed run whose leftover it cannot stop, before the failure', async () => {
+    const { store, order } = recordingStore();
+    const { result } = await run(
+      store,
+      UNREACHABLE,
+      '  - id: fails\n    depends_on: [start]\n    bash: exit 3\n'
+    );
+
+    expect(result.success).toBe(false);
+    expect(order.slice(0, 2)).toEqual(['held', 'failed']);
+  });
+});

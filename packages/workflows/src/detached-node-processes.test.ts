@@ -100,7 +100,7 @@ posixOnly('direct execution preserves numeric exit 143 versus SIGTERM', async ()
 });
 
 posixOnly(
-  'completed commands preserve success and report uncertainty across preparations',
+  'completed commands preserve success and leave nothing for a preparation to report',
   async () => {
     const trees = recordNodeProcessTrees({ mode: 'detached-posix' });
     try {
@@ -114,9 +114,7 @@ posixOnly(
       for (let attempt = 0; attempt < 2; attempt++) {
         const prepared = trees.prepareTermination();
         expect(prepared.groups).toEqual([]);
-        expect(await prepared.ready).toEqual([
-          expect.stringContaining('may have left untracked background work'),
-        ]);
+        expect(await prepared.ready).toEqual([]);
         prepared.release();
       }
     } finally {
@@ -154,9 +152,7 @@ posixOnly(
       expect(prepared.groups).toEqual([{ pgid, leaderReaped: false }]);
       await waitUntil(() => processHasExited(pgid));
       expect(settled).toBe(false);
-      expect(await prepared.ready).toEqual([
-        expect.stringContaining('may have left untracked background work'),
-      ]);
+      expect(await prepared.ready).toEqual([]);
       for (const options of [{ endTreeOnTimeout: true }, {}, { ownProcessGroup: true }] as const) {
         await expect(
           runSubprocess({ kind: 'host' }, '/bin/echo', ['blocked'], {
@@ -228,9 +224,7 @@ posixOnly.each(['end', 'timeout', 'abort'] as const)(
         if (mode === 'end') {
           const prepared = trees.prepareTermination();
           expect(prepared.groups).toEqual([{ pgid: root, leaderReaped: false }]);
-          expect(await prepared.ready).toEqual([
-            expect.stringContaining('may have left untracked background work'),
-          ]);
+          expect(await prepared.ready).toEqual([]);
           await trees.end();
           prepared.release();
         } else {
@@ -280,7 +274,6 @@ posixOnly(
         expect(prepared.groups).toEqual([{ pgid: root, leaderReaped: false }]);
         expect(await prepared.ready).toEqual([
           expect.stringContaining("outside the run's process group still holds the node's output"),
-          expect.stringContaining('may have left untracked background work'),
         ]);
         expect(
           signals.mock.calls.filter(([pid]) => pid === -root || Math.abs(pid) === escaped)
@@ -356,7 +349,7 @@ posixOnly('a detached recorder leaves probes in the owner group', async () => {
 });
 
 posixOnly(
-  'a live command with redirected escaped work reports uncertainty without signalling it',
+  'a live command with work escaped to its own process group neither signals nor reports it',
   async () => {
     const dir = fixtureDir();
     const ready = join(dir, 'child');
@@ -370,9 +363,7 @@ posixOnly(
       const signals = spyOn(process, 'kill');
       try {
         const prepared = trees.prepareTermination();
-        expect(await prepared.ready).toEqual([
-          expect.stringContaining('may have left untracked background work'),
-        ]);
+        expect(await prepared.ready).toEqual([]);
         expect(signals.mock.calls.filter(([pid]) => Math.abs(pid) === survivor)).toEqual([]);
         expect(processHasExited(survivor)).toBe(false);
         prepared.release();

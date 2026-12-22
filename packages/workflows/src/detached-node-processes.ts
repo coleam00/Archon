@@ -2,8 +2,6 @@ import type { ChildProcess } from 'node:child_process';
 import type { OwnedTree } from '@archon/paths/owned-tree';
 import type { ProcessGroupStop } from '@archon/paths/plugin-process';
 
-import { COMPLETED_HOST_COMMAND_WARNING } from './host-command-cleanup';
-
 export interface PreparedNodeTermination {
   groups: ProcessGroupStop[];
   ready: Promise<string[]>;
@@ -17,8 +15,8 @@ export interface PreparedNodeTermination {
 export class DetachedNodeProcesses {
   readonly mode = 'detached-posix';
   ended = false;
+  /** Running node trees, and the trees runs kept for their end (`endRunProcessTrees`). */
   private readonly trees = new Map<number, OwnedTree>();
-  private hasStartedCommands = false;
   private preparation:
     | { result: PreparedNodeTermination; stops: Promise<string[]>; settled: Promise<void> }
     | undefined;
@@ -29,7 +27,6 @@ export class DetachedNodeProcesses {
 
   record(tree: OwnedTree): void {
     if (tree.child.pid === undefined) return;
-    this.hasStartedCommands = true;
     this.trees.set(tree.child.pid, tree);
   }
 
@@ -82,7 +79,6 @@ export class DetachedNodeProcesses {
           warnings.push(
             "Some process outside the run's process group still holds the node's output; it was not signalled. Find it with lsof on the run's checkout before reusing or removing the checkout."
           );
-        if (this.hasStartedCommands) warnings.push(COMPLETED_HOST_COMMAND_WARNING);
         return warnings;
       }),
       release: () => {
