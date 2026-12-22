@@ -57,7 +57,7 @@ type EvaluatedBinding = NonNullable<
  * request the event names, which the engine matches against the open waits, and the rest as
  * configured. A wake about `branch.name` is about that branch (`{ branch }`), so it meets only
  * a wait about the branch; every other field, `pr.head.branch` and `pr.base.branch` included,
- * stays the text it always compared as, and the event's repository. The plugin reads the values;
+ * stays the text it always compared as, and the subject's repository. The plugin reads the values;
  * whether they meet a wait, and what the waiting run carries, is the engine's to resolve.
  */
 function wakeOf(
@@ -74,9 +74,8 @@ function wakeOf(
         ...carried,
         workflowName: workflow,
         about: aboutField.field === 'branch.name' ? { branch: about } : about,
-        repo: eventRepo(event),
         ...((kind === 'pr' || kind === 'issue') && typeof number === 'number'
-          ? { subject: { kind, number } }
+          ? { subject: { kind, number }, repo: eventRepo(event) }
           : {}),
       },
     };

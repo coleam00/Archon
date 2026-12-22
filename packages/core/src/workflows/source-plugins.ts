@@ -42,6 +42,7 @@ import {
 } from '@archon/workflows/webhook-source-plugin';
 import { declaredWakes, freshOverdue, isTemporaryForgeFailure, nextBackoff } from './observe-read';
 import {
+  ObservationMetNoWaitError,
   sourceObservationSchema,
   webhookSourceResultSchema,
 } from '@archon/workflows/webhook-source-plugin';
@@ -236,6 +237,8 @@ export async function loadWebhookSourceEntries(
     try {
       return { outcome: 'accepted', ...(await dependencies.acceptReceipt(acceptance)) };
     } catch (error) {
+      // Not a persistence failure: nothing was recorded, and the observing pass reads it again.
+      if (error instanceof ObservationMetNoWaitError) throw error;
       if (error instanceof SourceReceiptDigestConflictError) {
         log.warn(
           { sourceInstanceId, stage: 'persist', reason: 'delivery_conflict' },
@@ -362,7 +365,18 @@ export async function loadWebhookSourceEntries(
           if (admitted.outcome === 'conflict') result.conflicts += 1;
           else result.admitted.push({ receiptId: admitted.receiptId, replay: admitted.replay });
         } catch (error) {
-          result.failures.push(causeChain(error));
+          // An observation that met no wait is read again next pass, and recorded once it
+          // meets one (`ObservationMetNoWaitError`).
+          if (error instanceof ObservationMetNoWaitError)
+            log.debug(
+              {
+                sourceInstanceId,
+                deliveryId: acceptance.receipt.deliveryId,
+                reason: error.message,
+              },
+              'webhook_source_observation_unmet'
+            );
+          else result.failures.push(causeChain(error));
         }
       };
       for (const acceptance of observation.acceptances) await record(acceptance);

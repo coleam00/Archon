@@ -242,10 +242,10 @@ export interface PreparedWake {
   /** The project its launch is in, or null when none is registered there. */
   projectKey: string | null;
   /**
-   * The project that owns the repository the wake names (`wake.repo`), or null when none
-   * does; absent when the wake names no repository.
+   * Why the repository the wake names (`wake.repo`) is not the launch checkout's; absent
+   * when it is, or when the wake names none.
    */
-  repoProjectKey?: string | null;
+  foreignRepo?: string;
   /**
    * Per run that left a matching open wait, each carried `{ input }` that run's workflow
    * does not declare. A run absent here, or one with no problems, is not refused for them.
@@ -349,8 +349,9 @@ async function carriedFromWaitingRun(
  * The binding a wake makes once resolved against the open waits, or why it starts nothing.
  * A match is an open wait of the binding's workflow and name whose `about` is exactly the
  * event's, in the same form (a branch meets only a branch), on an item of the binding's
- * project, within `waitScope`. When the wake names the event's repository, that project must
- * own it: a pull request's number and commit say nothing of which repository it is in. A wait
+ * project, within `waitScope`. A wake that names a subject names its repository too, and a
+ * remote of the binding's launch checkout must point there: a pull request's number and
+ * commit say nothing of which repository it is in. A wait
  * about any other value (the commit the change has moved past), or on another subject at the
  * same commit, is not one. The match closes its whole set as met, guarded on the set still being open, so of
  * two deliveries for one wait only the first starts. A wake with `inputs` or `checkout` is
@@ -362,7 +363,7 @@ async function resolveWake(
   query: TransactionQuery,
   receiptId: string,
   binding: ResourceStartBindingIntent & { wake: NonNullable<ResourceStartBindingIntent['wake']> },
-  { projectKey, repoProjectKey, inputProblems }: PreparedWake,
+  { projectKey, foreignRepo, inputProblems }: PreparedWake,
   wakeStart: WakeStart | undefined
 ): Promise<{ binding: ResourceStartBindingIntent } | { evaluated: Evaluated }> {
   const { wake, ...rest } = binding;
@@ -396,11 +397,7 @@ async function resolveWake(
     return rejected(
       `launch.cwd '${binding.launch.cwd}' is in no registered project, so no ${named} can be on its items`
     );
-  if (repoProjectKey !== undefined && repoProjectKey !== projectKey)
-    return notStarted(
-      'unmatched',
-      `no open ${named}: that repository is ${repoProjectKey === null ? 'in no registered project' : `in project '${repoProjectKey}'`}, not in the project of launch.cwd '${binding.launch.cwd}'`
-    );
+  if (foreignRepo !== undefined) return notStarted('unmatched', `no open ${named}: ${foreignRepo}`);
   const lock = getDatabaseType() === 'postgresql' ? ' FOR UPDATE OF w' : '';
   const about = waitAboutColumns(wake.about);
   const found = await query<WaitRow & { item_key: string }>(

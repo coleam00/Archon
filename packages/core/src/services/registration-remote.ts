@@ -92,33 +92,39 @@ export async function assertCheckoutRemote(
       const { stdout } = await execFileAsync('git', ['-C', path, 'rev-parse', '--show-prefix']);
       if (stdout.trim()) throw new Error(`${path} is not the root of a Git checkout.`);
     }
-    const expected = await remoteIdentity(remoteUrl, path);
-    const { stdout } = await execFileAsync('git', ['-C', path, 'remote']);
-    const names = stdout.split(/\r?\n/).map(name => name.trim());
-    const observed = new Set<string>();
-    for (const name of names) {
-      if (!name) continue;
-      const url = (
-        await execFileAsync('git', ['-C', path, 'remote', 'get-url', name])
-      ).stdout.trim();
-      if (!url) continue;
-      const identity = await remoteIdentity(resolveRegistrationUrl(url, path), path);
-      if (identity === expected) return;
-      observed.add(identity);
-    }
-    if (observed.size) {
-      // Registrations save either requested or already-expanded URLs, so direct
-      // matches take precedence over applying another rewrite.
-      const expanded = await expandRegistrationUrl(path, remoteUrl, names);
-      if (expanded && observed.has(await remoteIdentity(expanded, path))) return;
-    }
-    throw new Error('No checkout remote matches the registered repository.');
+    if (!(await checkoutHasRemote(path, remoteUrl)))
+      throw new Error('No checkout remote matches the registered repository.');
   } catch (error) {
     throw new ProjectRegistrationError(
       `Cannot verify checkout ownership at ${path}. ${RESTORE_OR_MOVE}`,
       { cause: error }
     );
   }
+}
+
+/**
+ * Whether any remote of the checkout at `path` points at `remoteUrl`, compared by
+ * `remoteIdentity` (the rule {@link assertCheckoutRemote} holds). Throws when Git cannot
+ * read the checkout's remotes.
+ */
+export async function checkoutHasRemote(path: string, remoteUrl: string): Promise<boolean> {
+  const expected = await remoteIdentity(remoteUrl, path);
+  const { stdout } = await execFileAsync('git', ['-C', path, 'remote']);
+  const names = stdout.split(/\r?\n/).map(name => name.trim());
+  const observed = new Set<string>();
+  for (const name of names) {
+    if (!name) continue;
+    const url = (await execFileAsync('git', ['-C', path, 'remote', 'get-url', name])).stdout.trim();
+    if (!url) continue;
+    const identity = await remoteIdentity(resolveRegistrationUrl(url, path), path);
+    if (identity === expected) return true;
+    observed.add(identity);
+  }
+  if (observed.size === 0) return false;
+  // Registrations save either requested or already-expanded URLs, so direct
+  // matches take precedence over applying another rewrite.
+  const expanded = await expandRegistrationUrl(path, remoteUrl, names);
+  return expanded !== '' && observed.has(await remoteIdentity(expanded, path));
 }
 
 /**

@@ -524,7 +524,7 @@ describe('GitHub source plugin', () => {
     });
   });
 
-  test("a wake names the event's repository, also when the selector names none", async () => {
+  test("a wake names its subject's repository, also when the selector names none", async () => {
     const recorded = recorder();
     const github = await adapter(
       config([
@@ -1279,7 +1279,6 @@ describe('GitHub source plugin observing a wait about a branch', () => {
           workflowName: 'land',
           wait: 'branch-green',
           about: { branch: 'dev' },
-          repo: { host: 'github.com', path: 'owner/repo' },
           observedItemKey: item,
         },
         inputs: { head },
