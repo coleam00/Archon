@@ -36,7 +36,6 @@ import {
   execute,
   heldTriggerRun,
   inProcess,
-  processAlive,
   readRows,
   registerTriggerScratch,
   runProcess,
@@ -47,6 +46,8 @@ import {
 import { triggerCommand } from './trigger';
 import { validateWorkflowsCommand } from './validate';
 import { operatorOperationCommand } from './operator-operations';
+import { processHasExited } from '@archon/paths/test-utils';
+import { isPidProvablyGone } from '@archon/paths/process-owner';
 
 registerTriggerScratch();
 
@@ -90,7 +91,7 @@ async function publishPidsAfterConsumerWaits(
     // Allow several consumer polls while the shell is held at the publication gate.
     await Bun.sleep(100);
     expect(consumed).toBe(false);
-    if (process.platform !== 'win32') expect(processAlive(expected[0])).toBe(true);
+    if (process.platform !== 'win32') expect(processHasExited(expected[0])).toBe(false);
   } finally {
     writeFileSync(`${pidFile}.publish`, '');
   }
@@ -149,7 +150,7 @@ describe('trigger durable execution', () => {
       });
       expect(
         readRows(
-          fixture.databasePath,
+          fixture.archonHome,
           "SELECT id FROM remote_agent_workflow_events WHERE event_type='workflow_failed'"
         )
       ).toEqual([]);
@@ -207,7 +208,7 @@ describe('trigger durable execution', () => {
     expect(JSON.parse(run.metadata).inputs).toEqual({ key: 'from-argv', source: 'cli' });
     expect(
       readRows<{ key: string }>(
-        fixture.databasePath,
+        fixture.archonHome,
         `SELECT i.key FROM remote_agent_item_priorities p
            JOIN remote_agent_items i ON i.id = p.item_id`
       )
@@ -363,10 +364,9 @@ describe('trigger durable execution', () => {
         await runScript(serverScript, true);
         await runScript(cliScript);
         await runScript(cliScript);
-        const databasePath = join(archonHome, 'archon.db');
         const runs = await waitFor(() => {
           const rows = readRows<RunRow>(
-            databasePath,
+            archonHome,
             'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs'
           );
           for (const row of rows) if (row.status !== 'completed') activeRuns.add(row.id);
@@ -399,7 +399,7 @@ describe('trigger durable execution', () => {
         expect(first.every(result => result.replay === false)).toBe(true);
         for (const source of [config.sourceInstanceId, webhookSource.sourceInstanceId]) {
           const receipts = readRows<{ delivery_id: string; outcome: string }>(
-            databasePath,
+            archonHome,
             `SELECT delivery_id,outcome FROM remote_agent_start_receipts WHERE source_instance_id='${source}'`
           );
           // A guide mapping that no longer resolves against the recipe body records unmatched receipts.
@@ -435,7 +435,6 @@ describe('trigger durable execution', () => {
     expect(await Bun.spawn(['git', 'init', '-q'], { cwd: projectRoot }).exited).toBe(0);
     const runConfigPath = join(root, 'run-config.json');
     writeFileSync(runConfigPath, JSON.stringify({ env: { TRIGGER_CONFIG_PROOF: 'live-config' } }));
-    const databasePath = join(archonHome, 'archon.db');
     const identity = await inProcess(archonHome, host => triggerCommand(host, 'whoami', [], {}));
     const { runAsUserId } = JSON.parse(identity.stdout) as { runAsUserId: string };
     const forgeConfigPath = join(root, 'forge.json');
@@ -556,7 +555,7 @@ describe('trigger durable execution', () => {
     );
     expect(
       readRows<{ count: number }>(
-        databasePath,
+        archonHome,
         "SELECT count(*) AS count FROM remote_agent_start_receipts WHERE source_instance_id='integration-github'"
       )[0]?.count
     ).toBe(1);
@@ -564,7 +563,7 @@ describe('trigger durable execution', () => {
       expect(await drain(host, 'integration-host')).toHaveLength(1);
     });
     const forgeRun = readRows<RunRow>(
-      databasePath,
+      archonHome,
       'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at'
     )[0];
     expect(forgeRun?.status).toBe('completed');
@@ -611,7 +610,6 @@ nodes:
     expect(await Bun.spawn(['git', 'init', '-q'], { cwd: projectRoot }).exited).toBe(0);
     const identity = await inProcess(archonHome, host => triggerCommand(host, 'whoami', [], {}));
     const { runAsUserId } = JSON.parse(identity.stdout) as { runAsUserId: string };
-    const databasePath = join(archonHome, 'archon.db');
     const packagesRoot = resolve(import.meta.dir, '../../..');
     const bindingWithoutRevision = {
       bindingId: 'order',
@@ -726,7 +724,7 @@ nodes:
     await runProcess(standardScript, projectRoot, archonHome, []);
     expect(
       readRows<{ delivery_id: string; outcome: string }>(
-        databasePath,
+        archonHome,
         "SELECT delivery_id, outcome FROM remote_agent_start_receipts WHERE source_instance_id='integration-orders' ORDER BY delivery_id"
       )
     ).toEqual([
@@ -756,7 +754,7 @@ nodes:
     });
     expect(
       readRows(
-        databasePath,
+        archonHome,
         'SELECT binding_id,preparation_status FROM remote_agent_start_receipt_bindings ORDER BY binding_id'
       )
     ).toEqual([
@@ -766,7 +764,7 @@ nodes:
     ]);
 
     const standardRun = readRows<RunRow>(
-      databasePath,
+      archonHome,
       'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at'
     )[0];
     expect(standardRun?.status).toBe('completed');
@@ -782,7 +780,7 @@ nodes:
     ).toBe('12');
     expect(
       readRows<RequestRow>(
-        databasePath,
+        archonHome,
         'SELECT id,status,launch FROM remote_agent_resource_start_requests'
       )
     ).toHaveLength(1);
@@ -815,7 +813,10 @@ nodes:
         expect(JSON.parse(failed.metadata)).toMatchObject({
           error: 'Process terminated (SIGTERM)',
         });
-        await waitFor(() => (processAlive(ownerPid) ? undefined : true), 'signalled owner to exit');
+        await waitFor(
+          () => (processHasExited(ownerPid) ? true : undefined),
+          'signalled owner to exit'
+        );
         activeRuns.delete(first);
 
         // With the run terminal, the capacity-1 slot admits the next start at once.
@@ -860,7 +861,7 @@ nodes:
       // Git Bash reports MSYS PIDs on Windows, so the PID check is POSIX-only; there the
       // cancel command's own confirmation that the owner's tree stopped is the proof.
       if (process.platform !== 'win32') {
-        for (const pid of pids) expect(processAlive(pid)).toBe(false);
+        for (const pid of pids) expect(processHasExited(pid)).toBe(true);
       }
 
       // The cancelled run released the capacity-1 slot, so a drain admits the queue.
@@ -906,7 +907,7 @@ nodes:
         if (
           process.platform !== 'win32' &&
           runs()[0]?.status === 'cancelled' &&
-          pids.some(processAlive)
+          !pids.every(processHasExited)
         ) {
           released = true;
         }
@@ -959,7 +960,7 @@ nodes:
       expect(abandon.stdout).toContain("Stopped the run's live owner process");
       if (process.platform !== 'win32') {
         expect(abandon.stdout).toContain(`(pid ${String(ownerPid)})`);
-        for (const pid of pids) expect(processAlive(pid)).toBe(false);
+        for (const pid of pids) expect(processHasExited(pid)).toBe(true);
       }
 
       // With the owner gone and the run cancelled, the queued start is admitted.
@@ -1027,7 +1028,7 @@ nodes:
       expect(fixture.runs()[0]?.status).toBe('cancelled');
       if (process.platform !== 'win32') {
         expect(cancel.pid).toBe(ownerPid);
-        for (const pid of pids) expect(processAlive(pid)).toBe(false);
+        for (const pid of pids) expect(processHasExited(pid)).toBe(true);
       }
 
       await inProcess(fixture.archonHome, async host => {
@@ -1049,7 +1050,10 @@ nodes:
         pids = await recordedPids(fixture.pidFile);
         const [ownerPid] = pids;
         process.kill(ownerPid, 'SIGKILL');
-        await waitFor(() => (processAlive(ownerPid) ? undefined : true), 'owner to die');
+        // Wait by the rule cancel and abandon apply, not for `ps` to show a zombie: on Linux a
+        // killed owner can read as a zombie before its socket closes, and a probe then gets
+        // ECONNRESET, which proves nothing. Only a reaped owner fails signal 0 with ESRCH.
+        await waitFor(() => (isPidProvablyGone(ownerPid) ? true : undefined), 'owner to be reaped');
         activeRuns.delete(first);
 
         const cancel = await serverSideCancel(fixture.archonHome, first);
@@ -1079,7 +1083,7 @@ nodes:
         const [ownerPid] = pids;
 
         process.kill(ownerPid, 'SIGKILL');
-        await waitFor(() => (processAlive(ownerPid) ? undefined : true), 'owner to die');
+        await waitFor(() => (isPidProvablyGone(ownerPid) ? true : undefined), 'owner to be reaped');
         activeRuns.delete(first);
         // Nothing settled the row: SIGKILL gives the owner no chance to.
         expect(fixture.runs()[0]?.status).toBe('running');

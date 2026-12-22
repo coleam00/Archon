@@ -15,7 +15,7 @@ You can use your own reverse proxy if it satisfies the contract below. Caddy is 
 
 Forward to Archon's **configured app port** (`PORT`), preserving the request path. Docker defaults to **3000**; local development defaults to **3090** (worktrees may allocate another port). See [Start the server](/deployment/local/#start-the-server). Serve the UI and API at the same public origin.
 
-Keep the upstream private so clients cannot bypass the proxy. For a proxy on the same host, use `HOST=127.0.0.1`. A container proxy needs a reachable container interface, but the app's host port must not be exposed publicly. The base Compose file publishes the app port on every interface; in `docker-compose.override.yml`, replace that mapping with a loopback-only one:
+Keep the upstream private so clients cannot bypass the proxy. Unless Web authentication gates the API, Archon binds `127.0.0.1` when `HOST` is unset, so a proxy on the same host needs nothing; that includes login-UI-only installs (`ARCHON_WEB_AUTH_REQUIRED=false`). When Web authentication gates the API the default is `0.0.0.0`: set `HOST=127.0.0.1` for a proxy on the same host. A proxy on another machine, or a browser on the Windows host reaching Archon inside WSL2, needs `HOST=0.0.0.0`; keep the port reachable only from the proxy. The Docker image sets `HOST=0.0.0.0`. A container proxy needs a reachable container interface, but the app's host port must not be exposed publicly. The base Compose file publishes the app port on every interface; in `docker-compose.override.yml`, replace that mapping with a loopback-only one:
 
 ```yaml
 services:
@@ -31,6 +31,7 @@ The `!override` tag replaces the base file's `ports` list instead of merging wit
 | `GET /api/health` | Forward without interactive authentication for load-balancer and uptime checks. This is the Docker/production health endpoint. |
 | `/webhooks/*` | Forward without interactive authentication. Preserve the raw body and the provider's signature, secret, event, and delivery headers. |
 | `/api/stream/*` | Forward with response buffering off and timeouts that allow long-lived SSE connections. Apply the same access boundary as other protected API routes. |
+| `/mcp`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server/api/auth`, `/api/auth/oauth2/*` | Forward without interactive authentication. Archon checks `/mcp` credentials itself, and hosted MCP clients read the OAuth discovery documents and call the OAuth endpoints before they hold any. |
 | `/api/auth/*` | Forward login/session requests and cookies to Archon when using web auth; do not put them behind a proxy login that prevents users reaching Archon's login. |
 | Other `/api/*`, UI pages, and assets | Forward normally, with the authentication posture described below. |
 
@@ -75,11 +76,11 @@ The proxy does not need its own login when that gate is enabled, but **it must s
 
 Without web auth, or with its API gate disabled, the proxy must provide the access boundary for a network-accessible UI and API. Use the authentication options in the [Docker guide](/deployment/docker/#protect-the-web-ui), or your proxy's equivalent, while keeping health checks and webhooks reachable. A reverse proxy alone does not add authentication.
 
-Archon's application code does not read `X-Forwarded-*` headers as an access or identity contract. For Better Auth behind a fixed-origin proxy, set **`BETTER_AUTH_URL=https://archon.example.com`** to the public origin instead of relying on the upstream HTTP URL. Preserve session cookies. `BETTER_AUTH_TRUSTED_ORIGINS` is for additional allowed origins, not a replacement for the public URL. See the [configuration reference](/reference/configuration/#web-ui-login-better-auth-optional) for signup policy and auth settings.
+Archon's application code does not read `X-Forwarded-*` headers as an access or identity contract. It reads `X-Forwarded-For` only to tell clients apart for the OAuth client-registration rate limit, and only when the proxy connects from a loopback or private address: then the client is the rightmost entry that is not itself a loopback or private address, the one the nearest trusted proxy wrote. Entries to its left come from the client and are ignored. Append the address the proxy saw (Caddy does by default). A proxy or tunnel that does not, or that reaches Archon from a public address, makes every client share one registration limit. Set **`ARCHON_PUBLIC_URL=https://archon.example.com`** (with any `ARCHON_BASE_PATH` prefix) to the public URL: Better Auth trusts its origin, so a login from the public `https` page is accepted although the upstream request is plain HTTP, and hosted AI clients reach `/mcp` under it ([Public URL for hosted AI clients](/deployment/public-url/)). Preserve session cookies. `BETTER_AUTH_TRUSTED_ORIGINS` is for additional allowed origins, not a replacement for the public URL. See the [configuration reference](/reference/configuration/#web-ui-login-better-auth-optional) for signup policy and auth settings.
 
 ## Community example: Traefik labels
 
-This **community example is not a supported profile**. It assumes Traefik v3 with the Docker provider, a `websecure` HTTPS entry point and TLS certificates already configured, and a shared Docker network named `archon-network`. It uses **Archon's web auth with the API gate enabled**, `BETTER_AUTH_URL` set to the public origin, and the default identity header. Add these labels to your app service; adjust the host, network, and port to your deployment.
+This **community example is not a supported profile**. It assumes Traefik v3 with the Docker provider, a `websecure` HTTPS entry point and TLS certificates already configured, and a shared Docker network named `archon-network`. It uses **Archon's web auth with the API gate enabled**, `ARCHON_PUBLIC_URL` set to the public URL, and the default identity header. Add these labels to your app service; adjust the host, network, and port to your deployment.
 
 ```yaml
 labels:

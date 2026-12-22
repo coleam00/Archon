@@ -5,12 +5,10 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   checkPaths,
-  checkTracker,
   findSurfaceSites,
   findWebCalls,
   type ReaderSurface,
   repositoryLayout,
-  type CommandResult,
   type SurfaceLayout,
 } from './check-operator-surface';
 import type { OperatorSurfacePath } from './operator-surface-paths';
@@ -231,7 +229,7 @@ describe('the closed list', () => {
     kind: 'writer',
     surface: 'server',
     name: 'renameProject',
-    reason: { leftover: 7807 },
+    reason: 'install-config',
   };
   const found = [{ surface: SERVER, writers: SERVER.writers[0]!, name: 'renameProject' }];
 
@@ -239,9 +237,9 @@ describe('the closed list', () => {
     expect(checkPaths({ ...base, paths: [writer] })).toEqual([
       'operator-surface-paths.ts lists writer server renameProject, which no longer exists; remove the entry.',
     ]);
-    expect(checkPaths({ ...base, writers: found, paths: [] })[0]).toContain(
-      'routeWriters.renameProject has no entry'
-    );
+    expect(checkPaths({ ...base, writers: found, paths: [] })).toEqual([
+      `${WRITERS}: routeWriters.renameProject has no entry on operator-surface-paths.ts; make it an operation on the operator table, or add it, with its reason, to operator-surface-paths.ts.`,
+    ]);
     expect(checkPaths({ ...base, writers: found, paths: [writer] })).toEqual([]);
     // A writer of the same name on another surface is another path.
     expect(
@@ -264,7 +262,7 @@ describe('the closed list', () => {
       kind: 'import',
       file: site.file,
       module: site.module,
-      reason: { outOfScope: 'internal-engine' },
+      reason: 'internal-engine',
     };
     expect(checkPaths({ ...base, operations, sites: [site], paths: [entry] })).toEqual([]);
   });
@@ -291,40 +289,19 @@ describe('the closed list', () => {
       kind: 'web',
       method: 'post',
       path: '/api/codebases',
-      reason: { leftover: 7807 },
+      reason: 'install-config',
     };
     expect(checkPaths({ ...base, webCalls: webCalls.slice(0, 3), paths: [listed] })).toEqual([]);
   });
-});
 
-describe('the tracker step', () => {
-  const paths: OperatorSurfacePath[] = [
-    { kind: 'writer', surface: 'server', name: 'a', reason: { leftover: 1 } },
-    { kind: 'writer', surface: 'cli', name: 'b', reason: { leftover: 1 } },
-    { kind: 'writer', surface: 'chat', name: 'c', reason: { outOfScope: 'reads' } },
-  ];
-  const answering =
-    (result: Partial<CommandResult>) =>
-    (args: readonly string[]): CommandResult => {
-      expect(args).toEqual(['issue', 'view', '1', '--repo', 'coleam00/Archon', '--json', 'state']);
-      return { status: 0, stdout: '', stderr: '', ...result };
+  test('a reason is a lane rule; a temporary leftover does not compile', () => {
+    // The scripts type-check is the assertion: it fails on an unused directive the day a
+    // leftover-shaped reason compiles again.
+    const leftover: OperatorSurfacePath = {
+      ...writer,
+      // @ts-expect-error a path off the table is out of scope under a named rule; there are no leftovers
+      reason: { leftover: 1 },
     };
-
-  test('an open leftover passes; a closed one fails', () => {
-    expect(checkTracker(paths, answering({ stdout: '{"state":"OPEN"}' }))).toEqual([]);
-    expect(checkTracker(paths, answering({ stdout: '{"state":"CLOSED"}' }))).toEqual([
-      'Issue #1 is closed, but its 2 leftover entries are still on operator-surface-paths.ts and the sites still exist: finish removing them, or name the open item that will.',
-    ]);
-  });
-
-  test('a tracker it cannot read fails instead of passing', () => {
-    for (const result of [
-      { status: 1, stderr: 'HTTP 401: Bad credentials' },
-      { status: null, error: new Error('spawnSync gh ENOENT') },
-      { stdout: 'not json' },
-    ]) {
-      const [problem] = checkTracker(paths, answering(result));
-      expect(problem).toStartWith('Could not read whether issue #1 (2 leftover entries) is open');
-    }
+    void leftover;
   });
 });

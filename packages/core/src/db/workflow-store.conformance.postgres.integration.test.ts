@@ -32,6 +32,7 @@ import {
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
 import { describeSqlItemAskConformance } from './item-asks.conformance';
 import { describeSqlAttentionClaimConformance } from './attention-claims.conformance';
+import { describeSqlAttentionObserverConformance } from './attention-observers.conformance';
 import { describeSqlAttentionSequenceConformance } from './attention-sequence.conformance';
 import {
   describeSqlRunEventRetentionConformance,
@@ -42,7 +43,10 @@ import {
   expectHandedOnOnce,
   incompleteHandOff,
 } from './item-stops.conformance';
+import { describeSqlItemStopPreservationConformance } from './item-stop-preservation.conformance';
 import { describeSqlItemStopHandOffConformance } from './item-stop-handoff.conformance';
+import { describeSqlRefusedRestartStopConformance } from './refused-restart-stops.conformance';
+import { describeSqlFoldedRefusedStartConformance } from './folded-refused-starts.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
@@ -56,8 +60,11 @@ import {
   describeSqlItemEndConformance,
 } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
+import { describeRefusalStandingConformance } from './refused-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
 import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
+import { describeSqlAdmissionReportConformance } from './admission-reports.conformance';
+import { ADMISSION_LOCK_KEY } from './resource-slots';
 import { describeEngineResumeCheckoutConformance } from '../workflows/engine-resume-checkout.conformance';
 import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
 import {
@@ -71,6 +78,7 @@ import {
   wakeReceipt,
 } from './item-waits.conformance';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
+import { liveAdmissionRunsSql } from './resource-slots';
 import { getSchemaSQL } from './bundled-schema';
 import { endPgPool } from '../test/end-pg-pool';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
@@ -97,9 +105,33 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
       }
     };
+    // Admission's lock, held in a transaction on a connection of its own.
+    const holdAdmission = async () => {
+      const holder = new Pool({ connectionString: url.toString(), max: 1 });
+      const client = await holder.connect();
+      await client.query('BEGIN');
+      await client.query(`SELECT pg_advisory_xact_lock(${ADMISSION_LOCK_KEY})`);
+      return {
+        held: async () =>
+          (
+            await db.query<{ held: boolean }>(
+              `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
+                   AND objid = ${ADMISSION_LOCK_KEY} AND pid <> pg_backend_pid()) AS held`
+            )
+          ).rows[0]?.held === true,
+        release: async () => {
+          try {
+            await client.query('ROLLBACK');
+          } finally {
+            client.release();
+            await endPgPool(holder);
+          }
+        },
+      };
+    };
     try {
       const harness = await makeSqlConformanceHarness(db, postgresDialect, 'postgresql', close);
-      return { ...harness, db, url: url.toString() };
+      return { ...harness, db, url: url.toString(), holdAdmission };
     } catch (error) {
       await close();
       throw error;
@@ -314,7 +346,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
             transaction(query =>
               callback(async <T>(sql: string, params?: unknown[]) => {
                 const result = await query<T>(sql, params);
-                if (!intercepted && sql.includes('SELECT w.id, w.status, w.metadata')) {
+                if (!intercepted && sql === liveAdmissionRunsSql()) {
                   intercepted = true;
                   entered.resolve();
                   await release.promise;
@@ -402,9 +434,11 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       interception.mockRestore();
       interception = undefined;
       let ended = false;
-      unlink = store.withdrawItemLink({ linkId, via: 'cli', by: null, fromRun: null }).then(() => {
-        ended = true;
-      });
+      unlink = store
+        .withdrawItemLink({ linkId, via: 'cli', by: null, byProof: null, fromRun: null })
+        .then(() => {
+          ended = true;
+        });
       let waiting = false;
       for (let attempt = 0; attempt < 200 && !waiting && !ended; attempt++) {
         const result = await db.query<{ waiting: boolean }>(
@@ -435,10 +469,14 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   });
   describeSqlItemAskConformance(makeHarness);
   describeSqlAttentionClaimConformance(makeHarness);
+  describeSqlAttentionObserverConformance(makeHarness);
   describeSqlAttentionSequenceConformance(makeHarness);
   describeSqlItemWaitConformance(makeHarness);
   describeSqlItemStopConformance(makeHarness);
+  describeSqlItemStopPreservationConformance(makeHarness);
   describeSqlItemStopHandOffConformance(makeHarness);
+  describeSqlRefusedRestartStopConformance(makeHarness);
+  describeSqlFoldedRefusedStartConformance(makeHarness);
   describeSqlDerivedItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
@@ -449,6 +487,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlRunEventRetentionConformance(makeHarness);
   describeSqlUsageHistoryConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
+  describeRefusalStandingConformance(makeHarness);
   test('a hand start release counts from its commit: a poll during it reads the last commit', async () => {
     const harness = await makeHarness();
     const other = new Pool({ connectionString: harness.url, max: 1 });
@@ -548,6 +587,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlLaunchRecordConformance(makeHarness);
   describeSqlChildItemRefusalConformance(makeHarness);
   describeSqlAdmissionOrderConformance(makeHarness);
+  describeSqlAdmissionReportConformance(makeHarness);
   describeEngineResumeCheckoutConformance(makeHarness);
   // Each claim locks the rows it selects, so a resume committed while it waits leaves the
   // row failing the claim's guards and nothing is claimed.

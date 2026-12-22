@@ -39,7 +39,9 @@ mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
 }));
 
-const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(async () => {});
+const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(
+  async () => 'answered'
+);
 
 const mockGetOrCreateConversation = mock(async () => ({
   id: 'conv-1',
@@ -87,6 +89,7 @@ mock.module('@archon/core', () => ({
 
 const mockCloneRepository = mock(async () => ({ ok: true, value: undefined }));
 mock.module('@archon/git', () => ({
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   isWorktreePath: mock(async () => false),
   cloneRepository: mockCloneRepository,

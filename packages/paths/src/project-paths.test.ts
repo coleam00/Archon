@@ -542,6 +542,41 @@ describe('createProjectSourceSymlink', () => {
     );
   });
 
+  // Parallel first registrations of one checkout each create the structure and the link.
+  test.skipIf(isWindows)('links once when concurrent callers name the same target', async () => {
+    for (let round = 0; round < 10; round++) {
+      await removeTempTree(tempArchonHome);
+      await Promise.all(
+        Array.from({ length: 10 }, async () => {
+          await ensureProjectStructure('acme', 'widget');
+          await createProjectSourceSymlink('acme', 'widget', tempTarget);
+        })
+      );
+      expect(await readlink(getProjectSourcePath('acme', 'widget'))).toBe(tempTarget);
+    }
+  });
+
+  test.skipIf(isWindows)('refuses every concurrent caller naming the losing target', async () => {
+    const otherTarget = join(tempTarget, 'other-target');
+    await mkdir(otherTarget, { recursive: true });
+    const targets = Array.from({ length: 10 }, (_, i) => (i % 2 ? otherTarget : tempTarget));
+    const results = await Promise.allSettled(
+      targets.map(async target => {
+        await ensureProjectStructure('acme', 'widget');
+        await createProjectSourceSymlink('acme', 'widget', target);
+      })
+    );
+
+    const winner = await readlink(getProjectSourcePath('acme', 'widget'));
+    results.forEach((result, i) => {
+      if (targets[i] === winner) expect(result.status).toBe('fulfilled');
+      else
+        expect(result.status === 'rejected' && result.reason).toBeInstanceOf(
+          ProjectSourceOccupiedError
+        );
+    });
+  });
+
   // Two spellings of one directory: `real/repo`, and `alias/repo` through a linked parent
   // (as macOS `/tmp` is a link to `/private/tmp`).
   async function twoSpellings(): Promise<{ real: string; alias: string }> {

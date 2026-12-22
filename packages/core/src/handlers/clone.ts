@@ -24,6 +24,8 @@ import {
   trustRegisteredPath,
   inspectRemoteBranch,
   inspectRemoteDefaultBranch,
+  localBranchExists,
+  toBranchName,
   validateBranchName,
   ConfiguredBaseBranchNotFoundError,
   InvalidBaseBranchError,
@@ -44,7 +46,7 @@ import {
   findCodebaseForCheckoutPath,
   repositoryRegistrationPath,
 } from '../services/codebase-checkout-resolver';
-import { assertAbsoluteDefaultCwd, moveProjectRemedy } from '../utils/codebase-path';
+import { assertAbsoluteDefaultCwd, missingCheckoutMessage } from '../utils/codebase-path';
 import {
   allocateProjectName,
   type ProjectIdentity,
@@ -63,6 +65,8 @@ import {
   slugifyFolderName,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { shellWord } from '@archon/workflows/shell-word';
+import { operatorDeclarations } from '../operations/operator-declarations';
 import { parseGitRemote } from '@archon/paths/git-remote';
 import { findCommandFiles } from '../utils/commands';
 import { createLogger } from '@archon/paths';
@@ -148,11 +152,17 @@ function localCloneSource(url: string): string | null {
   return isAbsolute(url) || url.startsWith('.') ? resolve(url) : null;
 }
 
-export function rejectExistingChoice(options: RegistrationOptions): void {
+/** The one rule for which initial-registration choices a repeat registration of `existing` refuses. */
+export function rejectExistingChoice(existing: Codebase, options: RegistrationOptions): void {
+  const { projectRename: rename, projectSet: set } = operatorDeclarations;
+  const name = options.name?.trim(); // An empty name is no name, as on first registration.
+  if (name && name !== existing.name)
+    throw new ProjectRegistrationError(
+      `This path is already registered as project "${existing.name}"; name applies only to initial registration. Rename it with ${rename.name} (on the CLI: \`archon ${rename.cli.command.join(' ')} --project ${existing.id} --name ${shellWord(name)}\`), or name it "${existing.name}".`
+    );
   if (options.baseBranch !== undefined)
     throw new ProjectRegistrationError(
-      'baseBranch (--base-branch) applies only to initial registration; this project is already registered. Change it with projectSet ' +
-        "(on the CLI: `archon project set --project <id|name> --base-branch <name>`), or set a run's base (--base) for one run."
+      `baseBranch applies only to initial registration; this project is already registered. Change it with ${set.name} (on the CLI: \`archon ${set.cli.command.join(' ')} --project <id|name> --base-branch <name>\`), or set a run's base for one run.`
     );
 }
 
@@ -181,13 +191,18 @@ async function findRegisteredRemote(
   return owner;
 }
 
-/** Refuse an invalid branch name, or one the selected remote lacks; a missing or unreachable
- * remote only warns. Registration and `setProjectBaseBranch` both apply this one rule. */
+/** Registration and `setProjectBaseBranch` refuse an invalid branch name, or one missing where
+ * runs read it: the selected remote, or with no remote the local repository (a Git failure throws,
+ * never refuses). An unreachable remote, or several with none selected, only warns. */
 export async function validateBaseBranch(path: string, branch: string): Promise<void> {
   await validateBaseBranchSyntax(branch);
-  const { selected: remote } = await registrationRemotes(path);
+  const { selected: remote, names } = await registrationRemotes(path);
+  if (!remote && names.length === 0) {
+    if (await localBranchExists(toRepoPath(path), toBranchName(branch))) return;
+    throw new ConfiguredBaseBranchNotFoundError(branch, null);
+  }
   if (!remote) {
-    getLog().warn({ path }, 'registration.base_branch_no_remote');
+    getLog().warn({ path, remotes: names }, 'registration.base_branch_remote_ambiguous');
     return;
   }
   const result = await inspectRemoteBranch(
@@ -403,7 +418,7 @@ async function reuseRegisteredCheckout(
   options: CloneOptions,
   appSource: ReturnType<typeof appRepository>
 ): Promise<RegisterResult> {
-  rejectExistingChoice(options);
+  rejectExistingChoice(existing, options);
   const identity = resolveRepoProjectIdentity(existing.name, existing.default_cwd);
   const managedSource = identity && getProjectSourcePath(identity.owner, identity.repo);
   const isManaged =
@@ -419,7 +434,7 @@ async function reuseRegisteredCheckout(
   if (missing) {
     if (!identity || !isManaged)
       throw new ProjectRegistrationError(
-        `Project "${existing.name}" checkout is missing at ${existing.default_cwd}. Restore that checkout, or move the project: ${moveProjectRemedy(existing.name)}.`
+        missingCheckoutMessage(existing.name, existing.default_cwd)
       );
     const remoteUrl = existing.repository_url ?? workingUrl;
     await assertSavedCheckoutRemote(existing.default_cwd, remoteUrl, managedSource);
@@ -452,15 +467,12 @@ async function assertCloneDestinationAvailable(targetPath: string): Promise<void
 }
 
 async function validateBaseBranchSyntax(baseBranch: string | undefined): Promise<void> {
-  if (baseBranch !== undefined) {
-    try {
-      await validateBranchName(baseBranch);
-    } catch (error) {
-      if (error instanceof InvalidBaseBranchError)
-        throw new ProjectRegistrationError(error.message);
-      throw error;
-    }
-  }
+  if (baseBranch === undefined) return;
+  await validateBranchName(baseBranch).catch((error: unknown) => {
+    throw error instanceof InvalidBaseBranchError
+      ? new ProjectRegistrationError(error.message)
+      : error;
+  });
 }
 
 /**
@@ -567,12 +579,59 @@ export async function registerRepository(
 
   // Git's physical common directory proves linked-checkout ownership without
   // conflating separate clones, remotes, names, or branches (#1192).
-  const existing = await findCodebaseForCheckoutPath(localPath, {
-    findCodebaseByDefaultCwd: codebases.findCodebaseByDefaultCwd,
-    listCodebaseClaims: codebases.listCodebaseClaims,
-  });
+  const findRegistered = (): Promise<Codebase | null> =>
+    findCodebaseForCheckoutPath(localPath, {
+      findCodebaseByDefaultCwd: codebases.findCodebaseByDefaultCwd,
+      listCodebaseClaims: codebases.listCodebaseClaims,
+    });
+  const existing = await findRegistered();
   if (existing) return existingRepository(existing, options);
 
+  const { codebase, created } = await createRepositoryRow(
+    codebases,
+    localPath,
+    options,
+    findRegistered
+  ).catch(async (error: unknown) => ({
+    codebase: await registeredAfterFailure(error, findRegistered, localPath),
+    created: false,
+  }));
+  if (!created) return existingRepository(codebase, options);
+  return loadRepositoryCommands(
+    codebases,
+    codebase,
+    codebase.default_cwd,
+    codebase.repository_url,
+    false
+  );
+}
+
+/**
+ * The project a registration that failed after reading "not registered" lost to, else its
+ * own error. That read runs outside the store's lock, so a concurrent registration of the
+ * same path can commit between it and any later step. Every refusal that follows is then
+ * really "already registered", which the lookup decides, never the error.
+ */
+async function registeredAfterFailure(
+  error: unknown,
+  findRegistered: () => Promise<Codebase | null>,
+  path: string
+): Promise<Codebase> {
+  const winner = await findRegistered().catch((lookupError: unknown) => {
+    getLog().warn({ err: lookupError, path }, 'registration.relookup_failed');
+    throw error;
+  });
+  if (!winner) throw error;
+  return winner;
+}
+
+/** Claim a name, create storage and insert the row, unless the checkout got registered. */
+async function createRepositoryRow(
+  codebases: IWorkflowHostStore['codebases'],
+  localPath: string,
+  options: RegistrationOptions,
+  findRegistered: () => Promise<Codebase | null>
+): Promise<{ codebase: Codebase; created: boolean }> {
   const registeredPath = await repositoryRegistrationPath(localPath);
   if (registeredPath !== localPath) {
     await assertRegistrableCheckout(registeredPath);
@@ -598,6 +657,11 @@ export async function registerRepository(
     name: options.name?.trim() || registrationName(registeredPath, remoteUrl),
     default_cwd: registeredPath,
   });
+  // The name came from the claims read just now. A registration of this checkout that
+  // committed before that read made this caller claim a free `-2` name: storage created under
+  // it would belong to nothing. One that commits later took the same name, and its storage.
+  const registered = await findRegistered();
+  if (registered) return { codebase: registered, created: false };
   await createRegisteredProjectStorage(name, registeredPath);
 
   // default_cwd is the real local path (not the symlink)
@@ -607,7 +671,7 @@ export async function registerRepository(
     default_cwd: registeredPath,
     default_branch: options.baseBranch ?? null,
   });
-  return loadRepositoryCommands(codebases, codebase, registeredPath, remoteUrl, false);
+  return { codebase, created: true };
 }
 
 /** Trust `path` for Git and refuse it unless Git reads it as a repository. */
@@ -625,7 +689,7 @@ export async function existingRepository(
   existing: Codebase,
   options: RegistrationOptions
 ): Promise<RegisterResult> {
-  rejectExistingChoice(options);
+  rejectExistingChoice(existing, options);
   if (existing.repository_url)
     await assertCheckoutRemote(existing.default_cwd, existing.repository_url);
   return existingRegistration(existing);
@@ -725,9 +789,7 @@ export async function registerFolder(
   options: RegistrationOptions = {}
 ): Promise<RegisterResult> {
   if (options.baseBranch !== undefined)
-    throw new ProjectRegistrationError(
-      'Folder projects have no base branch; remove baseBranch (--base-branch).'
-    );
+    throw new ProjectRegistrationError('Folder projects have no base branch; remove baseBranch.');
   // `canonicalPath` is the one canonicalizer for `default_cwd`; the CLI
   // gate, `archon doctor` and the `projectAdd` operation all resolve through it, so a
   // symlinked root (macOS `/tmp` → `/private/tmp`) or a Windows 8.3 short path
@@ -748,38 +810,27 @@ export async function registerFolder(
     throw new ProjectRegistrationError(`Path is not a directory: ${resolvedPath}`);
   }
 
-  // Already registered by path — return the existing record unchanged.
-  const existing = await codebases.findCodebaseByDefaultCwd(resolvedPath);
-  if (existing) {
-    if (existing.kind !== 'folder') {
-      throw new ProjectRegistrationError(
-        `Project "${existing.name}" is already registered as a repo at ${resolvedPath}; cannot register it as a folder project.`
-      );
-    }
-    rejectExistingChoice(options);
-    return existingRegistration(existing);
-  }
+  const choice = { ...options, name };
+  const findRegistered = (): Promise<Codebase | null> =>
+    codebases.findCodebaseByDefaultCwd(resolvedPath);
+  const existing = await findRegistered();
+  if (existing) return existingFolder(existing, resolvedPath, choice);
 
-  const projectName = await claimProjectName(codebases, {
-    kind: 'folder',
-    name: name?.trim() || basename(resolvedPath),
-    default_cwd: resolvedPath,
-  });
-  const slug = slugifyFolderName(projectName);
+  const { codebase, created } = await createFolderRow(
+    codebases,
+    resolvedPath,
+    name,
+    findRegistered
+  ).catch(async (error: unknown) => ({
+    codebase: await registeredAfterFailure(error, findRegistered, resolvedPath),
+    created: false,
+  }));
+  if (!created) return existingFolder(codebase, resolvedPath, choice);
 
-  // Create the _folder/<slug>/{artifacts,logs} storage structure (no source/,
-  // no worktrees/ — folder projects are never git-isolated).
-  await ensureFolderProjectStructure(slug);
-
-  const codebase = await codebases.createCodebase({
-    name: projectName,
-    default_cwd: resolvedPath,
-    kind: 'folder',
-  });
-
+  const slug = slugifyFolderName(codebase.name);
   getLog().info(
     {
-      name: projectName,
+      name: codebase.name,
       path: resolvedPath,
       id: codebase.id,
       slug,
@@ -797,4 +848,47 @@ export async function registerFolder(
     commandCount: 0,
     alreadyExisted: false,
   };
+}
+
+/** Claim a name, create storage and insert the row, unless the folder got registered. */
+async function createFolderRow(
+  codebases: IWorkflowHostStore['codebases'],
+  resolvedPath: string,
+  name: string | undefined,
+  findRegistered: () => Promise<Codebase | null>
+): Promise<{ codebase: Codebase; created: boolean }> {
+  const projectName = await claimProjectName(codebases, {
+    kind: 'folder',
+    name: name?.trim() || basename(resolvedPath),
+    default_cwd: resolvedPath,
+  });
+  // As in createRepositoryRow: a registration of this folder that committed before the claims
+  // were read made this caller claim a free `-2` name, whose storage would belong to nothing.
+  const registered = await findRegistered();
+  if (registered) return { codebase: registered, created: false };
+
+  // Create the _folder/<slug>/{artifacts,logs} storage structure (no source/,
+  // no worktrees/ — folder projects are never git-isolated).
+  await ensureFolderProjectStructure(slugifyFolderName(projectName));
+  const codebase = await codebases.createCodebase({
+    name: projectName,
+    default_cwd: resolvedPath,
+    kind: 'folder',
+  });
+  return { codebase, created: true };
+}
+
+/** The answer for a folder path a project already holds: a repo row refuses, else unchanged. */
+function existingFolder(
+  existing: Codebase,
+  path: string,
+  options: RegistrationOptions
+): RegisterResult {
+  if (existing.kind !== 'folder') {
+    throw new ProjectRegistrationError(
+      `Project "${existing.name}" is already registered as a repo at ${path}; cannot register it as a folder project.`
+    );
+  }
+  rejectExistingChoice(existing, options);
+  return existingRegistration(existing);
 }

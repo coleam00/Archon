@@ -1,7 +1,8 @@
 /**
  * Back up the install, and list the backups in a directory: two operator operations, each the
  * implementation of its declaration in `./operator-declarations`. Restoring one is the third,
- * in `./home-restore`, which shares this family's refusals and manifest reader.
+ * in `./home-restore`, which shares this family's refusals and manifest reader; compacting the
+ * store is the fourth, in `./home-compact`.
  *
  * A backup is one directory, `<to>/archon-backup-<stamp>/`, holding `archon.db` (a consistent
  * copy, checked with `quick_check`), `files/` (the operator-owned files of the home, as
@@ -67,7 +68,7 @@ export const homeBackupRefusalSchema = z.discriminatedUnion('code', [
     message: z.string(),
     store: z.enum(['postgresql', 'files']),
   }),
-  /** The SQLite store has not been created yet, so there is nothing to back up. */
+  /** The SQLite store has not been created yet, so there is nothing to back up or compact. */
   z.object({ code: z.literal('store_absent'), message: z.string() }),
   /** The destination is inside the home, and the caller did not say so on purpose. */
   z.object({ code: z.literal('destination_inside_home'), message: z.string() }),
@@ -85,37 +86,50 @@ export const homeBackupRefusalSchema = z.discriminatedUnion('code', [
     message: z.string(),
     missing: z.array(z.string()),
   }),
-  /** Restore: a server runs for this home and holds its store. */
+  /** Restore and compact: a server runs for this home and holds its store. */
   z.object({
     code: z.literal('server_running'),
     message: z.string(),
     pid: z.number(),
     port: z.number(),
   }),
-  /** Restore: a waker may still open the store; `record` is what says so (`wakerAbsence`). */
+  /** Restore and compact: a waker may still open the store; `record` is what says so (`wakerAbsence`). */
   z.object({
     code: z.literal('waker_may_run'),
     message: z.string(),
     record: z.enum(['store', 'job', 'once', 'watch', 'unreadable']),
     path: z.string().optional(),
   }),
-  /** Restore: the install hold is set, and restore cannot tell whether its setter still runs. */
+  /** Restore and compact: the install hold is set, and the operation cannot tell whether its setter still runs. */
   z.object({
     code: z.literal('install_held'),
     message: z.string(),
     setBy: z.string(),
     setAt: z.string(),
   }),
-  /** Restore: runs go on in a process that holds the store: `live`, or `waiting` on a hold. */
+  /** Restore and compact: the store records runs as `live`, or `waiting` on a hold. */
   z.object({
     code: z.literal('runs_live'),
     message: z.string(),
     runs: z.array(z.object({ runId: z.string(), state: z.enum(['live', 'waiting']) })),
   }),
-  /** Restore: a connection, which no record names, has the store open. */
+  /** Restore and compact: a connection, which no record names, has the store open. */
   z.object({ code: z.literal('store_in_use'), message: z.string() }),
-  /** Restore: the current store exists but does not open read-only, so its runs cannot be read. */
+  /** Restore and compact: the current store exists but does not open read-only, so its runs cannot be read. */
   z.object({ code: z.literal('store_unreadable'), message: z.string(), reason: z.string() }),
+  /** Compact: the store is not a SQLite file, so there is nothing Archon compacts. */
+  z.object({
+    code: z.literal('store_not_compactable'),
+    message: z.string(),
+    store: z.enum(['postgresql', 'files']),
+  }),
+  /** Compact: the home's volume has less free space than the rewrite needs. */
+  z.object({
+    code: z.literal('disk_insufficient'),
+    message: z.string(),
+    freeBytes: z.number(),
+    neededBytes: z.number(),
+  }),
   inputInvalidRefusalSchema,
 ]);
 export type BackupRefusal = z.infer<typeof homeBackupRefusalSchema>;
@@ -139,12 +153,14 @@ export const backupRefusals = refusalSet({
     runs_live: 'conflict',
     store_in_use: 'conflict',
     store_unreadable: 'conflict',
+    store_not_compactable: 'conflict',
+    disk_insufficient: 'conflict',
     input_invalid: 'invalid',
   },
   described: {
-    forbidden: 'Only the operator or an admin may back up, list or restore the install',
+    forbidden: 'Only the operator or an admin may back up, list, restore or compact the install',
     conflict:
-      'The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store',
+      'The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store; for a compact, also: the store is not SQLite, or the disk has too little free space',
     invalid:
       'The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read',
     unknown: 'The directory to list, or the backup to restore, does not exist',
@@ -354,7 +370,7 @@ function destinationRefusal(
   )
     return refuse({
       code: 'destination_inside_home',
-      message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass insideHome (--inside-home) to mean it.`,
+      message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass insideHome to mean it.`,
     });
   // Even where the home is meant, a backup cannot go inside an entry it copies.
   const copiedInto = sources.find(source =>
@@ -363,7 +379,7 @@ function destinationRefusal(
   if (copiedInto !== undefined)
     return refuse({
       code: 'destination_inside_home',
-      message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with insideHome (--inside-home).`,
+      message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with insideHome.`,
     });
   return undefined;
 }

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { describe, test, expect, mock, beforeEach, afterAll, spyOn } from 'bun:test';
+import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { SSEStreamingApi } from 'hono/streaming';
 import type { ConversationLockManager } from '@archon/core';
@@ -44,6 +45,9 @@ mock.module('../auth', () => ({
   getSignupMode: () => 'disabled',
   isApiGateEnabled: () => apiGateEnabled,
   installHasDistinctUsers: () => ownershipEnforced,
+  getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
+  verifyMcpAccessToken: async () => null,
+  webPersonOf: async () => null,
 }));
 
 // `X-Archon-User: alice` resolves to `user-alice`. `usersDown` simulates the
@@ -111,7 +115,7 @@ function conversation(overrides: Partial<ConversationRow> = {}): ConversationRow
 // Platform ids are unique per platform only, so two rows can share one. The
 // platform-agnostic lookup must reject collisions.
 let rows: ConversationRow[] = [conversation()];
-let mockArchonHome = '/tmp/.archon';
+let mockArchonHome = getArchonHome();
 
 async function findUniqueConversation(platformId: string): Promise<ConversationRow | null> {
   const matches = rows.filter(r => r.platform_conversation_id === platformId);
@@ -154,6 +158,7 @@ let runTranscript = false;
 const mockIsRunTranscriptConversation = mock(async (_id: string) => runTranscript);
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
@@ -185,7 +190,7 @@ mock.module('@archon/core', () => ({
   generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   isPerUserGitHubEnabled: () => false,
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   createLogger: noopLogger,
 }));
 
@@ -199,13 +204,14 @@ mock.module('@archon/paths', () => ({
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   getArchonHome: () => mockArchonHome,
 }));
 
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
@@ -230,6 +236,7 @@ mock.module('@archon/core/db/isolation-environments', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -407,7 +414,7 @@ beforeEach(() => {
   authInstance = null;
   runTranscript = false;
   rows = [conversation()];
-  mockArchonHome = '/tmp/.archon';
+  mockArchonHome = getArchonHome();
   mockFindConversationByPlatformId.mockReset();
   mockFindConversationByPlatformId.mockImplementation(findUniqueConversation);
   mockGetConversationByPlatformId.mockReset();

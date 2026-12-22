@@ -134,6 +134,7 @@ export interface TemplateBinding {
   owner: DagNode;
   name: string;
   path: string;
+  value: unknown;
 }
 
 export interface TemplateValueSlot {
@@ -206,7 +207,7 @@ function slotEmitter(node: DagNode, callbacks: WalkCallbacks, prefix: string): S
   };
   const bindings: SlotEmitter['bindings'] = (bindings, write) => {
     for (const [name, binding] of Object.entries(bindings ?? {})) {
-      callbacks.binding?.({ owner: node, name, path: `${prefix}with.${name}` });
+      callbacks.binding?.({ owner: node, name, path: `${prefix}with.${name}`, value: binding });
       if (typeof binding === 'string') {
         slot('binding.value', `with.${name}`, binding, value => {
           write(name, value);
@@ -411,7 +412,11 @@ function walkComposedInputs(node: DagNode, emit: SlotEmitter): void {
 export function visitNodeTemplateSlots(
   node: DagNode,
   visitor: (slot: TemplateSlot) => void,
-  options?: { recursive?: boolean; bindingVisitor?: (binding: TemplateBinding) => void }
+  options?: {
+    recursive?: boolean;
+    bindingVisitor?: (binding: TemplateBinding) => void;
+    valueVisitor?: (slot: TemplateValueSlot) => void;
+  }
 ): void {
   walk(
     node,
@@ -420,6 +425,7 @@ export function visitNodeTemplateSlots(
         visitor(slot);
       },
       binding: options?.bindingVisitor,
+      value: options?.valueVisitor,
     },
     '',
     options?.recursive ?? true

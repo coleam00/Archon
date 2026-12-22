@@ -53,10 +53,10 @@ describe('operationTools', () => {
     const tools = operationTools(operatorOperations, {} as OperatorDeps, operator, 'chat_tool');
     const described = (name: string): string =>
       tools.find(tool => tool.name === name)?.description ?? '';
-    expect(described('runStart')).toContain('Any identified user may use it;');
-    expect(described('runStart')).not.toContain('Refused unless the user started the run');
+    expect(described('runStart')).toContain('Any identified caller may use it;');
+    expect(described('runStart')).not.toContain('Refused unless the caller started the run');
     expect(described('runRestart')).toContain(
-      'Refused unless the user started the run or is an admin.'
+      'Refused unless the caller started the run or its role is operator or admin.'
     );
   });
 

@@ -5,6 +5,7 @@ import {
   type ForgeEvent,
   isObservedOnlyEvent,
   admittedLabellers,
+  eventRepo,
   mapForgeInputs,
   matchForgeEvent,
   predicateValues,
@@ -56,8 +57,8 @@ type EvaluatedBinding = NonNullable<
  * request the event names, which the engine matches against the open waits, and the rest as
  * configured. A wake about `branch.name` is about that branch (`{ branch }`), so it meets only
  * a wait about the branch; every other field, `pr.head.branch` and `pr.base.branch` included,
- * stays the text it always compared as. The plugin reads the values; what `inputs` and
- * `checkout` read from the waiting run is the engine's to resolve.
+ * stays the text it always compared as, and the subject's repository. The plugin reads the values;
+ * whether they meet a wait, and what the waiting run carries, is the engine's to resolve.
  */
 function wakeOf(
   wake: NonNullable<z.infer<typeof githubSourceBindingSchema>['wake']>,
@@ -74,7 +75,7 @@ function wakeOf(
         workflowName: workflow,
         about: aboutField.field === 'branch.name' ? { branch: about } : about,
         ...((kind === 'pr' || kind === 'issue') && typeof number === 'number'
-          ? { subject: { kind, number } }
+          ? { subject: { kind, number }, repo: eventRepo(event) }
           : {}),
       },
     };
@@ -91,6 +92,8 @@ function evaluateBinding(
   const { selector, inputMapping, item, wake, checkout, ...intent } = binding;
   // The item is mapped first, so a refusal past it says which item it was for.
   const itemKey = item ? mappedItemKey(item, readForgeEventField(event, item.field)) : undefined;
+  // The binding as configured, no event input: a rejection keeps it to name and place it.
+  const template = resourceStartBindingIntentSchema.parse({ ...intent, bindingRevision });
   const skipped = (status: EvaluatedBinding['status'], reason: string) => ({
     skipped: {
       bindingId: binding.bindingId,
@@ -98,6 +101,7 @@ function evaluateBinding(
       status,
       reason,
       ...(itemKey?.ok === true ? { itemKey: itemKey.key } : {}),
+      ...(status === 'rejected' ? { intent: template } : {}),
     },
   });
   if (!matchForgeEvent(selector, event)) return skipped('unmatched', 'selector_did_not_match');
@@ -115,8 +119,7 @@ function evaluateBinding(
     (inputMapping[name]?.source === 'field' ? eventInputs : literalInputs)[name] = value;
   return {
     start: resourceStartBindingIntentSchema.parse({
-      ...intent,
-      bindingRevision,
+      ...template,
       launch: { ...binding.launch, inputs: { ...binding.launch.inputs, ...literalInputs } },
       eventInputs,
       ...(itemKey ? { itemKey: itemKey.key } : {}),

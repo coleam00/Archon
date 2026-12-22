@@ -110,11 +110,15 @@ export function keepingHolds(state: Holds, chain: HoldChain): Hold[] {
   return state.holds.filter(hold => onChain(hold.target, chain) && !excepted.has(hold.id));
 }
 
-/** How a hold or an allow names its scope: `the install`, `project <key>`, `item <key>`. */
+/** How a hold or an allow names its scope: `the install`, `project <key>`, `item <key> in project <key>`. */
 export function describeHoldScope(target: HoldScope | HoldAllow['target']): string {
-  if (target.scope === 'install') return 'the install';
-  if (target.scope === 'project') return `project ${target.projectKey}`;
-  return `item ${target.item.key}`;
+  return target.scope === 'item'
+    ? describeHoldTarget({
+        scope: 'item',
+        projectKey: target.item.projectKey,
+        key: target.item.key,
+      })
+    : describeHoldTarget(target);
 }
 
 /** How an operator's target reads: `the install`, `project <key>`, `item <key> in project <key>`. */
@@ -122,6 +126,17 @@ export function describeHoldTarget(target: HoldTarget): string {
   if (target.scope === 'install') return 'the install';
   if (target.scope === 'project') return `project ${target.projectKey}`;
   return `item ${target.key} in project ${target.projectKey}`;
+}
+
+/**
+ * The CLI flags that name a hold's scope or an operator's target again, for a command an
+ * operator runs next: `--install`, `--project <key>`, or `--project <key> --item <key>`.
+ */
+export function holdScopeFlags(target: HoldScope | HoldTarget): string {
+  if (target.scope === 'install') return '--install';
+  if (target.scope === 'project') return `--project ${target.projectKey}`;
+  const item = 'item' in target ? target.item : target;
+  return `--project ${item.projectKey} --item ${item.key}`;
 }
 
 /** `the hold on project sasha (set by x at t: reason)`. */

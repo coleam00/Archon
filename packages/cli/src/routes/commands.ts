@@ -12,6 +12,7 @@ import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attach
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 import { operationUsage } from './operator-operations';
+import { unknownCommand } from '../dispatch-guards';
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 import type { PackBindingsOptions } from '../commands/pack-target';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
@@ -707,15 +708,19 @@ export async function runSkill({
     const available = Object.keys(attachmentCommands.skill).join(', ');
     return await fail(json, `${problem}\nAvailable: ${available}`);
   }
+  const { attentionSkillExportCommand, packSkillInstallCommand, skillInstallCommand } =
+    await loadRoute(() => import('../commands/skill'), { providers: false });
+  if (subcommand === 'export') {
+    if (positionals.length > 2 || typeof values.out !== 'string') {
+      return await fail(json, attachmentUsage('skill'));
+    }
+    return await attentionSkillExportCommand(resolve(values.out));
+  }
   if (positionals.length > 3) {
     return await fail(json, attachmentUsage('skill'));
   }
   const targetArg = positionals[2];
   const targetPath = targetArg ? resolve(targetArg) : cwd;
-  const { packSkillInstallCommand, skillInstallCommand } = await loadRoute(
-    () => import('../commands/skill'),
-    { providers: false }
-  );
   if (typeof values.pack === 'string') {
     // The trusted plugins directory, as `archon plugin` uses, so repo env cannot redirect it.
     return await packSkillInstallCommand(values.pack, targetPath, getPluginsPath());
@@ -724,7 +729,8 @@ export async function runSkill({
 }
 
 export async function runUnknownCommand({ command, json }: CliRouteContext): Promise<number> {
-  const problem = command === undefined ? 'Missing command' : `Unknown command: ${command}`;
+  // A declared command no route serves: the pre-dispatch guard refuses undeclared words.
+  const problem = unknownCommand(command);
   // Help text goes to stdout, which would corrupt the
   // machine-readable payload under --json.
   if (json) {

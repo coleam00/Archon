@@ -10,12 +10,13 @@
  * home's own file can tell a server for another home from the right one.
  */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { getArchonHome } from './home-paths';
 import { isPidProvablyGone } from './process-owner';
 import { isMissingPathError } from './missing-path';
-import { publishOnce, restrictToOwner } from './publish-once';
+import { publishOnce } from './publish-once';
+import { replaceFile } from './replace-file';
 
 const STORE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -116,15 +117,7 @@ function readRecordFile(path: string): ServerRecord | null {
 
 /** Replace a record file atomically, so a reader never sees a partial file. */
 function writeRecordFile(path: string, record: ServerRecord): void {
-  const tempPath = `${path}.${String(record.pid)}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(tempPath, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
-    restrictToOwner(tempPath);
-    renameSync(tempPath, path);
-  } catch (error) {
-    rmSync(tempPath, { force: true });
-    throw error;
-  }
+  replaceFile(path, `${JSON.stringify(record, null, 2)}\n`, { permissions: 'owner-only' });
 }
 
 /**

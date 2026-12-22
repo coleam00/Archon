@@ -17,7 +17,7 @@ import {
 import type { IDatabase } from './adapters/types';
 
 type Harness = WorkflowStoreHarness & { db: IDatabase };
-const byCli = { via: 'cli', by: null, fromRun: null } as const;
+const byCli = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
 const INSTALL: HoldTarget = { scope: 'install' };
 
 /** A registered project: its key, and launches of starts in it. */

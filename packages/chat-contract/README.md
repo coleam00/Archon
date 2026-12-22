@@ -66,10 +66,12 @@ run whose start event follows a host restart has none.
 a run's own conversation. `destination` is the route's opaque value. An `attention` notice carries the
 attention wait's form (`message`, `approval`, `select` or `multi_select`), its
 options (each with an optional `does`) and an optional recommendation; an option's
-`value` is never sent to a plugin. An `attention` notice carries `answerLines`: how to answer the pause from the CLI, one line per choice, each with
-the pause's ref and only the choices it accepts, as the host renders them. A plugin shows
-them as given, for example where no control fits, and a host from before the field sends
-none. A `terminal` notice closes a run the route was told about, with the
+`value` is never sent to a plugin. An `attention` notice carries `cliAnswer`: how to answer the pause from the CLI, spelled by
+the host. `command` answers the pause by its ref, `see` lists the full question and every
+choice, and `choices` holds each choice the pause accepts with its label, optional `does`
+and whole command. A plugin shows commands whole, never cut; where it cannot fit every
+choice it shows `command` and `see` and summarises the rest. A host from before the field
+sends none. A `terminal` notice closes a run the route was told about, with the
 `conversationId` the plugin returned for that run's earlier pause notice. A `stalled`
 notice says a running run's open tool calls report no progress: the node, the time of the
 last progress and the tool names, never a title or command line. It is sent once per stall,

@@ -122,7 +122,6 @@ function source(world: World = {}): ItemWindowSource {
             },
             summary: null,
             ...(failed ? { failed: { error: null } } : {}),
-            checkout: null,
           };
         }),
     store: {
@@ -288,8 +287,8 @@ describe('reading items over a window', () => {
       ['b', { runId: 'b1', state: 'failed', pack: null }],
       ['c', { runId: 'c2', state: 'queued', pack: null }],
     ]);
-    // An item the engine recorded a stop for is stopped, not done. Done is a recorded merge,
-    // whatever the last run did.
+    // An item the engine recorded a stop for is stopped, not done. A recorded merge with no
+    // stop listed is done, whatever the last run did.
     const ended = (): ItemWindowSource =>
       source({
         statuses: { b1: 'failed' },
@@ -348,12 +347,31 @@ describe('reading items over a window', () => {
       const items = keys.map(key => ({ id: `item-${key}`, projectKey: PROJECT, key }));
       const byKey = (key: string): WorkflowItem =>
         items.find(item => item.key === key) as WorkflowItem;
-      const act = { at: '2026-11-01T00:00:00.000Z', via: 'cli', by: null, fromRun: null };
+      const act = {
+        at: '2026-11-01T00:00:00.000Z',
+        via: 'cli',
+        by: null,
+        byProof: null,
+        fromRun: null,
+      };
+      const itemLinks: ItemLink[] = links.map(([from, to, kind = 'part_of'], index) => ({
+        id: `link-${String(index)}`,
+        kind: kind === 'ended' ? 'part_of' : kind,
+        from: byKey(from),
+        to: byKey(to),
+        ...act,
+        ended: kind === 'ended' ? act : null,
+      }));
+      const hasParts = (id: string): boolean =>
+        itemLinks.some(link => link.kind === 'part_of' && link.ended === null && link.to.id === id);
       const read = source({
         items,
         // Each item's one run ended with an outcome, nothing followed, and the engine
-        // recorded the stop.
-        stoppedOn: items.map(item => item.id),
+        // recorded the stop. Attention does not list that quiet stop on an item with parts
+        // (`goesOnElsewhere`), nor on a merged one (`isItemDone`).
+        stoppedOn: items
+          .filter(item => !hasParts(item.id) && !merged.includes(item.key))
+          .map(item => item.id),
         runsByItem: new Map(
           items.map(item => [
             item.id,
@@ -362,14 +380,7 @@ describe('reading items over a window', () => {
         ),
         mergedIds: merged.map(key => `item-${key}`),
         queuedOn: queuedOn.map(key => `item-${key}`),
-        links: links.map(([from, to, kind = 'part_of'], index) => ({
-          id: `link-${String(index)}`,
-          kind: kind === 'ended' ? 'part_of' : kind,
-          from: byKey(from),
-          to: byKey(to),
-          ...act,
-          ended: kind === 'ended' ? act : null,
-        })),
+        links: itemLinks,
       });
       return (await readItemWindow(read, PROJECT, wide)).items.map(item => [
         item.item.key,
@@ -561,7 +572,13 @@ describe('reading items over a window', () => {
     );
     // Items that are rows of the window and also placed as linked items: k1 is what k0
     // depends on, and k2 is a part of the work order k3.
-    const act = { at: '2026-11-01T00:00:00.000Z', via: 'cli', by: null, fromRun: null } as const;
+    const act = {
+      at: '2026-11-01T00:00:00.000Z',
+      via: 'cli',
+      by: null,
+      byProof: null,
+      fromRun: null,
+    } as const;
     const links: ItemLink[] = [
       { id: 'dep', kind: 'depends_on', from: items[0], to: items[1], ...act, ended: null },
       { id: 'part', kind: 'part_of', from: items[2], to: items[3], ...act, ended: null },

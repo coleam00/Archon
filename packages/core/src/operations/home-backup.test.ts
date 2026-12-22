@@ -57,12 +57,13 @@ function deps(
   storeKind: 'sqlite' | 'postgresql' | 'files' = 'sqlite'
 ): HomeBackupDeps & PermissionDeps {
   return {
-    roleOf: async () => undefined,
+    userOf: async () => null,
     install: {
       engineVersion: '9.9.9',
       storeKind: async () => storeKind,
       // One second apart, so two backups into one directory never share a name.
       now: () => new Date(Date.UTC(2026, 11, 11) + 1000 * tick++),
+      freeBytes: async () => Number.MAX_SAFE_INTEGER,
     },
   };
 }

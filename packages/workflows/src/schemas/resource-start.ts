@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { repoRefSchema } from '@archon/forge';
 import { isJsonPointer } from '../json-pointer';
 import { jsonValueSchema } from '../output-ref';
 import {
@@ -13,11 +14,12 @@ import { itemLinkKindSchema } from './item-link';
 import { queuedItemRoleSchema } from './item-role';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
 import { startOverridesField } from './start-overrides';
-import { handoffRefusalSchema } from './run-metadata';
-import { sourceRefusalRouteSchema } from './binding-refusal';
+import { bindingSourceSchema, handoffRefusalSchema } from './run-metadata';
+import { sourceRefusalRouteSchema } from './refusal-route';
 import { attentionOptionSchema } from './wait-node';
 import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
+import { eventDerivedIntentMask } from './event-derived-intent';
 import { checkoutHandoffSchema, checkoutPrSchema, type CheckoutHandoff } from './start-checkout';
 import { triggerProvenanceSchema } from './trigger-provenance';
 import {
@@ -194,6 +196,18 @@ export const startBindingPreparationStatusSchema = z.enum([
   'unmatched',
   'complete',
 ]);
+export type StartBindingPreparationStatus = z.infer<typeof startBindingPreparationStatusSchema>;
+/**
+ * A binding an owner may claim for preparation: not yet prepared, and held by nobody. Nothing
+ * writes `failed` any more, but a row an older binary wrote stays claimable.
+ */
+export const CLAIMABLE_START_BINDING_STATUSES: readonly StartBindingPreparationStatus[] =
+  startBindingPreparationStatusSchema.extract(['pending', 'failed']).options;
+/** A binding whose start is still owed: claimable, or claimed and being prepared now. */
+export const OWED_START_BINDING_STATUSES: readonly StartBindingPreparationStatus[] = [
+  ...CLAIMABLE_START_BINDING_STATUSES,
+  startBindingPreparationStatusSchema.enum.preparing,
+];
 export const sourceReceiptOutcomeSchema = z.enum([
   'matched',
   'unmatched',
@@ -286,6 +300,11 @@ export const sourceReceiptInputSchema = z
     priority: z.literal(true).optional(),
     /** The refused receipt this one retries (`archon trigger retry`). */
     retries: z.string().uuid().optional(),
+    /**
+     * The file `archon trigger fire --binding` fired, and its fix. A fire's receipt has one
+     * binding, so a refusal of it names this file whichever process drains it.
+     */
+    firedSource: bindingSourceSchema.optional(),
   })
   .strict();
 export type SourceReceiptInput = z.infer<typeof sourceReceiptInputSchema>;
@@ -353,6 +372,7 @@ export const bindingWakeSchema = z
     wait: z.string().min(1),
     about: itemWaitAboutSchema,
     subject: itemWaitSubjectSchema.optional(),
+    repo: repoRefSchema.optional(),
     /** The item an observation of the wait is for, apart from any item the binding maps. */
     observedItemKey: z.string().min(1).optional(),
     input: z.string().min(1).optional(),
@@ -444,19 +464,20 @@ export const resourceStartBindingIntentSchema = z
     checkoutPr: checkoutPrSchema.optional(),
     /**
      * A source plugin's binding that wakes waiting work: the open wait `wait` a run of
-     * `workflowName` left, on an item of the project this binding launches in, whose `about`
-     * is exactly this `about`, in the same form (a branch meets only a branch), and whose
-     * `subject` is the event's: an event about another subject at the same commit, or one that
-     * names none (a check), meets no wait that names one. With `itemKey`, the item the event
-     * names, only a wait on that item matches, and that one also when it names no subject.
-     * With `observedItemKey`, only the wait on the item an observation was for matches. The
-     * store resolves the wake when it accepts the receipt, in the same transaction: a match closes the set
-     * as met and the binding starts on the wait's item, with the met wait as event input
-     * `input` when set; anything else is recorded as not started, with why. `inputs` maps
-     * event inputs from the run that left the met wait (its own inputs) and from the item's
-     * answers, and `checkout: "waiting-run"` sets `checkoutFrom` to the checkout that run
-     * recorded when it completed; a value or checkout that cannot be read refuses the start
-     * and leaves the wait open. It never reaches the `intent` column.
+     * `workflowName` left, on an item of the project this binding launches in, whose `about` is
+     * exactly this `about`, in the same form (a branch meets only a branch), and whose `subject` is
+     * the event's: an event about another subject at the same commit, or one that names none (a
+     * check), meets no wait that names one. `repo` is the subject's repository: a remote of the
+     * launch checkout must point there. With `itemKey`, the item the event names, only a wait on
+     * that item matches, and that one also when it names no subject. With `observedItemKey`, only
+     * the wait on the item an observation was for matches. The store resolves the wake when it
+     * accepts the receipt, in the same transaction: a match closes the set as met and the binding
+     * starts on the wait's item, with the met wait as event input `input` when set; anything else
+     * is recorded as not started, with why. `inputs` maps event inputs from the run that left the
+     * met wait (its own inputs) and from the item's answers, and `checkout: "waiting-run"` sets
+     * `checkoutFrom` to the checkout that run recorded when it completed; a value or checkout that
+     * cannot be read refuses the start and leaves the wait open. It never reaches the `intent`
+     * column.
      */
     wake: bindingWakeSchema.optional(),
     /**
@@ -749,9 +770,7 @@ const triggerConfigShape = {
   version: z.literal(1),
   sourceInstanceId: z.string().min(1),
   binding: resourceStartBindingIntentSchema.omit({
-    eventInputs: true,
-    checkoutFrom: true,
-    checkoutPr: true,
+    ...eventDerivedIntentMask,
     itemKey: true,
     wake: true,
     // A binding file cannot choose the config and models of its starts.

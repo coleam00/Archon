@@ -20,9 +20,10 @@ import {
 import type { IsolationEnvironmentRow } from '@archon/isolation';
 import {
   execFileAsync,
-  hasUncommittedChangesStrict,
   isWorktreeRegistered,
   listWorktrees,
+  readRemovalWork,
+  removalWorkReason,
   toBranchName,
   toRepoPath,
   toWorktreePath,
@@ -60,6 +61,20 @@ type RemovalReaders = Pick<WorktreeOwnershipReaders, 'getCodebase'>;
 /** Runs before the registration claim; the check it returns runs under the worktree lock. */
 type PrepareCheck = (env: IsolationEnvironmentRow, repo: RepoPath) => Promise<() => Promise<void>>;
 
+/** True when the isolation record is the worktree this run's creation proof names. */
+function proofMatches(
+  env: IsolationEnvironmentRow | null,
+  run: WorkflowRun,
+  proof: OwnedWorktree
+): env is IsolationEnvironmentRow {
+  return (
+    env?.provider === 'worktree' &&
+    env.codebase_id === run.codebase_id &&
+    env.working_path === run.working_path &&
+    readWorktreeCreationId(env.metadata) === proof.creationId
+  );
+}
+
 /** The isolation record and repository behind a run's creation proof; throws when they disagree. */
 async function resolveOwnedWorktree(
   run: WorkflowRun,
@@ -68,12 +83,7 @@ async function resolveOwnedWorktree(
   getCodebase: WorktreeOwnershipReaders['getCodebase']
 ): Promise<{ env: IsolationEnvironmentRow; repo: RepoPath }> {
   const env = await store.getById(proof.envId);
-  if (
-    env?.provider !== 'worktree' ||
-    env.codebase_id !== run.codebase_id ||
-    env.working_path !== run.working_path ||
-    readWorktreeCreationId(env.metadata) !== proof.creationId
-  ) {
+  if (!proofMatches(env, run, proof)) {
     throw new Error('creation proof does not match its isolation record');
   }
   const reason = unknownPlatformReason(env.created_by_platform);
@@ -89,8 +99,13 @@ async function judgeLocalCompletedWorktree(
   liveTips: readonly string[]
 ): Promise<WorktreeDisposition> {
   const path = toWorktreePath(env.working_path);
-  if ((await worktreeExists(path)) && (await hasUncommittedChangesStrict(path))) {
-    return { disposition: 'retained', reason: 'uncommitted_changes' };
+  const work = (await worktreeExists(path)) ? await readRemovalWork(path) : 'none';
+  if (work !== 'none') {
+    return {
+      disposition: 'retained',
+      reason: 'uncommitted_changes',
+      detail: removalWorkReason(work),
+    };
   }
   const commits = await countUnpushedCommits(env, repo, liveTips);
   if (commits > 0) {
@@ -311,7 +326,33 @@ async function unprovenCheckoutRelease(
   };
 }
 
-/** The checkout is already gone from disk: record that, unless Git still tracks it. */
+/**
+ * True when the worktree a run created has nothing left to release: its isolation record
+ * matches the creation proof and says destroyed, the checkout is gone from disk, and Git no
+ * longer registers it. This is the read side of what reclaimOwnedWorktree's markDestroyed and
+ * settleAbsentCheckout write. Any other state is reclaimRunWorktree's to release or report,
+ * so this answers false for it. A failed read (store, filesystem, Git) throws.
+ */
+export async function isOwnedWorktreeReleased(
+  run: WorkflowRun,
+  store: IIsolationStore,
+  getCodebase: (id: string) => Promise<{ default_cwd: string } | null>
+): Promise<boolean> {
+  const proof = readOwnedWorktree(run.metadata);
+  if (!proof) return false;
+  const env = await store.getById(proof.envId);
+  if (!proofMatches(env, run, proof) || env.status !== 'destroyed') return false;
+  const path = toWorktreePath(env.working_path);
+  if (await pathExists(path)) return false;
+  const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
+  if (!codebase) return false;
+  return !(await isWorktreeRegistered(toRepoPath(codebase.default_cwd), path));
+}
+
+/**
+ * The checkout is already gone from disk: record that, unless Git still tracks it.
+ * isOwnedWorktreeReleased reads the state this leaves.
+ */
 async function settleAbsentCheckout(
   env: IsolationEnvironmentRow,
   repo: RepoPath,

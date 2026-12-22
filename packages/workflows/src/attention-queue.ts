@@ -41,7 +41,7 @@ import type { IWorkflowStore } from './store';
 import type { PreparingStart } from './resource-start-store';
 import type { AttentionScope } from './attention-scope';
 import { isItemWithoutRunRef } from './attention-item-refs';
-import { limitFailure } from './node-record-reader';
+import { readRunLimit } from './node-record-reader';
 import { heldRun, toAttentionQueueItems, type AttentionQueueItemSources } from './run-queue-items';
 import { runIdOfRef, runItemRef } from './schemas/run-item-ref';
 import type { AttentionClaim } from './schemas/attention-claim';
@@ -54,7 +54,7 @@ export {
   attentionQueueContextSchema,
   attentionQueueItemVariants,
   attentionQueueItemSchema,
-  limitCredentialLabel,
+  usageLimitName,
   type FanOutPosition,
   type AttentionQueueItem,
 } from './attention-queue-item';
@@ -62,7 +62,7 @@ import type { AttentionQueueItem } from './attention-queue-item';
 /** An item a run holds. */
 export type RunAttentionQueueItem = Exclude<
   AttentionQueueItem,
-  { kind: Exclude<AttentionQueueItemWithoutRun['kind'], 'attention'> }
+  { kind: Exclude<AttentionQueueItemWithoutRun['kind'], 'ask'> }
 > & {
   run: object;
 };
@@ -83,14 +83,14 @@ export function itemOccurrence(item: AttentionQueueItem): string | null {
 export function leftByRun(
   item: AttentionQueueItem
 ): { runId: string; workflow: string } | undefined {
-  if (item.kind === 'attention') return item.askedIn;
+  if (item.kind === 'ask') return item.askedIn;
   if (item.kind === 'stopped')
     return { runId: item.stoppedIn.runId, workflow: item.stoppedIn.workflow };
   if (item.kind === 'run_failed') return item.failedIn;
   return item.kind === 'overdue_wait' ? item.waitingIn : undefined;
 }
 /** An ask a completed run left: a question no run holds. */
-export type AskQueueItem = Extract<AttentionQueueItem, { kind: 'attention' }> & {
+export type AskQueueItem = Extract<AttentionQueueItem, { kind: 'ask' }> & {
   run?: undefined;
 };
 /** An item no run holds. */
@@ -107,6 +107,7 @@ export type AttentionQueueItemWithoutRun =
           | 'preparation_lost'
           | 'unreadable_start'
           | 'undrained_start'
+          | 'drain_failed'
           | 'usage_limited_start'
           | 'no_waker'
           | 'unread_trigger_files'
@@ -129,15 +130,8 @@ export type ContainerLeakedQueueItem = Extract<AttentionQueueItem, { kind: 'cont
 export type UnreadableStartQueueItem = Extract<AttentionQueueItem, { kind: 'unreadable_start' }>;
 /** The queue item of a queued request on a host this install does not drain. */
 export type UndrainedStartQueueItem = Extract<AttentionQueueItem, { kind: 'undrained_start' }>;
-
-/**
- * How long an attention waiter goes without reading the list when no wake comes. Temporary:
- * some items open with no write to wake a waiter, and only a read finds them. These are the
- * clock-opened kinds (an overdue wait, a claim's lease ending, a usage limit resetting, a due
- * continuation) and the observed ones (`owner_lost`, `no_waker`, unread trigger files, a start
- * nobody executes). It goes once those raise wakes of their own (#7901, #7902).
- */
-export const ATTENTION_BACKSTOP_MS = 2000;
+/** The queue item of a host whose last drain failed while starts wait on it. */
+export type DrainFailedQueueItem = Extract<AttentionQueueItem, { kind: 'drain_failed' }>;
 
 /** What the queue reads: the store, and the host's record of each checkout's branch. */
 export interface AttentionQueueSource {
@@ -197,7 +191,7 @@ function withClaim<T extends AttentionRead<AttentionQueueItem>>(
   claims: ReadonlyMap<string, AttentionClaim>,
   item: T
 ): T {
-  if (isAttentionDegraded(item) || item.kind !== 'attention') return item;
+  if (isAttentionDegraded(item) || item.kind !== 'ask') return item;
   const claim = claims.get(item.ref);
   return claim === undefined ? item : { ...item, claim };
 }
@@ -279,17 +273,7 @@ async function itemsFor(
       source.store,
       (await readRootRun(readableRuns(source.store), run))?.item_id ?? null
     )),
-    // The wait stores no provider or credential, so a binary that reads it strictly still
-    // reads it.
-    ...(attention.kind === 'usage_limit'
-      ? {
-          limit: limitFailure(
-            await source.store.listEventsForRuns([run.id], ['node_failed']),
-            run.id,
-            attention.nodeId
-          ),
-        }
-      : {}),
+    ...(attention.kind === 'usage_limit' ? { limit: await readRunLimit(source.store, run) } : {}),
   });
 }
 

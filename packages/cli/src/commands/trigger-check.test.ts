@@ -97,8 +97,12 @@ async function fixture() {
   registerBuiltinProviders();
   setPlatformPolicies([]);
   const scheduled: string[][] = [];
+  // While set, the scheduler answers that it has loaded no job (launchd print, schtasks /Query).
+  const scheduler = { unloaded: false };
   const runCommand: NativeScheduleOptions['runCommand'] = async (executable, args) => {
     scheduled.push([executable, ...args]);
+    if (scheduler.unloaded && (args[0] === 'print' || args[0] === '/Query'))
+      throw new Error('not loaded');
   };
   // A job is validated by its scheduler's path rules, so the scheduler must be one whose
   // rules accept the host paths this fixture writes: Task Scheduler on Windows, launchd elsewhere.
@@ -152,18 +156,21 @@ async function fixture() {
     );
   };
   const check = async (
-    options: { requireBindings?: boolean } = {}
+    options: { requireBindings?: boolean; operatorHost?: WorkflowHost } = {}
   ): Promise<{
     bindings: CheckedBinding[];
     observing?: Record<string, unknown>;
     exitCode: number;
     stderr: string;
   }> => {
+    const { operatorHost, ...triggerOptions } = options;
     let exitCode = 0;
     // A failing check reports and returns 1; a throw means it could not report, so it propagates.
     const { stdout, stderr } = await captureStreams(async () => {
       exitCode =
-        (await triggerCommand(await hostForTest(), 'check', [], options, { schedules })) ?? 0;
+        (await triggerCommand(operatorHost ?? (await hostForTest()), 'check', [], triggerOptions, {
+          schedules,
+        })) ?? 0;
     });
     // The check prints one pretty JSON document; log lines are single-line.
     const start = stdout.lastIndexOf('\n{\n');
@@ -183,6 +190,7 @@ async function fixture() {
     installTimer,
     check,
     scheduled,
+    scheduler,
     schedules,
     timerPrefix,
     removeByHand,
@@ -432,6 +440,62 @@ describe('tells a missing triggers directory, an empty one and registered bindin
     expect(checked.stderr).toBe('');
     expect(checked.exitCode).toBe(0);
     expect((await check({ requireBindings: true })).exitCode).toBe(0);
+  });
+
+  test("a project's missing default branch names the command that changes it", async () => {
+    const { root, archonHome, config, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    const project = join(root, 'project');
+    const remote = join(root, 'remote.git');
+    const git = (...args: string[]): void => {
+      const result = Bun.spawnSync(['git', ...args]);
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    };
+    git('init', '-q', '--bare', '--initial-branch=dev', remote);
+    await writeFile(join(project, '.archon', 'workflows', 'plan.yaml'), PLAN);
+    await writeFile(
+      join(project, '.archon', 'workflows', 'one.yaml'),
+      'name: one\ndescription: A stage\nnodes:\n  - id: one\n    bash: echo one\n'
+    );
+    git('-C', project, 'init', '-q', '--initial-branch=dev');
+    git('-C', project, 'add', '-A');
+    git('-C', project, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
+    git('-C', project, 'remote', 'add', 'origin', remote);
+    git('-C', project, 'push', '-q', 'origin', 'dev');
+
+    const host = await hostForTest();
+    const registered = await host.records.codebases.createCodebase({
+      name: 'acme/widget',
+      default_cwd: project,
+      default_branch: 'missing',
+    });
+    const base = config({}, false);
+    await writeFile(
+      join(archonHome, 'triggers', 'ended.json'),
+      JSON.stringify({
+        ...base,
+        sourceInstanceId: 'ended',
+        binding: {
+          ...base.binding,
+          launch: {
+            ...base.binding.launch,
+            workflowName: 'one',
+            isolation: { kind: 'default' },
+          },
+        },
+        on: { runEnded: { workflowName: 'plan', outcome: 'planned' } },
+      })
+    );
+
+    const checked = await check({ operatorHost: host });
+
+    expect(checked.exitCode).toBe(1);
+    const evaluated = (checked as unknown as { runEnded: CheckedBinding[] }).runEnded;
+    expect(evaluated[0]?.problems).toEqual([
+      expect.stringContaining(
+        `archon project set --project "${registered.id}" --base-branch <branch>`
+      ),
+    ]);
   });
 });
 
@@ -691,8 +755,8 @@ test('names the observing sources nothing watches with the fix, and the watcher 
   expect((await check()).observing).toMatchObject({ sources: observed, unwatched: false });
 });
 
-test('sees the wake watcher, and removes it, under another spelling of the home', async () => {
-  const { root, archonHome, check, schedules } = await fixture();
+/** Points `ARCHON_WEBHOOK_SOURCES` at a file with one observing source; returns the file's path. */
+async function observingSource(root: string): Promise<string> {
   const plugin = join(root, 'source.mjs');
   await writeFile(
     plugin,
@@ -709,6 +773,64 @@ test('sees the wake watcher, and removes it, under another spelling of the home'
     })
   );
   process.env.ARCHON_WEBHOOK_SOURCES = sources;
+  return sources;
+}
+
+test('advises reinstalling an installed wake job the scheduler has not loaded at its own interval', async () => {
+  const { root, check, scheduler, schedules } = await fixture();
+  await observingSource(root);
+  await installNativeSchedule(workflowWakeScheduleConfig(120), schedules);
+  scheduler.unloaded = true;
+
+  // A bare install would render another definition than the installed one, which install refuses.
+  expect((await check()).observing).toMatchObject({
+    watcher: { installed: true, registered: false },
+    unwatched: true,
+    fix: expect.stringContaining(
+      'Run archon workflow wake schedule remove, then archon workflow wake schedule install --interval 120.'
+    ),
+  });
+});
+
+test('reports a loaded wake job whose executable is gone as watching nothing, though its last pass succeeded', async () => {
+  const { root, check, schedules } = await fixture();
+  await observingSource(root);
+  const executable = join(root, 'archon');
+  await writeFile(executable, '');
+  const job = workflowWakeScheduleConfig(120);
+  await installNativeSchedule(
+    { ...job, programArguments: [executable, ...job.programArguments.slice(1)] },
+    schedules
+  );
+  await mkdir(dirname(wakeLastPassPath()), { recursive: true });
+  await writeWakeLastPass(wakeLastPassPath(), {
+    at: '2026-11-23T21:30:00.000Z',
+    pid: 1,
+    ok: true,
+    parts: {},
+  });
+  expect((await check()).observing).toMatchObject({ unwatched: false });
+
+  await rm(executable);
+  const gone = await check();
+  expect(gone.observing).toMatchObject({
+    watcher: { installed: true, registered: true },
+    unwatched: true,
+  });
+  expect(gone.observing?.fix).toContain(executable);
+  expect(gone.observing?.fix).toContain(
+    'archon workflow wake schedule remove, then archon workflow wake schedule install --interval 120'
+  );
+  expect(gone.observing?.fix).toContain(
+    'observed only while a watcher that started earlier is still running, or while'
+  );
+  // A report, not a binding problem: the check still passes.
+  expect(gone.exitCode).toBe(0);
+});
+
+test('sees the wake watcher, and removes it, under another spelling of the home', async () => {
+  const { root, archonHome, check, schedules } = await fixture();
+  const sources = await observingSource(root);
   const alias = join(root, 'home-link');
   await symlink(archonHome, alias, 'junction');
   process.env.ARCHON_HOME = alias;
@@ -733,7 +855,7 @@ test('sees the wake watcher, and removes it, under another spelling of the home'
     () => '',
     (error: unknown) => (error as Error).message
   );
-  expect(refusal).toContain(`It was installed with ARCHON_HOME ${alias};`);
+  expect(refusal).toContain(`ARCHON_HOME (installed: ${alias};`);
   expect(commandsIn(refusal)).toEqual([
     'archon workflow wake schedule remove',
     'archon workflow wake schedule install --interval 120',
@@ -903,9 +1025,7 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       () => '',
       (error: unknown) => (error as Error).message
     );
-    expect(refusal).toContain(
-      `It was installed with ARCHON_HOME ${archonHome}; this install would record ${alias}.`
-    );
+    expect(refusal).toContain(`ARCHON_HOME (installed: ${archonHome}; this install: ${alias})`);
     expect(commandsIn(refusal).map(argumentsOf)).toEqual([
       ['trigger', 'schedule', 'remove', '--config', path],
       ['trigger', 'schedule', 'install', '--config', path],

@@ -1,7 +1,6 @@
 /**
  * Workflow loader - parses and validates a workflow YAML file
  */
-import type { ProviderRegistry } from '@archon/provider-contract';
 import type { WorkflowDefinition, WorkflowLoadError, DagNode, IncludeDirective } from './schemas';
 import type { WorkflowPack } from './schemas/pack-settings';
 import { sandboxSettingsSchema } from './schemas/dag-node';
@@ -45,6 +44,8 @@ import { validateDagStructure } from './loader/dag-structure';
 import { locateYamlError, parseYaml } from './loader/yaml';
 import { resolveNamedSchemas, type PackParseContext } from './pack-schemas';
 import { isValidWorkflowName, WORKFLOW_NAME_RULE } from './command-validation';
+import { sessionInputNames } from './workflow-inputs';
+import { sessionValueError } from './loader/session-inputs';
 
 export { parseYaml } from './loader/yaml';
 
@@ -127,18 +128,15 @@ function nodeGraphError(
 }
 
 /**
- * Parse and validate a workflow YAML file.
+ * Parse and validate a workflow YAML file. Whether a node's provider is installed is not a
+ * load concern: `archon validate` warns about it and a run start refuses it.
  *
- * @param _providers unused: whether a provider is installed is decided when the workflow is
- *   validated and when a run starts, never at load. Removing the parameter from every
- *   caller is a separate change.
  * @param pack the pack the file was loaded from, set by discovery for a packaged workflow.
  *   Its settings count as declared inputs for the checks that need every input name.
  */
 export function parseWorkflow(
   content: string,
   filename: string,
-  _providers: ProviderRegistry,
   configuredEnvNames?: ReadonlySet<string>,
   pack?: PackParseContext
 ): ParseResult {
@@ -205,12 +203,23 @@ function parseWorkflowDocument(
   if ('error' in parsedNodes) return reject(parsedNodes.error, parsedNodes.problems);
   const { nodes: dagNodes, warnings: parseWarnings } = parsedNodes;
 
-  const graphError = nodeGraphError(dagNodes, filename);
+  const inputs = parseInputs(raw.inputs, filename);
+  if ('error' in inputs) return reject(inputs.error);
+  const sessionInputs = sessionInputNames(inputs.value);
+  const graphError =
+    sessionValueError(dagNodes, sessionInputs) ?? nodeGraphError(dagNodes, filename);
   if (graphError !== null) return reject(graphError);
 
   collectConditionalJoinWarnings(dagNodes, parseWarnings);
 
-  const fields = parseWorkflowFields(raw, header.name, dagNodes, filename, parseWarnings);
+  const fields = parseWorkflowFields(
+    raw,
+    header.name,
+    dagNodes,
+    filename,
+    parseWarnings,
+    inputs.value
+  );
   if (typeof fields === 'string') return reject(fields);
 
   collectUnknownWorkflowKeys(raw, header.name, parseWarnings);
@@ -265,7 +274,8 @@ function parseWorkflowFields(
   workflowName: string,
   dagNodes: readonly (DagNode | IncludeDirective)[],
   filename: string,
-  parseWarnings: string[]
+  parseWarnings: string[],
+  inputs: WorkflowDefinition['inputs']
 ): WorkflowFields | string {
   const provider =
     typeof raw.provider === 'string' && raw.provider.length > 0 ? raw.provider : undefined;
@@ -293,8 +303,6 @@ function parseWorkflowFields(
   if ('error' in resource) return resource.error;
   const tags = parseTags(raw.tags, filename);
   const requires = parseRequires(raw.requires, filename);
-  const inputs = parseInputs(raw.inputs, filename);
-  if ('error' in inputs) return inputs.error;
   const returns = parseReturns(raw.returns, dagNodes, filename);
   if ('error' in returns) return returns.error;
   const observes = parseObserves(raw.observes);
@@ -324,7 +332,7 @@ function parseWorkflowFields(
     budget: budget.value,
     tags,
     requires,
-    inputs: inputs.value,
+    inputs,
     returns: returns.value?.node,
     result: returns.value?.result,
     observes: observes.value,

@@ -88,7 +88,8 @@ The file `.archon/scripts/fetch-github-pages.ts` is loaded and executed with
    `stderr` are logged as a warning and posted to the conversation, but stderr
    does **not** fail the node. A non-zero exit
    code fails the node; on failure, tails of both streams are surfaced in the
-   error message (`Script node 'X' failed [exit N]: [stderr] ... [stdout] ...`),
+   error message (`Script node 'X' failed [exit N] running 'bun': [stderr] ... [stdout] ...`,
+   naming the executable the host ran),
    sharing a ~2 KB diagnostic budget — stderr keeps priority, stdout gets the
    remainder, and a label prefixes each stream only when both are populated.
    With stderr empty, the stdout tail becomes the diagnostic. The script body
@@ -233,7 +234,7 @@ print(summary)
 
 Archon preserves these relative paths in project and global source trees, bundled binaries, and frozen captures. A binary caches each pack's scripts and modules as one unit; changing a shared module creates a new unit. Authored scripts remain the only entry points, so workflow nodes still use names such as `script: publish`.
 
-Keep output under the supplied `ARTIFACTS_DIR` or `STATE_DIR`, never beside a script. Bun module loading does not add files beside these sources, and Archon disables Python bytecode caching in both workflow execution and executable fixtures. This prevents import caches from changing the frozen source; it does not prevent your script from writing there explicitly.
+Keep output under the supplied `ARTIFACTS_DIR` or `STATE_DIR`, never beside a script. Archon stores a run's frozen source read-only, and runs with the same source share it, so a script that writes beside itself fails at that write with a permission error naming the path. Bun module loading does not add files beside these sources, and Archon disables Python bytecode caching in both workflow execution and executable fixtures. The read-only source does not stop a write when Archon runs as root on Linux or macOS, which ignores permission bits, or a new file on Windows; there Archon refuses any later run whose frozen source changed.
 
 ### The script API
 
@@ -256,7 +257,7 @@ Archon provides the `archon:script` module to every `runtime: bun` script: named
 
 | Export | What it does |
 | --- | --- |
-| `input(name)` | A `with:` binding or workflow input by its declared name, as text. Empty when nothing bound it |
+| `input(name)` | A `with:` binding or workflow input by its declared name, as text, whole even when it is too large for the environment. Empty when nothing bound it |
 | `runId()`, `artifactsDir()`, `packDir()` | The run's id, its artifact directory, and the directory of the pack the workflow belongs to. Each throws when the engine did not set it, as `packDir()` does outside a pack |
 | `emit(value)` | Writes the node's result: one JSON document on stdout |
 | `refuse(reason)` | Fails the node: the reason on stderr and exit code 1. Return after calling it |
@@ -276,6 +277,8 @@ Archon provides the `archon:script` module to every `runtime: bun` script: named
 | `recordTitle(title)` | Sets what the run's own item is called (`archon item title-set`); setting it again replaces it |
 
 Write `input('<name>')` with a string literal. Archon checks at load that every input a script reads is provided, and it reads `input('pr-number')` in the node's own script the way it reads `process.env.INPUTS_PR_NUMBER`. A computed name, or a read inside an imported module, is not checked.
+
+`input()` reads the file the engine lists for the value in `ARCHON_ENV_FILES`, so it gets every value whole at every size. The `INPUTS_*` environment variable carries the value only while it fits: a value over 128 KiB is too large for a process environment on Linux and is left out, and `process.env.INPUTS_<NAME>` written in the script then fails the node before it starts. See [`ARCHON_ENV_FILES`](/reference/workflow-language/#binding-values-into-command-and-script-nodes).
 
 Do not call `process.exit()`. Bun exits without draining stdout, so a large result written to a pipe arrives cut short and reads as a complete one. `refuse` sets the exit code instead; let the script end.
 
@@ -507,7 +510,9 @@ const data = JSON.parse(String.raw`$fetch-issue.output`);  // DON'T
 
 For **named scripts**, read workflow variables from the environment
 (`process.env.USER_MESSAGE`, `os.environ['USER_MESSAGE']`) and `with:` bindings
-from `INPUTS_<UPPER_SNAKE>` environment variables. Named scripts receive no stdin
+from `INPUTS_<UPPER_SNAKE>` environment variables. For a value that can grow past 128 KiB,
+read the file `ARCHON_ENV_FILES` lists under its key instead, which works at every size: in
+Python, `open(json.loads(os.environ['ARCHON_ENV_FILES'])['INPUTS_PLAN']).read()`. Named scripts receive no stdin
 payload. For **inline scripts**, substituted variables are
 literally embedded into the code string at execution time.
 

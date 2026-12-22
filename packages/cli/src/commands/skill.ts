@@ -11,6 +11,9 @@
  *
  * With `--pack <id>`, copies the skill folder an installed workflow pack declares in
  * its manifest's `skill` field to the same two roots, under the skill's own name.
+ *
+ * `skill export --out <dir>` writes the `archon-attention` skill that /mcp serves into
+ * <dir>/archon-attention/, for MCP clients that load skills from files.
  */
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'fs';
 import { cp, mkdir, readFile, rename, rm, writeFile } from 'fs/promises';
@@ -43,9 +46,9 @@ function writeSkillFiles(skillRoot: string, files: Record<string, string>): void
 }
 
 /**
- * Copy the bundled Archon skill into <targetPath>/.claude/skills/ (Claude Code)
- * and <targetPath>/.agents/skills/ (Codex):
- *   - `archon-cli` — router + capability references (run/manage/setup/author)
+ * Copy the bundled Archon skill (`ARCHON_SKILL_NAME`: router + capability references) into
+ * each of the project's skill roots (`projectSkillSearchRoots`), and return the directories it
+ * wrote, in that order. A caller reports these rather than spelling the paths again.
  *
  * Pure file-system helper used by both the standalone `skill add` CLI
  * command and the interactive setup wizard.
@@ -59,16 +62,17 @@ function writeSkillFiles(skillRoot: string, files: Record<string, string>): void
  * `archon` invocation — including `archon --help` — fails at module load when
  * the source skill files are missing from disk.
  */
-export async function copyArchonSkill(targetPath: string): Promise<void> {
+export async function copyArchonSkill(targetPath: string): Promise<string[]> {
   const { BUNDLED_SKILL_FILES } = await import('../bundled-skill');
-  for (const skillsRoot of projectSkillSearchRoots(targetPath)) {
+  return projectSkillSearchRoots(targetPath).map(skillsRoot => {
     for (const retired of RETIRED_ARCHON_SKILL_NAMES) {
       rmSync(join(skillsRoot, retired), { recursive: true, force: true });
     }
     const currentRoot = join(skillsRoot, ARCHON_SKILL_NAME);
     rmSync(currentRoot, { recursive: true, force: true });
     writeSkillFiles(currentRoot, BUNDLED_SKILL_FILES);
-  }
+    return currentRoot;
+  });
 }
 
 /**
@@ -89,7 +93,7 @@ export async function skillInstallCommand(targetPath: string): Promise<number> {
     const fileCount = Object.keys(BUNDLED_SKILL_FILES).length;
     const installTargets = projectSkillSearchRoots(absoluteTarget);
     console.log(
-      `Adding Archon skill (archon-cli, ${fileCount} files per destination) into ${installTargets.join(' and ')}`
+      `Adding Archon skill (${ARCHON_SKILL_NAME}, ${fileCount} files per destination) into ${installTargets.join(' and ')}`
     );
 
     await copyArchonSkill(absoluteTarget);
@@ -98,6 +102,33 @@ export async function skillInstallCommand(targetPath: string): Promise<number> {
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     console.error(`Error: Failed to install skill: ${err.message}`);
+    return 1;
+  }
+}
+
+/**
+ * Write the `archon-attention` skill, core's `attentionSkillTree()`, into `outDir`. The folder
+ * named after the skill is replaced whole, so a reference for an operation since removed does
+ * not linger. Core's module is imported here, not at the top, so `skill add` and CLI startup
+ * do not load the operator table.
+ *
+ * Returns an exit code: 0 on success, 1 on failure.
+ */
+export async function attentionSkillExportCommand(outDir: string): Promise<number> {
+  try {
+    const { ATTENTION_SKILL_NAME, attentionSkillTree } = await import(
+      '@archon/core/operations/attention-skill'
+    );
+    const tree = attentionSkillTree();
+    rmSync(join(outDir, ATTENTION_SKILL_NAME), { recursive: true, force: true });
+    writeSkillFiles(outDir, tree);
+    console.log(
+      `Wrote the ${ATTENTION_SKILL_NAME} skill (${Object.keys(tree).length} files) into ${join(outDir, ATTENTION_SKILL_NAME)}`
+    );
+    return 0;
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    console.error(`Error: Failed to export skill: ${err.message}`);
     return 1;
   }
 }

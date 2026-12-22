@@ -32,14 +32,14 @@ function getLog(): ReturnType<typeof createLogger> {
   return (cachedLog ??= createLogger('orchestrator.operation_tools'));
 }
 
-/** Who may call a tool, in the words its description gives the model. */
+/** Who may call a tool, in the words its description gives the model; the roles are `whoami`'s. */
 const MAY_USE: { readonly [P in OperationPermission]: string } = {
   anyone: 'Anyone may use it.',
-  runStarter: 'Refused unless the user started the run or is an admin.',
+  runStarter: 'Refused unless the caller started the run or its role is operator or admin.',
   identified:
-    'Any identified user may use it; continuing (adopting or superseding) a run is refused unless the user started that run or is an admin.',
-  conversationAccess: 'Refused unless the user may reach the conversation it names.',
-  admin: 'Only the operator or an admin may use it.',
+    'Any identified caller may use it; continuing (adopting or superseding) a run is refused unless the caller started that run or its role is operator or admin.',
+  conversationAccess: 'Refused unless the caller may reach the conversation it names.',
+  admin: "Refused unless the caller's role is operator or admin.",
 };
 
 /** The reply every operation tool gives: the envelope `--json` prints. */

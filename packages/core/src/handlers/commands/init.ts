@@ -1,6 +1,6 @@
 import { writeFile, access } from 'fs/promises';
 import { join } from 'path';
-import type { CommandResult, Conversation } from '../../types';
+import type { CommandReply, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
 import { REGISTER_PROJECT_HINT } from '../../orchestrator/project-commands';
 import { getLog } from './log';
@@ -11,7 +11,7 @@ import { getLog } from './log';
  * Web-created project conversations have codebase_id but null cwd (issue #1993),
  * so the fallback is what makes /init work there.
  */
-export async function handleInitCommand(conversation: Conversation): Promise<CommandResult> {
+export async function handleInitCommand(conversation: Conversation): Promise<CommandReply> {
   const initCodebase = conversation.codebase_id
     ? await codebaseDb.getCodebase(conversation.codebase_id)
     : null;

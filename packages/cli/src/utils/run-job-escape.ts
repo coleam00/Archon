@@ -22,15 +22,16 @@ import { writeStderr, writeStdout } from './stdout';
  * running it. The broker runs it outside the job and relays its output and exit status, so
  * the detached owner it launches starts outside the launching run's job and claims its own.
  *
- * A trigger executor (`trigger execute`) is the other detached owner a run starts: the
- * owner starts one for each follow-up its end admits, and a node can fire a trigger or start
- * a run (`workflow run`, whose start the CLI drains into an executor). The
- * job is kill-on-close, so an executor started inside it would die when its launcher's
- * owner exits. {@link startTriggerExecutor} hands it to the broker, which starts it
- * detached outside the job and answers once it has started.
+ * A trigger executor is the other detached process a run starts. `trigger execute` runs one
+ * admitted start: the owner starts one for each follow-up its end admits, and a node can
+ * fire a trigger or start a run (`workflow run`, whose start the CLI drains into an
+ * executor). `trigger drain` is the run-end hand-off to an engine the install replaced
+ * during the run. The job is kill-on-close, so an executor started inside it would die when
+ * its launcher's owner exits. {@link startTriggerExecutor} hands it to the broker, which
+ * starts it detached outside the job and answers once it has started.
  *
- * Only these two launches go through the broker. Any other process in the run that asks
- * Windows for breakaway is still refused by the job.
+ * Only `workflow resume` and the {@link TriggerExecutorCommand}s go through the broker. Any
+ * other process in the run that asks Windows for breakaway is still refused by the job.
  */
 
 /** In a Windows run owner and its descendants: the pipe of the owner's broker. */
@@ -107,22 +108,61 @@ function parseInvocation(line: string, program: readonly [string, ...string[]]):
   const executor = 'log' in parsed;
   if (
     program.some((part, index) => argv[index] !== part) ||
-    !(executor ? isTriggerExecutor(args) : isDetachedLaunch(args))
+    !(executor ? parseTriggerExecutorArgs(args) !== undefined : isDetachedLaunch(args))
   ) {
     throw new Error("Only this CLI's detached workflow launches may leave the run job");
   }
   return parsed as EscapedInvocation;
 }
 
-/** Whether `args` are exactly `trigger execute <request-id> --host <host-id>`. */
-export function isTriggerExecutor(args: readonly string[]): boolean {
-  return (
-    args.length === 5 &&
-    args[0] === 'trigger' &&
-    args[1] === 'execute' &&
-    args[3] === '--host' &&
-    [args[2], args[4]].every(value => value !== undefined && value !== '' && !value.startsWith('-'))
-  );
+/** A trigger executor command, the only CLI commands the broker starts detached with a log. */
+export type TriggerExecutorCommand =
+  | { readonly kind: 'execute'; readonly requestId: string; readonly hostId: string }
+  | { readonly kind: 'drain'; readonly hostId: string };
+
+/** The CLI arguments of `command`. This is the only place an executor's argv is spelled out. */
+export function triggerExecutorArgs(command: TriggerExecutorCommand): string[] {
+  switch (command.kind) {
+    case 'execute':
+      return ['trigger', 'execute', command.requestId, '--host', command.hostId];
+    case 'drain':
+      return ['trigger', 'drain', '--host', command.hostId];
+  }
+}
+
+type TriggerExecutorKind = TriggerExecutorCommand['kind'];
+
+/** Read each kind's ids from its argv positions. Keyed by kind, so a new kind must add one. */
+const executorCandidates: {
+  readonly [K in TriggerExecutorKind]: (
+    args: readonly string[]
+  ) => Extract<TriggerExecutorCommand, { kind: K }>;
+} = {
+  execute: args => ({ kind: 'execute', requestId: args[2] ?? '', hostId: args[4] ?? '' }),
+  drain: args => ({ kind: 'drain', hostId: args[3] ?? '' }),
+};
+
+function isExecutorKind(value: string | undefined): value is TriggerExecutorKind {
+  return value !== undefined && Object.hasOwn(executorCandidates, value);
+}
+
+/**
+ * The executor command `args` are, or undefined. It accepts only argv that
+ * {@link triggerExecutorArgs} renders back exactly, so the broker's allowlist is the renderer.
+ * An empty or `-`-leading id is refused, so an id can never pass as a flag.
+ */
+export function parseTriggerExecutorArgs(
+  args: readonly string[]
+): TriggerExecutorCommand | undefined {
+  const kind = args[1];
+  if (!isExecutorKind(kind)) return undefined;
+  const command = executorCandidates[kind](args);
+  const ids = Object.entries(command).filter(([field]) => field !== 'kind');
+  if (!ids.every(([, id]) => id !== '' && !id.startsWith('-'))) return undefined;
+  const rendered = triggerExecutorArgs(command);
+  return rendered.length === args.length && rendered.every((arg, index) => arg === args[index])
+    ? command
+    : undefined;
 }
 
 /**
@@ -190,9 +230,9 @@ export class BrokerRefusedError extends Error {
   }
 }
 
-/** A trigger executor to start: its CLI arguments, where it runs, and its log. */
+/** A trigger executor to start: its command, where it runs, and its log. */
 export interface TriggerExecutorLaunch {
-  readonly args: readonly string[];
+  readonly command: TriggerExecutorCommand;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly log: string;
@@ -205,21 +245,28 @@ export interface TriggerExecutorLaunch {
  * started it, since the broker does not report it. A broker that answers with an error frame
  * rejects with {@link BrokerRefusedError}; a failed relay rejects with
  * {@link TriggerExecutorRelayError}.
+ *
+ * `localProgram` runs the executor only when it starts here. Through the broker it runs as
+ * the broker's own program, which refuses any other prefix: the executable path this owner
+ * started from. A Windows upgrade replaces that file in place (`archon update` renames the
+ * new binary onto it, the installer writes into the same directory), so that path is the
+ * installed engine.
  */
 export async function startTriggerExecutor(
   launch: TriggerExecutorLaunch,
   localProgram: readonly [string, ...string[]]
 ): Promise<number | undefined> {
+  const args = triggerExecutorArgs(launch.command);
   const pipe = process.env[RUN_JOB_ESCAPE_ENV];
   if (pipe === undefined)
-    return spawnDetachedCli([...localProgram, ...launch.args], launch.cwd, launch.env, launch.log);
+    return spawnDetachedCli([...localProgram, ...args], launch.cwd, launch.env, launch.log);
   const discard = async (): Promise<void> => undefined;
   let code: number;
   try {
     code = await relayOutsideRunJob(
       pipe,
       {
-        argv: [...brokerProgram(), ...launch.args],
+        argv: [...brokerProgram(), ...args],
         cwd: launch.cwd,
         env: launch.env,
         log: launch.log,

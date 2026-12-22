@@ -83,13 +83,17 @@ const CHOSEN = 'c'.repeat(40);
 // The fake checkout's paths are absolute by the host's rules, as git reports them there.
 const CHECKOUT = resolve('/repo');
 const GIT_DIR = join(CHECKOUT, '.git');
+/** The set id the fake install's hold store gives the first hold an update sets. */
+const OWN_SET_ID = 'set-1';
+/** The withdrawal of the install hold this update set, and of that set only. */
+const WITHDRAW_OWN = ['hold', 'withdraw', '--install', '--set-id', OWN_SET_ID];
 /** A command of the fake source install's CLI, run in its checkout as the update runs it. */
 const inCheckout = (...args: string[]): Command => ({
   argv: ['bun', 'cli', ...args],
   cwd: CHECKOUT,
 });
 /** What a stop that left the code as it was tells the operator to run. */
-const withdrawAndRerun = showOperation([inCheckout('hold', 'withdraw'), inCheckout('update')]);
+const withdrawAndRerun = showOperation([inCheckout(...WITHDRAW_OWN), inCheckout('update')]);
 
 interface Install {
   dirty: string;
@@ -139,7 +143,12 @@ function withPass(job: WakeJob, recorded: WakePass): WakeJob {
 /** A keyed wake job of `INSTALLATION` whose own watch passed on the old code before the update. */
 function wakeJobOf(
   registered = true,
-  definition: { key?: string | undefined; installation?: string | undefined } = {}
+  definition: {
+    key?: string | undefined;
+    installation?: string | undefined;
+    executableMissing?: boolean;
+    intervalSeconds?: number | null;
+  } = {}
 ): WakeJob {
   return withPass(
     {
@@ -179,6 +188,7 @@ function fakeInstall(overrides: Partial<Install> = {}) {
   const envs: Record<string, Record<string, string> | undefined> = {};
   const calls: string[] = [];
   const setIds = new WeakMap<InstallHold, string>();
+  let sets = 0;
   let clock = Date.parse('2026-12-09T10:00:00.000Z');
   let runReads = 0;
   let head = FROM;
@@ -245,7 +255,9 @@ function fakeInstall(overrides: Partial<Install> = {}) {
           calls.push('setHold');
           if (install.hold !== null) return { hold: install.hold, alreadySet: true };
           install.hold = { setBy: 'updater', setAt: new Date(clock).toISOString() };
-          const setId = crypto.randomUUID();
+          // Numbered, so a hold set again has another id and the first is OWN_SET_ID.
+          sets += 1;
+          const setId = `set-${String(sets)}`;
           setIds.set(install.hold, setId);
           return { hold: install.hold, alreadySet: false, setId };
         },
@@ -528,7 +540,7 @@ describe('archon update on a source install', () => {
       `Fix the failure, then run:\n\n${showOperation(report.recovery?.retry ?? [])}\n\n`
     );
     expect(report.message).toContain(
-      `withdraw the hold this update set:\n\n${showOperation([inCheckout('hold', 'withdraw')])}`
+      `withdraw the hold this update set:\n\n${showOperation([inCheckout(...WITHDRAW_OWN)])}`
     );
   });
 
@@ -686,20 +698,40 @@ describe('archon update on a source install', () => {
     );
   });
 
-  it('refuses a wake job the scheduler has not loaded before holding anything', async () => {
-    const { calls, deps } = fakeInstall({
-      wake: wakeJobOf(false),
-    });
-    const report = await update(deps);
-    expect(report.steps).toEqual([
-      expect.objectContaining({
-        name: 'preflight',
-        status: 'failed',
-        summary: expect.stringContaining('bun cli workflow wake schedule install'),
-      }),
-    ]);
-    expect(calls).not.toContain('openForWrites');
-  });
+  // The repair `wake schedule status` gives, as this checkout's CLI runs it.
+  const wakeRepair = showOperation([
+    { argv: ['bun', 'cli', 'workflow', 'wake', 'schedule', 'remove'], cwd: CHECKOUT },
+    {
+      argv: ['bun', 'cli', 'workflow', 'wake', 'schedule', 'install', '--interval', '60'],
+      cwd: CHECKOUT,
+    },
+  ]);
+
+  it.each([
+    ['not loaded', wakeJobOf(false), 'the scheduler has not loaded it'],
+    [
+      'running an executable that is gone',
+      wakeJobOf(true, { executableMissing: true }),
+      'runs /bin/archon, which no longer exists',
+    ],
+  ] as const)(
+    'refuses a wake job %s before holding anything, dry run or not',
+    async (_, wake, problem) => {
+      for (const dryRun of [false, true]) {
+        const { ran, calls, deps } = fakeInstall({ wake });
+        const report = await update(deps, { dryRun });
+        expect(report.ok).toBe(false);
+        expect(report.steps).toEqual([
+          expect.objectContaining({ name: 'preflight', status: 'failed' }),
+        ]);
+        const summary = report.steps[0]?.summary ?? '';
+        expect(summary).toContain(problem);
+        expect(summary).toContain(`Remove it, then install it again:\n\n${wakeRepair}\n\n`);
+        expect(writes(ran)).toEqual([]);
+        expect(calls).not.toContain('openForWrites');
+      }
+    }
+  );
 
   it('refuses when invoked from outside the checkout, before opening the install', async () => {
     let connected = false;
@@ -1233,7 +1265,7 @@ describe('archon update on a quick-installer install', () => {
       showOperation(report.recovery?.retry ?? [])
     );
     expect(report.message).toContain(
-      `withdraw the hold this update set:\n\n${showOperation([cli('hold', 'withdraw')])}`
+      `withdraw the hold this update set:\n\n${showOperation([cli(...WITHDRAW_OWN)])}`
     );
     const back = printedBlock(
       report.message,
@@ -1280,28 +1312,35 @@ describe('archon update on a quick-installer install', () => {
   });
 
   it.each([
-    ['another installation', '/elsewhere/archon'],
-    ['a command that does not resolve', undefined],
-  ])('refuses a wake job that runs %s, before holding anything', async (_, installation) => {
-    const wake = wakeJobOf(true, { installation });
-    const { calls, dir, executable, deps } = fakeRelease({}, { wake });
-    const report = await update(deps, executable);
-    expect(report.steps).toEqual([
-      expect.objectContaining({
-        name: 'preflight',
-        status: 'failed',
-        summary: expect.stringContaining(`not the archon this update replaces (${INSTALLATION})`),
-      }),
-    ]);
-    expect(report.steps[0]?.summary).toContain(
-      `install it from this archon with:\n\n${showOperation([
-        { argv: [executable, 'workflow', 'wake', 'schedule', 'remove'], cwd: '/projects/site' },
-        { argv: [executable, 'workflow', 'wake', 'schedule', 'install'], cwd: '/projects/site' },
-      ])}\n\n`
-    );
-    expect(calls).not.toContain('openForWrites');
-    untouched(dir, executable);
-  });
+    ['another installation', '/elsewhere/archon', 60, ['--interval', '60']],
+    ['a command that does not resolve', undefined, 60, ['--interval', '60']],
+    ['another installation at an unreadable interval', '/elsewhere/archon', null, []],
+  ])(
+    'refuses a wake job that runs %s, before holding anything',
+    async (_, installation, intervalSeconds, interval) => {
+      const wake = wakeJobOf(true, { installation, intervalSeconds });
+      const { calls, dir, executable, deps } = fakeRelease({}, { wake });
+      const report = await update(deps, executable);
+      expect(report.steps).toEqual([
+        expect.objectContaining({
+          name: 'preflight',
+          status: 'failed',
+          summary: expect.stringContaining(`not the archon this update replaces (${INSTALLATION})`),
+        }),
+      ]);
+      expect(report.steps[0]?.summary).toContain(
+        `install it from this archon with:\n\n${showOperation([
+          { argv: [executable, 'workflow', 'wake', 'schedule', 'remove'], cwd: '/projects/site' },
+          {
+            argv: [executable, 'workflow', 'wake', 'schedule', 'install', ...interval],
+            cwd: '/projects/site',
+          },
+        ])}\n\n`
+      );
+      expect(calls).not.toContain('openForWrites');
+      untouched(dir, executable);
+    }
+  );
 
   it.skipIf(process.platform === 'win32')(
     'names a failed check as the command sh runs with the same argv and directory',
@@ -1622,7 +1661,7 @@ describe('archon update on a Homebrew install', () => {
     expect(calls).not.toContain('withdrawIfSet');
     expect(ran).toEqual([]);
     expect(report.message).toContain(
-      `the hold this update set is still set. Fix the failure, then withdraw the hold and run the update again:\n\n${showOperation([cli('hold', 'withdraw'), cli('update')])}`
+      `the hold this update set is still set. Fix the failure, then withdraw the hold and run the update again:\n\n${showOperation([cli(...WITHDRAW_OWN), cli('update')])}`
     );
   });
 
@@ -1659,7 +1698,7 @@ describe('archon update on a Homebrew install', () => {
       showOperation(report.recovery?.retry ?? [])
     );
     expect(report.message).toContain(
-      `withdraw the hold this update set:\n\n${showOperation([cli('hold', 'withdraw')])}`
+      `withdraw the hold this update set:\n\n${showOperation([cli(...WITHDRAW_OWN)])}`
     );
   });
 
@@ -1679,7 +1718,7 @@ describe('archon update on a Homebrew install', () => {
     expect(printedBlock(second.message, 'To finish it, run:')).toBe(
       showOperation(second.recovery?.retry ?? [])
     );
-    expect(second.message).toContain(showOperation([cli('hold', 'withdraw')]));
+    expect(second.message).toContain(showOperation([cli('hold', 'withdraw', '--install')]));
     expect(install.hold).toBe(held);
     expect(calls).not.toContain('withdrawIfSet');
     expect(calls.filter(call => call === UPGRADE)).toHaveLength(1);
@@ -1693,7 +1732,7 @@ describe('archon update on a Homebrew install', () => {
     expect(install.hold?.setBy).toBe('updater');
     expect(calls).not.toContain('withdrawIfSet');
     expect(ran).toEqual([]);
-    expect(report.message).toContain(showOperation([cli('hold', 'withdraw'), cli('update')]));
+    expect(report.message).toContain(showOperation([cli(...WITHDRAW_OWN), cli('update')]));
   });
 
   it('upgrades a formula revision of the release it runs', async () => {
@@ -1822,7 +1861,7 @@ describe('archon update on a Homebrew install', () => {
     expect(report.steps[0]?.summary).toContain(
       showOperation([
         cli('workflow', 'wake', 'schedule', 'remove'),
-        cli('workflow', 'wake', 'schedule', 'install'),
+        cli('workflow', 'wake', 'schedule', 'install', '--interval', '60'),
       ])
     );
     expect(calls).not.toContain('openForWrites');

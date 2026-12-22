@@ -35,7 +35,7 @@ import { refusedStartRetryable } from '../schemas/binding-refusal';
 import { offBranchPhrase } from '../schemas/start-checkout';
 import type { RunExitReason } from '../schemas/run-terminal-reason';
 import { keepHandedOff } from './handed-off-worktree';
-import { retryLine } from '../attention-text';
+import { retryLine } from '../trigger-commands';
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
 import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
@@ -246,7 +246,7 @@ async function reportUnstartedStages(
         binding =>
           binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refused)
       )
-      .map(binding => `; ${retryLine(accepted.receipt.id, binding.bindingId)}`);
+      .map(binding => `; ${retryLine(accepted.receipt.id, binding.bindingId, binding.refused)}`);
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
@@ -621,7 +621,7 @@ function wouldBeLost(
 ): string | undefined {
   switch (disposition.reason) {
     case 'uncommitted_changes':
-      return 'it has uncommitted changes';
+      return `it ${disposition.detail ?? 'has uncommitted changes'}`;
     case 'unpushed_commits':
       return `it has ${disposition.detail ?? 'commits on no remote'}`;
     case 'in_use':

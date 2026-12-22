@@ -13,10 +13,17 @@ import {
 } from './test-harness';
 
 const requested = {
-  requested: { at: '2026-01-01T00:00:00.000Z', via: 'cli', by: null, fromRun: null },
+  requested: { at: '2026-01-01T00:00:00.000Z', via: 'cli', by: null, byProof: null, fromRun: null },
 };
 
-function setup(run: WorkflowRun, owner: { owned?: boolean; answering?: boolean } = {}) {
+interface Owner {
+  owned?: boolean;
+  answering?: boolean;
+  /** The one run whose endpoint answers. */
+  answeringAt?: string;
+}
+
+function setup(run: WorkflowRun, owner: Owner = {}, children: WorkflowRun[] = []) {
   const write = mock<IWorkflowStore['requestOperatorPause']>(async (_id, requested) => ({
     requested,
     alreadyRequested: false,
@@ -27,12 +34,14 @@ function setup(run: WorkflowRun, owner: { owned?: boolean; answering?: boolean }
       ...store,
       getWorkflowRun: async () => run,
       getRunAncestry: async () => [],
+      findChildRuns: async id => (id === run.id ? children : []),
       requestOperatorPause: write,
     },
     hostStore: { isolation: isolationStore },
     requestDetachedRunStop: mockRequestDetachedRunStop,
     isRunOwnedByThisProcess: () => owner.owned ?? false,
-    probeRunOwner: async () => (owner.answering ? 'answers' : 'absent'),
+    probeRunOwner: async id =>
+      owner.owned || owner.answering || id === owner.answeringAt ? 'answers' : 'absent',
     reclaimRunWorktree: async () => ({ warnings: [] }),
     reclaimContainerEnv: async () => undefined,
   });
@@ -43,8 +52,12 @@ function running(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   return makePausedRun({ status: 'running', metadata: {}, ...overrides });
 }
 
-async function refusal(run: WorkflowRun, owner = { owned: true }) {
-  const { operations, write } = setup(run, owner);
+async function refusal(
+  run: WorkflowRun,
+  owner: Owner = { owned: true },
+  children: WorkflowRun[] = []
+) {
+  const { operations, write } = setup(run, owner, children);
   const error: unknown = await operations
     .pauseWorkflow(run.id, { kind: 'operator' }, 'cli')
     .catch((rejection: unknown) => rejection);
@@ -65,7 +78,11 @@ describe('pauseWorkflow', () => {
     );
 
     expect(result.alreadyRequested).toBe(false);
-    expect(result.requested).toMatchObject({ via: 'cli', by: { declared: 'ops' } });
+    expect(result.requested).toMatchObject({
+      via: 'cli',
+      by: { declared: 'ops' },
+      byProof: 'declared',
+    });
     expect(write).toHaveBeenCalledWith(run.id, result.requested);
   });
 
@@ -110,5 +127,28 @@ describe('pauseWorkflow', () => {
       metadata: { execution_owner: { host: `${hostname()}-elsewhere`, pid: 1 } },
     });
     expect((await refusal(run, { owned: false })).reason).toBe('owner_unreachable');
+  });
+
+  // Its process was started on a sub-run that finished and then continued the parent, so its
+  // one endpoint is the sub-run's (`runExecutor`). That executor honours the request.
+  describe('a parent its finished sub-run continued', () => {
+    const owner = { host: hostname(), pid: 4242 };
+    const run = running({ metadata: { execution_owner: owner } });
+    const child = makePausedRun({
+      id: 'finished-child',
+      parent_run_id: run.id,
+      status: 'completed',
+      metadata: { execution_owner: owner },
+    });
+
+    test('records the request while that process answers', async () => {
+      const { operations, write } = setup(run, { answeringAt: child.id }, [child]);
+      await operations.pauseWorkflow(run.id, { kind: 'operator' }, 'cli');
+      expect(write).toHaveBeenCalled();
+    });
+
+    test('refuses once it has gone', async () => {
+      expect((await refusal(run, {}, [child])).reason).toBe('no_owner_answered');
+    });
   });
 });

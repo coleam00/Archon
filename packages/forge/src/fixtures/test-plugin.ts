@@ -49,6 +49,11 @@ if (mode === 'environment') {
       original: process.env.TEST_FORGE_TOKEN ?? null,
     })
   );
+} else if (mode === 'echo-head') {
+  // A reply whose head holds the value of a secret-named env key and which echoes the forge token.
+  process.stdout.write(
+    JSON.stringify({ head: 'abc-feature', token: process.env.ARCHON_FORGE_TOKEN ?? null })
+  );
 } else if (mode === 'hang-child') {
   const pidFileAt = args.indexOf('--pid-file');
   const child = spawn(process.execPath, [join(import.meta.dir, 'heartbeat-process.ts')], {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { processHasExited, removeTempTree } from '@archon/paths/test-utils';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,6 +33,23 @@ describe('forge plugin process', () => {
       token: 'present',
       original: null,
     });
+  });
+
+  test('masks the forge token in a reply but not a secret-named env value of the caller', async () => {
+    // SORT_KEY is named like a credential; its value in a branch name must survive the reply.
+    // Set in process.env too: that is the env display redaction scans.
+    const saved = process.env.SORT_KEY;
+    process.env.SORT_KEY = 'abc';
+    try {
+      const result = await runPluginProcess(candidate('echo-head'), ['op', 'resolve'], {
+        env: { ...process.env, SORT_KEY: 'abc' },
+        token: 'forge-token-12345',
+      });
+      expect(JSON.parse(result.stdout)).toEqual({ head: 'abc-feature', token: '[REDACTED]' });
+    } finally {
+      if (saved === undefined) delete process.env.SORT_KEY;
+      else process.env.SORT_KEY = saved;
+    }
   });
 
   test('redacts a token and URL userinfo from failed process diagnostics', async () => {
@@ -88,21 +105,13 @@ describe('forge plugin process', () => {
       );
       expect(result.timedOut).toBe(true);
       const pid = Number(await readFile(pidFile, 'utf8'));
-      // A killed descendant stays visible until the OS finishes with it: Windows
-      // TerminateProcess returns before the process is gone, and a Linux zombie lingers
-      // until init reaps it. Both depend on the scheduler, so wait up to 3 s for the exit
-      // (inside the 5 s default budget); a descendant the kill missed never exits at all.
-      const alive = (): boolean => {
-        try {
-          process.kill(pid, 0);
-          return true;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
-          throw error;
-        }
-      };
-      for (let attempt = 0; attempt < 120 && alive(); attempt++) await Bun.sleep(25);
-      expect(alive()).toBe(false);
+      // An unreaped Linux zombie already reads as exited. Windows TerminateProcess returns
+      // before the process is gone, so wait up to 3 s for the exit; a descendant the kill
+      // missed never exits at all.
+      for (let attempt = 0; attempt < 120 && !processHasExited(pid); attempt++) {
+        await Bun.sleep(25);
+      }
+      expect(processHasExited(pid)).toBe(true);
     } finally {
       await removeTempTree(directory);
     }

@@ -13,12 +13,14 @@ import {
   type IWorkflowStore,
   type ResumeRefusedState,
 } from '@archon/workflows/store';
+import { operatorDeclarations } from '../operations/operator-declarations';
 import { startRunLiveOwner } from '../services/run-live-owner';
 import {
   alreadyContinuing,
   resumeRefusalOf,
   type ResumeRefusal,
 } from '../operations/workflow/resume-refusal';
+import { failOnGoneSource } from '../operations/workflow/run-actions';
 import { resolveRunWorkflow } from './resolve-run-workflow';
 import {
   CONTINUATION_PASS_SIZE,
@@ -65,11 +67,12 @@ export function unverifiableSourceGuidance(
   runId: string,
   error: runSource.WorkflowSourceIntegrityError
 ): string {
-  return `frozen workflow source cannot be verified (${error.path ?? 'path unavailable: invalid recorded source metadata'}). Resume on the owning host with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or abandon with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}.`;
+  return `frozen workflow source cannot be verified (${error.path ?? 'path unavailable: invalid recorded source metadata'}). Resume on the owning host with ${operatorDeclarations.runResume.name} (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`), or abandon with ${operatorDeclarations.runAbandon.name} (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\`).`;
 }
 /**
- * A continuation's admission: accepted, refused with the run unchanged, or unavailable on
- * this host (its source, checkout or destination cannot be resolved here).
+ * A continuation's admission: accepted, refused (with the run unchanged, except as
+ * `source_unavailable` says), or unavailable on this host (its source, checkout or destination
+ * cannot be resolved here).
  */
 export type ContinuationAdmission =
   | { kind: 'accepted'; run: WorkflowRun; settled: WorkflowResumeAdmission['settled'] }
@@ -97,8 +100,13 @@ export type ResolveProject = (
   resumer: { platform: IWorkflowPlatform; userId: string | undefined }
 ) => Promise<ResolvedProject>;
 
-/** Why the workflow source a run recorded cannot be read, if it cannot. */
+/**
+ * Why the workflow source a run recorded cannot be read, if it cannot. A source that is gone
+ * fails the run (`failOnGoneSource`); any other unreadable or unverifiable source leaves it
+ * unchanged, `unavailable` on this host.
+ */
 async function recordedSourceUnavailable(
+  store: IWorkflowStore,
   run: WorkflowRun
 ): Promise<Exclude<ContinuationAdmission, { kind: 'accepted' }> | undefined> {
   try {
@@ -107,6 +115,15 @@ async function recordedSourceUnavailable(
   } catch (error) {
     if (error instanceof RunFilesRetiredError)
       return { kind: 'refused', refusal: { kind: 'run_files_retired', message: error.message } };
+    if (error instanceof runSource.WorkflowSourceGoneError) {
+      try {
+        return await failOnGoneSource(store, run, error);
+      } catch (settled) {
+        const refusal = resumeRefusalOf(settled);
+        if (refusal === undefined) throw settled;
+        return { kind: 'refused', refusal, error: settled };
+      }
+    }
     if (!(error instanceof runSource.WorkflowSourceIntegrityError)) throw error;
     return {
       kind: 'unavailable',
@@ -138,7 +155,7 @@ export async function resumeRunContinuation(
   // that can still fail holds it.
   const released = await host.deps.store.readCheckoutRefusal(run.id);
   if (released) return { kind: 'refused', refusal: resumeRefusalOf(released), error: released };
-  const sourceMissing = await recordedSourceUnavailable(run);
+  const sourceMissing = await recordedSourceUnavailable(host.deps.store, run);
   if (sourceMissing) return sourceMissing;
   if (!run.working_path) return { kind: 'unavailable', reason: 'run has no recorded working path' };
   if (isContainerRun(run)) {
@@ -307,6 +324,8 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     case 'checkout_released':
     // Reported failed: the pass fails the run (`stopOnUnknownOutcome`).
     case 'outcome_unknown':
+    // Reported failed: the resume already failed the run, or dropped its schedule.
+    case 'source_unavailable':
       return { kind: 'failed', error: new Error(refusal.message, { cause: admission.error }) };
     // Clears when the holder ends, or the hold is withdrawn, so a later pass retries it as it does
     // a busy resource.
@@ -411,6 +430,8 @@ async function endsWithoutRetry(
   }
   if (admission.kind === 'refused' && admission.refusal.kind === 'outcome_unknown')
     return stopOnUnknownOutcome(store, run, admission.refusal.outcomes);
+  // The resume settled the run itself (`failOnGoneSource`); a later wake has nothing to retry.
+  if (admission.kind === 'refused' && admission.refusal.kind === 'source_unavailable') return true;
   return false;
 }
 

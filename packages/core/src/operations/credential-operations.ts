@@ -78,7 +78,7 @@ export const useCredentialInputSchema = z
     clear: z.boolean().optional(),
   })
   .refine(input => (input.name !== undefined) !== (input.clear === true), {
-    message: 'name the credential (--name), or clear the default (--clear), but not both',
+    message: 'give name to name the credential, or clear to clear the default, but not both',
     path: ['name'],
   });
 

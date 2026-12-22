@@ -290,6 +290,27 @@ mock.module('@archon/providers', () => ({
 mock.module('../db/env-vars', () => ({
   getCodebaseEnvVars: mockGetCodebaseEnvVars,
 }));
+// A member's chat turn mints a credential for its assistant's shell and revokes it when the
+// turn ends; the store itself is covered by operator-tokens.sqlite.integration.test.ts.
+export const mockMintTurnCredential = mock(async (_userId: string | null) => ({
+  id: 'turn-credential-1',
+  token: 'archon_turn_test',
+}));
+export const mockRevokeTurnCredential = mock(async (_id: string) => undefined);
+const notUsedHere = mock(async () => {
+  throw new Error('not used by a chat turn');
+});
+mock.module('../db/operator-tokens', () => ({
+  OPERATOR_TOKEN_PREFIX: 'archon_op_',
+  TURN_CREDENTIAL_PREFIX: 'archon_turn_',
+  createOperatorToken: notUsedHere,
+  listOperatorTokens: notUsedHere,
+  revokeOperatorToken: notUsedHere,
+  operatorTokenName: notUsedHere,
+  turnCredentialActor: notUsedHere,
+  mintTurnCredential: mockMintTurnCredential,
+  revokeTurnCredential: mockRevokeTurnCredential,
+}));
 mock.module('../utils/error-formatter', () => ({
   classifyAndFormatError: mock((err: Error) => `Error: ${err.message}`),
 }));
@@ -330,6 +351,7 @@ mock.module('../workflows/store-adapter', () => ({
 
 mock.module('../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
@@ -345,6 +367,7 @@ mock.module('../db/workflows', () => ({
   WorkflowNotResumableError: MockWorkflowNotResumableError,
 }));
 mock.module('../db/workflow-events', () => ({
+  readEventRowsIn: mock(async () => []),
   listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
@@ -390,6 +413,7 @@ const {
   VERIFICATION_IMAGE_RUN_LABEL,
 } = await import('@archon/isolation');
 mock.module('@archon/isolation', () => ({
+  baseBranchFix: mock(() => ''),
   IsolationFailure,
   checkWorktreeStartable: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
@@ -424,6 +448,7 @@ mock.module('../utils/workflow-source-root', () => ({
 }));
 
 mock.module('@archon/git', () => ({
+  fetchBranch: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   verifyWorktreeOwnership: mock(async () => {}),
   getDefaultRemote: mockGetDefaultRemote,
@@ -441,7 +466,11 @@ mock.module('@archon/git', () => ({
 // conversation-cwd guard in handleMessage). Default: everything exists.
 export const mockExistsSync = mock((_path: string) => true);
 
+const realFs = await import('node:fs');
+
 mock.module('fs', () => ({
+  // The real module first, so an export this mock does not name keeps its implementation.
+  ...realFs,
   existsSync: mockExistsSync,
   // token-crypto.ts imports these from node:fs for the auto-provisioned credential
   // key. readFileSync returns a valid 64-hex key, so getEncryptionKey() finds a key

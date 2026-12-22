@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { unusedOperatorDeps } from '../test/operator-deps';
-import { startOperatorDeps } from '../test/start-operator-deps';
+import { startOperatorDeps, type StartAnswer } from '../test/start-operator-deps';
 import type { RunActor } from '../operations/run-authorization';
 import type { ProviderRegistry } from '@archon/provider-contract';
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
@@ -379,11 +379,15 @@ mock.module('@archon/workflows/utils/tool-formatter', () => ({
 
 // fs mock for existsSync
 const mockExistsSync = mock<typeof import('fs').existsSync>(() => true);
+const realFs = await import('node:fs');
+
 mock.module('fs', () => ({
+  // The real module first, so an export this mock does not name keeps its implementation.
+  ...realFs,
   existsSync: mockExistsSync,
   // token-crypto.ts imports these from node:fs for the auto-provisioned credential
   // key. readFileSync returns a valid 64-hex key so getEncryptionKey() resolves
-  // without any real disk write when the per-user credential path is exercised.
+  // without any real disk write when the stored-credential path is exercised.
   readFileSync: mock(() => 'a'.repeat(64)),
   writeFileSync: mock(() => undefined),
   mkdirSync: mock(() => undefined),
@@ -411,6 +415,7 @@ mock.module('../credentials/selection', () => ({
 // exercise the resume path. The default null return keeps execution on the "fresh run" branch.
 mock.module('../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
+  listResumableRunsForConversation: mock(async () => []),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
@@ -582,8 +587,6 @@ describe('orchestrator-agent handleMessage', () => {
       mockGetOrCreateConversation.mockResolvedValue(mockConversationWithProject);
       mockGetCodebase.mockResolvedValue(mockCodebase);
       mockHandleCommand.mockResolvedValue({
-        success: true,
-        message: 'Starting workflow: `test-workflow`',
         workflow: { kind: 'start', definition: workflowDefinition, args: 'payload' },
       });
 
@@ -593,12 +596,54 @@ describe('orchestrator-agent handleMessage', () => {
         actor: operator,
       });
 
-      expect(platform.sendMessage).toHaveBeenCalledWith(
-        'chat-456',
-        'Starting workflow: `test-workflow`'
-      );
       expect(mockDiscoverWorkflows).not.toHaveBeenCalled();
       expect(start.written[0]?.bindings[0]?.launch.workflowName).toBe('test-workflow');
+    });
+
+    // #7908: the table's answer is the first and only status line a chat start gets.
+    describe('/workflow run says only what the table answered', () => {
+      async function runInChat(answer?: StartAnswer): Promise<{
+        onRunStarted: ReturnType<typeof mock>;
+        runId: string;
+      }> {
+        mockGetOrCreateConversation.mockResolvedValue(mockConversationWithProject);
+        mockGetCodebase.mockResolvedValue(mockCodebase);
+        mockHandleCommand.mockResolvedValue({
+          workflow: {
+            kind: 'start',
+            definition: makeTestResolvedWorkflow({ name: 'test-workflow' }),
+            args: '',
+          },
+        });
+        const start = startOperatorDeps(mockCodebase, mockConversationWithProject, answer);
+        const onRunStarted = mock(() => undefined);
+        await handleMessage(platform, 'chat-456', '/workflow run test-workflow', {
+          operatorDeps: start.deps,
+          actor: operator,
+          onRunStarted,
+        });
+        return { onRunStarted, runId: start.runId };
+      }
+
+      test('a refused start shows only the refusal', async () => {
+        const { onRunStarted } = await runInChat({
+          status: 'refused',
+          refusal: { reason: 'checkout_busy' },
+        });
+
+        expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+        const text = String(platform.sendMessage.mock.calls[0]?.[1]);
+        expect(text.startsWith('The start of **test-workflow** was refused')).toBe(true);
+        expect(onRunStarted).not.toHaveBeenCalled();
+      });
+
+      test('an admitted start sends nothing itself and hands the run to the host to announce', async () => {
+        const { onRunStarted, runId } = await runInChat();
+
+        expect(platform.sendMessage).not.toHaveBeenCalled();
+        expect(onRunStarted).toHaveBeenCalledTimes(1);
+        expect(onRunStarted.mock.calls[0]?.[0]).toMatchObject({ runId });
+      });
     });
 
     test('routes every in-conversation chat command to the command handler, not the agent', async () => {
@@ -960,7 +1005,7 @@ describe('orchestrator-agent handleMessage', () => {
       );
 
       const seenRoots: (string | undefined)[] = [];
-      mockDiscoverWorkflows.mockImplementation(async (cwd, _loadConfig, _providers, roots) => {
+      mockDiscoverWorkflows.mockImplementation(async (cwd, _loadConfig, roots) => {
         if (cwd === '/workspace/project') seenRoots.push(roots?.project ?? undefined);
         return { workflows: [], errors: [] };
       });
@@ -999,10 +1044,12 @@ describe('orchestrator-agent handleMessage', () => {
     test('sends classified error message on failure', async () => {
       mockGetOrCreateConversation.mockRejectedValue(new Error('Database error'));
 
-      await handleMessage(platform, 'chat-456', 'hello', {
-        operatorDeps: unusedOperatorDeps,
-        actor: operator,
-      });
+      expect(
+        await handleMessage(platform, 'chat-456', 'hello', {
+          operatorDeps: unusedOperatorDeps,
+          actor: operator,
+        })
+      ).toBe('failed');
 
       expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', '⚠️ Error: Database error');
     });

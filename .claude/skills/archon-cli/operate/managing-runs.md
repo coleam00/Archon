@@ -88,7 +88,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Set what an item is called | `archon item title-set --project <p> --item <key> --title "<title>"` |
 | Record the change (pull request) proposed for an item, so a run's end reads its merge from the forge | `archon item change-record --project <p> --item <key> --change <ref>` |
 | Record a merge of an item's change that Archon did not see | `archon item merge-record --project <p> --item <key> --change <ref> --at <ISO>` |
-| Stop new runs starting on the install, a project or an item | `archon hold set [--project <p>] [--item <key>] --reason "<why>"`; `archon hold withdraw` starts what it kept |
+| Stop new runs starting on the install, a project or an item | `archon hold set --install \| --project <p> [--item <key>] --reason "<why>"`; `archon hold withdraw` with the same scope (and the `--set-id` `hold set` printed) starts what it kept |
 
 `--item <key>` on `wait`, and `--project <p> --item <key>` on `cancel`, `abandon`, `pause`,
 `resume` and `restart`, refuse when several runs match; `--all` acts on all of them
@@ -134,7 +134,7 @@ run (including a container write-back), it carries `resumeCommand`: run that
 
 
 
-A `wait: attention` pause (`kind: "attention"`) is answered in the `form` it reports,
+A `wait: attention` pause (an `ask` item in `workflow attention`, `attention.kind: "attention"` on the run) is answered in the `form` it reports,
 with the `options` ids it lists:
 
 ```bash
@@ -162,7 +162,8 @@ item and what moves it, `not_permitted` means only the run's starter or an admin
 `--label ci=other` selects one class, and `workflow label --ref <ref>` writes a
 classification without answering. Archon never routes by them.
 
-Only `attention` (a question) takes an answer, and
+Only `ask` (a question or approval a live run holds, or an ask a completed run left)
+takes an answer, and
 its lines carry `needs: "answer"`. Every other kind is `needs: "look"`: read the item
 and the run, then act with the verbs above. The kinds name what happened, for example
 `run_failed`, `stopped`, `owner_lost`, `refused_start`, `stalled` or

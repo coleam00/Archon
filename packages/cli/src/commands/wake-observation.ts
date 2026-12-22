@@ -15,8 +15,11 @@ import {
 } from '../triggers/native-schedule';
 import { readWakeLastPass, wakeLastPassPath } from '@archon/core/workflows/wake-last-pass';
 import {
+  describeWakeJobHealth,
   describeWakeLastPass,
+  showArchonCommands,
   WAKE_SCHEDULE_INSTALL_COMMAND,
+  wakeJobRepair,
   workflowWakeScheduleTarget,
 } from './wake-schedule';
 import type { WakeObservation } from './workflow-continuations';
@@ -161,7 +164,17 @@ async function observingReport(
     const target = workflowWakeScheduleTarget();
     const job = await inspectNativeSchedule(target, schedules);
     const watcher = { installed: job !== undefined, registered: job?.registered ?? false };
-    if (watcher.registered) {
+    if (job?.registered) {
+      // A job stays loaded after its executable is gone, and its last recorded pass may have
+      // succeeded, so the executable is checked first.
+      const broken = describeWakeJobHealth(job, steps => ` ${showArchonCommands(steps)}`);
+      if (broken !== undefined)
+        return {
+          sources,
+          watcher,
+          unwatched: true,
+          fix: `${broken}. Until then these sources are observed only while a watcher that started earlier is still running, or while ${server}.`,
+        };
       const seen = await registeredWatcher(target, watcher);
       return {
         sources,
@@ -170,11 +183,15 @@ async function observingReport(
         ...(seen.problem === undefined ? {} : { problem: seen.problem }),
       };
     }
+    // An installed job keeps its interval: a bare install would render another definition,
+    // which install refuses.
+    const install =
+      job === undefined ? WAKE_SCHEDULE_INSTALL_COMMAND : showArchonCommands(wakeJobRepair(job));
     return {
       sources,
       watcher,
       unwatched: true,
-      fix: `Nothing on this host's scheduler runs archon workflow wake --watch, so these sources are observed only while ${server}. Run ${WAKE_SCHEDULE_INSTALL_COMMAND}.`,
+      fix: `Nothing on this host's scheduler runs archon workflow wake --watch, so these sources are observed only while ${server}. Run ${install}.`,
     };
   } catch (error) {
     if (!(error instanceof NativeScheduleUnsupportedError)) throw error;

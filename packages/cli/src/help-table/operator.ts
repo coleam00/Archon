@@ -15,12 +15,19 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry('operatorTokenList', 'List the live operator tokens by id and name'),
     operationEntry('operatorTokenRevoke', 'Revoke an operator token; its next request is refused'),
-    {
-      command: 'project',
-      subcommand: 'list',
-      spec: 'project list',
-      description: 'List registered projects (id, kind, name, key, path)',
-    },
+    operationEntry(
+      'oauthGrantList',
+      'List the OAuth grants hosted MCP clients hold, never a token'
+    ),
+    operationEntry(
+      'oauthGrantRevoke',
+      'Revoke an OAuth grant; its tokens are refused on their next use'
+    ),
+    operationEntry(
+      'operatorWhoami',
+      'Print who the call acts as: the name its writes record and its role'
+    ),
+    operationEntry('projectList', 'List registered projects (id, kind, name, key, path)'),
     {
       command: 'project',
       subcommand: 'config',
@@ -51,7 +58,7 @@ export const operatorHelp: HelpGroup = {
     },
     operationEntry(
       'holdSet',
-      'Hold new runs on the install, a --project or an --item in it; running runs continue'
+      'Hold new runs on a --project, an --item in it, or the whole --install;\nrunning runs continue'
     ),
     operationEntry(
       'holdAllow',
@@ -59,7 +66,7 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'holdWithdraw',
-      'Withdraw the hold, or the allows, on the install, a --project or an --item in it,\nthen drain, so what it kept starts'
+      'Withdraw the hold, or the allows, on the --install, a --project or an --item in it,\nthen drain, so what it kept starts'
     ),
     operationEntry('holdList', 'List every hold and every allow through one'),
     operationEntry(

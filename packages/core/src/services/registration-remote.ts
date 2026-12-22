@@ -5,7 +5,7 @@ import { execFileAsync, getDefaultRemote, isWorktreePath, toRepoPath } from '@ar
 import { createLogger, getProjectSourcePath, parseOwnerRepo } from '@archon/paths';
 import { loadRepoConfig } from '../config/config-loader';
 import { quoteCommandArg } from '../utils/command-args';
-import { moveProjectRemedy } from '../utils/codebase-path';
+import { isSameDefaultCwd, moveProjectRemedy } from '../utils/codebase-path';
 import type { Codebase } from '../schemas/codebase';
 import {
   remoteIdentity,
@@ -92,33 +92,39 @@ export async function assertCheckoutRemote(
       const { stdout } = await execFileAsync('git', ['-C', path, 'rev-parse', '--show-prefix']);
       if (stdout.trim()) throw new Error(`${path} is not the root of a Git checkout.`);
     }
-    const expected = await remoteIdentity(remoteUrl, path);
-    const { stdout } = await execFileAsync('git', ['-C', path, 'remote']);
-    const names = stdout.split(/\r?\n/).map(name => name.trim());
-    const observed = new Set<string>();
-    for (const name of names) {
-      if (!name) continue;
-      const url = (
-        await execFileAsync('git', ['-C', path, 'remote', 'get-url', name])
-      ).stdout.trim();
-      if (!url) continue;
-      const identity = await remoteIdentity(resolveRegistrationUrl(url, path), path);
-      if (identity === expected) return;
-      observed.add(identity);
-    }
-    if (observed.size) {
-      // Registrations save either requested or already-expanded URLs, so direct
-      // matches take precedence over applying another rewrite.
-      const expanded = await expandRegistrationUrl(path, remoteUrl, names);
-      if (expanded && observed.has(await remoteIdentity(expanded, path))) return;
-    }
-    throw new Error('No checkout remote matches the registered repository.');
+    if (!(await checkoutHasRemote(path, remoteUrl)))
+      throw new Error('No checkout remote matches the registered repository.');
   } catch (error) {
     throw new ProjectRegistrationError(
       `Cannot verify checkout ownership at ${path}. ${RESTORE_OR_MOVE}`,
       { cause: error }
     );
   }
+}
+
+/**
+ * Whether any remote of the checkout at `path` points at `remoteUrl`, compared by
+ * `remoteIdentity` (the rule {@link assertCheckoutRemote} holds). Throws when Git cannot
+ * read the checkout's remotes.
+ */
+export async function checkoutHasRemote(path: string, remoteUrl: string): Promise<boolean> {
+  const expected = await remoteIdentity(remoteUrl, path);
+  const { stdout } = await execFileAsync('git', ['-C', path, 'remote']);
+  const names = stdout.split(/\r?\n/).map(name => name.trim());
+  const observed = new Set<string>();
+  for (const name of names) {
+    if (!name) continue;
+    const url = (await execFileAsync('git', ['-C', path, 'remote', 'get-url', name])).stdout.trim();
+    if (!url) continue;
+    const identity = await remoteIdentity(resolveRegistrationUrl(url, path), path);
+    if (identity === expected) return true;
+    observed.add(identity);
+  }
+  if (observed.size === 0) return false;
+  // Registrations save either requested or already-expanded URLs, so direct
+  // matches take precedence over applying another rewrite.
+  const expanded = await expandRegistrationUrl(path, remoteUrl, names);
+  return expanded !== '' && observed.has(await remoteIdentity(expanded, path));
 }
 
 /**
@@ -349,6 +355,18 @@ export async function assertProjectRegistrationAvailable(
   known?: RemoteIdentities,
   read?: RemoteIdentityReader
 ): Promise<void> {
+  // Two rows at one checkout split a project. Checked first so a caller that raced another
+  // registration of the same checkout gets this refusal, which registration turns into the
+  // existing project, and never the remote or storage refusal meant for a different project.
+  const sameCheckout = registered.find(existing =>
+    isSameDefaultCwd(existing.default_cwd, project.default_cwd)
+  );
+  if (sameCheckout) {
+    throw new ProjectRegistrationError(
+      `The checkout ${sameCheckout.default_cwd} is already registered as project ` +
+        `"${sameCheckout.name}". Use that project; it does not need registering again.`
+    );
+  }
   const identity =
     project.kind === 'folder'
       ? null

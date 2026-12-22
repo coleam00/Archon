@@ -23,13 +23,30 @@
  * `inputs:` applies each spec's `default` for an omitted name, rejects an unsupplied
  * `required` input, and rejects a caller key the workflow does not declare.
  */
-import type { WorkflowDefinition } from './schemas/workflow';
+import type { WorkflowDefinition, WorkflowInputSpec } from './schemas/workflow';
 import { INPUT_NAME_PATTERN } from './schemas/node-bindings';
 import type { JsonValue } from './output-ref';
 import { packSettingsKey } from './pack-key';
 
 /** A workflow's declared `inputs:` block, or undefined when it declares none. */
 export type DeclaredInputs = WorkflowDefinition['inputs'];
+
+export function sessionInputNames(inputs: DeclaredInputs): ReadonlySet<string> {
+  return new Set(
+    Object.entries(inputs ?? {})
+      .filter(([, spec]) => spec.session === true)
+      .map(([name]) => name)
+  );
+}
+
+export function includeOnlyRefusal(inputs: DeclaredInputs, context: string): void {
+  const names = [...sessionInputNames(inputs)];
+  if (names.length > 0) {
+    throw new WorkflowInputContractError(
+      `${context}: the workflow declares session input${names.length === 1 ? '' : 's'} ${quoteNames(names)} and must be included by another workflow.`
+    );
+  }
+}
 
 /**
  * Thrown when a caller's supplied map violates the callee's declared contract.
@@ -62,6 +79,10 @@ function quoteNames(names: string[]): string {
     .sort()
     .map(n => `'${n}'`)
     .join(', ');
+}
+
+function requiresCallerValue(spec: WorkflowInputSpec): boolean {
+  return spec.session === true || spec.required === true;
 }
 
 /**
@@ -99,7 +120,7 @@ export function resolveDeclaredInputs(
       resolved[name] = supplied[name];
     } else if (spec.default !== undefined) {
       resolved[name] = spec.default;
-    } else if (spec.required === true) {
+    } else if (requiresCallerValue(spec)) {
       missingRequired.push(name);
     }
     // Declared, not supplied, not required, no default: omitted. A body that references
@@ -131,6 +152,7 @@ export function resolveCallerInputs(
   context: string,
   calleeLabel: string
 ): Record<string, JsonValue> {
+  includeOnlyRefusal(callee.inputs, `${context}: ${calleeLabel}`);
   const settings = callee.pack?.settings ?? {};
   const setsSetting = Object.keys(supplied).filter(
     name => Object.hasOwn(settings, name) && !Object.hasOwn(callee.inputs ?? {}, name)

@@ -12,6 +12,13 @@ export type NodeExecutionIdentity = Pick<
   'runId' | 'path' | 'invocation' | 'attempt'
 >;
 
+/**
+ * The engine key mapping each run value (input, binding, user-controlled variable) to the
+ * file that holds it, as a JSON object (`env-delivery.ts`). Reserved here, empty, so project env cannot
+ * shadow it and load-time validation counts it as engine-provided.
+ */
+export const ENV_FILES_KEY = 'ARCHON_ENV_FILES';
+
 export interface ExecNodeEnvironmentContext {
   artifactsDir: string;
   stateDir: string;
@@ -71,6 +78,8 @@ export function buildExecNodeEnvironment(context: ExecNodeEnvironmentContext): N
     // From the run's scope too; empty outside it and in a container run.
     ARCHON_RUN_REPOSITORY: currentRunRepository() ?? '',
     ARCHON_RUN_ENV_KEYS: '',
+    // `{}` until env delivery writes the run values to their files (env-delivery.ts).
+    [ENV_FILES_KEY]: '{}',
     ARCHON_NODE_EXECUTION:
       context.nodeExecution === null ? '' : nodeExecutionEnvValue(context.nodeExecution),
     // Blanked so a run started from an agent's shell does not hand its exec nodes the mark.
@@ -100,14 +109,19 @@ function nodeExecutionEnvValue(execution: NodeExecutionIdentity): string {
  * ARCHON_INSTALL_HOME, so a shell slip on `$ARCHON_HOME` cannot name the install while
  * `archon` still reaches it. Bash and script nodes keep ARCHON_HOME: they act on the
  * install by design.
+ * `ARTIFACTS_DIR` is the same directory `$ARTIFACTS_DIR` substitutes in the node's prompt,
+ * so a provider (an out-of-process plugin included) can store its own per-run files there
+ * as bash and script nodes do.
  */
 export function buildAiNodeEnvironment(
   execution: NodeExecutionIdentity,
+  artifactsDir: string,
   cliEnv: Record<string, string>,
   homeEnv: AgentHomeEnv
 ): Record<string, string> {
   return {
     WORKFLOW_ID: execution.runId,
+    ARTIFACTS_DIR: artifactsDir,
     ARCHON_NODE_EXECUTION: nodeExecutionEnvValue(execution),
     ARCHON_AGENT_SHELL: '1',
     ...cliEnv,

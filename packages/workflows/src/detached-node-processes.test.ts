@@ -4,7 +4,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 import {
   isSubprocessTimeout,
   recordNodeProcessTrees,
@@ -23,19 +23,9 @@ async function waitUntil(check: () => boolean): Promise<void> {
   }
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
-    return false;
-  }
-}
-
 function killFixture(pid: number): void {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('Invalid fixture PID');
-  if (alive(pid)) process.kill(pid, 'SIGKILL');
+  if (!processHasExited(pid)) process.kill(pid, 'SIGKILL');
 }
 
 function fixtureDir(): string {
@@ -66,19 +56,21 @@ posixOnly(
   async () => {
     const dir = fixtureDir();
     const ready = join(dir, 'ready');
-    // The grandchild outlives the deadline unless the timeout ends it; the PID checks below
-    // prove that it did, so no wait for a leaked write is needed.
-    const grandchild = `require('fs').writeFileSync(${JSON.stringify(ready)}, String(process.pid)); setTimeout(() => {}, 30000)`;
+    // The grandchild ignores SIGTERM, so it outlives the deadline unless the timeout's
+    // SIGKILL pass ends it; the PID checks below prove that it did.
+    const grandchild = `process.on('SIGTERM', () => {}); require('fs').writeFileSync(${JSON.stringify(ready)}, String(process.pid)); setTimeout(() => {}, 30000)`;
     const child = `const c = Bun.spawn([process.execPath, '-e', ${JSON.stringify(grandchild)}], {stdio: ['ignore', 'inherit', 'inherit']}); require('fs').writeFileSync(${JSON.stringify(join(dir, 'child'))}, String(process.pid)); await c.exited;`;
     const wrapper = `const c = Bun.spawn([process.execPath, '-e', ${JSON.stringify(child)}], {stdio: ['ignore', 'inherit', 'inherit']}); require('fs').writeFileSync(${JSON.stringify(join(dir, 'root'))}, String(process.pid)); await c.exited;`;
     const trees = recordNodeProcessTrees({ mode: 'detached-posix' });
     try {
-      const error = await failure(body(process.execPath, ['-e', wrapper], 1200));
+      const error = await failure(body(process.execPath, ['-e', wrapper], 3000));
       expect(error).toMatchObject({ timedOut: true, code: null, signal: 'SIGTERM' });
       expect(isSubprocessTimeout(error)).toBe(true);
       expect(existsSync(ready)).toBe(true);
+      // When a detached POSIX timeout rejects, every member of the node's process group has
+      // exited (a zombie awaiting its reaper counts as exited), so no wait is needed here.
       for (const file of ['root', 'child', 'ready'])
-        expect(alive(Number(readFileSync(join(dir, file), 'utf8')))).toBe(false);
+        expect(processHasExited(Number(readFileSync(join(dir, file), 'utf8')))).toBe(true);
     } finally {
       trees.release();
       for (const file of ['root', 'child', 'ready']) {
@@ -160,7 +152,7 @@ posixOnly(
       const prepared = trees.prepareTermination();
       expect(trees.prepareTermination()).toBe(prepared);
       expect(prepared.groups).toEqual([{ pgid, leaderReaped: false }]);
-      await waitUntil(() => !alive(pgid));
+      await waitUntil(() => processHasExited(pgid));
       expect(settled).toBe(false);
       expect(await prepared.ready).toEqual([
         expect.stringContaining('may have left untracked background work'),
@@ -229,7 +221,7 @@ posixOnly.each(['end', 'timeout', 'abort'] as const)(
       await waitUntil(() => existsSync(ready) && readFileSync(ready, 'utf8').trim() !== '');
       const [root, child] = readFileSync(ready, 'utf8').trim().split(' ').map(Number);
       job = child;
-      await waitUntil(() => !alive(root));
+      await waitUntil(() => processHasExited(root));
       // The root was reaped; Archon never signals its group id, the keeper does from inside.
       const signals = spyOn(process, 'kill');
       try {
@@ -249,7 +241,7 @@ posixOnly.each(['end', 'timeout', 'abort'] as const)(
           );
           expect(error).not.toHaveProperty('treeSurvived');
         }
-        expect(alive(job)).toBe(false);
+        expect(processHasExited(job)).toBe(true);
         expect(signals.mock.calls.filter(([pid]) => pid === -root)).toEqual([]);
       } finally {
         signals.mockRestore();
@@ -281,7 +273,7 @@ posixOnly(
       await waitUntil(() => existsSync(ready) && readFileSync(ready, 'utf8').trim() !== '');
       const [root, escaped] = readFileSync(ready, 'utf8').trim().split(' ').map(Number);
       holder = escaped;
-      await waitUntil(() => !alive(root));
+      await waitUntil(() => processHasExited(root));
       const signals = spyOn(process, 'kill');
       try {
         const prepared = trees.prepareTermination();
@@ -293,7 +285,7 @@ posixOnly(
         expect(
           signals.mock.calls.filter(([pid]) => pid === -root || Math.abs(pid) === escaped)
         ).toEqual([]);
-        expect(alive(escaped)).toBe(true);
+        expect(processHasExited(escaped)).toBe(false);
         prepared.release();
       } finally {
         signals.mockRestore();
@@ -325,7 +317,7 @@ posixOnly(
         const error = await node;
         expect(error).toMatchObject({ treeSurvived: true, signal: 'SIGKILL' });
         expect(isSubprocessTimeout(error)).toBe(false);
-        expect(alive(root)).toBe(false);
+        expect(processHasExited(root)).toBe(true);
         expect(signals.mock.calls.filter(([pid]) => pid === -root)).toEqual([]);
       } finally {
         signals.mockRestore();
@@ -382,7 +374,7 @@ posixOnly(
           expect.stringContaining('may have left untracked background work'),
         ]);
         expect(signals.mock.calls.filter(([pid]) => Math.abs(pid) === survivor)).toEqual([]);
-        expect(alive(survivor)).toBe(true);
+        expect(processHasExited(survivor)).toBe(false);
         prepared.release();
       } finally {
         signals.mockRestore();

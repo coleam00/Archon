@@ -14,7 +14,9 @@ import { followStartedRun } from './workflow-run-follow';
  * exit with its result. The message's starts and the agent's operation tools
  * run over `operatorDeps`, the deps the CLI's own operation commands run over, on `host`.
  * Each call opens a fresh conversation, so a message here never continues a paused run:
- * those are resumed per conversation. Returns the exit code of the run that ended worst.
+ * those are resumed per conversation. Returns 1 when handling the message failed (its error
+ * was printed as the reply), otherwise the exit code of the run that ended worst; 0 when
+ * nothing failed. Runs the message started are followed either way.
  */
 export async function chatCommand(
   message: string,
@@ -26,12 +28,12 @@ export async function chatCommand(
   const conversationId = generateConversationId('cli-chat');
   const started: RunStarted[] = [];
 
-  await handleMessage(adapter, conversationId, message, {
+  const outcome = await handleMessage(adapter, conversationId, message, {
     actor: { kind: 'operator' },
     operatorDeps,
     onRunStarted: start => started.push(start),
   });
-  let code = 0;
+  let code = outcome === 'failed' ? 1 : 0;
   for (const start of started) {
     const announce = (runId: string): Promise<void> =>
       adapter.sendMessage(conversationId, runStartAnnouncement(adapter, start.workflowName, runId));

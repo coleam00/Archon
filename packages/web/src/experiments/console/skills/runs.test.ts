@@ -34,8 +34,9 @@ describe('run responses', () => {
   });
 
   test('listRuns retains dashboard enrichment without a terminal record', async () => {
-    const { terminal_record, ...dashboardRun } = detailFixture.run;
+    const { terminal_record, supplied_inputs, ...dashboardRun } = detailFixture.run;
     void terminal_record;
+    void supplied_inputs;
     const progress: components['schemas']['RunProgress'] = {
       steps: [{ node_id: 'a', state: 'running' }],
       silent_by_design: false,
@@ -63,8 +64,16 @@ describe('run responses', () => {
       total: 1,
       counts: { all: 1, running: 0, completed: 1, failed: 0, cancelled: 0, pending: 0, paused: 0 },
     };
-    respond(response);
+    const requested: string[] = [];
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        requested.push(String(input));
+        return Response.json(response);
+      },
+      { preconnect: originalFetch.preconnect }
+    );
     const result = await listRuns();
+    expect(requested).toEqual(['/api/dashboard/runs']);
     expect(result.runs[0]).toMatchObject({
       projectName: 'Archon',
       itemKey: 'crusader/crusader-engine#138',
@@ -75,6 +84,7 @@ describe('run responses', () => {
       workerPlatformId: null,
       terminalRecord: null,
     });
+    expect(result.runs[0]?.suppliedInputs).toEqual({});
     expect(result.counts).toEqual(response.counts);
     expect(result.total).toBe(1);
   });
@@ -112,7 +122,7 @@ test('attention list keeps asks no run holds apart from run items, with refusals
   const base = { project: null, revision: 1, labels: {}, pausedAt: null, message: 'Keep it?' };
   const ask = {
     ...base,
-    kind: 'attention',
+    kind: 'ask',
     ref: 'ask:a1',
     item: { id: 'item-1', projectKey: 'acme', key: 'issues/7' },
     form: 'select',
@@ -120,7 +130,7 @@ test('attention list keeps asks no run holds apart from run items, with refusals
   };
   const held = {
     ...base,
-    kind: 'attention',
+    kind: 'ask',
     ref: 'run-1:pause-1',
     item: { id: 'item-2', projectKey: 'acme', key: 'issues/8' },
     run: { id: 'run-1' },
@@ -196,8 +206,8 @@ describe('an entry no run holds that is not an ask', () => {
     pausedAt: '2026-12-01T10:00:00.000Z',
     stoppedIn: { runId: 'run-9', workflow: 'stage-build', outcome: null },
     summary: null,
-    checkout: null,
     failed: { error: 'provider stream ended before settled' },
+    restartable: true,
   };
   // A start no run caused, refused: an entry that is not a stop.
   const refusedStart: components['schemas']['RunsNeedingAttentionResponse']['items'][number] = {
@@ -247,7 +257,7 @@ describe('an entry no run holds that is not an ask', () => {
         pausedAt: '2026-12-01T10:00:00.000Z',
         lines: stoppedLines,
         stoppedIn: { runId: 'run-9', workflow: 'stage-build' },
-        // It failed with a known outcome, so its text offers the restart.
+        // The server says its text offers the restart.
         restartable: true,
       },
       {
@@ -261,6 +271,22 @@ describe('an entry no run holds that is not an ask', () => {
         restartOf: undefined,
       },
     ]);
+  });
+
+  test('a stop offers restart exactly when the server marks it restartable', async () => {
+    const { failed: _failed, restartable: _restartable, ...cancelled } = stopped;
+    const refusedRestartStop = { ...cancelled, ref: 'stopped:run-8', restartable: true as const };
+    respond({
+      runs: [],
+      items: [cancelled, refusedRestartStop],
+      answerRefusals: {},
+      lines: { [cancelled.ref]: stoppedLines, [refusedRestartStop.ref]: stoppedLines },
+    });
+    expect(
+      (await listRunsNeedingAttention()).entries.map(entry =>
+        entry.kind === 'stopped' ? entry.restartable : undefined
+      )
+    ).toEqual([false, true]);
   });
 
   test("a refused restart's entry names the run it restarts", async () => {

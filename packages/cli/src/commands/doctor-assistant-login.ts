@@ -1,6 +1,6 @@
 import {
   consumesStoredCredential,
-  noDefaultProviderMessage,
+  NoDefaultProviderError,
   type ProviderCredentialCatalog,
   type StoredCredentialKind,
   unconsumedStoredCredentialReason,
@@ -159,13 +159,13 @@ async function checkTarget(
   }
 }
 
-async function loadAssistantLoginDeps(
+export async function loadAssistantLoginDeps(
   _env: NodeJS.ProcessEnv,
   selection: ProviderSelectionResult
 ): Promise<AssistantLoginDeps> {
   const config = await loadMergedConfig(process.cwd());
   const assistant = config.assistant;
-  if (assistant === undefined) throw new Error(noDefaultProviderMessage(providerRegistry));
+  if (assistant === undefined) throw new NoDefaultProviderError(providerRegistry);
   const registration = getRegistration(assistant);
   const { credentials } = registration;
   const rows = await storedCredentialRows(credentials);

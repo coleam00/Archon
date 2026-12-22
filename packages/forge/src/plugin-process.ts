@@ -1,5 +1,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { redactCredentialText, redactCredentialValues } from '@archon/paths/credential-redaction';
+import {
+  redactCredentialText,
+  redactCredentialValues,
+  redactKnownSecrets,
+} from '@archon/paths/credential-redaction';
 import { validateCommand, terminateTree } from '@archon/paths/plugin-process';
 import type { PluginMetadata } from './operations';
 export const FORGE_PLUGIN_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -183,7 +187,13 @@ export async function runPluginProcess(
         resolve({
           launched,
           exitCode,
-          stdout: redact(Buffer.concat(stdout).toString('utf8')),
+          // The reply is parsed, so only known secrets are masked: the plugin's env is the
+          // `pluginProcessEnv` allowlist, so this process's other secret-named env values
+          // can appear in it only by coincidence, and masking them corrupts the reply.
+          stdout: redactKnownSecrets(
+            Buffer.concat(stdout).toString('utf8'),
+            options.token ? [options.token] : []
+          ),
           stderr: redactCredentialText(Buffer.concat(stderr).toString('utf8'), {
             addresses: options.remote ? [options.remote] : [],
             values: options.token ? [options.token] : [],

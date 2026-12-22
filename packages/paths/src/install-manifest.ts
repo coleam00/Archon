@@ -1,9 +1,9 @@
 /** Best-effort discovery metadata for the last compiled Archon CLI invoked. */
-import { randomUUID } from 'crypto';
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, realpathSync } from 'fs';
 import { dirname, resolve } from 'path';
 import { getInstallManifestPath } from './home-paths';
 import { createLogger } from './logger';
+import { replaceFile } from './replace-file';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -60,7 +60,6 @@ export function refreshCompiledInstallManifest(
   if (!isBinary) return;
 
   let manifestPath: string | undefined;
-  let tempPath: string | undefined;
 
   try {
     manifestPath = getInstallManifestPath();
@@ -72,17 +71,8 @@ export function refreshCompiledInstallManifest(
     if (current?.binary === manifest.binary && current.version === manifest.version) return;
 
     mkdirSync(dirname(manifestPath), { recursive: true });
-    tempPath = `${manifestPath}.${String(process.pid)}.${randomUUID()}.tmp`;
-    writeFileSync(tempPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-    renameSync(tempPath, manifestPath);
+    replaceFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   } catch (err) {
-    if (tempPath) {
-      try {
-        rmSync(tempPath, { force: true });
-      } catch (cleanupError) {
-        getLog().debug({ err: cleanupError, tempPath }, 'install_manifest.cleanup_failed');
-      }
-    }
     getLog().debug({ err, manifestPath }, 'install_manifest.write_failed');
   }
 }

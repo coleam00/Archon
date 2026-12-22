@@ -54,6 +54,7 @@ export function runResumeConformance(host: ConformanceHost): void {
         at: '2026-01-01T00:00:00.000Z',
         via: 'cli',
         by: null,
+        byProof: null,
         fromRun: null,
       });
       const run = await host.store.getWorkflowRun(runId);
@@ -176,6 +177,40 @@ export function runResumeConformance(host: ConformanceHost): void {
         refused('awaiting_answer', { final: true })
       );
       expect(await statusOf(runId)).toBe('paused');
+    });
+
+    test('a paused run whose stored workflow source is gone is failed and refused source_unavailable', async () => {
+      const runId = await operatorPausedRun('build');
+      // Nothing is published at this record: its store entry and its link are both gone.
+      const run = await host.store.getWorkflowRun(runId);
+      await host.store.updateWorkflowRun(runId, {
+        metadata: {
+          ...run?.metadata,
+          workflow_source: {
+            version: 1,
+            root: `${host.home}/workflow-source/runs/${runId}`,
+            origin: `${host.home}/authoring`,
+            captured_at: '2026-01-01T00:00:00.000Z',
+            digest: 'digest',
+            store_key: 'a'.repeat(64),
+            file_count: 0,
+            byte_count: 0,
+          },
+        },
+      });
+      expect(await call('runResume', { run: runId })).toEqual(
+        refused('source_unavailable', { final: true, restartCommand: expect.any(String) })
+      );
+      expect(await statusOf(runId)).toBe('failed');
+    });
+
+    test('a run that failed with stop reason source_unavailable is refused from its record', async () => {
+      const runId = await runningRun('build');
+      await host.store.failWorkflowRun(runId, 'source gone', { exitReason: 'source_unavailable' });
+      expect(await call('runResume', { run: runId })).toEqual(
+        refused('source_unavailable', { final: true, restartCommand: expect.any(String) })
+      );
+      expect(await statusOf(runId)).toBe('failed');
     });
 
     test('a running run whose owner answers is refused live_owner, which clears once it exits', async () => {

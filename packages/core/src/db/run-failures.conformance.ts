@@ -90,7 +90,6 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       pausedAt: expect.any(String),
       failedIn: { runId: failed, workflow: 'inspect' },
       failed: { error: 'the provider refused the request' },
-      checkout: '/conformance',
     });
     expect(await readAttentionQueueItemByRef(deps.queue, ref)).toEqual({ kind: 'found', item });
     expect(
@@ -170,6 +169,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       reason: 'Not needed.',
       via: 'cli',
       by: { declared: 'maintainer' },
+      byProof: 'declared',
       fromRun: null,
     });
     expect(await failures(harness)).toEqual([]);
@@ -214,6 +214,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
         reason: 'Not needed.',
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       const failedByRef = async () =>
@@ -397,7 +398,6 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       ref: `run-failed:${failed}`,
       failedIn: { runId: failed, workflow: 'nightly' },
       failed: { error: 'the provider refused the request' },
-      checkout: '/conformance',
     });
     expect(item).not.toHaveProperty('item');
     // A child's failure is its parent's to tell.

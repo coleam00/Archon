@@ -25,6 +25,7 @@ import {
 import { formatPersistedNodeOutput, persistedExecutionOutput } from '../../node-output';
 import { createRunToolCallAttention } from '../../../tool-call-attention';
 import { liveSourceRoots } from '../../../workflow-source';
+import { runWithNodeScratch } from '../../../workflow-variables';
 import type { LoopGroupRun } from './loop-group-state';
 import { completeEscalatedResume } from './resume';
 import { createMockStore, createMockDeps, dagOptions, makeWorkflowRun } from '../../test-utils';
@@ -356,12 +357,15 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
         iterationLimit: 2,
       },
     };
-    const completed = await completeEscalatedResume(
-      run,
-      new Map([
-        ['work', { state: 'completed', output: 'second' }],
-        ['check', { state: 'completed', output: '{"decision":"approve"}' }],
-      ])
+    // Dispatch runs a node inside its scratch scope, where until_bash delivers its run values.
+    const completed = await runWithNodeScratch(join(root, 'scratch'), () =>
+      completeEscalatedResume(
+        run,
+        new Map([
+          ['work', { state: 'completed', output: 'second' }],
+          ['check', { state: 'completed', output: '{"decision":"approve"}' }],
+        ])
+      )
     );
     expect(completed?.state).toBe('completed');
     expect(completed?.loopIterations).toBe(2);

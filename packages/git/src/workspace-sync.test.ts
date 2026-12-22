@@ -84,6 +84,53 @@ test('a reset waits for another git process to release the index lock and never 
   expect(await run(checkout, 'rev-parse', 'HEAD')).toBe(await run(writer, 'rev-parse', 'HEAD'));
 });
 
+async function behindCheckout(prefix: string): Promise<{
+  checkout: Git.RepoPath;
+  run: (cwd: string, ...args: string[]) => Promise<string>;
+  remoteHead: string;
+}> {
+  const root = trackTempRoot(await mkdtemp(join(tmpdir(), prefix)));
+  const remote = join(root, 'remote.git');
+  const writer = join(root, 'writer');
+  const checkout = repo(join(root, 'checkout'));
+  const run = async (cwd: string, ...args: string[]): Promise<string> =>
+    (await git.execFileAsync('git', ['-C', cwd, ...args])).stdout.trim();
+  await run(root, 'init', '--bare', '-q', '-b', 'main', remote);
+  await run(root, 'clone', '-q', remote, writer);
+  await run(writer, 'config', 'user.name', 'Archon Test');
+  await run(writer, 'config', 'user.email', 'test@example.com');
+  await run(writer, 'config', 'commit.gpgsign', 'false');
+  await run(writer, 'commit', '--allow-empty', '-qm', 'base');
+  await run(writer, 'push', '-q', 'origin', 'main');
+  await run(root, 'clone', '-q', remote, checkout);
+  await run(writer, 'commit', '--allow-empty', '-qm', 'remote advance');
+  await run(writer, 'push', '-q', 'origin', 'main');
+  return { checkout, run, remoteHead: await run(writer, 'rev-parse', 'HEAD') };
+}
+
+test('a checkout on main fast-forwards although a tag is also named main', async () => {
+  const { checkout, run, remoteHead } = await behindCheckout('archon-workspace-tag-');
+  await run(checkout, 'tag', 'main');
+
+  const result = await git.syncWorkspace(checkout, branch('main'));
+
+  expect(result.updated).toBe(true);
+  expect(result.state).toBe('in_sync');
+  expect(await run(checkout, 'rev-parse', 'HEAD')).toBe(remoteHead);
+});
+
+test('a detached checkout behind the remote is left where it is', async () => {
+  const { checkout, run } = await behindCheckout('archon-workspace-detached-');
+  await run(checkout, 'checkout', '-q', '--detach');
+  const head = await run(checkout, 'rev-parse', 'HEAD');
+
+  const result = await git.syncWorkspace(checkout, branch('main'));
+
+  expect(result.state).toBe('behind');
+  expect(result.updated).toBe(false);
+  expect(await run(checkout, 'rev-parse', 'HEAD')).toBe(head);
+});
+
 function failingWorkspaceCommand(
   operation: 'fetch' | 'reset',
   failure: Error
@@ -101,8 +148,6 @@ interface WorkspaceFixture {
   localSha?: string;
   remoteSha?: string;
   remoteRef?: string;
-  shortBefore?: string;
-  shortAfter?: string;
   shortFailure?: Error;
   currentBranch?: string;
   localAncestor?: boolean;
@@ -115,26 +160,26 @@ function workspaceCommands({
   localSha = 'abc12345abcdef',
   remoteSha = localSha,
   remoteRef = 'origin/main',
-  shortBefore = 'abc12345',
-  shortAfter = shortBefore,
   shortFailure,
   currentBranch = 'main',
   localAncestor = true,
   remoteAncestor = false,
   ancestryFailure,
 }: WorkspaceFixture = {}): typeof git.execFileAsync {
-  let shortReads = 0;
+  // A fast-forward moves HEAD to the remote branch.
+  let head = localSha;
   const readShortSha = (): string => {
     if (shortFailure) throw shortFailure;
-    return shortReads++ === 0 ? shortBefore : shortAfter;
+    return head.slice(0, 8);
   };
+  const revParse = (args: string[]): string => (args.includes(remoteRef) ? remoteSha : head);
   return async (_cmd, args) => {
     if (args.includes('status')) return output(status);
     // Real git ends every line with a newline; the sync must trim it before comparing SHAs.
     if (args.includes('--short=8')) return output(`${readShortSha()}\n`);
-    if (args.includes('--abbrev-ref')) return output(`${currentBranch}\n`);
-    if (args.includes('rev-parse'))
-      return output(`${args.includes(remoteRef) ? remoteSha : localSha}\n`);
+    if (args.includes('symbolic-ref')) return output(`refs/heads/${currentBranch}\n`);
+    if (args.includes('rev-parse')) return output(`${revParse(args)}\n`);
+    if (args.includes('merge')) head = remoteSha;
     if (args.includes('merge-base')) {
       expect([localSha, remoteSha]).toContain(args[4]);
       expect(args[5]).toBe(args[4] === localSha ? remoteSha : localSha);
@@ -215,8 +260,12 @@ describe('git utilities', () => {
     });
 
     test('logs short SHA read failures without failing sync', async () => {
+      // A dirty checkout's HEAD is read on its own; with no commit yet, it cannot be.
       execSpy.mockImplementation(
-        workspaceCommands({ shortFailure: new Error('fatal: bad revision HEAD') })
+        workspaceCommands({
+          status: 'A  staged.ts\n',
+          shortFailure: new Error('fatal: bad revision HEAD'),
+        })
       );
 
       const result = await git.syncWorkspace(repo('/workspace/repo'), branch('main'));
@@ -247,7 +296,7 @@ describe('git utilities', () => {
       expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'origin');
     });
 
-    test('throws actionable error when configured branch not found on remote', async () => {
+    test('throws the branch and remote as data when a named branch is not on the remote', async () => {
       execSpy.mockImplementation(
         failingWorkspaceCommand(
           'fetch',
@@ -257,10 +306,12 @@ describe('git utilities', () => {
 
       await expect(
         git.syncWorkspace(repo('/workspace/repo'), branch('does-not-exist'))
-      ).rejects.toThrow("Configured base branch 'does-not-exist' not found on remote");
-      await expect(
-        git.syncWorkspace(repo('/workspace/repo'), branch('does-not-exist'))
-      ).rejects.toThrow('update worktree.baseBranch');
+      ).rejects.toMatchObject({
+        name: 'ConfiguredBaseBranchNotFoundError',
+        branch: 'does-not-exist',
+        remote: 'origin',
+        message: "Base branch 'does-not-exist' not found on remote 'origin'.",
+      });
     });
 
     test('throws generic error when auto-detected branch not found (not actionable)', async () => {
@@ -319,9 +370,6 @@ describe('git utilities', () => {
           expect(args).toContain('--untracked-files=no');
           return output();
         }
-        if (args.includes('rev-parse') && args.includes('--short=8')) {
-          return output('abc12345\n');
-        }
         if (args.includes('rev-parse') && args.includes('HEAD')) {
           return output('abc12345abcdef\n');
         }
@@ -341,7 +389,6 @@ describe('git utilities', () => {
         workspaceCommands({
           remoteSha: 'def67890abcdef',
           currentBranch: 'main',
-          shortAfter: 'def67890',
         })
       );
 
@@ -369,7 +416,6 @@ describe('git utilities', () => {
         workspaceCommands({
           localSha: 'def67890abcdef',
           remoteSha: 'abc12345abcdef',
-          shortBefore: 'def67890',
           localAncestor: false,
           remoteAncestor: true,
         })
@@ -384,7 +430,6 @@ describe('git utilities', () => {
         workspaceCommands({
           localSha: 'HEAD-sha',
           remoteSha: 'origin/main-sha',
-          shortBefore: 'HEAD-sha',
           localAncestor: false,
           remoteAncestor: false,
         })
@@ -548,7 +593,7 @@ describe('git utilities', () => {
 
       await expect(
         git.syncWorkspace(repo('/workspace/repo'), branch('does-not-exist'), { remote: 'mar' })
-      ).rejects.toThrow("Configured base branch 'does-not-exist' not found on remote 'mar'");
+      ).rejects.toThrow("Base branch 'does-not-exist' not found on remote 'mar'");
     });
   });
 });

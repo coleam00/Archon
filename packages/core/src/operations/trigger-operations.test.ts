@@ -59,7 +59,6 @@ async function failLaunchPreparation(receiptId: string): Promise<void> {
     throw new Error('the start was not claimed');
   await store.failStartBindingPreparation({
     ...identity,
-    retryable: false,
     error: preparationStageFailure('launch_preparation'),
     ...preparationRefusal(failure, 'launch_preparation'),
   });
@@ -110,7 +109,7 @@ test('a retry its preparation refuses again names what failed, masked as trigger
 
   const outcome = await invokeOperation(
     triggerOperationEntries.triggerRetry,
-    { ...deps, roleOf: async () => undefined },
+    { ...deps, userOf: async () => null },
     { receipt: refusedId },
     { kind: 'operator' },
     'test'

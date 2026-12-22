@@ -10,7 +10,6 @@
  * hand start cut from an item's landing branch is in `workflow-item-landing-base`.
  */
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import {
   cpSync,
   existsSync,
@@ -48,6 +47,7 @@ import { workflowAttentionCommand } from './workflow-attention';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { route, runRoute } from '../test-support/cli-route';
 import { settle } from '../test-support/in-process-executor';
+import { readArchonDb, writeArchonDb } from '../test-support/archon-db';
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
@@ -61,7 +61,6 @@ const savedEnv = Object.fromEntries(Object.keys(callerEnv).map(key => [key, proc
 let root = '';
 let projectRoot = '';
 let archonHome = '';
-let database = '';
 
 let seeded = '';
 const PROJECT = 'item-commands';
@@ -77,7 +76,6 @@ beforeAll(async () => {
   seeded = realpathSync(mkdtempSync(join(tmpdir(), 'archon-item-commands-seed-')));
   projectRoot = join(root, 'project');
   archonHome = join(root, 'home');
-  database = join(archonHome, 'archon.db');
   mkdirSync(join(projectRoot, '.archon', 'workflows'), { recursive: true });
   writeFileSync(
     join(projectRoot, '.archon', 'workflows', 'item-proof.yaml'),
@@ -235,12 +233,7 @@ const readItemJson = async (key: string) =>
   );
 
 function rows<T>(sql: string): T[] {
-  const db = new Database(database, { readonly: true });
-  try {
-    return db.query<T, []>(sql).all();
-  } finally {
-    db.close();
-  }
+  return readArchonDb(archonHome, db => db.query<T, []>(sql).all());
 }
 
 const runsWithItems = () =>
@@ -339,7 +332,6 @@ test.serial(
       await store.failStartBindingPreparation({
         ...identity,
         error: 'launch_preparation_failed',
-        retryable: false,
         refusal: 'no_default_provider',
       });
     });
@@ -357,14 +349,11 @@ test.serial(
       workflowRunsCommand(host, projectRoot, { item: 'item-8' })
     );
     expect(refusedText.stderr).toContain('archon ai default <provider>');
-    const writable = new Database(database);
-    try {
+    writeArchonDb(archonHome, writable =>
       writable.run(
         "INSERT INTO remote_agent_items (project_key, key) SELECT project_key, 'item-3' FROM remote_agent_items WHERE key = 'item-1'"
-      );
-    } finally {
-      writable.close();
-    }
+      )
+    );
     expect(await readItemJson('item-3')).toMatchObject({
       item: { key: 'item-3' },
       runs: [],
@@ -447,6 +436,7 @@ nodes:
       reason,
       via: 'engine',
       by: null,
+      byProof: null,
     });
     const attention = succeeded(
       await invoke(host =>
@@ -856,6 +846,7 @@ test.serial('an item read and --item-of carry the rulings on the item', async ()
       text: 'do not accept an empty outcome',
       via: 'cli',
       by: null,
+      byProof: null,
       fromRun: null,
     });
   });
@@ -1107,6 +1098,7 @@ test.serial(
         reason: 'Folded into item-2.',
         via: 'cli',
         by: null,
+        byProof: null,
         fromRun: null,
       });
     });
@@ -1129,5 +1121,37 @@ test.serial(
         ['item-2', 'merged'],
       ],
     });
+  }
+);
+
+test.serial(
+  'an item fact from a shell whose WORKFLOW_ID names a run this store does not know is refused, naming the variable to unset',
+  async () => {
+    const strayRun = 'run-from-another-install';
+    // The command reads the calling node from the process environment, as a node's shell has it.
+    Object.assign(process.env, {
+      WORKFLOW_ID: strayRun,
+      ARCHON_NODE_EXECUTION: JSON.stringify({ runId: strayRun, path: 'decide' }),
+    });
+    try {
+      const ended = await invoke(async host => {
+        const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+        if (!codebase) throw new Error('The project is not registered');
+        return operatorOperationCommand(
+          host,
+          'itemEnd',
+          { project: codebase.id, item: 'item-2', reason: 'Done by hand.' },
+          true,
+          callerEnv
+        );
+      });
+      expect(ended.exitCode).not.toBe(0);
+      expect(ended.stdout + ended.stderr).toMatch(
+        /run-from-another-install, named by WORKFLOW_ID.*unset WORKFLOW_ID and ARCHON_NODE_EXECUTION/
+      );
+    } finally {
+      Object.assign(process.env, callerEnv);
+    }
+    expect((await readItemJson('item-2')).ended).toBeNull();
   }
 );

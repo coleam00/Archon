@@ -40,6 +40,7 @@ import {
   type AdmissionQuery,
   type AdmissionWrite,
 } from './admission-receipts';
+import { createHostDrainOperations } from './host-drains';
 
 const log = createLogger('file-store.admission');
 
@@ -201,6 +202,11 @@ export function createFileAdmissionStore(
     listPreparingStarts: async () => [],
     // The file store keeps no items, so no refused start is any item's step.
     listRefusedStarts: async () => [],
+    refusedStartStanding: async () => null,
+    // Nor start limits, so no start is refused at one for an operator to grant past.
+    acceptGrantedRetry: async () => {
+      throw new FileStoreUnsupportedError('start grant');
+    },
     // The file store keeps no run limit: `assertFileStoreConfiguration` refuses the key.
     getRunLimit: async () => null,
     // Each resource drains on its own here, so each is decided as its drain decides it
@@ -328,5 +334,6 @@ export function createFileAdmissionStore(
           .map(({ position: _position, ...start }) => start);
       }),
     ...createReceiptOperations(root, write, query),
+    ...createHostDrainOperations(root, write, query),
   };
 }

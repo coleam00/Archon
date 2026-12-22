@@ -1,24 +1,25 @@
 import type { ChatActor } from '@archon/chat-contract';
-import type {
-  AttentionAnswerer,
-  AttentionAnsweringRun,
-} from '@archon/workflows/schemas/workflow-run';
+import type { ItemActor } from '@archon/workflows/schemas/item-act';
+import type { AttentionAnsweringRun } from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { ConversationVisibility } from '../db/conversation-visibility';
-import type { UserRole } from '../schemas/user';
-import { installOperatorId } from './operator-identity';
+import { userRoleSchema, type User, type UserRole } from '../schemas/user';
+import { installOperatorName } from './operator-identity';
 
 /**
- * Who acts on a run. `declared` is the name an operator-side answerer gave for itself
- * (`--as`): a claim recorded with an answer, which nothing checks and authorization
- * never reads. `fromRun` is the run and node the operator-side call was made from, which
- * the surface reads from the identity the engine put in the node's environment, never
- * from the caller's request. `unresolved` names a user whose record could not be read: it
+ * Who acts on a run. `declared` is the operator's name as `attentionAnswererSchema` describes
+ * it: an operator token's name, or the name given with `--as`. `proof: 'token'` says an
+ * operator token the server looked up named it; only the server's actor resolution
+ * (`resolveRunActor`) sets it, and a token always names its operator. Authorization never
+ * reads the name or the proof: they are attribution (`answererOf`). `fromRun` is the run and node the operator-side call was
+ * made from, which the surface reads from the identity the engine put in the node's
+ * environment, never from the caller's request. `unresolved` names a user whose record could not be read: it
  * may act on nothing, like `unidentified`, but its user's settings are unknown, not absent.
  */
 export type RunActor =
   | { kind: 'operator'; declared?: string; fromRun?: AttentionAnsweringRun }
+  | { kind: 'operator'; declared: string; proof: 'token'; fromRun?: AttentionAnsweringRun }
   | ChatActor
   | { kind: 'unresolved'; error: Error };
 
@@ -63,17 +64,25 @@ export function executionUserIdOf(actor: StartActor): string | undefined {
 }
 
 /**
- * Who an answer, claim or item fact by `actor` is recorded as coming from. The operator with no
- * declared name (the CLI without `--as`, HTTP without an operator token on an install without
- * web login) is the install operator, by the rule a run start uses (`installOperatorId`:
- * `ARCHON_USER_ID`, else `$USER`), else `operator`. Undefined for a caller nobody identified.
+ * Who an answer, claim or item fact by `actor` is recorded as coming from, and how that name
+ * was established. The operator with no declared name (the CLI without `--as`, HTTP without an
+ * operator token on an install without web login) is `installOperatorName`, the name a server
+ * runs an operator's run start as. An operator's name is `token` when an operator token named it
+ * and `declared` otherwise; a user, whom Archon resolved itself, has no proof. Undefined for a caller nobody identified.
  */
-export function answererOf(actor: RunActor): AttentionAnswerer | undefined {
+export function answererOf(
+  actor: RunActor
+): { by: NonNullable<ItemActor['by']>; byProof: ItemActor['byProof'] } | undefined {
   switch (actor.kind) {
     case 'operator':
-      return { declared: actor.declared ?? installOperatorId(process.env) ?? 'operator' };
+      return 'proof' in actor
+        ? { by: { declared: actor.declared }, byProof: actor.proof }
+        : {
+            by: { declared: actor.declared ?? installOperatorName(process.env) },
+            byProof: 'declared',
+          };
     case 'user':
-      return { userId: actor.userId };
+      return { by: { userId: actor.userId }, byProof: null };
     case 'unidentified':
     case 'unresolved':
       return undefined;
@@ -105,18 +114,41 @@ export function authorizeRunAction(
   );
 }
 
-/** A signed-in user's role; undefined when they have none. */
-export type RoleOf = (userId: string) => Promise<UserRole | undefined>;
+/**
+ * A signed-in user's own row, as far as an operation reads it: the role it acts in and the name
+ * and email it is known by. Null when the user has no row.
+ */
+export type UserOf = (
+  userId: string
+) => Promise<Pick<User, 'role' | 'display_name' | 'email'> | null>;
 
 /**
  * Whether `actor` may act on what has no starter: the rule with no starter leaves the
  * operator and an admin. Not knowing who asks throws `UserLookupFailedError`: a failure to
  * report, never a refusal.
  */
-export async function adminMay(actor: RunActor, roleOf: RoleOf): Promise<boolean> {
+export async function adminMay(actor: RunActor, userOf: UserOf): Promise<boolean> {
   const known = requireStartActor(actor);
-  const role = known.kind === 'user' ? await roleOf(known.userId) : undefined;
-  return authorizeRunAction(known, null, role);
+  return authorizeRunAction(known, null, await userRoleOf(known, userOf));
+}
+
+/** A known actor's user role: a signed-in user's, else undefined. */
+async function userRoleOf(known: StartActor, userOf: UserOf): Promise<UserRole | undefined> {
+  return known.kind === 'user' ? (await userOf(known.userId))?.role : undefined;
+}
+
+/**
+ * The role a caller acts in, as the permission text of every operation names it: `operator` for
+ * the operator's side, a signed-in user's own role, and none for a caller nobody identified or
+ * a user without a role. It reports what {@link adminMay} decides on; it decides nothing.
+ */
+export const actorRoleSchema = z.enum(['operator', ...userRoleSchema.options]);
+export type ActorRole = z.infer<typeof actorRoleSchema>;
+
+/** `actor`'s role. Not knowing who asks throws `UserLookupFailedError`, as {@link adminMay} does. */
+export async function actorRole(actor: RunActor, userOf: UserOf): Promise<ActorRole | undefined> {
+  const known = requireStartActor(actor);
+  return known.kind === 'operator' ? 'operator' : await userRoleOf(known, userOf);
 }
 
 /** How a refused caller gets admin; every `not_permitted` refusal for want of it ends with this. */

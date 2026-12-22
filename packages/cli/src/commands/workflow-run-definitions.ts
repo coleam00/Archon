@@ -26,6 +26,7 @@ export async function dryRunDefinitions(
     checkout,
     repoPath: codebase?.default_cwd ?? repoRoot ?? checkout,
     defaultBranch: codebase?.default_branch?.trim() || undefined,
+    ...(codebase ? { project: { id: codebase.id, name: codebase.name } } : {}),
   };
 }
 
@@ -39,11 +40,7 @@ export async function pinnedInPlace(
   cwd: string,
   workflowName: string
 ): Promise<boolean> {
-  const { workflows } = await discoverWorkflowsWithConfig(
-    cwd,
-    host.deps.loadConfig,
-    host.deps.providers
-  );
+  const { workflows } = await discoverWorkflowsWithConfig(cwd, host.deps.loadConfig);
   const found = resolveWorkflowName(
     workflowName,
     workflows.map(entry => entry.workflow)

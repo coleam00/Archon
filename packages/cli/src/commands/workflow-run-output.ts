@@ -21,11 +21,8 @@ import type { CLIAdapter } from '../adapters/cli-adapter';
 import { WorkflowRunFailedError } from '../utils/workflow-exit-code';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
-import {
-  handOffIncompleteLines,
-  refusedStartLines,
-  runAttentionLines,
-} from '@archon/workflows/attention-text';
+import { runAttentionLines, runStopRecordLines } from '@archon/workflows/attention-text';
+import { pauseAnswer } from '@archon/workflows/pause-answer';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { formatSkipCause } from './workflow-node-summaries';
@@ -247,8 +244,9 @@ function printPausedRun(run: WorkflowRun | null, runId: string): void {
   console.log('\nWorkflow paused.');
   for (const line of lines) console.log(`  ${line}`);
   // The queue entry holds the full question and the commands pinned to this occurrence.
-  if (runAttention(run)?.kind === 'attention')
-    console.log(`  Read the full question: archon workflow attention ${runId}`);
+  const attention = runAttention(run);
+  if (attention?.kind === 'attention')
+    console.log(`  Read the full question: ${pauseAnswer(CLI_WORKFLOW_SURFACE, attention).see}`);
 }
 
 /** Why the run failed, with this surface's way to name an item when that was refused. */
@@ -311,24 +309,14 @@ async function printRunUsage(host: CliReaders, run: WorkflowRun | null): Promise
 }
 
 /**
- * The run completed, but a start its end caused was refused, or a trigger file that may bind
- * its end did not read: say so, from its stop. Here and in `workflow get`, which `trigger fire`
- * points to for a detached run.
+ * The run completed, but a start its end caused was refused at its start limit or before
+ * launch, or a trigger file that may bind its end did not read: say so, from its stop. Here
+ * and in `workflow get`, which `trigger fire` points to for a detached run.
  */
 export function printRefusedStart(run: WorkflowRun | null): void {
-  if (run === null) return;
-  const stopped = readItemStopped(run.metadata);
-  if (stopped?.refused === undefined && stopped?.handOffIncomplete === undefined) return;
-  console.log(
-    stopped.refused === undefined
-      ? '  Next stage may not have started:'
-      : '  Next stage not started:'
-  );
-  for (const line of [
-    ...refusedStartLines(stopped.refused ?? []),
-    ...handOffIncompleteLines(run.id, stopped.handOffIncomplete ?? []),
-  ])
-    console.log(`    ${line}`);
+  const stopped = run === null ? undefined : readItemStopped(run.metadata);
+  if (run === null || stopped === undefined) return;
+  for (const line of runStopRecordLines(run.id, stopped)) console.log(`  ${line}`);
 }
 
 async function presentDurableWait(

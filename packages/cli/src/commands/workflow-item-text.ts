@@ -23,7 +23,7 @@ import { describeOperatorPause } from '@archon/workflows/schemas/operator-pause'
 import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schemas/item-held-start';
 import { landingSourceText } from '@archon/workflows/item-landing';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
-import { handOffIncompleteLines } from '@archon/workflows/attention-text';
+import { runStopRecordLines } from '@archon/workflows/attention-text';
 import { recoverPreparationCommand, withdrawCommand } from '@archon/workflows/trigger-commands';
 import type { ItemRunConfigView } from '@archon/workflows/schemas/item-run-config';
 import type { ItemPriority } from '@archon/workflows/schemas/item-priority';
@@ -46,7 +46,7 @@ function minute(at: string): string {
 /** The run config an item carries: its file, the keys it sets, and who set it when. */
 export function runConfigText(config: ItemRunConfigView): string {
   const keys = config.keys.length === 0 ? 'no keys' : config.keys.join(', ');
-  return `${config.source.label} (${keys}), set ${minute(config.at)} via ${config.via}${answererText(config.by)}`;
+  return `${config.source.label} (${keys}), set ${minute(config.at)} via ${config.via}${answererText(config.by, config.byProof)}`;
 }
 
 /** What an answer chose and said, with who said it. */
@@ -62,7 +62,7 @@ function answeredText(
         ? answer.answer.decision
         : undefined;
   const parts = [chosen, answer.answer.text === '' ? undefined : answer.answer.text];
-  return `${subject}answered ${parts.filter(part => part !== undefined).join(': ')}${answererText(answer.by)}`;
+  return `${subject}answered ${parts.filter(part => part !== undefined).join(': ')}${answererText(answer.by, answer.byProof)}`;
 }
 
 function answerText(answer: Exclude<ItemAnswer, { kind: 'ruling' }>): string {
@@ -77,7 +77,7 @@ function answerText(answer: Exclude<ItemAnswer, { kind: 'ruling' }>): string {
         : `asks settled: ${String(answer.answered)} answered, ${String(answer.withdrawn)} withdrawn`;
     case 'ask': {
       const asked = `ask "${answer.question}" `;
-      if (answer.withdrawn) return `${asked}withdrawn${answererText(answer.by)}`;
+      if (answer.withdrawn) return `${asked}withdrawn${answererText(answer.by, answer.byProof)}`;
       const means = answer.chosen === null ? '' : ` (${answer.chosen.does})`;
       return `${answeredText(answer, asked)}${means}`;
     }
@@ -180,10 +180,8 @@ function runStandingLines(run: ItemRun | WindowItemRun): string[] {
         run.heldBehind
       )
     );
-  if (run.handOffIncomplete)
-    lines.push(
-      ...handOffIncompleteLines(run.id, run.handOffIncomplete).map(line => `            ${line}`)
-    );
+  const record = { ...run.stopRecord, handOffIncomplete: run.handOffIncomplete };
+  lines.push(...runStopRecordLines(run.id, record).map(line => `            ${line}`));
   return lines;
 }
 
@@ -327,7 +325,7 @@ function linkLine(link: ItemReadLink, projectKey: string): string {
   const ended =
     link.ended === null
       ? ''
-      : ` (ended ${minute(link.ended.at)}${answererText(link.ended.by)}, via ${link.ended.via})`;
+      : ` (ended ${minute(link.ended.at)}${answererText(link.ended.by, link.ended.byProof)}, via ${link.ended.via})`;
   return `  ${link.id}  ${relation}${ended}`;
 }
 
@@ -337,7 +335,7 @@ function answerLine(answer: ItemAnswer): string {
   if (answer.kind === 'ruling') {
     const withdrawn =
       answer.withdrawn === null ? '' : ` (withdrawn ${minute(answer.withdrawn.at)})`;
-    return `  ${minute(answer.at)}  ruling ${answer.id}: ${answer.text}${answererText(answer.by)}${via}${withdrawn}`;
+    return `  ${minute(answer.at)}  ruling ${answer.id}: ${answer.text}${answererText(answer.by, answer.byProof)}${via}${withdrawn}`;
   }
   return `  ${minute(answer.at)}  ${answer.runId.slice(0, 8)}  ${answer.node ?? '(node not recorded)'}  ${answerText(answer)}${via}`;
 }
@@ -415,7 +413,7 @@ function itemFactLines(read: WindowItem): string[] {
   const lines: string[] = [];
   if (read.ended !== null)
     lines.push(
-      `Ended ${minute(read.ended.at)}${answererText(read.ended.by)} via ${read.ended.via}: ${read.ended.reason}`
+      `Ended ${minute(read.ended.at)}${answererText(read.ended.by, read.ended.byProof)} via ${read.ended.via}: ${read.ended.reason}`
     );
   if (read.degraded.some(report => report.reason === 'end_unreadable'))
     lines.push('The end recorded on this item could not be read.');

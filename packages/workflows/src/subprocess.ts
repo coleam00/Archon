@@ -10,7 +10,7 @@ import {
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
 import { logExecOutput } from './logger';
-import { GIT_CREDENTIAL_ENV_KEY } from './run-git-credential-binding';
+import { GIT_CREDENTIAL_ENV_KEY } from '@archon/paths/github-token-env';
 
 export { retainStreamTail } from './executor-shared';
 
@@ -263,8 +263,10 @@ type SubprocessOptions = {
   /**
    * A host node body: its deadline ends the node's whole tree before the timeout is
    * reported. On POSIX that needs the node's own process group, which only a recording
-   * owner gives it. Detached POSIX CLI owners also record command groups and confirm
-   * their disappearance. Without a recorder, the deadline ends only the root.
+   * owner gives it. Detached POSIX CLI owners also record command groups and kill and
+   * confirm the disappearance of every group member before reporting the timeout; only a
+   * root ignoring SIGTERM past one second, or a group that cannot be confirmed empty, turns
+   * the timeout into a cleanup failure. Without a recorder, the deadline ends only the root.
    */
   endTreeOnTimeout?: true;
   /**
@@ -562,20 +564,26 @@ function spawnOwnedGroup(
 const TERM_GRACE_MS = 1000;
 
 /**
- * A detached owner must leave nothing running behind a deadline: a root still running
- * one grace after SIGTERM is reported as a surviving tree and its whole tree is killed.
+ * A detached owner must leave nothing running behind a deadline. The root gets one grace
+ * after SIGTERM; then every other member of its group is killed and confirmed gone. Only a
+ * root still running past its grace, or a group the keeper cannot confirm empty, rejects,
+ * which reports a surviving tree.
  */
 async function escalateAfterGrace(group: OwnedGroup): Promise<void> {
-  if (group.exited) return;
-  const exited = new Promise<boolean>(resolve => group.child.once('exit', () => resolve(true)));
-  const graceOver = new Promise<boolean>(resolve =>
-    setTimeout(() => resolve(false), TERM_GRACE_MS).unref()
-  );
-  if (await Promise.race([exited, graceOver])) return;
+  if (!group.exited) {
+    const exited = new Promise<boolean>(resolve => group.child.once('exit', () => resolve(true)));
+    const graceOver = new Promise<boolean>(resolve =>
+      setTimeout(() => resolve(false), TERM_GRACE_MS).unref()
+    );
+    if (!(await Promise.race([exited, graceOver]))) {
+      await group.tree.stop('SIGKILL');
+      throw new Error(
+        `process group ${String(group.child.pid)} still ran ${TERM_GRACE_MS} ms after SIGTERM`
+      );
+    }
+  }
+  // A descendant that ignored SIGTERM, or started after the keeper's TERM listing, ends here.
   await group.tree.stop('SIGKILL');
-  throw new Error(
-    `process group ${String(group.child.pid)} still ran ${TERM_GRACE_MS} ms after SIGTERM`
-  );
 }
 
 function endTree(group: OwnedGroup, signal: 'SIGTERM' | 'SIGKILL'): void {

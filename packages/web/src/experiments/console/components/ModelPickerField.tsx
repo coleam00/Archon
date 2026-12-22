@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type { ProviderModelCatalog, SettingsScope } from '../skills';
 import { useEntity, type EntityView } from '../store/cache';
@@ -83,11 +83,21 @@ export function ModelPickerField({
   const key = K.providerModels(providerId, scope);
   // The listing this field asked for. Keyed, so a provider or scope switch waits to be opened again.
   const [requested, setRequested] = useState<string | null>(null);
+  // Refresh asks the provider again; any other load may read the server's kept listing.
+  const fresh = useRef(false);
   const listing = useEntity<ProviderModelCatalog>(
     key,
-    () => skill.listProviderModels(providerId, scope),
+    () => {
+      const refresh = fresh.current;
+      fresh.current = false;
+      return skill.listProviderModels(providerId, scope, refresh);
+    },
     { enabled: providerId !== '' && requested === key }
   );
+  const refresh = (): void => {
+    fresh.current = true;
+    listing.refetch();
+  };
   const [open, setOpen] = useState(false);
   const request = (): void => {
     setRequested(key);
@@ -143,7 +153,7 @@ export function ModelPickerField({
               e.preventDefault();
             }}
           >
-            <Suggestions listing={listing} query={value} onPick={pick} />
+            <Suggestions listing={listing} query={value} onPick={pick} onRefresh={refresh} />
           </div>
         ) : null}
       </span>
@@ -161,7 +171,8 @@ export function ModelPickerField({
           >
             <option value="">effort</option>
             {effortOffered(effort.value, offered) ? null : (
-              // Said on screen: saving drops a level the model does not offer.
+              // A stored level the model does not offer stays as stored, shown as not offered:
+              // only a model pick clears it (`pick`), and saving does not change it.
               <option value={effort.value} disabled>
                 {effort.value} (not offered by this model)
               </option>
@@ -183,10 +194,12 @@ function Suggestions({
   listing,
   query,
   onPick,
+  onRefresh,
 }: {
   listing: EntityView<ProviderModelCatalog>;
   query: string;
   onPick: (o: ModelOption) => void;
+  onRefresh: () => void;
 }): ReactElement {
   const models = listedModels(constrainingCatalog(listing));
   const { options, matchTotal } = catalogOptions(models ?? [], query, SUGGESTION_LIMIT);
@@ -212,7 +225,7 @@ function Suggestions({
         <p className={NOTE_CLASS}>{matchTotal - options.length} more, keep typing to narrow.</p>
       ) : null}
       {note !== null ? <p className={NOTE_CLASS}>{note}</p> : null}
-      <button type="button" onClick={listing.refetch} className={FOOTER_BUTTON_CLASS}>
+      <button type="button" onClick={onRefresh} className={FOOTER_BUTTON_CLASS}>
         Refresh
       </button>
     </>

@@ -16,6 +16,14 @@ import { SCHEDULE_LAUNCH_FLAG } from './schedule-launch-flag';
  * screen. The task still runs as the logged-on user with an interactive token, so Credential
  * Manager stays readable. Nothing on this desktop can be seen: a process that waits for a
  * prompt (an expired Git Credential Manager login) waits unseen.
+ *
+ * Windows destroys a desktop when its last handle closes, and a process that has not yet
+ * connected to its desktop holds none. The tick's run outlives the wrapper (`trigger fire`
+ * hands it to a detached owner), so a desktop held only by this process was gone by the time
+ * the run started Git Bash or git, and they died at startup with exit 66 and no output (#6735).
+ * The desktop handle is therefore inheritable and the wrapper inherits it. cmd and Bun pass
+ * inheritable handles on to what they start, so each process of the tick holds a copy from
+ * its creation, and the desktop lives as long as any of them.
  */
 
 /** One desktop for every Archon schedule; CreateDesktopW opens it when it already exists. */
@@ -33,6 +41,9 @@ const STARTUPINFO_BYTES = 104;
 const DESKTOP_OFFSET = 16;
 /** `sizeof(PROCESS_INFORMATION)`: `hProcess` at 0, `hThread` at 8. */
 const PROCESS_INFORMATION_BYTES = 24;
+/** `sizeof(SECURITY_ATTRIBUTES)` on 64-bit Windows; `bInheritHandle` is the `BOOL` at 16. */
+const SECURITY_ATTRIBUTES_BYTES = 24;
+const INHERIT_HANDLE_OFFSET = 16;
 
 function openNative() {
   // Handles are u64, as in core's windows-run-job.ts; a null handle is `0n`.
@@ -97,13 +108,17 @@ export function launchOnHiddenDesktop(wrapper: string): number {
   const fail = (call: string): NativeCallError =>
     new NativeCallError(call, kernel32.GetLastError());
 
+  // Inheritable, so the tick's processes keep the desktop alive after this one exits.
+  const inheritable = Buffer.alloc(SECURITY_ATTRIBUTES_BYTES);
+  inheritable.writeUInt32LE(SECURITY_ATTRIBUTES_BYTES, 0);
+  inheritable.writeInt32LE(1, INHERIT_HANDLE_OFFSET);
   const desktop = user32.CreateDesktopW(
     wideString(SCHEDULE_DESKTOP),
     null,
     null,
     0,
     DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS,
-    null
+    inheritable
   );
   if (desktop === 0n) throw fail('CreateDesktopW');
   try {
@@ -115,15 +130,15 @@ export function launchOnHiddenDesktop(wrapper: string): number {
     const information = Buffer.alloc(PROCESS_INFORMATION_BYTES);
     // CreateProcessW may write to the command line, so it is a buffer of its own.
     const commandLine = wideString(wrapperCommandLine(wrapper));
-    // No inherited handles and no environment block: cmd gets this process's console, which
-    // has no window, and its environment.
+    // Handles are inherited, the desktop's among them; no environment block: cmd gets this
+    // process's console, which has no window, and its environment.
     if (
       kernel32.CreateProcessW(
         null,
         commandLine,
         null,
         null,
-        0,
+        1,
         0,
         null,
         null,

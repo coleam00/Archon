@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
+import type { UserCredential } from '@archon/provider-contract';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { delimiter } from 'path';
 import {
@@ -7,7 +8,7 @@ import {
   githubAppProject,
   resolveWorkflowGithubEnvironment,
 } from './run-credential-env';
-const mockLogFn = mock(() => {});
+const mockLogFn = mock((..._args: unknown[]) => {});
 const actualPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
   ...actualPaths,
@@ -297,5 +298,44 @@ describe('deliverRunProviderCredentials', () => {
         }
       )
     ).rejects.toThrow('cannot deliver');
+  });
+
+  it('logs the delivered env keys and vendors, never a credential value', async () => {
+    const SENTINEL = 'sentinel-delivered-key-3b9f';
+    const credential: UserCredential = { vendor: 'anthropic', kind: 'api_key', key: SENTINEL };
+    mockLogFn.mockClear();
+    await deliverRunProviderCredentials(
+      {
+        deliverRunCredentials: async () => ({
+          providers: {
+            claude: {
+              env: { ANTHROPIC_API_KEY: SENTINEL },
+              userCredentials: [credential],
+              current: async () => credential,
+            },
+          },
+          protectedValues: [SENTINEL],
+        }),
+      },
+      {
+        requirements,
+        credentialSources: [
+          {
+            provider: 'claude',
+            vendor: 'anthropic',
+            source: 'archon',
+            name: 'work',
+            scope: 'install',
+          },
+        ],
+      }
+    );
+    const logged = mockLogFn.mock.calls.find(
+      call => call[1] === 'workflow.provider_credentials_delivered'
+    );
+    expect(logged?.[0]).toEqual({
+      delivered: [{ provider: 'claude', keys: ['ANTHROPIC_API_KEY'], vendors: ['anthropic'] }],
+    });
+    expect(JSON.stringify(mockLogFn.mock.calls)).not.toContain(SENTINEL);
   });
 });

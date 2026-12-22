@@ -115,7 +115,7 @@ const commandArgOptions = {
   'wait-minutes': { type: 'string' },
   'database-backed-up': { type: 'boolean' },
   // `archon workflow types`: compare instead of writing. `--out` is the file it writes,
-  // and the directory `archon pack bindings` writes into.
+  // and the directory `archon pack bindings` and `archon skill export` write into.
   check: { type: 'boolean' },
   out: { type: 'string' },
   stubs: { type: 'string' },

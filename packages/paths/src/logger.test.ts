@@ -96,6 +96,20 @@ describe('logger', () => {
       expect(parsed.url).toBe('https://a.example/x');
     });
 
+    it('masks URL userinfo in an error message and its stack', () => {
+      const lines: string[] = [];
+      setLogSink(line => lines.push(line));
+      createLogger('test-redaction').error(
+        { err: new Error('clone failed for https://tok123@github.com/o/r.git') },
+        'clone failed'
+      );
+      const line = lines[0] ?? '';
+      expect(line.includes('tok123')).toBe(false);
+      const { err } = JSON.parse(line) as { err: { message: string; stack: string } };
+      expect(err.message).toBe('clone failed for https://***@github.com/o/r.git');
+      expect(err.stack).toContain('https://***@github.com/o/r.git');
+    });
+
     it('masks a registered token on the default stream, with no sink', () => {
       const token = 'registered-stream-token-0123456789';
       registerSecret(token);

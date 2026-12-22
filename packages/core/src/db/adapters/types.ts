@@ -12,8 +12,9 @@ export interface QueryResult<T> {
 
 export interface TransactionOptions {
   /**
-   * The block only reads. SQLite then opens a deferred transaction that reads one snapshot
-   * without taking the writer lock, and refuses any write in it. PostgreSQL ignores it.
+   * The block only reads: it sees one snapshot, waits on no writer or advisory-lock holder, and
+   * any write in it fails. SQLite opens a deferred transaction with `query_only`; PostgreSQL
+   * opens `REPEATABLE READ READ ONLY`.
    */
   readOnly?: boolean;
 }
@@ -116,6 +117,14 @@ export interface SqlDialect {
    * SQL expression for current timestamp
    */
   now(): string;
+
+  /**
+   * A time as this dialect stores it when a writer stamps it in code, to the millisecond.
+   * SQLite: UTC `YYYY-MM-DD HH:MM:SS.SSS`, which sorts as text correctly against rows its
+   * `datetime('now')` default wrote (ISO `T...Z` would sort after every one of the same day).
+   * PostgreSQL: ISO 8601.
+   */
+  timestamp(at: Date): string;
 
   /**
    * Column that orders rows of one table whose timestamps tie. SQLite records timestamps to the

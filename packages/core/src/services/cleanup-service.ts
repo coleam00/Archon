@@ -108,7 +108,7 @@ export async function onConversationClosed(
   }
 
   const result = await removeEnvironment(env, {
-    deleteRemoteBranch: options?.merged,
+    deleteLocalBranch: options?.merged,
   });
   const { outcome } = result;
   // Already destroyed is the end state this cleanup wants; anything else kept the checkout.

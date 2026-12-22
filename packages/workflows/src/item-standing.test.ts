@@ -42,7 +42,6 @@ function standing(
     /** The queue holds a stop for a failed run of the item. */
     failed?: boolean;
     refused?: boolean;
-    refusedAtLimit?: boolean;
     /** The queue lists a start of the item queued on a host this install does not drain. */
     undrained?: boolean;
   } = {}
@@ -70,23 +69,6 @@ function standing(
         : []),
       ...(facts.refused === true ? [{ kind: 'refused_start' as const }] : []),
       ...(facts.undrained === true ? [{ kind: 'undrained_start' as const }] : []),
-      ...(facts.refusedAtLimit === true
-        ? [
-            {
-              kind: 'refused_start' as const,
-              start: {
-                reason: 'start_limit',
-                reasonText: 'it reached its start limit',
-                receiptId: 'r1',
-                bindingId: 'build',
-                hostId: null,
-                workflow: 'build',
-                itemKey: 'order-1',
-                retryable: true,
-              },
-            },
-          ]
-        : []),
     ],
     merged: facts.merged ?? false,
     ended: facts.ended ?? null,
@@ -99,8 +81,15 @@ function standing(
 }
 
 describe('where an item stands', () => {
-  test('a merged change is done, whatever its last run did', () => {
-    expect(standing([run('r1', 'failed')], { merged: true, failed: true }).state).toBe('done');
+  test('a merged change is done unless attention lists a stop for it', () => {
+    expect(standing([run('r1', 'failed')], { merged: true }).state).toBe('done');
+    // Attention keeps a failure whose outcome is unknown listed past a merge: it still needs
+    // a decision, so the item stands at it.
+    expect(standing([run('r1', 'failed')], { merged: true, failed: true })).toEqual({
+      runId: 'r1',
+      state: 'failed',
+      pack: null,
+    });
   });
 
   test('a last run an operator cancelled leaves the item at rest, not failed', () => {
@@ -240,19 +229,23 @@ describe('where an item stands', () => {
     expect(standing(split, { stopped: true }).state).toBe('stopped');
   });
 
-  test('an item that split into parts never needs a decision of its own while they go on', () => {
+  test('an item that split into parts rests unless attention lists a stop for it', () => {
     const parts = [{ done: true }, { done: false }];
     // Live 199: its split ended 'split' and nothing followed; its work goes on in its parts.
     const split = [run('r1', 'completed', { outcome: 'split' })];
     expect(standing(split, { parts }).state).toBe('resting');
-    expect(standing(split, { parts, stopped: true }).state).toBe('resting');
-    expect(standing([run('r1', 'failed')], { parts, failed: true }).state).toBe('resting');
-    expect(standing([run('r1', 'running')], { parts }).state).toBe('running');
-    // Except a start refused on it: its parts go on, but nothing starts its next stage.
+    // Attention hides a quiet stop on an item with parts (`goesOnElsewhere`); a stop it lists
+    // (a failure, a limit, a refused start, an incomplete hand-off) places the item as any
+    // item. That is the stop list's rule, not standing's: standing follows what it lists.
+    expect(standing(split, { parts, stopped: true }).state).toBe('stopped');
+    expect(standing([run('r1', 'failed')], { parts, failed: true }).state).toBe('failed');
     expect(standing(split, { parts, refused: true }).state).toBe('stopped');
-    // A start refused at its limit is the item's own decision made: it stays at rest.
-    expect(standing(split, { parts, refusedAtLimit: true }).state).toBe('resting');
-    expect(standing(split, { parts, refused: true, merged: true }).state).toBe('done');
+    expect(standing([run('r1', 'running')], { parts }).state).toBe('running');
+    expect(standing(split, { parts, refused: true, merged: true }).state).toBe('stopped');
+    // Parts all done do not finish an item whose own failure attention lists.
+    expect(standing([run('r1', 'failed')], { parts: [{ done: true }], failed: true }).state).toBe(
+      'failed'
+    );
   });
 
   test('an item that waits on an item it depends on is waiting, not in need of a decision', () => {
@@ -284,15 +277,19 @@ describe('where an item stands', () => {
     ).toBe('stopped');
   });
 
-  test('an item an operator ended is at rest, not failed or stopped, until work starts again', () => {
-    expect(standing([run('r1', 'failed')], { ended: 'operator', failed: true }).state).toBe(
-      'resting'
-    );
+  test('an operator ended item rests unless attention lists a stop for it', () => {
     expect(
       standing([run('r1', 'completed', { outcome: 'blocked' })], { ended: 'operator' }).state
     ).toBe('resting');
+    expect(standing([run('r1', 'failed')], { ended: 'operator' }).state).toBe('resting');
+    // Attention keeps a failure whose outcome is unknown listed past an end.
+    expect(standing([run('r1', 'failed')], { ended: 'operator', failed: true })).toEqual({
+      runId: 'r1',
+      state: 'failed',
+      pack: null,
+    });
     expect(standing([run('r1', 'completed')], { ended: 'operator', stopped: true }).state).toBe(
-      'resting'
+      'stopped'
     );
     // A merge still says done; an end that holds while a run runs is impossible, but running wins.
     expect(standing([run('r1', 'failed')], { ended: 'operator', merged: true }).state).toBe('done');
@@ -302,6 +299,13 @@ describe('where an item stands', () => {
   test('an outcome that finished the item stands done, unless parts carry its work on', () => {
     const finished = [run('r1', 'completed', { outcome: 'dropped' })];
     expect(standing(finished, { ended: 'outcome' }).state).toBe('done');
+    expect(
+      standing([run('r1', 'failed'), ...finished], { ended: 'outcome', failed: true })
+    ).toEqual({
+      runId: 'r1',
+      state: 'failed',
+      pack: null,
+    });
     // A split or a work order ends the parent, but its work goes on in the parts.
     expect(standing(finished, { ended: 'outcome', parts: [{ done: false }] }).state).toBe(
       'resting'

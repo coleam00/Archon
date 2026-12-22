@@ -15,6 +15,7 @@ import { BUNDLED_IS_BINARY } from '@archon/paths';
 // Workflow scripts started by this server call back into the CLI through the
 // same host command the CLI publishes for its own runs.
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
+import { publicUrl } from '@archon/paths/public-url';
 import type { ServerLaunchOptions } from '@archon/paths/server-launch';
 if (!BUNDLED_IS_BINARY) publishArchonCliCommand();
 
@@ -88,6 +89,7 @@ import {
 } from '@archon/paths';
 import { selectGitHubAuthMode } from '@archon/core/utils/github-auth-mode';
 import { closeAuth, isWebAuthEnabled, installHasDistinctUsers, assertWebAuthAtBoot } from './auth';
+import { resolveBindHost, type BindHost } from './bind-host';
 // From the pure config module: tests mock './auth', and the header name must stay real.
 import { webAuthHeaderName } from './auth/config';
 import {
@@ -248,12 +250,14 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // web auth is enabled, BETTER_AUTH_SECRET must be long enough to be a real
   // signing key. No-op when web auth is disabled.
   assertWebAuthAtBoot();
+  assertPublicUrlAtBoot();
   // In App mode, runs and the server's own git get their tokens from a loopback-only
   // source, never from the public listener below.
   if (githubAppAuthProvider) startGitCredentialSource(githubAppAuthProvider, createWorkflowStore());
 
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-  const port = opts.port ?? (await getPort());
+  const bind = resolveBindHost();
+  const port = opts.port ?? (await getPort(bind.hostname));
   const api = registerServerRoutes(app, {
     webAdapter: web.adapter,
     lockManager,
@@ -268,18 +272,26 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     commit: await readArchonCommit(),
   });
 
-  const hostname = process.env.HOST || '0.0.0.0';
-  warnWebAuthHeaderTrust(hostname);
+  warnWebAuthHeaderTrust(bind);
 
   const server = Bun.serve({
     fetch: app.fetch,
-    hostname,
+    hostname: bind.hostname,
     port,
     idleTimeout: 255, // Max value (seconds) - prevents SSE connections from being killed
   });
   // Bun reports no port only for a unix socket, which this server never binds.
   if (server.port === undefined) throw new Error('Server is listening without a TCP port');
-  getLog().info({ port: server.port, hostname }, 'server_listening');
+  // The operator's statement of where the server listens and who can reach it.
+  getLog().info(
+    {
+      port: server.port,
+      hostname: bind.hostname,
+      reachableFrom: bind.loopbackOnly ? 'this-machine' : 'other-machines',
+      reason: bind.reason,
+    },
+    'server_listening'
+  );
 
   // Web background runs execute against a hidden worker conversation but deliver
   // to their visible parent; other runs use their owning conversation directly.
@@ -304,7 +316,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
   // Published only once shutdown is wired, so a clean stop always removes it.
-  recordListeningServer({ port: server.port, host: hostname, storeId });
+  recordListeningServer({ port: server.port, host: bind.hostname, storeId });
   chat.host.start();
   chat.router.start();
   tracker?.start();
@@ -567,8 +579,19 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   return { webhookSources, triggerHost, requestDrain, drain: host.drain, observeWaits };
 }
 
-const isLoopbackHost = (hostname: string): boolean =>
-  hostname === '127.0.0.1' || hostname === 'localhost';
+/**
+ * Refuses a bad `ARCHON_PUBLIC_URL` before binding, rather than at the first run that links to
+ * it or login that reads it. Also refuses the removed `BETTER_AUTH_URL`: Better Auth still
+ * reads it from the environment on its own, so a leftover value would keep overriding the
+ * login origin with no visible cause.
+ */
+function assertPublicUrlAtBoot(): void {
+  publicUrl();
+  if (process.env.BETTER_AUTH_URL?.trim())
+    throw new Error(
+      'BETTER_AUTH_URL was removed: set ARCHON_PUBLIC_URL to the public URL instead, and unset BETTER_AUTH_URL'
+    );
+}
 
 /**
  * Security guardrail (advisory): the web identity header (ARCHON_WEB_AUTH_HEADER,
@@ -586,12 +609,12 @@ const isLoopbackHost = (hostname: string): boolean =>
  * deploys / auth-service sidecar), so an enabled install on a public bind
  * gets the same advisory.
  */
-function warnWebAuthHeaderTrust(hostname: string): void {
+function warnWebAuthHeaderTrust(bind: BindHost): void {
   const webAuthHeaderTrustActive =
     Boolean(process.env.ARCHON_WEB_AUTH_HEADER) || isPerUserGitHubEnabled() || isWebAuthEnabled();
-  if (webAuthHeaderTrustActive && !isLoopbackHost(hostname)) {
+  if (webAuthHeaderTrustActive && !bind.loopbackOnly) {
     getLog().warn(
-      { hostname, headerName: webAuthHeaderName() },
+      { hostname: bind.hostname, headerName: webAuthHeaderName() },
       'web_auth.header_trust_on_public_bind'
     );
   }

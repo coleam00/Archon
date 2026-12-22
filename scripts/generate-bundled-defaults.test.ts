@@ -1,39 +1,24 @@
 /**
- * Integration tests for bundle generation and the untracked-file guard.
+ * Integration tests for bundled-data rendering and the untracked-file policy.
  *
- * Drives the real script via spawnSync inside an isolated mkdtempSync git
- * repo, pointed at the throwaway repo via the BUNDLED_DEFAULTS_REPO_ROOT test seam.
- *
- * Fork-cost amortization: the expensive git init/add/commit template repo is
- * built ONCE per file; every scenario gets its own working copy via an
- * in-process recursive fs copy instead of a fresh git init/add/commit chain.
- * The positive scenarios (all-tracked, staged-but-uncommitted, packaged
- * embed) assert against one shared generator run because their expectations
- * are mutually compatible and none depends on a per-run process boundary.
- * Each negative scenario stays in its own run so its failure message is the
- * only one on stderr.
+ * Drives bundledDataSource in process against an isolated mkdtempSync git repo. The
+ * expensive git init/add/commit template repo is built ONCE per file; every scenario gets
+ * its own working copy via an in-process recursive fs copy.
  */
 import { describe, it, expect, afterAll } from 'bun:test';
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { join, resolve } from 'node:path';
+import { cpSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import type { BundledScriptPack } from './bundled-script-pack';
-import { collectBundleSources, readBundleRecords } from './bundle-inventory';
+import type { BundledScriptPack } from '../packages/workflows/src/defaults/bundled-script-pack';
+import {
+  collectBundleSources,
+  readBundleRecords,
+} from '../packages/workflows/src/defaults/bundle-inventory';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { bundledDataSource, type UntrackedPackFiles } from './generate-bundled-defaults';
 
-const SCRIPT = resolve(import.meta.dir, '../../../../scripts/generate-bundled-defaults.ts');
-const OUTPUT_REL = 'packages/workflows/src/defaults/bundled-data.ts';
 const INDEX_REL = 'packages/workflows/src/defaults/bundle-index.json';
-const SENTINEL = '// sentinel — must not be overwritten when the guard trips\n';
 
 function runGit(repoRoot: string, args: string[]): void {
   const result = spawnSync('git', args, { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -53,8 +38,6 @@ function createTemplateRepo(): string {
   writeFileSync(join(flow, 'commands/tracked-command.md'), '# Tracked\n');
   writeFileSync(join(flow, 'tracked-workflow.yaml'), 'name: tracked-workflow\n');
   writeFileSync(join(repoRoot, INDEX_REL), JSON.stringify({ packs: [BASE_PACK] }));
-  // Sentinel output file lets tests assert the bundle is untouched on failure.
-  writeFileSync(join(repoRoot, OUTPUT_REL), SENTINEL);
   runGit(repoRoot, ['init']);
   runGit(repoRoot, ['add', '.']);
   runGit(repoRoot, [
@@ -95,53 +78,57 @@ function createRepo(packs: string[] = [BASE_PACK]): string {
   return repoRoot;
 }
 
-function runScript(repoRoot: string): { exitCode: number; stderr: string } {
-  const result = spawnSync('bun', [SCRIPT], {
-    env: { ...process.env, BUNDLED_DEFAULTS_REPO_ROOT: repoRoot },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  return {
-    exitCode: result.status ?? 1,
-    stderr: result.stderr?.toString() ?? '',
-  };
+type Rendered = { source: string; error?: undefined } | { source?: undefined; error: string };
+
+async function render(
+  repoRoot: string,
+  untracked: UntrackedPackFiles = 'refuse'
+): Promise<Rendered> {
+  try {
+    return { source: await bundledDataSource(repoRoot, untracked) };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
-describe('generate-bundled-defaults', () => {
-  it('ignores unindexed packs and fails without publishing when an indexed pack is missing', async () => {
+/** Writes the rendered module into the fixture repo and imports it. */
+async function load<T>(repoRoot: string, source: string): Promise<T> {
+  const path = join(repoRoot, 'bundled-data.generated.ts');
+  writeFileSync(path, source);
+  return (await import(path)) as T;
+}
+
+type Generated = { BUNDLED_SCRIPT_PACKS: Record<string, BundledScriptPack> };
+
+describe('bundledDataSource', () => {
+  it('ignores unindexed packs and fails when an indexed pack is missing', async () => {
     const repoRoot = createRepo();
     try {
       const privatePack = join(repoRoot, '.archon/workflows/client/private');
       mkdirSync(privatePack, { recursive: true });
       writeFileSync(join(privatePack, 'client.yaml'), 'name: private-client-workflow\n');
       // Unindexed content is not inspected, including its untracked status.
-      expect(runScript(repoRoot)).toEqual({ exitCode: 0, stderr: '' });
-      const output = readFileSync(join(repoRoot, OUTPUT_REL), 'utf8');
-      expect(output).not.toContain('private-client-workflow');
+      const { source } = await render(repoRoot);
+      expect(source).toContain('tracked-workflow');
+      expect(source).not.toContain('private-client-workflow');
       writeFileSync(
         join(repoRoot, INDEX_REL),
         JSON.stringify({ packs: [BASE_PACK, 'missing-pack'] })
       );
-      const missing = runScript(repoRoot);
-      expect(missing.exitCode).toBe(1);
-      expect(missing.stderr).toContain('Indexed bundle pack "missing-pack" directory not found');
-      expect(readFileSync(join(repoRoot, OUTPUT_REL), 'utf8')).toBe(output);
+      expect((await render(repoRoot)).error).toContain(
+        'Indexed bundle pack "missing-pack" directory not found'
+      );
     } finally {
       await removeTempTree(repoRoot);
     }
   });
-  it('exits 0 for tracked defaults, staged-but-uncommitted defaults, and embedded packaged workflows (single amortized run)', async () => {
-    // One scenario covers what used to be three separate generator runs:
-    //   - all tracked packaged files (positive path)
-    //   - staged-but-uncommitted workflow (staged is not untracked)
-    //   - packaged workflow with commands + scripts + owner metadata
-    // Each set of assertions below is preserved verbatim from its origin case.
+
+  it('embeds tracked and staged-but-uncommitted files, as the records a source build reads', async () => {
     const repoRoot = createRepo([BASE_PACK, 'author-pack']);
     try {
-      // Staged-but-uncommitted workflow (previously its own case).
       const stagedDir = join(repoRoot, '.archon/workflows', BASE_PACK, 'staged-draft');
       mkdirSync(stagedDir, { recursive: true });
       writeFileSync(join(stagedDir, 'staged-draft.yaml'), 'name: staged-draft\n');
-      // Packaged workflow tree (previously its own case).
       const packageDir = join(repoRoot, '.archon/workflows/author-pack/release-flow');
       mkdirSync(join(packageDir, 'commands'), { recursive: true });
       mkdirSync(join(packageDir, 'scripts/helpers'), { recursive: true });
@@ -152,35 +139,20 @@ describe('generate-bundled-defaults', () => {
       writeFileSync(join(packageDir, 'commands/prepare.md'), '# Prepare the release\n');
       writeFileSync(join(packageDir, 'scripts/publish.ts'), "console.log('published');\n");
       writeFileSync(join(packageDir, 'scripts/helpers/announce.py'), "print('announced')\n");
-      // One git spawn stages both trees; nothing is committed after init.
+      // Staged is not untracked; nothing is committed after init.
       runGit(repoRoot, [
         'add',
         `.archon/workflows/${BASE_PACK}/staged-draft`,
         '.archon/workflows/author-pack',
       ]);
 
-      const { exitCode, stderr } = runScript(repoRoot);
+      const { source, error } = await render(repoRoot);
+      expect(error).toBeUndefined();
+      expect(source).toContain('tracked-command');
+      expect(source).toContain('staged-draft');
 
-      // Assertions from the former "all tracked" case.
-      expect(stderr).not.toContain('untracked');
-      expect(exitCode).toBe(0);
-      const output = readFileSync(join(repoRoot, OUTPUT_REL), 'utf-8');
-      expect(output).toContain('tracked-command');
-      expect(output).toContain('tracked-workflow');
-
-      // Assertions from the former "staged-but-uncommitted" case.
-      expect(stderr).not.toContain('untracked');
-      expect(exitCode).toBe(0);
-      expect(existsSync(join(repoRoot, OUTPUT_REL))).toBe(true);
-      expect(readFileSync(join(repoRoot, OUTPUT_REL), 'utf-8')).toContain('staged-draft');
-
-      // Assertions from the former "packaged embed" case.
-      expect(stderr).toBe('');
-      expect(exitCode).toBe(0);
-      const generated: { BUNDLED_SCRIPT_PACKS: Record<string, BundledScriptPack> } = await import(
-        join(repoRoot, OUTPUT_REL)
-      );
-      const bundle = generated.BUNDLED_SCRIPT_PACKS['author-pack'];
+      const embedded = await load<Generated & Record<string, unknown>>(repoRoot, source ?? '');
+      const bundle = embedded.BUNDLED_SCRIPT_PACKS['author-pack'];
       expect(bundle.scripts['__archon_pack__bundled:author-pack:release-flow::announce']).toEqual({
         path: 'release-flow/scripts/helpers/announce.py',
         runtime: 'uv',
@@ -192,7 +164,6 @@ describe('generate-bundled-defaults', () => {
       const records = await readBundleRecords(
         await collectBundleSources(join(repoRoot, '.archon/workflows'), [BASE_PACK, 'author-pack'])
       );
-      const embedded: Record<string, unknown> = await import(join(repoRoot, OUTPUT_REL));
       for (const [exportName, record] of [
         ['BUNDLED_COMMANDS', records.commands],
         ['BUNDLED_WORKFLOWS', records.workflows],
@@ -207,7 +178,7 @@ describe('generate-bundled-defaults', () => {
     }
   });
 
-  it('rejects an untracked file inside a packaged workflow', async () => {
+  it('refuses an untracked pack file for a release and embeds it for a test binary', async () => {
     const repoRoot = createRepo([BASE_PACK, 'author-pack']);
     try {
       const packageDir = join(repoRoot, '.archon/workflows/author-pack/release-flow');
@@ -216,12 +187,20 @@ describe('generate-bundled-defaults', () => {
         join(packageDir, 'release.yml'),
         'name: release\ndescription: release\nnodes:\n  - id: run\n    prompt: hi\n'
       );
+      const shared = join(repoRoot, '.archon/workflows/author-pack/.shared/nested');
+      mkdirSync(shared, { recursive: true });
+      writeFileSync(join(shared, 'helper.py'), 'value = 1\n');
 
-      const { exitCode, stderr } = runScript(repoRoot);
-      expect(exitCode).toBe(1);
-      expect(stderr).toContain('untracked files');
-      expect(stderr).toContain('.archon/workflows/author-pack/release-flow/release.yml');
-      expect(readFileSync(join(repoRoot, OUTPUT_REL), 'utf-8')).toBe(SENTINEL);
+      const { error } = await render(repoRoot, 'refuse');
+      expect(error).toContain('untracked files');
+      expect(error).toContain('.archon/workflows/author-pack/release-flow/release.yml');
+      expect(error).toContain('author-pack/.shared/nested/helper.py');
+
+      const { source } = await render(repoRoot, 'embed');
+      const bundle = (await load<Generated>(repoRoot, source ?? '')).BUNDLED_SCRIPT_PACKS[
+        'author-pack'
+      ];
+      expect(bundle.files['.shared/nested/helper.py']).toBe('value = 1\n');
     } finally {
       await removeTempTree(repoRoot);
     }
@@ -245,11 +224,11 @@ describe('generate-bundled-defaults', () => {
       writeFileSync(join(pack, '.shared/data.json'), '{}');
       writeFileSync(join(pack, '.shared/policy/rule.md'), 'Rule.\n');
       runGit(repoRoot, ['add', '.archon/workflows/author-pack']);
-      expect(runScript(repoRoot)).toEqual({ exitCode: 0, stderr: '' });
-      const generated: { BUNDLED_SCRIPT_PACKS: Record<string, BundledScriptPack> } = await import(
-        join(repoRoot, OUTPUT_REL)
-      );
-      const bundle = generated.BUNDLED_SCRIPT_PACKS['author-pack'];
+      const { source, error } = await render(repoRoot);
+      expect(error).toBeUndefined();
+      const bundle = (await load<Generated>(repoRoot, source ?? '')).BUNDLED_SCRIPT_PACKS[
+        'author-pack'
+      ];
       expect(bundle.files).toEqual({
         '.shared/__init__.py': '',
         '.shared/nested/helper.ts': 'export const value = 1;\n',
@@ -260,22 +239,6 @@ describe('generate-bundled-defaults', () => {
       expect(Object.keys(bundle.scripts)).toEqual([
         '__archon_pack__bundled:author-pack:release::main',
       ]);
-    } finally {
-      await removeTempTree(repoRoot);
-    }
-  });
-
-  it('rejects an untracked shared module before writing the bundle', async () => {
-    const repoRoot = createRepo([BASE_PACK, 'author-pack']);
-    try {
-      const shared = join(repoRoot, '.archon/workflows/author-pack/.shared/nested');
-      mkdirSync(shared, { recursive: true });
-      writeFileSync(join(shared, 'helper.py'), 'value = 1\n');
-      const result = runScript(repoRoot);
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toContain('untracked files');
-      expect(result.stderr).toContain('author-pack/.shared/nested/helper.py');
-      expect(readFileSync(join(repoRoot, OUTPUT_REL), 'utf-8')).toBe(SENTINEL);
     } finally {
       await removeTempTree(repoRoot);
     }
@@ -294,11 +257,9 @@ describe('generate-bundled-defaults', () => {
         const linked = join(shared, kind === 'dir' ? 'nested' : 'helper.ts');
         symlinkSync(target, linked, kind);
         runGit(repoRoot, ['add', '.archon/workflows/author-pack']);
-        const result = runScript(repoRoot);
-        expect(result.exitCode).toBe(1);
-        expect(result.stderr).toContain('Shared file symlinks are not supported');
-        expect(result.stderr).toContain(linked);
-        expect(readFileSync(join(repoRoot, OUTPUT_REL), 'utf-8')).toBe(SENTINEL);
+        const { error } = await render(repoRoot);
+        expect(error).toContain('Shared file symlinks are not supported');
+        expect(error).toContain(linked);
       } finally {
         await removeTempTree(repoRoot);
       }

@@ -47,6 +47,7 @@ import type {
   WorkflowEventType,
 } from './store/event-types';
 import type { IRunResumeStore } from './store/resume-store';
+import type { IConversationResetStore } from './store/conversation-reset-store';
 import type { IUsageHistoryStore } from './store/resume-snapshot';
 import type { StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
@@ -164,14 +165,15 @@ export interface IWorkflowRunNodeSessionStore {
 
 /**
  * Subscribe to the install's attention signal: `onMove` runs after a committed write that may
- * have opened, changed or closed an attention item, from any process. Resolves once every later
- * commit would wake it, with the unsubscribe. A wake carries nothing, and may find nothing new.
+ * have opened, changed or closed an attention item, from any process; a wake carries nothing.
+ * Resolves, once every later commit wakes it, to an unsubscribe done once all it started stops.
  */
-export type AttentionSignal = (onMove: () => void) => Promise<() => void>;
+export type AttentionSignal = (onMove: () => void) => Promise<() => Promise<void>>;
 
 export interface IWorkflowStore
   extends IRunTreeStore,
     IRunResumeStore,
+    IConversationResetStore,
     ICheckoutPathStore,
     IMetricRecordStore,
     IWorkflowRunNodeSessionStore,
@@ -185,14 +187,6 @@ export interface IWorkflowStore
     streamId: string,
     calls: import('./schemas/workflow-run').ToolCallAttention[]
   ): Promise<boolean>;
-  /**
-   * Atomically cancel resumable runs matching conversation_id or parent_conversation_id; return their pre-cancellation rows.
-   * Invoke assertMayCancel on the locked snapshot before any write; a thrown refusal aborts the transaction.
-   */
-  cancelResumableRunsForConversation(
-    conversationId: string,
-    assertMayCancel?: (runs: WorkflowRun[]) => void
-  ): Promise<WorkflowRun[]>;
   deleteWorkflowNodeSessions(filter: {
     workflow_name: string;
     scope_key?: string;
@@ -599,7 +593,7 @@ export interface IWorkflowStore
   ): Promise<{ labeled: true; wait: WorkflowAttentionWaitContext } | { labeled: false }>;
   /** Point read for attention: unreadable rows become safe reports; query failures still reject. */
   getWorkflowRunForAttention(id: string): Promise<AttentionRead<WorkflowRun> | null>;
-  /** Absent where the store cannot tell; its waiters then read on their backstop. */
+  /** Absent where the store cannot tell; its waiters then read on their own interval. */
   subscribeAttention?: AttentionSignal;
   /**
    * Every row the attention queue reads (`isAttentionQueueRow`), most recently started

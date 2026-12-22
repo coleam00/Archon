@@ -25,7 +25,7 @@ const { NeedsYouPage } = await import('./NeedsYouPage');
 
 function ask(ref: string, key: string): ItemAsk {
   return {
-    kind: 'attention',
+    kind: 'ask',
     ref,
     project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
     item: { id: `id-${key}`, projectKey: 'acme/web', key },
@@ -623,8 +623,9 @@ const listedStop = {
       pausedAt: null,
       stoppedIn: { runId: 'run-1', workflow: 'stage-build', outcome: null },
       summary: null,
-      checkout: null,
       failed: { error: 'provider stream ended before settled' },
+      // The server marks a stop whose text offers the restart.
+      restartable: true,
     },
   ],
   answerRefusals: {},

@@ -3,6 +3,7 @@
  * unfinished, and how an attempt that fails removes only the checkout it holds.
  */
 
+import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { canonicalPath } from '@archon/paths/canonical-path';
@@ -22,7 +23,6 @@ import {
 import type { RepoPath } from '@archon/git';
 import { IsolationFailure, recordCleanupFailure } from '../../errors';
 import {
-  GIT_OPERATION_TIMEOUT_MS,
   RELEASE_LOCK_REASON,
   SAFE_DIRECTORY_MARKER,
   SETUP_LOCK_PREFIX,
@@ -77,7 +77,7 @@ export async function addLockedWorktree(
         await execFileAsync(
           'git',
           ['-C', repoPath, 'worktree', 'add', '--lock', '--reason', setupLockReason, ...args],
-          { timeout: GIT_OPERATION_TIMEOUT_MS }
+          { timeout: GIT_TREE_TIMEOUT_MS }
         );
       } catch (error) {
         throw new WorktreeAddError(error instanceof Error ? error : new Error(String(error)));
@@ -100,7 +100,7 @@ export async function markSafeDirectoryGrant(worktreePath: string): Promise<void
 export async function postCheckoutHookExists(repoPath: string): Promise<boolean> {
   try {
     await execFileAsync('git', ['-C', repoPath, 'hook', 'list', '-z', 'post-checkout'], {
-      timeout: GIT_OPERATION_TIMEOUT_MS,
+      timeout: GIT_TREE_TIMEOUT_MS,
     });
     // Successful selection means at least one hook. Unexpected output still fails safe.
     return true;
@@ -119,7 +119,7 @@ export async function postCheckoutHookExists(repoPath: string): Promise<boolean>
     const { stdout } = await execFileAsync(
       'git',
       ['-C', repoPath, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/post-checkout'],
-      { timeout: GIT_OPERATION_TIMEOUT_MS }
+      { timeout: GIT_TREE_TIMEOUT_MS }
     );
     return await pathExists(stdout.trim());
   } catch (error) {
@@ -417,7 +417,7 @@ export async function findUnsafeContent(
       '--ignored',
       '--ignore-submodules=none',
     ],
-    { timeout: GIT_OPERATION_TIMEOUT_MS, maxBuffer: SCAN_MAX_BUFFER }
+    { timeout: GIT_TREE_TIMEOUT_MS, maxBuffer: SCAN_MAX_BUFFER }
   );
   if (stdout.split('\0').some(isUnsafeStatusEntry)) return CHANGES_REASON;
   // Parent status omits ignored/uninitialized submodule contents and index-hidden edits.
@@ -449,6 +449,6 @@ async function forceRemoveWorktree(repoPath: RepoPath, worktreePath: string): Pr
   await execFileAsync(
     'git',
     ['-C', repoPath, 'worktree', 'remove', '--force', '--force', worktreePath],
-    { timeout: GIT_OPERATION_TIMEOUT_MS }
+    { timeout: GIT_TREE_TIMEOUT_MS }
   );
 }

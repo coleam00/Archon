@@ -3,6 +3,7 @@
  * on the running run; the executor that owns it pauses the run at its next node boundary.
  */
 import { z } from 'zod';
+import { claimHolderText } from './attention-claim';
 import { itemActFields } from './item-act';
 import { isOperatorPaused } from './pause-cause';
 import type { WorkflowRun } from './workflow-run';
@@ -10,14 +11,21 @@ import type { WorkflowRun } from './workflow-run';
 export const OPERATOR_PAUSE_METADATA_KEY = 'operator_pause';
 
 // The record is written through a JSON merge, and SQLite's drops null values, so an absent
-// field reads as null.
+// field reads as null. A record from before `byProof` has none, and a proof a newer binary
+// names reads as not said.
 const storedActSchema = z
   .object({
     ...itemActFields,
     by: itemActFields.by.optional(),
+    byProof: itemActFields.byProof.optional().catch(null),
     fromRun: itemActFields.fromRun.optional(),
   })
-  .transform(act => ({ ...act, by: act.by ?? null, fromRun: act.fromRun ?? null }));
+  .transform(act => ({
+    ...act,
+    by: act.by ?? null,
+    byProof: act.byProof ?? null,
+    fromRun: act.fromRun ?? null,
+  }));
 
 /**
  * Persisted under `OPERATOR_PAUSE_METADATA_KEY`. The request writes it without
@@ -63,8 +71,8 @@ export function operatorPause(
 
 /** One line for a surface that describes the run: who asked, through what, and when. */
 export function describeOperatorPause(pause: OperatorPause): string {
-  const { by, via, at } = pause.requested;
-  const who = by === null ? via : `${'declared' in by ? by.declared : by.userId} via ${via}`;
+  const { by, byProof, via, at } = pause.requested;
+  const who = by === null ? via : `${claimHolderText(by, byProof)} via ${via}`;
   return pause.state === 'paused'
     ? `paused by an operator (${who}) at ${pause.pausedAt ?? at}`
     : `pause requested by an operator (${who}) at ${at}; takes effect when the running nodes finish`;

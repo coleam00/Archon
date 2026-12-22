@@ -8,7 +8,13 @@ import { createRunResourceRelease } from '../services/cleanup/run-verification-i
  */
 import { createSqlStateDocumentStore } from '../db/state-documents';
 import { getDatabase } from '../db/connection';
-import { subscribeAttention } from '../db/attention-sequence';
+// Through the namespace, so a test's mock of the module need not list every export.
+import * as connection from '../db/connection';
+import type { IDatabase } from '../db/adapters/types';
+import { createAttentionSequenceWatcher } from '../db/attention-sequence';
+import { nextAttentionDeadline } from '../db/attention-deadlines';
+import { holdAttentionObserver } from '../services/attention-observer';
+import type { AttentionSignal } from '@archon/workflows/store';
 import { providerRegistry } from '@archon/providers';
 import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import {
@@ -66,6 +72,8 @@ import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
+import { itemStoppedMetadata, readItemStopped } from '@archon/workflows/schemas/run-metadata';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowEventDb from '../db/workflow-events';
 import { listMetricRecords } from '../db/workflow-metrics';
 import { listAttentionWaitStarts, listWorkflowNoticeRows } from '../db/attention-wait-starts';
@@ -106,6 +114,7 @@ import { tokenReachFor } from '../github-auth/token-reach';
 import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
 import { deliverRunCredentials, selectRunCredential } from '../credentials/run-credentials';
+import { listRunModels } from '../services/provider-models';
 
 function sqlCursor(order: string | number): WorkflowEventCursor {
   return `sql:${String(order)}` as WorkflowEventCursor;
@@ -190,14 +199,20 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
 }
 
 /**
- * The runs that stopped their item (`itemStopsDb.listStoppedItemRuns`), less those a start
- * on the item still holds back, whoever caused it: the item waits for that start, not for a
- * decision, as its standing (`queued`) says. An unprepared start holds the stop back: it
- * names the item and waits for preparation, so the item is one thing to read, under the
- * `held` listing, not a held start beside a stale stop. A queued start holds it back when it
- * is not an observer (`ItemStart`). Once the start's run exists, the store's step rule
- * decides. A run whose outcome is unknown is never held back: only resuming or abandoning it
- * closes it.
+ * The runs that stopped their item (`itemStopsDb.listStoppedItemRuns`), less those held back.
+ * A stop that names a refused start on its item stands by the standing of each
+ * (`outstandingStop`): one that no longer stops the item leaves the stop, a completed run's
+ * stop whose every refusal did so is held back, and while one still stands nothing else holds
+ * the stop back.
+ * Any other stop is held back by a start on the item, whoever caused it: the item waits for
+ * that start, not for a decision, as its standing (`queued`) says. One that is no failure is
+ * held back too while an item it depends on holds it (`dependencyHold`), the rule a refusal
+ * named on a stop is held by through its standing. An unprepared start holds
+ * such a stop back: it names the item and waits for preparation, so the item is one thing to
+ * read, under the `held` listing, not a held start beside a stale stop. A queued start holds
+ * it back when it is not an observer (`ItemStart`). Once the start's run exists, the store's
+ * step rule decides. A run whose outcome is unknown is never held back: only resuming or
+ * abandoning it closes it.
  *
  * The reads follow the way a start moves: the candidates, then each item's starts
  * (`listItemStarts`, unprepared before queued), then the candidates that passed, read again.
@@ -213,6 +228,8 @@ async function listStoppedItemRuns(
   const startsOn = new Map<string, Promise<ItemStart[]>>();
   // The runs the starts check decides on, each mapped to whether a start held it back.
   const heldBack = new Map<string, boolean>();
+  // Each stop as it reads now: only its refusals that still stop the item, or null when none does.
+  const shown = new Map<string, WorkflowRun | null>();
   for (const run of candidates) {
     if ('type' in run || run.item_id === null || isOutcomeUnknownRun(run)) continue;
     let read = startsOn.get(run.item_id);
@@ -220,7 +237,16 @@ async function listStoppedItemRuns(
       read = listItemStarts(run.item_id);
       startsOn.set(run.item_id, read);
     }
-    heldBack.set(run.id, (await read).some(startMovesItem));
+    const stop = await outstandingStop(run, run.item_id);
+    shown.set(run.id, stop.run);
+    heldBack.set(
+      run.id,
+      stop.run === null ||
+        (!stop.refused &&
+          ((await read).some(startMovesItem) ||
+            (run.status !== 'failed' &&
+              (await refusedStartsDb.dependencyHold(processDatabase.query, run.item_id)) !== null)))
+    );
   }
   const unheld = [...heldBack].flatMap(([id, held]) => (held ? [] : [id]));
   // A start whose run was written after the first read ends the stop by the step rule.
@@ -231,9 +257,53 @@ async function listStoppedItemRuns(
           'type' in run ? run.runId : run.id
         )
   );
-  return candidates.filter(
-    run => 'type' in run || !heldBack.has(run.id) || stillStopped.has(run.id)
-  );
+  return candidates
+    .filter(run => 'type' in run || !heldBack.has(run.id) || stillStopped.has(run.id))
+    .map(run => ('type' in run ? run : (shown.get(run.id) ?? run)));
+}
+
+/**
+ * Run `run`'s stop as it reads now on item `itemId`: each refused start it names on that item
+ * (its limit's refusal, a start refused before launch) by its own standing (`refusalStanding`).
+ * One held by work on the item, or moved on from, leaves the stop; the rest stay, so one
+ * refusal held by an unrelated run never hides another that still asks for a decision. `run`
+ * is null when a completed run's stop named such refusals and none still stops the item: what
+ * it recorded is what made it a stop. A cancelled or failed run is a stop by its status, so it
+ * stays, without the answered refusals. `refused` says whether one still does. The recorded stop is left as it was written. A linked start refused
+ * on another item stands there, listed as its own: it stays on the stop and decides nothing.
+ */
+async function outstandingStop(
+  run: WorkflowRun,
+  itemId: string
+): Promise<{ run: WorkflowRun | null; refused: boolean }> {
+  const stop = readItemStopped(run.metadata);
+  if (stop === undefined) return { run, refused: false };
+  const db = getDatabase();
+  const query = db.query.bind(db);
+  let refused = false;
+  const answered = async (refusal: { receiptId: string; bindingId: string; workflow: string }) => {
+    const start = { ...refusal, itemId };
+    if (!(await refusedStartsDb.refusedOnItem(query, start))) return false;
+    const { state } = await refusedStartsDb.refusalStanding(query, start);
+    const isAnswered = state === 'held' || state === 'moved_on';
+    refused ||= !isAnswered;
+    return isAnswered;
+  };
+  const { limit, refused: named = [], handOffIncomplete } = stop;
+  const limitAnswered =
+    limit?.receiptId !== undefined && (await answered({ ...limit, receiptId: limit.receiptId }));
+  const kept = [];
+  for (const refusal of named) if (!(await answered(refusal))) kept.push(refusal);
+  if (!limitAnswered && kept.length === named.length) return { run, refused };
+  const remaining = {
+    ...(limit === undefined || limitAnswered ? {} : { limit }),
+    ...(kept.length === 0 ? {} : { refused: kept }),
+    ...(handOffIncomplete === undefined ? {} : { handOffIncomplete }),
+  };
+  if (Object.keys(remaining).length === 0 && run.status === 'completed')
+    return { run: null, refused };
+  const metadata = { ...run.metadata, ...itemStoppedMetadata(stop.summary, remaining) };
+  return { run: { ...run, metadata }, refused };
 }
 
 /**
@@ -266,24 +336,65 @@ async function bindingProject(cwd: string | null): Promise<Codebase | null> {
 }
 
 /**
- * The refused starts no run caused, each placed in its project and on its item when those
- * resolve, less those whose item has had a step since: the item moved on.
+ * The refused starts listed on their own item that still stop it, each placed in its project
+ * and on its item when those resolve. `refusalStanding` decides: only an `outstanding` one is
+ * listed, not one the item moved on from, one that work on the item holds, or one an end holds
+ * over. One whose item does not resolve has no standing and is listed, as is one that names no
+ * item, which the reader lists per binding (`listStoredRefusedStarts`). The project is the
+ * binding's checkout's, or, when that gives none, its causing run's.
  */
 async function listRefusedStarts(): Promise<RefusedStart[]> {
   const starts: RefusedStart[] = [];
-  for (const { cwd, ...start } of await refusedStartsDb.listStoredRefusedStarts()) {
-    const codebase = await bindingProject(cwd);
-    const item =
-      codebase === null
+  for (const stored of await refusedStartsDb.listStoredRefusedStarts()) {
+    const { cwd: _cwd, causeCodebaseId: _cause, ...start } = stored;
+    const { codebase, item } = await placeRefusedStart(stored);
+    const standing =
+      item === null
         ? null
-        : await itemsDb.findItem(
-            projectKeyForCodebase(codebase, codebase.default_cwd),
-            start.itemKey
-          );
-    if (item !== null && (await refusedStartsDb.itemRanSince(item.id, start))) continue;
+        : await refusedStartsDb.refusalStanding(processDatabase.query, {
+            ...start,
+            itemId: item.id,
+          });
+    if (standing !== null && standing.state !== 'outstanding') continue;
     starts.push({ ...start, codebase, item });
   }
   return starts;
+}
+
+/** See `IResourceStartStore.refusedStartStanding`: the one refusal, placed as the list places it. */
+async function refusedStartStanding(
+  receiptId: string,
+  bindingId: string
+): ReturnType<IWorkflowStore['refusedStartStanding']> {
+  const stored = await refusedStartsDb.readStoredRefusedStart(receiptId, bindingId);
+  if (stored === null) return null;
+  const { item } = await placeRefusedStart(stored);
+  if (item === null) return null;
+  const standing = await refusedStartsDb.refusalStanding(processDatabase.query, {
+    ...stored,
+    itemId: item.id,
+  });
+  return { item: { id: item.id, key: item.key }, standing };
+}
+
+/**
+ * The project and item a refused start is on: the project its binding's checkout is
+ * registered as, or, when that gives none, its causing run's; and its item there.
+ */
+async function placeRefusedStart(
+  start: Pick<refusedStartsDb.StoredRefusedStart, 'cwd' | 'causeCodebaseId' | 'itemKey'>
+): Promise<Pick<RefusedStart, 'codebase' | 'item'>> {
+  const codebase =
+    (await bindingProject(start.cwd)) ??
+    (start.causeCodebaseId === null ? null : await codebaseDb.getCodebase(start.causeCodebaseId));
+  const item =
+    codebase === null || start.itemKey === null
+      ? null
+      : await itemsDb.findItem(
+          projectKeyForCodebase(codebase, codebase.default_cwd),
+          start.itemKey
+        );
+  return { codebase, item };
 }
 
 /** Where trigger files with `on` are read from and how a binding is placed in a project. */
@@ -297,9 +408,34 @@ function onBindingDeps(
   };
 }
 
+/**
+ * The process's database as each read finds it, as every store read does: a process may close
+ * and reopen it while a watch runs (one in-process CLI command after another), and a handle
+ * kept from the watch's start would then be closed.
+ */
+const processDatabase: Pick<IDatabase, 'query' | 'dialect'> = {
+  get dialect() {
+    return connection.getDatabase().dialect;
+  },
+  query: <T>(sql: string, params?: unknown[]) => connection.getDatabase().query<T>(sql, params),
+};
+
+/**
+ * This process's attention signal, over the process's database. Every SQL store hands it to
+ * its attention waiters, so a process has one watcher however many wait, and while any wait,
+ * the process contends to be its host's attention observer.
+ */
+const subscribeAttention: AttentionSignal = createAttentionSequenceWatcher(
+  () => ({ db: processDatabase, listener: connection.getDbNotificationListener() }),
+  {
+    nextDeadline: nextAttentionDeadline,
+    whileWatched: () => holdAttentionObserver({ store: createWorkflowStore() }),
+  }
+);
+
 export function createWorkflowStore(): IWorkflowStore {
   // A wake binding's carried inputs are checked against the waiting run's own definitions.
-  const wakes = createWakeMapping({ loadConfig: loadMergedConfig, providers: providerRegistry });
+  const wakes = createWakeMapping({ loadConfig: loadMergedConfig });
   // The close that settles a set writes the starts its asks-settled bindings cause.
   const asksSettledStarts = createAsksSettledStarts({
     ...onBindingDeps(itemsDb.getItem),
@@ -329,6 +465,9 @@ export function createWorkflowStore(): IWorkflowStore {
     drainResourceStarts: resourceStarts.drainResourceStarts,
     hasStartReceiptForDelivery: resourceStarts.hasStartReceiptForDelivery,
     acceptStartReceipt: input => acceptStartReceipt(input, launchProjectKeyOf, wakes),
+    acceptGrantedRetry: (input, grant) =>
+      acceptStartReceipt(input, launchProjectKeyOf, wakes, grant),
+    refusedStartStanding,
     completeHandOff,
     getStartReceipt: resourceStarts.getStartReceipt,
     listStartReceipts: resourceStarts.listStartReceipts,
@@ -342,6 +481,8 @@ export function createWorkflowStore(): IWorkflowStore {
     withdrawQueuedResourceStart: resourceStarts.withdrawQueuedResourceStart,
     listUnreadableQueuedStarts: resourceStarts.listUnreadableQueuedStarts,
     listQueuedStartsOffHosts: resourceStarts.listQueuedStartsOffHosts,
+    recordHostDrain: resourceStarts.recordHostDrain,
+    listFailedHostDrains: resourceStarts.listFailedHostDrains,
     claimStartBindingPreparation: resourceStarts.claimStartBindingPreparation,
     completeStartBindingPreparation: resourceStarts.completeStartBindingPreparation,
     failStartBindingPreparation: resourceStarts.failStartBindingPreparation,
@@ -349,6 +490,7 @@ export function createWorkflowStore(): IWorkflowStore {
     replaceStartBindingIntent: resourceStarts.replaceStartBindingIntent,
     returnQueuedStartToPreparation: resourceStarts.returnQueuedStartToPreparation,
     cancelResumableRunsForConversation: workflowDb.cancelResumableRunsForConversation,
+    listResumableRunsForConversation: workflowDb.listResumableRunsForConversation,
     deleteWorkflowNodeSessions: workflowNodeSessionDb.deleteWorkflowNodeSessions,
     listWorkflowRuns: workflowDb.listDashboardRuns,
     findOpenWorkRuns: workflowDb.findOpenWorkRuns,
@@ -606,6 +748,9 @@ export function createWorkflowDeps(
     sealRunConfig: sealWorkflowRunConfig,
     unsealRunConfig: unsealWorkflowRunConfig,
     readRecordedProviderDefaults: readRecordedRunDefaults,
+    // Outside the database-only block: a file store's native runs still list with the
+    // install's own login.
+    listRunModels,
     // App mode: resolve fresh installation tokens for subprocess env. PAT mode:
     // undefined → engine falls back to env inheritance, preserving legacy
     // behaviour for solo installs.

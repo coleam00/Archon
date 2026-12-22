@@ -342,7 +342,8 @@ export type ForgeInputBinding<T> =
   | { source: 'literal'; value: T }
   | { source: 'field'; field: ForgeEventField };
 
-function eventRepo(event: ForgeEvent): RepoRef {
+/** The repository `event` is about. */
+export function eventRepo(event: ForgeEvent): RepoRef {
   switch (event.kind) {
     case 'issue.lifecycle':
       return event.issue.repo;

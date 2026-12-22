@@ -1,6 +1,6 @@
 {
   "name": "@archon/server",
-  "version": "0.19.0",
+  "version": "0.20.2",
   "type": "module",
   "main": "./src/index.ts",
   "scripts": {
@@ -22,15 +22,19 @@
     "@archon/provider-contract": "workspace:*",
     "@archon/providers": "workspace:*",
     "@archon/workflows": "workspace:*",
+    "@better-auth/cimd": "~1.7.30",
+    "@better-auth/mcp": "~1.7.30",
+    "@better-auth/oauth-provider": "~1.7.30",
     "@hono/zod-openapi": "^1.4.0",
     "@modelcontextprotocol/server": "2.5.0",
-    "better-auth": "~1.6.22",
+    "better-auth": "~1.7.30",
     "hono": "^4.12.16",
     "pg": "^8.11.0",
     "web-push": "^3.6.7",
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.11.0",
     "@types/web-push": "^3.6.4"
@@ -163,7 +167,34 @@
       "src/auth/config.test.ts"
     ],
     [
+      "src/bind-host.test.ts"
+    ],
+    [
       "src/auth/instance.test.ts"
+    ],
+    [
+      "src/auth/instance.login.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth.test.ts"
+    ],
+    [
+      "src/auth/client-address.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth.conformance.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth-tokens.conformance.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth-grants.postgres.integration.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth-registration.conformance.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth-cimd-transport.test.ts"
     ],
     [
       "src/routes/api.auth.test.ts"

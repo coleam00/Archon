@@ -5,18 +5,30 @@
  * A value is secret when any of these hold:
  * - a caller passes it for one redaction (a subprocess's own env, a run's protected values);
  * - it was registered with `registerSecret` when Archon minted or selected it;
- * - it is the value of a secret-named key in this process's env, read at redaction time, so
- *   an env token (GH_TOKEN, GITHUB_TOKEN, GITLAB_TOKEN, GITEA_TOKEN, ...) is covered from the
- *   moment it is in the env, whichever code loaded it.
+ * - in text Archon shows or logs, it is the value of a secret-named key in this process's
+ *   env, read at redaction time, so an env token (GH_TOKEN, GITHUB_TOKEN, GITLAB_TOKEN,
+ *   GITEA_TOKEN, ...) is covered from the moment it is in the env, whichever code loaded it.
+ *   A workflow input (`INPUTS_*`) is not secret-named, whatever its name ends in.
+ *
+ * Child output Archon parses (a forge plugin's reply) goes through `redactKnownSecrets`, which
+ * leaves out the env scan: there a false positive corrupts the data rather than a display.
  *
  * URL userinfo is masked structurally by `maskRemoteCredentials*` in `./git-remote`; text
- * shown to an operator gets both through `redactCredentialText`.
+ * shown to an operator gets both through `redactCredentialText`, and log lines get both
+ * through `redactLogLine`.
  */
 
-import { maskRemoteCredentialsInText } from './git-remote';
+import { maskRemoteCredentialsInText, mayHoldRemoteCredential } from './git-remote';
 
 const CREDENTIAL_ENV_KEY_SUFFIX = /(?:TOKEN|KEY|SECRET|PASSWORD)$/i;
 const CREDENTIAL_ENV_KEYS = new Set(['DATABASE_URL']);
+
+/**
+ * The env-key prefix a workflow input is delivered under. It lives here because the redactor
+ * must recognise it, and `@archon/workflows` can import from this package, not the reverse.
+ */
+export const INPUT_ENV_PREFIX = 'INPUTS_';
+
 const REDACTED = '[REDACTED]';
 
 /**
@@ -44,16 +56,23 @@ export function registerSecret(value: string): void {
   if (value.length >= MIN_PROCESS_SECRET_LENGTH) registeredSecrets.add(value);
 }
 
+/**
+ * Workflow inputs skip the name rule: they are run parameters, stored in plain text in the
+ * run's metadata and substituted into prompts, so masking one hides evidence and protects
+ * nothing. A real secret is masked by where it comes from, also under an input's key.
+ */
 function isCredentialEnvKey(key: string, protectedEnvKeys: ReadonlySet<string>): boolean {
   return (
-    protectedEnvKeys.has(key) || CREDENTIAL_ENV_KEYS.has(key) || CREDENTIAL_ENV_KEY_SUFFIX.test(key)
+    protectedEnvKeys.has(key) ||
+    CREDENTIAL_ENV_KEYS.has(key) ||
+    (!key.startsWith(INPUT_ENV_PREFIX) && CREDENTIAL_ENV_KEY_SUFFIX.test(key))
   );
 }
 
 /**
- * The credential values in `env`: secret-named keys, `DATABASE_URL`, and any key in
- * `protectedEnvKeys`, plus `protectedCredentialValues` the caller knows by provenance.
- * Longest first, so a value that contains another is replaced whole.
+ * The credential values in `env`: secret-named keys (never a workflow input's `INPUTS_*`),
+ * `DATABASE_URL`, and any key in `protectedEnvKeys`, plus `protectedCredentialValues` the
+ * caller knows by provenance. Longest first, so a value that contains another is replaced whole.
  */
 export function collectCredentialValues(
   env: Readonly<Record<string, string | undefined>>,
@@ -72,17 +91,29 @@ export function collectCredentialValues(
 const NO_PROTECTED_KEYS: ReadonlySet<string> = new Set();
 
 /**
- * Registered values plus this process's secret-named env values of at least `minEnvLength`
- * characters, read at call time. Longest first, so a value that contains another is
- * replaced whole.
+ * The secrets known by provenance: the caller's `extra` values and every registered value.
+ * The process-env scan is added on top by `secretValues`, never here.
+ */
+function knownSecrets(extra: readonly string[]): Set<string> {
+  return new Set([...extra, ...registeredSecrets]);
+}
+
+/** Nonempty values, longest first, so a value that contains another is replaced whole. */
+function longestFirst(values: Iterable<string>): string[] {
+  return [...values].filter(value => value.length > 0).sort((a, b) => b.length - a.length);
+}
+
+/**
+ * The known secrets plus this process's secret-named env values of at least `minEnvLength`
+ * characters, read at call time.
  */
 function secretValues(extra: readonly string[], minEnvLength: number): string[] {
-  const values = new Set([...extra, ...registeredSecrets]);
+  const values = knownSecrets(extra);
   for (const [key, value] of Object.entries(process.env)) {
     if (value && value.length >= minEnvLength && isCredentialEnvKey(key, NO_PROTECTED_KEYS))
       values.add(value);
   }
-  return [...values].filter(value => value.length > 0).sort((a, b) => b.length - a.length);
+  return longestFirst(values);
 }
 
 /**
@@ -115,6 +146,18 @@ export function redactCredentialValues(
   credentialValues: readonly string[] = []
 ): string {
   return replaceSecrets(input, secretValues(credentialValues, 1));
+}
+
+/**
+ * `input`, which Archon is about to parse, with only the secrets it knows by provenance
+ * replaced by `[REDACTED]`: the per-call `values`, every registered value, and any GitHub App
+ * installation token, each also in its JSON-escaped form. Unlike `redactCredentialValues` it
+ * does not scan this process's env: a false positive here corrupts data, and a child that
+ * never received this process's env cannot hold its values, so masking them would only
+ * rewrite unrelated text, such as a branch name that contains the value of `SORT_KEY=main`.
+ */
+export function redactKnownSecrets(input: string, values: readonly string[] = []): string {
+  return replaceSecrets(input, longestFirst(knownSecrets(values)));
 }
 
 /**
@@ -151,10 +194,14 @@ function unescapedRun(value: string): string {
 const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
 
 /**
- * One serialized JSON log line with its secrets masked and its JSON kept valid. A secret
- * is replaced inside each string, which is decoded first and encoded again only when it
- * changed, and a number that is exactly a secret becomes the string `"[REDACTED]"`. Replacing
- * in the raw line instead could land inside a number or an escape sequence and break it.
+ * One serialized JSON log line with its secrets masked and its JSON kept valid. Each string
+ * is decoded, gets the same remote-credential mask operator text gets
+ * (`maskRemoteCredentialsInText`, before value replacement, as in `redactCredentialText`),
+ * then its secret values replaced, and is encoded again only when it changed. A number that
+ * is exactly a secret becomes the string `"[REDACTED]"`. Replacing in the raw line instead
+ * could land inside a number or an escape sequence and break it. The URL mask over-masks as
+ * it does for operator text: userinfo runs to the last `@`, a URL's `?query` becomes `?***`,
+ * and `login@host: ` becomes `***@host: `.
  */
 export function redactLogLine(line: string): string {
   const values = secretValues([], MIN_PROCESS_SECRET_LENGTH);
@@ -164,11 +211,13 @@ export function redactLogLine(line: string): string {
   const mayHoldSecret =
     line.search(GITHUB_INSTALLATION_TOKEN) >= 0 ||
     values.some(value => line.includes(unescapedRun(value)));
-  if (!mayHoldSecret) return line;
+  // JSON never escapes a remote-credential trigger, so the raw line is enough for the cheap
+  // pre-check before any token is decoded.
+  if (!mayHoldSecret && !mayHoldRemoteCredential(line)) return line;
   return line.replace(JSON_TOKEN, token => {
     if (!token.startsWith('"')) return values.includes(token) ? `"${REDACTED}"` : token;
     const text = JSON.parse(token) as string;
-    const masked = replaceSecrets(text, values);
+    const masked = replaceSecrets(maskRemoteCredentialsInText(text), values);
     return masked === text ? token : JSON.stringify(masked);
   });
 }
