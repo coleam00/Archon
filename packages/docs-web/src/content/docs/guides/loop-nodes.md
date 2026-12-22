@@ -1085,11 +1085,12 @@ Suspension and failure have different recovery rules:
   against `max_iterations`, so a group that failed by running out of iterations fails
   again without running one. With `fresh_context: false`, the re-entered iteration starts
   a new session. Named owners and `context: same` nodes instead continue their last
-  completed turn from the iterations that stay done, read from the same history. A turn
-  from the iteration that re-runs is not restored, so a named owner's branch never holds
-  that iteration twice. If the history of a named owner, or of a nested group that exports
-  a session, does not record that session's lineage, the resume fails; a run an older
-  Archon version started has none.
+  completed turn from the iterations that stay done, read from the same history. A named
+  owner forks that turn, so its branch does not hold a turn from the iteration that re-runs.
+  A `context: same` node continues its session in place, so its conversation still holds any
+  turn it took in that iteration, and the re-run prompt comes after it. If the history of a
+  named owner, or of a nested group that exports a session, does not record that session's
+  lineage, the resume fails; a run an older Archon version started has none.
 
 ### What is NOT supported on loop_group nodes (v1)
 
