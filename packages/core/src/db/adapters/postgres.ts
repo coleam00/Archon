@@ -126,9 +126,8 @@ function transactionClock() {
 /**
  * A transaction its own process kept waiting between two statements for `SLOW_TRANSACTION_MS`
  * or more is a warning, with its name and the advisory locks it held (`transactionNotes`): those
- * locks waited on this process. One
- * that was only open that long, with its time in the server, lock waits or the network, is
- * logged at debug.
+ * locks waited on this process. One that was only open that long, with its time in the server,
+ * lock waits or the network, is logged at debug.
  */
 function logSlowTransaction(
   times: ReturnType<ReturnType<typeof transactionClock>['times']>,
