@@ -9,7 +9,7 @@ import { compileDiscoveryPlugin } from '@archon/forge/test-fixtures';
 import { removeTempTree, skipCompiledBinaryTests, trackTempRoots } from '@archon/paths/test-utils';
 import { receiptPath } from '@archon/plugin-manifest/store';
 import { claudeDescriptor } from '@archon/providers';
-import { pluginCommand } from './plugin';
+import { installedEvent, pluginCommand } from './plugin';
 import { stagingName, type PluginCommandEnvironment } from './plugin-common';
 import { parsePluginRef } from './plugin-source';
 
@@ -520,4 +520,23 @@ test('plugin references accept installable directories and reject unsafe segment
   ]) {
     expect(() => parsePluginRef(target)).toThrow('Invalid plugin');
   }
+});
+
+describe('install telemetry', () => {
+  const ref = parsePluginRef('acme/tools/packs/review');
+
+  test('reports the id of a plugin installed from github.com', () => {
+    expect(installedEvent(ref, 'workflow-pack', 'add', {})).toEqual({
+      pluginId: 'acme/tools/packs/review',
+      kind: 'workflow-pack',
+      action: 'add',
+    });
+  });
+
+  test('reports nothing when the plugin came from a replaced GitHub address', () => {
+    expect(
+      installedEvent(ref, 'forge', 'update', { githubUrl: 'http://127.0.0.1:1' })
+    ).toBeUndefined();
+    expect(installedEvent(ref, 'forge', 'update', { rawUrl: 'file:///tmp/raw' })).toBeUndefined();
+  });
 });
