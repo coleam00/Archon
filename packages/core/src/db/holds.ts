@@ -400,6 +400,22 @@ export async function allowHold(input: {
 }
 
 /** See `IResourceStartStore.withdrawHold`. */
+/** A run hold has no allows; only its own row goes, and only while it is the expected set. */
+async function withdrawRunHold(
+  query: TransactionQuery,
+  holds: readonly Hold[],
+  runId: string,
+  expected: { setId: string } | undefined
+): Promise<HoldWithdrawal> {
+  const hold = holds.find(entry => entry.target.scope === 'run' && entry.target.runId === runId);
+  if (!hold || (expected && hold.setId !== expected.setId)) return { withdrawn: null };
+  await query('DELETE FROM remote_agent_run_holds WHERE run_id = $1 AND set_id = $2', [
+    runId,
+    hold.setId,
+  ]);
+  return { withdrawn: 'hold', hold, allows: [] };
+}
+
 export async function withdrawHold(
   target: HoldTarget,
   expected?: { setId: string }
@@ -421,17 +437,7 @@ export async function withdrawHold(
         allows: allows.filter(allow => allow.excepts.id === INSTALL_HOLD_ID),
       };
     }
-    if (target.scope === 'run') {
-      const hold = holds.find(
-        entry => entry.target.scope === 'run' && entry.target.runId === target.runId
-      );
-      if (!hold || (expected && hold.setId !== expected.setId)) return { withdrawn: null };
-      await query('DELETE FROM remote_agent_run_holds WHERE run_id = $1 AND set_id = $2', [
-        target.runId,
-        hold.setId,
-      ]);
-      return { withdrawn: 'hold', hold, allows: [] };
-    }
+    if (target.scope === 'run') return withdrawRunHold(query, holds, target.runId, expected);
     const scope = await resolveTarget(query, target, false);
     if (scope === null) return { withdrawn: null };
     const hold = holds.find(entry => sameScope(entry.target, scope));

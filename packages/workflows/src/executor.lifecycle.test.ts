@@ -642,7 +642,7 @@ describe('finally backstop', () => {
 describe('scratch on exit', () => {
   const trackTempRoot = trackTempRoots();
 
-  // A cooperative cancel commits while nodes still run; what they write after it is
+  // Another writer's terminal write commits while nodes still run; what they write after it is
   // removed once the executor has stopped them.
   it.each([
     ['completed', false, undefined, process.pid],

@@ -231,7 +231,7 @@ export class InMemoryStore {
   ) => {
     const r = this.runs.get(id);
     // Mirror the real store's CAS guard (`WHERE status = 'running'`): a run cancelled
-    // mid-flight (e.g. a fan-out sibling cooperatively cancelled) must NOT be flipped
+    // mid-flight (e.g. a fan-out sibling cancelled) must NOT be flipped
     // back to completed when its own execution finishes.
     if (r && r.status === 'running') {
       r.status = 'completed';

@@ -42,7 +42,7 @@ import type { RunPhase } from './executor-shared';
 import { runWithAdoptedRunDir, runWithRunRepository } from './workflow-variables';
 import { withContainerArtifactsRoot } from './artifact-writes';
 import { withContainerRelease } from './dag/container-gate';
-import { withOwnRun, type OwnRun } from './own-run';
+import { withOwnRun } from './own-run';
 import { announceRunStart } from './run-start';
 import { WorkflowExecutionHandoffError } from './engine-port';
 import {
@@ -448,7 +448,7 @@ export async function executeWorkflow(
     leaveRunExecution();
     // Before the backstop: a run left running is held before it is failed, and a stop an
     // operator requested ends it cancelled, not failed.
-    await endOwnRunAtExit(ownRun, workflowRun.id, exit.executionStopped);
+    await ownRun.exit(exit.executionStopped);
     if (!exit.terminalStatusWriteFailed) {
       if (!exit.executionStopped) await failRunLeftRunning(deps, workflowRun.id);
       await releaseContainerIfEnded?.();
@@ -734,46 +734,6 @@ async function observeMergeAfterEnd(
   if (status !== null && isTerminalRunStatus(status)) await observeMerge();
 }
 
-/**
- * End what the run's nodes left running when its execution ends, whoever wrote its status: a
- * pause, or a status another writer set, has no terminal write of this execution to do it.
- * First record a stop an operator requested, unless the execution handed the run to a
- * successor. A hold that cannot be written leaves the run
- * unfenced, and a stop that cannot be recorded leaves it running with its request, so each is
- * logged as an error for the operator; the execution's own outcome stands.
- */
-async function endOwnRunAtExit(ownRun: OwnRun, runId: string, handedOff: boolean): Promise<void> {
-  try {
-    // A run handed to a successor is that successor's to stop.
-    if (!handedOff) await ownRun.recordRequestedStop();
-  } catch (err) {
-    getLog().error(
-      {
-        workflowRunId: runId,
-        err,
-        recovery:
-          'The run stays running with its stop request. Once its process is gone, abandon it ' +
-          '(archon workflow abandon --run <run-id>).',
-      },
-      'executor.requested_stop_unrecorded'
-    );
-  }
-  try {
-    await ownRun.endAtExit();
-  } catch (err) {
-    getLog().error(
-      {
-        workflowRunId: runId,
-        err,
-        recovery:
-          "The run's host commands were not confirmed stopped and its hold was not recorded. " +
-          "Stop the processes in the run's checkout before another run uses it.",
-      },
-      'executor.run_hold_failed'
-    );
-  }
-}
-
 // Only an execution that still owns running work may invoke this backstop.
 async function failRunLeftRunning(deps: WorkflowDeps, runId: string): Promise<void> {
   const backstopStatus = await deps.store.getWorkflowRunStatus(runId).catch((err: unknown) => {
@@ -806,7 +766,7 @@ async function failRunLeftRunning(deps: WorkflowDeps, runId: string): Promise<vo
 
 /**
  * The executor releases the scratch of every run it ends or sees ended while executing:
- * a terminal write it did not make (a cooperative cancel, a fan-out cancel) commits while
+ * a terminal write it did not make (a fan-out cancel) commits while
  * its nodes may still write. They have stopped now. A run released and resumed by another
  * executor names that executor as its owner, so `releaseRunScratch` keeps its scratch
  * while that executor may still run.

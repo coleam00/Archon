@@ -11886,6 +11886,13 @@ export interface components {
         requestId: string;
         hostId: string;
       };
+      stopRequested?: {
+        /** Format: date-time */
+        at: string;
+        by: string | null;
+        /** @enum {string} */
+        reason: 'operator';
+      };
     };
     /** @description An item whose waits a completed run left are still open past their deadline. The awaited event, another run of the waiting workflow on the item, or a withdrawal (`attentionWithdraw`) closes it. */
     AttentionQueueOverdueWaitItem: {

@@ -272,22 +272,23 @@ Nothing resumes, answers or fails it. Tell the user; with their decision, end it
 - `cancel` stops a running run, or a queued one before it starts. When another process owns it, that process is
   stopped and its tree confirmed gone before `cancelled` is recorded. A run the
   cancelling server executes itself, and a `workflow:` sub-run with no owner of
-  its own (it runs inside its root), is marked `cancelled` and stops at its
-  executor's next status check. Otherwise it refuses and changes nothing when no
-  owner answers. Use this to kill real work. Cancel still ends the run, and prints a
-  warning (`cleanupWarnings` in `--json`), when a process outside the run's process
-  group still holds a node's output, and on macOS and Linux when a host `bash:` or
-  `script:` command started or completed, because it may have left background work
-  running. The warning confirms neither a survivor nor cleanup, and Archon does not
-  signal or name such a process. Find it with `lsof` on the run's checkout, check whose
-  it is, and stop it before you reuse or remove the checkout.
+  its own (it runs inside its root), gets a stop request and cancel answers `stopping`:
+  the run reads `running` (`workflow status` shows "stopping") until its executor, at its
+  next status check, ends what its nodes left and records `cancelled`. Otherwise it
+  refuses and changes nothing when no owner answers. Use this to kill real work.
+- When a run ends (completed, failed or cancelled) and the engine cannot confirm the
+  processes its host `bash:` or `script:` nodes left are gone, it sets a run hold: the
+  run keeps its resource slots and checkout, so the next start on them stays queued.
+  `archon hold list` and `workflow attention` show it, naming the processes. Find them
+  with `lsof` on the run's checkout, stop them, then `archon hold withdraw --run <run-id>`
+  starts what waited.
 - `abandon` is for paused or failed runs, or a "running" row whose owner is gone
   (crashed host). If an owner still answers on this host, it stops it first, like
   `cancel`. If none answers, it records `cancelled` and prints the host and pid the
   run recorded; when that host is another machine, check there before abandoning.
   It also removes the worktree the run created, uncommitted files included, and keeps
   the branch (a branch with no commits is deleted). Commit or copy anything you need from the worktree first. When stopping
-  the owner produced one of cancel's warnings, abandon keeps the checkout for you to
+  the owner could not confirm its processes gone, abandon keeps the checkout for you to
   inspect instead.
 
 ## A stalled turn: end-turn, cancel or resume

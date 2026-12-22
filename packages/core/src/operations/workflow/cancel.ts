@@ -122,7 +122,7 @@ export function isCancellableRun(run: Pick<WorkflowRun, 'status'>): boolean {
  * - Pending, and no owner holds it or answers for its executor: record `cancelled` while
  *   it is still pending (see {@link cancelPendingRun}).
  * - This process executes it, or it has no live owner of its own and its executor answers
- *   elsewhere: cooperative cancel (see {@link CancelWorkflowResult}).
+ *   elsewhere: record a stop request its executor honours (see {@link CancelWorkflowResult}).
  * - Another live process owns it, sub-run or not: stop that owner through the shared stop path
  *   (prove it, terminate its process tree, wait), then record `cancelled`.
  * - No owner answers, one cannot be asked, or the owner cannot be stopped: refuse with

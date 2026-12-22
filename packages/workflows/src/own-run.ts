@@ -12,12 +12,20 @@
  *   unwound (`recordRequestedStop`). Every other reader, admission among them, still reads
  *   the run `running` until then.
  */
+import { createLogger } from '@archon/paths';
 import type { WorkflowDeps } from './deps';
 import { runHoldReason } from './schemas/hold';
 import { readRunStopRequest } from './schemas/run-stop-request';
 import { isTerminalRunStatus } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 import { endRunProcessTrees } from './subprocess';
+
+/** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
+let cachedLog: ReturnType<typeof createLogger> | undefined;
+function getLog(): ReturnType<typeof createLogger> {
+  if (!cachedLog) cachedLog = createLogger('workflow.executor');
+  return cachedLog;
+}
 
 /** End the run's trees here and, when any is not confirmed gone, hold the run. */
 async function endRunHere(store: IWorkflowStore, runId: string): Promise<void> {
@@ -47,10 +55,14 @@ export interface OwnRun {
   /** The run this execution owns, once admission names it; a write before then started no node. */
   own(runId: string): void;
   /**
-   * End the run's trees for an end no terminal write of this execution made: a pause, or a
-   * status another writer set (an abandon, a fan-out cancel).
+   * When the execution ends, whoever wrote the run's status: record a stop an operator
+   * requested, unless the execution `handedOff` the run to a successor (that successor's to
+   * stop), then end the run's trees for an end no terminal write of this execution made (a
+   * pause, or a status another writer set). A stop that cannot be recorded leaves the run
+   * running with its request, and a hold that cannot be written leaves it unfenced, so each is
+   * logged as an error for the operator; the execution's own outcome stands.
    */
-  endAtExit(): Promise<void>;
+  exit(handedOff: boolean): Promise<void>;
   /** Record `cancelled` for a stop an operator requested, once the run's nodes have unwound. */
   recordRequestedStop(): Promise<void>;
 }
@@ -91,20 +103,50 @@ export function withOwnRun(callerDeps: WorkflowDeps): OwnRun {
     },
   };
   const deps: WorkflowDeps = { ...callerDeps, store: overriding(store, overrides) };
+  const recordRequestedStop = async (): Promise<void> => {
+    if (owned === undefined) return;
+    const run = await store.getWorkflowRun(owned);
+    // A pause that won the race with the request is a stop too: the operator asked for one.
+    if (!run || isTerminalRunStatus(run.status) || !readRunStopRequest(run.metadata)) return;
+    await deps.store.cancelWorkflowRun(owned, { cancel_reason: 'operator' });
+  };
   return {
     deps,
     own: runId => {
       owned = runId;
     },
-    endAtExit: async () => {
-      if (owned !== undefined) await endRunHere(store, owned);
-    },
-    recordRequestedStop: async () => {
+    recordRequestedStop,
+    exit: async handedOff => {
       if (owned === undefined) return;
-      const run = await store.getWorkflowRun(owned);
-      // A pause that won the race with the request is a stop too: the operator asked for one.
-      if (!run || isTerminalRunStatus(run.status) || !readRunStopRequest(run.metadata)) return;
-      await deps.store.cancelWorkflowRun(owned, { cancel_reason: 'operator' });
+      const workflowRunId = owned;
+      try {
+        if (!handedOff) await recordRequestedStop();
+      } catch (err) {
+        getLog().error(
+          {
+            workflowRunId,
+            err,
+            recovery:
+              'The run stays running with its stop request. Once its process is gone, abandon ' +
+              'it (archon workflow abandon --run <run-id>).',
+          },
+          'executor.requested_stop_unrecorded'
+        );
+      }
+      try {
+        await endRunHere(store, workflowRunId);
+      } catch (err) {
+        getLog().error(
+          {
+            workflowRunId,
+            err,
+            recovery:
+              "The run's host commands were not confirmed stopped and its hold was not " +
+              "recorded. Stop the processes in the run's checkout before another run uses it.",
+          },
+          'executor.run_hold_failed'
+        );
+      }
     },
   };
 }

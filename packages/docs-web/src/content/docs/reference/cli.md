@@ -3144,30 +3144,24 @@ surface (this command, the Web UI's Cancel action,
   preparing the checkout and running setup. Until Archon records preparation in the
   shared store, cancel a pending run only when no other machine starts runs from the same
   database.
-- **The process handling the cancel executes the run** (a run the server started, cancelled
-  from that server): the run and its unfinished sub-runs are marked `cancelled`, and each
-  executor stops at its next status check. On macOS and Linux, cooperative cancellation reports possible
-  background work for every host run, even when no command appears in its history.
-  Commands can start or complete while cancellation is in progress, so history cannot
-  establish their absence. The warning appears in `cleanupWarnings` and the cancellation
-  event and identifies each known host run and its recorded checkout, including isolated
-  child and grandchild checkouts. Inspect descendant checkouts too: new sub-runs can
-  appear during cancellation. This warning confirms neither command execution nor survivors.
+- **A running run whose executor answers for it** (a run the server started, cancelled
+  from that server, or one whose executor answers for another run of its tree): cancel
+  records a stop request on the run and on each of its running sub-runs, and answers
+  `stopping`. The run stays `running` until its executor sees the request at its next
+  status check. The executor then stops what its nodes left running and records the run
+  `cancelled` itself, so `workflow status`, `workflow get` and `workflow attention` show the
+  run as stopping (`running, stopping since <time>`) until then. A stop request whose run
+  no process owns any more shows in `workflow attention` with `abandon` as the next action.
+  Resuming a run clears its stop request.
 - **Another live process owns it** (a run `workflow run` or a trigger started, each in its own detached executor): cancel
   contacts that process and stops its owner before recording the run as `cancelled`.
   On macOS and Linux it first stops unfinished node groups whose leaders remain unreaped,
   then confirms those groups and the owner group are gone. A group whose leader was already
-  reaped is never signalled. If a node's output pipes remain held, cancellation still ends
-  the run and reports in `cleanupWarnings` and the run's cancellation event that some
-  process outside the run's process group holds the output and was not signalled.
-  Archon does not identify it; use `lsof` on the run's checkout before reusing or removing
-  that checkout. Background jobs left by completed nodes are outside automatic cleanup.
-  If an earlier host bash or script command exited, cancellation warns that it may have
-  left untracked background work. This warning does not establish that any process
-  survived or confirm cleanup; even an ordinary command with no background jobs can
-  trigger it. Inspect processes using the checkout (for example with `lsof`), verify
-  ownership, and stop any leftovers before reusing or removing it. Windows uses
-  the owner's Job Object, including descendants whose parent exited.
+  reaped is never signalled. When a process cannot be confirmed gone (a group that
+  survives, or a process outside the run's process group that still holds a node's
+  output), cancel sets a [run hold](#run-holds) before it records the run `cancelled`, and
+  the cancellation event names what was not confirmed. Windows uses the owner's Job
+  Object, including descendants whose parent exited.
 - **A running run whose owner does not answer, or cannot be stopped:** cancel fails and
   leaves the run unchanged. When no owner answers, it prints what the run recorded (host, pid, last
   activity) and the `abandon` command. A foreground `archon workflow run` or a run
@@ -3197,12 +3191,14 @@ other was refused. Cancel also refuses an item with no pending or running run, a
 one of whose runs cannot be read, since that run may be the one to act on.
 
 Under `--json` a cancel prints `{ "ok": true, "runs": [...] }`, one entry per run it
-cancelled, in start order: `{ "runId", "workflowName", "stop", "pid"?, "cleanupWarnings",
-"cascadeFailures"?, "blockedParentRunId"? }`. `stop` is `pending` for a run withdrawn before
-it started (no process was stopped), `cooperative` for a run that, with its unfinished
-sub-runs, stops at its executor's next status check, and `stopped` for a run whose live owner process `pid` was stopped first. Only `stopped`
-carries `pid` and `blockedParentRunId`. `cooperative` and `stopped` carry `cascadeFailures`
-when some of the run's unfinished sub-runs could not be cancelled and may still be running.
+cancelled or asked to stop, in start order: `{ "runId", "workflowName", "stop", "pid"?,
+"cleanupWarnings", "cascadeFailures"?, "blockedParentRunId"? }`. `stop` is `pending` for a
+run withdrawn before it started (no process was stopped), `stopping` for a run that, with
+its running sub-runs, carries a stop request its executor honours at its next status check
+(the run reads `cancelled` once it has), and `stopped` for a run whose live owner process
+`pid` was stopped first. Only `stopped` carries `pid` and `blockedParentRunId`. `stopping`
+and `stopped` carry `cascadeFailures` when some of the run's unfinished sub-runs could not
+be cancelled or asked to stop and may still be running.
 
 A refusal exits `2` and leaves each refused run unchanged. Under `--json` it prints
 `{ "ok": false, "refusal": { "code", "message", ... } }`; branch on `code`, never on the
@@ -4968,6 +4964,7 @@ archon hold set --project archon                  # none in one project
 archon hold set --project archon --item WO-12     # none on an item, or on any item part_of it
 archon hold allow --project sasha                 # sasha starts despite the install hold
 archon hold withdraw --install | --project <p> [--item <k>] [--set-id <id>]  # remove what that scope has set
+archon hold withdraw --run <run-id>               # release an ended run the engine held
 archon hold list                                  # every hold, with its set id, and every allow
 ```
 
@@ -4978,6 +4975,7 @@ Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdr
 | `--project <id\|name\|key>` | The registered project to hold, allow or withdraw, by its project id, its project name or its project key (the key a hold names it by). `set` and `withdraw` take it or `--install`, one of the two; `allow` requires it, since nothing is broader than the install |
 | `--install` | `set` and `withdraw` only: the whole install, every new run on it, instead of `--project`. The install is never the default of a missing `--project` |
 | `--item <key>` | With `--project`: the item in that project. Its hold covers every item `part_of` it through active links, at any depth, as [priority](#item) is inherited. An item nothing has named yet is written by `set` or `allow`, so a work order can be held before its members have runs |
+| `--run <run-id>` | `withdraw` only: the [run hold](#run-holds) on an ended run, by its full id |
 | `--reason <text>` | Why, recorded with a `set` or `allow` and shown wherever the hold is read |
 | `--set-id <id>` | `withdraw` only: withdraw the scope's hold only while its set id is this one: the `setId` that `hold list` and `hold set --json` show for the set in place. A hold withdrawn or set again since then is left as it is and refused as `nothing_to_withdraw` |
 | `--data-file <path\|->` | Instead of the flags: `{ project?, item?, install?, reason? }` as JSON (`{ project?, item?, install?, setId? }` for `withdraw`), from a file or stdin |
@@ -4986,7 +4984,32 @@ Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdr
 
 A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (a name or project key two projects share, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold and no allow, or with `--set-id`, its hold is not that set), and `input_invalid` (a `set` or `withdraw` with neither `--project` nor `--install`, or with both, an `--item` without `--project`, an item key over 200 characters, an `allow` without `--project`, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. `hold set`, `hold withdraw` and `hold allow` with no flags are a usage error instead: each exits 1 and prints what is missing followed by the command's usage. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`, or `--install`.
 
-Each hold is `{ id, target, setBy, setAt, reason, setId }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey }` or `{ scope: "item", item }`. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. `setId` names the set in place, and `hold withdraw --set-id` takes it to withdraw only that set; it is null for an install hold an older version set. Setting a hold again keeps the first one and says who set it.
+Each hold is `{ id, target, setBy, setAt, reason, setId }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey }`, `{ scope: "item", item }` or `{ scope: "run", runId }`. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. `setId` names the set in place, and `hold withdraw --set-id` takes it to withdraw only that set; it is null for an install hold an older version set. Setting a hold again keeps the first one and says who set it.
+
+#### Run holds
+
+The engine sets a run hold, never an operator, when a run ends and it cannot confirm that
+the processes its host `bash:` and `script:` nodes started are gone. When a run completes,
+fails or is cancelled, its executor stops each process tree a node left running (a
+background job, a detached command) and waits for it to exit. A tree it cannot confirm gone
+(a process that survives the kill, one outside the node's process group that still holds its
+output, or on Windows any tree whose root exited before the node ended) holds the run
+before its end is recorded. Cancel sets the same hold when it stops a run's owner and cannot
+confirm what it left. A run whose trees are confirmed gone gets no hold.
+
+A held run keeps the resource slots it was admitted to and its checkout occupied, in the
+SQL stores and the file store alike: a start that needs that slot or checkout stays queued
+behind the run, and `trigger drain` does not admit it. A start on another resource or
+checkout is not affected, nor are the item rule and the run limit. The hold's `reason` names
+the run, its checkout and each process tree that was not confirmed, and `setBy` is `engine`.
+The hold is stored, so it survives restarts and is read by every process on the install:
+`hold list`, `workflow attention` and `GET /api/hold/list` show it.
+
+Stop those processes yourself (for example, find them with `lsof` on the checkout), then
+run `archon hold withdraw --run <run-id>`. The withdrawal drains, as any withdrawal does, so
+the start that waited for the slot or checkout starts. A run hold takes no `hold set` or
+`hold allow`. An Archon version older than run holds does not read them: its admission can
+free the held run's slots, though not its checkout.
 
 **Which holds keep a start.** A start's chain is the install, its project, its item and every item that item is `part_of`. Every hold on that chain keeps the start, unless an allow on the chain excepts that hold. A start two holds keep stays held until both are withdrawn or excepted.
 

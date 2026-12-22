@@ -10,7 +10,7 @@ import {
   RESUMABLE_WORKFLOW_STATUSES,
   TERMINAL_WORKFLOW_STATUSES,
 } from '@archon/workflows/schemas/workflow-run';
-import { getDialect, pool } from './connection';
+import { getDatabaseType, getDialect, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
@@ -257,8 +257,9 @@ export function liveRunCondition(alias?: string): string {
  * over the selected columns. `select(held, from)` writes one half's `SELECT ... FROM <from>`
  * and its joins, reading the run as `alias` and selecting `held` (a SQL boolean) as its own
  * column. A compound SELECT orders by result column names, so each column `orderBy` names is
- * selected under that name (`w.id AS id`). The held half is read from the hold table, whose
- * rows are few, so neither half reads the run history.
+ * selected under that name (`w.id AS id`). The held half reads each held run by its key: the
+ * hold rows are few, so neither half reads the run history. PostgreSQL plans an array of ids
+ * as index probes where it may hash-join an IN subquery against every run.
  */
 export function occupyingRunsSql(
   alias: string,
@@ -266,12 +267,14 @@ export function occupyingRunsSql(
   orderBy: string
 ): string {
   const runs = `remote_agent_workflow_runs ${alias}`;
-  // SQLite keeps a CROSS JOIN's order, so the held half reads each run by its key.
+  const heldIds = 'SELECT run_id FROM remote_agent_run_holds';
+  const isHeld =
+    getDatabaseType() === 'postgresql' ? `= ANY(ARRAY(${heldIds}))` : `IN (${heldIds})`;
   return `${select('FALSE', runs)}
       WHERE ${liveRunCondition(alias)}
      UNION ALL
-     ${select('TRUE', `remote_agent_run_holds rh CROSS JOIN ${runs}`)}
-      WHERE ${alias}.id = rh.run_id AND NOT ${liveRunCondition(alias)}
+     ${select('TRUE', runs)}
+      WHERE ${alias}.id ${isHeld} AND NOT ${liveRunCondition(alias)}
       ORDER BY ${orderBy}`;
 }
 

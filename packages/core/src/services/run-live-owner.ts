@@ -128,7 +128,7 @@ const ownedByThisProcess = new Set<string>();
 /**
  * True while this process owns execution of `runId`: it published the run's live-owner
  * endpoint and has not closed it. Lets a server tell a run it executes itself, which it
- * cancels cooperatively, from one another process owns.
+ * asks to stop through a stop request, from one another process owns.
  */
 export function isRunOwnedByThisProcess(runId: string): boolean {
   return ownedByThisProcess.has(runId);

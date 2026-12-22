@@ -171,7 +171,8 @@ Foreground and serve timeouts do not confirm group disappearance or send a later
 `SIGKILL`. A process that handles or ignores `SIGTERM` can outlive their reported timeout;
 when that process is the node's own process, timeout reporting waits for its exit.
 A process that deliberately leaves the node's group, for example with `setsid`, escapes
-group cleanup. Background jobs left by an already-completed node are outside this cleanup.
+group cleanup. Background jobs left by an already-completed node are ended when the run ends, as
+described below.
 
 If a tree cannot be ended, the node fails with the termination error instead of timing
 out. Dependents follow their `trigger_rule` as for any failed node.
@@ -184,19 +185,20 @@ left the node's group with `setsid` escapes. On Windows, background work whose n
 already exited is not reached. A container node's command is not reached.
 On macOS and Linux, detached cancellation first ends every unfinished node's tree through
 its keeper, including work whose node process already exited, then stops the owner group
-and confirms those groups are gone. If a node's output pipes
-remain held after that, cancellation still ends the run and warns in the
-cancel result and run event that some process outside the run's process group holds the
-output and was not signalled. Archon does not identify that holder. Use `lsof` on the run's
-checkout to find it before reusing or removing the checkout.
-Background jobs of already-completed nodes are excluded from automatic signalling.
-For POSIX host commands that started or completed, cancellation reports possible untracked
-background work in the cancel result and run event, including after continuation under a
-new detached owner. Neither a survivor nor cleanup is confirmed. Inspect checkout processes
-with `lsof`, verify ownership, and stop leftovers before checkout reuse or removal.
-Owner-stop warnings retain owned checkouts for inspection.
+and confirms those groups are gone.
 When any POSIX owner dies, even by `SIGKILL`, each keeper sees its owner's channel close
-and ends its unfinished node's tree.
+and ends the tree it keeps.
+
+When a run ends, whether it completes, fails or is cancelled, its executor ends what its
+host nodes left running. A node whose process exited while its group still had members (a
+background job, a detached command) keeps that group until the run ends; the executor then
+sends it `SIGKILL` and waits up to five seconds for it to be gone. A tree it cannot confirm
+gone, a process outside the group that still holds a node's output, and on Windows any tree
+whose root exited before its node ended, hold the run: the engine sets a
+[run hold](/reference/cli/#run-holds) before it records the run's end, and the run keeps its
+resource slots and checkout until an operator stops those processes and runs
+`archon hold withdraw --run <run-id>`. Cancelling a detached run sets the same hold when its
+owner stop cannot confirm what it left.
 On Windows, cancellation ends the
 owner's Job Object, which also holds node processes whose parent already exited.
 A detached Windows owner's Job Object also ends when the owner exits for any reason, so
@@ -3741,11 +3743,14 @@ when the child declares named `inputs:` or when its `command:` bodies need named
   `archon workflow resume --run <childRunId>`, which continues the child and then the parent.
 - **Cancel cascade.** Abandoning the parent attempts to cancel discovered descendants except completed
   and cancelled runs, within the [500-parent expansion bound](#max_parallel-bounds-concurrency-not-count).
-  Cancellation is cooperative: their executors abort at the next status check, within ~10s. A running
+  A running descendant gets a stop request: its executor stops at the next status check, within
+  ~10s, ends what its nodes left running and records itself `cancelled`. A running
   host `bash:` or `script:` node of a run that `archon serve` executes is ended as described
   under [Bash and script node timeouts](#bash-and-script-node-timeouts), and cancelling a
   detached run stops its live node groups and owner group (macOS and Linux) or Job Object
-  (Windows), with the output-holder warnings described above.
+  (Windows). A run whose processes cannot be confirmed gone is held
+  ([run holds](/reference/cli/#run-holds)) and keeps its slots and checkout until an operator
+  withdraws the hold.
 - **Cost roll-up.** The parent run total includes all child spend. A resumed `workflow:`
   node event carries only the increment not previously reported for that child.
   The `parent_run_id` on the child row makes the run tree visible

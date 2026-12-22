@@ -13,7 +13,7 @@
  * into it. `releaseRunScratch` proves the second half itself: the run's recorded
  * execution owner must be this process, no longer executing the run, or a process on
  * this host that no longer exists. A run can be terminal while its executor still runs
- * nodes: a cooperative cancel, `halt` or a fan-out cancel commits while they write, a
+ * nodes: `halt` or a fan-out cancel commits while they write, a
  * wait pauses its run while sibling nodes in the same layer still execute, and a CLI
  * stopped by a signal records `failed` before it ends its node trees.
  * - The executor releases scratch when it exits and the run is terminal; its nodes have

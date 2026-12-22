@@ -3228,6 +3228,11 @@ declare module 'archon:script' {
         readonly requestId: string;
         readonly hostId: string;
       };
+      readonly stopRequested?: {
+        readonly at: string;
+        readonly by: string | null;
+        readonly reason: 'operator';
+      };
     } | {
       readonly kind: 'overdue_wait';
       readonly ref: string;
@@ -4575,6 +4580,11 @@ declare module 'archon:script' {
         readonly start?: {
           readonly requestId: string;
           readonly hostId: string;
+        };
+        readonly stopRequested?: {
+          readonly at: string;
+          readonly by: string | null;
+          readonly reason: 'operator';
         };
       } | {
         readonly kind: 'overdue_wait';
