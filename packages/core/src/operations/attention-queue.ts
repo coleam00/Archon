@@ -17,7 +17,7 @@ import {
   type AttentionRead,
 } from '@archon/workflows/schemas/attention-degraded';
 import type { OwnerObserver } from '@archon/workflows/owner-observation';
-import { projectRef, type ProjectRef } from '@archon/workflows/project-ref';
+import { projectRef, projectRefForIdentity, type ProjectRef } from '@archon/workflows/project-ref';
 // Type-only: answer-continuation imports this file at runtime.
 import type { HostWaking } from './answer-continuation';
 import {
@@ -294,7 +294,7 @@ export function operatorAttentionQueue<
  * take, while the wakers' records prove none can pass (`wakerAbsence`).
  */
 export function installNoWakerItems(
-  store: Pick<IWorkflowStore, 'getCodebase' | 'listDueWorkflowContinuations'>,
+  store: Pick<IWorkflowStore, 'getProjectIdentity' | 'listDueWorkflowContinuations'>,
   hostWaking: HostWaking
 ): Promise<NoWakerQueueItem[]> {
   return noWakerItems(store, {
@@ -348,9 +348,10 @@ export type RegisteredProjectRef = ProjectRef & { codebaseId: string };
  * its own (a stored path such as `.`) has nothing filed under it, so it refuses with its repair.
  */
 export function projectRefForCodebase(codebase: Codebase): RegisteredProjectRef {
-  const key = storageKeyToRecord(codebase);
-  if (key === null) throw new InvalidCodebaseDefaultCwdError(codebase.name, codebase.default_cwd);
-  return { ...projectRef(key, codebase), codebaseId: codebase.id };
+  const project = projectRefForIdentity(codebase);
+  if (project === null)
+    throw new InvalidCodebaseDefaultCwdError(codebase.name, codebase.default_cwd);
+  return { ...project, codebaseId: codebase.id };
 }
 
 /** What a project spec names: a project, several codebases it could mean, or nothing. */

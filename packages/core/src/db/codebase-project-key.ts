@@ -1,5 +1,6 @@
 /** Registered projects and their keys, read inside a caller's transaction or on their own. */
 import { storageKeyToRecord } from '@archon/paths';
+import type { StoredProjectIdentity } from '@archon/workflows/project-ref';
 import type { RegisteredProject } from '@archon/workflows/schemas/registered-project';
 import type { Codebase } from '../schemas/codebase';
 import { pool } from './connection';
@@ -20,12 +21,24 @@ export async function codebaseProjectKey(
   query: TransactionQuery,
   codebaseId: string | undefined
 ): Promise<string | null> {
-  const { rows } = await query<ProjectKeyRow>(
-    `SELECT ${PROJECT_KEY_COLUMNS} FROM remote_agent_codebases WHERE id = $1`,
-    [codebaseId ?? null]
+  const codebase = await readProjectIdentity(query, codebaseId ?? null);
+  return codebase && storageKeyToRecord(codebase);
+}
+
+async function readProjectIdentity(
+  query: TransactionQuery,
+  id: string | null
+): Promise<StoredProjectIdentity | null> {
+  const { rows } = await query<ProjectKeyRow & { id: string }>(
+    `SELECT id, ${PROJECT_KEY_COLUMNS} FROM remote_agent_codebases WHERE id = $1`,
+    [id]
   );
-  const codebase = rows[0];
-  return codebase ? storageKeyToRecord(codebase) : null;
+  return rows[0] ?? null;
+}
+
+/** See `IProjectStore.getProjectIdentity`. */
+export function getProjectIdentity(id: string): Promise<StoredProjectIdentity | null> {
+  return readProjectIdentity(pool.query, id);
 }
 
 /**

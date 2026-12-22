@@ -1,3 +1,4 @@
+import { InvalidCodebaseDefaultCwdError } from '../utils/codebase-path';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import { afterEach, describe, expect, mock, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
@@ -590,6 +591,28 @@ describe('observing open item waits', () => {
     expect(await observer?.pass(new Date())).toEqual([]);
     expect(forge.reads).toEqual([]);
     expect(acceptReceipt).not.toHaveBeenCalled();
+  });
+
+  test("a wait of a project whose stored path is not absolute is left out, and another project's is still observed", async () => {
+    const configPath = await observingFixture({ acceptances: [] });
+    const sources = await loadWebhookSourcePlugins(configPath, deps({}));
+    const store = waitStore([
+      { id: 'wait-1', runId: 'broken' },
+      { id: 'wait-2', runId: 'healthy' },
+    ]);
+    const observer = createItemWaitObserver({
+      sources,
+      store: {
+        ...store,
+        getWorkflowRun: (async (id: string) => ({ codebase_id: id })) as never,
+        getCodebase: async id => {
+          if (id === 'broken') throw new InvalidCodebaseDefaultCwdError(id, 'code/broken');
+          return store.getCodebase(id);
+        },
+      },
+      forge: forgeReader(),
+    });
+    expect(await observer?.pass(new Date())).toMatchObject([{ source: 'source-1', waits: 1 }]);
   });
 
   test('the forge is asked only about a commit an open wait names', async () => {

@@ -27,7 +27,7 @@ import {
 } from '@archon/workflows/store';
 import type { WorkflowConfig, WorkflowDeps } from '@archon/workflows/deps';
 import { existsSync } from 'node:fs';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { projectKeyForCodebase, storageKeyToRecord } from '@archon/paths/archon-paths';
 import type {
   HeldItemStart,
   PreparingStart,
@@ -82,7 +82,7 @@ import {
   listWorkflowRunNodeSessions,
   upsertWorkflowRunNodeSession,
 } from '../db/workflow-run-node-sessions';
-import { getProjectByKey } from '../db/codebase-project-key';
+import { getProjectByKey, getProjectIdentity } from '../db/codebase-project-key';
 import * as codebaseDb from '../db/codebases';
 import type { Codebase } from '../schemas/codebase';
 import * as isolationEnvironmentsDb from '../db/isolation-environments';
@@ -387,14 +387,12 @@ async function placeRefusedStart(
 ): Promise<Pick<RefusedStart, 'codebase' | 'item'>> {
   const codebase =
     (await bindingProject(start.cwd)) ??
-    (start.causeCodebaseId === null ? null : await codebaseDb.getCodebase(start.causeCodebaseId));
+    (start.causeCodebaseId === null ? null : await getProjectIdentity(start.causeCodebaseId));
+  const projectKey = codebase && storageKeyToRecord(codebase);
   const item =
-    codebase === null || start.itemKey === null
+    projectKey === null || start.itemKey === null
       ? null
-      : await itemsDb.findItem(
-          projectKeyForCodebase(codebase, codebase.default_cwd),
-          start.itemKey
-        );
+      : await itemsDb.findItem(projectKey, start.itemKey);
   return { codebase, item };
 }
 
@@ -630,6 +628,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listProviderEvents: workflowEventDb.listProviderEvents,
     getCodebase: codebaseDb.getCodebase,
     getProjectByKey,
+    getProjectIdentity,
     getCodebaseEnvVars: envVarDb.getCodebaseEnvVars,
     listWorkflowNodeSessions: workflowNodeSessionDb.listWorkflowNodeSessions,
     upsertWorkflowNodeSession: workflowNodeSessionDb.upsertWorkflowNodeSession,

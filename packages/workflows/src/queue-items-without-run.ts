@@ -20,7 +20,6 @@ import { readRunStopReason } from './schemas/run-metadata';
 import { launchFailureReason } from './schemas/run-terminal-reason';
 import { createLogger } from '@archon/paths';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
-import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   askItemRef,
   NO_WAKER_REF,
@@ -37,6 +36,7 @@ import { refusalReasonText, stopCause } from './attention-text';
 import { limitFields } from './attention-queue-item';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
 import {
+  codebaseFor,
   itemProject,
   queueItemOf,
   runProject,
@@ -52,8 +52,7 @@ import {
   type StoppedQueueItem,
   type UnreadableStartQueueItem,
 } from './attention-queue';
-import { projectRef, projectRefForRun } from './project-ref';
-import type { AttentionQueueItemSources } from './run-queue-items';
+import { projectRefForIdentity, projectRefForRun } from './project-ref';
 import { isPartLink } from './item-parts';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import type { ItemEnd } from './schemas/item-end';
@@ -86,7 +85,7 @@ type LeftOnItemReads =
   | 'getItem'
   | 'getItemPriority'
   | 'getWorkflowRun'
-  | 'getCodebase'
+  | 'getProjectIdentity'
   | 'getProjectByKey';
 
 /** The store reads an ask's queue item needs. */
@@ -237,7 +236,7 @@ export type StoppedItemStore = Pick<
   | 'listUsageHistories'
   | 'getItem'
   | 'getItemPriority'
-  | 'getCodebase'
+  | 'getProjectIdentity'
   | 'getItemMerge'
   | 'listItemLinks'
   | 'getWorkflowRunItemIds'
@@ -259,7 +258,7 @@ export type StoppedItemStore = Pick<
  * or end it, either of which closes the item.
  */
 export async function stoppedQueueItem(
-  store: Pick<StoppedItemStore, 'getItem' | 'getItemPriority' | 'getCodebase'>,
+  store: Pick<StoppedItemStore, 'getItem' | 'getItemPriority' | 'getProjectIdentity'>,
   run: WorkflowRun,
   codebases: CodebaseCache = new Map(),
   /** A failed run's `workflow_failed` events, which carry what failed first. */
@@ -275,7 +274,7 @@ export async function stoppedQueueItem(
     (failure !== undefined && failure.outcomeUnknown === undefined) ||
     (stopped.refused ?? []).some(entry => entry.bindingId === RESTART_BINDING_ID);
   const { item, priority } = await queueItemOf(store, run.item_id);
-  const codebase = await runCodebase(store, run, codebases);
+  const codebase = await codebaseFor({ store }, run, codebases);
   const cause = stopCause(stopped);
   return {
     kind: 'stopped',
@@ -294,18 +293,6 @@ export async function stoppedQueueItem(
     ...(run.status === 'cancelled' ? { cancelled: true as const } : {}),
     ...(restartable ? { restartable: true as const } : {}),
   };
-}
-
-/** The codebase `run` is in, read once per listing; null when it is in none. */
-async function runCodebase(
-  store: Pick<StoppedItemStore, 'getCodebase'>,
-  run: WorkflowRun,
-  codebases: CodebaseCache
-): Promise<AttentionQueueItemSources['codebase']> {
-  if (run.codebase_id === null) return null;
-  const read = codebases.get(run.codebase_id) ?? store.getCodebase(run.codebase_id);
-  codebases.set(run.codebase_id, read);
-  return read;
 }
 
 /**
@@ -449,7 +436,7 @@ async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promi
 export type RunFailedItemStore = ItemDoneStore &
   Pick<
     IWorkflowStore,
-    'listRunFailures' | 'listEventsForRuns' | 'getItem' | 'getItemPriority' | 'getCodebase'
+    'listRunFailures' | 'listEventsForRuns' | 'getItem' | 'getItemPriority' | 'getProjectIdentity'
   >;
 
 /**
@@ -487,7 +474,7 @@ export async function runFailedItems(
     // this list, and a step's is then its item's cancelled stop like any other abandoned step.
     if (!isLaunchFailure(run) && (await isItemDone(store, run.item_id))) continue;
     const { item, priority } = await queueItemOf(store, run.item_id);
-    const codebase = await runCodebase(store, run, codebases);
+    const codebase = await codebaseFor({ store }, run, codebases);
     items.push({
       kind: 'run_failed',
       ref: runFailedRef(run.id),
@@ -536,10 +523,7 @@ export async function preparationLostItems(
     items.push({
       kind: 'preparation_lost',
       ref: preparingItemRef(receiptId, bindingId),
-      project:
-        codebase === null
-          ? null
-          : projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase),
+      project: projectRefForIdentity(codebase),
       ...(start.item === null ? {} : { item: start.item }),
       priority: (await withPriority(store, start.item)).priority,
       revision: 1,
@@ -598,7 +582,11 @@ export async function unreadableStartItems(
 /** The store reads a usage-limited start's queue item needs. */
 export type UsageLimitedStartItemStore = Pick<
   IWorkflowStore,
-  'listUsageLimitedStarts' | 'getItem' | 'getItemPriority' | 'getCodebase' | 'getProjectByKey'
+  | 'listUsageLimitedStarts'
+  | 'getItem'
+  | 'getItemPriority'
+  | 'getProjectIdentity'
+  | 'getProjectByKey'
 >;
 
 /**
@@ -613,16 +601,11 @@ export async function usageLimitedStartItems(
   const items: Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>[] = [];
   for (const start of await store.listUsageLimitedStarts()) {
     const { item, priority } = await queueItemOf(store, start.itemId);
-    const codebase = item === null ? await store.getCodebase(start.codebaseId) : null;
+    const codebase = item === null ? await store.getProjectIdentity(start.codebaseId) : null;
     items.push({
       kind: 'usage_limited_start',
       ref: usageLimitedStartRef(start.requestId),
-      project:
-        item !== null
-          ? await itemProject(store, item)
-          : codebase === null
-            ? null
-            : projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase),
+      project: item !== null ? await itemProject(store, item) : projectRefForIdentity(codebase),
       ...(item === null ? {} : { item }),
       priority,
       revision: 1,
@@ -659,10 +642,7 @@ export async function refusedStartItems(
     items.push({
       kind: 'refused_start',
       ref: refusedStartRef(receiptId, bindingId),
-      project:
-        codebase === null
-          ? null
-          : projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase),
+      project: projectRefForIdentity(codebase),
       ...(start.item === null ? {} : { item: start.item }),
       priority: (await withPriority(store, start.item)).priority,
       revision: 1,
@@ -762,7 +742,7 @@ export type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>
  * once no waker passes. Once a waker passes, or resumes the runs, the next read lists nothing.
  */
 export async function noWakerItems(
-  store: Pick<IWorkflowStore, 'getCodebase'>,
+  store: Pick<IWorkflowStore, 'getProjectIdentity'>,
   source: NoWakerSource,
   now = new Date()
 ): Promise<NoWakerQueueItem[]> {

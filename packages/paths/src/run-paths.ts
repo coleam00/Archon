@@ -10,6 +10,7 @@ import {
   getStoragePathsForRoot,
   resolveProjectStorageKey,
   sanitizeScopeSegment,
+  storageKeyToRecord,
   type ProjectStorageIdentity,
 } from './project-paths';
 
@@ -51,14 +52,15 @@ export function getScopeArtifactsPath(
  *
  * A trusted persisted root preserves the run's original project identity. An
  * out-of-tree root is stale or corrupt, so readers re-derive the project under
- * the current ARCHON_HOME when the run still has a codebase row.
+ * the current ARCHON_HOME when the run still has a codebase row. A row with no key of its own
+ * (`storageKeyToRecord`) gives none: it would derive this process's directory.
  */
 export function resolveRunStorageRoot(
   run: { output_root?: string | null },
   codebase: ProjectStorageIdentity | null | undefined
 ): string | null {
   if (run.output_root && isInsideArchonHome(run.output_root)) return run.output_root;
-  if (!codebase?.name) return null;
+  if (!codebase?.name || storageKeyToRecord(codebase) === null) return null;
   return getProjectStoragePaths(resolveProjectStorageKey(codebase, codebase.default_cwd)).root;
 }
 
