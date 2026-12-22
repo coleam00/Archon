@@ -86,7 +86,9 @@ test.concurrent.each(['watch', 'job'] as const)(
     const env = {
       ...process.env,
       ...{ ARCHON_HOME: home, HOME: user, XDG_CONFIG_HOME: join(user, '.config') },
-      ...{ DATABASE_URL: '', ARCHON_TELEMETRY_DISABLED: '1', ARCHON_WEBHOOK_SOURCES: '' },
+      ...{ DATABASE_URL: '', ARCHON_TELEMETRY_DISABLED: '1' },
+      // The install still names the old file, which the watcher must say and not read.
+      ARCHON_WEBHOOK_SOURCES: join(root, 'old.json'),
       ARCHON_FAKE_SCHEDULER_DIR: scheduler,
     };
 
@@ -132,7 +134,10 @@ test.concurrent.each(['watch', 'job'] as const)(
       const watcher = await record();
       return watcher?.bindings.length === 2 ? watcher : undefined;
     }, 'the first pass');
-    expect(started).toMatchObject({ kind, pid: child.pid });
+    expect(started).toMatchObject({
+      ...{ kind, pid: child.pid },
+      notices: [{ file: join(root, 'old.json'), fix: 'archon event move' }],
+    });
 
     const { added = '' } = await add('added');
     writeFileSync(

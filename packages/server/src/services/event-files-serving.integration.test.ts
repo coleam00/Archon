@@ -47,7 +47,9 @@ test('a running server uses the event sources dropped into its home, and names t
       env: {
         ...process.env,
         ...{ ARCHON_HOME: home, DATABASE_URL: '', ARCHON_TELEMETRY_DISABLED: '1' },
-        ...{ HOST: '127.0.0.1', ARCHON_TRIGGER_HOST: 'server-host', ARCHON_WEBHOOK_SOURCES: '' },
+        ...{ HOST: '127.0.0.1', ARCHON_TRIGGER_HOST: 'server-host' },
+        // The install still names the old file, which the server must say and not read.
+        ARCHON_WEBHOOK_SOURCES: join(root, 'old.json'),
         ORDERS_SECRET: `whsec_${KEY.toString('base64')}`,
       },
       stdout: 'ignore',
@@ -105,7 +107,10 @@ test('a running server uses the event sources dropped into its home, and names t
     const record = async () => (await readEventWatchers(join(home, 'event-watchers')))[0]?.watcher;
     await until(async () => (await record())?.bindings.length === 1, 'the added source to be read');
     const watcher = await record();
-    expect(watcher).toMatchObject({ kind: 'server', pid: server.pid });
+    expect(watcher).toMatchObject({
+      ...{ kind: 'server', pid: server.pid },
+      notices: [{ file: join(root, 'old.json'), fix: 'archon event move' }],
+    });
     expect(watcher?.bindings).toMatchObject([{ sourceInstanceId: 'forge', bindingId: 'go' }]);
     const faults = watcher?.files.flatMap(({ fault }) => (fault ? [fault.reason] : [])) ?? [];
     expect(faults).toHaveLength(1);
