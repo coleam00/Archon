@@ -433,14 +433,20 @@ Registering a file starts runs, so ask first:
 
   On Linux or Windows, run the same `trigger fire` command from cron, systemd or Task
   Scheduler. If a queue is already scheduled another way, remove that schedule first.
-- **An event binding** is registered by `pack bindings --apply`, which on an install
-  without an event source also adds a GitHub source that polls every 60 seconds. Its reads
-  run in `archon serve` or `archon workflow wake --watch` and need a GitHub credential;
-  `archon trigger check` says whether a watcher uses the bindings. Until then, run intake by
-  hand for each new issue. A webhook makes the source read at once instead of on its next
-  poll; the merge stage's check binding needs it subscribed to check runs and commit
-  statuses. See
-  [Configure GitHub event starts](https://archon.diy/guides/workflow-triggers/#configure-github-event-starts).
+- **An event binding**: `archon event add <file>` registers a chosen one, on an install that
+  has an [event source](https://archon.diy/guides/workflow-triggers/#configure-github-event-starts)
+  for it. `pack bindings --apply` registers every binding of the pack, also those you did not
+  pick above, so it turns on intake for each new issue and label; it adds a GitHub source
+  that polls every 60 seconds when the install has none. The reads run in `archon serve` or
+  `archon workflow wake --watch` and need a GitHub credential; `archon trigger check` says
+  whether a watcher uses the bindings. Without intake, run it by hand for each new issue.
+
+  Polling finds a new issue, an added label and finished checks. It does not see an issue
+  that was edited or reopened: without a webhook, add the `archon-triage` label to it or run
+  intake by hand. A webhook starts intake for those too, and makes the source read at once
+  instead of on its next poll; for that the merge stage's check binding needs it subscribed
+  to check runs and commit statuses. See
+  [What a delivery starts](https://archon.diy/guides/workflow-triggers/#what-a-delivery-starts).
 - **A run-ended or asks-settled binding** is a whole file: `archon trigger add <file>`
   (or `pack bindings --apply`) registers it, `archon trigger remove <binding-id>` turns
   it off, and `archon trigger check` lists the registered ones with any problem.

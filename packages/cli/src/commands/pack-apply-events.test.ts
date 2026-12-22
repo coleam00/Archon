@@ -25,6 +25,8 @@ const savedHome = process.env.ARCHON_HOME;
 let root: string;
 let home: string;
 let cwd: string;
+/** What `ARCHON_WEBHOOK_SOURCES` names. */
+let oldSources: string;
 
 /** One event binding of the fixture pack. */
 const eventBinding = (id: string, event: string, resource = id) => `  ${id}:
@@ -53,6 +55,7 @@ const writePack = (...bindings: string[]) =>
 
 beforeEach(async () => {
   root = trackTempRoot(await realpath(await mkdtemp(join(tmpdir(), 'archon-pack-events-'))));
+  oldSources = '';
   [home, cwd] = [join(root, 'home'), join(root, 'checkout')];
   const pack = join(cwd, '.archon', 'workflows', 'fixture');
   await mkdir(join(pack, '.pack'), { recursive: true });
@@ -74,7 +77,7 @@ afterAll(() => {
 
 const archon = (...args: string[]) =>
   captureCli([...args, '--cwd', cwd], {
-    ...{ ARCHON_HOME: home, ARCHON_WEBHOOK_SOURCES: '', ARCHON_TRIGGER_HOST: '' },
+    ...{ ARCHON_HOME: home, ARCHON_WEBHOOK_SOURCES: oldSources, ARCHON_TRIGGER_HOST: '' },
     DEFAULT_AI_ASSISTANT: '',
   });
 async function did(...args: string[]): Promise<Record<string, unknown>> {
@@ -325,6 +328,45 @@ describe('the event bindings of a pack apply', () => {
         removed: [idOf(opened)],
       });
       expect((await read(intake)).settings).toEqual({ labellers: ['Wirasm'] });
+    });
+
+    test('an install that still names its old sources file refuses until it is moved, and has each once', async () => {
+      await writePack(INTAKE);
+      expect((await archon(...applyArgs(WIDGETS, []).filter(f => f !== '--apply'))).status).toBe(0);
+      const { binding } = await read(await generated('intake'));
+      const selector = binding.selector as { predicates: object[] };
+      const limit = { field: 'label.actor.login', in: ['Wirasm'] };
+      oldSources = join(root, 'old.json');
+      await writeFile(
+        oldSources,
+        JSON.stringify({
+          version: 1,
+          sources: [
+            {
+              ...{ sourceInstanceId: 'production', module: 'archon:github' },
+              observe: { everySeconds: 300 },
+              config: {
+                ...{ version: 1, host: 'github.com' },
+                bindings: [
+                  {
+                    ...binding,
+                    selector: { ...selector, predicates: [...selector.predicates, limit] },
+                  },
+                ],
+              },
+            },
+          ],
+        })
+      );
+      expect(await refusal()).toContain('archon event move');
+
+      // The variable is still set after the move, and no longer holds anything back.
+      await did('event', 'move');
+      const { events: applied } = await apply();
+      expect(applied).toMatchObject({ added: [], sources: [{ id: 'production', created: false }] });
+      expect(applied.rewritten).toEqual([idOf(await owned('intake'))]);
+      expect((await read(await owned('intake'))).settings).toEqual({ labellers: ['Wirasm'] });
+      expect(Object.keys(await events())).toHaveLength(2);
     });
 
     test('one that differs refuses and names the field, and --force keeps its settings', async () => {

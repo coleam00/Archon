@@ -1485,6 +1485,32 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(await intervalFiring(schedules, sweep)).toBe(600);
   });
 
+  it('keeps the labellers a label binding was written with when an apply fails before registering it', async () => {
+    const { schedules, register } = scheduler();
+    await writePack(`${UPDATED}  intake:
+    workflow: fixture-sweep
+    resource: intake
+    overlap: queue
+    event: { kind: label.changed, actions: [added] }
+`);
+    const written = { repo: 'github.com/acme/widgets', labellers: 'Wirasm' };
+    await packCommand('bindings', ['fixture'], options(written), schedules);
+    const recording = schedules.runCommand;
+    schedules.runCommand = async (_executable, args) => {
+      if (args[0] === register) throw new Error('no scheduler here');
+    };
+    await expect(apply(schedules, { schedule: true })).rejects.toThrow('no scheduler here');
+
+    schedules.runCommand = recording;
+    const { events } = await appliedOf(() => apply(schedules, { json: true }));
+    expect(events).toMatchObject({ added: [expect.any(String)], open: [] });
+    const file = join(getEventsPath(), 'bindings', await fileFor('intake'));
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
+      settings: { labellers: ['Wirasm'] },
+    });
+    expect(await readJson(await fileFor('intake'))).not.toHaveProperty('settings');
+  });
+
   it("moves a kept timer's job that fires another file of its binding onto the binding's own file", async () => {
     const { schedules } = scheduler();
     await writePack(UPDATED);

@@ -371,7 +371,7 @@ async function planPackApply(
     force
   );
   const out = planApply(generated.map(desiredFile), withEdits(outBefore), scope, force);
-  const { events, refused } = await planEvents({ ...request, outBefore });
+  const { events, refused } = await planEvents({ ...request, outBefore }, schedules);
   const { timers: ownTimers, refused: badTimers } = packTimers(generated, out);
   assertNoRefusals(
     scope,
@@ -428,8 +428,15 @@ function assertNoRefusals(
   );
 }
 
+/** Writes the `--out` files the plan changes, each renamed into place. */
+async function writeOut(files: readonly DesiredFile[]): Promise<void> {
+  for (const { file, document } of files) await replaceFileAsync(file, fileText(document));
+}
+
 /**
- * Carries out a plan after `--out` is written. A timer's job is removed before its file, so
+ * Carries out a plan. `--out` is written first, since a timer's job reads its file there, but
+ * for the event files: until a binding is registered, its copy is what holds the labellers it
+ * was written with, so an apply that fails before that leaves it for the next one. A timer's job is removed before its file, so
  * no tick fires a file that is gone. A reschedule replaces the job, which keeps the old one
  * listed when the install fails, so running the apply again finds it to replace.
  */
@@ -438,6 +445,9 @@ async function executePackApply(
   schedules: NativeScheduleOptions,
   assertKnownRunAsUser: (config: TriggerConfig) => Promise<void>
 ): Promise<void> {
+  const out = writes(plan.out.plan);
+  await mkdir(plan.out.directory, { recursive: true });
+  await writeOut(out.filter(({ kind }) => kind !== 'event'));
   await executeApply(plan.triggers.plan);
   const request = (timer: PackTimer) => ({
     ...timer,
@@ -449,6 +459,7 @@ async function executePackApply(
   if (plan.scheduleNew)
     for (const timer of plan.timers.schedule) await installTimer(request(timer));
   await executeEvents(plan.events);
+  await writeOut(out.filter(({ kind }) => kind === 'event'));
   for (const file of plan.out.plan.remove) await rm(file.file, { force: true });
 }
 
@@ -458,9 +469,7 @@ export function fileText(document: unknown): string {
 }
 
 /**
- * Plans the apply and, unless `dryRun`, carries it out: writes only the `--out` files it
- * adds, replaces, takes over or rewrites, each renamed into place, since a timer may read
- * its file at any tick, then the registered files, the timers and the removals. The user store,
+ * Plans the apply and, unless `dryRun`, carries it out (`executePackApply`). The user store,
  * which checks a timer's run-as user, is opened only when a timer is installed, and never in a
  * dry run: opening it can create the install's database.
  */
@@ -479,9 +488,6 @@ export async function applyPack(
     changed.map(({ file, document }) => ({ path: file, document })),
     true
   );
-  await mkdir(plan.out.directory, { recursive: true });
-  for (const { file, document } of writes(plan.out.plan))
-    await replaceFileAsync(file, fileText(document));
   await executePackApply(plan, schedules, knownRunAsUser);
   return plan;
 }

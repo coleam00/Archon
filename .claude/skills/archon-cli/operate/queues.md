@@ -95,15 +95,20 @@ the commands to set one; walk the user through it only when they ask to change m
   an answered run waits forever and holds its place in its queue.
 - The pack installs no trigger bindings. Nothing runs on its own until the operator
   enables them. `archon pack bindings sdlc --repo <host>/<owner>/<name>` writes the
-  recommended binding per queue as files and registers nothing. With `--apply` it also
-  registers the pack's run-ended, asks-settled and fire-only files, removes the files of
-  bindings the pack dropped, and reschedules or unschedules its timers; add `--schedule` to
-  install the timers the pack added, and `--dry-run` to print the plan first. Run
-  `--apply` again after every pack update. `archon trigger remove <binding-id>` turns
-  one binding off, and `archon trigger check` lists every binding with its problems.
-  A binding a label, issue, check or webhook starts is registered apart, with `archon event
-  add <file>` and `archon event remove <binding-id>`; `archon event list` shows them all.
-  Registering a binding starts runs: ask the user first. Until then, launch by hand.
+  recommended binding per queue as files and registers nothing. With `--apply` it
+  registers the pack's whole set: the run-ended, asks-settled and fire-only files, and the
+  event bindings, which a label, an issue or a check starts. It adds a GitHub source when
+  the install has none, removes the bindings the pack dropped, and reschedules or
+  unschedules its timers; add `--schedule` to install the timers the pack added, and
+  `--dry-run` to print the plan first. Run `--apply` again after every pack update: it
+  keeps the label and labellers the user set, and any file they edited.
+  `archon trigger remove <binding-id>` turns one binding off, or `archon event remove
+  <binding-id>` for an event binding; the next `--apply` registers it again.
+  `archon trigger check` lists every binding with its problems, and `archon event list` the
+  event bindings.
+  Registering a binding starts runs, and `--apply` turns on intake for new issues and
+  labels: ask the user first, together with who may start work by adding a label
+  (`--labellers <login,...>`; without it, anyone who can label). Until then, launch by hand.
 
 ## Inputs
 

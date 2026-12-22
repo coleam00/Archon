@@ -17,9 +17,12 @@ import {
   removeEventFile,
 } from '@archon/core/workflows/event-files';
 import { problemsText } from '@archon/core/workflows/config-problems';
+import { EVENT_MOVE_COMMAND } from '@archon/core/workflows/old-event-sources';
 import { sameForgeLogin } from '@archon/forge';
 import { isRecord } from '@archon/paths/record';
 import { shellWord } from '@archon/workflows/shell-word';
+import type { NativeScheduleOptions } from '../triggers/native-schedule';
+import { unmovedFiles } from './event-move';
 import {
   type Document,
   editableFiles,
@@ -331,11 +334,17 @@ function planRefusals(
 
 /** Everything the apply changes in the owned event files, and why it cannot run. */
 export async function planEvents(
-  request: EventsRequest
+  request: EventsRequest,
+  schedules: NativeScheduleOptions
 ): Promise<{ events: EventsPlan; refused: string[] }> {
   const read = await readEvents(request);
   const { files, held, copies, wanted } = read;
   const { desired, refused } = desiredEvents(read, request);
+  if (wanted.size > 0 || copies.size > 0)
+    for (const file of await unmovedFiles(schedules))
+      refused.push(
+        `This install still names ${file}, which Archon no longer reads and which may hold the pack's event bindings. Move them in first, so none is registered twice: ${EVENT_MOVE_COMMAND}`
+      );
   const plan = planApply(desired, held, request.scope, request.force);
   refused.push(...plan.refused, ...planRefusals(plan, read, request.labellers));
 

@@ -393,7 +393,8 @@ above).
      an install without one gets a GitHub source that polls;
    - refuses, and writes nothing, when a file at a path the pack writes
      belongs to another pack or repository, or has no `pack` field, or when it
-     cannot tell which event source a new binding belongs to.
+     cannot tell which event source a new binding belongs to, or when the
+     install still names an old sources file: run `archon event move` first.
 
    A file with no `pack` field counts as written by hand, and `--force` makes
    the apply take it over and lose what you wrote. So `--force` is not the answer to

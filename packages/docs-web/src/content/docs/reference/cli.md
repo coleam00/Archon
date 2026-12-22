@@ -5342,7 +5342,7 @@ Event bindings are matched by binding id, and registered as [`event add`](#event
 
 - **Settings stay.** The label, the labellers and the source's interval are yours: set them once with `event set` and `event source set`, and every apply keeps them.
 - **The source.** A binding the install has stays with its source. A new one goes to the source `--source` names, or else the one that has the pack's other bindings for the repository, or the only source that can take it. When the install has none, the apply adds one: `github`, the bundled `archon:github` plugin polled every 60 seconds, without a webhook. One source serves every repository. When several sources could take the binding, or one runs a plugin named by path, which may already read the repository, the apply refuses, lists them and asks for `--source`. An existing source is never changed.
-- **Never twice.** A binding id that two sources have refuses the apply, with the command that removes each.
+- **Never twice.** A binding id that two sources have refuses the apply, with the command that removes each. So does an old sources file the install still names and has not moved, since it may hold the same bindings: run [`event move`](#event) first.
 - **A binding without `pack`** that equals the pack's `--out` copy counts as the pack's, so the apply updates or removes it. One the pack dropped that differs stays registered and is named with the command that removes it.
 - Every binding the apply writes is first checked with its source's plugin, also in a dry run.
 

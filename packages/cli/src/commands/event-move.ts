@@ -165,16 +165,27 @@ async function namedFiles(
   return [...new Set(uses.map(({ path }) => resolve(path)))];
 }
 
+async function presentFiles(named: readonly string[]): Promise<string[]> {
+  const present: string[] = [];
+  for (const path of named) if (!(await missing(path))) present.push(path);
+  return present;
+}
+
+/**
+ * The old files the install names that are still there. Their bindings are not among the owned
+ * ones yet, so nothing may add a binding until they are moved: the move would add it again.
+ */
+export const unmovedFiles = async (schedules: NativeScheduleOptions): Promise<string[]> =>
+  presentFiles(await namedFiles(undefined, schedules));
+
 /** The named files that are still there, refusing one that is neither there nor moved before. */
 async function filesToMove(named: readonly string[]): Promise<string[]> {
-  const present: string[] = [];
-  for (const path of named) {
-    if (!(await missing(path))) present.push(path);
-    else if (await missing(movedPath(path)))
+  const present = await presentFiles(named);
+  for (const path of named)
+    if (!present.includes(path) && (await missing(movedPath(path))))
       throw new Error(
         `${path} is named, but it is not there. Restore it, name the right file with --from, or remove what names it: ${OLD_SOURCES_VARIABLE}, or --sources in the wake job.`
       );
-  }
   return present;
 }
 
