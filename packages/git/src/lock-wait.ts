@@ -11,13 +11,21 @@ function getLog(): ReturnType<typeof createLogger> {
 export const LOCK_WAIT_MS = 30_000;
 
 /**
+ * How long a step waits out a write git finishes within milliseconds, such as the admin
+ * entry a concurrent `git worktree add` writes one file at a time. A failure that never
+ * clears should still be reported quickly.
+ */
+export const SHORT_LOCK_WAIT_MS = 1_000;
+
+/**
  * Whether a failure may be another writer holding a lock this step needs: a git process
  * that ran and exited nonzero, or an exclusive create of a lock file that already exists.
  * Git has no distinct exit status for a held `index.lock` or `config.lock`, and its message
  * is prose, so any exited git failure counts. Another writer's in-progress state counts as
- * well as its locks: a `git worktree list` that reads the admin entry a concurrent
- * `git worktree add` is still writing exits nonzero, with no distinct status either. A git
- * that could not start or was killed by its timeout does not.
+ * well as its locks: `git worktree list`, `git worktree add` and `git worktree unlock` read
+ * every worktree's admin entry, and exit nonzero, with no distinct status either, on one a
+ * concurrent add is still writing. A git that could not start or was killed by its timeout
+ * does not.
  */
 function mayBeHeldLock(error: unknown): boolean {
   if (error instanceof GitFailure) {

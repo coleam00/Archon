@@ -131,6 +131,7 @@ describe('stripCwdEnv — what it reports', () => {
       files: ['.env', '.env.local'],
       keys: ['TEST_STRIP_LOG_A', 'TEST_STRIP_LOG_B', 'TEST_STRIP_LOG_C'],
       installKeys: [],
+      telemetryKeys: [],
     });
   });
 
@@ -153,6 +154,7 @@ describe('stripCwdEnv — what it reports', () => {
         files: ['.env'],
         keys: ['TEST_STRIP_LOG_A'],
         installKeys: ['ARCHON_HOME', 'GITHUB_APP_ID', 'PATH'],
+        telemetryKeys: [],
       });
       expect(process.env.TEST_STRIP_LOG_A).toBeUndefined();
       expect(process.env.ARCHON_HOME).toBe('/exported-home');

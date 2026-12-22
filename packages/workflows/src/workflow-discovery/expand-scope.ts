@@ -1,5 +1,6 @@
 import { dirname } from 'path';
 import type {
+  AuthoredNode,
   DeclaredWorkflowConfig,
   ParsedWorkflowLoadError,
   ResolvedWorkflow,
@@ -137,7 +138,7 @@ function reportDuplicateNames(
 function attachGlobalMcpDirectories(files: ReadonlyMap<string, ScopeFile>): void {
   for (const { workflow, source, filePath } of files.values()) {
     if (source !== 'global' || filePath === undefined) continue;
-    const attachDirectory = (nodes: WorkflowDefinition['nodes']): void => {
+    const attachDirectory = (nodes: readonly AuthoredNode[]): void => {
       for (const node of nodes) {
         if ('mcp' in node && node.mcp !== undefined)
           attachHomeMcpDirectory(node, dirname(filePath));

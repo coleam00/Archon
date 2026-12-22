@@ -3,10 +3,11 @@
  *
  * Only what real git itself decides is proved here, each once: a failed add keeps the
  * operator's changes, destruction proves ownership before it removes anything, a pull
- * request's head arrives only through the ref the forge named, and a create recovers once
- * another git process releases its lock. The logic around those calls
- * (base selection, adoption, rollback order, the setup lock) is proved fast in
- * worktree-create.test.ts and worktree-destroy.test.ts.
+ * request's head arrives only through the ref the forge named, a create recovers once
+ * another git process releases its lock or finishes its worktree entry, and a failed add
+ * leaves no branch of its own, or names commands that show and delete one that holds
+ * commits. The logic around those calls (base selection, adoption, rollback order, the
+ * setup lock) is proved fast in worktree-create.test.ts and worktree-destroy.test.ts.
  *
  * The unit suites' `worktree-test-fixture.ts` replaces `node:fs/promises` and
  * `@archon/paths` for its whole process, so this file gets its own `testGroups` entry.
@@ -57,6 +58,7 @@ import { postCheckoutHookExists } from './worktree/setup-lock';
 import { gitListsConfiguredHooks } from './git-hook-support';
 import type { IsolationRequest } from '../types';
 import {
+  classifyIsolationError,
   isKnownIsolationError,
   IsolationFailure,
   ExistingBranchDivergedError,
@@ -208,6 +210,12 @@ describe('WorktreeProvider against real git', () => {
     return locked === undefined ? null : locked.slice('locked'.length).trim();
   };
 
+  /** The commit a local branch is at, or null when there is no such branch. */
+  const branchCommit = async (branch: string): Promise<string | null> =>
+    (
+      await git(repoPath, 'for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`)
+    ).trim() || null;
+
   /** A task request on a new branch cut from main, with the repository as its own remote. */
   const ownedRequest = (branch: string): IsolationRequest => ({
     ...request,
@@ -315,13 +323,126 @@ describe('WorktreeProvider against real git', () => {
     const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
     await writeFile(
       join(repoPath, '.git', 'hooks', 'post-checkout'),
-      "#!/bin/sh\necho 'hook-failure already exists' >&2\nexit 42\n",
+      '#!/bin/sh\necho ran >> "$(git rev-parse --git-common-dir)/hook-runs"\necho \'hook-failure already exists\' >&2\nexit 42\n',
       { mode: 0o755 }
     );
 
     await expect(provider.create(attempt)).rejects.toThrow('hook-failure already exists');
     expect(await registeredWorktrees()).toEqual([resolve(repoPath)]);
     expect(existsSync(path)).toBe(false);
+    expect(await branchCommit('new-task')).toBeNull();
+    // An add that got as far as its checkout is never tried again.
+    expect(await readFile(join(repoPath, '.git', 'hook-runs'), 'utf8')).toBe('ran\n');
+  });
+
+  describe("a create that meets another start's half-written worktree entry", () => {
+    /**
+     * Empty another worktree's `commondir` while each of the first `times` runs of
+     * `git worktree <subcommand>` runs: the state git leaves between creating that file
+     * and writing it. Returns how often the subcommand ran.
+     */
+    const halfWriteDuring = async (
+      subcommand: 'add' | 'unlock',
+      times: number
+    ): Promise<{ count: number }> => {
+      await git(repoPath, 'worktree', 'add', '-q', '-b', 'other', join(root, 'other'));
+      const commondir = join(repoPath, '.git', 'worktrees', 'other', 'commondir');
+      const written = await readFile(commondir, 'utf8');
+      const run = { count: 0 };
+      const realExec = gitModule.execFileAsync;
+      execSpy = spyOn(gitModule, 'execFileAsync').mockImplementation(async (cmd, args, options) => {
+        const matches = args.includes('worktree') && args.includes(subcommand);
+        if (!matches || ++run.count > times) return realExec(cmd, args, options);
+        await writeFile(commondir, '');
+        try {
+          return await realExec(cmd, args, options);
+        } finally {
+          await writeFile(commondir, written);
+        }
+      });
+      return run;
+    };
+    let execSpy: { mockRestore: () => void } | undefined;
+    afterEach(() => {
+      execSpy?.mockRestore();
+      execSpy = undefined;
+    });
+
+    test('waits it out and gets its worktree', async () => {
+      const adds = await halfWriteDuring('add', 1);
+
+      const created = await provider.create(newTaskAttempt());
+
+      expect(adds.count).toBe(2);
+      expect(await registeredWorktrees()).toContain(resolve(created.workingPath));
+      expect((await git(created.workingPath, 'branch', '--show-current')).trim()).toBe('new-task');
+    });
+
+    test('waits it out when it unlocks, so a later start adopts the worktree', async () => {
+      await git(repoPath, 'remote', 'add', 'origin', repoPath);
+      const unlocks = await halfWriteDuring('unlock', 1);
+
+      const created = await provider.create(ownedRequest('fresh'));
+
+      expect(unlocks.count).toBe(2);
+      expect(await lockReasonOf(created.workingPath)).toBeNull();
+      const adopted = await provider.create(ownedRequest('fresh'));
+      expect(adopted.metadata.provenance).toBe('adopted');
+    });
+
+    test('fails without its branch or a worktree when the entry stays unreadable', async () => {
+      const attempt = newTaskAttempt();
+      const path = provider.getWorktreePath(attempt, provider.generateBranchName(attempt));
+      const adds = await halfWriteDuring('add', Infinity);
+
+      await expect(provider.create(attempt)).rejects.toThrow('worktree add');
+
+      expect(adds.count).toBeGreaterThan(1);
+      expect(await branchCommit('new-task')).toBeNull();
+      expect(existsSync(path)).toBe(false);
+      expect(await registeredWorktrees()).not.toContain(resolve(path));
+    });
+
+    test('keeps a branch that existed before the start', async () => {
+      const before = await branchCommit(TASK_BRANCH);
+      expect(before).not.toBeNull();
+      await halfWriteDuring('add', Infinity);
+
+      // Once adopted by name, once met by a start that would have cut it.
+      await expect(provider.create(request)).rejects.toThrow('worktree add');
+      await expect(
+        provider.create({
+          ...newTaskAttempt(),
+          taskBranch: { kind: 'new', branch: toBranchName(TASK_BRANCH) },
+        } as IsolationRequest)
+      ).rejects.toThrow('worktree add');
+
+      expect(await branchCommit(TASK_BRANCH)).toBe(before);
+    });
+  });
+
+  test('a branch kept for its commits comes with commands that show and delete it', async () => {
+    await writeFile(
+      join(repoPath, '.git', 'hooks', 'post-checkout'),
+      '#!/bin/sh\ngit commit -q --allow-empty -m hook-work\nexit 42\n',
+      { mode: 0o755 }
+    );
+
+    const error = await provider.create(newTaskAttempt()).catch((error: unknown) => error);
+    if (!(error instanceof Error)) throw new Error('expected the create to fail');
+    expect(await branchCommit('new-task')).not.toBeNull();
+
+    const commands = [...classifyIsolationError(error).matchAll(/`(git -C [^`]+)`/g)].map(
+      ([, command = '']) => command
+    );
+    expect(commands).toHaveLength(2);
+    const [show = '', remove = ''] = commands;
+    // Run as printed, from a directory that is not the repository.
+    const run = (command: string) =>
+      execFileAsync(resolveBashPath(), ['-c', command], { cwd: root });
+    expect((await run(show)).stdout).toContain('hook-work');
+    await run(remove);
+    expect(await branchCommit('new-task')).toBeNull();
   });
 
   test('a failed add keeps changes git cannot see and the lock that claims them', async () => {
@@ -338,6 +459,8 @@ describe('WorktreeProvider against real git', () => {
     expect(await readFile(join(path, 'README.md'), 'utf-8')).toBe('hidden-work');
     expect(await registeredWorktrees()).toContain(resolve(path));
     expect(await lockReasonOf(path)).toMatch(/^archon: worktree setup in progress: .+/);
+    // The kept checkout is on the branch, so the branch stays with it.
+    expect(await branchCommit('new-task')).not.toBeNull();
   });
 
   test('preserves hook output when the hook removes the index', async () => {

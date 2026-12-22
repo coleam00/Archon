@@ -50,8 +50,9 @@ packages/cli/
 │   at the Archon checkout root names an install-only key.        │
 │   stripCwdEnv(): deletes Bun-auto-loaded <cwd>/.env* keys from  │
 │   process.env + CLAUDE_CODE_* session markers, but never the    │
-│   install-only keys. Silent; loadArchonEnv logs                 │
-│   env.cwd_keys_stripped at debug.                               │
+│   install-only keys. A telemetry value goes only when it may be │
+│   the files' own; losing a host or key turns telemetry off.     │
+│   loadArchonEnv logs env.cwd_keys_stripped at debug.            │
 │   refuseAutoloadedInstallKeys(): exit 1 if Bun autoloaded       │
 │   <cwd>/.env* naming an install-only key (no --no-env-file).    │
 └─────────────────────────────────┬───────────────────────────────┘
@@ -60,7 +61,8 @@ packages/cli/
 ┌─────────────────────────────────────────────────────────────────┐
 │ loadCliEnv(cwd) — wraps loadArchonEnv with identity protection  │
 │   1. ~/.archon/.env        (home scope)                         │
-│   2. <cwd>/.archon/.env    (repo scope, exceptions below)       │
+│   2. <cwd>/.archon/.env    (repo scope, exceptions below;       │
+│      may turn telemetry off, never on or elsewhere)             │
 │   Emits one [archon] loaded N keys from <path> line per file    │
 │   when N > 0 and ARCHON_VERBOSE_BOOT=1 or LOG_LEVEL=debug/trace.│
 └─────────────────────────────────┬───────────────────────────────┘

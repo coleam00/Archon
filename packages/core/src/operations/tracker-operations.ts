@@ -61,8 +61,7 @@ const trackerRelease = operation(operatorDeclarations.trackerRelease, {
     // Tracker passes live only in the SQL store.
     if ((await loadStoreSelection()) === 'files')
       throw new FileStoreUnsupportedError('Tracker pass release');
-    // Read only: a release on a fresh home must not create its config.
-    const { itemTracker } = await loadConfig(undefined, { readOnly: true });
+    const { itemTracker } = await loadConfig();
     if (!itemTracker?.projects.some(tracked => tracked.project === project))
       return refuse({
         code: 'untracked_project',

@@ -179,8 +179,7 @@ export async function validateWorkflowsCommand(
 
 /**
  * The validation config, the workflows to report and the load errors. Each directory's config
- * is read once, read-only: a missing global config.yaml stays missing, and a malformed one
- * fails here with the loader's error, as a run would.
+ * is read once, and a malformed one fails here with the loader's error, as a run would.
  *
  * Under an explicit source this is the split a fresh run makes (`prepareWorkflowSource`): the
  * project is discovery's cwd and supplies the config, the source supplies the roots and its own
@@ -196,17 +195,17 @@ async function discoverForValidation(
   workflowEntries: readonly WorkflowWithSource[];
   loadErrors: readonly WorkflowLoadError[];
 }> {
-  const projectConfig = await loadConfig(cwd, { readOnly: true });
+  const projectConfig = await loadConfig(cwd);
   // The source's own settings decide its commands and roots, as a fresh `workflow try --source` run does.
   const settings = workflowSourceConfigFrom(
-    source === undefined ? projectConfig : await loadConfig(source, { readOnly: true })
+    source === undefined ? projectConfig : await loadConfig(source)
   );
   const config = workflowValidationConfig(projectConfig, {
     loadDefaultCommands: settings.load_default_commands,
     commandFolder: settings.command_folder,
     userAiPrefs,
   });
-  // Discovery reads the config already loaded, so it is neither read again nor written.
+  // Discovery reads the config already loaded, so it is not read again.
   const loaded = async () => projectConfig;
   if (source === undefined) {
     const { workflows, errors } = await discoverWorkflowsWithConfig(cwd, loaded);
@@ -663,7 +662,7 @@ export async function validateCommandsCommand(
   name?: string,
   jsonOutput?: boolean
 ): Promise<number> {
-  const config = workflowValidationConfig(await loadConfig(cwd, { readOnly: true }));
+  const config = workflowValidationConfig(await loadConfig(cwd));
 
   if (name) {
     const result = await validateCommand(name, cwd, config);

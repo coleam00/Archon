@@ -1,8 +1,7 @@
 /**
  * The checks `archon pack bindings` runs on the run-ended and asks-settled files it writes,
- * as `archon trigger check` checks them, and the config every read of the command uses. The
- * store check reads only config.yaml, so a dry run runs it; the others read the install
- * database, which a dry run does not open.
+ * as `archon trigger check` checks them. The store check reads only config.yaml, so a dry
+ * run runs it; the others read the install database, which a dry run does not open.
  */
 import { loadConfig } from '@archon/core/config/config-loader';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
@@ -20,14 +19,6 @@ import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { runEndedBindingProblem } from '@archon/workflows/pack-binding-rule';
 
 /**
- * The config every read of `pack bindings` uses. It writes files only where it is told to,
- * so a missing ~/.archon/config.yaml stays missing, also under `--dry-run`.
- */
-export function readConfig(cwd?: string) {
-  return loadConfig(cwd, { readOnly: true });
-}
-
-/**
  * Check every run-ended file as `archon trigger check` checks it before any is written: a
  * file with a problem would refuse every start it makes once the operator copies it into the
  * triggers directory, and one that never starts or loops is refused with it.
@@ -41,7 +32,7 @@ async function assertRunEndedChecks(
     // Without the install's codebase records each checkout is its own project: a duplicate
     // of an installed file, or one in another checkout, is left to `archon trigger check`.
     withOneDefinitionsRead({
-      loadConfig: readConfig,
+      loadConfig,
       projectKeyOf: async () => null,
       // The base is the one a start reads: the binding's, else the registered default.
       projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),
@@ -65,7 +56,7 @@ async function assertAsksSettledChecks(
     asks.map(item => item.check),
     // As for run-ended bindings, a duplicate among installed files is left to `trigger check`.
     withOneDefinitionsRead({
-      loadConfig: readConfig,
+      loadConfig,
       projectKeyOf: async () => null,
       // The base is the one a start reads: the binding's, else the registered default.
       projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),

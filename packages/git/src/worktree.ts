@@ -15,7 +15,7 @@ import { isMissingPathError } from '@archon/paths/missing-path';
 import { readIndexHiding, readRemovalWork, removalWorkReason } from './branch';
 import { execFileAsync } from './exec';
 import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
-import { waitOutGitLocks } from './lock-wait';
+import { SHORT_LOCK_WAIT_MS, waitOutGitLocks } from './lock-wait';
 import type { RepoPath, BranchName, WorktreePath, WorktreeInfo } from './types';
 import { toRepoPath, toBranchName, toWorktreePath } from './types';
 
@@ -166,14 +166,6 @@ export async function worktreeExists(worktreePath: WorktreePath): Promise<boolea
   }
 }
 
-/**
- * How long a worktree list waits out another `git worktree add` on the same clone.
- * That add writes its admin entry's files one at a time, and a list that reads the
- * entry in between exits nonzero. Git completes the entry within milliseconds, while a
- * failure that never clears should still be reported quickly.
- */
-const WORKTREE_LIST_WAIT_MS = 1_000;
-
 /** Git's porcelain worktree listing for `repoPath`, read once no other writer is mid-entry. */
 async function readWorktreeListing(repoPath: RepoPath): Promise<string> {
   const { stdout } = await waitOutGitLocks(
@@ -182,7 +174,7 @@ async function readWorktreeListing(repoPath: RepoPath): Promise<string> {
         timeout: 10000,
       }),
     { event: 'worktree_list', path: repoPath },
-    WORKTREE_LIST_WAIT_MS
+    SHORT_LOCK_WAIT_MS
   );
   return stdout;
 }
@@ -281,7 +273,9 @@ export interface WorktreeLock {
 }
 
 /**
- * Release a worktree lock. Throws if the worktree is not locked.
+ * Release a worktree lock. Git reads every worktree's admin entry to do it, so this
+ * briefly waits out one that a concurrent add is still writing. A failure that lasts,
+ * such as a worktree that is not locked, still throws.
  *
  * There is no counterpart that takes a lock: a worktree Archon creates is locked
  * by `git worktree add --lock`, because taking the lock as a separate step
@@ -291,9 +285,14 @@ export async function unlockWorktree(
   repoPath: RepoPath,
   worktreePath: WorktreePath
 ): Promise<void> {
-  await execFileAsync('git', ['-C', repoPath, 'worktree', 'unlock', worktreePath], {
-    timeout: 15000,
-  });
+  await waitOutGitLocks(
+    () =>
+      execFileAsync('git', ['-C', repoPath, 'worktree', 'unlock', worktreePath], {
+        timeout: 15000,
+      }),
+    { event: 'worktree_unlock', path: repoPath },
+    SHORT_LOCK_WAIT_MS
+  );
 }
 
 /**

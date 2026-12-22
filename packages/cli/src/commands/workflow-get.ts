@@ -187,9 +187,16 @@ async function readGetHistory(
     events = await listRunEvents(host, run.id, rawEvents ?? false);
     terminalRecord = getTerminalRecord(run.status, events);
   } catch (error) {
-    getLog().warn({ err: error as Error, runId: run.id }, 'cli.workflow_get_events_failed');
+    const err = error as Error;
+    getLog().warn({ err, runId: run.id }, 'cli.workflow_get_events_failed');
     if (json) {
-      await writeJsonLine({ ok: false, runId: run.id, error: 'workflow_events_unavailable' });
+      // `--json` turns logs off, so the cause, such as a lost table and its repair, goes here.
+      await writeJsonLine({
+        ok: false,
+        runId: run.id,
+        error: 'workflow_events_unavailable',
+        message: err.message,
+      });
     } else {
       console.log(`Workflow run events unavailable: ${run.id} (see logs)`);
     }
