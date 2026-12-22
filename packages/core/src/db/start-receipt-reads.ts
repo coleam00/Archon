@@ -16,6 +16,7 @@ import type {
   ResourceStartDisposition,
 } from '@archon/workflows/schemas/resource-start';
 import {
+  CLAIMABLE_START_BINDING_STATUSES,
   checkoutHandoffSchema,
   checkoutPrSchema,
   forgeRefusalSchema,
@@ -265,9 +266,10 @@ export async function listPendingStartBindings(options: {
   const receiptIds = options.receiptIds;
   if (receiptIds?.length === 0) return [];
   const params: unknown[] = [options.hostId, options.limit ?? 100];
+  const claimable = sqlInList(params, CLAIMABLE_START_BINDING_STATUSES);
   const receiptFilter = receiptIds ? ` AND b.receipt_id IN (${sqlInList(params, receiptIds)})` : '';
   const result = await getDatabase().query<Record<string, unknown>>(
-    `SELECT b.*, (${retryingReceiptSql} LIMIT 1) AS retried_by FROM remote_agent_start_receipt_bindings b WHERE b.host_id = $1 AND b.preparation_status IN ('pending','failed')${receiptFilter} ORDER BY b.created_at, b.binding_id LIMIT $2`,
+    `SELECT b.*, (${retryingReceiptSql} LIMIT 1) AS retried_by FROM remote_agent_start_receipt_bindings b WHERE b.host_id = $1 AND b.preparation_status IN (${claimable})${receiptFilter} ORDER BY b.created_at, b.binding_id LIMIT $2`,
     params
   );
   return result.rows.map(inspectBinding);

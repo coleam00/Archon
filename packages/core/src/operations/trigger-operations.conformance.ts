@@ -79,7 +79,6 @@ export function triggerConformance(host: ConformanceHost): void {
       await host.store.failStartBindingPreparation({
         ...identity,
         error: 'launch_preparation_failed',
-        retryable: false,
         refusal: 'no_default_provider',
       });
       return fired.id;
